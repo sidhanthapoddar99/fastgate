@@ -26,6 +26,8 @@ all = { level = "warn", priority = -1 }
 # One entry per dependency a crate needs, pinned here and taken with `<name>.workspace = true`.
 [workspace.dependencies]
 clap = "4.6.10"
+fast-gate-diag = { path = "crates/diag" }
+serde = { version = "1.0.229", features = ["derive"] }
 
 # Dev and test builds (the test profile inherits dev): line numbers for this workspace's own crates,
 # so a panic or a backtrace still names the file and line, and no debug info for dependencies. Each
