@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn worst_error_wins_and_warnings_do_not_count() {
         let warn = Diagnostic::warning(&codes::cli::INTERNAL, "w");
-        assert_eq!(exit_code(&[warn.clone()]), 0);
+        assert_eq!(exit_code(std::slice::from_ref(&warn)), 0);
         let usage = Diagnostic::error(&codes::cli::USAGE, "u");
         let not_run = Diagnostic::error(&codes::cli::INTERNAL, "n");
         assert_eq!(exit_code(&[warn, usage, not_run]), 3);
