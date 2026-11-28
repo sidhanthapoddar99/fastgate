@@ -68,7 +68,12 @@ pub struct Location {
 
 impl Location {
     pub fn file(file: impl Into<PathBuf>) -> Self {
-        Self { file: file.into(), line: None, column: None, key: None }
+        Self {
+            file: file.into(),
+            line: None,
+            column: None,
+            key: None,
+        }
     }
 
     pub fn at(mut self, line: u32, column: u32) -> Self {
@@ -100,12 +105,22 @@ pub struct Diagnostic {
 impl Diagnostic {
     /// An error with this code and cause.
     pub fn error(code: &'static Code, cause: impl Into<String>) -> Self {
-        Self { code, severity: Severity::Error, cause: cause.into(), location: None, next: None, notes: Vec::new() }
+        Self {
+            code,
+            severity: Severity::Error,
+            cause: cause.into(),
+            location: None,
+            next: None,
+            notes: Vec::new(),
+        }
     }
 
     /// A warning with this code and cause. A warning never changes the exit code.
     pub fn warning(code: &'static Code, cause: impl Into<String>) -> Self {
-        Self { severity: Severity::Warning, ..Self::error(code, cause) }
+        Self {
+            severity: Severity::Warning,
+            ..Self::error(code, cause)
+        }
     }
 
     pub fn at(mut self, location: Location) -> Self {
@@ -163,7 +178,11 @@ impl std::error::Error for Diagnostic {}
 
 /// The worst exit code among these diagnostics, or 0 when there are only warnings.
 pub fn exit_code(diagnostics: &[Diagnostic]) -> u8 {
-    diagnostics.iter().map(Diagnostic::exit_code).max().unwrap_or(0)
+    diagnostics
+        .iter()
+        .map(Diagnostic::exit_code)
+        .max()
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -181,8 +200,12 @@ mod tests {
 
     #[test]
     fn display_names_code_and_location() {
-        let d = Diagnostic::error(&codes::cli::USAGE, "bad flag")
-            .at(Location::file("fast-gate.toml").at(3, 7).key("target.x"));
-        assert_eq!(d.to_string(), "error[FG1001]: bad flag (fast-gate.toml:3:7)");
+        let d =
+            Diagnostic::error(&codes::cli::USAGE, "bad flag")
+                .at(Location::file("fast-gate.toml").at(3, 7).key("target.x"));
+        assert_eq!(
+            d.to_string(),
+            "error[FG1001]: bad flag (fast-gate.toml:3:7)"
+        );
     }
 }

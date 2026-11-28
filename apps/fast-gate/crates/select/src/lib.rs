@@ -6,7 +6,9 @@
 
 pub mod model;
 
-pub use model::{GroupEdges, Model, Pattern, Rule, RuleAction, RuleOrigin, Rung, SelectionKind, Target, Tier};
+pub use model::{
+    GroupEdges, Model, Pattern, Rule, RuleAction, RuleOrigin, Rung, SelectionKind, Target, Tier,
+};
 
 #[cfg(test)]
 mod tests {
