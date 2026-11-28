@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/cli",
+  "crates/diag",
+  "crates/config",
+  "crates/git",
+  "crates/select",
+  "crates/home",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Every crate opts in with `[lints] workspace = true`.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# One entry per dependency a crate needs, pinned here and taken with `<name>.workspace = true`.
+[workspace.dependencies]
+clap = "4.6.10"
+
+# Dev and test builds (the test profile inherits dev): line numbers for this workspace's own crates,
+# so a panic or a backtrace still names the file and line, and no debug info for dependencies. Each
+# test binary is rewritten whole after an edit, and full debug info made most of it. For a debugger
+# session, CTL_RUST_DEBUG=full in the RUST section of .env restores full debug info for this
+# workspace's crates in every build ctl starts. Leave CARGO_INCREMENTAL on.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Release builds, the binaries that ship: full optimization, one codegen unit and fat LTO, so the
+# compiler sees the whole program at once. The binary is faster and smaller; the price is a last
+# build step that runs on one core, so only release builds pay it. Debug info is stripped.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "debuginfo"

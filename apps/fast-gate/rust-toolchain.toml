@@ -1,0 +1,3 @@
+[toolchain]
+channel = "1.100.1"   # the real pin. .mise.toml is only the install hint; cargo respects this file
+components = ["clippy", "rustfmt"]

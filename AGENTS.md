@@ -1,0 +1,138 @@
+# fast-gate — agent brief
+
+fast-gate is one Rust command-line program that selects, builds, tests, lints and caches for every major language, for coding agents working across many worktrees and projects. A project's `ctl gate` calls it. Its first user is NeuraSutra Studio. The repo holds one app, the program at `apps/fast-gate/`. It is open source under MIT OR Apache-2.0 and ships as prebuilt binaries on GitHub Releases, pinned by version through mise.
+
+This brief is a contract: audits compare the repo against the tables below, not against a general standard. Keep it matching reality. Update it in the same change that re-decides a choice, because a brief that lags the code is read as drift at the next audit.
+
+## Start here
+
+- The work is tracked in `docs/`, an agent-knowledge-system project. The umbrella issue is `docs/data/issues/<date>-fast-gate/`: read its `issue.md`, then `plans/01_build-fast-gate/overview.md`. Load the `agent-ks:agent-ks-issues` and `agent-ks:agent-ks-cli` skills before you edit the tracker, and run `agent-ks --config-dir docs/config check issues` after.
+- `docs/` is not committed yet, at Sid's request, and `.gitignore` keeps it out until he decides otherwise. Edit it only in this main checkout, because a copy in a worktree drifts and nobody sees it.
+- The testbed is Studio's worktree slot 2, `/home/sid/projects/06_04_NeuraSutra/neurasutra-studio/.worktrees/slot-2`, branch `fast-gate-testbed`. It never merges into Studio `main`. Read Studio's `AGENTS.md` and `scripts/AGENTS.md` before you work there.
+
+## Hard limits
+
+- No push, no public repo and no release without Sid's yes, because they publish.
+- Never push or merge anything into Studio, and never touch a Studio development or production database, stored object or bucket, because they hold real data.
+- In Studio, run Cargo only through `scripts/common/memory-scope.sh --` or `ctl`, because an unguarded build can exhaust the machine.
+- Never read a `.env` file, or anything under `~/.cswap`, because they hold credentials.
+- Only Sid marks an issue or a subtask `done` or `dropped`.
+
+## Working rules
+
+These bind every agent on every change.
+
+- `ctl` is the only way to set up, test and gate this repo. Never call cargo directly for the gate's work, because `ctl` applies the TESTING settings, the memory lid and the receipts.
+- Keep settings in the ignored root `.env`, grouped by kind with two-line hash headers. Read `.env.template` for the contract.
+- Measure each stage before and after, on a warm testbed, and record the numbers in its subtask.
+- Pin every tool version from a live source, never from memory.
+- Keep crates small, one job each. A crate joins the workspace in the stage that first needs it. When the code cannot be sure of an answer, return an error, because a wrong answer that looks right cannot be caught later. A check that could not run never reports a pass.
+- Documentation points at code, never the reverse. A code comment never names a doc page, a plan, a tracker issue or a skill file, because those move and renumber and no test reads comments; write the rule into the comment instead. `ctl check` fails code that names a skill page or a tracker issue. `README.md` and `AGENTS.md` are the entry doors and may point anywhere.
+- Every git worktree lives in a slot, `.worktrees/slot-<n>` in this repo, and nowhere else, because a slot reuses its warm builds and git ignores it. Pull the default branch in the main tree first, because `ctl worktree create <branch>` starts the branch from the main tree's HEAD. Create one with `ctl worktree create <branch>`, which prints the slot's path, not `git worktree add`, because only `ctl` puts a branch on a slot with its own ports. Free it with `ctl worktree remove <branch>` once the main tree has merged the branch, so the next worktree can take the slot. A free slot has no branch checked out, so never park a placeholder branch in one. Never move or delete a slot, because its fixed path keeps its builds valid. `ctl dev`, `test` and `gate` refuse in the main checkout, because its builds are cold; `WORKTREE_ONLY=0` lifts that only for a checkout with no slots, such as CI.
+- Load the `project-testing` skill before you write or fix a test, run or debug `ctl gate`, change the ladder, or offer a review pass, because the rules for those live there and this brief holds only this repo's choices. Load the `project-setup` skill for where things go and how they connect. Load the `project-release` skill before you add CI or a GitHub workflow, publish anything, or make or check a tag or a release, because what counts as a release and the registries' setup live there.
+- Test only what you change: `ctl test fast-gate` while you work. The gate records each tree it passed and skips that tree the next time, so never run it after every edit.
+- Land finished work with `ctl merge <branch>`. It sets the versions, runs one gate on the merged tree and fast-forwards the default branch. It never pushes, so push the default branch afterwards only when Sid asks. Do not run `ctl gate` before it, because a raised version changes the tree, and the merge would then run a second full gate. Run `ctl gate` alone only for a branch you are not landing yet. A commit on a branch leaves every version as it is, because people receive a merge, not a commit.
+- Keep this file to current facts: what to do, with its reason. Git holds the history, and the tracker holds plans and deferrals. `ctl check` fails a brief over 200 lines, all briefs over 32 KiB together, or a date in a brief.
+
+## Recorded choices
+
+| Axis | Choice |
+|---|---|
+| Product | one command-line program; no backend service, frontend, desktop or mobile app, data engine or operator plane |
+| App shape | the `<cli>` surface: a Cargo workspace at `apps/fast-gate/`, crates under `apps/fast-gate/crates/`, gate target `fast-gate` |
+| Development sign-in | none, no user accounts |
+| Schema owner and migration style | none: the program's own SQLite store is owned by `fast-gate-home` |
+| Theme modes | none, no frontend |
+| Protection tier | none, no public app |
+| Gate ladder | `lint typecheck test check` |
+| Optional pieces added | none |
+| Package stage | published program: prebuilt binaries on GitHub Releases, pinned through mise; `publish = false` for crates.io |
+| CI and releases | none yet; the `project-release` skill adds them |
+| Versioned parts | `fast-gate`, the version in `apps/fast-gate/Cargo.toml` `[workspace.package]` (`VERSION_PARTS` in `scripts/release/versions.sh`) |
+| Licence | MIT OR Apache-2.0: `LICENSE-MIT` and `LICENSE-APACHE` at the root, `license` in the workspace |
+| Docs home | `docs/` in this repo, an agent-ks tracker, not committed yet |
+| Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
+| Test runner | the `test` rung runs `cargo test`, as the template's worker does; `cargo nextest run` gives the same tests by hand |
+
+## Skeletons
+
+`apps/fast-gate/crates/` holds one crate per job. Dependencies point one way: `select` depends only on `diag` and its matcher; `config` builds `select`'s model.
+
+| Folder | Package | Job |
+|---|---|---|
+| `cli` | `fast-gate` (binary `fast-gate`) | the binary: commands, help, JSON output, exit codes |
+| `diag` | `fast-gate-diag` | one error type: stable code, cause, location, next command, exit class |
+| `config` | `fast-gate-config` | project and global config into the typed model, with precedence and sources |
+| `git` | `fast-gate-git` | changed paths, merge bases, blob IDs |
+| `select` | `fast-gate-select` | pure: the rule model, the path matcher, selection with reasons |
+| `home` | `fast-gate-home` | the `~/.fastgate` layout, its `VERSION`, atomic writes, the SQLite store |
+
+The workspace sets edition 2024, `rust-version = "1.100"`, `unsafe_code = "forbid"` and clippy `all` as warnings, which the lint rung turns into errors. Every crate takes `[lints] workspace = true`. A dependency is declared once in `[workspace.dependencies]` and taken with `<name>.workspace = true`, so one version serves every crate.
+
+## Tripwires
+
+Crossing one obligates the restructure, or a deferral recorded in the tracker (what, until when).
+
+| Tripwire | Restructure |
+|---|---|
+| A crate with a second job | Split it into its own crate. |
+| 10 files in one module folder | Subdivide inside the module. |
+| A file over 300 lines | Consider a split. Past 500, `ctl check` warns; a file that stays long on purpose is recorded as `size-cap <path>` under Exceptions. |
+| A function over 40 lines | Split it by responsibility. |
+| A helper used three times | Extract it and name it. |
+
+## Styling
+
+None: the product has no frontend.
+
+## Exceptions to the standard layout
+
+- No `docker/`, `.dockerignore` or data core. The container, database and administration verbs, `ctl build save|start|clean`, `ctl test e2e` and `ctl clean rust` were deleted with the parts they served. `DATA_SVCS`, `SCHEMA_SVCS`, `MIGRATION_PATHS` and `MODIFIER_REQUIRES` in `scripts/common/_lib.sh` are empty.
+- `scripts/config/check.sh` has no `compose config` rule, because that rule fails a repo with no `docker/compose.<name>.yaml`. The other compose rules stay and pass with nothing to read.
+- `scripts/gate/build.sh` and `scripts/gate/e2e.sh` stay, because the ladder's rung names are fixed, but their workers went with the Docker stack, so each stops by name. Adapt one before its rung joins the ladder.
+- `ctl dev` stays with no app in `scripts/dev/_apps.sh`, because the program has no server to run with reload.
+- `LICENSE-MIT` and `LICENSE-APACHE` reach only the `check` rung, an owner rule in `scripts/gate/_changed.sh`.
+- `/docs/` is in `.gitignore`, because the tracker is not committed yet and its files would otherwise widen every changed-only gate run.
+
+## Stack
+
+| Area | Pick |
+|---|---|
+| Language | Rust 1.100.1 with clippy and rustfmt, pinned in `apps/fast-gate/rust-toolchain.toml` and `.mise.toml` |
+| Argument parser | clap 4.6.10 |
+| Test runner | cargo-nextest 0.9.152, from the `github:nextest-rs/nextest` mise backend |
+| Config | `.env` from `.env.template` |
+| Dev | mise, jq 1.8.2 |
+
+Additions to the stack list, with the reason: clap, because the binary needs an argument parser from its first line; cargo-nextest, the runner fast-gate itself drives for Rust.
+
+## Commands
+
+`ctl --help` lists every verb, and `ctl <verb> --help` explains one. The list is not copied here, because a copy drifts from the router.
+
+Green means a `ctl gate` run passed that covered the whole change: a plain `ctl gate` while all of the work is uncommitted, and `ctl gate --delta <base>` once any of it is committed, where `<base>` is the commit the work started from. The gate runs lint, typecheck and test on the apps the changes reach, `check` always, and every rung on every app when shared tooling or a path with no owner rule changed. A Markdown file reaches only `check`. `scripts/gate/_changed.sh` holds the owner rules, and `scripts/gate/_targets.sh` holds the apps. `ctl merge` sets the version of each part in `VERSION_PARTS` whose paths the branch changed. Run `ctl gate --all` only when the selection itself is in doubt. One gate runs per user at a time, and a second one waits.
+
+The TESTING section of `.env` sets the cores, the compiler jobs and the memory budget of every gate and test run. The RUST section sets the debug info of the dev and test builds `ctl` starts. Keep it empty, so a cargo you run yourself builds the same way. Leave `CARGO_INCREMENTAL` on, because a test build after a small edit then takes seconds instead of a minute. Never export one `CARGO_TARGET_DIR` for every checkout, because the checkouts then wait on one build lock and rebuild each other's crates.
+
+The rungs the gate runs are the `Gate ladder` row above and `RUNGS` in `scripts/gate/all.sh`. `ctl check` fails when the two differ, because the audit reads the row and the gate runs the list. To switch on `dead`, `audit`, `build` or `e2e`, add the name to both, in ladder order, with Sid's yes. `clones`, `fuzz` and `perf` run by name and are never listed. A project verb is a `scripts/<group>/<name>.sh` worker plus a `run` line and a help row in `ctl`, so `ctl --help` shows it.
+
+## Review passes
+
+A review pass is a check by a second party, a person or another model, on a frozen state. A pass runs on approval, because it spends a second party's time. `every round` means run it at that cadence without asking. `on request` means wait for a yes each time. When a pass's moment comes, offer it in one line with its reason. The moments are in the `project-testing` skill, `references/04_review.md`.
+
+| Pass | Runs through | Standing rule |
+|---|---|---|
+| Adversarial review | A second model in its own shell, for example Codex | `on request` |
+| The audit | The `project-setup` skill, audit mode | `on request` |
+| Security review | not yet | `on request` |
+| Instruction review | The `instruction-writing` skill's rubric | `on request` |
+
+## Deciding alone
+
+- Decide and keep going: names, crate layout, wording, test names, the order of steps.
+- Decide and record in the subtask that owns it: a structural or default choice, with its reason. A choice about the repo's shape also goes here, under its section, because an unrecorded choice reads as drift at the next audit.
+- Ask Sid: anything that publishes, a change to how Studio or another project works outside the testbed, a change of scope, and a change to a recorded choice above.
+
+## Escalation
+
+For any structural decision this brief does not cover, or when a rule here looks wrong, load the `project-setup` skill and follow it. Do not improvise a pattern inline, because a pattern with no home cannot be found by the next agent. The `project-testing` skill's `references/04_review.md` is the full catalogue of review passes.
