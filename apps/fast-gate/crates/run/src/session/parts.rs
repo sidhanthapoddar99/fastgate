@@ -106,7 +106,7 @@ impl Selection {
 }
 
 enum Part {
-    Observed(TargetReport),
+    Observed(Box<TargetReport>),
     Filtered(String),
     Halted { name: String, reason: StopReason },
 }
@@ -181,7 +181,7 @@ fn collect(
             None => target::Leaf::blocked(target::unknown(req, name)),
         };
         admission.advance(name, leaf.outcome, req.fail_fast);
-        parts.push(Part::Observed(leaf.report));
+        parts.push(Part::Observed(Box::new(leaf.report)));
     }
     if let (Admission::Halted { part, .. }, Phase::Around(_)) = (admission, &*phase) {
         phase.advance(Move::Part {
@@ -276,7 +276,7 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
                     })
                 };
                 exit = Some(exit.unwrap_or(0).max(leaf.exit()));
-                merge(combined, leaf)
+                merge(combined, *leaf)
             }
             Part::Halted { name, reason } => PartReport::NotRun { name, reason },
             Part::Filtered(name) => PartReport::Filtered { name },

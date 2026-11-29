@@ -226,12 +226,20 @@ fn route(req: &Request<'_>, t: &In<'_>) -> Route {
                 .staging()
                 .join(format!("studio-cargo-{}-{part}", t.index)),
         )?;
-        studio::prepare(req.root, t.run, cache, &scratch)
+        let scope = target_slice(t).ok_or("the Studio Cargo entry has no verified target scope")?;
+        studio::prepare(req.root, t.run, cache, &scratch, &scope.name)
     });
     match entry {
         Ok(entry) => Route::Studio(entry),
         Err(why) => Route::Native(Placement::Disk(why)),
     }
+}
+
+fn target_slice(t: &In<'_>) -> Option<crate::process::scope::Slice> {
+    t.slice.map(|s| match t.part {
+        Some((_, part)) => s.part(t.index, part),
+        None => s.target(t.index),
+    })
 }
 
 /// The target's folder, made by this run alone, and the launcher that starts its children in its
@@ -246,10 +254,7 @@ fn launcher(
         .dir
         .claim_child(t.name)
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
-    let slice = t.slice.map(|s| match t.part {
-        Some((_, part)) => s.part(t.index, part),
-        None => s.target(t.index),
-    });
+    let slice = target_slice(t);
     let mut env = super::run_env(req, &t.run.env);
     env.extend(route.environment());
     let launcher = Launcher::new(req.root, &t.run.wrap, &env, t.dir, log_name, slice)?

@@ -1,6 +1,7 @@
 //! Owned native build targets under the queue's machine-wide RAM budget.
 
 mod disk;
+pub mod prune;
 
 use crate::Lease;
 use crate::model::{Registration, now_ms};
@@ -67,7 +68,7 @@ impl Cache {
     /// The cache's writers retired successfully. Keep the owner proof until the enclosing
     /// lease retires and record the combined build-and-test high-water mark.
     pub fn complete(&self) -> io::Result<()> {
-        let _admission = self.store.admission().map_err(diagnostic)?;
+        let _admission = self.store.admission().map_err(|fault| diagnostic(*fault))?;
         let bucket = self
             .dir
             .parent()
@@ -93,7 +94,8 @@ impl Cache {
             retained,
             peak,
         });
-        disk::save(bucket, &entry)
+        disk::save(bucket, &entry)?;
+        prune::remember(bucket, &self.dir)
     }
 }
 
@@ -154,47 +156,19 @@ fn claim(
             "the lease's growth does not fit the RAM build budget",
         ));
     }
-    let _admission = store.admission().map_err(diagnostic)?;
-    let boot = crate::store::boot_id().map_err(diagnostic)?;
+    let _admission = store.admission().map_err(|fault| diagnostic(*fault))?;
+    let boot = crate::store::boot_id().map_err(|fault| diagnostic(*fault))?;
     let checkout = checkout.canonicalize()?;
     let checkout_identity = Identity::of(&checkout.metadata()?);
     let root = disk::root(store)?;
     let key = ProjectId::from_git_common_dir(&checkout).folder_name();
     let bucket = root.join(&key);
-    let mut used = 0_u64;
-    let mut pending = 0_u64;
-    let mut evict = Vec::new();
-    let mut ours = None;
-    for item in root.read_dir()? {
-        let item = item?;
-        let path = item.path();
-        let entry = disk::entry(&path, boot)?;
-        let state = state(store, &path, &entry)?;
-        match (item.file_name() == key.as_str(), state) {
-            (true, State::Active(_)) => {
-                return Err(io::Error::other(
-                    "this checkout's RAM target is still pinned",
-                ));
-            }
-            (true, State::Idle(size)) => {
-                if entry.checkout != checkout || entry.checkout_identity != checkout_identity {
-                    return Err(io::Error::other(
-                        "the claimed checkout was moved or replaced",
-                    ));
-                }
-                used = sum(used, size)?;
-                ours = Some((entry, size));
-            }
-            (false, State::Idle(size)) => {
-                used = sum(used, size)?;
-                evict.push((entry.used_at, path, entry, size));
-            }
-            (false, State::Active(size)) => {
-                used = sum(used, size)?;
-                pending = sum(pending, entry.growth)?;
-            }
-        }
-    }
+    let CacheScan {
+        mut used,
+        pending,
+        mut evict,
+        ours,
+    } = scan_caches(store, &root, boot, &key, &checkout, checkout_identity)?;
     evict.sort_by_key(|(when, path, _, _)| (*when, path.clone()));
     for (_, path, entry, size) in evict {
         if fits(&root, used, pending, growth, budget)? {
@@ -227,6 +201,65 @@ fn claim(
     })
 }
 
+struct CacheScan {
+    used: u64,
+    pending: u64,
+    evict: Vec<(u64, PathBuf, Entry, u64)>,
+    ours: Option<(Entry, u64)>,
+}
+
+fn scan_caches(
+    store: &Store,
+    root: &Path,
+    boot: &str,
+    key: &str,
+    checkout: &Path,
+    checkout_identity: Identity,
+) -> io::Result<CacheScan> {
+    let mut used = 0_u64;
+    let mut pending = 0_u64;
+    let mut evict = Vec::new();
+    let mut ours = None;
+    for item in root.read_dir()? {
+        let item = item?;
+        let path = item.path();
+        let entry = disk::entry(&path, boot)?;
+        let state = state(store, &path, &entry)?;
+        match (item.file_name() == key, state) {
+            (true, State::Active(_)) => {
+                return Err(io::Error::other(
+                    "this checkout's RAM target is still pinned",
+                ));
+            }
+            (true, State::Idle(size)) => {
+                if entry.checkout.as_path() != checkout
+                    || entry.checkout_identity != checkout_identity
+                {
+                    return Err(io::Error::other(
+                        "the claimed checkout was moved or replaced",
+                    ));
+                }
+                used = sum(used, size)?;
+                ours = Some((entry, size));
+            }
+            (false, State::Idle(size)) => {
+                used = sum(used, size)?;
+                evict.push((entry.used_at, path, entry, size));
+            }
+            (false, State::Active(size)) => {
+                used = sum(used, size)?;
+                pending = sum(pending, entry.growth)?;
+            }
+        }
+    }
+    Ok(CacheScan {
+        used,
+        pending,
+        evict,
+        ours,
+    })
+}
+
 /// Read-only inputs for a doctor budget proposal.
 #[derive(Debug, Default)]
 pub struct Inventory {
@@ -253,7 +286,7 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
     if !disk::exists(&root)? {
         return Ok(view);
     }
-    let boot = crate::store::boot_id().map_err(diagnostic)?;
+    let boot = crate::store::boot_id().map_err(|fault| diagnostic(*fault))?;
     let mut outstanding = 0_u64;
     for item in root.read_dir()? {
         let path = item?.path();
@@ -302,7 +335,7 @@ pub fn memory_room(
     ))
 }
 
-fn diagnostic(d: Box<fast_gate_diag::Diagnostic>) -> io::Error {
+fn diagnostic(d: fast_gate_diag::Diagnostic) -> io::Error {
     io::Error::other(d.cause)
 }
 
@@ -346,15 +379,7 @@ fn writer_retired(store: &Store, entry: &Entry) -> bool {
     let Some(slice) = &entry.slice else {
         return false;
     };
-    match fs::read_to_string(slice.join("cgroup.events")) {
-        Ok(text) => text.lines().any(|line| line == "populated 0"),
-        Err(e) => {
-            e.kind() == io::ErrorKind::NotFound
-                && slice
-                    .symlink_metadata()
-                    .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
-        }
-    }
+    slice.starts_with("/sys/fs/cgroup") && crate::store::populated(slice) == Ok(false)
 }
 
 #[cfg(test)]

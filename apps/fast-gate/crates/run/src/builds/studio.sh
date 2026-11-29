@@ -28,6 +28,11 @@ done
 [[ -n "$named" && "$(realpath -e -- "$named" 2>/dev/null)" == "$manifest" ]] || forward "$@"
 if [[ $index == -1 ]]; then chosen="${CARGO_TARGET_DIR:-}"; fi
 [[ -n "$chosen" && "$(realpath -m -- "$chosen" 2>/dev/null)" == "$expected" ]] || forward "$@"
+# Studio may otherwise open its own sibling scope. Reject a managed start that escaped.
+if [[ -n "$expected_scope" ]]; then
+  IFS= read -r own_scope </proc/self/cgroup || exit 3
+  [[ "$own_scope/" == 0::*/"$expected_scope/"* ]] || exit 3
+fi
 if [[ $index != -1 ]]; then args[index]="$style$ram"; fi
 [[ -f "$marker" && ! -L "$marker" && ! -s "$marker" ]] || (set -C; : >"$marker") || exit 3
 export CARGO_TARGET_DIR="$ram" CARGO_BUILD_BUILD_DIR="$ram"

@@ -170,6 +170,11 @@ pub(super) fn evict(bucket: &Path, chosen: &Entry, _pin: File) -> io::Result<()>
     fs::remove_dir_all(bucket.join(PAYLOAD))?;
     fs::remove_file(bucket.join(MARK))?;
     fs::remove_file(bucket.join("pin"))?;
+    match fs::remove_file(bucket.join("test-binaries.json")) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     fs::remove_dir(bucket)
 }
 

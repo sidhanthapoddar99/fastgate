@@ -118,6 +118,15 @@ proposal and inspect the current setting before running the repair again.",
     next: Some("fast-gate doctor"),
 };
 
+pub const BUILDS_PRUNE: Code = Code {
+    id: "FG1014",
+    exit: ExitClass::CouldNotRun,
+    title: "the owned build cache could not be checked",
+    explain: "Pruning needs an intact cache and machine queue. The cause names what could not be \
+verified. Inspect the cache or wait for its writers to retire, then run the command again.",
+    next: Some("fast-gate doctor"),
+};
+
 pub const PANIC: Code = Code {
     id: "FG1900",
     exit: ExitClass::Crashed,
@@ -152,6 +161,7 @@ pub const ALL: &[&Code] = &[
     &CURRENT_DIR,
     &NOT_JSON,
     &DOCTOR_FIX,
+    &BUILDS_PRUNE,
     &PANIC,
     &INTERNAL,
 ];

@@ -3,6 +3,7 @@
 use super::namespace;
 use crate::folder::Folder;
 use fast_gate_config::{Run, RunKind};
+#[cfg(test)]
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -14,8 +15,11 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    pub(crate) fn environment(&self) -> [(String, String); 1] {
-        [("PATH".to_owned(), self.path.clone())]
+    pub(crate) fn environment(&self) -> [(String, String); 2] {
+        [
+            ("PATH".to_owned(), self.path.clone()),
+            ("MEMORY_SCOPE_ACTIVE".to_owned(), "1".to_owned()),
+        ]
     }
 
     pub(crate) fn routed(&self) -> bool {
@@ -66,6 +70,7 @@ pub(crate) fn prepare(
     run: &Run,
     cache: &Path,
     scratch: &Folder,
+    scope: &str,
 ) -> Result<Entry, String> {
     let lane = lane(run).ok_or("no supported Studio native Cargo entry")?;
     if !applies(root, run) || super::cargo_config_is_custom(root)? {
@@ -92,7 +97,7 @@ pub(crate) fn prepare(
     let cargo = cargo_on(&root, &path)?;
     let folder = scratch.claim_child("studio-cargo")?;
     let marker = folder.path().join("routed");
-    let script = script(&manifest, &expected, &target, &cargo, &marker)?;
+    let script = script(&manifest, &expected, &target, &cargo, &marker, scope)?;
     folder.replace_executable("cargo", script.as_bytes())?;
     let path = std::env::join_paths(
         std::iter::once(folder.path().to_path_buf()).chain(std::env::split_paths(&path)),
@@ -127,6 +132,7 @@ fn script(
     target: &Path,
     cargo: &Path,
     marker: &Path,
+    scope: &str,
 ) -> Result<String, String> {
     let quote = |path: &Path| {
         path.to_str()
@@ -134,12 +140,13 @@ fn script(
             .ok_or("a Studio Cargo path is not UTF-8")
     };
     Ok(format!(
-        "#!/bin/bash\nmanifest={}\nexpected={}\nram={}\nreal={}\nmarker={}\n{}",
+        "#!/bin/bash\nmanifest={}\nexpected={}\nram={}\nreal={}\nmarker={}\nexpected_scope={}\n{}",
         quote(manifest)?,
         quote(expected)?,
         quote(target)?,
         quote(cargo)?,
         quote(marker)?,
+        quote(Path::new(scope))?,
         include_str!("studio.sh"),
     ))
 }
@@ -168,7 +175,7 @@ mod tests {
         let adapter = base.join("cargo");
         fs::write(
             &adapter,
-            script(&manifest, &expected, &ram, &cargo, &marker).expect("script"),
+            script(&manifest, &expected, &ram, &cargo, &marker, "").expect("script"),
         )
         .expect("adapter");
         let run = |args: &[&str]| {
@@ -205,6 +212,34 @@ mod tests {
             "wasm32-wasip1",
         ]);
         assert!(cross.starts_with("\n\ntest\n"));
+        assert!(!marker.exists());
+
+        fs::write(
+            &adapter,
+            script(
+                &manifest,
+                &expected,
+                &ram,
+                &cargo,
+                &marker,
+                "unrelated-fixture-cgroup.slice",
+            )
+            .expect("scoped script"),
+        )
+        .expect("replace fixture adapter");
+        let refused = Command::new("/bin/bash")
+            .arg(&adapter)
+            .args([
+                "test",
+                "--manifest-path",
+                manifest.to_str().unwrap(),
+                "--target-dir",
+                expected.to_str().unwrap(),
+            ])
+            .env_clear()
+            .output()
+            .expect("escaped fixture");
+        assert_eq!(refused.status.code(), Some(3));
         assert!(!marker.exists());
     }
 }

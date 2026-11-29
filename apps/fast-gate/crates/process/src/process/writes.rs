@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::sync::{Mutex, RwLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 
 /// Owns the read-wait-read transaction for every supervised reap in this process.
 static WAITED: Mutex<Waited> = Mutex::new(Waited {
@@ -78,6 +78,13 @@ impl Drop for Window {
 
 fn usage() -> Option<u64> {
     use nix::sys::resource::{UsageWho, getrusage};
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    if !SUPPORTED.get_or_init(|| {
+        std::fs::read_to_string("/proc/self/io")
+            .is_ok_and(|rows| rows.lines().any(|row| row.starts_with("write_bytes:")))
+    }) {
+        return None;
+    }
     let usage = getrusage(UsageWho::RUSAGE_CHILDREN).ok()?;
     u64::try_from(usage.as_ref().ru_oublock).ok()
 }

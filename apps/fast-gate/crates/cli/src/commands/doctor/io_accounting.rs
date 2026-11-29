@@ -27,9 +27,7 @@ impl Report {
     pub(super) fn inspect() -> Self {
         let uid = rustix::process::getuid().as_raw();
         let unit = format!("user@{uid}.service");
-        let manager = format!("{CGROUP}/user.slice/user-{uid}.slice/{unit}");
-        let delegated = controllers(Path::new(&manager).join("cgroup.controllers").as_path());
-        if delegated.as_ref().is_ok_and(|list| list.contains("io")) {
+        if fast_gate_run::process::scope::io_available() {
             return Self {
                 source: "io.stat",
                 reason: None,

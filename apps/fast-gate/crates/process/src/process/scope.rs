@@ -279,6 +279,9 @@ impl Slice {
         if collect {
             args.insert(4, "--collect".into());
         }
+        if io_available() {
+            args.insert(4, "--property=IOAccounting=yes".into());
+        }
         Ok(args)
     }
 
@@ -325,6 +328,14 @@ impl Slice {
     pub fn kill(&self) -> bool {
         kill_dir(&self.dir)
     }
+}
+
+/// The live user manager has an I/O controller it can enable for target scopes.
+pub fn io_available() -> bool {
+    manager::manager_dir()
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("cgroup.controllers")).ok())
+        .is_some_and(|controllers| controllers.split_whitespace().any(|name| name == "io"))
 }
 
 /// Kills every process in the cgroup at `dir`.
