@@ -169,9 +169,18 @@ pub struct LoadedGlobal {
 /// Loads the global config in the home at `home`. A missing file gives the defaults. On failure,
 /// every diagnostic found, warnings included.
 pub fn load_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
+    load_machine_home(home, MachineRole::Home)
+}
+
+/// Read machine reserve policy independently of its defaults.
+pub fn load_reserve(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
+    load_machine_home(home, MachineRole::Reserve)
+}
+
+fn load_machine_home(home: &Path, role: MachineRole) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     let file = home.join(GLOBAL_FILE);
     let mut found = Found::default();
-    let layer = global_layer(&file, MachineRole::Home, &mut found);
+    let layer = global_layer(&file, role, &mut found);
     let mut faults = found.faults;
     let mut global = GlobalFile::default();
     if let Some(layer) = layer {

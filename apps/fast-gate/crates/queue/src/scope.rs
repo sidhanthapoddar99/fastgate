@@ -288,13 +288,8 @@ fn keep_runtime(cmd: &mut Command) {
 fn manager_dir() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
         Some(dir) if dir.join("systemd/private").exists() => dir,
-        _ => runtime_dir(),
+        _ => crate::store::account_runtime(),
     }
-}
-
-/// Where systemd keeps this user's runtime files when `XDG_RUNTIME_DIR` is unset.
-fn runtime_dir() -> PathBuf {
-    PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))
 }
 
 fn on_path(program: &str) -> bool {

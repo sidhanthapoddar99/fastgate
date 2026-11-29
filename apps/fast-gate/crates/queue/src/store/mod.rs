@@ -1,5 +1,5 @@
 //! The queue's files. There is one queue per user, whatever home a run uses, so its live state is
-//! under the account's password-database home, in `.fastgate-queue/`:
+//! under the account's login runtime directory in `fastgate/queue/`:
 //!
 //! ```text
 //! admit.lock             one admission at a time, for every format
@@ -42,9 +42,10 @@ mod turns;
 
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
+pub(crate) use identity::account_runtime;
 pub(crate) use identity::boot_id;
 use identity::queue_path;
-pub use identity::{Admission, PRIVATE_QUEUE_ENV};
+pub use identity::{Admission, PRIVATE_QUEUE_ENV, reserve_home};
 pub use launch::{LaunchRecord, Presence, Stage, populated};
 pub use marks::{Holds, Mark};
 
@@ -62,7 +63,7 @@ const LOCK: &str = "admit.lock";
 /// The folder of format 1 inside `queue/`.
 pub const GENERATION: &str = "v1";
 
-/// The folders of live state, in the account home queue.
+/// The folders of live state, in the account runtime queue.
 const LIVE: [&str; 7] = [
     "tickets", "leases", "launch", "retired", "cleanup", "holds", "cancel",
 ];
@@ -88,9 +89,7 @@ impl Store {
     /// The user's queue, keeping what its runs leave in `home`, its folders created.
     pub fn open(home: &Home) -> fast_gate_diag::Result<Self> {
         let live = queue_path()?;
-        if std::env::var_os(PRIVATE_QUEUE_ENV).is_some_and(|v| v == "1")
-            && let Some(parent) = live.parent()
-        {
+        if let Some(parent) = live.parent() {
             make_dir(parent)?;
         }
         Self::split(&live, &home.path(Area::Queue))

@@ -19,7 +19,7 @@ pub const QUEUE_IO: Code = Code {
     id: "FG8002",
     exit: ExitClass::CouldNotRun,
     title: "the queue's files could not be read or written",
-    explain: "The queue keeps its state in files under the account's `.fastgate-queue/`: one lease \
+    explain: "The queue keeps its state in files under `$XDG_RUNTIME_DIR/fastgate/queue/`: one lease \
 per running run, one ticket per waiting run, and the holds; and the peaks runs measured under \
 `queue/` in fast-gate's home. One of them could not be created, locked, \
 read or moved. The message names the path and the operating system's reason, such as a full disk or \
@@ -248,9 +248,8 @@ pub const QUEUE_LOCATION: Code = Code {
     id: "FG8023",
     exit: ExitClass::CouldNotRun,
     title: "the user's queue folder could not be located",
-    explain: "The machine queue lives in `.fastgate-queue/` under the account's home from the \
-system password database. That home could not be resolved, or an isolated test queue has no usable \
-`XDG_RUNTIME_DIR`. Check the path named in the message.",
+    explain: "The machine queue lives under the account's login runtime directory in `fastgate/queue/`. \
+The account needs one usable `XDG_RUNTIME_DIR` and home for the reserve. Check the path in the message.",
     next: Some("fast-gate queue --help"),
 };
 

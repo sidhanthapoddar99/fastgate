@@ -10,13 +10,13 @@ const HOME: EnvVar = EnvVar {
 
 const RUNTIME: EnvVar = EnvVar {
     name: "XDG_RUNTIME_DIR",
-    meaning: "runtime folder for an isolated test queue when FASTGATE_PRIVATE_QUEUE=1",
+    meaning: "the account runtime directory, which holds the live machine queue",
     default: None,
 };
 
 const PRIVATE: EnvVar = EnvVar {
     name: fast_gate_queue::PRIVATE_QUEUE_ENV,
-    meaning: "1 puts an isolated test queue under XDG_RUNTIME_DIR. The normal queue lives under the account's home from the password database",
+    meaning: "test builds only: 1 puts an isolated queue under the fixture's XDG_RUNTIME_DIR",
     default: None,
 };
 

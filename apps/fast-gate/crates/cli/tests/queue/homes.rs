@@ -10,9 +10,18 @@ fn two_homes_share_one_queue_and_one_grant() {
     let _full = fill(&first);
     let runtime = first.runtime();
     let shared = [("XDG_RUNTIME_DIR", runtime.to_str().expect("UTF-8"))];
+    let moved = second.dir.path().join("machine-settings");
+    std::fs::create_dir(&moved).expect("moved settings");
+    std::fs::write(
+        moved.join("config.toml"),
+        "[defaults]\nbudget = \"20s\"\n[reserve]\ncpu = \"0%\"\n",
+    )
+    .expect("settings file");
     let args = [
         "queue",
         "exec",
+        "--config-dir",
+        "machine-settings",
         "--edit",
         "--no-wait",
         "--threads",

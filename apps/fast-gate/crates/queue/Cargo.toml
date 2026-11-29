@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+test-queue = []
+
 [dependencies]
 fast-gate-config.workspace = true
 fast-gate-diag.workspace = true
