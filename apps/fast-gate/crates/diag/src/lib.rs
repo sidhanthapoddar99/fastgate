@@ -7,11 +7,16 @@
 pub mod codes;
 pub mod render;
 
+/// The result every crate returns. A diagnostic is large and errors are the cold path, so it travels
+/// boxed; one alias means every crate answers clippy's `result_large_err` the same way.
+pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
+
 use serde::Serialize;
 use std::fmt;
 use std::path::PathBuf;
 
-/// How a failure maps to fast-gate's exit codes: 1 failed, 2 bad usage or config, 3 a check could not run.
+/// How a failure maps to fast-gate's exit codes: 1 failed, 2 bad usage or config, 3 a check could not
+/// run, 70 fast-gate crashed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExitClass {
@@ -21,6 +26,8 @@ pub enum ExitClass {
     Usage,
     /// A check could not run, or could not be judged, so nothing is known about it.
     CouldNotRun,
+    /// fast-gate itself crashed. Only the frame's panic handling uses it; a command never returns it.
+    Crashed,
 }
 
 impl ExitClass {
@@ -30,6 +37,7 @@ impl ExitClass {
             Self::Failed => 1,
             Self::Usage => 2,
             Self::CouldNotRun => 3,
+            Self::Crashed => 70,
         }
     }
 }

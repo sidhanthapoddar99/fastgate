@@ -13,6 +13,9 @@ serde.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [lints]
 workspace = true
 

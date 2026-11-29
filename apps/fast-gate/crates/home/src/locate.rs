@@ -29,12 +29,14 @@ pub struct Located {
     pub source: Source,
 }
 
-/// The home for this process's environment and working folder.
-pub fn locate() -> crate::Result<Located> {
+/// The home for this process's environment and working folder. The user's home folder comes from
+/// `std::env::home_dir`, which reads `HOME` and falls back to the system's user record, so a
+/// process with no `HOME` still finds it.
+pub fn locate() -> fast_gate_diag::Result<Located> {
     let cwd = std::env::current_dir().ok();
     locate_from(
         std::env::var_os(HOME_ENV),
-        std::env::var_os("HOME"),
+        std::env::home_dir().map(PathBuf::into_os_string),
         cwd.as_deref(),
     )
 }
@@ -46,7 +48,7 @@ pub fn locate_from(
     fastgate_home: Option<OsString>,
     home: Option<OsString>,
     cwd: Option<&Path>,
-) -> crate::Result<Located> {
+) -> fast_gate_diag::Result<Located> {
     if let Some(value) = fastgate_home {
         if value.is_empty() {
             return Err(Box::new(Diagnostic::error(

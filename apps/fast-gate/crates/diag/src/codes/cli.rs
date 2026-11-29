@@ -90,9 +90,21 @@ read, so no project can be found. Change to a folder that exists and run the com
     next: None,
 };
 
+pub const NOT_JSON: Code = Code {
+    id: "FG1012",
+    exit: ExitClass::CouldNotRun,
+    title: "a value cannot be written as JSON",
+    explain: "The command's result holds a value JSON cannot carry, such as a file path that is not \
+UTF-8. fast-gate does not change the value to fit, because a reader would then act on a path that \
+does not exist. The text form, without --json, shows the value.\n\nExample: a home at a path \
+with bytes that are not UTF-8 makes `fast-gate home status --json` fail with this code, while \
+`fast-gate home status` prints the path.",
+    next: Some("fast-gate help json"),
+};
+
 pub const PANIC: Code = Code {
     id: "FG1900",
-    exit: ExitClass::CouldNotRun,
+    exit: ExitClass::Crashed,
     title: "fast-gate crashed",
     explain: "fast-gate hit a bug and stopped. The process exits 70, never 1, so a crash is never read \
 as a failing check, and never 101, so it is never read as a cargo failure. Nothing it was asked to \
@@ -119,6 +131,7 @@ pub const ALL: &[&Code] = &[
     &NO_SCHEMA,
     &OUTPUT,
     &CURRENT_DIR,
+    &NOT_JSON,
     &PANIC,
     &INTERNAL,
 ];

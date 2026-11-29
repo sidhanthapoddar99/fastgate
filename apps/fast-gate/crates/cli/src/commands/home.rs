@@ -3,7 +3,7 @@
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::cli as cli_code, codes::home as code};
-use fast_gate_home::Status;
+use fast_gate_home::{State, Status};
 use std::fmt::Write;
 
 pub const SPEC: Spec = Spec {
@@ -75,7 +75,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 fn status() -> Result<Outcome, Failure> {
     let located = fast_gate_home::locate()?;
     let s = fast_gate_home::status(&located)?;
-    let mut outcome = Outcome::new().text(text(&s));
+    let mut outcome = Outcome::new().text(text(&s)).diagnostics(s.problems());
     if let Some(v) = s.version.filter(|v| *v > s.known_version) {
         outcome = outcome.diagnostic(Diagnostic::warning(
             &code::NEWER_HOME,
@@ -108,8 +108,13 @@ fn text(s: &Status) -> String {
         s.path.display()
     );
     for e in &s.entries {
-        let mark = if e.present { "present" } else { "absent" };
-        let _ = writeln!(out, "  {:<13} {:<8} {:<17} {}", e.name, mark, e.owner, e.holds);
+        let mark = match e.state {
+            State::Absent => "absent",
+            State::Present => "present",
+            State::WrongKind => "WRONG KIND",
+            State::DanglingLink => "BROKEN LINK",
+        };
+        let _ = writeln!(out, "  {:<13} {:<11} {:<17} {}", e.name, mark, e.owner, e.holds);
     }
     out
 }

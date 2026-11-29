@@ -63,7 +63,8 @@
             "enum": [
               "failed",
               "usage",
-              "could-not-run"
+              "could-not-run",
+              "crashed"
             ]
           },
           "title": {

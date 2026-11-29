@@ -23,13 +23,17 @@ pub const MIGRATIONS: &[Migration] = &[Migration {
 }];
 
 /// The schema version of the store on `conn`.
-pub fn version(conn: &Connection, path: &Path) -> crate::Result<u32> {
+pub fn version(conn: &Connection, path: &Path) -> fast_gate_diag::Result<u32> {
     conn.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
         .map_err(|e| open_error(path, &e))
 }
 
 /// Brings the store up to the last step of `steps`.
-pub fn migrate(conn: &mut Connection, path: &Path, steps: &[Migration]) -> crate::Result<()> {
+pub fn migrate(
+    conn: &mut Connection,
+    path: &Path,
+    steps: &[Migration],
+) -> fast_gate_diag::Result<()> {
     let target = check_steps(steps)?;
     if version(conn, path)? == target {
         return Ok(());
@@ -52,7 +56,7 @@ pub fn migrate(conn: &mut Connection, path: &Path, steps: &[Migration]) -> crate
 }
 
 /// An error unless a store at `current` is one these steps know.
-pub fn check_known(path: &Path, current: u32, steps: &[Migration]) -> crate::Result<()> {
+pub fn check_known(path: &Path, current: u32, steps: &[Migration]) -> fast_gate_diag::Result<()> {
     let target = check_steps(steps)?;
     if current > target {
         return Err(newer(path, current, target));
@@ -71,7 +75,7 @@ fn newer(path: &Path, current: u32, target: u32) -> Box<Diagnostic> {
 }
 
 /// The last version of the steps, which must number 1, 2, 3 … with no gap.
-fn check_steps(steps: &[Migration]) -> crate::Result<u32> {
+fn check_steps(steps: &[Migration]) -> fast_gate_diag::Result<u32> {
     for (i, step) in steps.iter().enumerate() {
         if usize::try_from(step.version).ok() != Some(i + 1) {
             return Err(Box::new(Diagnostic::error(

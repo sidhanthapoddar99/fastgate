@@ -27,12 +27,12 @@ pub struct Store {
 
 impl Store {
     /// Opens the home's store, creating and migrating it on first use.
-    pub fn open(home: &Home) -> crate::Result<Self> {
+    pub fn open(home: &Home) -> fast_gate_diag::Result<Self> {
         Self::open_at(&home.path(Area::Store), MIGRATIONS)
     }
 
     /// Opens the store at `path` and brings its schema up to the last of `steps`.
-    pub fn open_at(path: &Path, steps: &[Migration]) -> crate::Result<Self> {
+    pub fn open_at(path: &Path, steps: &[Migration]) -> fast_gate_diag::Result<Self> {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -48,7 +48,7 @@ impl Store {
 
     /// Opens the store at `path` to read only. It is never created or migrated, and a newer schema
     /// than `steps` know is refused.
-    pub fn open_read_only(path: &Path, steps: &[Migration]) -> crate::Result<Self> {
+    pub fn open_read_only(path: &Path, steps: &[Migration]) -> fast_gate_diag::Result<Self> {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let conn = Connection::open_with_flags(path, flags).map_err(|e| open_error(path, &e))?;
         conn.busy_timeout(BUSY_TIMEOUT)
@@ -62,7 +62,7 @@ impl Store {
     }
 
     /// The schema version, SQLite's `user_version`.
-    pub fn schema_version(&self) -> crate::Result<u32> {
+    pub fn schema_version(&self) -> fast_gate_diag::Result<u32> {
         migrate::version(&self.conn, &self.path)
     }
 
@@ -71,7 +71,7 @@ impl Store {
     pub fn batch<T>(
         &mut self,
         write: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
-    ) -> crate::Result<T> {
+    ) -> fast_gate_diag::Result<T> {
         let path = self.path.clone();
         let tx = self
             .conn
@@ -90,7 +90,7 @@ impl Store {
 
 /// WAL mode, the busy timeout, and `synchronous = NORMAL`: in WAL mode a crash of the process or
 /// the machine never corrupts the store, and a power cut can lose only the last commits.
-fn configure(conn: &Connection, path: &Path) -> crate::Result<()> {
+fn configure(conn: &Connection, path: &Path) -> fast_gate_diag::Result<()> {
     conn.busy_timeout(BUSY_TIMEOUT)
         .map_err(|e| open_error(path, &e))?;
     let mode = journal_mode_wal(conn, path)?;
@@ -114,7 +114,7 @@ fn configure(conn: &Connection, path: &Path) -> crate::Result<()> {
 /// Switches the store to WAL mode and returns the mode SQLite reports. While another process
 /// switches a new store at the same moment, SQLite can answer "database is locked" at once instead
 /// of waiting, so a busy answer is retried, with a growing pause, until [`BUSY_TIMEOUT`].
-fn journal_mode_wal(conn: &Connection, path: &Path) -> crate::Result<String> {
+fn journal_mode_wal(conn: &Connection, path: &Path) -> fast_gate_diag::Result<String> {
     let deadline = Instant::now() + BUSY_TIMEOUT;
     let mut pause = Duration::from_millis(1);
     loop {

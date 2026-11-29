@@ -52,7 +52,7 @@
                   "kind",
                   "owner",
                   "holds",
-                  "present"
+                  "state"
                 ],
                 "properties": {
                   "name": {
@@ -72,8 +72,13 @@
                   "holds": {
                     "type": "string"
                   },
-                  "present": {
-                    "type": "boolean"
+                  "state": {
+                    "enum": [
+                      "absent",
+                      "present",
+                      "wrong-kind",
+                      "dangling-link"
+                    ]
                   }
                 }
               },

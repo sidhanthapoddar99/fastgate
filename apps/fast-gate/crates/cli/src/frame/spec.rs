@@ -127,6 +127,8 @@ pub struct Outcome {
     exit: u8,
     text: String,
     fields: Map<String, Value>,
+    /// Fields JSON cannot hold. They count only when a JSON document is printed.
+    field_errors: Vec<Diagnostic>,
     diagnostics: Vec<Diagnostic>,
     next: Vec<String>,
 }
@@ -166,10 +168,13 @@ impl Outcome {
                 self.fields.insert(key.to_owned(), v);
                 self
             }
-            Err(e) => self.diagnostic(Diagnostic::error(
-                &code::INTERNAL,
-                format!("the field `{key}` could not be written as JSON: {e}"),
-            )),
+            Err(e) => {
+                self.field_errors.push(Diagnostic::error(
+                    &code::NOT_JSON,
+                    format!("the field `{key}` cannot be written as JSON: {e}"),
+                ));
+                self
+            }
         }
     }
 
@@ -200,12 +205,23 @@ impl Outcome {
     }
 
     /// The worse of the set exit code and the diagnostics' exit code.
-    pub fn exit_code(&self) -> u8 {
-        self.exit.max(fast_gate_diag::exit_code(&self.diagnostics))
+    /// The diagnostics a reader sees: the command's own, and under JSON the fields JSON cannot hold.
+    pub fn all_diagnostics(&self, json: bool) -> Vec<Diagnostic> {
+        let mut all = self.diagnostics.clone();
+        if json {
+            all.extend(self.field_errors.iter().cloned());
+        }
+        all
     }
 
-    pub fn parts(&self) -> (&str, &Map<String, Value>, &[Diagnostic], &[String]) {
-        (&self.text, &self.fields, &self.diagnostics, &self.next)
+    /// The worse of the set exit code and the diagnostics' exit code, in this output mode.
+    pub fn exit_code(&self, json: bool) -> u8 {
+        self.exit
+            .max(fast_gate_diag::exit_code(&self.all_diagnostics(json)))
+    }
+
+    pub fn parts(&self) -> (&str, &Map<String, Value>, &[String]) {
+        (&self.text, &self.fields, &self.next)
     }
 }
 
@@ -249,15 +265,15 @@ mod tests {
     #[test]
     fn an_envelope_key_is_refused() {
         let o = Outcome::new().field("ok", true);
-        assert_eq!(o.exit_code(), 3);
+        assert_eq!(o.exit_code(true), 3);
     }
 
     #[test]
     fn the_set_exit_and_the_diagnostics_take_the_worse() {
         let o = Outcome::new().exit(1);
-        assert_eq!(o.exit_code(), 1);
+        assert_eq!(o.exit_code(false), 1);
         let o = o.diagnostic(Diagnostic::error(&code::USAGE, "u"));
-        assert_eq!(o.exit_code(), 2);
+        assert_eq!(o.exit_code(false), 2);
     }
 
     #[test]

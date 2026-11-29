@@ -47,11 +47,12 @@ pub fn failed(json: bool, command: &str, diags: &[Diagnostic], exit: u8) -> Prin
 }
 
 fn outcome_output(json: bool, command: &str, outcome: &Outcome) -> Printed {
-    let exit = outcome.exit_code();
-    let (text, fields, diags, next) = outcome.parts();
+    let exit = outcome.exit_code(json);
+    let (text, fields, next) = outcome.parts();
+    let diags = outcome.all_diagnostics(json);
     if json {
         return Printed {
-            stdout: document(command, exit, fields, diags, next),
+            stdout: document(command, exit, fields, &diags, next),
             stderr: String::new(),
             exit,
         };

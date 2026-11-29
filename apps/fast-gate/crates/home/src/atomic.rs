@@ -14,7 +14,7 @@ use std::path::Path;
 pub const TEMP_PREFIX: &str = ".fg-tmp-";
 
 /// Replaces the file at `path` with `bytes`, atomically.
-pub fn write(path: &Path, bytes: &[u8]) -> crate::Result<()> {
+pub fn write(path: &Path, bytes: &[u8]) -> fast_gate_diag::Result<()> {
     write_with(path, |f| f.write_all(bytes))
 }
 
@@ -23,7 +23,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> crate::Result<()> {
 pub fn write_with(
     path: &Path,
     fill: impl FnOnce(&mut File) -> io::Result<()>,
-) -> crate::Result<()> {
+) -> fast_gate_diag::Result<()> {
     let dir = path
         .parent()
         .filter(|d| !d.as_os_str().is_empty())

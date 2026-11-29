@@ -18,7 +18,7 @@ impl Home {
     /// once: folders are created idempotently and `VERSION` is written atomically, so each sees a
     /// whole home. A home in a newer format, or with a broken `VERSION`, is refused before anything
     /// is written.
-    pub fn open(located: &Located) -> crate::Result<Self> {
+    pub fn open(located: &Located) -> fast_gate_diag::Result<Self> {
         let root = located.path.clone();
         create_dir(&root)?;
         match version::read(&root)? {
@@ -42,7 +42,7 @@ impl Home {
     }
 
     /// One project's folder in a per-project entry, such as `cache/<id>/`, created when missing.
-    pub fn project_dir(&self, area: Area, project: &ProjectId) -> crate::Result<PathBuf> {
+    pub fn project_dir(&self, area: Area, project: &ProjectId) -> fast_gate_diag::Result<PathBuf> {
         if area.kind() != Kind::PerProject {
             return Err(Box::new(Diagnostic::error(
                 &fast_gate_diag::codes::cli::INTERNAL,
@@ -55,7 +55,7 @@ impl Home {
     }
 }
 
-fn create_dir(dir: &Path) -> crate::Result<()> {
+fn create_dir(dir: &Path) -> fast_gate_diag::Result<()> {
     std::fs::create_dir_all(dir).map_err(|e| {
         Box::new(
             Diagnostic::error(

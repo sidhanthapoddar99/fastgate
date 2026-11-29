@@ -66,12 +66,33 @@ pub struct Json<'a> {
     /// The code's one-line title.
     pub title: &'static str,
     pub cause: &'a str,
-    pub location: Option<&'a Location>,
+    pub location: Option<JsonLocation>,
     /// The command to run next, never empty: see [`hint`].
     pub next: String,
     pub notes: &'a [String],
     /// The same diagnostic as [`text`] prints it, so a reader needs no second call.
     pub rendered: String,
+}
+
+/// A location in JSON. The path is rendered lossily, so an error always reaches its reader; a byte
+/// that is not UTF-8 shows as the replacement mark, which shows the loss.
+#[derive(Debug, Serialize)]
+pub struct JsonLocation {
+    pub file: String,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+    pub key: Option<String>,
+}
+
+impl From<&Location> for JsonLocation {
+    fn from(l: &Location) -> Self {
+        Self {
+            file: l.file.to_string_lossy().into_owned(),
+            line: l.line,
+            column: l.column,
+            key: l.key.clone(),
+        }
+    }
 }
 
 /// The JSON view of one diagnostic.
@@ -82,7 +103,7 @@ pub fn json(d: &Diagnostic) -> Json<'_> {
         exit_class: d.code.exit,
         title: d.code.title,
         cause: &d.cause,
-        location: d.location.as_ref(),
+        location: d.location.as_ref().map(JsonLocation::from),
         next: hint(d),
         notes: &d.notes,
         rendered: text(d),

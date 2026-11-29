@@ -27,14 +27,16 @@
               "enum": [
                 "failed",
                 "usage",
-                "could-not-run"
+                "could-not-run",
+                "crashed"
               ]
             },
             "exit_code": {
               "enum": [
                 1,
                 2,
-                3
+                3,
+                70
               ]
             },
             "title": {
@@ -74,14 +76,16 @@
                 "enum": [
                   "failed",
                   "usage",
-                  "could-not-run"
+                  "could-not-run",
+                  "crashed"
                 ]
               },
               "exit_code": {
                 "enum": [
                   1,
                   2,
-                  3
+                  3,
+                  70
                 ]
               },
               "title": {

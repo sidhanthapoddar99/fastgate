@@ -38,9 +38,22 @@ pub const BAD_VERSION_FILE: Code = Code {
     id: "FG5004",
     exit: ExitClass::CouldNotRun,
     title: "the home's VERSION file is not valid",
-    explain: "`VERSION` holds one whole number, the state format, and a newline. This one holds \
-something else, so fast-gate cannot tell which format the home is in and writes nothing there. If \
-nothing else wrote it, delete the file; the next run writes it again.",
+    explain: "`VERSION` holds one positive whole number, the state format, and at most one newline. \
+This one holds something else, so fast-gate cannot tell which format the home is in, and it writes \
+nothing there. To keep working while you look into it, point `FASTGATE_HOME` at a fresh folder. To \
+repair the home, restore a `VERSION` that names the format the home was written in; \
+`fast-gate home status` shows the format this fast-gate writes.",
+    next: Some("fast-gate home status"),
+};
+
+pub const VERSION_NOT_FILE: Code = Code {
+    id: "FG5007",
+    exit: ExitClass::CouldNotRun,
+    title: "the home's VERSION is not a regular file",
+    explain: "`VERSION` must be a plain file in the home. It is a link, a folder, a pipe or a device, \
+so fast-gate does not read it: a link could point anywhere, and a pipe could block. It writes nothing \
+to the home. Point `FASTGATE_HOME` at a fresh folder to keep working, and replace the entry with a \
+plain file that names the home's format.",
     next: Some("fast-gate home status"),
 };
 
@@ -62,6 +75,17 @@ pub const BAD_PROJECT_ID: Code = Code {
 is 1 to 64 ASCII letters, digits, `-`, `_` and `.`, starts with a letter or a digit, and is not `.` or \
 `..`, so it is one folder name on every system.",
     next: Some("fast-gate help home"),
+};
+
+pub const WRONG_KIND: Code = Code {
+    id: "FG5008",
+    exit: ExitClass::CouldNotRun,
+    title: "a home entry is not what the layout says",
+    explain: "Each entry in the home is a file or a folder, as `fast-gate help home-folder` lists. This one \
+is the other kind, or a link that points nowhere, so its owner cannot use it, and fast-gate does not \
+guess. Point `FASTGATE_HOME` at a fresh folder to keep working, and move the entry aside to repair \
+the home.",
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const STORE_OPEN: Code = Code {
@@ -99,8 +123,10 @@ pub const ALL: &[&Code] = &[
     &NO_HOME,
     &NEWER_HOME,
     &BAD_VERSION_FILE,
+    &VERSION_NOT_FILE,
     &HOME_IO,
     &BAD_PROJECT_ID,
+    &WRONG_KIND,
     &STORE_OPEN,
     &NEWER_STORE,
     &STORE_WRITE,

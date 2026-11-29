@@ -17,7 +17,7 @@ const MAX_LEN: usize = 64;
 
 impl ProjectId {
     /// The ID a config names. It must already be a safe folder name.
-    pub fn explicit(id: &str) -> crate::Result<Self> {
+    pub fn explicit(id: &str) -> fast_gate_diag::Result<Self> {
         let valid = (1..=MAX_LEN).contains(&id.len())
             && id
                 .bytes()
