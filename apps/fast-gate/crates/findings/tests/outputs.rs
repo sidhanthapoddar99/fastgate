@@ -1,6 +1,6 @@
 //! SARIF output from completed and interrupted checks.
 
-use fast_gate_findings::result::{Evidence, Requirement};
+use fast_gate_findings::result::Evidence;
 use fast_gate_findings::{Finding, Level, UnitResult, sarif};
 
 #[test]
@@ -26,9 +26,9 @@ fn sarif_locations_are_encoded_uris() {
     let mut f = Finding::new(Level::Error, "m");
     f.file = Some("dir/a b#c%.py".into());
     let files = ["dir/a b#c%.py".into()];
-    let mut evidence = Evidence::new(&files, Requirement::Files);
+    let mut evidence = Evidence::files(r, &files);
     evidence.record(&files, &files, vec![f]).expect("coverage");
-    let log = sarif::log(&[evidence.finish(r)]);
+    let log = sarif::log(&[evidence.finish()]);
     let uri = &log["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]
         ["uri"];
     assert_eq!(uri, "dir/a%20b%23c%25.py");
@@ -47,9 +47,9 @@ fn a_sarif_log_meets_the_sarif_schema() {
     f.column = Some(1);
     f.rule = Some("F401".into());
     let files = ["/outside/a b.py".into()];
-    let mut evidence = Evidence::new(&files, Requirement::Files);
+    let mut evidence = Evidence::files(ran, &files);
     evidence.record(&files, &files, vec![f]).expect("coverage");
-    let ran = evidence.finish(ran);
+    let ran = evidence.finish();
     let stopped = UnitResult::new("web-tsc", "tsc").not_run(fast_gate_diag::Diagnostic::error(
         &fast_gate_diag::codes::lint::TOOL_MISSING,
         "web-tsc: tsc could not start",
@@ -57,4 +57,31 @@ fn a_sarif_log_meets_the_sarif_schema() {
     let log = sarif::log(&[ran, stopped]);
     let errors: Vec<String> = validator.iter_errors(&log).map(|e| e.to_string()).collect();
     assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn external_evidence_needs_a_check_or_explicit_exclusion_for_every_operand() {
+    let unit = UnitResult::new("a", "ruff");
+    let paths = ["a.py".into(), "b.py".into()];
+    let mut evidence = Evidence::files(unit, &paths);
+    assert!(evidence.record(&paths, &paths[..1], Vec::new()).is_err());
+    assert!(
+        evidence
+            .record_with_exclusions(&paths, &paths[..1], &paths[..1], Vec::new())
+            .is_err()
+    );
+    assert!(
+        evidence
+            .record_with_exclusions(&paths, &paths[..1], &paths[1..], Vec::new())
+            .is_ok()
+    );
+    assert_eq!(evidence.finish().checked(), 1);
+    let empty = Evidence::files(UnitResult::new("a", "ruff"), &[]).finish();
+    assert_eq!(empty.status(), fast_gate_findings::Status::NotRun);
+    let scan = Evidence::test_scan(&[]).finish();
+    assert_eq!(scan.status(), fast_gate_findings::Status::Passed);
+    assert_eq!(
+        serde_json::to_value(&scan).expect("scan")["tool"],
+        "fast-gate"
+    );
 }

@@ -3,7 +3,7 @@
 use super::{Ctx, Watch, invoke};
 use crate::finding::Place;
 use crate::inputs::{self, Paths};
-use crate::result::{Evidence, Requirement, UnitResult};
+use crate::result::{Evidence, UnitResult};
 use crate::tool::{Argv, Discovery, Tool};
 use crate::unit::Unit;
 use fast_gate_diag::codes::lint as code;
@@ -16,8 +16,8 @@ pub(super) fn run(
     watch: &mut Watch,
     result: UnitResult,
 ) -> UnitResult {
-    match checked(unit, ctx, argv, paths, watch) {
-        Ok(evidence) => evidence.finish(result),
+    match checked(unit, ctx, argv, paths, watch, &result) {
+        Ok(evidence) => evidence.finish(),
         Err(d) => result.not_run(*d),
     }
 }
@@ -28,9 +28,10 @@ fn checked(
     argv: &Argv,
     paths: &Paths,
     watch: &mut Watch,
+    result: &UnitResult,
 ) -> invoke::Result<Evidence> {
     if unit.tool == Tool::Mypy {
-        return mypy(unit, ctx, argv, paths);
+        return mypy(unit, ctx, argv, paths, result);
     }
     let files = checked_files(unit, ctx, argv, paths)?;
     if unit.tool.discovery() != Discovery::Walks {
@@ -48,7 +49,7 @@ fn checked(
     if unit.tool == Tool::Ruff {
         verify_ruff(unit, ctx, &files, &report.sources)?;
     }
-    verified(unit, files, report)
+    verified(unit, result, files, report, &[])
 }
 
 fn verify_ruff(
@@ -73,7 +74,13 @@ fn verify_ruff(
     Ok(())
 }
 
-fn mypy(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Result<Evidence> {
+fn mypy(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    paths: &Paths,
+    result: &UnitResult,
+) -> invoke::Result<Evidence> {
     let report = invoke::check(unit, ctx, argv, &paths.given)?;
     let cwd = unit.cwd(ctx.root);
     let place = Place {
@@ -94,13 +101,15 @@ fn mypy(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Resul
             "reported a source outside the observed inputs",
         ));
     }
-    verified(unit, files, report)
+    verified(unit, result, files, report, &[])
 }
 
 fn verified(
     unit: &Unit,
+    result: &UnitResult,
     files: Vec<String>,
     report: crate::parse::Report,
+    dependencies: &[String],
 ) -> invoke::Result<Evidence> {
     if let Some(counted) = report.checked.filter(|&count| count != files.len()) {
         return Err(invoke::unreadable(
@@ -108,9 +117,9 @@ fn verified(
             &format!("checked {counted} files of the {} it listed", files.len()),
         ));
     }
-    let mut evidence = Evidence::new(&files, Requirement::Files);
+    let mut evidence = Evidence::files(result.clone(), &files);
     evidence
-        .record(&files, &files, report.findings)
+        .record_with_dependencies(&files, dependencies, report.findings)
         .map_err(|why| invoke::unreadable(unit, why))?;
     Ok(evidence)
 }

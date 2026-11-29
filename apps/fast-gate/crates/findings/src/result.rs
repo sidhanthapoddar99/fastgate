@@ -83,58 +83,103 @@ impl UnitResult {
     }
 }
 
-/// Whether zero observations can be a normal result of a completed scan.
-#[derive(Clone, Copy)]
-pub enum Requirement {
-    /// An outside checker needs at least one checked file.
-    Files,
-    /// A scan can fully examine the candidates and find no test files to measure.
-    Scan,
-}
-
-/// Coverage from actual invocations or reads. Each requested input must be accounted for once.
+/// Evidence is owned by the unit it measures. Each requested input needs a check or exclusion.
 pub struct Evidence {
+    unit: UnitResult,
     expected: BTreeSet<String>,
     answered: BTreeSet<String>,
     checked: usize,
     findings: Vec<Finding>,
     problems: Vec<Diagnostic>,
-    requirement: Requirement,
+    scan: bool,
 }
 
 impl Evidence {
-    pub fn new(paths: &[String], requirement: Requirement) -> Self {
+    pub fn files(unit: UnitResult, paths: &[String]) -> Self {
+        Self::new(unit, paths, false)
+    }
+
+    /// The built-in test-code scan can find no tests after examining all of its candidates.
+    pub fn test_scan(paths: &[String]) -> Self {
+        Self::new(UnitResult::new("test-code", "fast-gate"), paths, true)
+    }
+
+    fn new(unit: UnitResult, paths: &[String], scan: bool) -> Self {
         Self {
+            unit,
             expected: paths.iter().cloned().collect(),
             answered: BTreeSet::new(),
             checked: 0,
             findings: Vec::new(),
             problems: Vec::new(),
-            requirement,
+            scan,
         }
     }
 
-    /// Records the accepted report on these supplied files and its proved count.
+    /// Records a completed invocation, with no implicit exclusions.
     pub fn record(
         &mut self,
         files: &[String],
         checked: &[String],
         findings: Vec<Finding>,
     ) -> Result<(), &'static str> {
+        self.record_with_exclusions(files, checked, &[], findings)
+    }
+
+    /// Records exclusions individually after native coverage evidence established them.
+    pub fn record_with_exclusions(
+        &mut self,
+        files: &[String],
+        checked: &[String],
+        excluded: &[String],
+        findings: Vec<Finding>,
+    ) -> Result<(), &'static str> {
+        self.observe(files, checked, excluded, &[], findings)
+    }
+
+    /// Records a whole-program invocation with verified diagnostic paths outside its operands.
+    pub fn record_with_dependencies(
+        &mut self,
+        files: &[String],
+        dependencies: &[String],
+        findings: Vec<Finding>,
+    ) -> Result<(), &'static str> {
+        self.observe(files, files, &[], dependencies, findings)
+    }
+
+    fn observe(
+        &mut self,
+        files: &[String],
+        checked: &[String],
+        excluded: &[String],
+        dependencies: &[String],
+        findings: Vec<Finding>,
+    ) -> Result<(), &'static str> {
         let batch: BTreeSet<_> = files.iter().map(String::as_str).collect();
-        let observed: BTreeSet<_> = checked.iter().map(String::as_str).collect();
+        let observed: BTreeSet<_> = checked.iter().chain(excluded).map(String::as_str).collect();
         if batch.len() != files.len()
             || !batch
                 .iter()
                 .all(|f| self.expected.contains(*f) && !self.answered.contains(*f))
-            || observed.len() != checked.len()
-            || !observed.is_subset(&batch)
+            || observed.len() != checked.len() + excluded.len()
+            || observed != batch
         {
-            return Err("a batch contains an unexpected or repeated input");
+            return Err("a batch contains an unexpected, repeated, or unaccounted input");
         }
-        findings_fit(checked, checked.len(), &findings)?;
+        let visible: BTreeSet<_> = checked
+            .iter()
+            .chain(dependencies)
+            .map(String::as_str)
+            .collect();
+        if findings
+            .iter()
+            .filter_map(|f| f.file.as_deref())
+            .any(|p| !visible.contains(p))
+        {
+            return Err("a finding names a file outside the verified inputs");
+        }
         self.answered.extend(files.iter().cloned());
-        self.checked += observed.len();
+        self.checked += checked.len();
         self.findings.extend(findings);
         Ok(())
     }
@@ -143,11 +188,13 @@ impl Evidence {
         self.problems.push(problem);
     }
 
-    pub fn finish(self, mut unit: UnitResult) -> UnitResult {
+    pub fn finish(self) -> UnitResult {
+        let mut unit = self.unit;
         unit.status = Status::NotRun;
-        unit.files = match self.requirement {
-            Requirement::Files => self.expected.len(),
-            Requirement::Scan => self.checked,
+        unit.files = if self.scan {
+            self.checked
+        } else {
+            self.expected.len()
         };
         unit.checked = self.checked;
         unit.findings = self.findings;
@@ -164,7 +211,7 @@ impl Evidence {
                 "the report did not account for all supplied files",
             ));
         }
-        if matches!(self.requirement, Requirement::Files) && self.checked == 0 {
+        if !self.scan && self.checked == 0 {
             return unit.not_run(Diagnostic::error(
                 &lint::NO_FILES,
                 "the tool checked no file",

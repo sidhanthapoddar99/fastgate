@@ -114,9 +114,9 @@ mod tests {
         f.line = Some(1);
         f.column = Some(8);
         f.rule = Some("F401".into());
-        use crate::result::{Evidence, Requirement};
+        use crate::result::Evidence;
         let files = ["apps/api/a.py".into()];
-        let mut evidence = Evidence::new(&files, Requirement::Files);
+        let mut evidence = Evidence::files(ran, &files);
         evidence
             .record(
                 &files,
@@ -124,7 +124,7 @@ mod tests {
                 vec![f, Finding::new(Level::Warning, "run-wide")],
             )
             .expect("coverage");
-        let log = log(&[evidence.finish(ran), UnitResult::new("web-tsc", "tsc")]);
+        let log = log(&[evidence.finish(), UnitResult::new("web-tsc", "tsc")]);
         let runs = log["runs"].as_array().expect("runs");
         assert_eq!(runs.len(), 2);
         assert_eq!(runs[0]["invocations"][0]["executionSuccessful"], true);

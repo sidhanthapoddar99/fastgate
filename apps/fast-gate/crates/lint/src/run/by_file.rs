@@ -3,7 +3,7 @@
 use super::{Ctx, invoke};
 use crate::finding::Finding;
 use crate::inputs::Paths;
-use crate::result::{Evidence, Requirement, UnitResult, findings_fit};
+use crate::result::{Evidence, UnitResult, findings_fit};
 use crate::tool::{Argv, Mode};
 use crate::unit::Unit;
 use fast_gate_diag::codes::lint as code;
@@ -17,13 +17,19 @@ pub fn run(
     paths: &Paths,
     result: UnitResult,
 ) -> UnitResult {
-    match checked(unit, ctx, argv, paths) {
-        Ok(evidence) => evidence.finish(result),
+    match checked(unit, ctx, argv, paths, &result) {
+        Ok(evidence) => evidence.finish(),
         Err(d) => result.not_run(*d),
     }
 }
 
-fn checked(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Result<Evidence> {
+fn checked(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    paths: &Paths,
+    result: &UnitResult,
+) -> invoke::Result<Evidence> {
     let check = Ctx {
         mode: Mode::Check,
         ..*ctx
@@ -44,9 +50,16 @@ fn checked(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Re
     if ctx.mode != Mode::Check {
         observed.findings = write(unit, ctx, argv, &observed.files)?;
     }
-    let mut evidence = Evidence::new(&paths.tree, Requirement::Files);
+    let checked: std::collections::BTreeSet<_> = observed.files.iter().collect();
+    let excluded: Vec<_> = paths
+        .tree
+        .iter()
+        .filter(|path| !checked.contains(path))
+        .cloned()
+        .collect();
+    let mut evidence = Evidence::files(result.clone(), &paths.tree);
     evidence
-        .record(&paths.tree, &observed.files, observed.findings)
+        .record_with_exclusions(&paths.tree, &observed.files, &excluded, observed.findings)
         .map_err(|why| invoke::unreadable(unit, why))?;
     Ok(evidence)
 }

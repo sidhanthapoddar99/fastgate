@@ -164,10 +164,10 @@ mod tests {
     }
 
     fn results() -> Vec<UnitResult> {
-        use crate::result::{Evidence, Requirement};
+        use crate::result::Evidence;
 
         let files = ["a.py".into(), "b.py".into(), "c.py".into(), "d.py".into()];
-        let mut ruff = Evidence::new(&files, Requirement::Files);
+        let mut ruff = Evidence::files(UnitResult::new("api-ruff", "ruff"), &files);
         ruff.record(
             &files,
             &files,
@@ -177,16 +177,16 @@ mod tests {
             ],
         )
         .expect("ruff report");
-        let ruff = ruff.finish(UnitResult::new("api-ruff", "ruff"));
+        let ruff = ruff.finish();
         let files = ["b.py".into()];
-        let mut mypy = Evidence::new(&files, Requirement::Files);
+        let mut mypy = Evidence::files(UnitResult::new("api-mypy", "mypy"), &files);
         mypy.record(
             &files,
             &files,
             vec![finding("b.py", 1, Level::Error, "early")],
         )
         .expect("mypy report");
-        let mypy = mypy.finish(UnitResult::new("api-mypy", "mypy"));
+        let mypy = mypy.finish();
         let tsc = UnitResult::new("web-tsc", "tsc")
             .not_run(Diagnostic::error(&code::TOOL_MISSING, "no tsc"));
         vec![ruff, mypy, tsc]

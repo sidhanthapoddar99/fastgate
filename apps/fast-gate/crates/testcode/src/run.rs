@@ -5,7 +5,7 @@ use crate::lang::Lang;
 use crate::policy::{Policy, Settings};
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 use fast_gate_findings::input::{self, DirectoryIdentity, Identity};
-use fast_gate_findings::result::{Evidence, Requirement};
+use fast_gate_findings::result::Evidence;
 use fast_gate_findings::{Finding, UnitResult, pool};
 use std::path::Path;
 use std::time::Instant;
@@ -71,15 +71,15 @@ pub fn check(ctx: &Ctx<'_>) -> UnitResult {
             format!("`{path}` is not a readable project file: {e}"),
         ),
     });
-    let mut evidence = Evidence::new(&files, Requirement::Scan);
+    let mut evidence = Evidence::test_scan(&files);
     for (path, outcome) in files.iter().cloned().zip(outcomes) {
         record(&mut evidence, path, outcome);
     }
     check_stability(ctx.root, &files, &identities, dirs, &mut evidence);
-    let mut result = UnitResult::new(UNIT, TOOL);
+    let mut result = evidence.finish();
     result.version = Some(env!("CARGO_PKG_VERSION").to_owned());
     result.millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    evidence.finish(result)
+    result
 }
 
 fn inventory(root: &Path, files: &[String]) -> Vec<std::io::Result<Option<Identity>>> {
@@ -136,7 +136,9 @@ fn record(evidence: &mut Evidence, path: String, outcome: Outcome) {
         }
     };
     let files = [path];
-    if let Err(why) = evidence.record(&files, &files[..checked], found) {
+    if let Err(why) =
+        evidence.record_with_exclusions(&files, &files[..checked], &files[checked..], found)
+    {
         evidence.problem(Diagnostic::error(&code::TOOL_OUTPUT, why));
     }
 }
@@ -235,12 +237,12 @@ mod tests {
         let previous = inventory(root, &files);
         let dirs = input::directories(root, &files);
         std::fs::write(root.join("other-run.sarif"), "{}").expect("report");
-        let mut evidence = Evidence::new(&files, Requirement::Scan);
+        let mut evidence = Evidence::test_scan(&files);
         evidence
             .record(&files, &files, Vec::new())
             .expect("checked");
         check_stability(root, &files, &previous, dirs, &mut evidence);
-        let result = evidence.finish(UnitResult::new(UNIT, TOOL));
+        let result = evidence.finish();
         assert!(result.problems().is_empty(), "{:?}", result.problems());
     }
 }
