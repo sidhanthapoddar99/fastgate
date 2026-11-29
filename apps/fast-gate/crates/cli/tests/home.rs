@@ -76,9 +76,11 @@ fn a_newer_home_is_a_warning_in_status() {
 fn a_home_path_json_cannot_hold_is_fg1012_and_errors_render_lossily() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
     let s = Sample::new();
     let root = s.home.path().join(OsStr::from_bytes(b"fg-\xff"));
     std::fs::create_dir_all(&root).expect("mkdir");
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).expect("chmod");
     let run = |args: &[&str]| {
         std::process::Command::new(env!("CARGO_BIN_EXE_fast-gate"))
             .args(args)
@@ -89,11 +91,20 @@ fn a_home_path_json_cannot_hold_is_fg1012_and_errors_render_lossily() {
             .output()
             .expect("runs")
     };
+    let find = |doc: &serde_json::Value, id: &str| -> serde_json::Value {
+        doc["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|d| d["code"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {id} in {doc:#}"))
+    };
 
     let out = run(&["home", "status", "--json"]);
     assert_eq!(code(&out), 3, "{}", String::from_utf8_lossy(&out.stdout));
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG1012");
+    find(&doc, "FG1012");
     assert_eq!(
         code(&run(&["home", "status"])),
         0,
@@ -102,11 +113,10 @@ fn a_home_path_json_cannot_hold_is_fg1012_and_errors_render_lossily() {
 
     std::fs::write(root.join("VERSION"), "nope\n").expect("write");
     let out = run(&["home", "status", "--json"]);
-    assert_eq!(code(&out), 3);
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG5004");
-    let file = doc["diagnostics"][0]["location"]["file"]
+    let file = find(&doc, "FG5004")["location"]["file"]
         .as_str()
-        .expect("file");
+        .expect("file")
+        .to_owned();
     assert!(file.contains('\u{fffd}'), "{file}");
 }

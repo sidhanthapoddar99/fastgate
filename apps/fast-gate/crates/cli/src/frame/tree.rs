@@ -3,7 +3,7 @@
 //! commands.
 
 use super::spec::{Doc, EnvVar, Group, Spec};
-use super::{crash, exits};
+use super::{crash, exits, flood};
 use crate::commands;
 use clap::{Arg, ArgAction, Command};
 use std::fmt::Write;
@@ -49,7 +49,9 @@ pub fn tree() -> Command {
     for spec in commands::ALL {
         root = root.subcommand(decorate((spec.command)(), spec, spec.name));
     }
-    root = root.subcommand(crash::command());
+    root = root
+        .subcommand(crash::command())
+        .subcommand(flood::command());
     root.build();
     root
 }

@@ -58,7 +58,8 @@ impl Home {
         area.path(&self.root)
     }
 
-    /// The project's folder in a per-project entry, created when missing.
+    /// The project's folder in a per-project entry, created when missing. The folder records the
+    /// exact ID in `.project-id`; a folder that records another ID is an error, never shared.
     pub fn project_dir(&self, area: Area, project: &ProjectId) -> fast_gate_diag::Result<PathBuf> {
         if area.kind() != Kind::PerProject {
             return Err(Box::new(Diagnostic::error(
@@ -67,10 +68,40 @@ impl Home {
             )));
         }
         entry_dir(&self.path(area))?;
-        let dir = self.path(area).join(project.as_str());
+        let dir = self.path(area).join(project.folder_name());
         entry_dir(&dir)?;
+        claim(&dir, project)?;
         Ok(dir)
     }
+}
+
+/// The file in a project folder that names the project that owns it.
+pub const PROJECT_ID_FILE: &str = ".project-id";
+
+/// Records `project` in `dir`, or checks the record another process wrote first.
+fn claim(dir: &Path, project: &ProjectId) -> fast_gate_diag::Result<()> {
+    let file = dir.join(PROJECT_ID_FILE);
+    let text = format!("{project}\n");
+    if atomic::create_new(&file, text.as_bytes())?.0 {
+        return Ok(());
+    }
+    let mut found = String::new();
+    std::fs::File::open(&file)
+        .and_then(|f| std::io::Read::read_to_string(&mut std::io::Read::take(f, 128), &mut found))
+        .map_err(|e| io_error(&file, &e))?;
+    if found == text {
+        return Ok(());
+    }
+    Err(Box::new(
+        Diagnostic::error(
+            &code::PROJECT_CLASH,
+            format!(
+                "{} belongs to another project, not `{project}`",
+                dir.display()
+            ),
+        )
+        .at(Location::file(&file)),
+    ))
 }
 
 /// A home with no `VERSION` is new only when it is empty, or holds just `config.toml` and other
@@ -194,8 +225,10 @@ mod tests {
         let home = Home::open(&located(dir.path())).expect("open");
         let id = ProjectId::explicit("p").expect("id");
         let cache = home.project_dir(Area::Cache, &id).expect("cache dir");
-        assert_eq!(cache, home.root().join("cache/p"));
+        assert_eq!(cache, home.root().join("cache").join(id.folder_name()));
         assert!(cache.is_dir());
+        home.project_dir(Area::Cache, &id)
+            .expect("again, the same project");
         assert!(home.project_dir(Area::Queue, &id).is_err());
     }
 
@@ -273,5 +306,16 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o700);
+    }
+
+    #[test]
+    fn a_folder_that_records_another_project_is_refused() {
+        let dir = tempfile::tempdir().expect("temp");
+        let home = Home::open(&located(dir.path())).expect("open");
+        let id = ProjectId::explicit("p").expect("id");
+        let folder = home.project_dir(Area::Runs, &id).expect("runs");
+        std::fs::write(folder.join(PROJECT_ID_FILE), "other\n").expect("write");
+        let d = home.project_dir(Area::Runs, &id).expect_err("clash");
+        assert_eq!(d.code.id, code::PROJECT_CLASH.id);
     }
 }

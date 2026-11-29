@@ -170,7 +170,11 @@ struct Seen {
 
 /// Reads every finished file and the store until `stop`, recording anything that is not whole.
 fn read_all(root: &Path, stop: &AtomicBool, seen: &Mutex<Seen>) {
-    let dir = root.join("cache").join("concurrency");
+    let dir = root.join("cache").join(
+        ProjectId::explicit("concurrency")
+            .expect("id")
+            .folder_name(),
+    );
     let store_path = root.join(Area::Store.name());
     let mut last_count = 0;
     while !stop.load(Ordering::Relaxed) {
@@ -178,7 +182,7 @@ fn read_all(root: &Path, stop: &AtomicBool, seen: &Mutex<Seen>) {
         let mut files = 0;
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with(atomic::TEMP_PREFIX) {
+            if name.starts_with(atomic::TEMP_PREFIX) || name == ".project-id" {
                 continue;
             }
             match std::fs::read(entry.path()) {

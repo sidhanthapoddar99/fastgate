@@ -14,5 +14,12 @@ temporary name, flushed, then renamed, so a reader never sees half a file. A pro
 `project.id`, else one derived from the repository's git common folder, so every worktree of a repo
 shares it. Build folders stay beside each project, because the build tools expect them there.
 
+Repairs. fast-gate never deletes state and never advises it. fast-gate home status lists what is
+wrong as warnings and still describes the rest. To keep working while you look into a problem, point
+FASTGATE_HOME at a fresh folder. A lost or broken VERSION is repaired by restoring the two numbers
+the home was written in. An entry of the wrong kind, or a link below the home, is moved aside. A
+home other users can reach is closed with chmod -R go-rwx. A project folder records its project in
+.project-id; two projects that claim one folder need their own project.id.
+
 Related:
   fast-gate home status    where the home is and what it holds

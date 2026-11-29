@@ -115,8 +115,10 @@ pub fn version(json: bool) -> Printed {
     }
 }
 
-/// Writes the output. A closed pipe, such as `| head`, is not an error: the reader chose to stop.
-/// Any other write error exits 3 with a diagnostic on stderr.
+/// Writes the output. A closed pipe, such as `| head`, on stdout or stderr is not an error: the
+/// reader chose to stop, so fast-gate ends quietly with the exit code it already decided, never a
+/// panic. Any other write error exits 3 with a diagnostic on stderr. Nothing in the frame prints
+/// with `print!`, which panics on a closed pipe.
 pub fn write(printed: &Printed) -> u8 {
     let out = write_all(&mut io::stdout().lock(), &printed.stdout);
     let err = write_all(&mut io::stderr().lock(), &printed.stderr);

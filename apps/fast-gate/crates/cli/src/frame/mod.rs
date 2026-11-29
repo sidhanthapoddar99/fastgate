@@ -5,6 +5,7 @@ pub mod catalog;
 mod crash;
 pub mod emit;
 pub mod exits;
+mod flood;
 mod panic;
 pub mod spec;
 pub mod suggest;
@@ -66,6 +67,9 @@ fn dispatch(root: &clap::Command, m: &ArgMatches, json: bool) -> Printed {
     };
     if name == crash::NAME {
         return emit::result(json, name, Ok(crash::run(sub)));
+    }
+    if name == flood::NAME {
+        return emit::result(json, name, Ok(flood::run(sub)));
     }
     let Some(spec) = crate::commands::ALL.iter().find(|s| s.name == name) else {
         let d = Diagnostic::error(

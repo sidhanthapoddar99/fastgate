@@ -17,7 +17,7 @@
             "version",
             "this_build",
             "entries",
-            "store_schema"
+            "store"
           ],
           "properties": {
             "path": {
@@ -90,36 +90,13 @@
                       "absent",
                       "present",
                       "wrong-kind",
-                      "dangling-link"
+                      "dangling-link",
+                      "not-checked"
                     ]
                   }
                 }
               },
               "minItems": 1
-            },
-            "store_schema": {
-              "oneOf": [
-                {
-                  "type": "object",
-                  "required": [
-                    "written",
-                    "oldest"
-                  ],
-                  "properties": {
-                    "written": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "oldest": {
-                      "type": "integer",
-                      "minimum": 0
-                    }
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ]
             },
             "this_build": {
               "type": "object",
@@ -135,6 +112,54 @@
                 "oldest": {
                   "type": "integer",
                   "minimum": 1
+                }
+              }
+            },
+            "store": {
+              "type": "object",
+              "required": [
+                "state",
+                "schema",
+                "reason"
+              ],
+              "properties": {
+                "state": {
+                  "enum": [
+                    "absent",
+                    "not-set-up",
+                    "ready",
+                    "unknown"
+                  ]
+                },
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "written",
+                        "oldest"
+                      ],
+                      "properties": {
+                        "written": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "oldest": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }

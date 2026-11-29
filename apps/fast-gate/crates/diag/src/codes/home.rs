@@ -44,7 +44,7 @@ one holds other entries, so it was written by something fast-gate cannot identif
 was lost, and fast-gate does not guess the format. It writes nothing there. To keep working, point \
 `FASTGATE_HOME` at a fresh folder; to repair the home, restore a `VERSION` that names the format it \
 was written in.",
-    next: Some("fast-gate home status"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const OPEN_TO_OTHERS: Code = Code {
@@ -55,7 +55,7 @@ pub const OPEN_TO_OTHERS: Code = Code {
 output. fast-gate creates it readable by its owner only (mode 0700). This one gives other users \
 access, so they can read it or, worse, change what fast-gate trusts. Run \
 `chmod -R go-rwx` on the home folder.",
-    next: Some("fast-gate home status"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const NEWER_HOME: Code = Code {
@@ -80,7 +80,7 @@ never larger than the first. This one holds something else, so fast-gate cannot 
 nothing there. To keep working while you look into it, point `FASTGATE_HOME` at a fresh folder. To \
 repair the home, restore a `VERSION` that names the format the home was written in; \
 `fast-gate home status` shows the format this fast-gate writes.",
-    next: Some("fast-gate home status"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const VERSION_NOT_FILE: Code = Code {
@@ -91,7 +91,7 @@ pub const VERSION_NOT_FILE: Code = Code {
 so fast-gate does not read it: a link could point anywhere, and a pipe could block. It writes nothing \
 to the home. Point `FASTGATE_HOME` at a fresh folder to keep working, and replace the entry with a \
 plain file that names the home's format.",
-    next: Some("fast-gate home status"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const HOME_IO: Code = Code {
@@ -101,7 +101,7 @@ pub const HOME_IO: Code = Code {
     explain: "A file or folder in the home could not be created, read or replaced. The message names \
 the path and the operating system's reason, such as a full disk or a missing permission. Whatever \
 needed that file did not run.",
-    next: Some("fast-gate home status"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const BAD_PROJECT_ID: Code = Code {
@@ -125,6 +125,17 @@ the home.",
     next: Some("fast-gate help home-folder"),
 };
 
+pub const PROJECT_CLASH: Code = Code {
+    id: "FG5015",
+    exit: ExitClass::CouldNotRun,
+    title: "two projects claim one folder in the home",
+    explain: "Each project's folder in the home records the project ID that made it, in \
+`.project-id`. This folder records a different ID, so two projects would mix their cached results and \
+run records, and fast-gate writes nothing there. Give one of the projects its own `project.id` in \
+its `fast-gate.toml`, or move the folder aside if it is left from a project that is gone.",
+    next: Some("fast-gate help home-folder"),
+};
+
 pub const STORE_OPEN: Code = Code {
     id: "FG5010",
     exit: ExitClass::CouldNotRun,
@@ -132,7 +143,7 @@ pub const STORE_OPEN: Code = Code {
     explain: "`store.sqlite` in the home could not be opened or set up, for example because the disk \
 is full, the file is not an SQLite database, or another process held its lock past the wait. Nothing \
 was read from it or written to it.",
-    next: Some("fast-gate home status"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const NEWER_STORE: Code = Code {
@@ -142,7 +153,7 @@ pub const NEWER_STORE: Code = Code {
     explain: "The store's schema version is newer than this fast-gate knows. The schema only moves \
 forward, so this version cannot use it safely and writes nothing to it. Use the newer fast-gate, or \
 point `FASTGATE_HOME` at another folder for this one.",
-    next: Some("fast-gate --version"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const STORE_WRITE: Code = Code {
@@ -167,6 +178,7 @@ pub const ALL: &[&Code] = &[
     &HOME_IO,
     &BAD_PROJECT_ID,
     &WRONG_KIND,
+    &PROJECT_CLASH,
     &STORE_OPEN,
     &NEWER_STORE,
     &STORE_WRITE,

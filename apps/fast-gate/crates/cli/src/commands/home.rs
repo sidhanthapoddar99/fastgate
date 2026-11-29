@@ -2,8 +2,8 @@
 
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{ArgMatches, Command};
-use fast_gate_diag::{Diagnostic, codes::cli as cli_code, codes::home as code};
-use fast_gate_home::{State, Status};
+use fast_gate_diag::{Diagnostic, codes::cli as cli_code};
+use fast_gate_home::{State, Status, StoreState};
 use std::fmt::Write;
 
 pub const SPEC: Spec = Spec {
@@ -79,20 +79,12 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 
 fn status() -> Result<Outcome, Failure> {
     let located = fast_gate_home::locate()?;
-    let s = fast_gate_home::status(&located)?;
-    let mut outcome = Outcome::new().text(text(&s)).diagnostics(s.problems());
-    if let Some(v) = s.version.filter(|v| !v.usable_by(s.this_build)) {
-        outcome = outcome.diagnostic(Diagnostic::warning(
-            &code::NEWER_HOME,
-            format!(
-                "{} needs state format {} or newer; this fast-gate writes format {}",
-                s.path.display(),
-                v.oldest,
-                s.this_build.written
-            ),
-        ));
-    }
-    Ok(outcome.field("home", &s))
+    let mut s = fast_gate_home::status(&located)?;
+    let findings = std::mem::take(&mut s.findings);
+    Ok(Outcome::new()
+        .text(text(&s))
+        .diagnostics(findings)
+        .field("home", &s))
 }
 
 fn text(s: &Status) -> String {
@@ -108,12 +100,17 @@ fn text(s: &Status) -> String {
             v.written, v.oldest, s.this_build.written
         ),
     };
-    let store = match s.store_schema {
-        Some(v) => format!(
+    let store = match (s.store.state, s.store.schema) {
+        (StoreState::Ready, Some(v)) => format!(
             "schema {}, usable by schema {} and newer",
             v.written, v.oldest
         ),
-        None => "not created yet".to_owned(),
+        (StoreState::NotSetUp, _) => "not set up: no schema step has run".to_owned(),
+        (StoreState::Absent, _) => "not created yet".to_owned(),
+        _ => format!(
+            "schema unknown: {}",
+            s.store.reason.as_deref().unwrap_or("no reason given")
+        ),
     };
     let mut out = format!(
         "home: {} (from {source})\nstate: {state}\nstore: {store}\n\n",
@@ -125,6 +122,7 @@ fn text(s: &Status) -> String {
             State::Present => "present",
             State::WrongKind => "WRONG KIND",
             State::DanglingLink => "BROKEN LINK",
+            State::NotChecked => "not checked",
         };
         let _ = writeln!(out, "  {:<13} {:<11} {:<17} {}", e.name, mark, e.owner, e.holds);
     }

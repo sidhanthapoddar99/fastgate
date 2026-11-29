@@ -12,7 +12,7 @@
 
 mod migrate;
 
-pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema};
+pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schema as read_schema};
 
 use crate::home::Home;
 use crate::layout::Area;

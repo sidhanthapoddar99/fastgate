@@ -225,8 +225,6 @@ impl Outcome {
         self
     }
 
-    // Used by commands that report several diagnostics at once, such as `check`.
-    #[allow(dead_code)]
     pub fn diagnostics(mut self, ds: impl IntoIterator<Item = Diagnostic>) -> Self {
         self.diagnostics.extend(ds);
         self

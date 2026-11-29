@@ -219,6 +219,36 @@ fn text_mode_with_backtraces_on_adds_rusts_own_report() {
 }
 
 #[test]
+fn a_reader_that_stops_after_one_line_ends_fast_gate_quietly() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let s = Sample::new();
+    for json in [false, true] {
+        let mut args = vec!["__flood", "1024"];
+        if json {
+            args.push("--json");
+        }
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+            .args(&args)
+            .current_dir(s.dir.path())
+            .env_clear()
+            .env("FASTGATE_HOME", s.home.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        let mut first = String::new();
+        BufReader::new(child.stdout.take().expect("stdout"))
+            .read_line(&mut first)
+            .expect("one line");
+        assert!(!first.is_empty());
+        let out = child.wait_with_output().expect("wait");
+        assert_eq!(code(&out), 0, "{args:?}: {}", stderr(&out));
+        assert!(out.stderr.is_empty(), "{args:?}: {}", stderr(&out));
+    }
+}
+
+#[test]
 fn a_closed_pipe_is_not_a_crash() {
     use std::process::{Command, Stdio};
     let s = Sample::new();
