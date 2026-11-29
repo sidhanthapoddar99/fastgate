@@ -40,7 +40,11 @@ pub struct Allowed {
 /// Explains a dotted key, such as `defaults.tier`, `rule.paths` or `target.<name>.reaches`. A
 /// real target name, `*` and `<name>` all stand for any name; `rule[0]` is the same as `rule`.
 pub fn explain(key: &str) -> Result<Explanation, Diagnostic> {
-    let steps = steps(key);
+    let steps = steps(key).map_err(|why| {
+        Diagnostic::error(&codes::config::UNKNOWN_OPTION, why).note(
+            "a key is dotted names, such as defaults.tier, rule[0].paths or target.<name>.reaches",
+        )
+    })?;
     let found: Vec<(&'static str, Found)> = [
         ("fast-gate.toml", schema::project()),
         ("config.toml (global)", schema::global()),
@@ -83,18 +87,55 @@ fn unwrap(text: &str) -> String {
         .join("\n\n")
 }
 
-/// The dotted key's parts, with array indexes dropped: `rule[0].paths` is `rule`, `paths`.
-fn steps(key: &str) -> Vec<String> {
-    key.split('.')
-        .map(|s| {
-            s.split('[')
-                .next()
-                .unwrap_or(s)
-                .trim_matches('"')
-                .to_owned()
-        })
-        .filter(|s| !s.is_empty())
-        .collect()
+/// The dotted key's parts, with array indexes dropped: `rule[0].paths` is `rule`, `paths`. A
+/// part is a bare name of letters, digits, `-`, `_` or a `<name>` or `*` stand-in, or a name in double
+/// quotes; each may be followed by whole-number indexes. Anything else is an error, because a
+/// key read loosely could explain a key the user did not mean.
+fn steps(key: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut rest = key;
+    loop {
+        let (name, after) = segment(rest).ok_or_else(|| format!("`{key}` is not a dotted key"))?;
+        out.push(name);
+        let after = indexes(after).ok_or_else(|| {
+            format!("`{key}` has an index that is not a whole number in brackets")
+        })?;
+        match after.strip_prefix('.') {
+            Some(next) => rest = next,
+            None if after.is_empty() => return Ok(out),
+            None => {
+                return Err(format!(
+                    "`{key}` has `{after}` where a `.` or the end should be"
+                ));
+            }
+        }
+    }
+}
+
+/// One name at the start of `text`, and the text after it.
+fn segment(text: &str) -> Option<(String, &str)> {
+    if let Some(quoted) = text.strip_prefix('"') {
+        let end = quoted.find('"')?;
+        let name = &quoted[..end];
+        return (!name.is_empty()).then(|| (name.to_owned(), &quoted[end + 1..]));
+    }
+    let end = text
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '<' | '>' | '*')))
+        .unwrap_or(text.len());
+    (end > 0).then(|| (text[..end].to_owned(), &text[end..]))
+}
+
+/// The text after any `[<digits>]` at its start, or `None` for a malformed index.
+fn indexes(mut text: &str) -> Option<&str> {
+    while let Some(inner) = text.strip_prefix('[') {
+        let end = inner.find(']')?;
+        let digits = &inner[..end];
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        text = &inner[end + 1..];
+    }
+    Some(text)
 }
 
 struct Found {
@@ -234,6 +275,28 @@ mod tests {
                 .as_deref(),
             Some(crate::build::duration::PATTERN)
         );
+    }
+
+    #[test]
+    fn a_malformed_key_is_an_error() {
+        for key in [
+            "",
+            "defaults.",
+            ".defaults",
+            "defaults..tier",
+            "rule[x].paths",
+            "rule[].paths",
+            "rule[0",
+            "rule]0[",
+            "defaults.tier!",
+            "target.\"t.reaches",
+            "defaults tier",
+        ] {
+            let err = explain(key).expect_err(key);
+            assert_eq!(err.code.id, "FG2030", "{key}");
+        }
+        assert!(explain("target.\"web.app\".reaches").is_ok());
+        assert!(explain("rule[12].paths[0]").is_ok());
     }
 
     #[test]
