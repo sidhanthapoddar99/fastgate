@@ -21,6 +21,7 @@ impl Sample {
             home: tempfile::tempdir().expect("temp"),
         };
         std::fs::write(s.dir.path().join("fast-gate.toml"), CONFIG).expect("write config");
+        std::fs::write(s.dir.path().join(".gitignore"), ".git-fixture-home/\n").expect("write");
         git(s.dir.path(), &["init", "-q", "-b", "main"]);
         git(s.dir.path(), &["add", "-A"]);
         git(s.dir.path(), &["commit", "-q", "-m", "sample"]);
@@ -59,15 +60,25 @@ impl Sample {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) {
+/// Runs git in `dir` with a cleared environment: no inherited `GIT_DIR`, `GIT_WORK_TREE`,
+/// `GIT_INDEX_FILE` or any other variable, as a git hook would pass, no system or global config, and
+/// a home of its own. So a fixture can never write into the repository the tests run from.
+pub fn git(dir: &Path, args: &[&str]) {
+    let home = dir.join(".git-fixture-home");
     let ok = Command::new("git")
         .args(args)
         .current_dir(dir)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap_or(dir))
         .env("GIT_AUTHOR_NAME", "t")
         .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
         .env("GIT_COMMITTER_NAME", "t")
         .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .status()
         .expect("git runs")
         .success();
