@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod cleanup;
 mod recovery;
+mod shared;
 use cleanup::{OpenRun, clear_producers, open_run};
 use recovery::{BootId, Recovered, recover};
 
@@ -24,28 +25,6 @@ pub struct Scratch {
 }
 
 impl Scratch {
-    /// Serialize runs that use shared step outputs through the account's one private runtime.
-    pub fn lock_shared_outputs() -> fast_gate_diag::Result<Flock<File>> {
-        let root = runtime_root(&scratch_runtime()).map_err(cannot)?;
-        let path = root.join(".shared-outputs.lock");
-        let file = lock_file(&path).map_err(cannot)?;
-        let metadata = file.metadata().map_err(cannot)?;
-        if !metadata.is_file()
-            || metadata.uid() != rustix::process::geteuid().as_raw()
-            || metadata.mode() & 0o777 != 0o600
-            || metadata.nlink() != 1
-        {
-            return Err(cannot(io::Error::other(
-                "the shared output lock is not a private file",
-            )));
-        }
-        Flock::lock(file, FlockArg::LockExclusiveNonblock).map_err(|(_, error)| {
-            cannot(io::Error::other(format!(
-                "shared step outputs could not be locked: {error}"
-            )))
-        })
-    }
-
     /// Selects runtime storage when available, then sweeps and claims one exclusive run folder.
     pub fn start(
         home: &Path,
@@ -286,8 +265,16 @@ fn sweep_entry(
     if !entry.file_type()?.is_dir() {
         return Ok(());
     }
-    let path = entry.path();
-    if !claimed(&path) {
+    sweep_run(&entry.path(), boot, warnings, open_run)
+}
+
+fn sweep_run(
+    path: &Path,
+    boot: &io::Result<BootId>,
+    warnings: &mut Vec<Diagnostic>,
+    open_run: OpenRun,
+) -> io::Result<()> {
+    if !claimed(path) {
         warnings.push(
             warning(&format!(
                 "scratch folder {} has no verified fast-gate claim; skipping it",
@@ -298,19 +285,19 @@ fn sweep_entry(
         return Ok(());
     }
     match lock(&path.join(LOCK), FlockArg::LockExclusiveNonblock) {
-        Ok(_lock) => match recover(&path, boot) {
-            Ok(Recovered::Complete) => remove_run(&path, open_run),
+        Ok(_lock) => match recover(path, boot) {
+            Ok(Recovered::Complete) => remove_run(path, open_run),
             Ok(Recovered::Keep(faults)) => {
                 warnings.extend(
                     faults
                         .iter()
-                        .map(|(record, why)| kept_warning(&path, record, why)),
+                        .map(|(record, why)| kept_warning(path, record, why)),
                 );
-                clear_producers(&path, open_run)
+                clear_producers(path, open_run)
             }
             Err(why) => {
-                warnings.push(kept_warning(&path, &path, &why));
-                clear_producers(&path, open_run)
+                warnings.push(kept_warning(path, path, &why));
+                clear_producers(path, open_run)
             }
         },
         Err(e)

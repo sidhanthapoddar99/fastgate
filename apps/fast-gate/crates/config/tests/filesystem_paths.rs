@@ -118,3 +118,43 @@ fn a_literal_relative_path_can_name_an_external_file_directly() {
         p.project.path().join("Cargo.toml").to_str().unwrap()
     );
 }
+
+#[test]
+fn a_nextest_target_directory_can_be_the_project_root() {
+    let p = Setup::new(
+        &[(
+            "fast-gate.toml",
+            "[target.t]\nrunner = \"nextest\"\ntarget-dir = \".\"\n",
+        )],
+        &[],
+    );
+    let loaded = p.load(&[], &[]).expect("project root is a directory");
+    let RunKind::Nextest(settings) = &loaded.config.runs["t"].kind else {
+        panic!("nextest")
+    };
+    assert_eq!(settings.target_dir.as_deref(), Some("."));
+}
+
+#[test]
+fn a_step_glob_cannot_hide_an_undeclared_outward_link() {
+    let outside = tempfile::tempdir().expect("external tree");
+    let config = format!(
+        "{TARGET}needs = [\"prep\"]\n[step.prep]\ncommand = [\"true\"]\noutputs = [\"generated/*/item\"]\n"
+    );
+    let p = Setup::new(&[("fast-gate.toml", &config)], &[]);
+    let root = p.project.path();
+    std::fs::create_dir(root.join("generated")).expect("glob prefix");
+    symlink(outside.path(), root.join("generated/alias")).expect("outward link");
+    let faults = p.load(&[], &[]).expect_err("undeclared wildcard link");
+    assert!(faults.iter().any(|d| {
+        d.cause.contains("outside the project") && d.cause.contains("generated/alias")
+    }));
+
+    let declaration = format!(
+        "\n[external.generated]\nroot = {:?}\ntargets = [\"t\"]\n",
+        outside.path().to_str().unwrap()
+    );
+    std::fs::write(root.join("fast-gate.toml"), config + &declaration).expect("declared root");
+    p.load(&[], &[])
+        .expect("the wildcard may use the declared external root");
+}

@@ -7,6 +7,8 @@ use fast_gate_diag::{Diagnostic, codes};
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
+mod glob;
+
 /// One external tree and the checks that read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExternalInput {
@@ -54,7 +56,15 @@ impl<'a> Paths<'a> {
         let form = if different_cwd {
             &resolved
         } else {
-            resolved.strip_prefix(&self.root).unwrap_or(&resolved)
+            resolved
+                .strip_prefix(&self.root)
+                .map_or(resolved.as_path(), |relative| {
+                    if relative.as_os_str().is_empty() {
+                        Path::new(".")
+                    } else {
+                        relative
+                    }
+                })
         };
         form.to_str()
             .filter(|value| !value.is_empty())
@@ -96,6 +106,9 @@ impl<'a> Paths<'a> {
             }
             None => (self.literal(key)?, String::new()),
         };
+        if !suffix.is_empty() {
+            self.check_glob_links(&base, &suffix)?;
+        }
         let parent = base.strip_prefix(&self.root).unwrap_or(&base);
         let pattern = if suffix.is_empty() {
             parent.to_path_buf()

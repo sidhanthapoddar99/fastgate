@@ -216,12 +216,13 @@ fn a_shared_step_output_requires_the_accounts_output_lock() {
     let s = Sample::new();
     let outside = tempfile::tempdir().expect("external root");
     let output = outside.path().join("built");
+    let root = s.dir.path();
+    std::fs::create_dir(root.join("generated")).expect("glob prefix");
+    std::os::unix::fs::symlink(outside.path(), root.join("generated/alias")).expect("shared alias");
     let config = format!(
         "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"prep\"]\n\
-         [step.prep]\ncommand = [\"touch\", {:?}]\noutputs = [{:?}]\n\
+         [step.prep]\ncommand = [\"touch\", \"generated/alias/built\"]\noutputs = [\"generated/*/built\"]\n\
          [external.registry]\nroot = {:?}\ntargets = [\"t\"]\n",
-        output.to_str().unwrap(),
-        output.to_str().unwrap(),
         outside.path().to_str().unwrap()
     );
     std::fs::write(s.dir.path().join("fast-gate.toml"), config).expect("config");
@@ -246,8 +247,13 @@ fn a_shared_step_output_requires_the_accounts_output_lock() {
     assert!(!output.exists());
     drop(lock);
     let (passed, out) = s.json(&["run", "t"]);
-    assert_eq!(code(&out), 0, "{passed}");
-    assert!(output.is_file());
+    if common::guard_off() {
+        assert_eq!(code(&out), 3, "{passed}");
+        assert!(!output.exists());
+    } else {
+        assert_eq!(code(&out), 0, "{passed}");
+        assert!(output.is_file());
+    }
 }
 
 #[test]
