@@ -21,8 +21,7 @@ impl Studio {
         assert!(
             root.join("scripts/common/targets.sh").is_file()
                 && root.join("fast-gate.toml").is_file(),
-            "{} is no Studio checkout with a fast-gate.toml; set FASTGATE_PARITY_STUDIO",
-            root.display()
+            "FASTGATE_PARITY_STUDIO must name a Studio checkout with a fast-gate.toml"
         );
         Self { root }
     }
@@ -115,10 +114,18 @@ pub fn read_only_git(dir: &Path, args: &[&str]) -> Vec<u8> {
         .args(args)
         .output()
         .expect("git runs");
+    let operation = match args.first().copied() {
+        Some("rev-parse") => "git rev-parse",
+        Some("diff") => "git diff",
+        Some("ls-files") => "git ls-files",
+        Some("log") => "git log",
+        Some("diff-tree") => "git diff-tree",
+        _ => "read-only Git command",
+    };
     assert!(
         out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
+        "{operation} exited {:?}",
+        out.status.code()
     );
     out.stdout
 }
@@ -154,10 +161,25 @@ pub fn in_child(name: &str, body: impl FnOnce()) {
         .output()
         .expect("the test binary runs");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    print!("{stdout}");
     assert!(
         out.status.success() && stdout.contains("1 passed"),
-        "the child for {name} failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
+        "the parity test child did not pass (exit {:?})",
+        out.status.code()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_git_reports_only_the_operation_and_exit() {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let failed = std::panic::catch_unwind(|| {
+            read_only_git(dir.path(), &["rev-parse", "private-test-token"])
+        })
+        .expect_err("no Git repository");
+        let message = failed.downcast::<String>().expect("failure message");
+        assert_eq!(*message, "git rev-parse exited Some(128)");
+    }
 }

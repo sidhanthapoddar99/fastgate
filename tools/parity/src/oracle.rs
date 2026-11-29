@@ -71,7 +71,7 @@ pub fn run_cases_with(studio: &Path, targets: Option<&Path>, cases: &[Vec<String
         for p in case {
             assert!(
                 !p.contains(['\t', '\n']),
-                "the oracle cannot take the path {p:?}"
+                "the oracle cannot take a path containing a tab or line break"
             );
         }
         text.push_str(&case.join("\t"));
@@ -98,7 +98,7 @@ pub fn run_checks(studio: &Path, rung: &str, cases: &[Vec<String>]) -> Vec<BTree
     for case in cases {
         assert!(
             case.iter().all(|p| !p.contains(['\t', '\n'])),
-            "the oracle cannot take {case:?}"
+            "the oracle cannot take a path containing a tab or line break"
         );
         text.push_str(&case.join("\t"));
         text.push('\n');
@@ -110,20 +110,18 @@ pub fn run_checks(studio: &Path, rung: &str, cases: &[Vec<String>]) -> Vec<BTree
         studio.as_os_str(),
         file.as_os_str(),
     ]);
-    let answers: Vec<BTreeSet<String>> = out
-        .lines()
-        .map(|line| {
-            let mut fields = line.split('\t');
-            let status = fields.next().unwrap_or("");
-            assert_eq!(
-                status, "units",
-                "the oracle returned an unknown check selection status"
-            );
-            fields.filter(|f| !f.is_empty()).map(String::from).collect()
-        })
-        .collect();
+    let answers: Vec<BTreeSet<String>> = out.lines().map(parse_checks).collect();
     assert_eq!(answers.len(), cases.len(), "the oracle answered every case");
     answers
+}
+
+fn parse_checks(line: &str) -> BTreeSet<String> {
+    let mut fields = line.split('\t');
+    assert!(
+        fields.next() == Some("units"),
+        "the oracle returned an unknown check selection status"
+    );
+    fields.filter(|f| !f.is_empty()).map(String::from).collect()
 }
 
 /// Studio's answer in a real git repo, with Studio's own changed_paths, and the paths it counted.
@@ -145,4 +143,19 @@ pub fn run_repo(studio: &Path, repo: &Path, reference: &str) -> (Answer, Vec<Str
         .map(String::from)
         .collect();
     (answer, paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_check_status_does_not_echo_the_received_field() {
+        let failed = std::panic::catch_unwind(|| parse_checks("private-test-token\tother"))
+            .expect_err("bad status");
+        assert_eq!(
+            failed.downcast_ref::<&str>().copied(),
+            Some("the oracle returned an unknown check selection status")
+        );
+    }
 }

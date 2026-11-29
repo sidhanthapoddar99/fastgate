@@ -31,8 +31,8 @@ fn fixture_git(dir: &Path, args: &[&str]) {
         .expect("git runs");
     assert!(
         out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
+        "fixture Git command exited {:?}",
+        out.status.code()
     );
 }
 
@@ -220,8 +220,8 @@ fn check_4_passes_under_a_calling_hooks_git_dir() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
+        "the calling-hook fixture child did not pass (exit {:?})",
+        out.status.code()
     );
 }
 
