@@ -277,10 +277,12 @@ fn quiet(cmd: &mut Command) -> bool {
 }
 
 fn quiet_until(cmd: &mut Command, timeout: Duration) -> bool {
-    let Ok(mut child) = cmd.stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
+    let end = Instant::now() + timeout;
+    let mut command = std::mem::replace(cmd, Command::new("/bin/false"));
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    let Ok(mut child) = crate::launch::spawn_bounded(command, timeout) else {
         return false;
     };
-    let end = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return status.success(),

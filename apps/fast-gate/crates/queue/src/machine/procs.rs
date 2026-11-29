@@ -47,16 +47,9 @@ pub fn group_presence(pid: u32, start: u64) -> crate::store::Presence {
     match rustix::process::test_kill_process_group(p) {
         Err(rustix::io::Errno::SRCH) => Presence::Absent,
         Err(e) => Presence::Unknown(format!("process group {pid} cannot be probed: {e}")),
-        Ok(()) => match super::group::leader_running(pid, start) {
-            Ok(true) => Presence::Present,
-            Ok(false) if start_of(pid).is_some_and(|seen| seen != start && start != 0) => {
-                Presence::Absent
-            }
-            Ok(false) => match super::group::members_of(p) {
-                Ok(members) if members.is_empty() => Presence::Absent,
-                Ok(_) => Presence::Present,
-                Err(why) => Presence::Unknown(why),
-            },
+        Ok(()) => match super::group::leader_reused(pid, start) {
+            Ok(true) => Presence::Absent,
+            Ok(false) => Presence::Present,
             Err(why) => Presence::Unknown(why),
         },
     }

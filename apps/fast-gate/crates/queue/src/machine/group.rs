@@ -41,7 +41,7 @@ pub(crate) fn within(
         if pid == leader {
             return Ok(!task.zombie && task.started == started);
         }
-        if task.parent < 2 || shared(pid, &task, &root, &BTreeMap::new())? {
+        if task.parent < 2 || shared(pid, &task, leader, &root, &BTreeMap::new())? {
             break;
         }
         pid = task.parent;
@@ -49,12 +49,8 @@ pub(crate) fn within(
     Ok(false)
 }
 
-pub(crate) fn members_of(group: Pid) -> Result<Vec<u32>, String> {
-    Ok(processes()?
-        .into_iter()
-        .filter(|(_, task)| !task.zombie && task.group == group.as_raw_nonzero().get())
-        .map(|(pid, _)| pid)
-        .collect())
+pub(crate) fn leader_reused(pid: u32, start: u64) -> Result<bool, String> {
+    task_of(pid).map(|task| start != 0 && task.is_some_and(|t| t.started != start))
 }
 
 pub(crate) fn members(markers: &Path, direct: u32) -> Result<BTreeMap<u32, u64>, String> {
@@ -63,18 +59,35 @@ pub(crate) fn members(markers: &Path, direct: u32) -> Result<BTreeMap<u32, u64>,
     let processes = processes()?;
     let mut out = BTreeMap::new();
     for (&pid, task) in &processes {
-        if pid == me || (task.group != group && task.parent != me) {
+        if pid == me || (task.group != group && !descends_from(task, me, &processes)) {
             continue;
         }
         if task.zombie {
             if task.parent == me && pid != direct {
                 reap_adopted(pid);
             }
-        } else if !shared(pid, task, markers, &processes)? {
+        } else if !shared(pid, task, me, markers, &processes)? {
             out.insert(pid, task.started);
         }
     }
     Ok(out)
+}
+
+fn descends_from(task: &Task, root: u32, tasks: &BTreeMap<u32, Task>) -> bool {
+    let mut task = *task;
+    for _ in 0..tasks.len() {
+        if task.parent == root {
+            return true;
+        }
+        let Some(parent) = tasks.get(&task.parent) else {
+            return false;
+        };
+        if parent.started > task.started {
+            return false;
+        }
+        task = *parent;
+    }
+    false
 }
 
 fn reap_adopted(pid: u32) {
@@ -92,7 +105,9 @@ pub(crate) fn signal(markers: &Path, direct: u32, sig: Signal) -> Result<(), Str
             Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
         };
         let Some(task) = task_of(pid)? else { continue };
-        if task.started != started || shared(pid, &task, markers, &BTreeMap::new())? {
+        if task.started != started
+            || shared(pid, &task, std::process::id(), markers, &BTreeMap::new())?
+        {
             continue;
         }
         match pidfd_send_signal(&fd, sig) {
@@ -165,6 +180,11 @@ struct Task {
 }
 
 fn processes() -> Result<BTreeMap<u32, Task>, String> {
+    crate::bounded_io::with_deadline(|| processes_now().map_err(io::Error::other))
+        .map_err(|e| format!("process group listing could not finish: {e}"))
+}
+
+fn processes_now() -> Result<BTreeMap<u32, Task>, String> {
     let mut out = BTreeMap::new();
     let end = Instant::now() + crate::bounded_io::READ_TIMEOUT;
     for entry in std::fs::read_dir("/proc").map_err(|e| format!("/proc: {e}"))? {
@@ -179,7 +199,7 @@ fn processes() -> Result<BTreeMap<u32, Task>, String> {
         else {
             continue;
         };
-        if let Some(task) = task_of(pid)? {
+        if let Some(task) = task_with(pid, crate::bounded_io::text_now)? {
             out.insert(pid, task);
         }
     }
@@ -187,8 +207,15 @@ fn processes() -> Result<BTreeMap<u32, Task>, String> {
 }
 
 fn task_of(pid: u32) -> Result<Option<Task>, String> {
+    task_with(pid, crate::bounded_io::text)
+}
+
+fn task_with(
+    pid: u32,
+    read: impl FnOnce(&Path) -> io::Result<String>,
+) -> Result<Option<Task>, String> {
     let path = PathBuf::from(format!("/proc/{pid}/stat"));
-    let stat = match crate::bounded_io::text(&path) {
+    let stat = match read(&path) {
         Ok(stat) => stat,
         Err(e) if super::procs::vanished(&e) => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -214,11 +241,12 @@ fn task_of(pid: u32) -> Result<Option<Task>, String> {
 fn shared(
     pid: u32,
     task: &Task,
+    run_group: u32,
     markers: &Path,
     tasks: &BTreeMap<u32, Task>,
 ) -> Result<bool, String> {
     let group = task.group as u32;
-    if group == 0 || group == std::process::id() {
+    if group == 0 || group == run_group {
         return Ok(false);
     }
     let text = match crate::bounded_io::text(&markers.join(format!("{group}.share"))) {

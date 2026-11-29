@@ -76,56 +76,77 @@ fn shared_fallback(argv: &[OsString], markers: &std::ffi::OsStr) -> Command {
     command
 }
 
-/// The waiting phase ends when either the placed worker or the monotonic watchdog takes
-/// the decision directory. A late worker cannot start after the watchdog takes it.
+/// Both processes use a boot deadline. The watcher is active before a job can be submitted.
 const SHARED_WATCH: &str = r#"
-    unit=$1 expected=$2 deadline=$3 entry=$4
+    unit=$1 expected=$2 ticks=$3 entry=$4
     shift 4
     manager=()
     while [[ "$1" != -- ]]; do manager+=("$1"); shift; done
     shift
-    gate=$(mktemp -d "${TMPDIR:-/tmp}/fastgate-shared.XXXXXXXXXX") || exit 3
-    exec 3<&0
-    "${manager[@]}" -- /bin/bash -p -c "$entry" fastgate-placement "$gate" "$expected" "$@" <&3 3<&- &
-    scope=$!
-    exec 3<&-
+    gate=$(mktemp -d "/tmp/fastgate-shared.XXXXXXXXXX") || exit 3
+    printf '%s\n' "$entry" > "$gate/entry" || { rm -r -- "$gate"; exit 3; }
+    now() {
+        read -r uptime _ </proc/uptime || return 1
+        printf '%s' "$((10#${uptime%.*} * 100 + 10#${uptime#*.}))"
+    }
+    start=$(now) || { rm -r -- "$gate"; exit 3; }
+    deadline=$((start + ticks))
+    wrapper=$BASHPID
+    expire() {
+        if [[ -n $scope ]]; then kill -KILL "$scope" 2>/dev/null; fi
+        wait "$watcher" 2>/dev/null
+        printf '%s\n' 'the shared scope did not start before its deadline' >&2
+        rm -r -- "$gate"
+        exit 3
+    }
+    trap expire USR1
     (
-        sleep "$deadline" &
-        timer=$!
-        trap 'kill "$timer" 2>/dev/null; exit' TERM
-        wait "$timer" || exit
-        if ln -sT expired "$gate/decision" 2>/dev/null; then
-            kill -TERM "$scope" 2>/dev/null
-            timeout 4s systemctl --user stop --no-block "$unit"
-            kill -KILL "$scope" 2>/dev/null
-        fi
+        while :; do
+            phase=$(readlink "$gate/decision")
+            if [[ $phase == placed-* ]]; then
+                pid=${phase#placed-}
+                # The script validated this close-on-exec descriptor before reporting placement.
+                # The parent waits for the scope status, so an exit before exec cannot pass.
+                if [[ -d /proc/$pid/fd && -r /proc/$pid/stat &&
+                      "$(readlink /proc/$pid/fd/255)" != "$gate/entry" ]]; then
+                    exit
+                fi
+            fi
+            current=$(now) || current=$deadline
+            if ((current >= deadline)); then
+                kill -USR1 "$wrapper" 2>/dev/null
+                timeout -k 1s 4s systemctl --user stop --no-block "$unit"
+                exit
+            fi
+            sleep 0.01
+        done
     ) </dev/null >/dev/null 2>&1 &
     watcher=$!
-    trap 'kill -TERM "$scope" 2>/dev/null' TERM INT HUP
+    exec 3<&0
+    "${manager[@]}" -- /bin/bash -p "$gate/entry" "$gate" "$expected" "$deadline" "$@" <&3 3<&- &
+    scope=$!
+    exec 3<&-
     wait "$scope"
     result=$?
-    if [[ "$(readlink "$gate/decision")" == expired ]]; then
-        wait "$watcher"
-        printf '%s\n' 'the shared scope did not start before its deadline' >&2
+    kill -TERM "$watcher" 2>/dev/null
+    wait "$watcher" 2>/dev/null
+    if [[ "$(readlink "$gate/decision")" != placed-* ]]; then
+        timeout -k 1s 4s systemctl --user stop --no-block "$unit" </dev/null >/dev/null 2>&1
         result=3
-    else
-        kill -TERM "$watcher" 2>/dev/null
-        wait "$watcher" 2>/dev/null
-        if [[ "$(readlink "$gate/decision")" != started ]]; then
-            timeout 4s systemctl --user stop --no-block "$unit" </dev/null >/dev/null 2>&1
-            result=3
-        fi
     fi
-    rm -rf -- "$gate"
+    rm -r -- "$gate"
     exit "$result"
 "#;
 
 const SHARED_ENTRY: &str = r#"
-    gate=$1 expected=$2
-    shift 2
+    gate=$1 expected=$2 deadline=$3
+    shift 3
     IFS= read -r cgroup </proc/self/cgroup || exit 3
     [[ "$cgroup" == "0::$expected" ]] || exit 3
-    ln -sT started "$gate/decision" 2>/dev/null || exit 3
+    [[ "$(readlink /proc/$$/fd/255)" == "$gate/entry" ]] || exit 3
+    read -r uptime _ </proc/uptime || exit 3
+    ((10#${uptime%.*} * 100 + 10#${uptime#*.} < deadline)) || exit 3
+    ln -sT "placed-$$" "$gate/decision" 2>/dev/null || exit 3
     exec -- "$@"
 "#;
 
@@ -152,7 +173,7 @@ fn systemd_shared(argv: &[OsString]) -> Command {
         .arg(format!("--unit={unit}"));
     keep_runtime(&mut systemd);
 
-    shared_wrapper(argv, &systemd, &unit, &expected, "20")
+    shared_wrapper(argv, &systemd, &unit, &expected, "2000")
 }
 
 fn shared_wrapper(
@@ -211,7 +232,7 @@ mod tests {
             &pending,
             "fastgate-test-pending.scope",
             &expected,
-            "0.1",
+            "10",
         );
         assert_eq!(command.status().expect("pending start").code(), Some(3));
         assert!(!marker.exists(), "the unplaced payload never executes");
@@ -231,7 +252,7 @@ mod tests {
             &manager,
             "fastgate-test-placed.scope",
             &expected,
-            "0.2",
+            "20",
         );
         assert!(cmd.status().expect("placed launch").success());
     }

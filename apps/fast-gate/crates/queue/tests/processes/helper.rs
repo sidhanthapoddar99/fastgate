@@ -244,7 +244,7 @@ pub fn run_helper() {
                 fast_gate_queue::Ended::Exited(s) if s.success()));
         }
         "Shared" => {
-            let (shared, detached) = start_shared_pair();
+            let (shared, detached) = start_shared_pair(&root);
             let cmd = [
                 "sh".into(),
                 "-c".into(),
@@ -343,9 +343,15 @@ fn claim(q: &Queue, req: Request, root: &Path, run: &str) {
 }
 
 #[allow(clippy::zombie_processes)]
-fn start_shared_pair() -> (u32, u32) {
+fn start_shared_pair(root: &Path) -> (u32, u32) {
     // Intentionally leave children to the subreaper and the test's pinned cleanup.
-    let shared = fast_gate_queue::scope::shared(&["sleep".into(), "60".into()])
+    let command = [
+        "sh".into(),
+        "-c".into(),
+        "setsid sh -c 'echo $$ > shared-child-pid; exec sleep 60' & exec sleep 60".into(),
+    ];
+    let shared = fast_gate_queue::scope::shared(&command)
+        .current_dir(root)
         .spawn()
         .expect("shared process");
     let detached = Command::new("setsid")

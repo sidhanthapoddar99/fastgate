@@ -61,7 +61,7 @@ pub(crate) fn text(path: &Path) -> io::Result<String> {
     with_deadline(move || text_now(&path))
 }
 
-fn text_now(path: &Path) -> io::Result<String> {
+pub(crate) fn text_now(path: &Path) -> io::Result<String> {
     let flags = rustix::fs::OFlags::RDONLY
         | rustix::fs::OFlags::NOFOLLOW
         | rustix::fs::OFlags::NONBLOCK

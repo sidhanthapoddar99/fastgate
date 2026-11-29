@@ -12,7 +12,7 @@
 //! last `end <wait status>`. A missing `end` means the command's end is not known.
 
 use super::ack::AckFile;
-use super::handoff::Handoff;
+use super::handoff::{ExecProof, Handoff};
 use super::{Watch, ack_name};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
@@ -108,7 +108,6 @@ pub(super) fn args(
         tree.arg(),
         seq.to_string().into(),
         recovery.map_or_else(|| "-".into(), |p| p.as_os_str().to_owned()),
-        "--".into(),
     ]
 }
 
@@ -120,6 +119,7 @@ pub(super) struct Call {
     pub(super) watch: Option<Watch>,
     pub(super) tree: Tree,
     recovery: Option<PathBuf>,
+    executable: Vec<OsString>,
     command: Vec<OsString>,
 }
 
@@ -133,13 +133,18 @@ impl Call {
             tree,
             seq,
             recovery,
-            sep,
-            command @ ..,
+            width,
+            rest @ ..,
         ] = args
         else {
             return None;
         };
-        if sep != "--" || command.is_empty() {
+        let width: usize = width.to_str()?.parse().ok()?;
+        let (executable, rest) = rest.split_at_checked(width)?;
+        let [sep, command @ ..] = rest else {
+            return None;
+        };
+        if sep != "--" || command.is_empty() || executable.is_empty() {
             return None;
         }
         let floor: u64 = floor.to_str()?.parse().ok()?;
@@ -159,6 +164,7 @@ impl Call {
             }),
             tree: Tree::parse(tree)?,
             recovery: (recovery != "-").then(|| PathBuf::from(recovery)),
+            executable: executable.to_vec(),
             command: command.to_vec(),
         })
     }
@@ -168,6 +174,11 @@ impl Call {
 /// command's code, or 128 plus the signal that ended it; 3 after a cancel, or when it cannot write
 /// its acknowledgement or watch; 2 for a malformed call; 127 when the command cannot be started.
 pub fn launcher(args: &[OsString]) -> i32 {
+    if let Some((entry, rest)) = args.split_first()
+        && entry == super::handoff::PAYLOAD
+    {
+        return super::handoff::run(rest);
+    }
     let Some(call) = Call::parse(args) else {
         return 2;
     };
@@ -199,7 +210,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
     let Attached {
         mut child,
         _markers,
-        handoff,
+        proof,
     } = match call.start(&store, &asked) {
         Ok(Some(attached)) => attached,
         Ok(None) => {
@@ -211,6 +222,22 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     };
+    match proof.confirm() {
+        Ok(true) => {}
+        Ok(false) => {
+            super::handoff::stop(child);
+            let _ = ack.line("failed the payload executable could not be started");
+            return 3;
+        }
+        Err(why) => {
+            super::handoff::stop(child);
+            let _ = ack.line("unknown");
+            let _ = ack.line(&format!(
+                "trouble the payload exec could not be confirmed: {why}"
+            ));
+            return 3;
+        }
+    }
     let pid = child.id();
     let (line, troubled) = match procs::start_of(pid) {
         Some(start) => (format!("started {pid} {start}"), false),
@@ -223,7 +250,6 @@ pub fn launcher(args: &[OsString]) -> i32 {
         &mut child,
         &mut ack,
         &asked,
-        &handoff,
         troubled || !written,
     )
 }
@@ -231,7 +257,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
 struct Attached {
     child: Child,
     _markers: Option<std::fs::File>,
-    handoff: Handoff,
+    proof: ExecProof,
 }
 
 impl Call {
@@ -307,8 +333,8 @@ impl Call {
     }
 
     fn spawn_payload(&self) -> Result<Attached, String> {
-        let mut handoff = Handoff::prepare(&self.ack).map_err(|e| e.to_string())?;
-        let mut cmd = handoff.command(&self.command);
+        let handoff = Handoff::prepare(&self.ack).map_err(|e| e.to_string())?;
+        let mut cmd = handoff.command(&self.executable, &self.command);
         let markers = if self.tree == Tree::Group {
             let path = crate::machine::group::markers(&self.ack);
             std::fs::create_dir(&path).map_err(|e| format!("shared marker folder: {e}"))?;
@@ -322,16 +348,19 @@ impl Call {
         } else {
             None
         };
-        let mut child = super::handoff::spawn(cmd).map_err(|e| e.to_string())?;
-        if let Err(e) = handoff.allow() {
-            let _ = child.kill();
-            let _ = std::thread::Builder::new().spawn(move || child.wait());
-            return Err(e.to_string());
-        }
+        let child =
+            super::handoff::spawn(cmd, super::handoff::SPAWN_TIMEOUT).map_err(|e| e.to_string())?;
+        let proof = match handoff.authorize(child.id()) {
+            Ok(proof) => proof,
+            Err(e) => {
+                super::handoff::stop(child);
+                return Err(e.to_string());
+            }
+        };
         Ok(Attached {
             child,
             _markers: markers,
-            handoff,
+            proof,
         })
     }
 
@@ -382,7 +411,7 @@ mod tests {
             1,
             None,
         );
-        v.push("true".into());
+        v.extend(["1", "/bin/true", "--", "true"].map(Into::into));
         let call = Call::parse(&v).expect("parses");
         assert_eq!(call.tree, Tree::Slice("/sys/x".into()));
         assert_eq!(call.watch, None);

@@ -213,12 +213,15 @@ fn fallback_cleans_detached_descendants_and_spares_commands_from_scope_shared() 
     let detached_fd = procs::pin(detached).expect("pin the detached test process");
     let escaped_shared = await_line(&root.join("shared-detached-pid"));
     let escaped_fd = procs::pin(escaped_shared).expect("pin the daemonizing shared process");
+    let foreground_child = await_line(&root.join("shared-child-pid"));
+    let foreground_fd = procs::pin(foreground_child).expect("pin the escaped foreground worker");
     let result = started.wait();
     let shared_still_alive = procs::exited_within(&shared_fd, Duration::ZERO) == Ok(false);
     let detached_gone = procs::exited_within(&detached_fd, Duration::from_secs(1)) == Ok(true);
     // These pidfds refer only to the two disposable commands created by this test.
     let escaped_gone = procs::exited_within(&escaped_fd, Duration::from_secs(1)) == Ok(true);
-    for fd in [shared_fd, detached_fd, escaped_fd] {
+    let foreground_gone = procs::exited_within(&foreground_fd, Duration::from_secs(1)) == Ok(true);
+    for fd in [shared_fd, detached_fd, escaped_fd, foreground_fd] {
         let _ = rustix::process::pidfd_send_signal(&fd, rustix::process::Signal::KILL);
     }
     let finished = result.expect("the fallback completes");
@@ -232,7 +235,11 @@ fn fallback_cleans_detached_descendants_and_spares_commands_from_scope_shared() 
         "a shared command that daemonizes leaves the marked group"
     );
     assert!(
-        finished.left >= 2,
+        foreground_gone,
+        "an escaped child is observed even while its shared parent lives"
+    );
+    assert!(
+        finished.left >= 3,
         "both detached descendants were observed"
     );
 }

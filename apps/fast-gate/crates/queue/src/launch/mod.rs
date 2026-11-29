@@ -15,6 +15,7 @@
 
 mod ack;
 mod handoff;
+pub(crate) use handoff::spawn as spawn_bounded;
 mod launcher;
 mod supervise;
 mod wait;
@@ -171,7 +172,8 @@ impl Lease {
         let mut cmd = self.command(slice, cap, ack, argv)?;
         setup(&mut cmd);
         let program = cmd.get_program().to_owned();
-        let mut child = handoff::spawn(cmd).map_err(|e| not_started(&program, &e))?;
+        let mut child =
+            handoff::spawn(cmd, handoff::SPAWN_TIMEOUT).map_err(|e| not_started(&program, &e))?;
         if let Err(e) = AckFile::authorize(ack, self.record().ticket.seq) {
             let _ = child.kill();
             let _ = std::thread::Builder::new().spawn(move || child.wait());
@@ -303,7 +305,11 @@ fn launcher_argv(
             vec![exe.into_os_string(), LAUNCHER.into()]
         }
     };
+    let prefix = out.clone();
     out.extend(tail);
+    out.push(prefix.len().to_string().into());
+    out.extend(prefix);
+    out.push("--".into());
     out.extend(argv.iter().cloned());
     Ok(out)
 }

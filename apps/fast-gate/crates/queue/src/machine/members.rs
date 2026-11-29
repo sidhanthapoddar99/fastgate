@@ -14,6 +14,12 @@ const PASSES: usize = 16;
 /// The process IDs in the cgroup at `dir` and every cgroup below it. A cgroup that is gone holds
 /// none.
 pub fn members(dir: &Path) -> Result<BTreeSet<u32>, String> {
+    let owned = dir.to_owned();
+    crate::bounded_io::with_deadline(move || members_now(&owned).map_err(std::io::Error::other))
+        .map_err(|e| format!("{} could not be scanned: {e}", dir.display()))
+}
+
+fn members_now(dir: &Path) -> Result<BTreeSet<u32>, String> {
     let mut out = BTreeSet::new();
     match std::fs::symlink_metadata(dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
@@ -26,7 +32,7 @@ pub fn members(dir: &Path) -> Result<BTreeSet<u32>, String> {
 
 fn walk(dir: &Path, out: &mut BTreeSet<u32>) -> Result<(), String> {
     let procs = dir.join("cgroup.procs");
-    match crate::bounded_io::text(&procs) {
+    match crate::bounded_io::text_now(&procs) {
         Ok(text) => {
             for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
                 let pid = line

@@ -8,7 +8,6 @@ use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// How the command's start went, the acknowledgement's first line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,17 +36,21 @@ pub(super) fn reserve_ack(
     store: &Store,
     registration: &Registration,
 ) -> fast_gate_diag::Result<PathBuf> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let parent = std::path::absolute(store.dir("launch"))
         .map_err(|e| crate::store::io(store.root(), "resolved", &e))?;
+    let uuid = Path::new("/proc/sys/kernel/random/uuid");
     loop {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!(
-            "{}+{:x}-{:x}-{n:x}.ack",
-            registration.run,
-            std::process::id(),
-            crate::model::now_ms()
-        );
+        let nonce =
+            crate::bounded_io::text(uuid).map_err(|e| crate::store::io(uuid, "read", &e))?;
+        let nonce = nonce.trim();
+        if nonce.len() != 36 || !nonce.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return Err(crate::store::io(
+                uuid,
+                "read",
+                &std::io::Error::other("invalid launch nonce"),
+            ));
+        }
+        let name = format!("{}+{nonce}.ack", registration.run);
         let path = parent.join(name);
         match AckFile::create(&path) {
             Ok(mut file) => {

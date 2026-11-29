@@ -1,93 +1,125 @@
-//! A timed spawn starts a short gate process. It cannot enter the payload until the caller
-//! commits the handoff. Dropping a pending handoff revokes it even if spawn returns much later.
+//! A little gate process waits for the final admission decision. Its close-on-exec socket
+//! tells the launcher when executable lookup and exec have finished.
 
-use std::io;
-use std::path::{Path, PathBuf};
+use std::ffi::{OsStr, OsString};
+use std::io::{self, Read, Write};
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-const START: &str = r#"
-    gate=$1
-    shift
-    for ((i=0; i<1000; i++)); do
-        [[ -d "$gate" ]] || exit 3
-        if [[ -f "$gate/allow" ]]; then
-            shopt -s execfail
-            if command -v -- "$1" >/dev/null 2>&1; then
-                exec -- "$@"
-            fi
-            : > "$gate/exec-failed"
-            exit 3
-        fi
-        sleep 0.01
-    done
-    exit 3
-"#;
+pub(super) const PAYLOAD: &str = "--fastgate-payload";
+pub(crate) const SPAWN_TIMEOUT: Duration = Duration::from_secs(3);
+const POLL: Duration = Duration::from_millis(5);
 
-enum Phase {
-    Waiting(PathBuf),
-    Allowed(PathBuf),
+pub(super) struct Handoff {
+    listener: UnixListener,
+    name: String,
 }
 
-pub(super) struct Handoff(Phase);
-
 impl Handoff {
-    pub(super) fn prepare(ack: &Path) -> io::Result<Self> {
-        let dir = ack.with_extension("handoff");
-        std::fs::create_dir(&dir)?;
-        Ok(Self(Phase::Waiting(dir)))
+    pub(super) fn prepare(receipt: &std::path::Path) -> io::Result<Self> {
+        let (_, name) = super::ack_name(receipt)
+            .split_once('+')
+            .ok_or_else(|| io::Error::other("the receipt has no launch nonce"))?;
+        let name = format!("fastgate-exec-{}-{name}", std::process::id());
+        let listener = UnixListener::bind_addr(&address(OsStr::new(&name))?)?;
+        listener.set_nonblocking(true)?;
+        Ok(Self { listener, name })
     }
 
-    fn path(&self) -> &Path {
-        match &self.0 {
-            Phase::Waiting(path) | Phase::Allowed(path) => path,
-        }
-    }
-
-    pub(super) fn command(&self, argv: &[std::ffi::OsString]) -> Command {
-        let mut cmd = Command::new("/bin/bash");
-        cmd.args(["-p", "-c", START, "fastgate-handoff"])
-            .arg(self.path())
+    pub(super) fn command(&self, launcher: &[OsString], argv: &[OsString]) -> Command {
+        let mut cmd = Command::new(&launcher[0]);
+        cmd.args(&launcher[1..])
+            .arg(PAYLOAD)
+            .arg(&self.name)
             .args(argv);
         cmd
     }
 
-    pub(super) fn allow(&mut self) -> io::Result<()> {
-        let Phase::Waiting(path) = &self.0 else {
-            return Err(io::Error::other("launch was already authorized"));
+    pub(super) fn authorize(self, expected: u32) -> io::Result<ExecProof> {
+        let deadline = Instant::now() + SPAWN_TIMEOUT;
+        let mut stream = loop {
+            match self.listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    std::thread::sleep(POLL);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Err(timeout()),
+                Err(e) => return Err(e),
+            }
         };
-        std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(path.join("allow"))?;
-        self.0 = Phase::Allowed(path.clone());
-        Ok(())
-    }
-
-    pub(super) fn exec_failed(&self) -> io::Result<bool> {
-        self.path().join("exec-failed").try_exists()
-    }
-}
-
-impl Drop for Handoff {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(self.path());
+        let peer = rustix::net::sockopt::socket_peercred(&stream)?;
+        if peer.pid.as_raw_nonzero().get() as u32 != expected
+            || peer.uid != rustix::process::geteuid()
+        {
+            return Err(io::Error::other("unexpected peer on the launch handoff"));
+        }
+        stream.set_read_timeout(Some(SPAWN_TIMEOUT))?;
+        stream.set_write_timeout(Some(SPAWN_TIMEOUT))?;
+        stream.write_all(b"y")?;
+        Ok(ExecProof(stream))
     }
 }
 
-/// Do not keep the admission lock waiting on the OS to load an executable.
-pub(super) fn spawn(mut cmd: Command) -> io::Result<Child> {
+pub(super) struct ExecProof(UnixStream);
+
+impl ExecProof {
+    pub(super) fn confirm(mut self) -> io::Result<bool> {
+        let mut state = [0];
+        match self.0.read(&mut state) {
+            Ok(0) => Ok(true),
+            Ok(_) if state == *b"f" => Ok(false),
+            Ok(_) => Err(io::Error::other("invalid exec receipt")),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+pub(super) fn run(args: &[OsString]) -> i32 {
+    let [name, executable, argv @ ..] = args else {
+        return 3;
+    };
+    let mut proof = match address(name).and_then(|addr| UnixStream::connect_addr(&addr)) {
+        Ok(proof) => proof,
+        Err(_) => return 3,
+    };
+    let mut grant = [0];
+    if proof.set_read_timeout(Some(SPAWN_TIMEOUT)).is_err()
+        || proof.read_exact(&mut grant).is_err()
+        || grant != *b"y"
+    {
+        return 3;
+    }
+    let _ = Command::new(executable).args(argv).exec();
+    let _ = proof.write_all(b"f");
+    3
+}
+
+fn address(name: &OsStr) -> io::Result<SocketAddr> {
+    SocketAddr::from_abstract_name(name.as_encoded_bytes())
+}
+
+pub(crate) fn spawn(mut cmd: Command, wait: Duration) -> io::Result<Child> {
     let (send, recv) = std::sync::mpsc::sync_channel(0);
     std::thread::Builder::new()
         .name("fast-gate-spawn".into())
         .spawn(move || {
-            if let Err(std::sync::mpsc::SendError(Ok(mut child))) = send.send(cmd.spawn()) {
-                let _ = child.kill();
-                let _ = child.wait();
+            if let Err(std::sync::mpsc::SendError(Ok(child))) = send.send(cmd.spawn()) {
+                stop(child);
             }
         })?;
-    recv.recv_timeout(Duration::from_secs(3))
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "launch handoff deadline elapsed"))?
+    recv.recv_timeout(wait).map_err(|_| timeout())?
+}
+
+pub(super) fn stop(mut child: Child) {
+    let _ = child.kill();
+    let _ = std::thread::Builder::new().spawn(move || child.wait());
+}
+
+fn timeout() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, "launch handoff deadline elapsed")
 }
 
 #[cfg(test)]
@@ -96,24 +128,42 @@ mod tests {
 
     #[test]
     fn a_revoked_pending_handoff_cannot_execute_late() {
-        let dir = tempfile::tempdir().expect("temp");
-        let ready = dir.path().join("ran");
-        let args = ["touch".into(), ready.clone().into_os_string()];
-        let ack = dir.path().join("test.ack");
-        let gate = Handoff::prepare(&ack).expect("handoff");
-        let mut pending = gate.command(&args);
+        let d = tempfile::tempdir().expect("temp");
+        let ready = d.path().join("ran");
+        let gate = Handoff::prepare(&d.path().join("test+revoked.ack")).expect("handoff");
+        let name = gate.name.clone().into();
         drop(gate);
-        assert_eq!(pending.status().expect("gate runs").code(), Some(3));
+        assert_eq!(
+            run(&[name, "touch".into(), ready.clone().into_os_string()]),
+            3
+        );
         assert!(!ready.exists());
+    }
+}
+
+#[cfg(test)]
+mod proof_tests {
+    use super::*;
+
+    #[test]
+    fn placement_alone_does_not_confirm_exec() {
+        let (reader, _parked) = UnixStream::pair().expect("pair");
+        reader
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .expect("deadline");
+        assert!(
+            ExecProof(reader).confirm().is_err(),
+            "the exec descriptor remains open"
+        );
     }
 
     #[test]
-    fn a_handoff_authorizes_once() {
-        let dir = tempfile::tempdir().expect("temp");
-        let mut gate = Handoff::prepare(&dir.path().join("test.ack")).expect("handoff");
-        let mut pending = gate.command(&["true".into()]);
-        gate.allow().expect("authorized");
-        assert!(gate.allow().is_err());
-        assert!(pending.status().expect("gate runs").success());
+    fn an_explicit_exec_failure_and_exec_eof_are_distinct() {
+        let (reader, mut writer) = UnixStream::pair().expect("pair");
+        writer.write_all(b"f").expect("exec failed");
+        assert!(!ExecProof(reader).confirm().expect("valid phase"));
+        let (reader, writer) = UnixStream::pair().expect("pair");
+        drop(writer);
+        assert!(ExecProof(reader).confirm().expect("closed on exec"));
     }
 }

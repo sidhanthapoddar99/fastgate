@@ -45,6 +45,7 @@ pub(super) fn prepare(path: &Path) -> Result<File> {
 
 pub(super) fn lock(path: &Path, deadline: Instant) -> Result<File> {
     super::check_dir(path)?;
+    super::local(path)?;
     let path = path.join("admit.lock");
     let lock = File::options()
         .create(true)
@@ -119,6 +120,17 @@ pub(super) fn observe_existing(folder: &Path, root: &Path) -> Result<()> {
 }
 
 pub(super) fn observe(folder: &Path, root: &Path, prune: bool) -> Result<()> {
+    reconcile(folder, root, &[], prune)
+}
+
+/// A logout can remove entries before their directory. Never treat that partial runtime as an
+/// empty ledger either. Intact live leases already debit the plan, so no extra debit is needed.
+pub(super) fn reconcile(
+    folder: &Path,
+    root: &Path,
+    leases: &[crate::schedule::Live],
+    prune: bool,
+) -> Result<()> {
     let current = boot()?;
     for path in super::entries::list(folder)? {
         let Some(bytes) = read_small(&path)? else {
@@ -127,6 +139,11 @@ pub(super) fn observe(folder: &Path, root: &Path, prune: bool) -> Result<()> {
         let saved: Saved =
             serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
         if saved.boot == current {
+            if leases.iter().any(|l| {
+                l.lease.run() == &saved.run && Some(l.lease.ticket.seq) == saved.record.registered
+            }) {
+                continue;
+            }
             match saved.record.presence() {
                 Presence::Absent => {}
                 Presence::Present => {
@@ -178,5 +195,47 @@ mod tests {
                 .contains("orphan")
         );
         observe(&retained, &runtime, true).expect("regrant after the group has emptied");
+    }
+    #[test]
+    fn a_partial_runtime_cannot_hide_a_live_recovery_record() {
+        let d = tempfile::tempdir().expect("temp");
+        let live = d.path().join("live");
+        let kept = d.path().join("kept");
+        let recovery = d.path().join("recovery");
+        let mut store = super::super::Store::split(&live, &kept).expect("empty layout");
+        store.recovery = Some(recovery.clone());
+        let lock = prepare(&recovery).expect("recovery ledger");
+        let mut process = std::process::Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .expect("group");
+        let pid = process.id();
+        let mut record = LaunchRecord::admitted();
+        record.registered = Some(1);
+        record.stage = super::super::Stage::Running;
+        record.supervisor = Some((pid, crate::machine::procs::start_of(pid).expect("identity")));
+        record.group = record.supervisor;
+        publish(
+            &recovery,
+            &RunId::new("missing-lease").expect("id"),
+            &record,
+        )
+        .expect("publish");
+        drop(lock);
+
+        let _admission = store.admission().expect("admission");
+        let observed = store.scan();
+        process.kill().expect("stop test process");
+        process.wait().expect("reap");
+        let fault = observed.expect_err("live recovery record with missing runtime lease");
+        assert!(fault.cause.contains("missing-lease"), "{fault:?}");
+        assert!(
+            store
+                .scan()
+                .expect("dead recovery record is safe")
+                .leases
+                .is_empty()
+        );
     }
 }
