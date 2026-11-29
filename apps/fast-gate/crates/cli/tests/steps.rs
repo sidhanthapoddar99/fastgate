@@ -1,0 +1,209 @@
+//! Steps and `needs`, and `run --changed`, end to end on command targets: a step runs once
+//! however many targets need it, a failed step keeps its targets from running, and a run over a
+//! change set runs exactly the targets `plan` names for it.
+
+mod common;
+
+use common::{Sample, code, git};
+use serde_json::Value;
+use std::path::Path;
+
+fn names(doc: &Value, key: &str) -> Vec<String> {
+    doc[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("{key}: {doc}"))
+        .iter()
+        .map(|t| t["name"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// A config with one step that appends to `count`, leaves its marker and exits `exit`, and two
+/// targets that need it, each of which fails unless the step's marker is there and leaves a marker
+/// of its own.
+fn needing(s: &Sample, count: &Path, exit: u8) -> String {
+    let dir = s.dir.path();
+    let path = dir.join("steps.toml");
+    let target = |t: &str| {
+        format!(
+            "[target.{t}]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"test -f '{}' && touch '{}'\"]\nneeds = [\"prep\"]\n",
+            dir.join("prep.done").display(),
+            dir.join(format!("{t}.done")).display()
+        )
+    };
+    let text = format!(
+        "[step.prep]\ncommand = [\"sh\", \"-c\", \"echo ran >> '{}'; touch '{}'; exit {exit}\"]\n\n{}\n{}",
+        count.display(),
+        dir.join("prep.done").display(),
+        target("a"),
+        target("b"),
+    );
+    std::fs::write(&path, text).expect("write");
+    path.to_str().expect("UTF-8").to_owned()
+}
+
+/// Whether target `t` ran and left its marker.
+fn ran(s: &Sample, t: &str) -> bool {
+    s.dir.path().join(format!("{t}.done")).exists()
+}
+
+fn runs(count: &Path) -> usize {
+    std::fs::read_to_string(count).map_or(0, |t| t.lines().count())
+}
+
+#[test]
+fn a_step_two_targets_need_runs_once_before_them() {
+    let s = Sample::new();
+    let count = s.dir.path().join("count");
+    let config = needing(&s, &count, 0);
+    let (doc, out) = s.json(&["run", "--config", &config]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(runs(&count), 1, "{doc}");
+    assert_eq!(names(&doc, "steps"), ["prep"]);
+    assert_eq!(doc["steps"][0]["passed"], true);
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    assert!(
+        ran(&s, "a") && ran(&s, "b"),
+        "both ran after the step: {doc}"
+    );
+}
+
+#[test]
+fn a_failed_step_keeps_every_target_that_needs_it_from_running() {
+    let s = Sample::new();
+    let count = s.dir.path().join("count");
+    let config = needing(&s, &count, 7);
+    let (doc, out) = s.json(&["run", "--config", &config]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(runs(&count), 1, "a failed step is not tried again: {doc}");
+    assert!(!ran(&s, "a") && !ran(&s, "b"), "neither ran: {doc}");
+    assert_eq!(doc["steps"][0]["passed"], false);
+    for t in doc["targets"].as_array().expect("targets") {
+        assert_eq!(t["status"], "not_run", "{doc}");
+    }
+    let blocked = doc["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .filter(|d| d["code"] == "FG6025")
+        .count();
+    assert_eq!(blocked, 2, "one for each target: {doc}");
+}
+
+#[test]
+fn run_changed_runs_exactly_the_targets_plan_names() {
+    let s = Sample::new();
+    let dir = s.dir.path();
+    let mark = |t: &str| dir.join(format!("ran-{t}"));
+    let config = format!(
+        "[[rule]]\npaths = [\"lib/**\"]\nowner = \"lib\"\n\n[group.lib]\nreaches = [\"api\"]\n\n\
+         [target.api]\nrunner = \"command\"\ncommand = [\"touch\", \"{}\"]\nowns = [\"api/**\"]\n\n\
+         [target.web]\nrunner = \"command\"\ncommand = [\"touch\", \"{}\"]\nowns = [\"web/**\"]\n",
+        mark("api").display(),
+        mark("web").display()
+    );
+    std::fs::write(dir.join("fast-gate.toml"), config).expect("write");
+    std::fs::create_dir_all(dir.join("lib")).expect("mkdir");
+    std::fs::write(dir.join("lib/a.rs"), "a").expect("write");
+    std::fs::write(dir.join(".gitignore"), ".git-fixture-home/\nran-*\n").expect("write");
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", "project"]);
+    std::fs::write(dir.join("lib/a.rs"), "changed").expect("an edit");
+
+    let (plan, out) = s.json(&["plan", "--changed", "main"]);
+    assert_eq!(code(&out), 0, "{plan}");
+    let (run, out) = s.json(&["run", "--changed", "main"]);
+    assert_eq!(code(&out), 0, "{run}");
+    assert_eq!(names(&plan, "targets"), ["api"]);
+    assert_eq!(names(&run, "targets"), names(&plan, "targets"));
+    assert!(mark("api").exists());
+    assert!(
+        !mark("web").exists(),
+        "a target the change does not reach never runs"
+    );
+}
+
+#[test]
+fn a_step_and_a_target_whose_names_could_meet_keep_their_own_transcripts() {
+    let s = Sample::new();
+    let path = s.dir.path().join("logs.toml");
+    std::fs::write(
+        &path,
+        "[step.build]\ncommand = [\"echo\", \"from-the-step\"]\n\n\
+         [target.step-build]\nrunner = \"command\"\ncommand = [\"echo\", \"from-the-target\"]\nneeds = [\"build\"]\n",
+    )
+    .expect("write");
+    let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let read = |v: &Value| std::fs::read_to_string(v.as_str().expect("a log")).expect("the log");
+    let step = read(&doc["steps"][0]["log"]);
+    let target = read(&doc["targets"][0]["log"]);
+    assert!(
+        step.contains("from-the-step") && !step.contains("from-the-target"),
+        "{step}"
+    );
+    assert!(
+        target.contains("from-the-target") && !target.contains("from-the-step"),
+        "{target}"
+    );
+}
+
+#[test]
+fn a_later_target_whose_log_cannot_be_made_leaves_the_earlier_result_standing() {
+    let s = Sample::new();
+    let path = s.dir.path().join("logs.toml");
+    // `a` puts a folder where `b`'s log goes, in the newest run folder, its own run's.
+    std::fs::write(
+        &path,
+        "[target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/runs/*/*/ | head -1); mkdir \\\"${d}b.log\\\"\"]\n\n\
+         [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+    )
+    .expect("write");
+    let (doc, out) = s.json(&["run", "a", "b", "--config", path.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
+    assert_eq!(doc["targets"][1]["status"], "not_run", "{doc}");
+}
+
+#[test]
+fn a_step_whose_log_cannot_be_made_says_why_in_place_of_pointing_at_it() {
+    let s = Sample::new();
+    let path = s.dir.path().join("steplog.toml");
+    // `a` puts a folder where the step's log goes, in its own run's folder.
+    std::fs::write(
+        &path,
+        "[step.build]\ncommand = [\"true\"]\n\n\
+         [target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/runs/*/*/ | head -1); mkdir \\\"${d}step.build.log\\\"\"]\n\n\
+         [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"build\"]\n",
+    )
+    .expect("write");
+    let (doc, out) = s.json(&["run", "a", "b", "--config", path.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 3, "{doc}");
+    let told = doc["targets"][1].to_string() + &doc["diagnostics"].to_string();
+    assert!(
+        told.contains("could not be created"),
+        "the cause is kept: {doc}"
+    );
+}
+
+#[test]
+fn a_failed_prerequisite_blocks_only_its_dependents() {
+    let s = Sample::new();
+    let count = s.dir.path().join("count");
+    let config = needing(&s, &count, 7);
+    use std::io::Write;
+    writeln!(
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&config)
+            .expect("config"),
+        "[target.independent]\nrunner = \"command\"\ncommand = [\"touch\", \"{}\"]",
+        s.dir.path().join("independent.done").display()
+    )
+    .expect("append");
+    let (doc, out) = s.json(&["run", "--config", &config]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(runs(&count), 1);
+    assert!(!ran(&s, "a") && !ran(&s, "b"));
+    assert!(ran(&s, "independent"));
+    assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+}

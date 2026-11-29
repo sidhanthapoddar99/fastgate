@@ -223,3 +223,16 @@ fn every_command_schema_refers_to_the_envelope() {
         );
     }
 }
+
+#[test]
+fn a_run_with_failures_passes_its_schema() {
+    let s = Sample::new();
+    let path = s.dir.path().join("fails.toml");
+    let text = "[target.bad]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n\n\
+                [target.worse]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n";
+    std::fs::write(&path, text).expect("write");
+    let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 1);
+    assert!(!doc["failures"].as_array().expect("failures").is_empty());
+    check(&validator(&bundled("run.json")), &doc, "run with failures");
+}

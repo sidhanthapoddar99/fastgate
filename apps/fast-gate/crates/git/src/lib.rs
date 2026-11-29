@@ -66,6 +66,19 @@ impl Repo {
         })
     }
 
+    /// The commit checked out, or `None` on a branch with no commit yet.
+    pub fn head(&self) -> fast_gate_diag::Result<Option<String>> {
+        let ran = git(
+            &self.top,
+            &["rev-parse", "--verify", "--quiet", "HEAD"],
+            &[1],
+        )?;
+        if ran.code != Some(0) {
+            return Ok(None);
+        }
+        Ok(Some(value(ran.stdout, "HEAD's commit")?))
+    }
+
     /// The git folder every worktree of this repository shares, with links resolved, so every
     /// worktree names the same folder.
     pub fn common_dir(&self) -> fast_gate_diag::Result<PathBuf> {

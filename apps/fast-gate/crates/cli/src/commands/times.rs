@@ -1,0 +1,116 @@
+//! `fast-gate times`: the slowest test cases from the home's store, with how their time changed.
+
+use super::load_args::{CONFIG_VARS, load_args};
+use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use crate::runview;
+use crate::selection;
+use clap::{Arg, ArgMatches, Command};
+use fast_gate_timings::CaseStats;
+
+pub const SPEC: Spec = Spec {
+    name: "times",
+    group: Group::Results,
+    command,
+    run,
+    docs: &[Doc {
+        path: "times",
+        examples: &[
+            Example {
+                run: "fast-gate times",
+                does: "The 20 slowest cases of the project, by their newest time",
+            },
+            Example {
+                run: "fast-gate times t --slowest 5 --config fast-gate.toml --tier fast --budget 30s",
+                does: "The 5 slowest cases of one target, from a named project file",
+            },
+        ],
+        failing: &[Example {
+            run: "fast-gate times no-such-target",
+            does: "Exit 2: no target has that name",
+        }],
+        related: &["run", "plan"],
+        exit_codes: &[
+            (0, "the history was read; an empty history is not an error"),
+            (2, "a config error or an unknown target"),
+            (3, "the store could not be read"),
+        ],
+        schema: Some(include_str!("../../../../schemas/commands/times.json")),
+        env: None,
+    }],
+    env: CONFIG_VARS,
+};
+
+fn command() -> Command {
+    Command::new("times")
+        .about("Show the slowest test cases and how their time changed")
+        .long_about(
+            "Show the slowest test cases from the times `fast-gate run` keeps in the home's \
+             store: each case's newest time, the one before it, the median and the 95th percentile \
+             over its kept runs. The store keeps each target's last 50 runs.",
+        )
+        .arg(
+            Arg::new("target")
+                .value_name("TARGET")
+                .help("Show only this target's cases [default: every target]"),
+        )
+        .arg(
+            Arg::new("slowest")
+                .long("slowest")
+                .value_name("N")
+                .value_parser(clap::value_parser!(usize))
+                .default_value("20")
+                .help("How many cases to show"),
+        )
+        .args(load_args())
+}
+
+fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    let loaded = selection::load(m)?;
+    let target = m.get_one::<String>("target").cloned();
+    if let Some(t) = &target {
+        runview::named(&loaded, std::slice::from_ref(t))?;
+    }
+    let n = m.get_one::<usize>("slowest").copied().unwrap_or(20);
+    let (project, reader) = runview::history(&loaded)?;
+    let cases: Vec<CaseStats> = match reader {
+        None => Vec::new(),
+        Some(r) => fast_gate_timings::case_stats(&r, project.as_str(), target.as_deref())?,
+    };
+    let shown: Vec<&CaseStats> = cases.iter().take(n).collect();
+    let body = text(&shown);
+    Ok(Outcome::new()
+        .text(body)
+        .field("project", project.as_str())
+        .field("target", target)
+        .field("cases", &shown)
+        .diagnostics(loaded.warnings.clone())
+        .next("fast-gate run"))
+}
+
+/// One line per case: its last time, median and 95th percentile, the change since the run before,
+/// how many runs it has, and its last status.
+fn text(shown: &[&CaseStats]) -> String {
+    if shown.is_empty() {
+        return "no timings yet: `fast-gate run` keeps each case's time\n".into();
+    }
+    let mut body = String::new();
+    for c in shown {
+        let change = c
+            .stats
+            .previous_ms
+            .map(|p| format!("{:+.0}%", (c.stats.last_ms - p) / p.max(0.001) * 100.0))
+            .unwrap_or_else(|| "new".into());
+        body.push_str(&format!(
+            "{:>9.3}s  p50 {:.3}s  p95 {:.3}s  {:>5}  {} runs  {:<8} {}  {}\n",
+            c.stats.last_ms / 1000.0,
+            c.stats.p50_ms / 1000.0,
+            c.stats.p95_ms / 1000.0,
+            change,
+            c.stats.runs,
+            c.last_status,
+            c.target,
+            if c.whole { "(the whole command)" } else { &c.case_id },
+        ));
+    }
+    body
+}

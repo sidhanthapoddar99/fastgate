@@ -18,6 +18,8 @@ macro_rules! commands {
 
 commands! {
     plan,
+    run,
+    times,
     help,
     explain,
     schema,

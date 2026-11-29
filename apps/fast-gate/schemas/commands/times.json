@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate times --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "The project ID the history belongs to."
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/case"
+          },
+          "description": "The slowest cases by their newest time, slowest first."
+        }
+      },
+      "if": {
+        "required": [
+          "cases"
+        ]
+      },
+      "then": {
+        "required": [
+          "project",
+          "target",
+          "cases"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "case": {
+      "type": "object",
+      "required": [
+        "target",
+        "case_id",
+        "whole",
+        "runs",
+        "last_ms",
+        "previous_ms",
+        "p50_ms",
+        "p95_ms",
+        "last_status"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "case_id": {
+          "type": "string"
+        },
+        "whole": {
+          "type": "boolean",
+          "description": "The case is a whole command with no report, its ID the target's name, never one of its reported cases."
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "last_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "previous_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "p50_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "p95_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "last_status": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run",
+            "unjudged"
+          ]
+        }
+      }
+    }
+  }
+}

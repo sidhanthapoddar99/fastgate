@@ -1,0 +1,376 @@
+//! `fast-gate run`: run targets through their runners, judge every case on its own time against its
+//! budget, reconcile the results with what was selected, and keep the times in the home's store.
+
+use super::load_args::{self, BUDGET_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args};
+use crate::frame::spec::EnvVar;
+use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
+use crate::frame::usage_error::quote;
+use crate::runview::output::{self, Shown};
+use crate::runview::progress::Progress;
+use crate::runview::{self, Picked, record};
+use crate::selection;
+use clap::{Arg, ArgAction, ArgMatches, Command};
+use fast_gate_config::Loaded;
+use fast_gate_diag::{Diagnostic, codes::run as code};
+use fast_gate_home::{Area, Home, ProjectId};
+use fast_gate_run::contract::Filter;
+use fast_gate_run::guard::{GUARD_ENV, Guard};
+use fast_gate_run::machine::NoQueue;
+use fast_gate_run::session::{self, Report, Request};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const SPEC: Spec = Spec {
+    name: "run",
+    group: Group::Start,
+    command,
+    run,
+    docs: &[Doc {
+        path: "run",
+        examples: &[
+            Example {
+                run: "fast-gate run",
+                does: "The full run: every default target, each case judged against its budget",
+            },
+            Example {
+                run: "fast-gate run --changed HEAD~1 --config fast-gate.toml --tier heavy --budget 1m --filter t",
+                does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it",
+            },
+            Example {
+                run: "fast-gate run t --case t --max-output 20 --quiet",
+                does: "One case by its whole ID, as a failure's rerun line names it, with at most 20 lines of failures and only the summary",
+            },
+        ],
+        failing: &[
+            Example {
+                run: "fast-gate run --changed main",
+                does: "Exit 3: nothing changed since main, so nothing was checked",
+            },
+            Example {
+                run: "fast-gate run no-such-target",
+                does: "Exit 2: no target has that name",
+            },
+            Example {
+                run: "fast-gate run t --filter no-such-case",
+                does: "Exit 2: no case name holds that text; the closest names are listed",
+            },
+        ],
+        related: &["plan", "times"],
+        exit_codes: &[
+            (
+                0,
+                "every selected case passed within its budget, or every changed path is ignored",
+            ),
+            (
+                1,
+                "a case failed, ran over its budget, or a target's build failed",
+            ),
+            (
+                2,
+                "a config error, an unknown target or ref, or a --filter or --case that matches no case",
+            ),
+            (
+                3,
+                "a selected case has no result, a report is missing, a case is unjudged, or nothing changed",
+            ),
+        ],
+        schema: Some(include_str!("../../../../schemas/commands/run.json")),
+        env: None,
+    }],
+    env: RUN_VARS,
+};
+
+/// The config's variables and the guard's.
+const RUN_VARS: &[EnvVar] = &[
+    HOME_VAR,
+    CONFIG_VAR,
+    TIER_VAR,
+    BUDGET_VAR,
+    EnvVar {
+        name: GUARD_ENV,
+        meaning: "the memory guard: `required`, or `off` on a machine with no user systemd, such as CI",
+        default: Some("required"),
+    },
+];
+
+fn command() -> Command {
+    Command::new("run")
+        .about("Run the selected targets and judge every test case")
+        .long_about(
+            "Run targets through their runners: named ones, the ones changes since a ref reach, or \
+             every default target. Every case is judged on its own time against its target's \
+             budget, and the results are reconciled with the cases the runner listed, so a case \
+             with no result is never a pass. Each case's time goes into the home's store for \
+             `plan`, `times` and slowest-first order. The full output of each target is in its log.",
+        )
+        .arg(
+            Arg::new("targets")
+                .value_name("TARGET")
+                .num_args(0..)
+                .conflicts_with("changed")
+                .help("Targets to run by name, opt-in ones included [default: every default target]"),
+        )
+        .arg(
+            Arg::new("changed")
+                .long("changed")
+                .value_name("REF")
+                .help("Run the targets the changes since the merge base of REF and HEAD reach [default: none]"),
+        )
+        .args(case_args())
+        .args(load_args())
+}
+
+/// The flags that pick cases and shape the output.
+fn case_args() -> Vec<Arg> {
+    vec![
+        Arg::new("filter")
+            .long("filter")
+            .value_name("TEXT")
+            .help("Run only the cases whose name holds TEXT; one that matches none is an error [default: every case]"),
+        Arg::new("case")
+            .long("case")
+            .value_name("ID")
+            .conflicts_with("filter")
+            .help("Run only the case with this whole ID, as a failure's rerun names it [default: every case]"),
+        Arg::new("max-output")
+            .long("max-output")
+            .value_name("LINES")
+            .value_parser(clap::value_parser!(usize))
+            .default_value("30")
+            .help("The most lines of failures shown; the logs hold the rest"),
+        Arg::new("quiet")
+            .long("quiet")
+            .action(ArgAction::SetTrue)
+            .help("Print only the summary"),
+    ]
+}
+
+fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    let guard = Guard::from_env()?;
+    let loaded = selection::load(m)?;
+    let picked = runview::pick(&loaded, m)?;
+    let filter = filter_of(m);
+    let quiet = m.get_flag("quiet");
+    let (home, project) = runview::home_and_project(&loaded)?;
+    let run_id = new_run_id();
+    let run_dir = run_dir(&home, &project, &run_id)?;
+    let mut diags = loaded.warnings.clone();
+    diags.extend(home.warnings().iter().cloned());
+    let mut scratch_warnings = Vec::new();
+    use fast_gate_run::folder::Scratch;
+    let report = match runview::nothing_to_run(&picked) {
+        Some(why) => {
+            Scratch::sweep_only(home.root(), &mut scratch_warnings);
+            runview::early(&picked, why, &mut diags)
+        }
+        None => {
+            let scratch = Scratch::start(home.root(), &run_id, &mut scratch_warnings)?;
+            let run = Started {
+                loaded: &loaded,
+                home: &home,
+                project: &project,
+                run_id: &run_id,
+                run_dir: &run_dir,
+                scratch: &scratch,
+            };
+            let mut progress = Progress::new(ctx.json, quiet);
+            targets(
+                &run,
+                &picked,
+                filter.as_ref(),
+                guard,
+                &mut progress,
+                &mut diags,
+            )?
+        }
+    };
+    if !scratch_warnings.is_empty() {
+        mask_scratch_warnings(&mut scratch_warnings, &loaded, filter.as_ref());
+    }
+    diags.extend(scratch_warnings);
+    diags.extend(report.diagnostics.iter().cloned());
+    diags.extend(
+        report
+            .targets
+            .iter()
+            .flat_map(|t| t.diagnostics.iter().cloned()),
+    );
+    let shown = Shown {
+        picked: &picked,
+        report: &report,
+        run_id: &run_id,
+        run_dir: &run_dir,
+        max_output: m.get_one::<usize>("max-output").copied().unwrap_or(30),
+        quiet,
+        rerun: &rerun_of(m),
+    };
+    Ok(output::outcome(&shown)
+        .field("root", &loaded.root)
+        .diagnostics(diags)
+        .exit(worst(&report)))
+}
+
+fn mask_scratch_warnings(diags: &mut [Diagnostic], loaded: &Loaded, filter: Option<&Filter>) {
+    let redactor = session::run_redactor(&loaded.config, filter);
+    for diag in diags {
+        diag.cause = redactor.apply(&diag.cause);
+        if let Some(next) = diag.next.as_mut() {
+            *next = redactor.apply(next);
+        }
+        for note in &mut diag.notes {
+            *note = redactor.apply(note);
+        }
+    }
+}
+
+/// The run's exit from its targets alone, the worst of them, which the diagnostics can only raise.
+fn worst(report: &Report) -> Exit {
+    match report.exit() {
+        0 => Exit::Passed,
+        1 => Exit::Failed,
+        2 => Exit::Usage,
+        _ => Exit::CouldNotRun,
+    }
+}
+
+/// What a run that has started holds.
+struct Started<'a> {
+    loaded: &'a Loaded,
+    home: &'a Home,
+    project: &'a ProjectId,
+    run_id: &'a str,
+    run_dir: &'a Path,
+    scratch: &'a fast_gate_run::folder::Scratch,
+}
+
+/// Runs the picked targets and keeps the run in the store. The slow-first order only saves time,
+/// and the store only serves later runs, so a history that cannot be read or written is a
+/// warning, and the run goes on.
+fn targets(
+    run: &Started<'_>,
+    picked: &Picked,
+    filter: Option<&Filter>,
+    guard: Guard,
+    progress: &mut Progress,
+    diags: &mut Vec<Diagnostic>,
+) -> Result<Report, Failure> {
+    let warn = |d: Box<Diagnostic>| Diagnostic {
+        severity: fast_gate_diag::Severity::Warning,
+        ..*d
+    };
+    let keys = run.home.case_keys().map_err(|d| diags.push(warn(d))).ok();
+    let priorities = runview::priorities(run.home, run.project, &picked.targets, keys.as_ref())
+        .unwrap_or_else(|d| {
+            diags.push(warn(d));
+            Default::default()
+        });
+    let req = Request {
+        root: &run.loaded.root,
+        config: &run.loaded.config,
+        targets: &picked.targets,
+        dir: run.run_dir,
+        run_id: run.run_id,
+        filter,
+        priorities: &priorities,
+        machine: &NoQueue,
+        case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
+        scratch: run.scratch,
+        threads: u32::MAX,
+        guard,
+    };
+    let commit = head_of(&run.loaded.root);
+    let report = session::run(&req, &mut |e| progress.event(e))?;
+    let at = (run.loaded.root.as_path(), commit);
+    if keys.is_some()
+        && let Err(d) = record::record(run.home, run.project, at, run.run_id, &report)
+    {
+        diags.push(warn(d));
+    }
+    Ok(report)
+}
+
+/// The commit the run tests, read before any target starts, because with the guard off every
+/// process fast-gate starts while a target runs is taken for part of that target's tree. `None`
+/// when it cannot be read: the history then names no commit, which is never a wrong one.
+fn head_of(root: &std::path::Path) -> Option<String> {
+    fast_gate_git::Repo::open(root)
+        .and_then(|r| r.head())
+        .ok()
+        .flatten()
+}
+
+/// The filter the command line gives: `--filter` text, or one `--case`.
+fn filter_of(m: &ArgMatches) -> Option<Filter> {
+    match (m.get_one::<String>("filter"), m.get_one::<String>("case")) {
+        (Some(t), _) => Some(Filter::Holds(t.clone())),
+        (_, Some(id)) => Some(Filter::Case(fast_gate_run::CaseId(id.clone()))),
+        _ => None,
+    }
+}
+
+/// How this run was started, without its targets and filter, so each failure's rerun reads the
+/// same config.
+fn rerun_of(m: &ArgMatches) -> String {
+    std::iter::once("fast-gate run".to_owned())
+        .chain(load_args::given(m).iter().map(|a| quote(a)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The run's own folder in the home, made by this run alone: a folder already at its name is an
+/// error, because a run's files are evidence and no other run may have written any of them.
+fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<PathBuf, Failure> {
+    let (runs, _) = home.project_dir(Area::Runs, project)?;
+    let dir = runs.join(run_id);
+    std::fs::create_dir(&dir).map_err(|e| {
+        Diagnostic::error(
+            &code::CANNOT_START,
+            format!(
+                "the run's folder {} could not be made its own: {e}",
+                dir.display()
+            ),
+        )
+    })?;
+    Ok(dir)
+}
+
+/// A run ID no other run takes: the start time in milliseconds and this process's ID.
+fn new_run_id() -> String {
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    format!("{ms}-{}", std::process::id())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn run_reads_every_config_variable() {
+        let names: Vec<_> = super::RUN_VARS.iter().map(|v| v.name).collect();
+        for v in crate::commands::load_args::CONFIG_VARS {
+            assert!(names.contains(&v.name), "{}", v.name);
+        }
+    }
+}
+
+#[cfg(test)]
+mod run_dir_tests {
+    #[test]
+    fn a_run_folder_that_is_already_there_is_never_shared() {
+        let dir = tempfile::tempdir().expect("temp");
+        let located = fast_gate_home::Located {
+            path: dir.path().join("h"),
+            source: fast_gate_home::Source::Variable,
+        };
+        let home = fast_gate_home::Home::open(&located).expect("home");
+        let project = fast_gate_home::ProjectId::explicit("p").expect("id");
+        assert!(
+            super::run_dir(&home, &project, "1-2").is_ok(),
+            "the first claim"
+        );
+        assert!(
+            super::run_dir(&home, &project, "1-2").is_err(),
+            "a second claim of one folder"
+        );
+    }
+}

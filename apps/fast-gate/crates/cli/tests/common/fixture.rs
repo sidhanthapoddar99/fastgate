@@ -1,0 +1,190 @@
+//! A Cargo workspace whose test programs collide, for running the nextest runner end to end: a
+//! library and a binary both named `foo`, `tests/foo.rs` beside them, an example and a bench with
+//! tests, and a test program whose own harness names its tests with `/`, `(`, `.`, `,` and spaces,
+//! which no `#[test]` function can.
+//!
+//! It is written to a fixed folder under Cargo's temporary folder for tests, and only files that
+//! changed are written, so its build stays warm from one test run to the next. It is a git
+//! repository of its own, so fast-gate takes it as its own checkout.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// Every case the fixture holds, as nextest names it: the binary ID, a space, the test.
+pub const CASES: &[&str] = &[
+    "foo tests::works",
+    "foo tests::slow",
+    "foo::bin/foo tests::works",
+    "foo::foo works",
+    "foo::example/ex works",
+    "foo::bench/bn works",
+    "foo::odd a/b",
+    "foo::odd call(1)",
+    "foo::odd v1.2",
+    "foo::odd x,y",
+    "foo::odd with space",
+];
+
+const FILES: &[(&str, &str)] = &[
+    (
+        "Cargo.toml",
+        r#"[workspace]
+
+[package]
+name = "foo"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[example]]
+name = "ex"
+test = true
+
+[[bench]]
+name = "bn"
+test = true
+
+[[test]]
+name = "odd"
+harness = false
+"#,
+    ),
+    (
+        "src/lib.rs",
+        r#"#[cfg(test)]
+mod tests {
+    #[test]
+    fn works() {
+        assert!(std::env::var("FIXTURE_FAIL").as_deref() != Ok("lib"), "the library failed");
+    }
+
+    #[test]
+    fn slow() {
+        let ms: u64 = std::env::var("FIXTURE_SLOW_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+"#,
+    ),
+    (
+        "src/main.rs",
+        r#"fn main() {}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn works() {
+        assert!(std::env::var("FIXTURE_FAIL").as_deref() != Ok("bin"), "the binary failed");
+    }
+}
+"#,
+    ),
+    (
+        "tests/foo.rs",
+        r#"#[test]
+fn works() {
+    assert!(std::env::var("FIXTURE_FAIL").as_deref() != Ok("test"), "the test failed");
+}
+"#,
+    ),
+    ("examples/ex.rs", "fn main() {}\n\n#[test]\nfn works() {}\n"),
+    ("benches/bn.rs", "#[test]\nfn works() {}\n"),
+    (
+        "tests/odd.rs",
+        r#"//! A harness of its own, speaking the part of libtest's protocol nextest uses.
+
+const NAMES: &[&str] = &["a/b", "call(1)", "v1.2", "x,y", "with space"];
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--list") {
+        if !args.iter().any(|a| a == "--ignored") {
+            for n in NAMES {
+                println!("{n}: test");
+            }
+        }
+        return;
+    }
+    let name = args.iter().find(|a| !a.starts_with("--")).expect("a test name");
+    assert!(NAMES.contains(&name.as_str()), "unknown test {name}");
+    if std::env::var("FIXTURE_FAIL").as_deref() == Ok(name.as_str()) {
+        eprintln!("{name} failed");
+        std::process::exit(101);
+    }
+}
+"#,
+    ),
+    (
+        "fast-gate.toml",
+        r#"[target.all]
+runner = "nextest"
+manifest = "Cargo.toml"
+"#,
+    ),
+    (".gitignore", "/target\n/.git-fixture-home\n"),
+];
+
+/// The fixture's folder, written and committed once per test process, because the tests that use
+/// it run as threads of one process.
+pub fn workspace() -> PathBuf {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(write).clone()
+}
+
+fn write() -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nextest-fixture");
+    for (name, text) in FILES {
+        let path = dir.join(name);
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(*text) {
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
+            std::fs::write(&path, text).expect("write");
+        }
+    }
+    if !dir.join(".git").exists() {
+        super::git(&dir, &["init", "-q", "-b", "main"]);
+    }
+    let status = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(&dir)
+        .output()
+        .expect("git runs");
+    if !status.stdout.is_empty() {
+        super::git(&dir, &["add", "-A"]);
+        super::git(&dir, &["commit", "-q", "-m", "fixture"]);
+    }
+    dir
+}
+
+/// Runs fast-gate with its own home and scratch. Keep the Rust tool directories available for
+/// nextest, and drop inherited `FASTGATE_` settings apart from the guard's.
+pub fn run(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let runtime = tempfile::tempdir().expect("fixture runtime");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fast-gate"));
+    cmd.args(args).current_dir(dir);
+    for (k, _) in std::env::vars_os() {
+        let k = k.to_string_lossy().into_owned();
+        if (k.starts_with("FASTGATE_") && k != "FASTGATE_GUARD") || k.starts_with("FIXTURE_") {
+            cmd.env_remove(&k);
+        }
+    }
+    if let Some(user_home) = std::env::home_dir() {
+        let mise_data = std::env::var_os("XDG_DATA_HOME")
+            .map_or_else(|| user_home.join(".local/share"), PathBuf::from)
+            .join("mise");
+        for (key, default) in [
+            ("CARGO_HOME", user_home.join(".cargo")),
+            ("RUSTUP_HOME", user_home.join(".rustup")),
+            ("MISE_DATA_DIR", mise_data),
+        ] {
+            if std::env::var_os(key).is_none() {
+                cmd.env(key, default);
+            }
+        }
+    }
+    cmd.env("HOME", home)
+        .env("FASTGATE_HOME", home)
+        .env("FG_TEST_RUNTIME", super::scratch_runtime(runtime.path()))
+        .envs(env.iter().copied())
+        .output()
+        .expect("the binary runs")
+}

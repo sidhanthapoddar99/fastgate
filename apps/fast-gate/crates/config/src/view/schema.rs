@@ -34,6 +34,7 @@ pub fn fragment() -> Value {
                 && let Some(def) = def.as_object_mut()
             {
                 def.remove("required");
+                def.remove("allOf");
                 at_most_one(def);
             }
         }

@@ -40,7 +40,7 @@ fn the_store_is_private_in_wal_mode_at_the_last_schema() {
         .expect("mode");
     assert_eq!(mode, "wal");
     let last = Schema {
-        written: 1,
+        written: LAST,
         oldest: 1,
     };
     assert_eq!(store.schema().expect("schema"), last);
@@ -74,6 +74,10 @@ fn a_reader_cannot_write() {
 }
 
 /// Marks the store as needing schema `oldest`, as a breaking build would.
+/// The last schema this build knows, and one a newer build would write.
+const LAST: u32 = MIGRATIONS.len() as u32;
+const NEWER: u32 = LAST + 1;
+
 fn break_store(path: &Path, oldest: u32) {
     let conn = Connection::open(path).expect("open");
     conn.execute(
@@ -90,7 +94,7 @@ fn a_stale_handle_stops_writing_once_a_newer_build_breaks_the_store() {
     let dir = tempfile::tempdir().expect("temp");
     let path = dir.path().join("s.sqlite");
     let mut stale = Store::open_at(&path, MIGRATIONS).expect("open");
-    break_store(&path, 2);
+    break_store(&path, NEWER);
     let d = stale
         .batch(|tx| tx.execute("INSERT INTO meta VALUES ('late', 'v')", []))
         .expect_err("refused");
@@ -156,8 +160,11 @@ fn a_refused_store_left_by_a_killed_writer_keeps_its_wal() {
     writer
         .batch(|tx| {
             tx.execute("INSERT INTO meta VALUES ('k', 'v')", [])?;
-            tx.execute("UPDATE meta SET value = '2' WHERE key = ?1", [OLDEST_KEY])?;
-            tx.pragma_update(None, "user_version", 2)
+            tx.execute(
+                "UPDATE meta SET value = ?1 WHERE key = ?2",
+                (NEWER.to_string(), OLDEST_KEY),
+            )?;
+            tx.pragma_update(None, "user_version", NEWER)
         })
         .expect("a newer build's write");
     // Copy the files while the writer is open: what a killed writer leaves.
@@ -199,7 +206,7 @@ fn a_newer_store_is_refused_before_its_journal_mode_changes() {
         let mut conn = Connection::open(&path).expect("open");
         migrate::migrate(&mut conn, &path, MIGRATIONS).expect("migrate");
     }
-    break_store(&path, 2);
+    break_store(&path, NEWER);
     let mode = || -> String {
         Connection::open(&path)
             .expect("open")
@@ -214,4 +221,43 @@ fn a_newer_store_is_refused_before_its_journal_mode_changes() {
         "delete",
         "refusing must not switch the store to WAL"
     );
+}
+
+#[test]
+fn a_store_from_before_the_runs_filter_column_is_left_alone_and_never_written() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = crate::Located {
+        path: dir.path().join("h"),
+        source: crate::Source::Variable,
+    };
+    let home = crate::Home::open(&located).expect("open");
+    // Unreleased builds wrote schema 2 without `run.filter` into `store-v1.sqlite`.
+    let old = home.root().join("store-v1.sqlite");
+    let conn = rusqlite::Connection::open(&old).expect("old");
+    conn.execute_batch(
+        "CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) STRICT;
+         INSERT INTO meta VALUES ('oldest_usable_schema', '1');
+         CREATE TABLE run (id TEXT PRIMARY KEY NOT NULL, project TEXT NOT NULL) STRICT;
+         PRAGMA user_version = 2;",
+    )
+    .expect("old schema");
+    drop(conn);
+    let store = Store::open(&home).expect("store");
+    let has_filter: bool = store
+        .conn
+        .query_row(
+            "SELECT count(*) FROM pragma_table_info('run') WHERE name = 'filter'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .expect("columns")
+        == 1;
+    assert!(has_filter, "the store in use has the runs' filter column");
+    let columns: i64 = rusqlite::Connection::open(&old)
+        .expect("old")
+        .query_row("SELECT count(*) FROM pragma_table_info('run')", [], |r| {
+            r.get(0)
+        })
+        .expect("old columns");
+    assert_eq!(columns, 2, "the old store is left as it was");
 }

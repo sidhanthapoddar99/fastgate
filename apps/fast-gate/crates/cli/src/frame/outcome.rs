@@ -108,8 +108,6 @@ impl Outcome {
 
     /// An exit the diagnostics alone do not give, such as [`Exit::Failed`] when a check ran and
     /// failed.
-    // Used by commands that run a check that can fail.
-    #[allow(dead_code)]
     pub fn exit(mut self, exit: Exit) -> Self {
         self.exit = exit;
         self

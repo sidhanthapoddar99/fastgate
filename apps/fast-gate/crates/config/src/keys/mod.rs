@@ -4,3 +4,4 @@
 pub mod global;
 pub mod options;
 pub mod project;
+pub mod target;

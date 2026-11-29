@@ -1,5 +1,6 @@
 //! A plan as the fields of `plan --json`. The shape is `schemas/commands/plan.json`.
 
+use super::Times;
 use fast_gate_select::{
     Compiled, Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Rung,
     SelectionKind, Tier, Why,
@@ -77,7 +78,7 @@ fn reason(r: &Reason) -> Value {
     })
 }
 
-fn target(compiled: &Compiled, p: &Planned) -> Value {
+fn target(compiled: &Compiled, times: &Times, p: &Planned) -> Value {
     let t = &compiled.model().targets[&p.name];
     let paths: BTreeSet<&str> = p.reasons.iter().filter_map(|r| r.path.as_deref()).collect();
     json!({
@@ -85,7 +86,7 @@ fn target(compiled: &Compiled, p: &Planned) -> Value {
         "rung": rung(t.rung),
         "selection": selection(t.selection),
         "tier": tier(t.tier),
-        "last_time": Value::Null,
+        "last_time": times.get(&p.name),
         "paths": paths,
         "reasons": p.reasons.iter().map(reason).collect::<Vec<_>>(),
     })
@@ -109,12 +110,12 @@ fn path(t: &PathTrace) -> Value {
 }
 
 /// The plan's own fields of the document.
-pub fn plan(compiled: &Compiled, plan: &Plan) -> Vec<(&'static str, Value)> {
+pub fn plan(compiled: &Compiled, times: &Times, plan: &Plan) -> Vec<(&'static str, Value)> {
     let covered: Vec<Value> = plan
         .covered
         .iter()
         .map(|c| {
-            let mut v = target(compiled, &c.target);
+            let mut v = target(compiled, times, &c.target);
             v["covered_by"] = json!(c.by);
             v
         })
@@ -124,7 +125,10 @@ pub fn plan(compiled: &Compiled, plan: &Plan) -> Vec<(&'static str, Value)> {
         ("run_exit", json!(plan.outcome.run_exit())),
         (
             "targets",
-            plan.run.iter().map(|p| target(compiled, p)).collect(),
+            plan.run
+                .iter()
+                .map(|p| target(compiled, times, p))
+                .collect(),
         ),
         ("covered", Value::Array(covered)),
         ("paths", plan.paths.iter().map(path).collect()),

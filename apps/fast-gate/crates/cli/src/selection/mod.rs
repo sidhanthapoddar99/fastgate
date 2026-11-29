@@ -4,6 +4,9 @@
 pub mod json;
 pub mod text;
 
+/// Each target's run times from the history, by name; a target with none is missing.
+pub type Times = std::collections::BTreeMap<String, fast_gate_timings::Stats>;
+
 use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;

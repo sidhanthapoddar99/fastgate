@@ -1,0 +1,144 @@
+//! The user's systemd manager, which owns every slice and scope of a run: where its cgroup lies,
+//! and whether it can be reached and delegates what the slices need.
+
+use std::path::{Path, PathBuf};
+
+/// The root of the cgroup v2 tree.
+const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+
+/// The cgroup folder of this user's systemd manager.
+pub(super) fn manager_dir() -> Result<PathBuf, String> {
+    let own = std::fs::read_to_string("/proc/self/cgroup").ok();
+    find_manager(Path::new(CGROUP_ROOT), own.as_deref(), uid())
+}
+
+/// The manager's folder under `root`. A process the manager started lies below it, so its own
+/// cgroup path, from `own`, names it. A process in a login session, such as an SSH or a terminal
+/// shell, lies in a sibling `session-<n>.scope`, so the folder is then found from the user's ID,
+/// and must exist.
+pub(super) fn find_manager(
+    root: &Path,
+    own: Option<&str>,
+    uid: Option<u32>,
+) -> Result<PathBuf, String> {
+    if let Some(path) = own.and_then(|t| t.lines().find_map(|l| l.strip_prefix("0::"))) {
+        let mut base = root.to_path_buf();
+        for part in path.split('/').filter(|p| !p.is_empty()) {
+            base.push(part);
+            if part.starts_with("user@") && part.ends_with(".service") {
+                return Ok(base);
+            }
+        }
+    }
+    let uid = uid.ok_or("this process's user ID could not be read from /proc/self/status")?;
+    let dir = root.join(format!("user.slice/user-{uid}.slice/user@{uid}.service"));
+    if dir.is_dir() {
+        Ok(dir)
+    } else {
+        Err(format!(
+            "no user systemd manager runs for user {uid}: {} does not exist",
+            dir.display()
+        ))
+    }
+}
+
+/// The real user ID, from `/proc/self/status`.
+pub(super) fn uid() -> Option<u32> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find_map(|l| l.strip_prefix("Uid:"))?;
+    line.split_whitespace().next()?.parse().ok()
+}
+
+/// The stable runtime directory of this user on the host.
+pub(crate) fn runtime_dir() -> PathBuf {
+    Path::new("/run/user").join(rustix::process::geteuid().as_raw().to_string())
+}
+
+/// Whether the user's systemd manager is reachable and delegates the memory and pids controllers,
+/// which the slices need, or why not. Read from files, with no process started.
+pub fn available() -> Result<(), String> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    reachable(&manager_dir()?, runtime.as_deref())
+}
+
+/// Whether the manager at `dir` can be reached through the bus in `runtime` and delegates the
+/// controllers the slices need.
+fn reachable(dir: &Path, runtime: Option<&Path>) -> Result<(), String> {
+    let runtime =
+        runtime.ok_or("XDG_RUNTIME_DIR is not set, so the user manager's bus cannot be found")?;
+    let bus = runtime.join("bus");
+    if !bus.exists() {
+        return Err(format!(
+            "{} does not exist, so the user manager cannot be reached",
+            bus.display()
+        ));
+    }
+    let controllers = std::fs::read_to_string(dir.join("cgroup.controllers"))
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let has: Vec<&str> = controllers.split_whitespace().collect();
+    for need in ["memory", "pids"] {
+        if !has.contains(&need) {
+            return Err(format!(
+                "the user manager does not delegate the `{need}` controller"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cgroup tree with user 1000's manager delegating `controllers`.
+    fn tree(controllers: &str) -> (tempfile::TempDir, PathBuf) {
+        let root = tempfile::tempdir().expect("temp");
+        let manager = root
+            .path()
+            .join("user.slice/user-1000.slice/user@1000.service");
+        std::fs::create_dir_all(&manager).expect("mkdir");
+        std::fs::write(manager.join("cgroup.controllers"), controllers).expect("write");
+        std::fs::create_dir_all(
+            root.path()
+                .join("user.slice/user-1000.slice/session-3.scope"),
+        )
+        .expect("mkdir");
+        (root, manager)
+    }
+
+    #[test]
+    fn a_login_session_finds_the_manager_beside_it_by_the_user_id() {
+        let (root, manager) = tree("cpu memory pids");
+        let session = "0::/user.slice/user-1000.slice/session-3.scope\n";
+        assert_eq!(
+            find_manager(root.path(), Some(session), Some(1000)),
+            Ok(manager.clone())
+        );
+        let started = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/x.scope\n";
+        assert_eq!(find_manager(root.path(), Some(started), None), Ok(manager));
+        assert!(
+            find_manager(root.path(), Some(session), None).is_err(),
+            "no user ID"
+        );
+        assert!(
+            find_manager(root.path(), Some(session), Some(1001)).is_err(),
+            "another user's manager is not there"
+        );
+    }
+
+    #[test]
+    fn a_manager_is_reachable_only_through_its_bus_and_with_both_controllers() {
+        let (_root, manager) = tree("cpu memory pids");
+        let runtime = tempfile::tempdir().expect("temp");
+        let no_bus = reachable(&manager, Some(runtime.path())).expect_err("no bus");
+        assert!(no_bus.contains("cannot be reached"), "{no_bus}");
+        assert!(reachable(&manager, None).is_err(), "no runtime folder");
+        std::fs::write(runtime.path().join("bus"), "").expect("bus");
+        assert_eq!(reachable(&manager, Some(runtime.path())), Ok(()));
+        let (_r, partial) = tree("cpu memory");
+        assert!(
+            reachable(&partial, Some(runtime.path())).is_err(),
+            "no pids controller"
+        );
+    }
+}

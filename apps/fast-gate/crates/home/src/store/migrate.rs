@@ -27,11 +27,86 @@ pub struct Migration {
 }
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: "CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) STRICT;",
-    oldest_usable: 1,
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: "CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) STRICT;",
+        oldest_usable: 1,
+    },
+    Migration {
+        version: 2,
+        sql: TIMINGS,
+        oldest_usable: 1,
+    },
+    Migration {
+        version: 3,
+        sql: CASE_KEYS,
+        oldest_usable: 1,
+    },
+];
+
+/// Step 2: the time of every run, every target in it and every test case in it, which
+/// `fast-gate-timings` writes and reads. A run belongs to one project; its targets and cases go
+/// with it when it is pruned.
+const TIMINGS: &str = "
+CREATE TABLE run (
+  id TEXT PRIMARY KEY NOT NULL,
+  project TEXT NOT NULL,
+  started_ms INTEGER NOT NULL,
+  commit_id TEXT,
+  worktree TEXT NOT NULL,
+  width INTEGER NOT NULL,
+  load_max REAL,
+  over_full INTEGER NOT NULL,
+  fast_gate TEXT NOT NULL,
+  filter TEXT
+) STRICT;
+CREATE INDEX run_by_project ON run (project, started_ms);
+CREATE TABLE target_run (
+  run_id TEXT NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+  target TEXT NOT NULL,
+  status TEXT NOT NULL,
+  wall_ns INTEGER NOT NULL,
+  tool TEXT,
+  peak_bytes INTEGER,
+  peak_scope TEXT,
+  log TEXT,
+  PRIMARY KEY (run_id, target)
+) STRICT;
+CREATE INDEX target_run_by_target ON target_run (target);
+CREATE TABLE case_run (
+  run_id TEXT NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+  target TEXT NOT NULL,
+  whole INTEGER NOT NULL,
+  case_id TEXT NOT NULL,
+  attempt INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  duration_ns INTEGER,
+  cpu_ns INTEGER,
+  peak_bytes INTEGER,
+  PRIMARY KEY (run_id, target, whole, case_id, attempt)
+) STRICT;
+CREATE INDEX case_run_by_case ON case_run (target, whole, case_id);
+";
+
+// Existing case rows only hold a display ID, from which private identity cannot be recovered.
+// The new table preserves their old schema for older readers, and uses keys for new runs.
+const CASE_KEYS: &str = "
+CREATE TABLE keyed_case_run (
+  run_id TEXT NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+  target TEXT NOT NULL,
+  whole INTEGER NOT NULL,
+  case_key TEXT NOT NULL,
+  case_id TEXT NOT NULL,
+  attempt INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  duration_ns INTEGER,
+  cpu_ns INTEGER,
+  peak_bytes INTEGER,
+  PRIMARY KEY (run_id, target, whole, case_key, attempt)
+) STRICT;
+CREATE INDEX keyed_case_run_by_key ON keyed_case_run (target, whole, case_key);
+";
 
 /// The two numbers of a store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]

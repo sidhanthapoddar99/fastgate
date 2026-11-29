@@ -1,5 +1,6 @@
 //! A plan as text for a person: each target with its tier, its last time and why it was chosen.
 
+use super::Times;
 use super::json::tier;
 use fast_gate_select::{Compiled, Fate, Outcome, PathTrace, Plan, Planned, Reason, RuleRef, Why};
 use std::fmt::Write;
@@ -65,9 +66,20 @@ fn no_target(path: &str, rr: &RuleRef, owner: Option<&str>) -> String {
     }
 }
 
-fn target(out: &mut String, compiled: &Compiled, p: &Planned, note: &str) {
+fn target(out: &mut String, compiled: &Compiled, times: &Times, p: &Planned, note: &str) {
     let t = &compiled.model().targets[&p.name];
-    let _ = writeln!(out, "  {:<28} {:<6} never run{note}", p.name, tier(t.tier));
+    let last = times.get(&p.name).map_or_else(
+        || "never run".to_owned(),
+        |s| {
+            format!(
+                "last {:.1}s, p50 {:.1}s, p95 {:.1}s",
+                s.last_ms / 1000.0,
+                s.p50_ms / 1000.0,
+                s.p95_ms / 1000.0
+            )
+        },
+    );
+    let _ = writeln!(out, "  {:<28} {:<6} {last}{note}", p.name, tier(t.tier));
     for r in p.reasons.iter().take(REASONS_SHOWN) {
         let _ = writeln!(out, "      {}", reason(r));
     }
@@ -101,13 +113,13 @@ fn verdict(plan: &Plan) -> String {
 }
 
 /// The whole plan. `header` says what it was selected from.
-pub fn plan(compiled: &Compiled, plan: &Plan, header: &str) -> String {
+pub fn plan(compiled: &Compiled, times: &Times, plan: &Plan, header: &str) -> String {
     let mut out = format!("plan {header}: {}\n", verdict(plan));
     if !plan.run.is_empty() {
         out.push('\n');
     }
     for p in &plan.run {
-        target(&mut out, compiled, p, "");
+        target(&mut out, compiled, times, p, "");
     }
     if !plan.covered.is_empty() {
         out.push_str("\ncovered, not run:\n");
@@ -115,6 +127,7 @@ pub fn plan(compiled: &Compiled, plan: &Plan, header: &str) -> String {
             target(
                 &mut out,
                 compiled,
+                times,
                 &c.target,
                 &format!("  (covered by {})", c.by),
             );

@@ -300,3 +300,57 @@ fn a_path_json_cannot_hold_is_an_error_not_a_panic() {
     );
     assert!(doc.get("root").is_none());
 }
+
+#[test]
+fn config_show_hides_secret_env_values_and_url_passwords_but_keeps_their_keys() {
+    let s = common::Sample::new();
+    let text = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\
+                env = { API_TOKEN = \"tok-very-secret\", DB = \"postgres://app:pw-hidden-1@db/x connect to 'https://other:pw'hidden-2@other.invalid/x'\", JOBS = \"4\" }\n";
+    std::fs::write(s.dir.path().join("fast-gate.toml"), text).expect("write");
+    for args in [
+        vec!["config", "show"],
+        vec!["config", "show", "--json"],
+        vec!["config", "show", "--effective"],
+    ] {
+        let out = s.run(&args);
+        let all = format!("{}{}", common::stdout(&out), common::stderr(&out));
+        assert!(
+            !all.contains("tok-very-secret")
+                && !all.contains("pw-hidden-1")
+                && !all.contains("pw'hidden-2"),
+            "{args:?}: {all}"
+        );
+        assert!(
+            all.contains("API_TOKEN")
+                && all.contains("postgres://app:[redacted]@db/x")
+                && all.contains("https://other:[redacted]@other.invalid/x"),
+            "{args:?}: {all}"
+        );
+    }
+}
+
+#[test]
+fn a_quoted_secret_env_name_with_a_dot_is_hidden_winning_and_overridden() {
+    let s = common::Sample::new();
+    let text = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\
+                env = { \"API_TOKEN.prod\" = \"low-secret-1\" }\n";
+    std::fs::write(s.dir.path().join("fast-gate.toml"), text).expect("write");
+    std::fs::write(
+        s.dir.path().join("fast-gate.extra.json"),
+        r#"{"target": {"t": {"env": {"API_TOKEN.prod": "high-secret-2"}}}}"#,
+    )
+    .expect("write");
+    for args in [
+        vec!["config", "show"],
+        vec!["config", "show", "--json"],
+        vec!["config", "show", "--effective"],
+    ] {
+        let out = s.run(&args);
+        let all = format!("{}{}", common::stdout(&out), common::stderr(&out));
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {all}");
+        assert!(
+            !all.contains("low-secret-1") && !all.contains("high-secret-2"),
+            "{args:?}: {all}"
+        );
+    }
+}

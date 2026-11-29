@@ -9,7 +9,6 @@ use clap::{ArgMatches, Command};
 use serde::Serialize;
 
 // `Exit` is for commands that run checks, such as `check`.
-#[allow(unused_imports)]
 pub use super::outcome::Exit;
 pub use super::outcome::{Failure, Outcome};
 

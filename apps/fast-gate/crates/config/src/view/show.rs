@@ -18,6 +18,10 @@ pub struct Row {
     pub from_key: Option<String>,
     /// Lower layers that set this key too, highest first. Each lost to `source`.
     pub overrides: Vec<Shadow>,
+    /// The key is an `env` entry whose name marks a secret, decided from the key's own steps,
+    /// because a quoted name can hold a `.` that the dotted key cannot tell apart.
+    #[serde(skip)]
+    pub secret: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -36,9 +40,35 @@ pub fn set_values(loaded: &Loaded) -> Vec<Row> {
             source: node.source.clone(),
             from_key: None,
             overrides: shadows(loaded, path, &node.source),
+            secret: secret_path(path),
         });
     });
+    mask(&mut rows);
     rows
+}
+
+/// Hides every secret value in the rows: an `env` entry whose name marks a secret, and any URL's
+/// password, in the value in force and in the values it overrides. The key and its source stay.
+fn mask(rows: &mut [Row]) {
+    for row in rows {
+        let secret_key = row.secret;
+        let values =
+            std::iter::once(&mut row.value).chain(row.overrides.iter_mut().map(|s| &mut s.value));
+        for v in values {
+            if let Json::String(text) = v {
+                if secret_key {
+                    *text = crate::secret::MASK.to_owned();
+                } else {
+                    let mut passwords: Vec<_> = crate::secret::url_passwords(text).collect();
+                    if !passwords.is_empty() {
+                        passwords
+                            .sort_unstable_by_key(|password| std::cmp::Reverse(password.len()));
+                        *text = crate::secret::mask_values(text, &passwords);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Every key in force, set or not: a key no layer set shows its built-in default, and a
@@ -54,6 +84,7 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
             source: set.map_or(Source::Default, |n| n.source.clone()),
             from_key: None,
             overrides: set.map_or_else(Vec::new, |n| shadows(loaded, path, &n.source)),
+            secret: secret_path(path),
         });
     });
     let tier = &loaded.project.defaults.tier;
@@ -65,10 +96,12 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
                 source: tier.source.clone(),
                 from_key: Some("defaults.tier".into()),
                 overrides: Vec::new(),
+                secret: false,
             });
         }
     }
     rows.sort_by(|a, b| a.key.cmp(&b.key));
+    mask(&mut rows);
     rows
 }
 
@@ -144,6 +177,12 @@ fn json_leaves(v: &Json, path: &mut Vec<Step>, f: &mut impl FnMut(&[Step], &Json
 enum Step {
     Key(String),
     Index(usize),
+}
+
+/// Whether `path` is an `env` entry whose name marks a secret.
+fn secret_path(path: &[Step]) -> bool {
+    matches!(path, [.., Step::Key(env), Step::Key(name)]
+        if env == "env" && crate::secret::is_secret_name(name))
 }
 
 /// The node at a path in a tree.

@@ -1,11 +1,14 @@
-//! Runs the built binary in a sample project: a git repository on `main` with a small
-//! fast-gate.toml, and its own empty HOME, FASTGATE_HOME and XDG_RUNTIME_DIR, so no real config,
-//! queue or variable leaks in.
+//! Runs the built binary in a sample project with two commits on `main` and a small
+//! fast-gate.toml. The fixture gives it its own HOME, FASTGATE_HOME, queue runtime, and
+//! runner scratch directory.
 
 #![allow(dead_code)]
 
+pub mod fixture;
+
 use serde_json::Value;
-use std::path::Path;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
@@ -27,6 +30,18 @@ impl Sample {
         git(s.dir.path(), &["init", "-q", "-b", "main"]);
         git(s.dir.path(), &["add", "-A"]);
         git(s.dir.path(), &["commit", "-q", "-m", "sample"]);
+        // A second commit, so `--changed HEAD~1` has a change to select from while the work
+        // tree stays clean and `--changed main` still sees nothing changed. It edits a file the
+        // first commit tracks, so `check` sees the same files.
+        std::fs::write(
+            s.dir.path().join(".gitignore"),
+            ".git-fixture-home/\n# kept\n",
+        )
+        .expect("write");
+        git(
+            s.dir.path(),
+            &["commit", "-q", "-a", "-m", "edit .gitignore"],
+        );
         s
     }
 
@@ -43,22 +58,31 @@ impl Sample {
         self.run_in(self.dir.path(), args, env)
     }
 
+    pub fn command(&self) -> Command {
+        let mut cmd = command(self.home.path());
+        cmd.current_dir(self.dir.path())
+            .env("FASTGATE_HOME", self.home.path().join("fastgate"));
+        cmd
+    }
+
     /// Runs in `dir`, which may be a folder below the project, with this sample's homes.
     pub fn run_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         let fastgate = self.home.path().join("fastgate");
         let runtime = self.runtime();
-        let mut all = vec![
-            (
-                "FASTGATE_HOME",
-                fastgate.to_str().expect("a UTF-8 temp path"),
-            ),
-            (
-                "XDG_RUNTIME_DIR",
-                runtime.to_str().expect("a UTF-8 temp path"),
-            ),
-            // The sample's queue is its own, apart from the machine's real one.
-            ("FASTGATE_PRIVATE_QUEUE", "1"),
-        ];
+        let mut all = vec![(
+            "FASTGATE_HOME",
+            fastgate.to_str().expect("a UTF-8 temp path"),
+        )];
+        // Queue commands use a private ledger. Runner commands need the session's systemd bus.
+        if args.first() == Some(&"queue") {
+            all.extend([
+                (
+                    "XDG_RUNTIME_DIR",
+                    runtime.to_str().expect("a UTF-8 temp path"),
+                ),
+                ("FASTGATE_PRIVATE_QUEUE", "1"),
+            ]);
+        }
         all.extend(env.iter().copied());
         fast_gate(dir, self.home.path(), args, &all)
     }
@@ -78,17 +102,53 @@ impl Sample {
     }
 }
 
-/// The built binary in `dir` with a cleared environment: only PATH, `home` as HOME, and `env`.
+/// The built binary in `dir` with the fixture home and runtime, and the supplied variables.
 pub fn fast_gate(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+    command(home)
         .args(args)
         .current_dir(dir)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home)
         .envs(env.iter().copied())
         .output()
         .expect("the binary runs")
+}
+
+fn command(home: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fast-gate"));
+    cmd.env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .env("FG_TEST_RUNTIME", scratch_runtime(home))
+        .envs(guard_env());
+    cmd
+}
+
+/// Scratch survives a change of login within one fixture and is private to that fixture.
+pub fn scratch_runtime(home: &Path) -> PathBuf {
+    let runtime = home.join("runtime");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&runtime)
+        .expect("fixture runtime");
+    runtime
+}
+
+/// What the memory guard needs from the caller's environment: the variables that reach the user
+/// systemd manager, and `FASTGATE_GUARD`, which a machine with no user systemd sets to `off`.
+fn guard_env() -> Vec<(&'static str, std::ffi::OsString)> {
+    [
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "FASTGATE_GUARD",
+    ]
+    .into_iter()
+    .filter_map(|k| std::env::var_os(k).map(|v| (k, v)))
+    .collect()
+}
+
+/// Whether this machine's tests run with the guard turned off.
+pub fn guard_off() -> bool {
+    std::env::var("FASTGATE_GUARD").is_ok_and(|v| v == "off")
 }
 
 /// Runs git in `dir` with a cleared environment: no inherited `GIT_DIR`, `GIT_WORK_TREE`,
@@ -177,4 +237,19 @@ impl Sample {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+pub fn alive(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
+        s.rsplit(')')
+            .next()
+            .is_some_and(|r| !r.trim_start().starts_with('Z'))
+    })
+}
+
+/// Kills a process the test started, whatever the run did with it.
+pub fn tidy(pid: i32) {
+    let _ = Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
 }

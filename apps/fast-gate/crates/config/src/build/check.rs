@@ -10,7 +10,7 @@ use crate::de::{Sink, Sourced, check_fields, read, unknown_key};
 use crate::keys::global::{GLOBAL_KEYS, Reserve};
 use crate::keys::project::{
     Defaults, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef, SelectionSection, ShareSection,
-    TargetDef,
+    StepDef, TargetDef,
 };
 use crate::tree::{Node, Value, join_index, join_key};
 use fast_gate_diag::Diagnostic;
@@ -42,6 +42,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 each_entry::<TargetDef>(node, name, &sink);
                 target_values(node, name, &mut faults);
             }
+            "step" => each_entry::<StepDef>(node, name, &sink),
             _ => {}
         }
     }
@@ -124,6 +125,12 @@ fn target_values(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
             && let Some(argv) = read::<Sourced<Vec<String>>>(n, &join_key(&at, "command"), &quiet)
         {
             faults.extend(command_fault(&argv));
+        }
+        if let Some(n) = entry.node.at(&["budget"])
+            && let Value::String(text) = &n.value
+            && let Some(d) = duration::fault(text, &n.source, &join_key(&at, "budget"))
+        {
+            faults.push(d);
         }
         if let Some(n) = entry.node.at(&["owns"])
             && let Some(owns) = read::<Sourced<Vec<String>>>(n, &join_key(&at, "owns"), &quiet)
