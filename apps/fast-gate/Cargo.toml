@@ -26,6 +26,7 @@ all = { level = "warn", priority = -1 }
 # One entry per dependency a crate needs, pinned here and taken with `<name>.workspace = true`.
 [workspace.dependencies]
 clap = "4.6.10"
+fast-gate-config = { path = "crates/config" }
 fast-gate-diag = { path = "crates/diag" }
 fast-gate-select = { path = "crates/select" }
 glob = "0.3.4"

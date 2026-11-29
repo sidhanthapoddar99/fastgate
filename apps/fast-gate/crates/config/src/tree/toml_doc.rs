@@ -1,6 +1,6 @@
 //! TOML text into a [`Node`] tree, with the line and column of every key and value.
 
-use crate::source::LineIndex;
+use crate::tree::source::LineIndex;
 use crate::tree::{Entry, Node, Table, Value};
 use fast_gate_diag::{Diagnostic, codes};
 use std::path::Path;
@@ -74,7 +74,7 @@ fn node(v: Spanned<DeValue<'_>>, index: &LineIndex<'_>, file: &Path) -> Node {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source::Source;
+    use crate::tree::source::Source;
 
     fn at(line: u32, column: u32) -> Source {
         Source::File {

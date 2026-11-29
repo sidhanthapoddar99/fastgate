@@ -124,6 +124,10 @@ name = "fast-gate"
 version = "0.1.1"
 dependencies = [
  "clap",
+ "fast-gate-config",
+ "fast-gate-diag",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

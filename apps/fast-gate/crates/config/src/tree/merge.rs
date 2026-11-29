@@ -48,33 +48,38 @@ fn merge_at(base: &mut Node, top: Node, policy: Policy, key: &str, faults: &mut 
                 *b = t;
             }
         },
-        (_, value) => match policy {
-            Policy::Disjoint => {
-                let diag = Diagnostic::error(
-                    &codes::config::SET_TWICE,
-                    format!("`{key}` is set in two project files"),
-                )
-                .note(format!("first set at {}", base.source));
-                let diag = match top.source.location(key) {
-                    Some(loc) => diag.at(loc),
-                    None => diag,
-                };
-                faults.push(diag);
-            }
-            Policy::Over => {
-                *base = Node {
-                    value,
-                    source: top.source,
-                };
-            }
-        },
+        (_, value) => {
+            let top = Node {
+                value,
+                source: top.source,
+            };
+            merge_leaf(base, top, policy, key, faults);
+        }
+    }
+}
+
+/// A leaf set in both: the top replaces it, or, between parts of one config, it is an error.
+fn merge_leaf(base: &mut Node, top: Node, policy: Policy, key: &str, faults: &mut Vec<Diagnostic>) {
+    match policy {
+        Policy::Over => *base = top,
+        Policy::Disjoint => {
+            let diag = Diagnostic::error(
+                &codes::config::SET_TWICE,
+                format!("`{key}` is set in two project files"),
+            )
+            .note(format!("first set at {}", base.source));
+            faults.push(match top.source.location(key) {
+                Some(loc) => diag.at(loc),
+                None => diag,
+            });
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse::toml_doc;
+    use crate::tree::toml_doc;
     use std::path::Path;
 
     fn doc(text: &str, file: &str) -> Node {

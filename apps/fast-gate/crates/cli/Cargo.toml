@@ -12,6 +12,13 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+fast-gate-config.workspace = true
+fast-gate-diag.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

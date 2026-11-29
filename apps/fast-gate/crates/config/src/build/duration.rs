@@ -4,11 +4,11 @@ use std::time::Duration;
 
 /// Parses a duration. The error says what is wrong with the text.
 pub fn parse(text: &str) -> Result<Duration, String> {
-    let mut total = Duration::ZERO;
-    let mut rest = text;
-    if rest.is_empty() {
+    if text.is_empty() {
         return Err("it is empty".into());
     }
+    let mut total = Duration::ZERO;
+    let mut rest = text;
     while !rest.is_empty() {
         let digits = rest
             .find(|c: char| !c.is_ascii_digit())
@@ -17,27 +17,12 @@ pub fn parse(text: &str) -> Result<Duration, String> {
             return Err(format!("expected a number at `{rest}`"));
         }
         let (number, after) = rest.split_at(digits);
-        let number: u64 = number
-            .parse()
-            .map_err(|_| format!("`{number}` is too large"))?;
         let unit_len = after
             .find(|c: char| c.is_ascii_digit())
             .unwrap_or(after.len());
         let (unit, next) = after.split_at(unit_len);
-        let part = match unit {
-            "ms" => Duration::from_millis(number),
-            "s" => Duration::from_secs(number),
-            "m" => Duration::from_secs(number.saturating_mul(60)),
-            "h" => Duration::from_secs(number.saturating_mul(3600)),
-            "" => return Err(format!("`{number}` has no unit; add `ms`, `s`, `m` or `h`")),
-            other => {
-                return Err(format!(
-                    "`{other}` is not a unit; use `ms`, `s`, `m` or `h`"
-                ));
-            }
-        };
         total = total
-            .checked_add(part)
+            .checked_add(part(number, unit)?)
             .ok_or_else(|| "it is too large".to_owned())?;
         rest = next;
     }
@@ -45,6 +30,23 @@ pub fn parse(text: &str) -> Result<Duration, String> {
         return Err("it must be more than zero".into());
     }
     Ok(total)
+}
+
+/// One number and its unit.
+fn part(number: &str, unit: &str) -> Result<Duration, String> {
+    let n: u64 = number
+        .parse()
+        .map_err(|_| format!("`{number}` is too large"))?;
+    match unit {
+        "ms" => Ok(Duration::from_millis(n)),
+        "s" => Ok(Duration::from_secs(n)),
+        "m" => Ok(Duration::from_secs(n.saturating_mul(60))),
+        "h" => Ok(Duration::from_secs(n.saturating_mul(3600))),
+        "" => Err(format!("`{n}` has no unit; add `ms`, `s`, `m` or `h`")),
+        other => Err(format!(
+            "`{other}` is not a unit; use `ms`, `s`, `m` or `h`"
+        )),
+    }
 }
 
 #[cfg(test)]

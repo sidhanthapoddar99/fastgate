@@ -3,16 +3,18 @@
 //! variables and flags. Each layer is a tree with the source of every value; the layers merge
 //! into one tree, and the typed config is read from that.
 
+mod include;
+
+use crate::build::read::read_project;
+use crate::build::resolve::{Config, resolve};
 use crate::de::{Sink, read};
-use crate::global::{GLOBAL_FILE, GlobalFile, SHARED_SECTIONS};
-use crate::merge::{Policy, merge};
-use crate::options::{CONFIG_ENV, FlagValue, HOME_ENV, env_layer, flag_layer};
-use crate::parse::{json_doc, toml_doc};
-use crate::project::{ProjectFile, ProjectSection};
-use crate::read::read_project;
-use crate::resolve::{Config, resolve};
-use crate::source::Source;
+use crate::keys::global::{GLOBAL_FILE, GlobalFile, SHARED_SECTIONS};
+use crate::keys::options::{CONFIG_ENV, FlagValue, HOME_ENV, env_layer, flag_layer};
+use crate::keys::project::{ProjectFile, ProjectSection};
+use crate::tree::merge::{Policy, merge};
+use crate::tree::source::Source;
 use crate::tree::{Node, Table, Value};
+use crate::tree::{json_doc, toml_doc};
 use fast_gate_diag::{Diagnostic, Severity, codes};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -248,22 +250,14 @@ fn project_layers(
         .and_then(|n| read(n, "project", &sink))
         .unwrap_or_default();
     fail_if_any(sink.into_diagnostics(), warnings)?;
-    let (includes, include_warnings) = crate::include::resolve(root, file, &section.include)?;
+    let (includes, include_warnings) = include::resolve(root, file, &section.include)?;
     warnings.extend(include_warnings);
-    let mut layers = vec![Layer {
-        kind: LayerKind::Project,
-        file: Some(file.to_path_buf()),
-        tree: main,
-    }];
+    let mut layers = vec![file_layer(LayerKind::Project, file, main)];
     let mut faults = Vec::new();
     for inc in includes {
         let tree = read_toml(root, &inc).map_err(|d| vec![d])?;
         refuse_key(&tree, &["project"], "an included file", &mut faults);
-        layers.push(Layer {
-            kind: LayerKind::Include,
-            file: Some(inc),
-            tree,
-        });
+        layers.push(file_layer(LayerKind::Include, &inc, tree));
     }
     let extra = file.with_file_name(EXTRA_FILE);
     if extra.exists() {
@@ -275,14 +269,18 @@ fn project_layers(
             "the extra JSON",
             &mut faults,
         );
-        layers.push(Layer {
-            kind: LayerKind::Extra,
-            file: Some(extra),
-            tree,
-        });
+        layers.push(file_layer(LayerKind::Extra, &extra, tree));
     }
     fail_if_any(faults, warnings)?;
     Ok(layers)
+}
+
+fn file_layer(kind: LayerKind, file: &Path, tree: Node) -> Layer {
+    Layer {
+        kind,
+        file: Some(file.to_path_buf()),
+        tree,
+    }
 }
 
 /// Fails on a key only the project file itself may set.

@@ -3,7 +3,7 @@
 //! The extra JSON is written by tools, so it is read strictly: no comments, no trailing commas, no
 //! repeated keys and no `null`. Each of these would otherwise leave a value whose meaning is a guess.
 
-use crate::source::LineIndex;
+use crate::tree::source::LineIndex;
 use crate::tree::{Entry, Node, Table, Value};
 use fast_gate_diag::{Diagnostic, codes};
 use jsonc_parser::ast;
@@ -106,7 +106,7 @@ impl<F: Fn(usize, String) -> Diagnostic> Reader<'_, F> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source::Source;
+    use crate::tree::source::Source;
 
     #[test]
     fn values_keep_line_and_column() {

@@ -2,8 +2,13 @@
 //! JSON, the environment, the flags) becomes one tree, the layers merge into one, and only then are
 //! the typed structs read from it, so every leaf of the result still knows where it came from.
 
-use crate::source::Source;
+use source::Source;
 use std::collections::BTreeMap;
+
+pub mod json_doc;
+pub mod merge;
+pub mod source;
+pub mod toml_doc;
 
 /// One value and where it was written.
 #[derive(Debug, Clone, PartialEq)]

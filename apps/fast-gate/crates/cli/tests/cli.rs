@@ -18,10 +18,11 @@ fn version_prints_the_package_version() {
 }
 
 #[test]
-fn help_prints_one_line() {
+fn help_lists_the_commands() {
     let out = run("--help");
     assert!(out.status.success());
     let stdout = String::from_utf8(out.stdout).expect("utf-8 output");
-    assert_eq!(stdout.lines().count(), 1, "help was: {stdout:?}");
-    assert!(stdout.contains("later stages"));
+    for command in ["check", "config"] {
+        assert!(stdout.contains(command), "help was: {stdout:?}");
+    }
 }

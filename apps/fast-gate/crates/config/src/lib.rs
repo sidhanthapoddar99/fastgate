@@ -9,21 +9,16 @@
 // costs nothing that matters.
 #![allow(clippy::result_large_err)]
 
+pub mod build;
 pub mod de;
-pub mod duration;
-pub mod global;
-mod include;
+pub mod keys;
 pub mod load;
-pub mod merge;
-pub mod options;
-pub mod parse;
-pub mod project;
-pub mod read;
-pub mod resolve;
-pub mod source;
 pub mod tree;
+pub mod view;
 
+pub use build::resolve::{Config, Run};
+pub use keys::options::{FlagValue, OPTIONS, OptionDef};
+pub use keys::{global, options, project};
 pub use load::{EXTRA_FILE, Find, Layer, LayerKind, LoadOptions, Loaded, PROJECT_FILE, find, load};
-pub use options::{FlagValue, OPTIONS, OptionDef};
-pub use resolve::{Config, Run};
-pub use source::Source;
+pub use tree::source::Source;
+pub use view::{explain, schema, show};

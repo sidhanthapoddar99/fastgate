@@ -49,6 +49,7 @@ pub const PROJECT_KEYS: &[&str] = &[
 pub struct ProjectSection {
     /// The project's ID, which names its share of fast-gate's home. Without one, the project is
     /// named by its git common folder, so every worktree of a repository shares one ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<Sourced<String>>,
     /// Globs, relative to the project root, of more TOML files merged into this one in path
     /// order, such as `fast-gate.d/*.toml`. Each key may be set in one file only; `[[rule]]`
@@ -102,9 +103,11 @@ pub struct RuleDef {
     #[serde(default)]
     pub except: Vec<Sourced<String>>,
     /// The target or group a matching path belongs to.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<Sourced<String>>,
     /// `true`: a matching path is read by no check, such as documentation. A target's `reads`
     /// still select it.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ignore: Option<Sourced<bool>>,
 }
 
@@ -114,10 +117,13 @@ pub struct RuleDef {
 pub struct GroupDef {
     /// Targets or groups this group's changes reach, followed until nothing new is added.
     /// `@default` stands for every default target.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reaches: Option<Vec<String>>,
     /// Targets this group selects directly; their own `reaches` are not followed.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub selects: Option<Vec<String>>,
     /// What the group stands for.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
@@ -132,14 +138,17 @@ pub struct TargetDef {
     pub runner: Runner,
     /// For `runner = "command"`: the program and its arguments, run from the project root.
     /// Required for that runner.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<Sourced<Vec<String>>>,
     /// Which runs include this target.
     #[serde(default)]
     pub selection: Selection,
     /// The tier this target runs in. Defaults to `defaults.tier`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tier: Option<Tier>,
     /// Globs of paths this target owns. Each target's `owns` becomes a rule after every
     /// `[[rule]]`; a path that two targets' `owns` match is an error.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub owns: Option<Sourced<Vec<Sourced<String>>>>,
     /// Targets or groups this target's own changes reach, followed until nothing new is added.
     #[serde(default)]
@@ -151,6 +160,7 @@ pub struct TargetDef {
     #[serde(default)]
     pub covered_by: Vec<String>,
     /// What the target checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 

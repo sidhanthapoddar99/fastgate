@@ -2,7 +2,7 @@
 //! time, so a fault in one entry still lets every other entry be checked in the same pass.
 
 use crate::de::{Sink, read, unknown_key};
-use crate::project::{PROJECT_KEYS, ProjectFile};
+use crate::keys::project::{PROJECT_KEYS, ProjectFile};
 use crate::tree::{Node, Table, Value, join_index, join_key};
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
@@ -70,7 +70,7 @@ fn each_in_table<T: DeserializeOwned>(top: &Table, key: &str, sink: &Sink) -> BT
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse::toml_doc;
+    use crate::tree::toml_doc;
     use std::path::Path;
 
     const SAMPLE: &str = r#"

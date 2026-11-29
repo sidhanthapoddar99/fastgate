@@ -3,9 +3,9 @@
 //! checks that need the whole model, such as whether a name in `reaches` exists, belong to the
 //! model's own validation in `fast-gate-select`.
 
+use crate::build::duration;
 use crate::de::Sourced;
-use crate::duration;
-use crate::project::{self, ProjectFile, RuleDef, TargetDef};
+use crate::keys::project::{self, ProjectFile, RuleDef, TargetDef};
 use fast_gate_diag::{Diagnostic, Location, codes};
 use fast_gate_select::model::{DEFAULT_SET, Group};
 use fast_gate_select::{
@@ -39,26 +39,17 @@ pub enum Run {
 /// Builds the config, or every fault found on the way.
 pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
     let mut faults = Vec::new();
-    let budget = match duration::parse(&file.defaults.budget.value) {
-        Ok(d) => d,
-        Err(why) => {
-            faults.push(file.defaults.budget.diagnostic(
-                &codes::config::BAD_DURATION,
-                format!("`{}` is not a duration: {why}", file.defaults.budget.value),
-            ));
-            Duration::ZERO
-        }
-    };
+    let budget = budget_of(&file.defaults.budget, &mut faults);
     let tier = tier(file.defaults.tier.value);
     let mut model = Model {
         ignore_untracked: patterns(&file.selection.ignore_untracked, &mut faults),
+        rules: file
+            .rule
+            .iter()
+            .filter_map(|r| explicit_rule(r, &mut faults))
+            .collect(),
         ..Model::default()
     };
-    for rule in &file.rule {
-        if let Some(r) = explicit_rule(rule, &mut faults) {
-            model.rules.push(r);
-        }
-    }
     for (name, group) in &file.group {
         check_name(name, group, "group", &mut faults);
         if let Some(g) = group_of(group, &mut faults) {
@@ -68,20 +59,8 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
     let mut runs = BTreeMap::new();
     for (name, target) in &file.target {
         check_name(name, target, "target", &mut faults);
-        if let Some(run) = run_of(target, &mut faults) {
-            runs.insert(name.clone(), run);
-        }
-        if let Some(owns) = &target.value.owns {
-            model.rules.push(Rule {
-                paths: patterns(&owns.value, &mut faults),
-                except: Vec::new(),
-                action: RuleAction::Owner(name.clone()),
-                origin: RuleOrigin::Owns {
-                    target: name.clone(),
-                },
-                source: location(owns, &mut faults),
-            });
-        }
+        runs.extend(run_of(target, &mut faults).map(|run| (name.clone(), run)));
+        model.rules.extend(owns_rule(name, target, &mut faults));
         let t = target_of(target, tier, &mut faults);
         model.targets.insert(name.clone(), t);
     }
@@ -94,6 +73,35 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
         budget,
         model,
         runs,
+    })
+}
+
+fn budget_of(budget: &Sourced<String>, faults: &mut Vec<Diagnostic>) -> Duration {
+    duration::parse(&budget.value).unwrap_or_else(|why| {
+        faults.push(budget.diagnostic(
+            &codes::config::BAD_DURATION,
+            format!("`{}` is not a duration: {why}", budget.value),
+        ));
+        Duration::ZERO
+    })
+}
+
+/// A target's `owns` as a rule. Rules from `owns` come after every explicit rule, in target-name
+/// order, which is the order targets are read in.
+fn owns_rule(
+    name: &str,
+    target: &Sourced<TargetDef>,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<Rule> {
+    let owns = target.value.owns.as_ref()?;
+    Some(Rule {
+        paths: patterns(&owns.value, faults),
+        except: Vec::new(),
+        action: RuleAction::Owner(name.to_owned()),
+        origin: RuleOrigin::Owns {
+            target: name.to_owned(),
+        },
+        source: location(owns, faults),
     })
 }
 

@@ -1,7 +1,7 @@
 //! The options a `FASTGATE_*` environment variable or a command-line flag can set, and the trees
 //! those layers become. Only the keys listed here are read from either.
 
-use crate::source::Source;
+use crate::tree::source::Source;
 use crate::tree::{Entry, Node, Table, Value};
 use fast_gate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;

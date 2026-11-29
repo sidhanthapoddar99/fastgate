@@ -1,7 +1,7 @@
 //! The keys of the global config, `config.toml` in fast-gate's home: machine settings that are
 //! not any one project's. These types are its one definition, as `project` is for the project file.
 
-use crate::project::Defaults;
+use crate::keys::project::Defaults;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
