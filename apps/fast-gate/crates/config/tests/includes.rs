@@ -1,0 +1,246 @@
+//! Included files: their order, their globs, and that they stay inside the project root.
+
+mod common;
+
+use common::*;
+use fast_gate_config::LayerKind;
+use fast_gate_diag::Severity;
+use fast_gate_select::{RuleAction, Tier};
+use std::path::Path;
+
+#[test]
+fn includes_merge_in_path_order_and_their_rules_follow_the_project_files() {
+    let s = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                &format!(
+                    "[project]\ninclude = [\"fast-gate.d/*.toml\"]\n[[rule]]\npaths = [\"main/**\"]\nowner = \"t\"\n{TARGET}"
+                ),
+            ),
+            (
+                "fast-gate.d/b.toml",
+                "[[rule]]\npaths = [\"b/**\"]\nignore = true\n",
+            ),
+            (
+                "fast-gate.d/a.toml",
+                "[[rule]]\npaths = [\"a/**\"]\nowner = \"u\"\n[target.u]\nrunner = \"command\"\ncommand = [\"u\"]\n",
+            ),
+        ],
+        &[],
+    );
+    let l = s.load(&[], &[]).expect("loads");
+    let globs: Vec<_> = l
+        .config
+        .model
+        .rules
+        .iter()
+        .map(|r| r.paths[0].glob.as_str())
+        .collect();
+    assert_eq!(globs, ["main/**", "a/**", "b/**"]);
+    let a = &l.config.model.rules[1];
+    assert_eq!(a.source.file, Path::new("fast-gate.d/a.toml"));
+    // A rule's key is its place in its own file, not in the joined list.
+    assert_eq!(a.source.key.as_deref(), Some("rule[0]"));
+    assert_eq!(
+        l.config.model.targets["u"].source.file,
+        Path::new("fast-gate.d/a.toml")
+    );
+    assert_eq!(l.config.model.rules[2].action, RuleAction::Ignore);
+}
+
+#[test]
+fn a_key_in_two_project_files_and_project_in_an_include_are_errors() {
+    let s = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                &format!(
+                    "[project]\ninclude = [\"more.toml\"]\n[defaults]\ntier = \"fast\"\n{TARGET}"
+                ),
+            ),
+            (
+                "more.toml",
+                "[project]\nid = \"x\"\n[defaults]\ntier = \"heavy\"\n",
+            ),
+        ],
+        &[],
+    );
+    let err = s.load(&[], &[]).expect_err("two faults");
+    let got: Vec<_> = err
+        .iter()
+        .map(|d| {
+            (
+                d.code.id,
+                d.location.as_ref().map(|l| (l.file.clone(), l.line)),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [("FG2018", Some(("more.toml".into(), Some(1))))],
+        "the include fault stops the load before the merge"
+    );
+    std::fs::write(
+        s.project.path().join("more.toml"),
+        "[defaults]\ntier = \"heavy\"\n",
+    )
+    .expect("write");
+    let err = s.load(&[], &[]).expect_err("set twice");
+    assert_eq!(err[0].code.id, "FG2019");
+    let loc = err[0].location.as_ref().expect("located");
+    assert_eq!(
+        (loc.file.as_path(), loc.line),
+        (Path::new("more.toml"), Some(2))
+    );
+    assert_eq!(err[0].notes, ["first set at fast-gate.toml:4:8"]);
+}
+
+#[test]
+fn include_globs_are_checked() {
+    for (glob, code) in [
+        ("../outside.toml", "FG2017"),
+        ("/etc/x.toml", "FG2017"),
+        ("missing.toml", "FG2017"),
+        ("*.toml", "FG2017"),
+        ("[", "FG2017"),
+    ] {
+        let s = Setup::new(
+            &[(
+                "fast-gate.toml",
+                &format!("[project]\ninclude = [{glob:?}]\n{TARGET}"),
+            )],
+            &[],
+        );
+        let err = s.load(&[], &[]).expect_err(glob);
+        assert_eq!(err[0].code.id, code, "{glob}");
+        assert_eq!(
+            err[0].location.as_ref().and_then(|l| l.line),
+            Some(2),
+            "{glob}"
+        );
+    }
+    let s = Setup::new(
+        &[(
+            "fast-gate.toml",
+            &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
+        )],
+        &[],
+    );
+    let l = s.load(&[], &[]).expect("an empty glob only warns");
+    assert_eq!(l.warnings.len(), 1);
+    assert_eq!(
+        (l.warnings[0].code.id, l.warnings[0].severity),
+        ("FG2021", Severity::Warning)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_include_may_not_reach_outside_the_root_through_a_link() {
+    let outside = tempfile::tempdir().expect("temp");
+    std::fs::write(
+        outside.path().join("evil.toml"),
+        "[defaults]\ntier = \"heavy\"\n",
+    )
+    .expect("write");
+    let s = Setup::new(
+        &[(
+            "fast-gate.toml",
+            &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
+        )],
+        &[],
+    );
+    let parts = s.project.path().join("parts");
+    std::fs::create_dir(&parts).expect("mkdir");
+    std::os::unix::fs::symlink(outside.path().join("evil.toml"), parts.join("a.toml"))
+        .expect("link");
+    let err = s.load(&[], &[]).expect_err("outside");
+    assert_eq!(err[0].code.id, "FG2017");
+    assert!(
+        err[0].cause.contains("outside the project root"),
+        "{}",
+        err[0].cause
+    );
+
+    // A link back to the project file is the project file, not a second part.
+    std::fs::remove_file(parts.join("a.toml")).expect("rm");
+    std::os::unix::fs::symlink(
+        s.project.path().join("fast-gate.toml"),
+        parts.join("a.toml"),
+    )
+    .expect("link");
+    let err = s.load(&[], &[]).expect_err("itself");
+    assert!(
+        err[0].cause.contains("the project file itself"),
+        "{}",
+        err[0].cause
+    );
+
+    // Two paths to one part merge it once: the first in path order stays.
+    std::fs::remove_file(parts.join("a.toml")).expect("rm");
+    std::fs::write(parts.join("b.toml"), "[defaults]\ntier = \"heavy\"\n").expect("write");
+    std::os::unix::fs::symlink(parts.join("b.toml"), parts.join("a.toml")).expect("link");
+    let l = s.load(&[], &[]).expect("one part, once");
+    assert_eq!(l.config.tier, Tier::Heavy);
+    assert_eq!(
+        l.layers
+            .iter()
+            .filter(|x| x.kind == LayerKind::Include)
+            .count(),
+        1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_include_folder_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
+            ),
+            ("parts/a.toml", "[defaults]\ntier = \"heavy\"\n"),
+        ],
+        &[],
+    );
+    let parts = s.project.path().join("parts");
+    std::fs::set_permissions(&parts, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let readable = std::fs::read_dir(&parts).is_ok();
+    let result = s.load(&[], &[]);
+    std::fs::set_permissions(&parts, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
+    if readable {
+        return; // Running as root: permissions do not stop reading, so there is nothing to test.
+    }
+    let err = result.expect_err("unreadable");
+    assert_eq!(err[0].code.id, "FG2017");
+    assert!(
+        err[0].cause.contains("could not be read"),
+        "{}",
+        err[0].cause
+    );
+}
+
+#[test]
+fn a_fault_in_an_included_rule_names_its_place_in_that_file() {
+    let s = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                &format!(
+                    "[project]\ninclude = [\"part.toml\"]\n[[rule]]\npaths = [\"a/**\"]\nowner = \"t\"\n{TARGET}"
+                ),
+            ),
+            ("part.toml", "[[rule]]\npaths = \"b/**\"\nowner = \"t\"\n"),
+        ],
+        &[],
+    );
+    let err = s.load(&[], &[]).expect_err("bad paths");
+    let loc = err[0].location.as_ref().expect("located");
+    assert_eq!(
+        (err[0].code.id, loc.file.as_path(), loc.key.as_deref()),
+        ("FG2011", Path::new("part.toml"), Some("rule[0].paths"))
+    );
+}

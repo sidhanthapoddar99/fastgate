@@ -59,7 +59,16 @@ fn upward(start: &Path) -> Result<(PathBuf, PathBuf), Diagnostic> {
 /// fails for any other reason is an error, because a layer that is silently skipped changes
 /// the config.
 pub(super) fn present(file: &Path) -> Result<bool, Diagnostic> {
-    match std::fs::metadata(file) {
+    // The link itself is looked at first, so a link to nothing is not taken for no file.
+    match std::fs::symlink_metadata(file) {
+        Ok(m) if m.file_type().is_symlink() => match std::fs::metadata(file) {
+            Ok(_) => Ok(true),
+            Err(e) => Err(Diagnostic::error(
+                &codes::config::UNREADABLE,
+                format!("{} is a link that leads nowhere: {e}", file.display()),
+            )
+            .at(fast_gate_diag::Location::file(file.to_path_buf()))),
+        },
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(unreadable(file, &e)),
