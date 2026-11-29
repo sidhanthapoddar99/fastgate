@@ -87,7 +87,6 @@ fn recover(guard: &str) {
     let active = raw.exists() && !run.starts_with(runtime.path());
     child.kill().expect("SIGKILL");
     child.wait().expect("reap run");
-    assert!(active, "{raw:?} did not use stable scratch");
     assert!(
         raw.is_file(),
         "the process died before it could clean its output"
@@ -119,6 +118,7 @@ fn recover(guard: &str) {
     if still_alive {
         tidy(pid);
     }
+    assert!(active, "{raw:?} did not use stable scratch");
     assert!(!still_alive, "the first producer survived the sweep");
     assert!(!run.exists(), "the next run left {run:?} behind");
 }

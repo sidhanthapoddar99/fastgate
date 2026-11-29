@@ -269,3 +269,17 @@ fn a_report_in_this_producers_folder_survives_a_backward_clock_step() {
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 1);
 }
+
+#[test]
+fn each_distinct_report_assertion_message_reaches_the_failure_log() {
+    let s = Sample::new();
+    let body = report(
+        r#"<testcase name="a" time="0.01"><failure message="first detail"/><failure message="second detail"/></testcase>"#,
+    );
+    let (doc, exit) = run(&s, &format!("{body}; exit 1"));
+    assert_eq!(exit, 1, "{doc}");
+    let log = doc["failures"][0]["log"].as_str().expect("log path");
+    let text = std::fs::read_to_string(log).expect("log");
+    assert!(text.contains("first detail"));
+    assert!(text.contains("second detail"));
+}

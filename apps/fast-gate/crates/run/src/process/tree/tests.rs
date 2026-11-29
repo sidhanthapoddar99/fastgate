@@ -174,3 +174,47 @@ mod kill_tests {
         assert_eq!(killed, [2]);
     }
 }
+
+#[test]
+fn a_live_group_without_its_leader_keeps_the_recovery_record() {
+    use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let mut leader = Command::new("sh")
+        .args([
+            "-c",
+            "read ready; sleep 60 </dev/null >/dev/null 2>&1 & echo $!",
+        ])
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("group leader");
+    let pid = leader.id() as i32;
+    let (group, start) = group_start(pid).expect("read group").expect("leader");
+    leader
+        .stdin
+        .take()
+        .expect("ack pipe")
+        .write_all(b"go\n")
+        .expect("release leader");
+    let mut text = String::new();
+    leader
+        .stdout
+        .take()
+        .expect("pid pipe")
+        .read_to_string(&mut text)
+        .expect("read pid");
+    let member: i32 = text.trim().parse().expect("live member");
+    assert!(leader.wait().expect("retire leader").success());
+    let seen = recover_group(pid, group, start);
+    let _ = nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(member),
+        nix::sys::signal::Signal::SIGKILL,
+    );
+    assert!(
+        seen.expect_err("must preserve the record")
+            .contains("live members")
+    );
+}
