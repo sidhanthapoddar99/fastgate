@@ -9,6 +9,7 @@ pub fn build_command(settings: &CargoTest) -> Vec<String> {
     let mut argv = [
         "cargo",
         "test",
+        "--locked",
         "--no-fail-fast",
         "--message-format",
         "json-render-diagnostics",
@@ -110,6 +111,7 @@ mod tests {
             [
                 "cargo",
                 "test",
+                "--locked",
                 "--no-fail-fast",
                 "--message-format",
                 "json-render-diagnostics",

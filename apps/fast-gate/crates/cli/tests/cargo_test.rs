@@ -21,6 +21,11 @@ fn project() -> Sample {
     )
     .expect("manifest");
     fs::write(
+        folder.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = 'cargo-fixture'\nversion = '0.1.0'\n",
+    )
+    .expect("lockfile");
+    fs::write(
         folder.join("build.rs"),
         r#"fn main() {
     println!("cargo:rerun-if-env-changed=RUSTC_BOOTSTRAP");
@@ -273,4 +278,61 @@ fn a_compiler_build_failure_is_red() {
     let (doc, exit) = run(&sample, &[], &[]);
     assert_eq!(exit, 1, "{doc}");
     assert!(doc.to_string().contains("Cargo's build failed"), "{doc}");
+}
+
+fn local_dependency(sample: &Sample) -> String {
+    let dir = sample.dir.path();
+    fs::create_dir_all(dir.join("dep/src")).unwrap();
+    fs::write(dir.join("dep/src/lib.rs"), "").unwrap();
+    fs::write(
+        dir.join("dep/Cargo.toml"),
+        "[package]\nname = 'local-dep'\nversion = '0.1.0'\nedition = '2024'\n",
+    )
+    .unwrap();
+    let manifest = dir.join("Cargo.toml");
+    let mut config = fs::read_to_string(&manifest).unwrap();
+    config.push_str("\n[dependencies]\nlocal-dep = { path = 'dep' }\n");
+    fs::write(manifest, config).unwrap();
+    let file = dir.join("Cargo.lock");
+    let mut lock = fs::read_to_string(&file).unwrap();
+    lock.push_str(
+        "dependencies = ['local-dep']\n\n[[package]]\nname = 'local-dep'\nversion = '0.1.0'\n",
+    );
+    fs::write(file, &lock).unwrap();
+    common::git(dir, &["add", "Cargo.lock"]);
+    common::git(dir, &["commit", "-qm", "fixture lockfile"]);
+    lock
+}
+
+#[test]
+fn listing_and_running_refuse_a_stale_tracked_lockfile() {
+    let tools = tempfile::tempdir().unwrap();
+    let path = fixture::cargo_shim(
+        tools.path(),
+        r#"
+if [ "$1" = test ]; then
+    for word in "$@"; do
+        if [ "$word" = "$FIXTURE_STALE_AT" ]; then
+            printf '%s\n' '[package]' "name = 'local-dep'" "version = '0.2.0'" "edition = '2024'" > dep/Cargo.toml
+        fi
+    done
+fi
+"#,
+    );
+    for stage in ["--list", "--report-time"] {
+        let sample = project();
+        let lock = local_dependency(&sample);
+        let (doc, exit) = run(
+            &sample,
+            &[],
+            &[("PATH", &path), ("FIXTURE_STALE_AT", stage)],
+        );
+        assert_eq!(exit, 3, "{stage}: {doc}");
+        assert_eq!(
+            fs::read_to_string(sample.dir.path().join("Cargo.lock")).unwrap(),
+            lock
+        );
+        let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
+        assert!(log.contains("--locked"), "{stage}: {log}");
+    }
 }

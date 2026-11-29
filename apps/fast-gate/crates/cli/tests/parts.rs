@@ -111,6 +111,11 @@ fn a_cargo_build_failure_blocks_later_parts_even_with_the_opt_out() {
     )
     .unwrap();
     fs::write(dir.join("src/lib.rs"), "invalid Rust code").unwrap();
+    fs::write(
+        dir.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = 'bad-part'\nversion = '0.1.0'\n",
+    )
+    .unwrap();
     config(
         &sample,
         &PARTS.replace(
