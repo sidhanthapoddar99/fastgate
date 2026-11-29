@@ -448,12 +448,22 @@ fn clear_locked_output(mode: u32) {
 }
 
 #[test]
-fn an_unavailable_ram_runtime_refuses_the_run_before_producers() {
+fn a_disk_backed_private_runtime_refuses_the_run_before_producers() {
     let sample = Sample::new();
-    // An ordinary file under the fixture root cannot be a private RAM runtime directory.
-    let unavailable = sample.dir.path().join("unavailable-runtime");
+    use std::os::unix::fs::PermissionsExt;
+
+    let unavailable = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/var/tmp")
+        .expect("private runtime on disk");
+    assert_ne!(
+        rustix::fs::statfs(unavailable.path())
+            .expect("fixture filesystem")
+            .f_type,
+        0x0102_1994,
+        "the fixture needs a non-tmpfs filesystem"
+    );
     let expected = sample.dir.path().join("producer-was-started");
-    std::fs::write(&unavailable, "").expect("fixture blocks runtime directory");
     std::fs::write(
         sample.dir.path().join("fast-gate.toml"),
         r#"[target.t]
@@ -466,16 +476,16 @@ command = ["touch", "producer-was-started"]
         &["run", "--json"],
         &[
             ("FASTGATE_GUARD", "off"),
-            ("FG_TEST_RUNTIME", unavailable.to_str().expect("path")),
+            (
+                "FG_TEST_RUNTIME",
+                unavailable.path().to_str().expect("path"),
+            ),
         ],
     );
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("report");
     assert_eq!(code(&out), 3, "{doc}");
-    assert!(
-        doc.to_string()
-            .contains("private scratch could not be prepared"),
-        "{doc}"
-    );
+    assert!(doc.to_string().contains("is not RAM-backed tmpfs"), "{doc}");
+    assert!(!unavailable.path().join("fastgate").exists());
     assert!(!expected.exists());
     assert!(!sample.home.path().join("fastgate/scratch").exists());
 }
