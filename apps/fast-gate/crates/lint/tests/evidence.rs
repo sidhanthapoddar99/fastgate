@@ -440,3 +440,26 @@ esac
     assert_eq!(result.status(), Status::NotRun);
     assert_eq!(codes(&result), ["FG9013"]);
 }
+
+#[test]
+fn an_in_place_edit_to_a_tracked_import_outside_the_operands_is_not_run() {
+    let p = Project::new(
+        Tool::Mypy,
+        &[
+            ("app/pkg/a.py", "import helper"),
+            ("app/helper.py", "x = 1"),
+        ],
+    );
+    let native = common::fake(Tool::Mypy);
+    p.set("fake.sh", &native.replace(
+        "echo \"LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\"",
+        "printf 'y' | dd of=helper.py bs=1 count=1 conv=notrunc status=none\necho \"LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\"",
+    ));
+    let result = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(
+        std::fs::read_to_string(p.root().join("app/helper.py")).expect("import"),
+        "y = 1"
+    );
+    assert_eq!(result.status(), Status::NotRun, "{:?}", result.problems());
+    assert_eq!(codes(&result), ["FG9013"]);
+}

@@ -78,11 +78,15 @@ pub fn identity(root: &Path, relative: &Path) -> io::Result<Option<Identity>> {
     }
 }
 
-/// Record project directories too, so replacing a containing tree cannot preserve every stamp.
+/// Directory identity stays stable when an unrelated sibling is created or removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectoryIdentity(u64, u64);
+
+/// Record the identities of the directories that lead to selected files.
 pub fn directories<'a>(
     root: &Path,
     paths: impl IntoIterator<Item = &'a String>,
-) -> io::Result<std::collections::BTreeMap<String, Option<Identity>>> {
+) -> io::Result<std::collections::BTreeMap<String, Option<DirectoryIdentity>>> {
     let mut dirs = std::collections::BTreeSet::new();
     for path in paths {
         let full = root.join(path);
@@ -99,7 +103,10 @@ pub fn directories<'a>(
     dirs.into_iter()
         .map(|dir| {
             let stamp = match symlink_metadata(&dir) {
-                Ok(meta) if meta.is_dir() => Some(Identity::from(&meta)),
+                Ok(meta) if meta.is_dir() => {
+                    use std::os::unix::fs::MetadataExt;
+                    Some(DirectoryIdentity(meta.dev(), meta.ino()))
+                }
                 Ok(_) => {
                     return Err(io::Error::other(
                         "a project input directory is not a plain directory",

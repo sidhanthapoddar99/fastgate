@@ -162,6 +162,7 @@ fn fast_gate_agrees(case: &Case, scratch: &Scratch, want: &[Key], raw: &str) {
     let ctx = Ctx {
         root: scratch.root(),
         project_files: scratch.files(),
+        tracked_files: scratch.files(),
         mode: Mode::Check,
         threads: 2,
         limit: Duration::from_secs(600),

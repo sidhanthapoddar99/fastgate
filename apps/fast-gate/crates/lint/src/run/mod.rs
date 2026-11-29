@@ -20,6 +20,8 @@ pub struct Ctx<'a> {
     /// Every file git tracks or would add under the root, relative to it. A listed file that is
     /// gone from disk is left out of every run.
     pub project_files: &'a [String],
+    /// Every tracked name, including tracked files absent from disk.
+    pub tracked_files: &'a [String],
     pub mode: Mode,
     /// The cores this unit's tool may use.
     pub threads: usize,
@@ -110,7 +112,13 @@ impl Watch {
             return Ok(Self(Snapshot::default()));
         }
         let configs = inputs::configs::resolve(unit, ctx.root, files);
-        let paths: Vec<String> = files.iter().chain(&configs).cloned().collect();
+        let paths: Vec<String> = ctx
+            .tracked_files
+            .iter()
+            .chain(files)
+            .chain(&configs)
+            .cloned()
+            .collect();
         let before = snapshot(unit, ctx, &paths)?;
         if unit.tool == Tool::Mypy {
             inputs::writes::check_mypy(ctx.root, &configs)

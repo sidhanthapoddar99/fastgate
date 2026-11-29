@@ -4,7 +4,7 @@ use crate::check::check_file;
 use crate::lang::Lang;
 use crate::policy::{Policy, Settings};
 use fast_gate_diag::{Diagnostic, codes::lint as code};
-use fast_gate_findings::input::{self, Identity};
+use fast_gate_findings::input::{self, DirectoryIdentity, Identity};
 use fast_gate_findings::result::{Evidence, Requirement};
 use fast_gate_findings::{Finding, UnitResult, pool};
 use std::path::Path;
@@ -89,7 +89,7 @@ fn inventory(root: &Path, files: &[String]) -> Vec<std::io::Result<Option<Identi
         .collect()
 }
 
-type Directories = std::io::Result<std::collections::BTreeMap<String, Option<Identity>>>;
+type Directories = std::io::Result<std::collections::BTreeMap<String, Option<DirectoryIdentity>>>;
 
 fn check_stability(
     root: &Path,
@@ -220,4 +220,27 @@ fn problem(path: &str, policy: &Policy, cause: String) -> Diagnostic {
         Diagnostic::warning(&code::TEST_FILE_UNREAD, cause)
     };
     d.at(fast_gate_diag::Location::file(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publication_in_the_project_root_does_not_change_test_inputs() {
+        let dir = tempfile::tempdir().expect("project");
+        let root = dir.path();
+        let files = ["test_a.py".to_owned()];
+        std::fs::write(root.join(&files[0]), "def test_a(): pass\n").expect("test");
+        let previous = inventory(root, &files);
+        let dirs = input::directories(root, &files);
+        std::fs::write(root.join("other-run.sarif"), "{}").expect("report");
+        let mut evidence = Evidence::new(&files, Requirement::Scan);
+        evidence
+            .record(&files, &files, Vec::new())
+            .expect("checked");
+        check_stability(root, &files, &previous, dirs, &mut evidence);
+        let result = evidence.finish(UnitResult::new(UNIT, TOOL));
+        assert!(result.problems().is_empty(), "{:?}", result.problems());
+    }
 }
