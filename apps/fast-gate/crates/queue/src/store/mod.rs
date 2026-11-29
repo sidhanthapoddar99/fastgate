@@ -51,6 +51,8 @@ pub use marks::{Holds, Mark};
 use crate::model::{RunId, now_ms};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_home::{Area, Home};
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
@@ -330,66 +332,76 @@ fn unknown(run: &RunId, why: &str) -> Box<Diagnostic> {
     ))
 }
 
-// Linux reports the same magic for ext2, ext3 and ext4.
-const EXT_MAGIC: i64 = 0xef53;
-
-/// The filesystem kinds allowed to hold the machine queue.
-const LOCAL_FS: [i64; 7] = [
-    EXT_MAGIC,   // ext4, after checking the mount type
-    0x5846_5342, // XFS
-    0x9123_683e, // Btrfs
-    0x0102_1994, // tmpfs
-    0x2fc1_2fc1, // ZFS
-    0xf2f5_2010, // F2FS
-    0xca45_1a4e, // bcachefs
+/// The filesystem types allowed to hold the machine queue.
+const LOCAL_FS: [&[u8]; 7] = [
+    b"ext4",
+    b"xfs",
+    b"btrfs",
+    b"tmpfs",
+    b"zfs",
+    b"f2fs",
+    b"bcachefs",
 ];
 
 /// Prove the filesystem is local before any operation that relies on boot IDs or file locks.
 fn local(dir: &Path) -> fast_gate_diag::Result<()> {
-    let fs = rustix::fs::statfs(dir).map_err(|e| io(dir, "read", &e.into()))?;
-    let kind = fs.f_type as i64 & 0xffff_ffff;
-    require_known_kind(dir, kind)?;
-    if kind == EXT_MAGIC && !ext4_mount(dir)? {
-        return Err(filesystem_refused(
-            dir,
-            "the ext-family mount is not verified as ext4",
-        ));
-    }
-    Ok(())
-}
-
-fn ext4_mount(dir: &Path) -> fast_gate_diag::Result<bool> {
     use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
+
     let mount = statx(CWD, dir, AtFlags::SYMLINK_NOFOLLOW, StatxFlags::MNT_ID)
         .map_err(|e| filesystem_refused(dir, &format!("its mount ID could not be read: {e}")))?;
     if mount.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
-        return Ok(false);
+        return Err(filesystem_refused(dir, "its mount ID is unavailable"));
     }
-    let table = read_small(Path::new("/proc/self/mountinfo"))
-        .map_err(|e| filesystem_refused(dir, &e.cause))?;
-    Ok(table.is_some_and(|table| is_ext4_mount(&table, mount.stx_mnt_id)))
+    // A network filesystem can report the backing store's magic. Use the kernel's
+    // mount type for this directory's own mount ID.
+    let table = File::open("/proc/self/mountinfo").map_err(|e| {
+        filesystem_refused(dir, &format!("the mount table could not be opened: {e}"))
+    })?;
+    require_local_mount(dir, mount.stx_mnt_id, BufReader::new(table))
 }
 
-fn is_ext4_mount(table: &[u8], mount: u64) -> bool {
+fn require_local_mount(
+    dir: &Path,
+    mount: u64,
+    mut table: impl BufRead,
+) -> fast_gate_diag::Result<()> {
     let id = mount.to_string();
-    table.split(|&byte| byte == b'\n').any(|line| {
-        line.strip_prefix(id.as_bytes())
-            .is_some_and(|rest| rest.starts_with(b" "))
-            && line
-                .windows(3)
-                .position(|field| field == b" - ")
-                .is_some_and(|offset| line[offset + 3..].starts_with(b"ext4 "))
-    })
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let size = table.read_until(b'\n', &mut line).map_err(|e| {
+            filesystem_refused(dir, &format!("the mount table could not be read: {e}"))
+        })?;
+        if size == 0 {
+            return Err(filesystem_refused(
+                dir,
+                "its mount ID is missing from the mount table",
+            ));
+        }
+        if let Some(rest) = line.strip_prefix(id.as_bytes())
+            && rest.starts_with(b" ")
+        {
+            let kind = mount_kind(rest)
+                .ok_or_else(|| filesystem_refused(dir, "its mount entry has no filesystem type"))?;
+            if !LOCAL_FS.contains(&kind) {
+                return Err(filesystem_refused(
+                    dir,
+                    &format!(
+                        "filesystem type {} is not proven local",
+                        String::from_utf8_lossy(kind)
+                    ),
+                ));
+            }
+            return Ok(());
+        }
+    }
 }
 
-fn require_known_kind(dir: &Path, kind: i64) -> fast_gate_diag::Result<()> {
-    if !LOCAL_FS.contains(&kind) {
-        return Err(filesystem_refused(
-            dir,
-            &format!("filesystem kind {kind:#x} is not proven local"),
-        ));
-    }
-    Ok(())
+fn mount_kind(entry: &[u8]) -> Option<&[u8]> {
+    let separator = entry.windows(3).position(|field| field == b" - ")?;
+    let mut fields = entry[separator + 3..].splitn(2, |&byte| byte == b' ');
+    let kind = fields.next()?;
+    (!kind.is_empty() && fields.next().is_some()).then_some(kind)
 }
 
 fn filesystem_refused(dir: &Path, cause: &str) -> Box<Diagnostic> {
@@ -430,33 +442,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_filesystem_must_be_proven_local() {
-        let dir = tempfile::tempdir().expect("temp");
-        for kind in [0x0102_1997, 0x6969, 0xff53_4d42, 0] {
-            let error = require_known_kind(dir.path(), kind).expect_err("refused");
-            assert_eq!(error.code.id, "FG8022", "{kind:#x}");
-        }
-        for kind in [
-            0xef53,
-            0x5846_5342,
-            0x9123_683e,
-            0x0102_1994,
-            0x2fc1_2fc1,
-            0xf2f5_2010,
-            0xca45_1a4e,
-        ] {
-            require_known_kind(dir.path(), kind).expect("verified kind");
-        }
-        local(dir.path()).expect("a local folder");
+    fn an_xfs_backed_9p_mount_cannot_hold_the_queue() {
+        let table = b"10 1 0:5 / /backing rw - xfs /dev/part1 rw\n\
+                      11 1 0:6 / /queue rw - 9p export rw\n";
+        let error = require_local_mount(Path::new("/queue"), 11, &table[..])
+            .expect_err("9p is refused even when it reports XFS magic");
+        assert_eq!(error.code.id, "FG8022");
+        assert!(error.cause.contains("9p"), "{error}");
+        require_local_mount(Path::new("/backing"), 10, &table[..]).expect("XFS mount");
     }
 
     #[test]
-    fn an_ext_mount_must_use_ext4() {
-        let table = b"10 1 0:5 / / rw - ext2 /dev/part1 rw\n11 1 0:5 / /other rw - ext3 /dev/part1 rw\n12 1 0:6 / /path\\040here rw shared:2 - ext4 /dev/part2 rw\n";
-        for id in [1, 10, 11] {
-            assert!(!is_ext4_mount(table, id), "mount {id}");
+    fn only_the_listed_mount_types_can_hold_the_queue() {
+        for kind in ["ext4", "xfs", "btrfs", "tmpfs", "zfs", "f2fs", "bcachefs"] {
+            let table = format!("12 1 0:6 / /path\\040here rw shared:2 - {kind} /dev/part2 rw\n");
+            require_local_mount(Path::new("/path here"), 12, table.as_bytes())
+                .expect("listed kind");
         }
-        assert!(is_ext4_mount(table, 12));
+        for kind in ["ext2", "ext3", "nfs", "cifs", "overlay", "unknown"] {
+            let table = format!("12 1 0:6 / /tmp rw - {kind} none rw\n");
+            let error = require_local_mount(Path::new("/tmp"), 12, table.as_bytes())
+                .expect_err("unlisted kind");
+            assert_eq!(error.code.id, "FG8022", "{kind}");
+        }
+        let error =
+            require_local_mount(Path::new("/tmp"), 1, &b""[..]).expect_err("no mount entry");
+        assert_eq!(error.code.id, "FG8022");
+    }
+
+    #[test]
+    fn a_large_mount_table_still_proves_a_local_filesystem() {
+        use std::io::{Cursor, Write};
+
+        let mut table = Vec::new();
+        for id in 100..25_000 {
+            writeln!(
+                table,
+                "{id} 1 0:6 / /other/path/{id} rw - overlay overlay rw"
+            )
+            .unwrap();
+        }
+        assert!(table.len() > 1024 * 1024);
+        table.extend_from_slice(b"12 1 0:6 / /queue rw - ext4 /dev/part1 rw\n");
+        require_local_mount(Path::new("/queue"), 12, Cursor::new(table)).expect("ext4 mount");
+    }
+
+    #[test]
+    fn the_queue_accepts_the_tmpfs_mount_for_shared_memory() {
+        local(Path::new("/dev/shm")).expect("shared memory is a tmpfs mount");
     }
 
     #[test]
