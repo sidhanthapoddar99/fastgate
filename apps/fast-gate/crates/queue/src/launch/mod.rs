@@ -149,7 +149,7 @@ impl Lease {
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
         let cap = match &slice {
-            Some(s) => self.cap_outside(s)?,
+            Some(_) => Some(self.slice_cap()?),
             None => None,
         };
         let ack = reserve_ack(&store, &registration)?;
@@ -248,12 +248,10 @@ impl Lease {
         Ok(cmd)
     }
 
-    /// Cap the whole destination if it can escape any of the caller's ancestors. That
-    /// includes ancestors whose limits are raised or lowered during launch.
-    fn cap_outside(&self, slice: &Slice) -> fast_gate_diag::Result<Option<u64>> {
+    /// Cap the whole run at the amount the queue charged for it.
+    fn slice_cap(&self) -> fast_gate_diag::Result<u64> {
         crate::machine::cgroup::verify_grant(&self.record().ticket.bounds, self.memory())?;
-        let own = crate::machine::cgroup::own()?;
-        Ok((!slice.dir().starts_with(own)).then_some(self.memory()))
+        Ok(self.memory())
     }
 
     /// Moves the run to `Launching` under the admission lock, with where its command will run.

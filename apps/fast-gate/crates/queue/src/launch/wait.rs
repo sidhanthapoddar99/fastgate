@@ -56,11 +56,12 @@ impl Started {
             }
         };
         let wall_ms = self.began.elapsed().as_millis() as u64;
-        let used = self.settle()?;
+        let (used, kills) = self.settle()?;
         let ack = read_ack(&self.ack, self.registration.seq).map_err(|why| self.unknown(&why))?;
         let a = self.store.admission()?;
         let _registration = self.store.registered_launch(&self.registration)?;
         let ended = ended(ack.as_ref(), status, |why| self.unknown(why))?;
+        let ended = memory_outcome(ended, kills);
         if self.owns {
             self.store
                 .end_launch(&a, &self.registration, ack_name(&self.ack))?;
@@ -154,7 +155,7 @@ impl Started {
 
     /// Confirms the run's slice empty, giving it [`GRACE`] and then systemd's stop, and reads its
     /// usage first. A slice that still holds a process, or cannot be read, is an error.
-    fn settle(&self) -> fast_gate_diag::Result<Option<machine::Usage>> {
+    fn settle(&self) -> fast_gate_diag::Result<(Option<machine::Usage>, u64)> {
         let Some(slice) = &self.slice else {
             if self.owns {
                 let a = self.store.admission()?;
@@ -167,7 +168,7 @@ impl Started {
                     Presence::Unknown(why) => return Err(self.unknown(&why)),
                 }
             }
-            return Ok(None);
+            return Ok((None, 0));
         };
         let dir = slice.dir();
         let end = Instant::now() + GRACE;
@@ -186,12 +187,13 @@ impl Started {
             std::thread::sleep(POLL);
         }
         let used = machine::usage(&dir);
+        let kills = crate::scope::memory_kills(&dir);
         slice.stop();
         if let Some(why) = observation_error {
             return Err(self.unknown(&why));
         }
         match crate::store::populated(&dir) {
-            Ok(false) => Ok(used),
+            Ok(false) => Ok((used, kills.map_err(|why| self.unknown(&why))?)),
             Ok(true) => Err(self.unknown("its slice still holds a process after it was stopped")),
             Err(why) => Err(self.unknown(&why)),
         }
@@ -238,6 +240,15 @@ fn ended(
     })
 }
 
+fn memory_outcome(ended: Ended, kills: u64) -> Ended {
+    if kills == 0 || matches!(ended, Ended::Retired(_)) {
+        return ended;
+    }
+    Ended::Retired(format!(
+        "run memory limit exceeded: the kernel recorded {kills} OOM kill(s)"
+    ))
+}
+
 /// The run's peak from its samples: only ever the sampled use less the cache the kernel can drop,
 /// the measure every ask is made in, never the kernel's own peak, which counts that cache. With
 /// no sample above zero the run is not measured.
@@ -275,6 +286,15 @@ mod tests {
                 unknown
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_successful_wrapper_does_not_hide_an_oom_kill() {
+        let clean = Ended::Exited(std::os::unix::process::ExitStatusExt::from_raw(0));
+        assert_eq!(memory_outcome(clean.clone(), 0), clean);
+        assert!(
+            matches!(memory_outcome(clean, 1), Ended::Retired(why) if why.contains("OOM kill"))
         );
     }
 

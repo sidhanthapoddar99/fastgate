@@ -119,16 +119,18 @@ impl Slice {
         )
     }
 
-    /// Enforce a capped caller's grant on the whole run slice before any work starts.
+    /// Enforce the grant and start reclaim a little below it, before any work starts.
     pub(crate) fn cap(&self, bytes: u64) -> Result<(), String> {
         let dir = self.dir();
         let property = format!("MemoryMax={bytes}");
+        let high = format!("MemoryHigh={}", high_for(bytes));
         if !quiet(user_command("systemctl").args([
             "--user",
             "set-property",
             "--runtime",
             &self.name,
             &property,
+            &high,
             "MemorySwapMax=0",
         ])) {
             return Err(format!(
@@ -169,17 +171,43 @@ impl Slice {
     }
 }
 
-/// Check the live slice's kernel cap after the launcher is placed there.
+/// Throttle after nine tenths of the grant. Round down without overflowing.
+fn high_for(bytes: u64) -> u64 {
+    bytes.saturating_sub(bytes.div_ceil(10))
+}
+
+/// Check the live kernel limits after the launcher is placed there.
 pub(crate) fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<(), String> {
-    let property = format!("MemoryMax={bytes}");
-    let path = dir.join("memory.max");
-    let text = crate::bounded_io::text(&path)
-        .map_err(|e| format!("{} could not be read: {e}", path.display()))?;
-    let actual = text.trim().parse::<u64>().ok();
-    if actual.is_some_and(|n| n <= bytes && n > 0) {
+    let max = read_memory_limit(dir, "memory.max")?;
+    let high = read_memory_limit(dir, "memory.high")?;
+    let swap = read_memory_limit(dir, "memory.swap.max")?;
+    if 0 < high && high < max && high <= high_for(bytes) && max <= bytes && swap == 0 {
         return Ok(());
     }
-    Err(format!("{} does not enforce {property}", dir.display()))
+    Err(format!(
+        "{} does not enforce MemoryMax={bytes}, MemoryHigh={}, and MemorySwapMax=0 (max {max}, high {high}, swap {swap})",
+        dir.display(),
+        high_for(bytes)
+    ))
+}
+
+/// The slice's recursive OOM kill count. A wrapper can catch a child's exit and return zero,
+/// so its status alone cannot show that the whole run stayed inside its cap.
+pub(crate) fn memory_kills(dir: &Path) -> Result<u64, String> {
+    let file = dir.join("memory.events");
+    let text = crate::bounded_io::text(&file)
+        .map_err(|e| format!("{} could not be read: {e}", file.display()))?;
+    crate::machine::parse::keyed(&text, "oom_kill")
+        .ok_or_else(|| format!("{} has no oom_kill counter", file.display()))
+}
+
+fn read_memory_limit(dir: &Path, field: &str) -> Result<u64, String> {
+    let path = dir.join(field);
+    let text = crate::bounded_io::text(&path)
+        .map_err(|e| format!("{} could not be read: {e}", path.display()))?;
+    text.trim()
+        .parse()
+        .map_err(|_| format!("{} has no numeric limit", path.display()))
 }
 
 fn missing(path: &Path) -> bool {
@@ -373,6 +401,27 @@ mod tests {
         assert_eq!(place("0::/system.slice/foo.service", "fastgate_r"), top);
         let nested = Path::new("/sys/fs/cgroup/x/app.slice/app-fastgate_r_1_2.slice");
         assert!(Slice::from_dir(nested).is_some());
+    }
+
+    #[test]
+    fn the_slice_throttles_below_its_hard_memory_cap() {
+        assert!(
+            available(),
+            "a user manager is needed to inspect the live slice"
+        );
+        let slice = Slice::for_run(&RunId::generate());
+        let cap = 64 << 20;
+        let configured = slice.cap(cap);
+        let dir = slice.dir();
+        let high = read_memory_limit(&dir, "memory.high");
+        let max = read_memory_limit(&dir, "memory.max");
+        let swap = read_memory_limit(&dir, "memory.swap.max");
+        slice.stop();
+        configured.expect("systemd takes the memory limits");
+        assert_eq!(max.expect("kernel hard cap"), cap);
+        let high = high.expect("kernel throttle limit");
+        assert!((cap * 89 / 100..cap).contains(&high), "{high}");
+        assert_eq!(swap.expect("kernel swap cap"), 0);
     }
 
     #[test]

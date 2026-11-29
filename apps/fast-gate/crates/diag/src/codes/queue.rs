@@ -257,14 +257,12 @@ system password database. That home could not be resolved, or an isolated test q
 pub const FLOOR_BROKEN: Code = Code {
     id: "FG8024",
     exit: ExitClass::CouldNotRun,
-    title: "the run was stopped, because the machine's memory fell below the floor",
-    explain: "While a run's command works, fast-gate reads the machine's available memory, and ends \
-the command when it falls below `reserve.memory-floor` in the global config, the strictest floor of \
-the runs going, or when it cannot be read: the machine is close to running out of memory, and an \
-out-of-memory kill would take work outside fast-gate with it. The command's whole tree got SIGTERM \
-from its launcher, then SIGKILL a few seconds later, whether or not the program that started it \
-was still there. Nothing it would have checked is known. The message says \
-what was read. `fast-gate queue` shows the machine's memory now.",
+    title: "the run was stopped for memory",
+    explain: "Fast-gate reads available memory while work runs and stops its newest owned run when \
+the machine crosses the strictest live hard floor, or the reading is lost. It checks memory again \
+after that run has stopped before choosing another. A run whose own slice records an OOM kill \
+also cannot pass, even if its wrapper exits zero. The message names the reason. `fast-gate queue` \
+shows the machine's memory now.",
     next: Some("fast-gate queue"),
 };
 

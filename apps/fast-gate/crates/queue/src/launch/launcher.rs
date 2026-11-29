@@ -302,13 +302,7 @@ impl Call {
             .ok_or_else(|| "the launch lease disappeared".to_owned())?;
         crate::machine::cgroup::verify_grant(&lease.ticket.bounds, lease.grant.memory)
             .map_err(|d| d.cause)?;
-        if let Tree::Slice(dir) = &self.tree
-            && lease
-                .ticket
-                .bounds
-                .first()
-                .is_some_and(|caller| !dir.starts_with(caller))
-        {
+        if let Tree::Slice(dir) = &self.tree {
             crate::scope::verify_memory_cap(dir, lease.grant.memory)?;
         }
         // Publish the attached tree before forking the command. If this process dies
