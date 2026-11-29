@@ -1,93 +1,11 @@
 //! Changed paths and tracked files, read from real git repos in temporary folders.
 
+mod common;
+
+use common::{commit, git, hook_index, isolated, none, repo, write};
 use fast_gate_git::Repo;
-use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
-
-/// A child with a cleared environment: only PATH, a HOME of its own and no user or system git
-/// config. Inside a git hook the caller's GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE are set, and a
-/// fixture that inherited them would commit into the caller's repository.
-fn isolated(program: impl AsRef<OsStr>, home: &Path) -> Command {
-    let mut c = Command::new(program);
-    c.env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null");
-    c
-}
-
-/// Set in the child [`in_child`] starts, so the test body runs there and not in the caller.
-const CHILD: &str = "FG_TEST_CHILD";
-
-/// Runs `body` in a child of this test binary, isolated as a fixture's git is, with `extra`
-/// variables added. The library reads the process's own environment and the user's git config, so
-/// only a child keeps a global excludes file or a calling hook's GIT_DIR away from it.
-fn in_child(name: &str, extra: &[(&str, &OsStr)], body: impl FnOnce()) {
-    if std::env::var_os(CHILD).is_some() {
-        body();
-        return;
-    }
-    let home = tempfile::tempdir().unwrap();
-    let out = isolated(std::env::current_exe().unwrap(), home.path())
-        .env(CHILD, "1")
-        .envs(extra.iter().copied())
-        .args([name, "--exact", "--nocapture", "--test-threads=1"])
-        .output()
-        .expect("the test binary runs");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && stdout.contains("1 passed"),
-        "the child for {name} failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-/// Tests whose body runs in an isolated child.
-macro_rules! child_tests {
-    ($(fn $name:ident() $body:block)*) => {
-        $(
-            #[test]
-            fn $name() {
-                in_child(stringify!($name), &[], || $body);
-            }
-        )*
-    };
-}
-
-/// Runs git in `dir` as an isolated child, and fails the test when git fails.
-fn git(dir: &Path, args: &[&str]) -> String {
-    git_env(dir, args, &[])
-}
-
-/// As [`git`], with `env` added, such as a hook's `GIT_INDEX_FILE`.
-fn git_env(dir: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> String {
-    let out = isolated("git", dir)
-        .envs(env.iter().copied())
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.name=fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "init.defaultBranch=main",
-        ])
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
 
 #[test]
 fn a_fixture_child_inherits_nothing_from_the_caller() {
@@ -102,35 +20,6 @@ fn a_fixture_child_inherits_nothing_from_the_caller() {
         names,
         ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "HOME", "PATH"]
     );
-}
-
-fn write(dir: &Path, path: &str, text: &str) {
-    let file = dir.join(path);
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(file, text).unwrap();
-}
-
-/// A repo with one commit on `main` holding these files, and HEAD on branch `work`.
-fn repo(files: &[&str]) -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-    git(dir, &["init", "-q"]);
-    for f in files {
-        write(dir, f, "one\n");
-    }
-    git(dir, &["add", "-A"]);
-    git(dir, &["commit", "-q", "-m", "start"]);
-    git(dir, &["checkout", "-q", "-b", "work"]);
-    tmp
-}
-
-fn commit(dir: &Path) {
-    git(dir, &["add", "-A"]);
-    git(dir, &["commit", "-q", "-m", "change"]);
-}
-
-fn none(_: &str) -> bool {
-    false
 }
 
 child_tests! {
@@ -391,118 +280,11 @@ child_tests! {
     }
 }
 
-/// A repo whose hook index holds a force-added file that the checkout's own index lacks and that
-/// is ignored, so neither the working tree diff nor the untracked list can see it.
-fn hook_index() -> (tempfile::TempDir, std::path::PathBuf) {
-    let tmp = repo(&["README.md"]);
-    let dir = tmp.path();
-    fs::write(dir.join(".git/info/exclude"), "generated.py\n").unwrap();
-    write(dir, "README.md", "two\n");
-    write(dir, "api/generated.py", "x\n");
-    let index = dir.join(".git/next-index-1.lock");
-    fs::copy(dir.join(".git/index"), &index).unwrap();
-    git_env(
-        dir,
-        &["add", "-f", "api/generated.py", "README.md"],
-        &[("GIT_INDEX_FILE", index.as_os_str())],
-    );
-    (tmp, index)
-}
-
-#[test]
-fn a_hooks_own_index_is_read_when_it_belongs_to_this_checkout() {
-    const NAME: &str = "a_hooks_own_index_is_read_when_it_belongs_to_this_checkout";
-    if std::env::var_os(CHILD).is_some() {
-        let dir = Path::new(&std::env::var_os("FG_TEST_REPO").unwrap()).to_path_buf();
-        let changed = Repo::open(&dir).unwrap().changed("main", none).unwrap();
-        assert_eq!(changed.paths, ["README.md", "api/generated.py"]);
-        return;
+child_tests! {
+    fn a_tracked_file_deleted_but_not_staged_is_not_listed() {
+        let tmp = repo(&["a.txt", "gone.txt"]);
+        fs::remove_file(tmp.path().join("gone.txt")).unwrap();
+        let files = Repo::open(tmp.path()).unwrap().files().unwrap();
+        assert_eq!(files, ["a.txt"]);
     }
-    let (tmp, index) = hook_index();
-    in_child(
-        NAME,
-        &[
-            ("FG_TEST_REPO", tmp.path().as_os_str()),
-            ("GIT_INDEX_FILE", index.as_os_str()),
-        ],
-        || {},
-    );
-    // Without the hook's index the file is invisible, which is what the test above guards.
-    let plain = Repo::open_with(tmp.path(), &fast_gate_git::Inherited::default()).unwrap();
-    assert_eq!(plain.changed("main", none).unwrap().paths, ["README.md"]);
-}
-
-#[test]
-fn a_git_variable_naming_another_checkout_stops_with_exit_3() {
-    const NAME: &str = "a_git_variable_naming_another_checkout_stops_with_exit_3";
-    if std::env::var_os(CHILD).is_some() {
-        let dir = Path::new(&std::env::var_os("FG_TEST_REPO").unwrap()).to_path_buf();
-        let opened = Repo::open(&dir);
-        match std::env::var("FG_TEST_EXPECT").unwrap().as_str() {
-            "foreign" => {
-                let d = opened.unwrap_err();
-                assert_eq!(d.code.id, "FG3006", "{d}");
-                assert_eq!(d.exit_code(), 3);
-            }
-            _ => assert!(opened.is_ok(), "{opened:?}"),
-        }
-        return;
-    }
-    let mine = repo(&["a.txt"]);
-    let other = repo(&["a.txt"]);
-    let m = mine.path();
-    let o = other.path();
-    let cases: [(&str, std::path::PathBuf, &str); 6] = [
-        ("GIT_DIR", o.join(".git"), "foreign"),
-        ("GIT_WORK_TREE", o.to_path_buf(), "foreign"),
-        ("GIT_INDEX_FILE", o.join(".git/index"), "foreign"),
-        (
-            "GIT_INDEX_FILE",
-            std::env::temp_dir().join("an-index"),
-            "foreign",
-        ),
-        ("GIT_DIR", m.join(".git"), "ours"),
-        ("GIT_WORK_TREE", m.to_path_buf(), "ours"),
-    ];
-    for (var, value, expect) in &cases {
-        in_child(
-            NAME,
-            &[
-                ("FG_TEST_REPO", m.as_os_str()),
-                ("FG_TEST_EXPECT", OsStr::new(expect)),
-                (var, value.as_os_str()),
-            ],
-            || {},
-        );
-    }
-}
-
-#[test]
-fn config_passed_by_environment_reaches_git() {
-    const NAME: &str = "config_passed_by_environment_reaches_git";
-    if std::env::var_os(CHILD).is_some() {
-        let dir = Path::new(&std::env::var_os("FG_TEST_REPO").unwrap()).to_path_buf();
-        let changed = Repo::open(&dir).unwrap().changed("main", none).unwrap();
-        assert_eq!(
-            changed.paths,
-            ["new.txt"],
-            "the excludes file from the environment applies"
-        );
-        return;
-    }
-    let tmp = repo(&["a.txt"]);
-    write(tmp.path(), "new.txt", "x\n");
-    write(tmp.path(), "secret.txt", "x\n");
-    let excludes = tempfile::NamedTempFile::new().unwrap();
-    fs::write(excludes.path(), "secret.txt\n").unwrap();
-    in_child(
-        NAME,
-        &[
-            ("FG_TEST_REPO", tmp.path().as_os_str()),
-            ("GIT_CONFIG_COUNT", OsStr::new("1")),
-            ("GIT_CONFIG_KEY_0", OsStr::new("core.excludesFile")),
-            ("GIT_CONFIG_VALUE_0", excludes.path().as_os_str()),
-        ],
-        || {},
-    );
 }

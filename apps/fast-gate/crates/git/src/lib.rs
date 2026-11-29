@@ -169,7 +169,8 @@ impl Repo {
 
     /// Every file under the project root that git tracks or would add, the untracked files its
     /// ignore rules do not exclude, relative to the root and sorted. This is the set a linter
-    /// walking the folders finds, because linters skip ignored files too.
+    /// walking the folders finds, because linters skip ignored files too. A tracked file deleted
+    /// from disk is left out, because there is nothing to read.
     pub fn files(&self) -> fast_gate_diag::Result<Vec<String>> {
         let args = [
             "ls-files",
@@ -185,7 +186,17 @@ impl Repo {
             .collect();
         paths.sort();
         paths.dedup();
-        Ok(paths)
+        Ok(self.on_disk(paths))
+    }
+
+    /// `paths`, relative to the project root, without those with nothing on disk. A change can name
+    /// a file it deleted: the name is changed, but no content is left to read.
+    pub fn on_disk(&self, paths: Vec<String>) -> Vec<String> {
+        let root = self.top.join(&self.prefix);
+        paths
+            .into_iter()
+            .filter(|p| std::fs::symlink_metadata(root.join(p)).is_ok())
+            .collect()
     }
 
     /// A temporary folder holding a copy of the index in use, as `index`. `git diff` refreshes the
