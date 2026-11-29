@@ -66,17 +66,21 @@ pub fn list_command(n: &Nextest, configs: &Configs) -> Vec<String> {
 
 /// `cargo nextest run`, which finds the list step's build fresh and runs the cases the target
 /// selects and the name filter takes. `--no-tests fail`, so a run that ran nothing never passes.
-pub fn run_command(
+pub(crate) fn run_command(
     n: &Nextest,
     configs: &Configs,
     width: u32,
     text: Option<&Filter>,
+    schedule: super::Schedule<'_>,
 ) -> Vec<String> {
     let mut a: Vec<String> = ["cargo", "nextest", "run"].map(String::from).to_vec();
     a.extend(build_args(n));
     a.extend(
         [
-            "--no-fail-fast",
+            match schedule {
+                super::Schedule::FailFast => "--max-fail=1:wait",
+                _ => "--no-fail-fast",
+            },
             "--retries",
             "0",
             "--no-tests",
@@ -91,8 +95,29 @@ pub fn run_command(
     a.extend(profile_args(configs));
     let which = case_args(n);
     a.extend(which[..2].iter().cloned());
-    a.extend(["-E".into(), expression(n.filter.as_deref(), text)]);
+    let expr = expression(n.filter.as_deref(), text);
+    a.extend([
+        "-E".into(),
+        match schedule {
+            super::Schedule::Around(cases) => format!("{expr} & ({})", exact_cases(cases)),
+            _ => expr,
+        },
+    ]);
     a
+}
+
+fn exact_cases(cases: &[CaseId]) -> String {
+    cases
+        .iter()
+        .map(|id| {
+            format!(
+                "(binary_id(/\\A{}\\z/) & test(/\\A{}\\z/))",
+                regex_escape(id.group().unwrap_or_default()),
+                regex_escape(id.name()),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
 }
 
 /// The project config by name, so nextest reads the file fast-gate checked, and fast-gate's own.
@@ -210,6 +235,25 @@ fn toml_string(s: &str) -> String {
         })
         .collect();
     format!("\"{escaped}\"")
+}
+
+pub(super) fn priority_rejection(
+    line: &str,
+    root: &std::path::Path,
+    path: &std::path::Path,
+    count: usize,
+) -> bool {
+    let Some((_, text)) = line.split_once("for config file `") else {
+        return false;
+    };
+    let Some((named, index)) = text.split_once(
+        "` provided by tool `fast-gate`, failed to parse profile.fast-gate.overrides at index ",
+    ) else {
+        return false;
+    };
+    let index = index.trim_matches(|c: char| c == ':' || c.is_whitespace());
+    super::workspace::normal(&root.join(named)) == path
+        && index.parse::<usize>().is_ok_and(|index| index < count)
 }
 
 #[cfg(test)]

@@ -244,10 +244,11 @@ fn the_failures_shown_keep_to_the_line_limit_with_their_notice() {
     );
     let text = stdout(&out);
     assert_eq!(code(&out), 1, "{text}");
+    assert!(text.contains("not run in j: 0 selected case(s)"), "{text}");
     let failures: Vec<&str> = text
         .lines()
         .skip_while(|l| !l.starts_with("FAIL "))
-        .take_while(|l| !l.starts_with("summary: "))
+        .take_while(|l| !l.starts_with("not run in "))
         .collect();
     assert!(failures.len() <= 4, "{text}");
     assert!(

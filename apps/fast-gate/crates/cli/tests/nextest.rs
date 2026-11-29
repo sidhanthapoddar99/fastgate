@@ -184,7 +184,7 @@ fn a_failure_in_one_of_three_programs_named_foo_lands_on_that_program() {
         let again = fixture::run(
             &dir,
             home.path(),
-            &["run", "all", "--case", case, "--json"],
+            &["run", "all", "--no-fail-fast", "--case", case, "--json"],
             &[("FIXTURE_FAIL", which)],
         );
         assert_eq!(code(&again), 1, "{which}: {}", stdout(&again));
@@ -295,6 +295,7 @@ fn a_filtered_failure_whose_ids_are_masked_is_never_taken_for_a_miss() {
             "run",
             "all",
             "peer",
+            "--no-fail-fast",
             "--config",
             config.to_str().expect("UTF-8"),
             "--filter",

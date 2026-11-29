@@ -207,6 +207,15 @@ pub struct Executed {
     pub prior_attempts: Vec<PriorityRefusal>,
     /// Things the target's output should say that do not change its verdict.
     pub warnings: Vec<fast_gate_diag::Diagnostic>,
+    /// A scheduler stopped admitting cases after a failure.
+    pub paused: Option<Pause>,
+}
+
+/// What the scheduler can identify after draining a stopped target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pause {
+    pub first: Option<CaseId>,
+    pub remaining: Option<Vec<CaseId>>,
 }
 
 impl Executed {
@@ -219,6 +228,7 @@ impl Executed {
             tool: ToolObservation::NotApplicable,
             prior_attempts: Vec::new(),
             warnings: Vec::new(),
+            paused: None,
         }
     }
 }

@@ -124,8 +124,8 @@ fn every_rule_and_pattern_knows_its_place() {
     let m = sample().model;
     let first = &m.rules[0];
     assert_eq!(first.source.file, Path::new("fast-gate.toml"));
-    assert_eq!(first.source.line, Some(14));
-    assert_eq!(first.paths[0].source.line, Some(15));
+    assert_eq!(first.source.line, Some(15));
+    assert_eq!(first.paths[0].source.line, Some(16));
     assert_eq!(
         first.paths[0].source.key.as_deref(),
         Some("rule[0].paths[0]")
@@ -134,7 +134,7 @@ fn every_rule_and_pattern_knows_its_place() {
         m.rules[5].source.key.as_deref(),
         Some("target.platform-api.owns")
     );
-    assert_eq!(m.targets["platform-api"].reads[0].source.line, Some(46));
+    assert_eq!(m.targets["platform-api"].reads[0].source.line, Some(47));
 }
 
 fn names(list: &[Name]) -> Vec<&str> {

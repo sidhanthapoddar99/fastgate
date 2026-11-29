@@ -1,0 +1,256 @@
+//! Stopping a run, draining work already admitted, and testing the failing module.
+
+mod common;
+
+use common::{Sample, code, fixture, stdout};
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+
+const NEXT: &str = r#"
+[target.rust]
+runner = "nextest"
+manifest = "Cargo.toml"
+
+[target.zz-selected]
+runner = "command"
+command = ["touch", "later-ran"]
+"#;
+
+const CASES: &str = r#"
+#[cfg(test)]
+mod section {
+    #[test]
+    fn a_selected_failure() {
+        if std::env::var_os("FIXTURE_WAIT_FOR_PEER").is_some() {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while !std::path::Path::new("peer-started").exists() {
+                assert!(std::time::Instant::now() < until, "peer was never admitted");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+        panic!("planted failure");
+    }
+
+    #[test]
+    fn extra_neighbour() {
+        std::fs::write("neighbour-ran", "").unwrap();
+    }
+
+    mod nested {
+        #[test]
+        fn extra_neighbour() {
+            std::fs::write("nested-ran", "").unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
+mod unrelated {
+    #[test]
+    fn b_selected_peer() {
+        std::fs::write("peer-started", "").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::fs::write("peer-finished", "").unwrap();
+    }
+
+    #[test]
+    fn c_selected_omitted() {
+        std::fs::write("omitted-ran", "").unwrap();
+    }
+}
+"#;
+
+fn write_fixture(dir: &Path, lanes: u32) {
+    fs::create_dir(dir.join("src")).expect("source directory");
+    fs::create_dir(dir.join(".config")).expect("nextest config directory");
+    fs::write(dir.join("src/lib.rs"), CASES).expect("tests");
+    fs::write(dir.join("fast-gate.toml"), NEXT).expect("targets");
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = 'fail-fast-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
+    )
+    .expect("manifest");
+    fs::write(
+        dir.join(".config/nextest.toml"),
+        format!(
+            r#"
+[test-groups.fixture]
+max-threads = {lanes}
+
+[[profile.default.overrides]]
+filter = 'all()'
+test-group = 'fixture'
+
+[[profile.default.overrides]]
+filter = 'test(=section::a_selected_failure)'
+priority = 100
+
+[[profile.default.overrides]]
+filter = 'test(=unrelated::b_selected_peer)'
+priority = 90
+"#
+        ),
+    )
+    .expect("deterministic admission order");
+}
+
+#[test]
+fn nextest_drains_admitted_cases_and_runs_only_the_exact_neighbourhood() {
+    let sample = Sample::new();
+    let dir = sample.dir.path();
+    let parallel = std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2);
+    write_fixture(dir, if parallel { 2 } else { 1 });
+    let env = [("FIXTURE_WAIT_FOR_PEER", "1")];
+    let out = fixture::run(
+        dir,
+        &sample.home.path().join("fastgate"),
+        &[
+            "run",
+            "rust",
+            "zz-selected",
+            "--filter",
+            "selected",
+            "--json",
+        ],
+        if parallel { &env } else { &[] },
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("a JSON report");
+    assert_eq!(code(&out), 1, "{}", stdout(&out));
+    assert_stopped_report(&doc, parallel);
+    assert_eq!(dir.join("peer-finished").is_file(), parallel);
+    assert!(dir.join("neighbour-ran").is_file());
+    for marker in ["nested-ran", "omitted-ran", "later-ran"] {
+        assert!(!dir.join(marker).exists(), "{marker} unexpectedly exists");
+    }
+    let (history, _) = sample.json(&["times", "rust", "--slowest", "100"]);
+    let rows = history["cases"].as_array().expect("stored case history");
+    assert!(rows.iter().all(|row| {
+        !row["case_id"]
+            .as_str()
+            .unwrap()
+            .ends_with("c_selected_omitted")
+    }));
+}
+fn assert_stopped_report(doc: &Value, parallel: bool) {
+    let stopped = &doc["stopped"];
+    assert_eq!(stopped["target"], "rust", "{doc}");
+    assert!(
+        stopped["first_case"]
+            .as_str()
+            .unwrap()
+            .ends_with(" section::a_selected_failure"),
+        "{doc}"
+    );
+    assert_eq!(doc["failures"][0]["case"], stopped["first_case"], "{doc}");
+    assert_eq!(
+        stopped["neighbourhood"].as_array().unwrap().len(),
+        1,
+        "{doc}"
+    );
+    assert!(
+        stopped["neighbourhood"][0]["case"]
+            .as_str()
+            .unwrap()
+            .ends_with(" section::extra_neighbour"),
+        "{doc}"
+    );
+    assert_eq!(stopped["neighbourhood"][0]["status"], "passed");
+    let omitted = stopped["not_run"].as_array().expect("known unrun cases");
+    assert_eq!(omitted.len(), if parallel { 1 } else { 2 }, "{doc}");
+    assert!(
+        omitted.iter().any(|id| id
+            .as_str()
+            .unwrap()
+            .ends_with(" unrelated::c_selected_omitted")),
+        "{doc}"
+    );
+    assert_eq!(
+        stopped["untouched_targets"],
+        serde_json::json!(["zz-selected"])
+    );
+    assert_eq!(
+        stopped["rerun"],
+        "fast-gate run --no-fail-fast --filter selected rust zz-selected"
+    );
+}
+
+#[test]
+fn a_command_failure_stops_later_targets_and_either_opt_out_runs_them() {
+    let sample = Sample::new();
+    let dir = sample.dir.path();
+    let targets = r#"
+[target.a]
+runner = "command"
+command = ["false"]
+
+[target.b]
+runner = "command"
+command = ["touch", "later-ran"]
+"#;
+    let config = dir.join("fast-gate.toml");
+    fs::write(&config, targets).expect("default config");
+    let (stopped, output) = sample.json(&["run", "a", "b"]);
+    assert_eq!(code(&output), 1, "{stopped}");
+    assert_eq!(
+        stopped["stopped"]["untouched_targets"],
+        serde_json::json!(["b"])
+    );
+    assert!(!dir.join("later-ran").exists());
+
+    let (full, output) = sample.json(&["run", "--no-fail-fast", "a", "b"]);
+    assert_eq!(code(&output), 1, "{full}");
+    assert!(full["stopped"].is_null(), "{full}");
+    fs::remove_file(dir.join("later-ran")).expect("the flag ran the later target");
+
+    fs::write(config, format!("[defaults]\nfail_fast = false\n{targets}")).expect("config opt-out");
+    let (full, output) = sample.json(&["run", "a", "b"]);
+    assert_eq!(code(&output), 1, "{full}");
+    assert!(full["stopped"].is_null(), "{full}");
+    assert!(dir.join("later-ran").is_file());
+}
+
+#[test]
+fn an_unrunnable_neighbourhood_gives_exit_three_and_keeps_the_first_failure() {
+    let sample = Sample::new();
+    let dir = sample.dir.path();
+    write_fixture(dir, 1);
+    let tools = tempfile::tempdir().expect("tool fixture");
+    let path = fixture::cargo_shim(
+        tools.path(),
+        r#"if [ "$1 $2" = 'nextest run' ]; then
+    for arg in "$@"; do
+        [ "$arg" != --no-fail-fast ] || exit 101
+    done
+fi"#,
+    );
+    let out = fixture::run(
+        dir,
+        &sample.home.path().join("fastgate"),
+        &[
+            "run",
+            "rust",
+            "zz-selected",
+            "--filter",
+            "a_selected_failure",
+            "--json",
+        ],
+        &[("PATH", &path)],
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("a JSON report");
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(
+        doc["failures"][0]["case"], doc["stopped"]["first_case"],
+        "{doc}"
+    );
+    assert_eq!(doc["failures"][0]["status"], "failed", "{doc}");
+    assert_eq!(
+        doc["stopped"]["neighbourhood"][0]["status"], "not_run",
+        "{doc}"
+    );
+    assert_eq!(
+        doc["stopped"]["untouched_targets"],
+        serde_json::json!(["zz-selected"])
+    );
+    assert!(!dir.join("later-ran").exists());
+}

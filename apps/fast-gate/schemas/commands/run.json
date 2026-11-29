@@ -30,6 +30,13 @@
           "enum": ["every_change_ignored", null],
           "description": "Verified reason an empty run passed, when there was one."
         },
+        "stopped": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/stopped" }
+          ],
+          "description": "First failure, neighbourhood results and the selection left unrun."
+        },
         "queue": {
           "type": "string",
           "description": "The queue that granted the run's share of the machine, or `none` when nothing was reserved."
@@ -154,6 +161,38 @@
     }
   ],
   "$defs": {
+    "stopped": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "first_case", "neighbourhood", "not_run", "untouched_targets", "rerun"],
+      "properties": {
+        "target": { "type": "string" },
+        "first_case": { "type": ["string", "null"] },
+        "neighbourhood": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["case", "status"],
+            "properties": {
+              "case": { "type": "string" },
+              "status": { "enum": ["passed", "failed", "not_run", "unjudged"] }
+            }
+          }
+        },
+        "not_run": {
+          "type": ["array", "null"],
+          "items": { "type": "string" },
+          "description": "Known selected cases left unrun in the stopped target. If that target could not be inventoried, this is null."
+        },
+        "untouched_targets": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Selected targets never started. Their case counts are unknown."
+        },
+        "rerun": { "type": ["string", "null"] }
+      }
+    },
     "counts": {
       "type": "object",
       "required": [

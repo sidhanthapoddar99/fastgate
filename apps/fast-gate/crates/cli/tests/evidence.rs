@@ -5,33 +5,13 @@
 mod common;
 
 use common::fixture;
+use common::fixture::cargo_shim as stand_in;
 use common::{code, stdout};
 use serde_json::Value;
 use std::path::Path;
 
 fn json(out: &std::process::Output) -> Value {
     serde_json::from_str(&stdout(out)).unwrap_or_else(|e| panic!("{e}: {}", stdout(out)))
-}
-
-/// A `PATH` whose `cargo` runs `body` first, with the real cargo as `$real` and Cargo's own
-/// arguments as `"$@"`, then hands over to the real cargo.
-fn stand_in(folder: &Path, body: &str) -> String {
-    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|d| d.join("cargo"))
-        .find(|p| p.is_file())
-        .expect("a cargo on PATH");
-    let bin = folder.join("bin");
-    std::fs::create_dir_all(&bin).expect("mkdir");
-    let script = format!(
-        "#!/bin/sh\nreal='{}'\n{body}\nexec \"$real\" \"$@\"\n",
-        real.display()
-    );
-    let cargo = bin.join("cargo");
-    std::fs::write(&cargo, script).expect("write");
-    std::fs::set_permissions(&cargo, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
-    let path = std::env::var("PATH").unwrap_or_default();
-    format!("{}:{path}", bin.display())
 }
 
 /// A config beside the fixture's own, under its ignored build folder, so the checkout stays clean.

@@ -25,6 +25,9 @@ impl Progress {
     pub fn event(&mut self, e: Event<'_>) {
         let (target, r) = match e {
             Event::Start(name) => return self.line(&format!("run  {name}")),
+            Event::Around(name) => {
+                return self.line(&format!("around the first failure in {name}"));
+            }
             Event::Case(target, r) => (target, r),
         };
         self.done += 1;

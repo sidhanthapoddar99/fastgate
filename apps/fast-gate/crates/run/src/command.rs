@@ -94,6 +94,7 @@ impl Runner for CommandRunner<'_> {
             tool: ToolObservation::NotApplicable,
             prior_attempts: Vec::new(),
             warnings: Vec::new(),
+            paused: None,
         }
     }
 }
