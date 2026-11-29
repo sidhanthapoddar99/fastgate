@@ -3,6 +3,8 @@
 mod common;
 
 use common::{Sample, alive, code, tidy};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -82,7 +84,7 @@ fn recover(guard: &str) {
         .split_once('\n')
         .expect("producer and path");
     let pid = pid.parse().expect("producer pid");
-    let raw = std::path::Path::new(path);
+    let raw = Path::new(path);
     let run = raw.ancestors().nth(3).expect("scratch run");
     let active = raw.exists() && !run.starts_with(runtime.path());
     child.kill().expect("SIGKILL");
@@ -119,7 +121,6 @@ fn recover(guard: &str) {
 
 #[test]
 fn a_previous_boot_record_cannot_signal_an_identical_live_process_identity() {
-    use std::os::unix::fs::DirBuilderExt;
     use std::os::unix::process::CommandExt;
 
     let sample = Sample::new();
@@ -183,4 +184,62 @@ fn a_previous_boot_record_cannot_signal_an_identical_live_process_identity() {
         "an unversioned record cannot prove retirement"
     );
     assert!(!stale.exists(), "stale identity did not retire");
+}
+
+fn scratch_root(sample: &Sample) -> PathBuf {
+    let prepare = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    assert_eq!(code(&prepare), 0, "{}", common::stdout(&prepare));
+    let root = sample.home.path().join("fastgate/scratch");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&root)
+        .expect("private scratch root");
+    root
+}
+
+fn orphan(root: &Path, name: &str) -> PathBuf {
+    let path = root.join(name);
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&path)
+        .expect("private orphan folder");
+    path
+}
+
+#[test]
+fn an_unretirable_scope_record_warns_and_both_guard_modes_start() {
+    let sample = Sample::new();
+    let path = orphan(&scratch_root(&sample), "unretirable-scope");
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("boot ID");
+    let scope = path.join("scope");
+    // A record that cannot identify its unit must fail retirement, even on a working manager.
+    std::fs::write(&scope, format!("boot {}\nwrong-unit.slice", boot.trim()))
+        .expect("write scope record");
+    let guards = if common::guard_off() {
+        &["off"][..]
+    } else {
+        &["off", "required"][..]
+    };
+    for guard in guards {
+        let out = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", guard)]);
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+        assert_eq!(code(&out), 0, "{guard}: {doc}");
+        assert_eq!(doc["targets"][0]["status"], "passed", "{guard}: {doc}");
+        assert!(scope.is_file(), "{guard}: the record was lost");
+        assert!(
+            doc["diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .iter()
+                .any(|d| {
+                    d["severity"] == "warning"
+                        && d["cause"]
+                            .as_str()
+                            .is_some_and(|s| s.contains("unretirable-scope/scope"))
+                        && d["next"].as_str().is_some_and(|s| s.contains("rm -r"))
+                }),
+            "{guard}: {doc}"
+        );
+    }
 }

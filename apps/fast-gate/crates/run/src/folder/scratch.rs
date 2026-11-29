@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod recovery;
-use recovery::{BootId, recover};
+use recovery::{BootId, Recovered, recover};
 
 const LOCK: &str = ".lock";
 const ROOT_LOCK: &str = ".sweep-lock";
@@ -42,14 +42,9 @@ impl Scratch {
                 )
             }
         };
-        let other_fault = sweep_existing(&other).err();
+        try_sweep(&other, warnings);
         let _serial = lock(&root.join(ROOT_LOCK), FlockArg::LockExclusive).map_err(cannot)?;
-        let faults = [other_fault, sweep(&root).err()]
-            .into_iter()
-            .flatten()
-            .map(|err| err.to_string())
-            .collect();
-        recovery_result(faults).map_err(cannot)?;
+        sweep(&root, warnings).map_err(cannot)?;
         let path = root.join(run);
         std::fs::DirBuilder::new()
             .mode(0o700)
@@ -67,9 +62,7 @@ impl Scratch {
     /// An empty run can clean stale scratch without claiming a new producer directory.
     pub fn sweep_only(home: &Path, diagnostics: &mut Vec<Diagnostic>) {
         for root in [runtime_dir().join("fastgate/scratch"), home.join("scratch")] {
-            if let Err(why) = sweep_existing(&root) {
-                diagnostics.push(*cannot(why));
-            }
+            try_sweep(&root, diagnostics);
         }
     }
 
@@ -159,46 +152,56 @@ fn runtime_root(path: &Path) -> io::Result<PathBuf> {
     private(&root.join("scratch"))
 }
 
-fn sweep_existing(path: &Path) -> io::Result<()> {
+fn try_sweep(path: &Path, warnings: &mut Vec<Diagnostic>) {
+    if let Err(why) = sweep_existing(path, warnings) {
+        warnings.push(warning(&format!(
+            "scratch sweep at {}: {why}",
+            path.display()
+        )));
+    }
+}
+
+fn sweep_existing(path: &Path, warnings: &mut Vec<Diagnostic>) -> io::Result<()> {
     match check_private(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         other => other?,
     }
     let _lock = lock(&path.join(ROOT_LOCK), FlockArg::LockExclusive)?;
-    sweep(path)
+    sweep(path, warnings)
 }
 
-fn sweep(root: &Path) -> io::Result<()> {
-    let boot = BootId::current()?;
-    let mut faults = Vec::new();
-    for result in std::fs::read_dir(root)?.map(|e| e.and_then(|entry| sweep_entry(&entry, &boot))) {
-        if let Err(e) = result {
-            faults.push(e.to_string());
+fn sweep(root: &Path, warnings: &mut Vec<Diagnostic>) -> io::Result<()> {
+    let boot = BootId::current();
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if let Err(why) = sweep_entry(&entry, &boot, warnings) {
+            warnings.push(kept_warning(&entry.path(), &entry.path(), &why));
         }
     }
-    recovery_result(faults)
+    Ok(())
 }
 
-fn recovery_result(faults: Vec<String>) -> io::Result<()> {
-    if faults.is_empty() {
-        Ok(())
-    } else {
-        Err(io::Error::other(faults.join("; ")))
-    }
-}
-
-fn sweep_entry(entry: &std::fs::DirEntry, boot: &BootId) -> io::Result<()> {
+fn sweep_entry(
+    entry: &std::fs::DirEntry,
+    boot: &io::Result<BootId>,
+    warnings: &mut Vec<Diagnostic>,
+) -> io::Result<()> {
     if !entry.file_type()?.is_dir() {
         return Ok(());
     }
     let path = entry.path();
     match lock(&path.join(LOCK), FlockArg::LockExclusiveNonblock) {
-        Ok(_lock) => {
-            if recover(&path, boot)? == recovery::Recovered::Complete {
-                remove(&path)?;
+        Ok(_lock) => match recover(&path, boot)? {
+            Recovered::Complete => remove(&path),
+            Recovered::Keep(faults) => {
+                warnings.extend(
+                    faults
+                        .iter()
+                        .map(|(record, why)| kept_warning(&path, record, why)),
+                );
+                Ok(())
             }
-            Ok(())
-        }
+        },
         Err(e)
             if matches!(
                 e.kind(),
@@ -209,6 +212,13 @@ fn sweep_entry(entry: &std::fs::DirEntry, boot: &BootId) -> io::Result<()> {
         }
         Err(e) => Err(e),
     }
+}
+
+fn kept_warning(path: &Path, record: &Path, why: &io::Error) -> Diagnostic {
+    let quoted = path.to_string_lossy().replace('\'', "'\\''");
+    warning(&format!("scratch record {} could not be retired: {why}", record.display()))
+        .next(format!("rm -r -- '{quoted}'"))
+        .note("Remove the folder only after confirming its producer has stopped. The next run will retry retirement.")
 }
 
 fn lock(path: &Path, how: FlockArg) -> io::Result<Flock<File>> {

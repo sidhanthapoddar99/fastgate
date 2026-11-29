@@ -1,6 +1,5 @@
 //! Retiring scratch identities only on the boot in which they were recorded.
 
-use super::recovery_result;
 use crate::process::{scope, tree};
 use std::fs::{self, DirEntry};
 use std::io;
@@ -60,49 +59,49 @@ enum Record<'a> {
     Legacy,
 }
 
-#[derive(PartialEq, Eq)]
 pub(super) enum Recovered {
     Complete,
-    PreserveLegacy,
+    Keep(Vec<(std::path::PathBuf, io::Error)>),
 }
 
-pub(super) fn recover(path: &Path, boot: &BootId) -> io::Result<Recovered> {
-    let mut recovered = Recovered::Complete;
+pub(super) fn recover(path: &Path, boot: &io::Result<BootId>) -> io::Result<Recovered> {
     let mut faults = Vec::new();
     for entry in fs::read_dir(path)? {
-        match entry.and_then(|entry| recover_entry(path, &entry, boot)) {
-            Ok(Recovered::Complete) => {}
-            Ok(Recovered::PreserveLegacy) => recovered = Recovered::PreserveLegacy,
-            Err(why) => faults.push(why.to_string()),
+        let entry = entry?;
+        if let Err(why) = recover_entry(path, &entry, boot) {
+            faults.push((entry.path(), why));
         }
     }
-    recovery_result(faults)?;
-    Ok(recovered)
+    Ok(if faults.is_empty() {
+        Recovered::Complete
+    } else {
+        Recovered::Keep(faults)
+    })
 }
 
-fn recover_entry(path: &Path, entry: &DirEntry, boot: &BootId) -> io::Result<Recovered> {
+fn recover_entry(path: &Path, entry: &DirEntry, boot: &io::Result<BootId>) -> io::Result<()> {
     let name = entry.file_name();
     let is_scope = name == "scope";
     if !is_scope && !name.as_encoded_bytes().starts_with(b"group-") {
-        return Ok(Recovered::Complete);
+        return Ok(());
     }
     let text = fs::read_to_string(entry.path())?;
+    let boot = boot
+        .as_ref()
+        .map_err(|why| io::Error::other(why.to_string()))?;
     match boot.classify(&text)? {
-        Record::PreviousBoot => Ok(Recovered::Complete),
-        // A record written without a boot ID cannot authorize signalling. Keep its raw
-        // scratch private, and let other runs start.
-        Record::Legacy => Ok(Recovered::PreserveLegacy),
+        Record::PreviousBoot => Ok(()),
+        Record::Legacy => Err(io::Error::other("the record has no boot ID")),
         Record::Current(payload) => {
             if is_scope {
                 let run = path
                     .file_name()
                     .and_then(|id| id.to_str())
                     .ok_or_else(|| io::Error::other("invalid scratch run ID"))?;
-                scope::recover(run, payload).map_err(io::Error::other)?;
+                scope::recover(run, payload).map_err(io::Error::other)
             } else {
-                recover_group(payload)?;
+                recover_group(payload)
             }
-            Ok(Recovered::Complete)
         }
     }
 }
