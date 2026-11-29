@@ -36,7 +36,7 @@ const ARGV_BYTES: usize = 96 * 1024;
 
 pub fn run(unit: &Unit, ctx: Ctx<'_>) -> UnitResult {
     let start = Instant::now();
-    let mut result = UnitResult::new(&unit.name, unit.tool);
+    let mut result = UnitResult::new(&unit.name, unit.tool.name());
     let Some(base) = unit.tool.arguments(ctx.mode, ctx.threads) else {
         return result;
     };

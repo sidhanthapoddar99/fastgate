@@ -65,10 +65,9 @@ pub fn problems(results: &[UnitResult]) -> Vec<Diagnostic> {
     results
         .iter()
         .flat_map(|r| {
-            r.problems.iter().map(|d| {
-                d.clone()
-                    .note(format!("unit `{}` ({})", r.name, r.tool.name()))
-            })
+            r.problems
+                .iter()
+                .map(|d| d.clone().note(format!("unit `{}` ({})", r.name, r.tool)))
         })
         .collect()
 }
@@ -122,8 +121,8 @@ fn findings_text(results: &[UnitResult]) -> String {
 
 fn unit_line(r: &UnitResult) -> String {
     let tool = match &r.version {
-        Some(v) => format!("{} {v}", r.tool.name()),
-        None => r.tool.name().to_owned(),
+        Some(v) => format!("{} {v}", r.tool),
+        None => r.tool.clone(),
     };
     let files = if r.files > 0 {
         format!(", {} files, {} from the cache", r.files, r.cached)
@@ -157,7 +156,6 @@ fn verdict(s: &Summary, verb: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tool::Tool;
     use fast_gate_diag::codes::lint as code;
 
     fn finding(file: &str, line: u32, level: Level, message: &str) -> Finding {
@@ -169,7 +167,7 @@ mod tests {
     }
 
     fn results() -> Vec<UnitResult> {
-        let mut ruff = UnitResult::new("api-ruff", Tool::Ruff);
+        let mut ruff = UnitResult::new("api-ruff", "ruff");
         ruff.version = Some("0.17.6".into());
         ruff.files = 4;
         ruff.cached = 3;
@@ -177,12 +175,12 @@ mod tests {
         ruff.findings
             .push(finding("a.py", 2, Level::Warning, "soft"));
         let ruff = ruff.judged();
-        let mut mypy = UnitResult::new("api-mypy", Tool::Mypy);
+        let mut mypy = UnitResult::new("api-mypy", "mypy");
         mypy.version = Some("2.4.1".into());
         mypy.findings
             .push(finding("b.py", 1, Level::Error, "early"));
         let mypy = mypy.judged();
-        let tsc = UnitResult::new("web-tsc", Tool::Tsc)
+        let tsc = UnitResult::new("web-tsc", "tsc")
             .not_run(Diagnostic::error(&code::TOOL_MISSING, "no tsc"));
         vec![ruff, mypy, tsc]
     }

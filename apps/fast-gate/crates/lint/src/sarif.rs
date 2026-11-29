@@ -24,7 +24,7 @@ pub fn log(results: &[UnitResult]) -> Value {
 fn run(r: &UnitResult) -> Value {
     json!({
         "tool": { "driver": {
-            "name": r.tool.name(),
+            "name": r.tool,
             "version": r.version,
         }},
         "automationDetails": { "id": format!("fast-gate/{}", r.name) },
@@ -65,11 +65,10 @@ fn result(f: &Finding) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tool::Tool;
 
     #[test]
     fn each_unit_that_ran_is_a_run_and_each_finding_a_result() {
-        let mut ran = UnitResult::new("api-ruff", Tool::Ruff);
+        let mut ran = UnitResult::new("api-ruff", "ruff");
         ran.version = Some("0.17.6".into());
         let mut f = Finding::new(Level::Error, "`os` imported but unused");
         f.file = Some("apps/api/a.py".into());
@@ -78,7 +77,7 @@ mod tests {
         f.rule = Some("F401".into());
         ran.findings.push(f);
         ran.findings.push(Finding::new(Level::Warning, "run-wide"));
-        let not_run = UnitResult::new("web-tsc", Tool::Tsc);
+        let not_run = UnitResult::new("web-tsc", "tsc");
         let log = log(&[ran, not_run]);
         assert_eq!(log["version"], "2.1.0");
         let runs = log["runs"].as_array().expect("runs");

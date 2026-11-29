@@ -92,7 +92,7 @@ fn take(next: &Mutex<usize>, len: usize) -> Option<usize> {
 
 /// A unit left with no result, which only a poisoned lock can cause: not run, never passed.
 fn lost(unit: &Unit) -> UnitResult {
-    UnitResult::new(&unit.name, unit.tool).not_run(fast_gate_diag::Diagnostic::error(
+    UnitResult::new(&unit.name, unit.tool.name()).not_run(fast_gate_diag::Diagnostic::error(
         &fast_gate_diag::codes::lint::TOOL_OUTPUT,
         format!("{}: the unit's run stopped without a result", unit.name),
     ))

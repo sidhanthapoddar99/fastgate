@@ -1,7 +1,6 @@
 //! What one unit's run produced: its status, its findings and how much of it the cache answered.
 
 use crate::finding::{Finding, Level};
-use crate::tool::Tool;
 use fast_gate_diag::{Diagnostic, ExitClass, Severity};
 use serde::Serialize;
 
@@ -21,7 +20,8 @@ pub enum Status {
 #[derive(Debug, Clone, Serialize)]
 pub struct UnitResult {
     pub name: String,
-    pub tool: Tool,
+    /// The checker that ran: an outside tool's name, such as `ruff`, or fast-gate's own.
+    pub tool: String,
     pub status: Status,
     /// The version the tool reported, once read.
     pub version: Option<String>,
@@ -40,10 +40,10 @@ pub struct UnitResult {
 }
 
 impl UnitResult {
-    pub fn new(name: &str, tool: Tool) -> Self {
+    pub fn new(name: &str, tool: &str) -> Self {
         Self {
             name: name.to_owned(),
-            tool,
+            tool: tool.to_owned(),
             status: Status::Passed,
             version: None,
             findings: Vec::new(),
@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn a_problem_beats_a_finding_and_an_error_beats_a_warning() {
-        let mut r = UnitResult::new("u", Tool::Ruff);
+        let mut r = UnitResult::new("u", "ruff");
         r.findings.push(Finding::new(Level::Warning, "w"));
         assert_eq!(r.clone().judged().status, Status::Passed);
         r.findings.push(Finding::new(Level::Error, "e"));
