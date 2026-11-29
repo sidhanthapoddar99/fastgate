@@ -66,15 +66,9 @@ impl Runner for NextestRunner<'_> {
         let tool_config = ctx.dir.join("nextest-tool.toml");
         let text = args::tool_config(ctx.run.budget, &junit, ctx.priorities);
         write(&tool_config, &text)?;
-        let mut out = String::new();
-        let argv = args::list_command(self.settings, &tool_config);
-        let ended = ctx.launcher.run(&argv, &[], None, &mut |line| {
-            if line.starts_with('{') && line.contains("\"rust-suites\"") {
-                out = line.to_owned();
-                return false;
-            }
-            true
-        })?;
+        let list_file = ctx.dir.join("list.json");
+        let argv = args::to_file(&list_file, args::list_command(self.settings, &tool_config));
+        let ended = ctx.launcher.run(&argv, &[], None, &mut |_| true)?;
         if ended.exit != Some(0) {
             return Err(Box::new(Diagnostic::error(
                 &code::TARGET_FAILED,
@@ -86,6 +80,8 @@ impl Runner for NextestRunner<'_> {
                 ),
             )));
         }
+        let out = std::fs::read_to_string(&list_file)
+            .map_err(|e| no_report(ctx, &format!("the list {}: {e}", list_file.display())))?;
         let listed = list::parse(&out).map_err(|e| no_report(ctx, &format!("the list: {e}")))?;
         let binaries = ctx.dir.join("binaries.json");
         write(&binaries, &listed.binaries.to_string())?;

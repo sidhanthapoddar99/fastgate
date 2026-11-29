@@ -57,6 +57,17 @@ pub fn list_command(n: &Nextest, tool_config: &Path) -> Vec<String> {
     a
 }
 
+/// `argv` with its standard output sent to `file` by a shell inside any wrapper, so a wrapper that
+/// merges standard error into standard output cannot cut into a long JSON line.
+pub fn to_file(file: &Path, argv: Vec<String>) -> Vec<String> {
+    let mut a: Vec<String> = ["sh", "-c", "out=$1; shift; exec \"$@\" > \"$out\"", "sh"]
+        .map(String::from)
+        .to_vec();
+    a.push(path(file));
+    a.extend(argv);
+    a
+}
+
 /// `cargo nextest run` from the list step's build, so Cargo is not called a second time. The
 /// workspace comes from the Cargo metadata the prepare step saved, so no manifest is given.
 pub fn run_command(
@@ -197,6 +208,29 @@ mod tests {
             "(not test(slow)) & ((binary_id(=probe::my_it) & test(=tests::a_b)))"
         );
         assert_eq!(expression(None, None), "all()");
+    }
+
+    #[test]
+    fn to_file_keeps_standard_error_out_of_the_file() {
+        let dir = tempfile::tempdir().expect("temp");
+        let file = dir.path().join("out.json");
+        let argv = to_file(
+            &file,
+            ["sh", "-c", "echo err >&2; echo '{\"a\": 1}'"]
+                .map(String::from)
+                .to_vec(),
+        );
+        let out = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .expect("sh runs");
+        assert!(out.status.success());
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("read"),
+            "{\"a\": 1}\n"
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "err\n");
     }
 
     #[test]
