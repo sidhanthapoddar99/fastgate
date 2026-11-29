@@ -34,5 +34,7 @@ esac; shift; done
 test_settings_init
 require_tools cargo bash git
 step "tools/parity (cargo test)"
-( cd tools/parity && cargo test ${filter[@]+"${filter[@]}"} -- --nocapture ) || { err "parity failed"; exit 1; }
+# --locked: a lock that disagrees with the crates it names fails here instead of being rewritten in
+# the checkout; scripts/release/versions.sh refreshes it with every raised version.
+( cd tools/parity && cargo test --locked ${filter[@]+"${filter[@]}"} -- --nocapture ) || { err "parity failed"; exit 1; }
 ok "parity passed — reports in tools/parity/target/parity/"

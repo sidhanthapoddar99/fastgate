@@ -45,6 +45,12 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 VERSION_PARTS=(
   "fast-gate apps/fast-gate/Cargo.toml"
 )
+# [ADAPT] PATH_LOCKS — Cargo packages outside every part's workspace whose Cargo.lock records a
+# part's crates through path dependencies. A raised version moves them too, because a locked build
+# refuses a lock that disagrees with the crates it names.
+PATH_LOCKS=(
+  tools/parity
+)
 
 SEMVER='[0-9]+\.[0-9]+\.[0-9]+'
 base="" write=1 show="" show_part=""
@@ -222,4 +228,5 @@ for line in "${VERSION_PARTS[@]}"; do
   if (( write )); then for f in "${files[@]}"; do write_version "$f" "$current" "$next"; refresh_lock "$f"; done; fi
   echo "$name $current → $next"; set_any=1
 done
+if (( write && set_any )); then for d in "${PATH_LOCKS[@]}"; do refresh_lock "$d/Cargo.toml"; done; fi
 (( set_any )) || echo none
