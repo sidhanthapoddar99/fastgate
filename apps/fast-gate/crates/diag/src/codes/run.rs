@@ -21,7 +21,7 @@ pub const FOREIGN_KEY: Code = Code {
     exit: ExitClass::Usage,
     title: "a key is set that this target's runner does not read",
     explain: "Some target keys belong to one runner: `command` and `junit` to `runner = \"command\"`; \
-`manifest`, `packages`, `features`, `filter`, `run-ignored` and `target-dir` to `runner = \"nextest\"`. \
+`manifest`, `packages`, `features`, `filter`, `run-ignored` and `target-dir` to `runner = \"rust\"`. \
 A key the runner does not read would do nothing without a word, so it is an error. Remove it, or change \
 the runner.",
     next: Some("fast-gate config explain target"),

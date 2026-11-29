@@ -111,13 +111,16 @@ impl Stream {
     }
 
     /// The stream inventory is available only when every case has an unambiguous ID.
-    pub fn inventory(&self) -> Option<Vec<CaseId>> {
+    pub fn inventory(&self, rows: &[CaseResult]) -> Option<Vec<CaseId>> {
         let whole = !self.suites.is_empty()
             && !self.unresolved
-            && self.running.is_empty()
+            && self.unproved_starts(rows).next().is_none()
             && self.malformed.is_empty()
             && self.suites.values().all(|s| {
-                s.id().is_some() && s.binaries.values().all(|b| b.consistent(false).is_ok())
+                s.id().is_some()
+                    && s.binaries
+                        .values()
+                        .all(|b| b.consistent(false, true).is_ok())
             });
         whole.then(|| self.cases.clone())
     }
@@ -128,6 +131,7 @@ impl Stream {
         rows: &[CaseResult],
         budget: Option<Duration>,
         stopped: bool,
+        check_totals: bool,
     ) -> Result<(), String> {
         let announced: BTreeSet<&str> = self
             .suites
@@ -145,10 +149,14 @@ impl Stream {
         }
         for (prefix, suite) in &self.suites {
             suite
-                .reconcile(rows, budget, stopped)
+                .reconcile(rows, budget, stopped, check_totals)
                 .map_err(|why| format!("suite `{prefix}`: {why}"))?;
         }
         Ok(())
+    }
+
+    pub fn saw_case_results(&self) -> bool {
+        !self.cases.is_empty()
     }
 
     pub fn saw_failure(&self) -> bool {
@@ -174,21 +182,21 @@ impl Stream {
     /// What leaves the stream in doubt whatever nextest's exit says: a case that started and
     /// never ended, and a test event that could not be read. Each is a fault, exit 3, because a
     /// case nobody saw end may be missing from the list and the report alike.
-    pub fn doubts(&self, target: &str) -> Vec<fast_gate_diag::Diagnostic> {
+    pub fn doubts(&self, target: &str, rows: &[CaseResult]) -> Vec<fast_gate_diag::Diagnostic> {
         use fast_gate_diag::{Diagnostic, codes::run as code};
         let mut out = Vec::new();
-        if !self.running.is_empty() {
-            let names: Vec<String> = self
-                .running
-                .keys()
+        let pending: Vec<_> = self.unproved_starts(rows).collect();
+        if !pending.is_empty() {
+            let names: Vec<_> = pending
+                .iter()
                 .take(5)
-                .map(|n| format!("`{n}`"))
+                .map(|(name, _)| format!("`{name}`"))
                 .collect();
             out.push(Diagnostic::error(
                 &code::REPORT_DISAGREES,
                 format!(
                     "target `{target}`: {} case(s) started and never ended: {}",
-                    self.running.values().sum::<usize>(),
+                    pending.iter().map(|(_, count)| count).sum::<usize>(),
                     names.join(", ")
                 ),
             ));
@@ -204,6 +212,26 @@ impl Stream {
             ));
         }
         out
+    }
+
+    // nextest can emit a start for a skipped case, then close the suite without its ignored
+    // event. Only an independently reported skip of the same case can account for that start.
+    fn unproved_starts<'a>(
+        &'a self,
+        rows: &'a [CaseResult],
+    ) -> impl Iterator<Item = (&'a str, usize)> {
+        self.running.iter().filter_map(move |(name, &count)| {
+            let proved = name
+                .split_once('$')
+                .and_then(|(prefix, test)| {
+                    self.suites
+                        .get(prefix)
+                        .map(|suite| suite.unstreamed_skips(test, rows))
+                })
+                .unwrap_or_default();
+            let pending = count.saturating_sub(proved);
+            (pending != 0).then_some((name.as_str(), pending))
+        })
     }
 
     /// Records the original fields written to the log for a streamed failure.
@@ -383,16 +411,39 @@ fn retry_suffix(name: &str) -> bool {
 }
 
 impl Suite {
+    fn unstreamed_skips(&self, test: &str, rows: &[CaseResult]) -> usize {
+        let reported = rows
+            .iter()
+            .filter(|row| {
+                row.reported == Reported::Skipped
+                    && row.id.name() == test
+                    && row
+                        .id
+                        .group()
+                        .is_some_and(|group| self.binaries.contains_key(group))
+            })
+            .map(|row| &row.id)
+            .collect::<BTreeSet<_>>()
+            .len();
+        let streamed = self
+            .ends
+            .iter()
+            .filter(|end| end.reported == Reported::Skipped && end.test == test)
+            .count();
+        reported.saturating_sub(streamed)
+    }
+
     fn reconcile(
         &self,
         rows: &[CaseResult],
         budget: Option<Duration>,
         stopped: bool,
+        check_totals: bool,
     ) -> Result<(), String> {
         let mut expected: BTreeMap<(&str, u8), Vec<&CaseResult>> = BTreeMap::new();
         let mut ignored = 0u64;
         for (id, binary) in &self.binaries {
-            binary.consistent(stopped)?;
+            binary.consistent(stopped, check_totals)?;
             ignored = ignored
                 .checked_add(binary.counts.ignored)
                 .ok_or("suite ignored counts overflowed")?;

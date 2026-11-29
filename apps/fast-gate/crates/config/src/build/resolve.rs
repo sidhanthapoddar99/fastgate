@@ -60,7 +60,16 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
         model.rules.extend(owns_rule(name, target, &mut faults));
         let t = target_of(target, tier, &mut faults);
         let heavy = t.tier == Tier::Heavy;
-        runs.extend(run_of(target, heavy, budget, &mut faults).map(|run| (name.clone(), run)));
+        runs.extend(
+            run_of(
+                target,
+                file.defaults.rust_runner.value,
+                heavy,
+                budget,
+                &mut faults,
+            )
+            .map(|run| (name.clone(), run)),
+        );
         model.targets.insert(name.clone(), t);
     }
     super::runs::check_parts(&file.target, &mut faults);

@@ -13,18 +13,46 @@ use crate::contract::{
 };
 use crate::folder::Producer;
 use crate::process::Ended;
-use fast_gate_config::{CargoTest, RunKind};
+use fast_gate_config::{CargoTest, CargoTestScope, Nextest, RunKind};
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use trace::{Line, Mode, Program, Trace};
+use trace::{Line, Mode, Programs, Trace};
 
-pub struct CargoTestRunner<'a>(&'a CargoTest);
+pub struct CargoTestRunner<'a> {
+    settings: &'a CargoTest,
+    docs: DocPolicy,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DocPolicy {
+    Cargo,
+    Automatic,
+}
+
+pub(crate) fn doctests(nextest: &Nextest) -> CargoTest {
+    CargoTest {
+        build: nextest.build.clone(),
+        run_ignored: nextest.run_ignored,
+        threads: nextest.threads,
+        scope: CargoTestScope::Doc,
+    }
+}
 
 impl<'a> CargoTestRunner<'a> {
     pub fn of(kind: &'a RunKind) -> Option<Self> {
         if let RunKind::CargoTest(settings) = kind {
-            Some(Self(settings))
+            Some(Self {
+                settings,
+                docs: DocPolicy::Cargo,
+            })
         } else {
             None
+        }
+    }
+
+    pub(crate) fn automatic_docs(settings: &'a CargoTest) -> Self {
+        Self {
+            settings,
+            docs: DocPolicy::Automatic,
         }
     }
 }
@@ -55,13 +83,14 @@ enum Action<'a> {
     Discover,
     Run {
         filter: Option<&'a Filter>,
-        pick: Option<&'a Program>,
+        programs: &'a Programs,
     },
 }
 
 struct Observation {
     trace: Trace,
     ended: Ended,
+    no_library: bool,
 }
 
 impl CargoTestRunner<'_> {
@@ -72,14 +101,17 @@ impl CargoTestRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<Executed> {
         let listed = self.observe(ctx, Action::Discover, &mut |_| {})?;
+        if self.docs == DocPolicy::Automatic && listed.no_library() {
+            return Ok(listed.empty(ctx));
+        }
         if listed.trace.built_failed() && !listed.ended.killed {
             let unbuilt =
                 Listing::Unbuilt(issue(ctx, &code::TARGET_FAILED, "Cargo's build failed"));
             return Ok(listed.executed(ctx, unbuilt, None));
         }
         listed.check_discovery(ctx)?;
-        if let Some(filter) = filter
-            && !listed.trace.listed.keys().any(|id| filter.matches(id))
+        if (self.docs == DocPolicy::Automatic && listed.trace.docs_with_cases().is_empty())
+            || filter.is_some_and(|f| !listed.trace.listed.keys().any(|id| f.matches(id)))
         {
             return Ok(listed.miss(ctx));
         }
@@ -87,15 +119,34 @@ impl CargoTestRunner<'_> {
             Some(Filter::Case(case)) => listed.trace.listed.get(case),
             _ => None,
         };
-        let primary = self.observe(ctx, Action::Run { filter, pick }, &mut |case| {
-            sink.case(case)
-        })?;
+        let programs = Programs {
+            pick: pick.cloned(),
+            doc_packages: (self.docs == DocPolicy::Automatic)
+                .then(|| listed.trace.docs_with_cases().clone()),
+        };
+        let primary = self.observe(
+            ctx,
+            Action::Run {
+                filter,
+                programs: &programs,
+            },
+            &mut |case| sink.case(case),
+        )?;
         let inventory = if primary.trace.built_failed() && !primary.ended.killed {
             Listing::Unbuilt(issue(ctx, &code::TARGET_FAILED, "Cargo's build failed"))
         } else {
             Listing::Cases(listed.trace.listed.keys().cloned().collect())
         };
         Ok(primary.executed(ctx, inventory, Some(&listed.trace)))
+    }
+
+    pub(crate) fn inventory(&self, ctx: &RunCtx<'_>) -> fast_gate_diag::Result<Vec<crate::CaseId>> {
+        let listed = self.observe(ctx, Action::Discover, &mut |_| {})?;
+        if listed.no_library() {
+            return Ok(Vec::new());
+        }
+        listed.check_discovery(ctx)?;
+        Ok(listed.trace.listed.into_keys().collect())
     }
 
     fn observe(
@@ -105,53 +156,82 @@ impl CargoTestRunner<'_> {
         result: &mut dyn FnMut(crate::CaseResult),
     ) -> fast_gate_diag::Result<Observation> {
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
-        let (harness, pick, mode) = match action {
+        let all = Programs::default();
+        let (harness, programs, mode) = match action {
             Action::Discover => (
                 ["-Z", "unstable-options", "--format", "json", "--list"]
                     .map(String::from)
                     .to_vec(),
-                None,
-                Mode::Discover(self.0.run_ignored),
+                &all,
+                Mode::Discover(self.settings.run_ignored),
             ),
-            Action::Run { filter, pick } => (
-                args::harness_args(self.0, ctx.width, filter),
-                pick,
-                Mode::Run {
-                    pick: pick.cloned(),
-                },
+            Action::Run { filter, programs } => (
+                args::harness_args(self.settings, ctx.width, filter),
+                programs,
+                Mode::Run(programs.clone()),
             ),
         };
         let argv = wrap::command(
             ctx,
             &producer.folder,
-            args::build_command(self.0),
+            args::build_command(self.settings),
             harness,
-            pick,
+            programs,
+            self.docs,
         )?;
         let mut trace = Trace::new(mode);
-        let ended =
-            ctx.launcher.run(
-                &argv,
-                &[],
-                ctx.target_cap(),
-                &mut |line| match trace.read(line) {
-                    Line::Log => true,
-                    Line::Protocol => false,
-                    Line::Case(case) => {
-                        if case.reported == Reported::Failed {
-                            ctx.launcher.note(&case.log_block());
-                        }
-                        result(case);
-                        false
+        let mut no_library = false;
+        let ended = ctx.launcher.run_observed(
+            &argv,
+            &crate::rust_runner_env(),
+            ctx.target_cap(),
+            &mut |line| match trace.read(line) {
+                Line::Log => true,
+                Line::Protocol => false,
+                Line::Case(case) => {
+                    if case.reported == Reported::Failed {
+                        ctx.launcher.note(&case.log_block());
                     }
-                },
-            )?;
+                    result(case);
+                    false
+                }
+            },
+            &mut |line| no_library |= cargo_has_no_doctest_library(line),
+        )?;
         ctx.launcher.freeze()?;
-        Ok(Observation { trace, ended })
+        Ok(Observation {
+            trace,
+            ended,
+            no_library,
+        })
     }
 }
 
+// Cargo's `--doc` reports no library during selection, before its build starts. Any other
+// exit, failure inside the build or result from a harness is still evidence to judge.
+fn cargo_has_no_doctest_library(line: &str) -> bool {
+    line.strip_prefix("error: no library targets found in package `")
+        .and_then(|name| name.strip_suffix('`'))
+        .is_some_and(|name| !name.is_empty() && !name.contains('`'))
+        || line
+            .strip_prefix("error: no library targets found in packages: ")
+            .is_some_and(|names| !names.is_empty())
+}
+
 impl Observation {
+    fn no_library(&self) -> bool {
+        self.no_library
+            && self.ended.exit == Some(101)
+            && !self.ended.killed
+            && self.trace.selecting()
+    }
+
+    fn empty(self, ctx: &RunCtx<'_>) -> Executed {
+        let mut empty = self.miss(ctx);
+        empty.end.as_mut().expect("an empty result has an end").exit = Some(0);
+        empty
+    }
+
     fn check_discovery(&self, ctx: &RunCtx<'_>) -> fast_gate_diag::Result<()> {
         if self.ended.exit == Some(0) && !self.ended.killed && self.trace.complete() {
             return Ok(());

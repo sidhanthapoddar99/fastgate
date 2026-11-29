@@ -3,7 +3,7 @@ use super::*;
 const VERSION: &str = "fast-gate-cargo-version cargo fixture";
 
 fn running() -> Trace {
-    let mut trace = Trace::new(Mode::Run { pick: None });
+    let mut trace = Trace::new(Mode::Run(Programs::default()));
     trace.read(VERSION);
     trace
 }
@@ -24,7 +24,7 @@ const DOC_END: &str = r#"{"fast_gate_doctests_end":"library"}"#;
 
 #[test]
 fn only_a_version_opens_the_build_phase() {
-    let mut missing = Trace::new(Mode::Run { pick: None });
+    let mut missing = Trace::new(Mode::Run(Programs::default()));
     assert!(matches!(missing.phase, Phase::AwaitingVersion));
     missing.read(BUILT);
     assert!(matches!(missing.phase, Phase::Invalid { .. }));
@@ -58,9 +58,10 @@ fn a_binary_is_named_by_its_artifact_and_returns_to_between_at_suite_end() {
 
 #[test]
 fn an_excluded_program_never_opens_a_suite() {
-    let mut trace = Trace::new(Mode::Run {
-        pick: Some(Program::Doc("other".into())),
-    });
+    let mut trace = Trace::new(Mode::Run(Programs {
+        doc_packages: Some(BTreeSet::from(["other".into()])),
+        ..Programs::default()
+    }));
     for line in [
         VERSION,
         BUILT,

@@ -13,6 +13,8 @@
 
 pub mod args;
 pub mod check;
+mod docs;
+pub(crate) use docs::is_doc;
 mod events;
 mod fault;
 mod list;
@@ -30,7 +32,7 @@ use crate::folder::Producer;
 use crate::process::{Ended, Retire};
 use crate::session::{Move, Phase};
 use events::{Line, Stream};
-use fast_gate_config::{Nextest, RunKind};
+use fast_gate_config::{Nextest, RunKind, project::RunIgnored};
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use script::Files;
 
@@ -85,12 +87,22 @@ impl Runner for NextestRunner<'_> {
         phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed {
-        let project = match check::for_run(ctx.root, &self.settings.manifest, ctx.run) {
+        let automatic =
+            !matches!(self.schedule, Schedule::Around(_)) && docs::enabled(self.settings, filter);
+        if automatic && matches!(filter, Some(Filter::Case(_))) {
+            return docs::run(self.settings, ctx, filter, phase, sink);
+        }
+        let project = match check::for_run(ctx.root, &self.settings.build.manifest, ctx.run) {
             Ok(p) => p,
             Err(d) => return Executed::stopped(*d),
         };
         let pass = Pass { ctx, project };
-        self.judged(&pass, filter, phase, sink)
+        let mut native = self.judged(&pass, filter, phase, sink);
+        if automatic && matches!(phase, Phase::Running) && docs::can_append(&native) {
+            let docs = docs::run(self.settings, ctx, filter, phase, sink);
+            docs::append(ctx, &mut native, docs);
+        }
+        native
     }
 }
 
@@ -116,8 +128,10 @@ impl Attempt {
             && matches!(self.report, Report::Missing)
     }
 
-    fn faults(&self, ctx: &RunCtx<'_>, stopped: bool) -> Vec<Diagnostic> {
-        let mut faults = self.stream.doubts(ctx.target);
+    fn faults(&self, ctx: &RunCtx<'_>, stopped: bool, check_totals: bool) -> Vec<Diagnostic> {
+        let mut faults = self
+            .stream
+            .doubts(ctx.target, self.report.rows().unwrap_or_default());
         if let Err(d) = &self.frozen {
             faults.push(d.clone());
         }
@@ -132,8 +146,10 @@ impl Attempt {
                 ));
             }
             if !self.ended.killed
-                && matches!(self.ended.exit, Some(0 | TEST_RUN_FAILED))
-                && let Err(why) = self.stream.reconcile(rows, ctx.run.budget, stopped)
+                && matches!(self.ended.exit, Some(0 | TEST_RUN_FAILED | NO_TESTS_RUN))
+                && let Err(why) = self
+                    .stream
+                    .reconcile(rows, ctx.run.budget, stopped, check_totals)
             {
                 faults.push(Diagnostic::error(
                     &code::REPORT_DISAGREES,
@@ -147,7 +163,14 @@ impl Attempt {
     fn run_end(self) -> RunEnd {
         let exit = self.ended.exit;
         let killed = self.ended.killed;
-        let no_cases = exit == Some(NO_TESTS_RUN) && self.stream.pristine();
+        let no_cases = exit == Some(NO_TESTS_RUN)
+            && !self.stream.saw_case_results()
+            && self
+                .report
+                .rows()
+                .unwrap_or_default()
+                .iter()
+                .all(|row| row.reported == Reported::Skipped);
         let unbuilt = exit == Some(BUILD_FAILED) && self.stream.pristine();
         let expected = matches!(exit, Some(0 | TEST_RUN_FAILED)) || no_cases || unbuilt;
         RunEnd {
@@ -196,7 +219,7 @@ impl NextestRunner<'_> {
         ) {
             prior_attempts.push(PriorityRefusal {
                 tool: first.tool.clone(),
-                faults: first.faults(p.ctx, false),
+                faults: first.faults(p.ctx, false, self.check_totals()),
                 end: first.run_end(),
             });
             warnings.push(priority_warning(p.ctx));
@@ -213,10 +236,19 @@ impl NextestRunner<'_> {
             first
         };
         let (inventory, faults) = self.inventory_and_faults(p, filter, phase, &last);
+        let tool = last.tool.clone();
+        let mut end = last.run_end();
+        // These skips are non-ignored cases outside an ignored-only request. Cargo reports
+        // them as filtered out. Keep their JUnit evidence for reconciliation above.
+        if self.settings.run_ignored == RunIgnored::Only
+            && let Report::Read(rows) = &mut end.report
+        {
+            rows.retain(|r| r.reported != Reported::Skipped);
+        }
         Executed {
             inventory,
-            tool: last.tool.clone(),
-            end: Some(last.run_end()),
+            tool,
+            end: Some(end),
             faults,
             warnings,
             prior_attempts,
@@ -246,9 +278,20 @@ impl NextestRunner<'_> {
             },
             Err(d) => Listing::Unknown(d.clone()),
         };
-        let mut faults = last.faults(p.ctx, matches!(phase, Phase::Drained));
+        let mut faults = last.faults(p.ctx, matches!(phase, Phase::Drained), self.check_totals());
         let inventory = if matches!(phase, Phase::Drained) {
-            let (ran, stop) = stop::observe(p.ctx, last, inventory, filter, &mut faults);
+            let (ran, mut stop) = stop::observe(p.ctx, last, inventory, filter, &mut faults);
+            if docs::enabled(self.settings, filter)
+                && let Some(remaining) = &mut stop.remaining
+            {
+                match docs::inventory(self.settings, p.ctx) {
+                    Ok(cases) => remaining.extend(cases),
+                    Err(why) => {
+                        faults.push(*why);
+                        stop.remaining = None;
+                    }
+                }
+            }
             phase.advance(Move::Reconciled(stop));
             ran
         } else {
@@ -257,10 +300,20 @@ impl NextestRunner<'_> {
         (inventory, faults)
     }
 
+    // With `only` or `all`, nextest's stream can count an ignored test both as run and
+    // as ignored. The separately listed selection proves coverage in these modes.
+    fn check_totals(&self) -> bool {
+        self.settings.run_ignored == RunIgnored::Default
+    }
+
     fn cases(&self, p: &Pass<'_>, attempt: &Attempt) -> Listing {
         let ended = &attempt.ended;
         let ran_out = matches!(ended.exit, Some(0 | TEST_RUN_FAILED)) && !ended.killed;
-        match attempt.stream.inventory().filter(|_| ran_out) {
+        match attempt
+            .stream
+            .inventory(attempt.report.rows().unwrap_or_default())
+            .filter(|_| ran_out && self.check_totals())
+        {
             Some(cases) => Listing::Cases(cases),
             None if ended.exit == Some(BUILD_FAILED)
                 && attempt.stream.pristine()
@@ -293,10 +346,6 @@ impl NextestRunner<'_> {
         let text = script::run_script(&files, &run);
         fault::write(&files, &files.run_script, &text)?;
         ctx.launcher.note("nextest-run.sh");
-        let env = [
-            (args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned()),
-            ("NO_COLOR".to_owned(), "1".to_owned()),
-        ];
         let mut stream = Stream::default();
         let priority_count = priorities
             .iter()
@@ -310,7 +359,7 @@ impl NextestRunner<'_> {
         };
         let ended = ctx.launcher.run_observed(
             &sh(&files.run_script),
-            &env,
+            &crate::rust_runner_env(),
             ctx.target_cap(),
             &mut |line| {
                 let ordinary = take_line(ctx, &mut stream, sink, line, |reported| {
@@ -356,7 +405,7 @@ impl NextestRunner<'_> {
     }
 
     pub(crate) fn inventory(&self, ctx: &RunCtx<'_>) -> Listing {
-        match check::for_run(ctx.root, &self.settings.manifest, ctx.run) {
+        match check::for_run(ctx.root, &self.settings.build.manifest, ctx.run) {
             Ok(project) => self.listed(&Pass { ctx, project }),
             Err(d) => Listing::Unknown(*d),
         }
@@ -371,11 +420,12 @@ impl NextestRunner<'_> {
         let text = script::list_script(&files, &list);
         fault::write(&files, &files.list_script, &text)?;
         ctx.launcher.note("nextest-list.sh");
-        let ended = ctx
-            .launcher
-            .run(&sh(&files.list_script), &[], ctx.target_cap(), &mut |_| {
-                true
-            });
+        let ended = ctx.launcher.run(
+            &sh(&files.list_script),
+            &crate::rust_runner_env(),
+            ctx.target_cap(),
+            &mut |_| true,
+        );
         ctx.launcher.freeze()?;
         let listed = list::read(ctx, &files);
         let ended = ended?;

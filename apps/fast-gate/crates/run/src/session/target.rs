@@ -180,6 +180,13 @@ pub(super) fn judged(
         peak_bytes: finished.peak_bytes,
         build: match evidence.selection {
             Listing::Unbuilt(_) => Build::Failed,
+            _ if evidence
+                .faults
+                .iter()
+                .any(|d| d.code.id == code::TARGET_FAILED.id) =>
+            {
+                Build::Failed
+            }
             _ => Build::Judged,
         },
     }

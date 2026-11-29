@@ -19,7 +19,7 @@ pub mod view;
 pub use build::amount::{self, Amount};
 pub use build::resolve::Config;
 pub use build::runs::{
-    CargoTest, CargoTestSelection, DEFAULT_TIMEOUT, Nextest, Run, RunKind, Step,
+    CargoTest, CargoTestScope, DEFAULT_TIMEOUT, Nextest, Run, RunKind, RustBuild, RustTargets, Step,
 };
 pub use keys::options::{CONFIG_ENV, FlagValue, OPTIONS, OptionDef};
 pub use keys::{global, options, project};

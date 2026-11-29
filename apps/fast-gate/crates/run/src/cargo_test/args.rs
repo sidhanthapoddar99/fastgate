@@ -2,56 +2,30 @@
 
 use crate::contract::Filter;
 use fast_gate_config::project::RunIgnored;
-use fast_gate_config::{CargoTest, CargoTestSelection};
+use fast_gate_config::{CargoTest, CargoTestScope};
 
 /// Cargo argument vector up to the libtest arguments separator.
 pub fn build_command(settings: &CargoTest) -> Vec<String> {
     let mut argv = [
         "cargo",
         "test",
-        "--locked",
         "--no-fail-fast",
         "--message-format",
         "json-render-diagnostics",
     ]
     .map(String::from)
     .to_vec();
-    argv.extend(crate::cargo_args(
-        &settings.manifest,
-        &settings.packages,
-        &settings.features,
-        settings.target_dir.as_deref(),
-    ));
-    if let Some(profile) = &settings.profile {
-        argv.extend(["--profile".into(), profile.clone()]);
-    }
-    match &settings.selection {
-        CargoTestSelection::Doc => argv.push("--doc".into()),
-        CargoTestSelection::Binaries {
-            lib,
-            bins,
-            tests,
-            named,
-        } => {
-            argv.extend(
-                [(*lib, "--lib"), (*bins, "--bins"), (*tests, "--tests")]
-                    .into_iter()
-                    .filter(|(selected, _)| *selected)
-                    .map(|(_, flag)| flag.to_owned()),
-            );
-            for name in named {
-                argv.extend(["--test".into(), name.clone()]);
-            }
-        }
+    argv.extend(crate::cargo_args(&settings.build, "--profile"));
+    match settings.scope {
+        CargoTestScope::Doc => argv.push("--doc".into()),
+        CargoTestScope::Default => argv.extend(crate::cargo_target_args(&settings.build.targets)),
     }
     argv
 }
 
 /// Arguments sent to executable and documentation test harnesses.
 pub fn harness_args(settings: &CargoTest, width: u32, filter: Option<&Filter>) -> Vec<String> {
-    let width = settings
-        .threads
-        .map_or(width, |threads| width.min(threads.get()));
+    let width = crate::test_width(settings.threads, width);
     let mut argv = [
         "-Z",
         "unstable-options",
@@ -62,7 +36,7 @@ pub fn harness_args(settings: &CargoTest, width: u32, filter: Option<&Filter>) -
     ]
     .map(String::from)
     .to_vec();
-    argv.push(width.max(1).to_string());
+    argv.push(width.to_string());
     match settings.run_ignored {
         RunIgnored::Default => (),
         RunIgnored::Only => argv.push("--ignored".into()),
@@ -88,19 +62,21 @@ mod tests {
 
     fn settings() -> CargoTest {
         CargoTest {
-            manifest: "workspace/Cargo.toml".into(),
-            packages: vec!["service".into()],
-            features: vec!["portable".into(), "db".into()],
-            run_ignored: RunIgnored::Only,
-            target_dir: Some("build/test".into()),
-            profile: Some("verification-native".into()),
-            threads: Some(4.try_into().unwrap()),
-            selection: CargoTestSelection::Binaries {
-                lib: true,
-                bins: false,
-                tests: false,
-                named: vec!["integration".into()],
+            build: fast_gate_config::RustBuild {
+                manifest: "workspace/Cargo.toml".into(),
+                packages: vec!["service".into()],
+                features: vec!["portable".into(), "db".into()],
+                target_dir: Some("build/test".into()),
+                profile: Some("verification-native".into()),
+                targets: fast_gate_config::RustTargets {
+                    lib: true,
+                    named: vec!["integration".into()],
+                    ..Default::default()
+                },
             },
+            run_ignored: RunIgnored::Only,
+            threads: Some(4.try_into().unwrap()),
+            scope: CargoTestScope::Default,
         }
     }
 
@@ -111,10 +87,10 @@ mod tests {
             [
                 "cargo",
                 "test",
-                "--locked",
                 "--no-fail-fast",
                 "--message-format",
                 "json-render-diagnostics",
+                "--locked",
                 "--manifest-path",
                 "workspace/Cargo.toml",
                 "-p",
@@ -131,7 +107,7 @@ mod tests {
             ]
         );
         let mut doc = settings();
-        doc.selection = CargoTestSelection::Doc;
+        doc.scope = CargoTestScope::Doc;
         assert!(build_command(&doc).ends_with(&["--doc".to_owned()]));
     }
 

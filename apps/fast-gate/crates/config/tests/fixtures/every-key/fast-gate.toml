@@ -8,7 +8,7 @@ include = []
 tier = "fast"
 budget = "30s"
 fail_fast = false
-
+rust-runner = "nextest"
 [selection]
 ignore-untracked = ["Binary/**", "ISSetupFile/**"]
 
@@ -71,7 +71,7 @@ command = ["./ctl", "test", "web-browser"]
 selection = "opt-in"
 
 [target.gateway-crates]
-runner = "nextest"
+runner = "rust"
 manifest = "apps/agent-gateway/Cargo.toml"
 packages = ["agent-gateway"]
 features = ["portable"]
@@ -90,7 +90,7 @@ env = { BUILD_JOBS = "8" }
 description = "stages the engine registry the service tests read"
 
 [target.cargo]
-runner = "cargo-test"
+runner = "rust"
 lib = true
 bins = true
 tests = true

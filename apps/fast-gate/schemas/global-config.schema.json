@@ -1,100 +1,114 @@
 {
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "defaults": {
+      "$ref": "#/$defs/Defaults",
+      "description": "This machine's defaults for every project. A project's own `[defaults]` win over them.",
+      "default": {
+        "rust-runner": "nextest",
+        "tier": "fast",
+        "budget": "30s",
+        "fail_fast": true
+      }
+    },
+    "reserve": {
+      "$ref": "#/$defs/Reserve",
+      "description": "How much of the machine fast-gate leaves free for everything else, and how its runs share\nthe rest. Every fast-gate run on the machine, from every project and worktree, waits in one\nqueue until its share fits.",
+      "default": {
+        "cpu": "25%",
+        "memory": "20%",
+        "memory-floor": "1.5GiB",
+        "edit-lane": "15%",
+        "starve-after": "10m"
+      }
+    }
+  },
+  "title": "fast-gate global config",
+  "description": "`~/.fastgate/config.toml`, or `$FASTGATE_HOME/config.toml`. Every fast-gate version on the\nmachine reads it, so a section or key this version does not know is a warning, and is ignored.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
     "Defaults": {
+      "type": "object",
       "additionalProperties": false,
       "properties": {
-        "budget": {
-          "default": "30s",
-          "description": "The time budget of one test in the fast tier: whole numbers above zero with units `h`,\n`m`, `s` and `ms`, each once, largest first, such as `30s` or `1m30s`.",
-          "minLength": 1,
-          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
-          "type": "string"
-        },
-        "fail_fast": {
-          "default": true,
-          "description": "Stop the selection after the first failing case, then run its neighbours.",
-          "type": "boolean"
+        "rust-runner": {
+          "$ref": "#/$defs/RustRunner",
+          "description": "Which runner every Rust target uses. Set `cargo-test` to use Cargo’s test harness.",
+          "default": "nextest"
         },
         "tier": {
           "$ref": "#/$defs/Tier",
-          "default": "fast",
-          "description": "The tier a target runs in when it sets none."
-        }
-      },
-      "type": "object"
-    },
-    "Reserve": {
-      "additionalProperties": false,
-      "description": "`[reserve]`: the machine's reserve and the queue's rules.",
-      "properties": {
-        "cpu": {
-          "default": "25%",
-          "description": "CPU threads left free for everything else: a count, such as `8`, or a percentage of the\nmachine's threads, such as `25%`.",
-          "pattern": "^((100|[1-9]?[0-9])%|0|[1-9][0-9]*)$",
-          "type": "string"
+          "description": "The tier a target runs in when it sets none.",
+          "default": "fast"
         },
-        "edit-lane": {
-          "default": "15%",
-          "description": "The share of fast-gate's budget that only edit-loop runs, a single test or a name\nfilter, may use, so a machine full of suites still starts one test at once: a percentage.",
-          "pattern": "^(100|[1-9]?[0-9])%$",
-          "type": "string"
-        },
-        "memory": {
-          "default": "20%",
-          "description": "Memory left free for everything else: a size, such as `16GiB`, or a percentage of the\nmachine's memory, such as `20%`.",
-          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
-          "type": "string"
-        },
-        "memory-floor": {
-          "default": "1.5GiB",
-          "description": "No new run starts while the machine's available memory is below this, whatever the\nledger says: a size, such as `1.5GiB`, or a percentage of the machine's memory.",
-          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
-          "type": "string"
-        },
-        "starve-after": {
-          "default": "10m",
-          "description": "How long a run may wait before nothing new may pass it: whole numbers with units `h`, `m`,\n`s` and `ms`, such as `10m`.",
+        "budget": {
+          "type": "string",
+          "description": "The time budget of one test in the fast tier: whole numbers above zero with units `h`,\n`m`, `s` and `ms`, each once, largest first, such as `30s` or `1m30s`.",
           "minLength": 1,
           "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
-          "type": "string"
+          "default": "30s"
+        },
+        "fail_fast": {
+          "type": "boolean",
+          "description": "Stop the selection after the first failing case, then run its neighbours.",
+          "default": true
         }
-      },
-      "type": "object"
+      }
+    },
+    "RustRunner": {
+      "type": "string",
+      "enum": [
+        "nextest",
+        "cargo-test"
+      ],
+      "description": "The engine for all Rust targets in a project."
     },
     "Tier": {
-      "description": "The tier a target runs in.",
+      "type": "string",
       "enum": [
         "fast",
         "heavy"
       ],
-      "type": "string"
-    }
-  },
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "`~/.fastgate/config.toml`, or `$FASTGATE_HOME/config.toml`. Every fast-gate version on the\nmachine reads it, so a section or key this version does not know is a warning, and is ignored.",
-  "properties": {
-    "defaults": {
-      "$ref": "#/$defs/Defaults",
-      "default": {
-        "budget": "30s",
-        "fail_fast": true,
-        "tier": "fast"
-      },
-      "description": "This machine's defaults for every project. A project's own `[defaults]` win over them."
+      "description": "The tier a target runs in."
     },
-    "reserve": {
-      "$ref": "#/$defs/Reserve",
-      "default": {
-        "cpu": "25%",
-        "edit-lane": "15%",
-        "memory": "20%",
-        "memory-floor": "1.5GiB",
-        "starve-after": "10m"
+    "Reserve": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "type": "string",
+          "description": "CPU threads left free for everything else: a count, such as `8`, or a percentage of the\nmachine's threads, such as `25%`.",
+          "pattern": "^((100|[1-9]?[0-9])%|0|[1-9][0-9]*)$",
+          "default": "25%"
+        },
+        "memory": {
+          "type": "string",
+          "description": "Memory left free for everything else: a size, such as `16GiB`, or a percentage of the\nmachine's memory, such as `20%`.",
+          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
+          "default": "20%"
+        },
+        "memory-floor": {
+          "type": "string",
+          "description": "No new run starts while the machine's available memory is below this, whatever the\nledger says: a size, such as `1.5GiB`, or a percentage of the machine's memory.",
+          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
+          "default": "1.5GiB"
+        },
+        "edit-lane": {
+          "type": "string",
+          "description": "The share of fast-gate's budget that only edit-loop runs, a single test or a name\nfilter, may use, so a machine full of suites still starts one test at once: a percentage.",
+          "pattern": "^(100|[1-9]?[0-9])%$",
+          "default": "15%"
+        },
+        "starve-after": {
+          "type": "string",
+          "description": "How long a run may wait before nothing new may pass it: whole numbers with units `h`, `m`,\n`s` and `ms`, such as `10m`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
+          "default": "10m"
+        }
       },
-      "description": "How much of the machine fast-gate leaves free for everything else, and how its runs share\nthe rest. Every fast-gate run on the machine, from every project and worktree, waits in one\nqueue until its share fits."
+      "description": "`[reserve]`: the machine's reserve and the queue's rules."
     }
-  },
-  "title": "fast-gate global config",
-  "type": "object"
+  }
 }

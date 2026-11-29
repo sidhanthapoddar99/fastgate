@@ -46,6 +46,8 @@ pub(super) fn event<'a>(value: &'a Value, mode: &Mode) -> Result<Option<Event<'a
 fn program(value: &Value) -> Result<Option<(Program, bool)>, String> {
     let source = if let Some(path) = value.get("fast_gate_binary") {
         Program::Binary(text(path)?.to_owned())
+    } else if let Some(package) = value.get("fast_gate_doctests_disabled") {
+        Program::DisabledDoc(text(package)?.to_owned())
     } else if let Some(package) = value.get("fast_gate_doctests") {
         Program::Doc(text(package)?.to_owned())
     } else {

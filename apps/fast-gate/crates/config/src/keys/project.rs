@@ -78,6 +78,9 @@ pub struct ProjectSection {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Defaults {
+    /// Which runner every Rust target uses. Set `cargo-test` to use Cargo’s test harness.
+    #[serde(default)]
+    pub rust_runner: Sourced<RustRunner>,
     /// The tier a target runs in when it sets none.
     #[serde(default)]
     pub tier: Sourced<Tier>,
@@ -94,11 +97,21 @@ pub struct Defaults {
 impl Default for Defaults {
     fn default() -> Self {
         Self {
+            rust_runner: Sourced::default(),
             tier: Sourced::default(),
             budget: default_budget(),
             fail_fast: default_fail_fast(),
         }
     }
+}
+
+/// The engine for all Rust targets in a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum RustRunner {
+    #[default]
+    Nextest,
+    CargoTest,
 }
 
 fn default_budget() -> Sourced<String> {

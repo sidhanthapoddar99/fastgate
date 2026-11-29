@@ -1,6 +1,9 @@
 //! Keep Cargo in charge of running tests while enabling JSON only inside the harnesses.
 
-use super::trace::Program;
+use super::{
+    DocPolicy,
+    trace::{Program, Programs},
+};
 use crate::contract::RunCtx;
 use crate::folder::Folder;
 use fast_gate_diag::{Diagnostic, codes::run as code};
@@ -13,6 +16,7 @@ use std::process::{Command, ExitCode};
 const INTERNAL: &str = "__fastgate-libtest";
 const PICK: &str = "FASTGATE_LIBTEST_PICK";
 const RUSTDOC: &str = "FASTGATE_LIBTEST_RUSTDOC";
+const AUTO_DOC: &str = "FASTGATE_LIBTEST_AUTO_DOC";
 const DOCTEST: &str = "FASTGATE_LIBTEST_IN_RUSTDOC";
 
 /// Both wrappers re-enter fast-gate so paths and identifiers can be JSON-escaped before exec.
@@ -70,6 +74,10 @@ fn rustdoc(args: Vec<OsString>) -> io::Result<ExitCode> {
     if args.iter().any(|arg| arg == "--test") {
         let package = std::env::var("CARGO_PKG_NAME")
             .map_err(|_| io::Error::other("Cargo named no package for its doctests"))?;
+        if std::env::var_os(AUTO_DOC).is_some() && doctest_disabled()? {
+            marker(json!({"fast_gate_doctests_disabled": package, "selected": false}))?;
+            return Ok(ExitCode::SUCCESS);
+        }
         let selected = selected(&Program::Doc(package.clone()))?;
         marker(json!({"fast_gate_doctests": package, "selected": selected}))?;
         if !selected {
@@ -87,10 +95,24 @@ fn rustdoc(args: Vec<OsString>) -> io::Result<ExitCode> {
     Err(cmd.exec())
 }
 
+// Explicit `cargo test --doc` can select a library with `doctest = false`. Automatic
+// doctests use Cargo's default policy, which respects that manifest setting.
+fn doctest_disabled() -> io::Result<bool> {
+    let manifest = std::env::var_os("CARGO_MANIFEST_PATH")
+        .ok_or_else(|| io::Error::other("Cargo named no manifest for its doctests"))?;
+    let text = std::fs::read_to_string(manifest)?;
+    let manifest: toml::Value = toml::from_str(&text).map_err(io::Error::other)?;
+    Ok(manifest
+        .get("lib")
+        .and_then(|lib| lib.get("doctest"))
+        .and_then(toml::Value::as_bool)
+        == Some(false))
+}
+
 fn selected(program: &Program) -> io::Result<bool> {
     let value = std::env::var(PICK).map_err(io::Error::other)?;
-    let pick: Option<Program> = serde_json::from_str(&value).map_err(io::Error::other)?;
-    Ok(pick.as_ref().is_none_or(|pick| pick == program))
+    let programs: Programs = serde_json::from_str(&value).map_err(io::Error::other)?;
+    Ok(programs.accepts(program))
 }
 
 fn marker(value: serde_json::Value) -> io::Result<()> {
@@ -102,7 +124,8 @@ pub(super) fn command(
     folder: &Folder,
     mut cargo: Vec<String>,
     harness: Vec<String>,
-    pick: Option<&Program>,
+    programs: &Programs,
+    docs: DocPolicy,
 ) -> fast_gate_diag::Result<Vec<String>> {
     let error = |why: &str| {
         Box::new(Diagnostic::error(
@@ -121,18 +144,21 @@ pub(super) fn command(
             format!("#!/bin/sh\nexec {} {INTERNAL} rustdoc \"$@\"\n", quote(exe)).as_bytes(),
         )
         .map_err(|why| error(&why))?;
+    let rustdoc_path = folder.path().join(rustdoc_name);
+    let rustdoc_value = toml::Value::String(rustdoc_path.to_string_lossy().into_owned());
     let runner = json!([exe, INTERNAL, "binary"]);
     cargo.extend([
         "--config".into(),
         format!("target.\"cfg(all())\".runner={runner}"),
+        "--config".into(),
+        format!("build.rustdoc={rustdoc_value}"),
         "--".into(),
     ]);
     cargo.extend(harness);
-    let rustdoc_path = folder.path().join(rustdoc_name);
     let script = run_script(
         &cargo,
-        &rustdoc_path.to_string_lossy(),
-        &serde_json::to_string(&pick).expect("a program is serializable"),
+        &serde_json::to_string(programs).expect("the program selection is serializable"),
+        docs,
     );
     folder
         .replace("cargo-test.sh", script.as_bytes())
@@ -147,21 +173,25 @@ pub(super) fn command(
     ])
 }
 
-fn run_script(cargo: &[String], rustdoc: &str, pick: &str) -> String {
+fn run_script(cargo: &[String], pick: &str, docs: DocPolicy) -> String {
     let cmd = cargo
         .iter()
         .map(|arg| quote(arg))
         .collect::<Vec<_>>()
         .join(" ");
-    let rustdoc = quote(rustdoc);
     let pick = quote(pick);
+    let automatic = if docs == DocPolicy::Automatic {
+        "export FASTGATE_LIBTEST_AUTO_DOC=1\n"
+    } else {
+        ""
+    };
     format!(
         "# fast-gate: enable unstable libtest JSON only in the test wrappers.\n\
-         set -eu\nunset RUSTC_BOOTSTRAP {DOCTEST}\n\
+         set -eu\nunset RUSTC_BOOTSTRAP {DOCTEST} {AUTO_DOC}\n{automatic}\
          version=$(cargo --version)\nprintf 'fast-gate-cargo-version %s\\n' \"$version\"\n\
          export {PICK}={pick}\n\
          export {RUSTDOC}=\"${{RUSTDOC:-${{CARGO_BUILD_RUSTDOC:-rustdoc}}}}\"\n\
-         export RUSTDOC={rustdoc}\nexec {cmd}\n"
+         unset RUSTDOC\nexec {cmd}\n"
     )
 }
 
