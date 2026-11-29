@@ -131,6 +131,7 @@ pub(super) fn run(
             "none"
         },
         peak_bytes,
+        writes: launcher.writes(),
         log,
         parts: Vec::new(),
     };

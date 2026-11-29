@@ -48,7 +48,7 @@ globset = "0.4.22"
 jsonc-parser = "0.34.0"
 jsonschema = { version = "0.63.2", default-features = false }
 libc = "0.2.191"
-nix = { version = "0.32.0", default-features = false, features = ["fs", "process", "signal"] }
+nix = { version = "0.32.0", default-features = false, features = ["fs", "process", "resource", "signal"] }
 quick-xml = "0.42.0"
 regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }

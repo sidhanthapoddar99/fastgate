@@ -3,9 +3,11 @@
 //! A child that runs past its cap has its whole process tree killed, and a tree that outlives its
 //! child is killed after a grace and reported, never taken as finished.
 
+mod charges;
 pub mod redact;
+use charges::Charges;
 pub use fast_gate_process::process::{Retire, guard, owned, scope, tree};
-use fast_gate_process::process::{drain, retire};
+use fast_gate_process::process::{drain, retire, writes::Usage};
 
 use crate::folder::Folder;
 use fast_gate_diag::{Diagnostic, codes::run as code};
@@ -51,6 +53,7 @@ pub struct Launcher {
     log_failed: AtomicBool,
     /// The children that exited, not yet reaped.
     exited: Mutex<Vec<Child>>,
+    charges: Mutex<Charges>,
 }
 
 /// The value behind `m`, even when a thread that held it panicked.
@@ -129,6 +132,7 @@ impl Launcher {
             unit_checks: Mutex::new(Vec::new()),
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
+            charges: Mutex::new(Charges::new()),
         }
     }
 
@@ -223,7 +227,9 @@ impl Launcher {
             .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
         let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
-        let child = self.spawn(&full, &env, deadline)?;
+        let child = self.spawn(&full, &env, deadline).inspect_err(|_| {
+            lock(&self.charges).retired(None, false);
+        })?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
         let drained = drain::wait(
@@ -257,6 +263,9 @@ impl Launcher {
         };
         if let Some(child) = drained.child.take() {
             lock(&self.exited).push(child);
+        }
+        if drained.abandoned || drained.unseen.is_some() {
+            lock(&self.charges).retired(None, false);
         }
         let ended = self.ended(&drained, started);
         self.started(&marker, exec)?;
@@ -317,23 +326,22 @@ impl Launcher {
         if !self.launched.load(Ordering::Relaxed) {
             return Retire::Clean;
         }
+        let reaped = std::cell::Cell::new(true);
         let reap = || {
             for child in std::mem::take(&mut *lock(&self.exited)) {
                 if let Err(why) = owned::reap(child) {
+                    reaped.set(false);
                     self.fault(Diagnostic::error(&code::INTERRUPTED, why));
                 }
             }
         };
-        let (retired, fault) = match lock(&self.slice).as_ref() {
-            Some(slice) => {
-                reap();
-                let (retired, fault) = retire::slice(slice, self.grace);
-                (confirm_reaped(retired, owned::children().is_empty()), fault)
-            }
-            None => retire::tree(self.grace, reap),
-        };
-        if let Some(why) = fault {
-            self.fault(Diagnostic::error(&code::INTERRUPTED, why));
+        let retired = self.retire_tree(reap);
+        {
+            let slice = lock(&self.slice);
+            lock(&self.charges).retired(
+                slice.as_ref().and_then(Slice::locate),
+                reaped.get() && retired != Retire::Unknown,
+            );
         }
         for check in std::mem::take(&mut *lock(&self.unit_checks)) {
             if let Err(why) = check() {
@@ -344,6 +352,56 @@ impl Launcher {
             owned::block_launches();
         }
         retired
+    }
+
+    fn retire_tree(&self, reap: impl FnOnce()) -> Retire {
+        let slice = lock(&self.slice);
+        let (mut retired, fault) = if let Some(slice) = slice.as_ref() {
+            reap();
+            lock(&self.charges)
+                .if_exclusive(|| {
+                    retire::slice_reaping(slice, self.grace, || tree::no_children().map(|_| ()))
+                })
+                .unwrap_or_else(|| retire::slice(slice, self.grace))
+        } else {
+            let mut reap = Some(reap);
+            let retirement = lock(&self.charges)
+                .if_exclusive(|| retire::tree(self.grace, reap.take().expect("reap once")));
+            if let Some(reap) = reap {
+                reap();
+            }
+            retirement.unwrap_or((Retire::Unknown, None))
+        };
+        if let Some(why) = fault {
+            self.fault(Diagnostic::error(&code::INTERRUPTED, why));
+        }
+        // A wrapper may leave a child outside its scope. The subreaper owns it even then.
+        if slice.is_some() && retired != Retire::Unknown {
+            retired = lock(&self.charges)
+                .if_exclusive(|| self.retire_adopted(retired))
+                .unwrap_or(retired);
+        }
+        confirm_reaped(retired, owned::children().is_empty())
+    }
+
+    fn retire_adopted(&self, retired: Retire) -> Retire {
+        if tree::no_children() == Ok(true) {
+            return retired;
+        }
+        let (remaining, fault) = retire::tree(Duration::ZERO, || {});
+        if let Some(why) = fault {
+            self.fault(Diagnostic::error(&code::INTERRUPTED, why));
+        }
+        if remaining == Retire::Clean {
+            retired
+        } else {
+            remaining
+        }
+    }
+
+    /// The target's latest complete write observation, after its producers have retired.
+    pub fn writes(&self) -> Result<Usage, &'static str> {
+        lock(&self.charges).usage()
     }
 
     /// The slice's peak memory, retirement and faults, after the last producer.
@@ -476,6 +534,7 @@ impl Launcher {
                 lock(&self.unit_checks).push(unit.map_err(std::io::Error::other)?);
             }
         }
+        lock(&self.charges).starting(slice.as_ref().and_then(Slice::locate));
         Ok(())
     }
 

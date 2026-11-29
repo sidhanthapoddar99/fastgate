@@ -71,6 +71,7 @@ pub struct TargetReport {
     pub filterable: bool,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
+    pub writes: Result<fast_gate_process::process::writes::Usage, &'static str>,
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
     pub log: PathBuf,
@@ -150,6 +151,8 @@ pub fn run(
     req: &Request<'_>,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fast_gate_diag::Result<Report> {
+    // Targets and their prepare steps are serialized in this supervisor.
+    tree::become_subreaper().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     let share = req.machine.reserve(&Need {
         threads: req.threads,
         connections: 0,
@@ -300,7 +303,6 @@ fn guarded(
         }
         Guard::Off => {
             let verified = guard::verify_no_swap()?;
-            tree::become_subreaper().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
             owned::own(None);
             diagnostics.push(guard::off_warning(&verified));
             Ok(None)
@@ -428,6 +430,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         filterable: false,
         wall: Duration::ZERO,
         peak_bytes: None,
+        writes: Err("no workload started"),
         peak_scope: "none",
         log,
         parts: Vec::new(),

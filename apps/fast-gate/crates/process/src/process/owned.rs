@@ -238,22 +238,24 @@ pub fn reap(mut child: Child) -> Result<(), String> {
     let pid = child.id() as i32;
     let mut result = Ok(());
     let gone = scope::wait(std::time::Duration::from_secs(5), || {
-        with_children(|children| match child.try_wait() {
-            Ok(Some(_)) => {
-                children.remove(&pid);
-                true
-            }
-            Ok(None) => {
-                if let Err(e) = child.kill() {
-                    result = Err(format!("child {pid} could not be stopped: {e}"));
+        with_children(
+            |children| match super::writes::reaping(|| child.try_wait()) {
+                Ok(Some(_)) => {
+                    children.remove(&pid);
+                    true
                 }
-                false
-            }
-            Err(e) => {
-                result = Err(format!("child {pid} could not be reaped: {e}"));
-                true
-            }
-        })
+                Ok(None) => {
+                    if let Err(e) = child.kill() {
+                        result = Err(format!("child {pid} could not be stopped: {e}"));
+                    }
+                    false
+                }
+                Err(e) => {
+                    result = Err(format!("child {pid} could not be reaped: {e}"));
+                    true
+                }
+            },
+        )
     });
     if !gone {
         return Err(format!(

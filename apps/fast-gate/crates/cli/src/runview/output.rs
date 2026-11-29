@@ -141,8 +141,12 @@ fn target_line(t: &TargetReport, c: Counts) -> String {
         .peak_bytes
         .map(|b| format!("  peak {}", bytes(b)))
         .unwrap_or_default();
+    let writes = t.writes.map_or_else(
+        |why| format!("writes unknown ({why})"),
+        |used| format!("{} written ({})", bytes(used.bytes), used.source),
+    );
     format!(
-        "  {:<8} {}  {} case(s){extra}  {:.1}s{peak}\n",
+        "  {:<8} {}  {} case(s){extra}  {:.1}s{peak}  {writes}\n",
         t.status.name(),
         t.name,
         c.selected,
@@ -278,6 +282,9 @@ fn target_json(report: &Report, t: &TargetReport) -> Value {
         "wall_ms": ms(t.wall),
         "peak_bytes": t.peak_bytes,
         "peak_scope": t.peak_scope,
+        "write_bytes": t.writes.ok().map(|used| used.bytes),
+        "write_source": t.writes.map_or("unknown", |used| used.source),
+        "write_reason": t.writes.err(),
         "log": t.log,
         "cases": counts(report, t),
     });

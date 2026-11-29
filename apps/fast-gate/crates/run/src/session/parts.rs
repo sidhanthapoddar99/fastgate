@@ -230,6 +230,7 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         filterable: false,
         wall: Duration::ZERO,
         peak_bytes: None,
+        writes: Err("no workload started"),
         peak_scope: "none",
         log: PathBuf::new(),
         parts: Vec::new(),
@@ -259,6 +260,15 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
                 if !combined.filter_missed {
                     spare_filter_miss(&mut leaf);
                 }
+                combined.writes = if exit.is_none() {
+                    leaf.writes
+                } else {
+                    combined.writes.and_then(|before| {
+                        before.combine(leaf.writes?).ok_or(
+                            "the parts used different write counters or the total overflowed",
+                        )
+                    })
+                };
                 exit = Some(exit.unwrap_or(0).max(leaf.exit()));
                 merge(combined, leaf)
             }

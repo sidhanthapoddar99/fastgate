@@ -280,7 +280,11 @@ fn a_child_that_prints_without_a_pause_is_still_stopped_at_its_cap() {
         &[],
     );
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
-    assert!(took < Duration::from_secs(15), "took {took:?}");
+    assert!(
+        took < Duration::from_secs(15),
+        "took {took:?}\n{doc}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_ne!(code(&out), 0, "{doc}");
 }
 
