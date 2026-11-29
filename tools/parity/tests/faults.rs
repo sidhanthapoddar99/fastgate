@@ -42,6 +42,7 @@ const RUFF: Case = Case {
         root: "apps/platform-api",
         paths: &["."],
         launcher: &[".venv/bin/ruff"],
+        args: &[],
         version: "0.17.6",
     },
     studio: &[".venv/bin/ruff", "check", "."],
@@ -81,6 +82,7 @@ const MYPY: Case = Case {
         root: "apps/platform-api",
         paths: &["app"],
         launcher: &[".venv/bin/mypy"],
+        args: &[],
         version: "2.4.1",
     },
     studio: &[".venv/bin/mypy", "app"],
@@ -133,20 +135,22 @@ const OXLINT: Case = Case {
         root: "apps/web-admin",
         paths: &["src"],
         launcher: &["bun", "--bun", "node_modules/.bin/oxlint"],
+        args: &["--warn=no-unused-vars"],
         version: "1.95.0",
     },
-    studio: &["bun", "--bun", "run", "lint"],
+    studio: &["bun", "--bun", "run", "lint", "--warn=no-unused-vars"],
     report: &[
         "bun",
         "--bun",
         "node_modules/.bin/oxlint",
         "-f",
         "json",
+        "--warn=no-unused-vars",
         "src",
     ],
     faults: &[(
         WEB_FAULT,
-        "export const isMissing = (x: number) => x === NaN;\nexport function stop(): void {\n  debugger;\n}\n",
+        "export const isMissing = (x: number) => x === NaN;\nexport function stop(): void {\n  debugger;\n}\nconst unused = 1;\n",
     )],
     found: &[
         (
@@ -169,6 +173,16 @@ const OXLINT: Case = Case {
             "`debugger` statement is not allowed\nhelp: Remove the debugger statement",
             "\"line\": 3,\"column\": 3",
         ),
+        (
+            WEB_FAULT,
+            Some(5),
+            Some(7),
+            "eslint(no-unused-vars)",
+            Level::Warning,
+            Fix::Unknown,
+            "Variable 'unused' is declared but never used. Unused variables should start with a '_'.\nhelp: Consider removing this declaration.",
+            "\"severity\": \"warning\"",
+        ),
     ],
 };
 
@@ -182,6 +196,7 @@ const OXFMT_CASE: Case = Case {
         root: "",
         paths: &[GLOB],
         launcher: OXFMT,
+        args: &[],
         version: "0.80.0",
     },
     studio: &[
@@ -240,6 +255,7 @@ const TSC: Case = Case {
         root: "apps/web-admin",
         paths: &[],
         launcher: &["bun", "--bun", "node_modules/.bin/tsc"],
+        args: &[],
         version: "7.0.2",
     },
     studio: &["bun", "--bun", "run", "typecheck"],

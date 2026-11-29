@@ -111,22 +111,37 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         || std::thread::available_parallelism().map_or(1, usize::from),
         |n| usize::from(*n),
     );
-    let settings = Settings::default();
+    Ok(check_and_report(
+        &loaded.root,
+        &files,
+        &Settings::default(),
+        threads,
+        sarif.map(PathBuf::as_path),
+    )?
+    .field("root", &loaded.root)
+    .field("base", base)
+    .diagnostics(loaded.warnings.clone()))
+}
+
+/// Runs the check and maps its evidence to the command's outcome in both output modes.
+fn check_and_report(
+    root: &Path,
+    files: &[String],
+    settings: &Settings,
+    threads: usize,
+    output: Option<&Path>,
+) -> Result<Outcome, Failure> {
     let result = run::check(&run::Ctx {
-        root: &loaded.root,
-        files: &files,
-        settings: &settings,
+        root,
+        files,
+        settings,
         threads,
     });
     let results = [result];
-    if let Some(file) = sarif {
+    if let Some(file) = output {
         write_sarif(file, &results)?;
     }
-    Ok(outcome(&results)
-        .field("root", &loaded.root)
-        .field("base", base)
-        .diagnostics(loaded.warnings.clone())
-        .diagnostics(report::problems(&results)))
+    Ok(outcome(&results).diagnostics(report::problems(&results)))
 }
 
 /// The run's text, summary and exit: failed on an error finding, could not run on a stopping
@@ -192,4 +207,33 @@ fn write_sarif(file: &Path, results: &[fast_gate_findings::UnitResult]) -> Resul
         serde_json::to_vec_pretty(&sarif::log(results)).map_err(|e| failed(e.to_string()))?;
     let _ = fast_gate_home::atomic::write(file, &text).map_err(|d| failed(d.cause.clone()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fast_gate_testcode::{Enforce, Policy};
+
+    #[test]
+    fn a_failing_length_rule_reaches_the_command_as_exit_one() {
+        let project = tempfile::tempdir().expect("project");
+        let path = "test_long.py";
+        std::fs::write(
+            project.path().join(path),
+            "def test_a():\n    a = 1\n    b = 2\n",
+        )
+        .expect("test");
+        let settings = Settings::new(Policy {
+            test_length: 2,
+            test_length_level: Enforce::Fail,
+            ..Policy::default()
+        })
+        .expect("policy");
+        let outcome = check_and_report(project.path(), &[path.into()], &settings, 1, None)
+            .expect("command ran");
+        for json in [false, true] {
+            assert_eq!(outcome.exit_code(json), 1);
+            assert_eq!(outcome.all_diagnostics(json)[0].code.id, "FG9012");
+        }
+    }
 }

@@ -15,6 +15,7 @@ pub struct Spec {
     pub root: &'static str,
     pub paths: &'static [&'static str],
     pub launcher: &'static [&'static str],
+    pub args: &'static [&'static str],
     pub version: &'static str,
 }
 
@@ -64,7 +65,7 @@ fn unit(spec: &Spec) -> Unit {
         paths: owned(spec.paths),
         launcher: owned(spec.launcher),
         version: spec.version.to_owned(),
-        args: Vec::new(),
+        args: owned(spec.args),
     }
 }
 
