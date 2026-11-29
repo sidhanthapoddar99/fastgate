@@ -188,8 +188,9 @@ impl NextestRunner<'_> {
             &env,
             ctx.target_cap(),
             &mut |line| take_line(ctx, &mut stream, sink, line),
-        )?;
-        Ok((ended, stream))
+        );
+        keep_masked(ctx, &[&files.run_script, &files.tool_config])?;
+        Ok((ended?, stream))
     }
 
     /// The cases the target selects, from `cargo nextest list` in a child of its own.
@@ -197,11 +198,13 @@ impl NextestRunner<'_> {
         let (ctx, files) = (p.ctx, p.files);
         let list = args::list_command(self.settings, p.configs);
         fault::write(&files.list_script, &script::list_script(files, &list))?;
-        let ended =
-            ctx.launcher
-                .run(&sh(&files.list_script), &[], ctx.target_cap(), &mut |_| {
-                    true
-                })?;
+        let ended = ctx
+            .launcher
+            .run(&sh(&files.list_script), &[], ctx.target_cap(), &mut |_| {
+                true
+            });
+        keep_masked(ctx, &[&files.list_script])?;
+        let ended = ended?;
         // Only a build failure is the code's fault; any other exit, such as a config nextest
         // refused or a missing toolchain, means the cases could not be listed.
         match ended.exit {
@@ -215,8 +218,8 @@ impl NextestRunner<'_> {
             }
             _ => return Err(fault::unlisted(ctx, &ended)),
         }
-        let listed =
-            read_list(files).map_err(|e| fault::no_report(ctx, &format!("the list: {e}")))?;
+        let listed = read_list(files, &|t| ctx.launcher.redact(t))
+            .map_err(|e| fault::no_report(ctx, &format!("the list: {e}")))?;
         Ok(listed.selected)
     }
 }
@@ -247,14 +250,32 @@ fn take_line(ctx: &RunCtx<'_>, stream: &mut Stream, sink: &mut dyn ResultSink, l
     }
 }
 
+/// Rewrites files the run has used through the target's mask, once nothing reads them any more:
+/// the scripts hold the filter and the tool config the case names, as the user wrote them.
+fn keep_masked(ctx: &RunCtx<'_>, paths: &[&std::path::Path]) -> fast_gate_diag::Result<()> {
+    for path in paths {
+        match std::fs::read_to_string(path) {
+            Ok(text) => fault::write(path, &ctx.launcher.redact(&text))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(fault::write_error(path, &e)),
+        }
+    }
+    Ok(())
+}
+
 fn sh(script: &std::path::Path) -> [String; 2] {
     ["sh".to_owned(), script.to_string_lossy().into_owned()]
 }
 
-fn read_list(files: &Files) -> Result<list::Listed, String> {
+/// The list nextest wrote, read raw, then kept in the run's folder through `mask`, because it names
+/// every case and a case's name can hold a secret.
+fn read_list(files: &Files, mask: &dyn Fn(&str) -> String) -> Result<list::Listed, String> {
     let text = std::fs::read_to_string(&files.list)
         .map_err(|e| format!("{}: {e}", files.list.display()))?;
-    list::parse(&text)
+    let listed = list::parse(&text);
+    std::fs::write(&files.list, mask(&text))
+        .map_err(|e| format!("{} could not be kept masked: {e}", files.list.display()))?;
+    listed
 }
 
 /// The JUnit report, `None` when the run wrote none, or why it could not be read.

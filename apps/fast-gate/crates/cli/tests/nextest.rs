@@ -227,3 +227,38 @@ fn a_filtered_failure_whose_ids_are_masked_is_never_taken_for_a_miss() {
     assert_eq!(doc["targets"][0]["status"], "failed", "{doc}");
     assert_eq!(doc["targets"][1]["status"], "passed", "{doc}");
 }
+
+/// Every file under `dir` whose bytes hold `needle`.
+fn holding(dir: &std::path::Path, needle: &str) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for entry in std::fs::read_dir(&d).expect("list").flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else if std::fs::read(&p)
+                .is_ok_and(|b| b.windows(needle.len()).any(|w| w == needle.as_bytes()))
+            {
+                found.push(p);
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn a_filter_that_is_a_secret_is_kept_nowhere_in_the_home() {
+    let dir = fixture::workspace();
+    let home = tempfile::tempdir().expect("temp");
+    let secret = "tests::wor";
+    let out = fixture::run(
+        &dir,
+        home.path(),
+        &["run", "all", "--filter", secret, "--json"],
+        &[("FIXTURE_TOKEN", secret)],
+    );
+    let kept = holding(home.path(), secret);
+    assert!(kept.is_empty(), "the secret is kept in {kept:?}");
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+}

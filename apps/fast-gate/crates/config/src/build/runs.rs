@@ -23,7 +23,7 @@ pub struct Run {
     /// Variables set for every child.
     pub env: BTreeMap<String, String>,
     /// The budget of one case. `None` only for a command with no JUnit file and no `budget` of its
-    /// own, which is one case with no time limit.
+    /// own, which is one case limited by the target's timeout alone.
     pub budget: Option<Duration>,
     /// The steps that run first, by name.
     pub needs: Vec<String>,

@@ -115,13 +115,30 @@ pub fn run(
     drop(share);
     Ok(Report {
         targets,
-        filter: req.filter.map(|f| format!("{} {}", f.flag(), f.text())),
+        filter: req.filter.map(|f| kept_filter(req, f)),
         steps: done.reports,
         width,
         queue,
         seen,
         diagnostics,
     })
+}
+
+/// The run's filter as the record keeps it, masked with every secret any target or step of the run
+/// is given, because the record outlives the run and the filter's text is the user's own.
+fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
+    let vars = req
+        .config
+        .runs
+        .values()
+        .flat_map(|r| &r.env)
+        .chain(req.config.steps.values().flat_map(|s| &s.env))
+        .map(|(k, v)| (k.as_str(), v.as_str()));
+    crate::process::redact::Redactor::from_process_and(vars).apply(&format!(
+        "{} {}",
+        f.flag(),
+        f.text()
+    ))
 }
 
 /// The warning of a run with no machine queue, whose width comes from this machine alone.

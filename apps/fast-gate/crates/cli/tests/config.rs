@@ -324,3 +324,29 @@ fn config_show_hides_secret_env_values_and_url_passwords_but_keeps_their_keys() 
         );
     }
 }
+
+#[test]
+fn a_quoted_secret_env_name_with_a_dot_is_hidden_winning_and_overridden() {
+    let s = common::Sample::new();
+    let text = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\
+                env = { \"API_TOKEN.prod\" = \"low-secret-1\" }\n";
+    std::fs::write(s.dir.path().join("fast-gate.toml"), text).expect("write");
+    std::fs::write(
+        s.dir.path().join("fast-gate.extra.json"),
+        r#"{"target": {"t": {"env": {"API_TOKEN.prod": "high-secret-2"}}}}"#,
+    )
+    .expect("write");
+    for args in [
+        vec!["config", "show"],
+        vec!["config", "show", "--json"],
+        vec!["config", "show", "--effective"],
+    ] {
+        let out = s.run(&args);
+        let all = format!("{}{}", common::stdout(&out), common::stderr(&out));
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {all}");
+        assert!(
+            !all.contains("low-secret-1") && !all.contains("high-secret-2"),
+            "{args:?}: {all}"
+        );
+    }
+}
