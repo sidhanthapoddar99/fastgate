@@ -62,6 +62,8 @@ pub struct Stream {
     running: BTreeMap<String, usize>,
     /// Test events that could not be read: no name, or a name with no test program.
     malformed: Vec<String>,
+    /// What the log holds for each case that did not pass, from the stream.
+    logged: BTreeMap<CaseId, String>,
 }
 
 impl Stream {
@@ -128,9 +130,14 @@ impl Stream {
         out
     }
 
-    /// Whether the stream showed case `id` end.
-    pub fn ended(&self, id: &CaseId) -> bool {
-        self.seen.contains(id)
+    /// Notes that the log holds `block` for the case `id`.
+    pub fn log(&mut self, id: &CaseId, block: String) {
+        self.logged.entry(id.clone()).or_default().push_str(&block);
+    }
+
+    /// What the log holds for the case `id`, from the stream.
+    pub fn logged(&self, id: &CaseId) -> Option<&str> {
+        self.logged.get(id).map(String::as_str)
     }
 
     /// Whether any suite started: nextest built the test programs and began the run.

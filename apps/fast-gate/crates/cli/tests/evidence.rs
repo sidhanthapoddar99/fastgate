@@ -250,3 +250,31 @@ fn a_filter_that_matches_nothing_is_never_shown_raw() {
         );
     }
 }
+
+#[test]
+fn details_only_the_final_report_gives_reach_the_log() {
+    let dir = fixture::workspace();
+    let home = tempfile::tempdir().expect("temp");
+    let tools = tempfile::tempdir().expect("temp");
+    // The stream ends the failing case under an ID it resolves; the report then gives output
+    // the stream never did.
+    let path = stand_in(
+        tools.path(),
+        "if [ \"$1 $2\" = 'nextest run' ]; then\n  \"$real\" \"$@\"; status=$?\n  \
+         for a in \"$@\"; do case \"$a\" in fast-gate:*) cfg=${a#fast-gate:};; esac; done\n  \
+         junit=$(dirname \"$cfg\")/junit.xml\n  \
+         sed -i -e 's|<system-out>|<system-out>said-only-in-the-report |' -e 's|<system-err>|<system-err>said-only-in-the-report |' \"$junit\"\n  \
+         exit $status\nfi",
+    );
+    let out = fixture::run(
+        &dir,
+        home.path(),
+        &["run", "all", "--json"],
+        &[("PATH", &path), ("FIXTURE_FAIL", "v1.2")],
+    );
+    let doc = json(&out);
+    assert_eq!(code(&out), 1, "{doc}");
+    let log = std::fs::read_to_string(doc["targets"][0]["log"].as_str().expect("a log"))
+        .expect("the log");
+    assert!(log.contains("said-only-in-the-report"), "{log}");
+}

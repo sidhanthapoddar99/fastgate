@@ -121,10 +121,19 @@ impl NextestRunner<'_> {
         let inventory = self.cases(pass, &ended, &stream);
         let report = report(ctx, files, since);
         // A failure the stream never showed, such as a case stopped at its cap, is known only from
-        // the report, so its details go to the log the failure view points at.
+        // the report, and the report can add a message or output the stream's end lacked, so
+        // whatever the log does not hold yet goes to the log the failure view points at.
         for r in report.rows().unwrap_or_default() {
-            if !matches!(r.reported, Reported::Passed | Reported::Skipped) && !stream.ended(&r.id) {
-                ctx.launcher.note(&r.log_block());
+            if matches!(r.reported, Reported::Passed | Reported::Skipped) {
+                continue;
+            }
+            match stream.logged(&r.id) {
+                None => ctx.launcher.note(&r.log_block()),
+                Some(logged) => {
+                    if let Some(more) = r.details_beyond(logged) {
+                        ctx.launcher.note(&more);
+                    }
+                }
             }
         }
         // Each exit nextest gives for a test result: its cases passed or failed, it ran no case,
@@ -304,7 +313,9 @@ fn take_line(ctx: &RunCtx<'_>, stream: &mut Stream, sink: &mut dyn ResultSink, l
     match stream.read(line) {
         Line::Case(r) => {
             if !matches!(r.reported, Reported::Passed | Reported::Skipped) {
-                ctx.launcher.note(&r.log_block());
+                let block = r.log_block();
+                ctx.launcher.note(&block);
+                stream.log(&r.id, block);
             }
             sink.case(r);
             false

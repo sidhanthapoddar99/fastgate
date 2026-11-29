@@ -83,6 +83,25 @@ impl CaseResult {
         text
     }
 
+    /// The block for the log with only the parts `logged` does not already hold, as when the final
+    /// report gives a message or output the stream did not; `None` when it holds them all.
+    pub fn details_beyond(&self, logged: &str) -> Option<String> {
+        let mut text = format!(
+            "---- {} ({:?}, from the final report) ----",
+            self.id, self.reported
+        );
+        let mut added = false;
+        for part in [self.message.as_deref().unwrap_or_default(), &self.output] {
+            let part = part.trim_end();
+            if !part.trim().is_empty() && !logged.contains(part) {
+                text.push('\n');
+                text.push_str(part);
+                added = true;
+            }
+        }
+        added.then_some(text)
+    }
+
     pub fn new(id: CaseId, reported: Reported, duration: Option<Duration>) -> Self {
         Self {
             id,

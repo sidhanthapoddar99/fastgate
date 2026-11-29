@@ -389,3 +389,25 @@ fn start_error(program: &str, e: &std::io::Error) -> Box<Diagnostic> {
         format!("`{program}` could not be started: {e}"),
     ))
 }
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    #[test]
+    fn a_log_that_cannot_be_written_is_a_fault_named_once() {
+        let launcher = Launcher::new(
+            Path::new("/"),
+            &[],
+            &BTreeMap::new(),
+            Path::new("/dev/full"),
+            None,
+        )
+        .expect("the device opens");
+        launcher.note("one");
+        launcher.note("two");
+        let faults = launcher.finish().faults;
+        assert_eq!(faults.len(), 1, "{faults:?}");
+        assert_eq!(faults[0].exit_code(), 3);
+    }
+}
