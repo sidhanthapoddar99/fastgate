@@ -86,6 +86,9 @@ pub struct Doc {
     /// such as `include_str!("../../../../schemas/commands/config-show.json")`. `None` only for a
     /// command that groups subcommands and does nothing alone.
     pub schema: Option<&'static str>,
+    /// The `FASTGATE_*` variables this path reads, when they are fewer than its module's, such as
+    /// none for a subcommand that loads no config. `None` means the module's whole list.
+    pub env: Option<&'static [EnvVar]>,
 }
 
 impl Doc {
@@ -97,6 +100,7 @@ impl Doc {
         related: &[],
         exit_codes: &[],
         schema: None,
+        env: None,
     };
 }
 
@@ -116,7 +120,8 @@ pub struct Spec {
     pub run: Run,
     /// One entry per command path this module defines, the top level and every subcommand.
     pub docs: &'static [Doc],
-    /// Every `FASTGATE_*` variable the command reads. Help prints them, and the catalog lists them.
+    /// Every `FASTGATE_*` variable the module's commands read. Help prints a path's own list (see
+    /// [`Doc::env`]), and the catalog lists them; this whole list feeds the unknown-variable warning.
     pub env: &'static [EnvVar],
 }
 
@@ -124,6 +129,11 @@ impl Spec {
     /// The help sections for one command path, such as `config show`.
     pub fn doc(&self, path: &str) -> Option<&'static Doc> {
         self.docs.iter().find(|d| d.path == path)
+    }
+
+    /// The variables one command path reads: its doc's own list, or else the module's.
+    pub fn env_of(&self, path: &str) -> &'static [EnvVar] {
+        self.doc(path).and_then(|d| d.env).unwrap_or(self.env)
     }
 }
 

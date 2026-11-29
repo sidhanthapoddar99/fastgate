@@ -117,7 +117,7 @@ fn decorate(mut cmd: Command, spec: &Spec, path: &str) -> Command {
             .after_help(format!(
                 "Run fast-gate {path} --help for the exit codes and related commands."
             ))
-            .after_long_help(after(doc, spec.env)),
+            .after_long_help(after(doc, spec.env_of(path))),
         None => cmd,
     }
 }

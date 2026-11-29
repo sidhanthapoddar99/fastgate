@@ -1,9 +1,24 @@
 //! Reads project and global config into the typed model, with precedence and the source of every value.
+//!
+//! [`load`] finds `fast-gate.toml`, reads it into a tree where every value keeps its source,
+//! reads the typed [`project::ProjectFile`] from the tree, and resolves it into a [`Config`] that
+//! holds the selection [`fast_gate_select::Model`]. Every fault is a
+//! [`fast_gate_diag::Diagnostic`] with the file, line, column and key.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn package_name_is_wired() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "fast-gate-config");
-    }
-}
+// A diagnostic is large, and it travels only on the cold path of a failed load, where its size
+// costs nothing that matters.
+
+pub mod build;
+pub mod de;
+pub mod keys;
+pub mod load;
+pub mod tree;
+pub mod view;
+
+pub use build::resolve::{Config, Run};
+pub use keys::options::{CONFIG_ENV, FlagValue, OPTIONS, OptionDef};
+pub use keys::{global, options, project};
+pub use load::process::env_vars;
+pub use load::{EXTRA_FILE, Find, Layer, LayerKind, LoadOptions, Loaded, PROJECT_FILE, find, load};
+pub use tree::source::Source;
+pub use view::{explain, schema, show};

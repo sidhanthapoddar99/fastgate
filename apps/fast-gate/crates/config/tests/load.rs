@@ -1,0 +1,314 @@
+//! Loading whole project configs from disk: finding the file, the model it builds, and the
+//! file, line and key of every fault.
+
+use fast_gate_config::{Find, LoadOptions, Loaded, Run};
+use fast_gate_diag::Diagnostic;
+use fast_gate_select::{GroupEdges, Name, RuleAction, RuleOrigin, SelectionKind, Tier};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const TARGET_ONLY: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+/// A project folder holding these files.
+fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("temp dir");
+    for (name, text) in files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, text).expect("write");
+    }
+    dir
+}
+
+fn load(find: Find) -> Result<Loaded, Vec<Diagnostic>> {
+    fast_gate_config::load(&LoadOptions::files_only(find))
+}
+
+fn errors(files: &[(&str, &str)]) -> Vec<Diagnostic> {
+    let dir = project(files);
+    load(Find::Upward(dir.path().into())).expect_err("the config is bad")
+}
+
+/// (code, file, line, key) of each diagnostic.
+fn places(diags: &[Diagnostic]) -> Vec<(&'static str, String, u32, String)> {
+    diags
+        .iter()
+        .map(|d| {
+            let loc = d.location.as_ref().expect("every config error is located");
+            (
+                d.code.id,
+                loc.file.display().to_string(),
+                loc.line.expect("a line"),
+                loc.key.clone().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+fn sample() -> fast_gate_config::Config {
+    load(Find::Upward(fixture("every-key")))
+        .expect("loads")
+        .config
+}
+
+#[test]
+fn the_sample_with_every_key_loads_its_options() {
+    let c = sample();
+    assert_eq!(c.project_id.as_deref(), Some("sample"));
+    assert_eq!(c.budget, Duration::from_secs(30));
+    assert_eq!(c.model.ignore_untracked.len(), 2);
+    assert_eq!(
+        c.runs["platform-api"],
+        Run::Command {
+            argv: vec!["./ctl".into(), "test".into(), "platform-api".into()]
+        }
+    );
+}
+
+#[test]
+fn explicit_rules_come_in_file_order_then_one_rule_per_owns() {
+    let m = sample().model;
+    let origins: Vec<_> = m.rules.iter().map(|r| r.origin.clone()).collect();
+    let owns = |t: &str| RuleOrigin::Owns { target: t.into() };
+    let explicit = RuleOrigin::Explicit;
+    assert_eq!(
+        origins,
+        [
+            explicit.clone(),
+            explicit.clone(),
+            explicit.clone(),
+            explicit,
+            owns("agent-protocol"),
+            owns("platform-api"),
+        ]
+    );
+    assert_eq!(m.rules[1].action, RuleAction::Ignore);
+    assert_eq!(m.rules[2].except[0].glob, "apps/**");
+    assert_eq!(
+        m.rules[0].action,
+        RuleAction::Owner("agent-protocol".into())
+    );
+}
+
+#[test]
+fn every_rule_and_pattern_knows_its_place() {
+    let m = sample().model;
+    let first = &m.rules[0];
+    assert_eq!(first.source.file, Path::new("fast-gate.toml"));
+    assert_eq!(first.source.line, Some(14));
+    assert_eq!(first.paths[0].source.line, Some(15));
+    assert_eq!(
+        first.paths[0].source.key.as_deref(),
+        Some("rule[0].paths[0]")
+    );
+    assert_eq!(
+        m.rules[5].source.key.as_deref(),
+        Some("target.platform-api.owns")
+    );
+    assert_eq!(m.targets["platform-api"].reads[0].source.line, Some(46));
+}
+
+fn names(list: &[Name]) -> Vec<&str> {
+    list.iter().map(|n| n.name.as_str()).collect()
+}
+
+#[test]
+fn groups_and_targets_take_their_keys_and_defaults() {
+    let m = sample().model;
+    let GroupEdges::Selects(selects) = &m.groups["web-editor"].edges else {
+        panic!("web-editor selects");
+    };
+    assert_eq!(names(selects), ["web-frontend"]);
+    let api = &m.targets["platform-api"];
+    assert_eq!(api.tier, Tier::Heavy);
+    assert_eq!(names(&api.reaches), ["agent-protocol"]);
+    assert_eq!(m.targets["agent-protocol"].tier, Tier::Fast);
+    let frontend = &m.targets["web-frontend"];
+    assert_eq!(frontend.selection, SelectionKind::Affected);
+    assert_eq!(names(&frontend.covered_by), ["web-browser"]);
+    assert_eq!(m.targets["web-browser"].selection, SelectionKind::OptIn);
+}
+
+#[test]
+fn the_file_is_found_from_a_folder_below_the_root() {
+    let dir = project(&[
+        (
+            "fast-gate.toml",
+            "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+        ),
+        ("apps/x/.keep", ""),
+    ]);
+    let loaded = load(Find::Upward(dir.path().join("apps/x"))).expect("loads");
+    assert_eq!(loaded.root, dir.path());
+    let named = load(Find::File(dir.path().join("fast-gate.toml"))).expect("loads");
+    assert_eq!(named.root, dir.path());
+}
+
+#[test]
+fn no_file_is_its_own_error() {
+    let dir = project(&[]);
+    let err = load(Find::Upward(dir.path().into())).expect_err("no file");
+    assert_eq!(err[0].code.id, "FG2001");
+}
+
+#[test]
+fn every_kind_of_fault_names_its_file_line_and_key() {
+    let text = r#"[defaults]
+budget = "30"
+tier = "warm"
+
+[[rule]]
+paths = ["a/**"]
+
+[[rule]]
+paths = ["b/**"]
+owner = "t"
+ignore = true
+
+[[rule]]
+paths = []
+owner = "t"
+
+[group.g]
+description = "no edges"
+
+[target.t]
+runner = "command"
+reaches = "u"
+
+[target.u]
+runner = "command"
+ownz = ["u/**"]
+
+[target."@bad"]
+runner = "command"
+command = ["x"]
+"#;
+    // Every fault comes in one pass: the read faults, then what the merged model shows about the
+    // entries that read cleanly. Target `t` did not read cleanly, so its missing command waits.
+    let read = errors(&[("fast-gate.toml", text)]);
+    assert_eq!(
+        places(&read),
+        [
+            ("FG2013", "fast-gate.toml".into(), 3, "defaults.tier".into()),
+            (
+                "FG2011",
+                "fast-gate.toml".into(),
+                22,
+                "target.t.reaches".into()
+            ),
+            (
+                "FG2010",
+                "fast-gate.toml".into(),
+                26,
+                "target.u.ownz".into()
+            ),
+            (
+                "FG2014",
+                "fast-gate.toml".into(),
+                2,
+                "defaults.budget".into()
+            ),
+            ("FG2015", "fast-gate.toml".into(), 5, "rule[0]".into()),
+            ("FG2015", "fast-gate.toml".into(), 8, "rule[1]".into()),
+            ("FG2013", "fast-gate.toml".into(), 13, "rule[2]".into()),
+            ("FG2016", "fast-gate.toml".into(), 17, "group.g".into()),
+            (
+                "FG2020",
+                "fast-gate.toml".into(),
+                28,
+                "target.\"@bad\"".into()
+            ),
+            (
+                "FG2012",
+                "fast-gate.toml".into(),
+                24,
+                "target.u.command".into()
+            ),
+        ]
+    );
+    // Fixed, target `t` reads cleanly, and its missing command shows.
+    let text = text
+        .replace("tier = \"warm\"", "tier = \"fast\"")
+        .replace("reaches = \"u\"", "reaches = [\"u\"]")
+        .replace("ownz", "owns");
+    let resolved = errors(&[("fast-gate.toml", &text)]);
+    assert_eq!(
+        places(&resolved),
+        [
+            (
+                "FG2014",
+                "fast-gate.toml".into(),
+                2,
+                "defaults.budget".into()
+            ),
+            ("FG2015", "fast-gate.toml".into(), 5, "rule[0]".into()),
+            ("FG2015", "fast-gate.toml".into(), 8, "rule[1]".into()),
+            ("FG2013", "fast-gate.toml".into(), 13, "rule[2]".into()),
+            ("FG2016", "fast-gate.toml".into(), 17, "group.g".into()),
+            (
+                "FG2020",
+                "fast-gate.toml".into(),
+                28,
+                "target.\"@bad\"".into()
+            ),
+            (
+                "FG2012",
+                "fast-gate.toml".into(),
+                20,
+                "target.t.command".into()
+            ),
+            (
+                "FG2012",
+                "fast-gate.toml".into(),
+                24,
+                "target.u.command".into()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_syntax_error_is_located() {
+    let err = errors(&[("fast-gate.toml", "[target.t]\nrunner = \n")]);
+    assert_eq!(places(&err)[0].0, "FG2003");
+    assert_eq!(places(&err)[0].2, 2);
+}
+
+#[test]
+fn the_walk_up_stops_at_the_checkout_root() {
+    for git in [".git/HEAD", ".git"] {
+        let dir = project(&[
+            ("fast-gate.toml", TARGET_ONLY),
+            (&format!("inner/{git}"), ""),
+            ("inner/src/.keep", ""),
+        ]);
+        let err =
+            load(Find::Upward(dir.path().join("inner/src"))).expect_err("a parent checkout's file");
+        assert_eq!(err[0].code.id, "FG2001", "{git}");
+        assert!(err[0].cause.contains("checkout root"), "{}", err[0].cause);
+        // `--config` still reaches any file.
+        assert!(load(Find::File(dir.path().join("fast-gate.toml"))).is_ok());
+    }
+}
+
+#[test]
+fn every_explain_hint_names_a_key_explain_knows() {
+    let text = "[defaults]\ntier = \"warm\"\nbudgte = \"5s\"\n[[rule]]\npaths = \"a\"\nowner = \"t\"\n\
+                [target.t]\nrunner = \"command\"\nreaches = 1\n[target.\"web.app\"]\nrunner = \"command\"\nownz = []\n";
+    let diags = errors(&[("fast-gate.toml", text)]);
+    let hints: Vec<&str> = diags
+        .iter()
+        .filter_map(|d| d.next.as_deref()?.strip_prefix("fast-gate config explain "))
+        .collect();
+    assert!(hints.len() >= 4, "{diags:#?}");
+    for key in hints {
+        fast_gate_config::explain::explain(key).unwrap_or_else(|e| panic!("{key}: {}", e.cause));
+    }
+}

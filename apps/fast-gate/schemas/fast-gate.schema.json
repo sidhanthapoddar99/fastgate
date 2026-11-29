@@ -1,0 +1,324 @@
+{
+  "$defs": {
+    "Defaults": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "default": "30s",
+          "description": "The time budget of one test in the fast tier: whole numbers above zero with units `h`,\n`m`, `s` and `ms`, each once, largest first, such as `30s` or `1m30s`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
+          "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/Tier",
+          "default": "fast",
+          "description": "The tier a target runs in when it sets none."
+        }
+      },
+      "type": "object"
+    },
+    "GroupDef": {
+      "additionalProperties": false,
+      "description": "An owner that is not a target. It needs exactly one of `reaches` and `selects`.",
+      "oneOf": [
+        {
+          "required": [
+            "reaches"
+          ]
+        },
+        {
+          "required": [
+            "selects"
+          ]
+        }
+      ],
+      "properties": {
+        "description": {
+          "description": "What the group stands for.",
+          "type": "string"
+        },
+        "reaches": {
+          "description": "Targets or groups this group's changes reach, followed until nothing new is added.\n`@default` stands for every default target.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "selects": {
+          "description": "Targets this group selects directly; their own `reaches` are not followed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ProjectSection": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The project's ID, which names its share of fast-gate's home. Without one, the project is\nnamed by its git common folder, so every worktree of a repository shares one ID.",
+          "type": "string"
+        },
+        "include": {
+          "default": [],
+          "description": "Globs, relative to the project root, of more TOML files merged into this one in path\norder, such as `fast-gate.d/*.toml`. Each key may be set in one file only; `[[rule]]`\nlists join, this file's rules first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "RuleDef": {
+      "additionalProperties": false,
+      "description": "One ownership rule. It needs exactly one of `owner` and `ignore`.",
+      "oneOf": [
+        {
+          "required": [
+            "owner"
+          ]
+        },
+        {
+          "required": [
+            "ignore"
+          ]
+        }
+      ],
+      "properties": {
+        "except": {
+          "default": [],
+          "description": "Globs a path must not match for this rule to take it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ignore": {
+          "const": true,
+          "description": "`true`: a matching path is read by no check, such as documentation. A target's `reads`\nstill select it.",
+          "type": "boolean"
+        },
+        "owner": {
+          "description": "The target or group a matching path belongs to.",
+          "type": "string"
+        },
+        "paths": {
+          "description": "Globs, relative to the project root, that this rule matches. `*` stays inside one folder\nand `**` is a whole path component. At least one.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "type": "object"
+    },
+    "Rung": {
+      "description": "The gate rung a target belongs to.",
+      "enum": [
+        "lint",
+        "format",
+        "typecheck",
+        "test"
+      ],
+      "type": "string"
+    },
+    "Runner": {
+      "description": "How a target runs. Each runner arrives with the stage that builds it.",
+      "oneOf": [
+        {
+          "const": "command",
+          "description": "Runs `command` and judges it by its exit code.",
+          "type": "string"
+        }
+      ]
+    },
+    "Selection": {
+      "description": "Which runs include a target.",
+      "oneOf": [
+        {
+          "const": "default",
+          "description": "In the full run, and selected by changes.",
+          "type": "string"
+        },
+        {
+          "const": "affected",
+          "description": "Selected by changes, but not part of the full run.",
+          "type": "string"
+        },
+        {
+          "const": "opt-in",
+          "description": "Only by name: never selected by changes, never in the full run.",
+          "type": "string"
+        }
+      ]
+    },
+    "SelectionSection": {
+      "additionalProperties": false,
+      "properties": {
+        "ignore-untracked": {
+          "default": [],
+          "description": "Globs of untracked paths that never count as changed, such as installer output.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "TargetDef": {
+      "additionalProperties": false,
+      "description": "One check fast-gate can run.",
+      "properties": {
+        "command": {
+          "description": "For `runner = \"command\"`: the program and its arguments, run from the project root.\nRequired for that runner.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "minLength": 1,
+              "type": "string"
+            }
+          ],
+          "type": "array"
+        },
+        "covered-by": {
+          "default": [],
+          "description": "Targets that run this one's work too. When one of them is selected, this one is not run.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "What the target checks.",
+          "type": "string"
+        },
+        "owns": {
+          "description": "Globs of paths this target owns. Each target's `owns` becomes a rule after every\n`[[rule]]`; a path that two targets' `owns` match is an error.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "reaches": {
+          "default": [],
+          "description": "Targets or groups this target's own changes reach, followed until nothing new is added.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reads": {
+          "default": [],
+          "description": "Globs of paths that select this target whatever their owner, even when a rule ignores them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rung": {
+          "$ref": "#/$defs/Rung",
+          "default": "test",
+          "description": "The gate rung this target belongs to."
+        },
+        "runner": {
+          "$ref": "#/$defs/Runner",
+          "description": "How the target runs."
+        },
+        "selection": {
+          "$ref": "#/$defs/Selection",
+          "default": "default",
+          "description": "Which runs include this target."
+        },
+        "tier": {
+          "$ref": "#/$defs/Tier",
+          "description": "The tier this target runs in. Defaults to `defaults.tier`."
+        }
+      },
+      "required": [
+        "runner",
+        "command"
+      ],
+      "type": "object"
+    },
+    "Tier": {
+      "description": "The tier a target runs in.",
+      "enum": [
+        "fast",
+        "heavy"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`fast-gate.toml`, at the project root. The root is the base of every path in it.",
+  "properties": {
+    "defaults": {
+      "$ref": "#/$defs/Defaults",
+      "default": {
+        "budget": "30s",
+        "tier": "fast"
+      },
+      "description": "Settings every target takes unless it sets its own."
+    },
+    "group": {
+      "additionalProperties": {
+        "$ref": "#/$defs/GroupDef"
+      },
+      "default": {},
+      "description": "Owners that are not targets, by name. A group reaches other names or selects targets.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      },
+      "type": "object"
+    },
+    "project": {
+      "$ref": "#/$defs/ProjectSection",
+      "default": {
+        "include": []
+      },
+      "description": "The project's name and the files merged into this one."
+    },
+    "rule": {
+      "default": [],
+      "description": "Ownership rules, tried in order: a changed path takes the owner of the first rule whose\n`paths` match it and whose `except` does not. A path no rule matches runs every default\ntarget. Each target's `owns` adds a rule after all of these.",
+      "items": {
+        "$ref": "#/$defs/RuleDef"
+      },
+      "type": "array"
+    },
+    "selection": {
+      "$ref": "#/$defs/SelectionSection",
+      "default": {
+        "ignore-untracked": []
+      },
+      "description": "How changed paths are found."
+    },
+    "target": {
+      "additionalProperties": {
+        "$ref": "#/$defs/TargetDef"
+      },
+      "default": {},
+      "description": "The checks fast-gate can run, by name.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      },
+      "type": "object"
+    }
+  },
+  "title": "fast-gate.toml",
+  "type": "object"
+}

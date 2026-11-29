@@ -1,0 +1,10 @@
+//! From the merged tree to the [`resolve::Config`]: read the typed file, then resolve it into the
+//! selection model.
+
+pub mod check;
+pub mod duration;
+mod names;
+pub mod read;
+pub mod resolve;
+mod rules;
+mod values;

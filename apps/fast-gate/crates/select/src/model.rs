@@ -32,6 +32,14 @@ pub struct Pattern {
     pub source: Location,
 }
 
+/// A name in `reaches`, `selects` or `covered_by`, and where it was written. Layers merge, so
+/// the place of the list's owner may be in another file than the name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Name {
+    pub name: String,
+    pub source: Location,
+}
+
 /// Where a rule came from, because two `owns` rules matching one path is an error, while
 /// explicit rules resolve overlaps by order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,8 +82,8 @@ pub struct Group {
 /// targets directly, which are not followed further. Never both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupEdges {
-    Reaches(Vec<String>),
-    Selects(Vec<String>),
+    Reaches(Vec<Name>),
+    Selects(Vec<Name>),
 }
 
 /// The gate rung a target belongs to.
@@ -115,12 +123,12 @@ pub struct Target {
     pub selection: SelectionKind,
     pub tier: Tier,
     /// Names this target's own changes reach, followed until nothing new is added.
-    pub reaches: Vec<String>,
+    pub reaches: Vec<Name>,
     /// Paths that select this target directly, whatever their owner, even when a rule ignores them.
     pub reads: Vec<Pattern>,
     /// Targets that run this one's work too. When one of them is selected, this one is not run,
     /// and the plan keeps it as covered, with its own reasons.
-    pub covered_by: Vec<String>,
+    pub covered_by: Vec<Name>,
     pub description: Option<String>,
     /// Where the target's table was written.
     pub source: Location,

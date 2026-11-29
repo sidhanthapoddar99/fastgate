@@ -11,8 +11,10 @@ Precedence, lowest first: built-in defaults, the global config ($FASTGATE_HOME/c
 project file and its includes, the extra JSON, FASTGATE_* variables, flags. Every value keeps its
 source: a file with line and column, a variable or a flag.
 
-An unknown key, a wrong type, a missing required key, a bad glob or duration, and a name that refers
-to nothing all fail with exit 2 and the place of the bad value.
+An unknown key, a wrong type, a missing required key, a bad include, and a bad duration fail with
+exit 2 and the place of the bad value. A name that refers to nothing and a bad rule glob are not
+checked yet: `fast-gate check` reads such a config and exits 3, because the checks that judge them
+did not run. Until they do, check never exits 0.
 
 Related:
   fast-gate help selection      how the rules pick targets for a change
