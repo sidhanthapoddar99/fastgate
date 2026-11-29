@@ -3,7 +3,10 @@
 use crate::reference;
 use crate::studio::isolated;
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::fs::File;
 use std::path::Path;
+use std::process::Command;
 
 /// Which case of the selection an answer came from. fast-gate's outcomes map onto the same words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -47,13 +50,27 @@ fn parse(line: &str) -> Answer {
     }
 }
 
-fn oracle(args: &[&std::ffi::OsStr]) -> String {
+fn oracle(args: &[&OsStr]) -> String {
     let home = tempfile::tempdir().expect("a temporary folder");
-    let mut command = isolated("bash", home.path());
-    command.arg(ORACLE).args(args);
+    let (mut command, _capture) = oracle_command(home.path(), args);
     reference::run(&mut command, "Studio selection oracle", 0)
         .unwrap_or_else(|error| panic!("{error}"))
         .stdout
+}
+
+// The shell opens and unlinks these files before it captures any tool output, so no exit
+// can leave a named file containing a raw stream. The Rust caller keeps the files alive.
+fn oracle_command(home: &Path, args: &[&OsStr]) -> (Command, [File; 2]) {
+    let files = ["oracle-out", "oracle-err"]
+        .map(|name| File::create_new(home.join(name)).expect("a private capture"));
+    let mut command = isolated("bash", home);
+    command
+        .arg(ORACLE)
+        .args(args)
+        .current_dir(home)
+        .env("TMPDIR", home)
+        .env("FASTGATE_ORACLE_HANDOFF", home);
+    (command, files)
 }
 
 /// Studio's answer for each case, in order. A path holding a tab or a newline cannot be passed to
@@ -148,6 +165,78 @@ pub fn run_repo(studio: &Path, repo: &Path, reference: &str) -> (Answer, Vec<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Fixture {
+        dir: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        fn new(body: &str) -> Self {
+            let dir = tempfile::tempdir().expect("a temporary folder");
+            std::fs::write(dir.path().join("targets.sh"), body).expect("targets");
+            std::fs::write(dir.path().join("cases"), "main\n").expect("one case");
+            Self { dir }
+        }
+
+        fn command(&self, scratch: &Path) -> (Command, [File; 2]) {
+            let root = self.dir.path();
+            oracle_command(
+                scratch,
+                &[
+                    "--targets".as_ref(),
+                    root.join("targets.sh").as_os_str(),
+                    root.as_os_str(),
+                    root.join("cases").as_os_str(),
+                ],
+            )
+        }
+    }
+
+    #[test]
+    fn the_oracle_caps_both_streams_before_the_shell_can_accept_truncated_data() {
+        for redirect in ["", " >&2"] {
+            let fixture = Fixture::new(&format!(
+                "changed_test_targets() {{ head -c 2097152 /dev/zero{redirect} || :; }}"
+            ));
+            let scratch = tempfile::tempdir().expect("scratch");
+            let (mut command, capture) = fixture.command(scratch.path());
+            let failed = reference::run(&mut command, "oracle", 0).expect_err("truncated");
+            assert!(failed.contains("exited Some(1)"), "{failed}");
+            let bytes = |file: &File| file.metadata().expect("capture").len();
+            assert_eq!(capture.iter().map(bytes).max(), Some(1048576));
+            assert_eq!(
+                std::fs::read_dir(scratch.path())
+                    .expect("directory")
+                    .count(),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn timing_out_the_oracle_leaves_no_named_raw_stream() {
+        let fixture = Fixture::new(
+            "changed_test_targets() { echo private-test-token; echo private-test-token >&2; tail -f /dev/null; }",
+        );
+        let scratch = tempfile::tempdir().expect("scratch");
+        let (mut command, capture) = fixture.command(scratch.path());
+        let result = fast_gate_lint::run_command(&mut command, std::time::Duration::from_secs(1));
+        assert!(matches!(
+            result,
+            Err(fast_gate_lint::ProcessFailure::Timeout(_))
+        ));
+        assert!(
+            capture
+                .iter()
+                .all(|file| file.metadata().expect("capture").len() > 0)
+        );
+        assert_eq!(
+            std::fs::read_dir(scratch.path())
+                .expect("directory")
+                .count(),
+            0
+        );
+    }
 
     #[test]
     fn an_unknown_check_status_does_not_echo_the_received_field() {

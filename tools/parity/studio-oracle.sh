@@ -22,14 +22,14 @@
 #   noreach    the change reached no suite, so every default suite runs
 #   docs       only documentation changed: no suite
 #   empty      no path: Studio refuses, nothing ran
-#   error      the selection failed in another way; the line holds its message
+# Any other error stops with a nonzero exit and no raw output.
 #
 # With --checks, the oracle answers Studio's lint or typecheck selection instead: check_select over
 # the case's paths, as `ctl gate <rung> --changed` runs it, keeping the units that rung checks. A
 # case with no path is the full run, `ctl gate <rung>` with no target. Each line is the status, then
 # one tab-separated field per selected unit, the unit's CHECK_UNITS line as written:
 #   units      the units the rung would check, maybe none
-#   error      the selection failed; the second field holds its message
+# A selection error stops with a nonzero exit and no raw output.
 set -euo pipefail
 
 usage='usage: studio-oracle.sh [--targets <file>] <studio checkout> <cases file> | --repo <studio checkout> <git repo> <ref> | --checks <lint|typecheck> <studio checkout> <cases file>'
@@ -48,11 +48,38 @@ step() { printf 'step\t%s\n' "$*" >&2; }
 err() { printf 'err\t%s\n' "$*" >&2; }
 die() { printf 'die\t%s\n' "$*" >&2; exit 1; }
 
+# The Rust caller starts us in its private scratch directory. Unlink both empty files
+# before any producer can write to them, then reopen only our own descriptors.
+[[ ${FASTGATE_ORACLE_HANDOFF:-} == "$PWD" ]] || exit 2
+for capture in oracle-out oracle-err; do
+  [[ -f $capture && ! -L $capture && ! -s $capture ]] || exit 2
+done
+exec {out_fd}<>oracle-out {log_fd}<>oracle-err
+rm -- oracle-out oracle-err
+capture_out=/proc/self/fd/$out_fd
+capture_log=/proc/self/fd/$log_fd
+
 # shellcheck source=/dev/null
 source "${targets:-$CTL_ROOT/scripts/common/targets.sh}"
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+capture_blocks=1024
+
+capture() (
+  ulimit -f "$capture_blocks" || exit 125
+  "$@"
+) > "$capture_out" 2> "$capture_log"
+
+read_capture() {
+  local LC_ALL=C file=$1 raw=""
+  # A NUL is not valid text. A full file cannot prove the writer completed its stream.
+  if IFS= read -r -d '' raw < "$file"; then return 1; fi
+  (( ${#raw} < capture_blocks * 1024 )) || return 1
+  printf -v "$2" '%s' "$raw"
+}
+
+checked_capture() {
+  read_capture "$capture_out" output && read_capture "$capture_log" log || exit 1
+}
 
 # classify <log> <rc> — the status of the case just run, from the markers its log holds. Bash
 # matching only, because the exhaustive check runs this thousands of times.
@@ -70,50 +97,43 @@ classify() {
 
 # run_case <ref> — run Studio's selection once and print its case line.
 run_case() {
-  local rc=0 status log targets=()
-  ( changed_test_targets "$1" > "$work/out" 2> "$work/log" ) || rc=$?
-  log=$(< "$work/log")
+  local rc=0 status log output targets=()
+  capture changed_test_targets "$1" || rc=$?
+  checked_capture
   status=$(classify "$log" "$rc")
-  if [[ $status == error ]]; then
-    printf 'error\t%s\n' "${log//[$'\n\t']/ }"
-  else
-    mapfile -t targets < "$work/out"
-    local IFS=' '
-    printf '%s\t%s\n' "$status" "${targets[*]}"
-  fi
+  if [[ $status == error ]]; then exit "$rc"; fi
+  mapfile -t targets < "$capture_out"
+  local IFS=' '
+  printf '%s\t%s\n' "$status" "${targets[*]}"
 }
 
 if [[ $mode == repo ]]; then
   repo=${2:?$usage} ref=${3:?$usage}
   cd -- "$repo"
   run_case "$ref"
-  changed_paths "$ref" 2> /dev/null
+  changed_paths "$ref" > /dev/null 2>&1
   printf 'paths'; printf '\t%s' ${CHANGED_PATHS[@]+"${CHANGED_PATHS[@]}"}; printf '\n'
   exit 0
 fi
 
-# run_checks — run Studio's check selection for the current case and print its line. A case with
-# no path is the full run.
-run_checks() {
-  local rc=0 log args=(--changed HEAD)
+# check_case — print the selected check units for one case. No path means the full run.
+check_case() {
+  local args=(--changed HEAD) index
   (( ${#ORACLE_PATHS[@]} )) || args=()
-  (
-    check_select "$rung" ${args[@]+"${args[@]}"} || exit 1
-    local index
-    for index in "${!CHECK_UNITS[@]}"; do
-      check_unit_selected "$index" || continue
-      check_unit "${CHECK_UNITS[$index]}"
-      [[ -z $UNIT_ONLY || $UNIT_ONLY == "$rung" ]] || continue
-      printf '%s\n' "${CHECK_UNITS[$index]}"
-    done
-  ) > "$work/out" 2> "$work/log" || rc=$?
-  if (( rc != 0 )); then
-    log=$(< "$work/log")
-    printf 'error\t%s\n' "${log//[$'\n\t']/ }"
-    return
-  fi
-  local units=()
-  mapfile -t units < "$work/out"
+  check_select "$rung" ${args[@]+"${args[@]}"} || return $?
+  for index in "${!CHECK_UNITS[@]}"; do
+    check_unit_selected "$index" || continue
+    check_unit "${CHECK_UNITS[$index]}" || return $?
+    [[ -z $UNIT_ONLY || $UNIT_ONLY == "$rung" ]] || continue
+    printf '%s\n' "${CHECK_UNITS[$index]}"
+  done
+}
+
+run_checks() {
+  local log output units=()
+  capture check_case || exit $?
+  checked_capture
+  mapfile -t units < "$capture_out"
   printf 'units'; printf '\t%s' ${units[@]+"${units[@]}"}; printf '\n'
 }
 
