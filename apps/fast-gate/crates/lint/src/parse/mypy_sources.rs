@@ -11,6 +11,7 @@ pub(super) fn read(stderr: &str, findings: usize, exit: i32) -> Result<Inventory
     let mut inventory = Inventory::default();
     let mut graph = None;
     let mut finished = false;
+    let mut bailed = false;
     for line in stderr.lines().filter(|line| !line.is_empty()) {
         if finished {
             return Err("unexpected mypy output after its build summary".into());
@@ -18,9 +19,7 @@ pub(super) fn read(stderr: &str, findings: usize, exit: i32) -> Result<Inventory
         let words = line
             .strip_prefix("LOG:  ")
             .ok_or("unexpected mypy stderr output")?;
-        if let Some(record) = words.strip_prefix("Found source:") {
-            inventory.sources.push(source(record.trim_start())?);
-        } else if let Some(summary) = words.strip_prefix("Build finished in ") {
+        if let Some(summary) = words.strip_prefix("Build finished in ") {
             let (modules, errors) = summary_counts(summary).ok_or("invalid mypy build summary")?;
             if errors != findings
                 || graph.is_some_and(|n| modules != n)
@@ -29,13 +28,20 @@ pub(super) fn read(stderr: &str, findings: usize, exit: i32) -> Result<Inventory
                 return Err("mypy’s build summary disagrees with its inventory or findings".into());
             }
             finished = true;
-        } else if let Some(record) = words.strip_prefix("Parsing ") {
-            let (path, name) = record
-                .rsplit_once(" (")
-                .ok_or("invalid mypy parsing record")?;
-            if path.is_empty() || !name.strip_suffix(')').is_some_and(module) {
-                return Err("invalid mypy parsing record".into());
+        } else if bailed {
+            return Err("unexpected mypy progress after it stopped the build".into());
+        } else if let Some(record) = words.strip_prefix("Found source:") {
+            inventory.sources.push(source(record.trim_start())?);
+        } else if matches!(
+            words,
+            "Bailing due to parse errors" | "Bailing due to blocking errors"
+        ) {
+            if exit != 2 || findings == 0 {
+                return Err("mypy stopped the build without a matching failure".into());
             }
+            bailed = true;
+        } else if let Some(record) = words.strip_prefix("Parsing ") {
+            let path = module_path(record).ok_or("invalid mypy parsing record")?;
             inventory.imports.push(path.to_owned());
         } else if let Some(record) = words.strip_prefix("Loaded graph with ") {
             if graph
@@ -88,14 +94,18 @@ fn other_progress(words: &str) -> bool {
     ["Metadata not found for ", "Metadata abandoned for "]
         .iter()
         .any(|prefix| words.strip_prefix(prefix).is_some_and(module))
-        || words == "Bailing due to parse errors"
-        || ["Silencing ", "Skipping ", "Processing "]
+        || ["Silencing ", "Skipping "]
             .iter()
-            .any(|prefix| {
-                words
-                    .strip_prefix(prefix)
-                    .is_some_and(|tail| tail.split_once(' ').is_some())
-            })
+            .any(|prefix| words.strip_prefix(prefix).and_then(module_path).is_some())
+        || words
+            .strip_prefix("Processing ")
+            .and_then(|rest| rest.strip_suffix(" fresh SCCs"))
+            .is_some_and(|count| count.parse::<usize>().is_ok())
+}
+
+fn module_path(record: &str) -> Option<&str> {
+    let (path, name) = record.rsplit_once(" (")?;
+    (!path.is_empty() && name.strip_suffix(')').is_some_and(module)).then_some(path)
 }
 
 fn scheduling(record: &str) -> bool {
@@ -147,33 +157,51 @@ fn summary_counts(summary: &str) -> Option<(usize, usize)> {
 }
 
 fn source(record: &str) -> Result<String, String> {
-    let invalid = "an invalid mypy source record";
-    let literal = record.strip_prefix("BuildSource(path=").ok_or(invalid)?;
-    let quote = literal
-        .chars()
-        .next()
-        .filter(|q| matches!(q, '\'' | '"'))
-        .ok_or(invalid)?;
-    let mut path = String::new();
-    let mut chars = literal[quote.len_utf8()..].chars();
+    source_record(record).ok_or_else(|| "an invalid mypy source record".into())
+}
+
+fn source_record(record: &str) -> Option<String> {
+    let (path, rest) = python_string(record.strip_prefix("BuildSource(path=")?)?;
+    let (name, rest) = python_string(rest.strip_prefix(", module=")?)?;
+    if path.is_empty() || !module(&name) {
+        return None;
+    }
+    // The launcher always provides filesystem operands, so embedded source text is invalid.
+    let base = rest.strip_prefix(", has_text=False, base_dir=")?;
+    let rest = match base.strip_prefix("None") {
+        Some(rest) => rest,
+        None => python_string(base)?.1,
+    };
+    matches!(rest, ", followed=False)" | ", followed=True)").then_some(path)
+}
+
+fn python_string(literal: &str) -> Option<(String, &str)> {
+    let mut chars = literal.chars();
+    let quote = chars.next().filter(|q| matches!(q, '\'' | '"'))?;
+    let mut value = String::new();
     while let Some(ch) = chars.next() {
         if ch == quote {
-            let rest = chars.as_str();
-            if path.is_empty() || !rest.starts_with(", module=") || !rest.ends_with(')') {
-                return Err(invalid.into());
-            }
-            return Ok(path);
+            return Some((value, chars.as_str()));
         }
         if ch == '\\' {
-            path.push(
-                chars
-                    .next()
-                    .filter(|c| matches!(c, '\\' | '\'' | '"'))
-                    .ok_or(invalid)?,
-            );
+            value.push(match chars.next()? {
+                ch @ ('\\' | '\'' | '"') => ch,
+                't' => '\t',
+                'x' => codepoint(&mut chars, 2)?,
+                'u' => codepoint(&mut chars, 4)?,
+                'U' => codepoint(&mut chars, 8)?,
+                _ => return None,
+            });
         } else {
-            path.push(ch);
+            value.push(ch);
         }
     }
-    Err(invalid.into())
+    None
+}
+
+fn codepoint(chars: &mut std::str::Chars<'_>, width: usize) -> Option<char> {
+    let value = (0..width).try_fold(0u32, |value, _| {
+        Some(value * 16 + chars.next()?.to_digit(16)?)
+    })?;
+    char::from_u32(value)
 }

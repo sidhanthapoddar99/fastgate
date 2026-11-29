@@ -180,3 +180,18 @@ fn mypy_cannot_finish_clean_with_fewer_modules_than_sources() {
         );
     }
 }
+
+#[test]
+fn mypy_rejects_bailouts_and_unstructured_progress_on_a_clean_exit() {
+    let source = "LOG:  Found source: BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\n";
+    let summary = "LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\n";
+    let malformed_source = "LOG:  Found source: BuildSource(path='a.py', module=garbage)\n";
+    for records in [
+        format!("{source}LOG:  Bailing due to parse errors\n"),
+        format!("{source}LOG:  Processing unexpected crash text\n"),
+        malformed_source.to_owned(),
+    ] {
+        let output = out(0, "", &format!("{records}{summary}"));
+        assert!(read(Tool::Mypy, Mode::Check, &output, place()).is_err());
+    }
+}
