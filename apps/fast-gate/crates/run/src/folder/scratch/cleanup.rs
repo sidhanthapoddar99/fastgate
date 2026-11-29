@@ -6,6 +6,7 @@ use rustix::fs::{
     open, openat, openat2, statat, unlinkat,
 };
 use rustix::io::Errno;
+use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
 
@@ -14,10 +15,16 @@ const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
+pub(super) type OpenRun = fn(&OwnedFd, &OsStr) -> rustix::io::Result<OwnedFd>;
+
+pub(super) fn open_run(parent: &OwnedFd, name: &OsStr) -> rustix::io::Result<OwnedFd> {
+    open_subdir(parent, name)
+}
+
 /// Checks the same directory open the cleanup walk needs before anything can write raw output.
-pub(super) fn probe(root: &Path) -> io::Result<()> {
+pub(super) fn probe(root: &Path, open_run: OpenRun) -> io::Result<()> {
     let root = open(root, DIRECTORY, Mode::empty())?;
-    let directory = open_subdir(&root, c".")?;
+    let directory = open_run(&root, OsStr::new("."))?;
     let stat = fstat(&directory)?;
     descriptor_reference(&directory, &stat).map_err(|why| {
         io::Error::other(format!(
@@ -28,14 +35,14 @@ pub(super) fn probe(root: &Path) -> io::Result<()> {
 }
 
 /// Clears only producer directories. The caller has the run lock and has verified the claim.
-pub(super) fn clear_producers(path: &Path) -> io::Result<()> {
+pub(super) fn clear_producers(path: &Path, open_run: OpenRun) -> io::Result<()> {
     let root = path
         .parent()
         .ok_or_else(|| io::Error::other("scratch has no root"))?;
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::other("scratch has no run ID"))?;
-    let run = match open_subdir(&open(root, DIRECTORY, Mode::empty())?, name) {
+    let run = match open_run(&open(root, DIRECTORY, Mode::empty())?, name) {
         Err(Errno::NOENT) => return Ok(()),
         other => other?,
     };
@@ -128,7 +135,7 @@ fn reopen_with_owner_access(handle: &impl AsFd) -> rustix::io::Result<OwnedFd> {
             fchmod(&directory, mode | access)?;
             Ok(directory)
         }
-        Err(Errno::ACCES | Errno::PERM) => {
+        Err(Errno::ACCESS | Errno::PERM) => {
             let (descriptors, fd) = descriptor_reference(handle, &stat)?;
             chmodat(&descriptors, fd.as_str(), mode | access, AtFlags::empty())?;
             reopen()

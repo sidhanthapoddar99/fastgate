@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod cleanup;
 mod recovery;
-use cleanup::clear_producers;
+use cleanup::{OpenRun, clear_producers, open_run};
 use recovery::{BootId, Recovered, recover};
 
 const CLAIM: &str = ".fastgate-claim";
@@ -30,15 +30,15 @@ impl Scratch {
         run: &str,
         warnings: &mut Vec<Diagnostic>,
     ) -> fast_gate_diag::Result<Self> {
-        Self::start_with_probe(home, &scratch_runtime(), run, warnings, cleanup::probe)
+        Self::start_with_open(home, &scratch_runtime(), run, warnings, open_run)
     }
 
-    fn start_with_probe(
+    fn start_with_open(
         home: &Path,
         runtime: &Path,
         run: &str,
         warnings: &mut Vec<Diagnostic>,
-        probe: impl FnOnce(&Path) -> io::Result<()>,
+        open_run: OpenRun,
     ) -> fast_gate_diag::Result<Self> {
         let fallback = home.join("scratch");
         let (root, other) = match runtime_root(runtime) {
@@ -53,10 +53,10 @@ impl Scratch {
                 )
             }
         };
-        try_sweep(&other, warnings);
+        try_sweep(&other, warnings, open_run);
         let _serial = lock(&root.join(ROOT_LOCK), FlockArg::LockExclusive).map_err(cannot)?;
-        sweep(&root, warnings).map_err(cannot)?;
-        probe(&root).map_err(|why| {
+        sweep(&root, warnings, open_run).map_err(cannot)?;
+        cleanup::probe(&root, open_run).map_err(|why| {
             cannot(io::Error::other(format!(
                 "openat2 cleanup probe failed: {why}"
             )))
@@ -87,7 +87,7 @@ impl Scratch {
             scratch_runtime().join("fastgate/scratch"),
             home.join("scratch"),
         ] {
-            try_sweep(&root, diagnostics);
+            try_sweep(&root, diagnostics, open_run);
         }
     }
 
@@ -138,14 +138,13 @@ pub(crate) fn record(path: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
 /// Serializes owner retirement against a sweep. The owner holds the run lock, but the
 /// sweeper must not open a replacement inode after the lock name has been unlinked.
 pub(crate) fn clean_owned(path: &Path, keep_records: bool) -> io::Result<()> {
-    with_root_lock(
-        path,
+    with_root_lock(path, |path| {
         if keep_records {
-            clear_producers
+            clear_producers(path, open_run)
         } else {
-            remove_run
-        },
-    )
+            remove_run(path, open_run)
+        }
+    })
 }
 
 fn with_root_lock(path: &Path, clean: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
@@ -160,8 +159,8 @@ fn with_root_lock(path: &Path, clean: impl FnOnce(&Path) -> io::Result<()>) -> i
 }
 
 /// Remove raw data first so an interrupted recursive removal cannot strand it without a claim.
-fn remove_run(path: &Path) -> io::Result<()> {
-    clear_producers(path)?;
+fn remove_run(path: &Path, open_run: OpenRun) -> io::Result<()> {
+    clear_producers(path, open_run)?;
     remove(path)
 }
 
@@ -202,8 +201,8 @@ fn runtime_root(path: &Path) -> io::Result<PathBuf> {
     private(&root.join("scratch"))
 }
 
-fn try_sweep(path: &Path, warnings: &mut Vec<Diagnostic>) {
-    if let Err(why) = sweep_existing(path, warnings) {
+fn try_sweep(path: &Path, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) {
+    if let Err(why) = sweep_existing(path, warnings, open_run) {
         warnings.push(warning(&format!(
             "scratch sweep at {}: {why}",
             path.display()
@@ -211,20 +210,24 @@ fn try_sweep(path: &Path, warnings: &mut Vec<Diagnostic>) {
     }
 }
 
-fn sweep_existing(path: &Path, warnings: &mut Vec<Diagnostic>) -> io::Result<()> {
+fn sweep_existing(
+    path: &Path,
+    warnings: &mut Vec<Diagnostic>,
+    open_run: OpenRun,
+) -> io::Result<()> {
     match check_private(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         other => other?,
     }
     let _lock = lock(&path.join(ROOT_LOCK), FlockArg::LockExclusive)?;
-    sweep(path, warnings)
+    sweep(path, warnings, open_run)
 }
 
-fn sweep(root: &Path, warnings: &mut Vec<Diagnostic>) -> io::Result<()> {
+fn sweep(root: &Path, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) -> io::Result<()> {
     let boot = BootId::current();
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
-        if let Err(why) = sweep_entry(&entry, &boot, warnings) {
+        if let Err(why) = sweep_entry(&entry, &boot, warnings, open_run) {
             warnings.push(kept_warning(&entry.path(), &entry.path(), &why));
         }
     }
@@ -235,6 +238,7 @@ fn sweep_entry(
     entry: &std::fs::DirEntry,
     boot: &io::Result<BootId>,
     warnings: &mut Vec<Diagnostic>,
+    open_run: OpenRun,
 ) -> io::Result<()> {
     if !entry.file_type()?.is_dir() {
         return Ok(());
@@ -252,18 +256,18 @@ fn sweep_entry(
     }
     match lock(&path.join(LOCK), FlockArg::LockExclusiveNonblock) {
         Ok(_lock) => match recover(&path, boot) {
-            Ok(Recovered::Complete) => remove_run(&path),
+            Ok(Recovered::Complete) => remove_run(&path, open_run),
             Ok(Recovered::Keep(faults)) => {
                 warnings.extend(
                     faults
                         .iter()
                         .map(|(record, why)| kept_warning(&path, record, why)),
                 );
-                clear_producers(&path)
+                clear_producers(&path, open_run)
             }
             Err(why) => {
                 warnings.push(kept_warning(&path, &path, &why));
-                clear_producers(&path)
+                clear_producers(&path, open_run)
             }
         },
         Err(e)
@@ -321,35 +325,91 @@ fn cannot(why: io::Error) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustix::fd::OwnedFd;
+    use rustix::io::Errno;
+    use std::ffi::OsStr;
 
     #[test]
     fn missing_openat2_refuses_the_run_before_it_has_scratch() {
         let home = tempfile::tempdir().expect("home");
-        let runtime = tempfile::tempdir().expect("runtime");
+        let runtime = private(&home.path().join("runtime")).expect("fixture runtime");
         let fallback = private(&home.path().join("scratch")).expect("fallback scratch");
         let stale = private(&fallback.join("previous-claim")).expect("previous run");
         std::fs::write(stale.join(CLAIM), "").expect("previous claim");
-        let run = format!("no-openat2-{}", std::process::id());
+        let run = "no-openat2";
+        let root = runtime.join("fastgate/scratch");
         let mut warnings = Vec::new();
-        let mut scratch = None;
         let result =
-            Scratch::start_with_probe(home.path(), runtime.path(), &run, &mut warnings, |root| {
-                assert!(!stale.exists(), "recovery must precede admission");
-                assert_eq!(root, runtime.path().join("fastgate/scratch"));
-                scratch = Some(root.join(&run));
-                Err(rustix::io::Errno::NOSYS.into())
+            Scratch::start_with_open(home.path(), &runtime, run, &mut warnings, |parent, name| {
+                if name == "." {
+                    return Err(Errno::NOSYS);
+                }
+                open_run(parent, name)
             });
         let Err(fault) = result else {
             panic!("scratch was admitted without openat2");
         };
+        assert!(!stale.exists(), "recovery must precede admission");
+        assert!(
+            root.join(ROOT_LOCK).is_file(),
+            "the sweep used a different runtime"
+        );
+        assert_missing_openat2(&fault);
+        assert!(!root.join(run).exists());
+    }
+
+    #[test]
+    fn no_openat2_keeps_the_old_claim_for_retry_and_refuses_a_new_claim() {
+        let home = tempfile::tempdir().expect("home");
+        let runtime = private(&home.path().join("runtime")).expect("fixture runtime");
+        let root = runtime_root(&runtime).expect("fixture scratch root");
+        let stale = private(&root.join("old-claim")).expect("old run");
+        std::fs::write(stale.join(CLAIM), "").expect("old claim");
+        let raw = private(&stale.join("producer-old"))
+            .expect("old producer")
+            .join("junit.xml");
+        std::fs::write(&raw, "old output").expect("old output");
+        let new_run = "new-claim";
+        let mut warnings = Vec::new();
+        let unavailable = |_: &OwnedFd, _: &OsStr| Err(Errno::NOSYS);
+        let Err(fault) =
+            Scratch::start_with_open(home.path(), &runtime, new_run, &mut warnings, unavailable)
+        else {
+            panic!("scratch was admitted without openat2");
+        };
+        assert_missing_openat2(&fault);
+        let unavailable = io::Error::from(Errno::NOSYS).to_string();
+        assert!(warnings.iter().any(|warning| {
+            warning.cause.contains("run `old-claim`") && warning.cause.contains(&unavailable)
+        }));
+        assert!(claimed(&stale), "the failed sweep lost the old claim");
+        assert!(
+            raw.is_file(),
+            "the failed sweep unexpectedly opened the old run"
+        );
+        assert!(
+            !root.join(new_run).exists(),
+            "admission made a new run folder"
+        );
+
+        let retry =
+            Scratch::start_with_open(home.path(), &runtime, new_run, &mut warnings, open_run)
+                .expect("admit once openat2 is available");
+        assert!(
+            !stale.exists(),
+            "the later sweep did not retire the old claim"
+        );
+        assert!(claimed(&retry.path));
+    }
+
+    fn assert_missing_openat2(fault: &Diagnostic) {
         assert_eq!(fault.exit_code(), 3);
         assert!(fault.cause.contains("openat2 cleanup probe failed"));
         assert!(
             fault
                 .cause
-                .contains(&std::io::Error::from(rustix::io::Errno::NOSYS).to_string())
+                .contains(&std::io::Error::from(Errno::NOSYS).to_string())
         );
-        assert!(!scratch.expect("probe ran").exists());
     }
 
     #[test]
