@@ -232,7 +232,7 @@ mod tests {
                 .expect("known")
                 .pattern
                 .as_deref(),
-            Some("^([0-9]+(ms|s|m|h))+$")
+            Some(crate::build::duration::PATTERN)
         );
     }
 

@@ -64,10 +64,10 @@ pub struct Defaults {
     /// The tier a target runs in when it sets none.
     #[serde(default)]
     pub tier: Sourced<Tier>,
-    /// The time budget of one test in the fast tier: whole numbers with units `ms`, `s`, `m` or
-    /// `h`, such as `30s` or `1m30s`.
+    /// The time budget of one test in the fast tier: whole numbers above zero with units `h`,
+    /// `m`, `s` and `ms`, each once, largest first, such as `30s` or `1m30s`.
     #[serde(default = "default_budget")]
-    #[schemars(regex(pattern = r"^([0-9]+(ms|s|m|h))+$"))]
+    #[schemars(regex(pattern = crate::build::duration::PATTERN), length(min = 1))]
     pub budget: Sourced<String>,
 }
 
