@@ -243,3 +243,20 @@ fn an_unretirable_scope_record_warns_and_both_guard_modes_start() {
         );
     }
 }
+
+#[test]
+fn a_kept_record_has_no_raw_junit_or_stream() {
+    let sample = Sample::new();
+    let path = orphan(&scratch_root(&sample), "retained-producer");
+    let group = path.join("group-1");
+    std::fs::write(&group, "1 1 1").expect("unstamped group record");
+    let work = path.join("producer-fixture/work");
+    std::fs::create_dir_all(&work).expect("raw work folder");
+    for name in ["junit.xml", "stream.jsonl"] {
+        std::fs::write(work.join(name), "raw producer secret").expect("raw file");
+    }
+    let out = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    assert_eq!(code(&out), 0, "{}", common::stdout(&out));
+    assert!(group.is_file(), "the record was lost");
+    assert!(!work.exists(), "raw files remained beside the record");
+}

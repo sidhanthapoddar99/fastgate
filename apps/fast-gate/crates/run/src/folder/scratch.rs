@@ -83,10 +83,8 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if !self.retain.load(Ordering::Relaxed)
-            && let Err(e) = remove_owned(&self.path)
-        {
-            eprintln!("fast-gate: private scratch could not be removed: {e}");
+        if let Err(e) = clean_owned(&self.path, self.retain.load(Ordering::Relaxed)) {
+            eprintln!("fast-gate: private scratch could not be cleaned: {e}");
         }
     }
 }
@@ -100,11 +98,18 @@ pub(crate) fn record(path: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
 
 /// Serializes owner retirement against a sweep. The owner holds the run lock, but the
 /// sweeper must not open a replacement inode after the lock name has been unlinked.
-pub(crate) fn remove_owned(path: &Path) -> io::Result<()> {
-    remove_owned_with(path, remove)
+pub(crate) fn clean_owned(path: &Path, keep_records: bool) -> io::Result<()> {
+    with_root_lock(
+        path,
+        if keep_records {
+            clear_producers
+        } else {
+            remove
+        },
+    )
 }
 
-fn remove_owned_with(path: &Path, delete: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+fn with_root_lock(path: &Path, clean: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     let root = path
         .parent()
         .ok_or_else(|| io::Error::other("scratch has no root"))?;
@@ -112,7 +117,7 @@ fn remove_owned_with(path: &Path, delete: impl FnOnce(&Path) -> io::Result<()>) 
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         result => result?,
     };
-    delete(path)
+    clean(path)
 }
 
 pub(super) fn remove(path: &Path) -> io::Result<()> {
@@ -120,6 +125,30 @@ pub(super) fn remove(path: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         other => other,
     }
+}
+
+/// Removes producer directories while their run lock is held, leaving recovery records intact.
+fn clear_producers(path: &Path) -> io::Result<()> {
+    let entries = match std::fs::read_dir(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    let mut result = Ok(());
+    for entry in entries {
+        let cleared = entry.and_then(|entry| {
+            if entry
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b"producer-")
+            {
+                remove(&entry.path())
+            } else {
+                Ok(())
+            }
+        });
+        result = result.and(cleared);
+    }
+    result
 }
 
 fn private(path: &Path) -> io::Result<PathBuf> {
@@ -191,15 +220,19 @@ fn sweep_entry(
     }
     let path = entry.path();
     match lock(&path.join(LOCK), FlockArg::LockExclusiveNonblock) {
-        Ok(_lock) => match recover(&path, boot)? {
-            Recovered::Complete => remove(&path),
-            Recovered::Keep(faults) => {
+        Ok(_lock) => match recover(&path, boot) {
+            Ok(Recovered::Complete) => remove(&path),
+            Ok(Recovered::Keep(faults)) => {
                 warnings.extend(
                     faults
                         .iter()
                         .map(|(record, why)| kept_warning(&path, record, why)),
                 );
-                Ok(())
+                clear_producers(&path)
+            }
+            Err(why) => {
+                warnings.push(kept_warning(&path, &path, &why));
+                clear_producers(&path)
             }
         },
         Err(e)
@@ -256,7 +289,7 @@ mod tests {
         std::fs::create_dir(&run).expect("run folder");
         let lock_name = run.join(LOCK);
         let _owner = lock(&lock_name, FlockArg::LockExclusive).expect("owner lock");
-        remove_owned_with(&run, |path| {
+        with_root_lock(&run, |path| {
             std::fs::remove_file(&lock_name)?;
             match lock(&root.join(ROOT_LOCK), FlockArg::LockExclusiveNonblock) {
                 Err(why) if why.kind() == io::ErrorKind::WouldBlock => {}

@@ -73,9 +73,7 @@ pub(crate) fn install_watcher_with(
             STOPPING.store(true, Ordering::SeqCst);
             // A start under way ends before anything is killed, so its child is seen.
             drop(LAUNCH.lock());
-            if stop_everything() && !launches_blocked() {
-                clean_scratch();
-            }
+            clean_scratch(!stop_everything() || launches_blocked());
             std::process::exit(STOPPED_EXIT);
         }
     }))
@@ -104,15 +102,15 @@ pub fn own_scratch(path: &std::path::Path) {
     *owned = Some(path.to_owned());
 }
 
-fn clean_scratch() {
+fn clean_scratch(keep_records: bool) {
     let path = SCRATCH
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     if let Some(path) = path
-        && let Err(e) = crate::folder::remove_owned_scratch(&path)
+        && let Err(e) = crate::folder::clean_owned_scratch(&path, keep_records)
     {
-        eprintln!("fast-gate: private scratch could not be removed: {e}");
+        eprintln!("fast-gate: private scratch could not be cleaned: {e}");
     }
 }
 
