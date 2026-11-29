@@ -1,41 +1,30 @@
-//! A unit its tool checks whole, with the tool's file listing where available.
+//! Evidence from a check whose tool runs the entire unit once.
 
 use super::{Ctx, invoke};
-use crate::finding::{Finding, Place};
-use crate::inputs::{self, Paths, configs, snapshot::Snapshot};
-use crate::result::UnitResult;
+use crate::finding::Place;
+use crate::inputs::{self, Paths, configs};
+use crate::result::{Evidence, Requirement, UnitResult};
 use crate::tool::{Argv, Discovery, Tool};
 use crate::unit::Unit;
-use fast_gate_diag::{Diagnostic, codes::lint as code};
+use fast_gate_diag::codes::lint as code;
 
 pub fn run(
     unit: &Unit,
     ctx: &Ctx<'_>,
     argv: &Argv,
     paths: &Paths,
-    mut result: UnitResult,
+    result: UnitResult,
 ) -> UnitResult {
-    match checked(unit, ctx, argv, paths, &mut result) {
-        Ok(findings) => {
-            result.findings = findings;
-            result.complete()
-        }
+    match checked(unit, ctx, argv, paths) {
+        Ok(evidence) => evidence.finish(result),
         Err(d) => result.not_run(*d),
     }
 }
 
-/// The unit's findings, after checking its inputs.
-fn checked(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    argv: &Argv,
-    paths: &Paths,
-    result: &mut UnitResult,
-) -> invoke::Result<Vec<Finding>> {
+fn checked(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Result<Evidence> {
     let files = checked_files(unit, ctx, argv, paths)?;
-    result.files = files.len();
-    let resolved = configs::resolve(unit, ctx.root, &files);
-    let watched: Vec<String> = files.iter().chain(&resolved).cloned().collect();
+    let configs = configs::resolve(unit, ctx.root, &files);
+    let watched: Vec<String> = files.iter().chain(&configs).cloned().collect();
     let before = super::snapshot(unit, ctx, &watched)?;
     let given = match unit.tool.discovery() {
         Discovery::Lists(_) => files
@@ -45,35 +34,22 @@ fn checked(
             .collect::<Vec<_>>(),
         _ => paths.given.clone(),
     };
-    let findings = fresh(unit, ctx, argv, &given, files.len(), (&before, &watched))?;
-    result.checked = files.len();
-    Ok(findings)
-}
-
-/// The tool's findings, when it checked every file it listed and no input changed while it ran.
-fn fresh(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    argv: &Argv,
-    given: &[String],
-    listed: usize,
-    (before, watched): (&Snapshot, &[String]),
-) -> invoke::Result<Vec<Finding>> {
-    let report = invoke::check(unit, ctx, argv, given)?;
-    if let Some(n) = report.checked.filter(|n| *n != listed) {
-        let tool = unit.tool.name();
-        let why = format!(
-            "{}: {tool} checked {n} file(s) of the {listed} it listed",
-            unit.name
-        );
-        return Err(Box::new(Diagnostic::error(&code::TOOL_OUTPUT, why)));
+    let report = invoke::check(unit, ctx, argv, &given)?;
+    let counted = report.checked.unwrap_or(files.len());
+    if counted != files.len() {
+        return Err(invoke::unreadable(
+            unit,
+            &format!("checked {counted} files of the {} it listed", files.len()),
+        ));
     }
-    super::unchanged(unit, ctx, before, watched)?;
-    Ok(report.findings)
+    let mut evidence = Evidence::new(&files, Requirement::Files);
+    evidence
+        .record(&files, counted, report.findings)
+        .map_err(|why| invoke::unreadable(unit, why))?;
+    super::unchanged(unit, ctx, &before, &watched)?;
+    Ok(evidence)
 }
 
-/// The files the tool checks, as project-root paths, or `Err` when there are none, because a check
-/// of nothing proves nothing.
 fn checked_files(
     unit: &Unit,
     ctx: &Ctx<'_>,
@@ -81,23 +57,18 @@ fn checked_files(
     paths: &Paths,
 ) -> invoke::Result<Vec<String>> {
     let files = listed_files(unit, ctx, argv, paths)?;
-    if files.is_empty() {
-        let why = format!(
-            "{}: {} lists no file to check under {:?}",
-            unit.name,
-            unit.tool.name(),
-            unit.paths
-        );
-        return Err(Box::new(Diagnostic::error(&code::NO_FILES, why)));
-    }
     paths
         .ensure_covered(unit, &files)
         .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
+    if files.is_empty() {
+        return Err(invoke::error(
+            &code::NO_FILES,
+            format!("{}: {} lists no file to check", unit.name, unit.tool.name()),
+        ));
+    }
     Ok(files)
 }
 
-/// The files the tool checks, as project-root paths: its own listing where it has one, else every
-/// file under the unit's paths.
 fn listed_files(
     unit: &Unit,
     ctx: &Ctx<'_>,
@@ -118,11 +89,6 @@ fn listed_files(
             &format!("could not list its files (exit {:?})", out.code),
         ));
     }
-    let cwd = unit.cwd(ctx.root);
-    let place = Place {
-        root: ctx.root,
-        cwd: &cwd,
-    };
     let no_python = out.stdout.is_empty()
         && unit.tool == Tool::Ruff
         && out.stderr == "warning: No Python files found under the given path(s)\n";
@@ -132,6 +98,11 @@ fn listed_files(
             "wrote unexpected output while listing files",
         ));
     }
+    let cwd = unit.cwd(ctx.root);
+    let place = Place {
+        root: ctx.root,
+        cwd: &cwd,
+    };
     let listed = inputs::listed(unit.tool, &out.stdout, place)
         .map_err(|why| invoke::unreadable(unit, &why))?;
     if listed

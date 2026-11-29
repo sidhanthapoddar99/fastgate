@@ -166,9 +166,9 @@ fn fast_gate_agrees(case: &Case, scratch: &Scratch, want: &[Key], raw: &str) {
         limit: Duration::from_secs(600),
     };
     let got = run_all(std::slice::from_ref(&unit), ctx, 2).remove(0);
-    assert_eq!(got.status, status, "{}: {:#?}", unit.name, got.problems);
+    assert_eq!(got.status(), status, "{}: {:#?}", unit.name, got.problems());
     assert_eq!(
-        keys(&got.findings),
+        keys(got.findings()),
         want,
         "{}: Studio's report:\n{raw}",
         unit.name

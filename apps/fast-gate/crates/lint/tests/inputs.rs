@@ -16,9 +16,9 @@ fn the_formatter_checks_every_kind_it_formats_not_a_fixed_list() {
         ],
     );
     let r = p.run(&p.unit(Tool::Oxfmt, &["src"], &[]));
-    assert_eq!(r.status, Status::Failed, "{:?}", r.problems);
+    assert_eq!(r.status(), Status::Failed, "{:?}", r.problems());
     let files: Vec<_> = r
-        .findings
+        .findings()
         .iter()
         .filter_map(|f| f.file.as_deref())
         .collect();
@@ -33,12 +33,12 @@ fn the_formatter_checks_every_kind_it_formats_not_a_fixed_list() {
 fn a_path_that_holds_no_file_is_an_error_naming_it() {
     let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
     let r = p.run(&p.unit(Tool::Ruff, &["pkg", "gone"], &[]));
-    assert_eq!(r.status, Status::NotRun);
+    assert_eq!(r.status(), Status::NotRun);
     assert_eq!(codes(&r), ["FG9007"]);
     assert!(
-        r.problems[0].cause.contains("`gone`"),
+        r.problems()[0].cause.contains("`gone`"),
         "{}",
-        r.problems[0].cause
+        r.problems()[0].cause
     );
 }
 
@@ -77,11 +77,11 @@ fn a_changed_config_changes_the_result() {
         ],
     );
     let unit = p.unit(Tool::Ruff, &["pkg"], &["--config", "policy.txt"]);
-    assert_eq!(p.run(&unit).findings.len(), 1);
+    assert_eq!(p.run(&unit).findings().len(), 1);
     std::fs::write(p.root().join("app/policy.txt"), "x").expect("policy");
     let r = p.run(&unit);
     let files: Vec<_> = r
-        .findings
+        .findings()
         .iter()
         .filter_map(|f| f.file.as_deref())
         .collect();
@@ -92,11 +92,11 @@ fn a_changed_config_changes_the_result() {
 fn a_new_module_changes_the_result_for_an_unchanged_file() {
     let mut p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "import foo\n")]);
     let unit = p.unit(Tool::Ruff, &["pkg"], &[]);
-    assert_eq!(p.run(&unit).status, Status::Passed);
+    assert_eq!(p.run(&unit).status(), Status::Passed);
     p.put("app/pkg/foo/__init__.py", "");
     let r = p.run(&unit);
     assert_eq!(
-        r.status,
+        r.status(),
         Status::Failed,
         "the import's kind changed with the tree"
     );
@@ -129,15 +129,15 @@ fn a_file_git_lists_but_that_is_gone_is_never_handed_to_the_tool() {
     p.files.sort();
     let r = p.run(&p.unit(Tool::Oxfmt, &["src"], &[]));
     assert!(!p.calls().contains("gone.ts"), "{}", p.calls());
-    assert_eq!(r.status, Status::Passed, "{:?}", r.problems);
+    assert_eq!(r.status(), Status::Passed, "{:?}", r.problems());
 }
 
 #[test]
 fn ruff_checks_a_native_toml_only_listing() {
     let p = Project::new(Tool::Ruff, &[("app/pyproject.toml", "[tool.ruff]\n")]);
     let r = p.run(&p.unit(Tool::Ruff, &["pyproject.toml"], &[]));
-    assert_eq!(r.status, Status::Passed, "{:?}", r.problems);
-    assert_eq!(r.checked, 1);
+    assert_eq!(r.status(), Status::Passed, "{:?}", r.problems());
+    assert_eq!(r.checked(), 1);
     assert!(
         p.calls()
             .lines()
@@ -151,7 +151,7 @@ fn a_dot_prefix_on_a_file_or_glob_matches_the_project_file() {
     let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "pass\n")]);
     for entry in ["./pkg/a.py", "./pkg/*.py"] {
         let r = p.run(&p.unit(Tool::Mypy, &[entry], &[]));
-        assert_eq!(r.status, Status::Passed, "{entry}: {:?}", r.problems);
+        assert_eq!(r.status(), Status::Passed, "{entry}: {:?}", r.problems());
         assert!(p.calls().trim_end().ends_with(" pkg/a.py"));
     }
 }
@@ -163,9 +163,9 @@ fn an_entry_must_contribute_to_the_native_discovery_list() {
         &[("app/py/a.py", "pass\n"), ("app/text/readme.txt", "test\n")],
     );
     let r = p.run(&p.unit(Tool::Ruff, &["py", "text"], &[]));
-    assert_eq!(r.status, Status::NotRun, "{:?}", r.problems);
+    assert_eq!(r.status(), Status::NotRun, "{:?}", r.problems());
     assert_eq!(codes(&r), ["FG9007"]);
-    assert!(r.problems[0].cause.contains("`text`"));
+    assert!(r.problems()[0].cause.contains("`text`"));
 }
 
 #[test]
@@ -181,8 +181,8 @@ fn a_git_file_replaced_by_a_directory_is_refused_even_beside_a_valid_entry() {
     std::fs::remove_file(&replaced).expect("replace original");
     std::fs::create_dir(&replaced).expect("directory");
     let r = p.run(&p.unit(Tool::Ruff, &["pkg", "replaced.py"], &[]));
-    assert_eq!(r.status, Status::NotRun);
-    assert!(r.problems[0].cause.contains("app/replaced.py"));
+    assert_eq!(r.status(), Status::NotRun);
+    assert!(r.problems()[0].cause.contains("app/replaced.py"));
 }
 
 #[test]
@@ -200,6 +200,21 @@ esac
 "#,
     );
     let r = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
-    assert_eq!(r.status, Status::NotRun);
-    assert!(r.problems[0].cause.contains("app/pkg/linked.py"));
+    assert_eq!(r.status(), Status::NotRun);
+    assert!(r.problems()[0].cause.contains("app/pkg/linked.py"));
+}
+
+#[test]
+fn a_supported_file_does_not_hide_another_entries_unsupported_inputs() {
+    let p = Project::new(
+        Tool::Oxfmt,
+        &[
+            ("app/format/a.ts", "const a = 1;\n"),
+            ("app/image/a.png", "image data\n"),
+        ],
+    );
+    let r = p.run(&p.unit(Tool::Oxfmt, &["format", "image"], &[]));
+    assert_eq!(r.status(), Status::NotRun);
+    assert_eq!(codes(&r), ["FG9007"]);
+    assert!(r.problems()[0].cause.contains("`image`"));
 }

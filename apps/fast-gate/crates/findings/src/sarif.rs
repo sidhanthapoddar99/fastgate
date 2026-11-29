@@ -30,13 +30,13 @@ fn run(r: &UnitResult) -> Value {
         "tool": { "driver": driver },
         "automationDetails": { "id": format!("fast-gate/{}", r.name) },
         "invocations": [invocation(r)],
-        "results": r.findings.iter().map(result).collect::<Vec<_>>(),
+        "results": r.findings().iter().map(result).collect::<Vec<_>>(),
     })
 }
 
 fn invocation(r: &UnitResult) -> Value {
     let notes: Vec<Value> = r
-        .problems
+        .problems()
         .iter()
         .map(|d| {
             let level = if d.severity == Severity::Error {
@@ -47,7 +47,7 @@ fn invocation(r: &UnitResult) -> Value {
             json!({ "level": level, "message": { "text": format!("{}: {}", d.code.id, d.cause) } })
         })
         .collect();
-    let mut v = json!({ "executionSuccessful": r.status != Status::NotRun });
+    let mut v = json!({ "executionSuccessful": r.status() != Status::NotRun });
     if !notes.is_empty() {
         v["toolExecutionNotifications"] = Value::Array(notes);
     }
@@ -107,16 +107,20 @@ mod tests {
 
     #[test]
     fn each_unit_is_a_run_and_each_finding_a_result() {
-        let mut ran = UnitResult::new("api-ruff", "ruff").complete();
+        let mut ran = UnitResult::new("api-ruff", "ruff");
         ran.version = Some("0.17.6".into());
         let mut f = Finding::new(Level::Error, "`os` imported but unused");
         f.file = Some("apps/api/a.py".into());
         f.line = Some(1);
         f.column = Some(8);
         f.rule = Some("F401".into());
-        ran.findings.push(f);
-        ran.findings.push(Finding::new(Level::Warning, "run-wide"));
-        let log = log(&[ran.judged(), UnitResult::new("web-tsc", "tsc").judged()]);
+        use crate::result::{Evidence, Requirement};
+        let files = ["apps/api/a.py".into()];
+        let mut evidence = Evidence::new(&files, Requirement::Files);
+        evidence
+            .record(&files, 1, vec![f, Finding::new(Level::Warning, "run-wide")])
+            .expect("coverage");
+        let log = log(&[evidence.finish(ran), UnitResult::new("web-tsc", "tsc")]);
         let runs = log["runs"].as_array().expect("runs");
         assert_eq!(runs.len(), 2);
         assert_eq!(runs[0]["invocations"][0]["executionSuccessful"], true);

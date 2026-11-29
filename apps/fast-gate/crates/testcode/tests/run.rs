@@ -48,26 +48,26 @@ fn only_test_files_are_read_on_every_run() {
     let s = settings(Enforce::Warn);
     let first = run(dir.path(), &files, &s);
     assert_eq!(
-        (first.files, first.checked),
+        (first.files(), first.checked()),
         (3, 3),
         "the Python test file, its helper in a tests folder, and the TypeScript test file"
     );
-    assert_eq!(first.findings.len(), 1);
-    assert_eq!(first.status, Status::Passed, "a warning passes");
+    assert_eq!(first.findings().len(), 1);
+    assert_eq!(first.status(), Status::Passed, "a warning passes");
     let second = run(dir.path(), &files, &s);
-    assert_eq!(second.checked, 3);
-    assert_eq!(second.findings, first.findings);
+    assert_eq!(second.checked(), 3);
+    assert_eq!(second.findings(), first.findings());
     fs::write(
         dir.path().join("src/a.test.ts"),
         "test('a', () => {\n  run();\n  again();\n});\n",
     )
     .expect("edit");
     let third = run(dir.path(), &files, &s);
-    assert_eq!(third.checked, 3);
-    assert_eq!(third.findings.len(), 2);
+    assert_eq!(third.checked(), 3);
+    assert_eq!(third.findings().len(), 2);
     let fail = run(dir.path(), &files, &settings(Enforce::Fail));
     assert_eq!(
-        (fail.checked, fail.status),
+        (fail.checked(), fail.status()),
         (3, Status::Failed),
         "the new policy applies to the next run"
     );
@@ -82,16 +82,16 @@ fn a_broken_test_file_is_reported() {
     )
     .expect("break");
     let warn = run(dir.path(), &files, &settings(Enforce::Warn));
-    assert_eq!(warn.problems.len(), 1);
-    assert_eq!(warn.problems[0].code.id, "FG9010");
+    assert_eq!(warn.problems().len(), 1);
+    assert_eq!(warn.problems()[0].code.id, "FG9010");
     assert_eq!(
-        warn.status,
+        warn.status(),
         Status::Passed,
         "a warning when every rule only warns"
     );
     let fail = run(dir.path(), &files, &settings(Enforce::Fail));
     assert_eq!(
-        fail.status,
+        fail.status(),
         Status::NotRun,
         "an error when a rule would fail"
     );
@@ -107,19 +107,19 @@ fn a_test_beside_a_grammar_gap_is_still_measured_and_the_gap_is_named() {
     files.push("src/gap.test.ts".to_owned());
     let r = run(dir.path(), &files, &settings(Enforce::Warn));
     let gap_findings: Vec<_> = r
-        .findings
+        .findings()
         .iter()
         .filter(|f| f.file.as_deref() == Some("src/gap.test.ts"))
         .collect();
     assert_eq!(gap_findings.len(), 1, "the test after the gap is measured");
-    assert_eq!(r.problems.len(), 1);
+    assert_eq!(r.problems().len(), 1);
     assert!(
-        r.problems[0].cause.starts_with("src/gap.test.ts:2:"),
+        r.problems()[0].cause.starts_with("src/gap.test.ts:2:"),
         "{}",
-        r.problems[0].cause
+        r.problems()[0].cause
     );
     let again = run(dir.path(), &files, &settings(Enforce::Warn));
-    assert_eq!((again.checked, again.problems.len()), (4, 1));
+    assert_eq!((again.checked(), again.problems().len()), (4, 1));
 }
 
 #[test]
@@ -138,12 +138,12 @@ fn a_rust_helper_in_a_test_folder_is_read_without_the_word_test() {
         threads: 1,
     });
     let rules: Vec<_> = result
-        .findings
+        .findings()
         .iter()
         .filter_map(|f| f.rule.as_deref())
         .collect();
     assert_eq!(rules, ["test-sleep"]);
-    assert_eq!(result.status, Status::Passed, "a wait only warns");
+    assert_eq!(result.status(), Status::Passed, "a wait only warns");
 }
 
 #[test]
@@ -157,6 +157,6 @@ fn an_ancestor_link_cannot_move_a_selected_test_outside_the_project() {
         &["linked/test_outside.py".into()],
         &settings(Enforce::Warn),
     );
-    assert_eq!(r.status, Status::NotRun);
-    assert_eq!(r.problems[0].code.id, "FG9010");
+    assert_eq!(r.status(), Status::NotRun);
+    assert_eq!(r.problems()[0].code.id, "FG9010");
 }

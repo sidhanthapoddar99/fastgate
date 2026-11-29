@@ -4,6 +4,7 @@ use crate::check::check_file;
 use crate::lang::Lang;
 use crate::policy::{Policy, Settings};
 use fast_gate_diag::{Diagnostic, codes::lint as code};
+use fast_gate_findings::result::{Evidence, Requirement};
 use fast_gate_findings::{Finding, UnitResult, pool};
 use std::path::Path;
 use std::time::Instant;
@@ -53,26 +54,41 @@ pub fn check(ctx: &Ctx<'_>) -> UnitResult {
         })
         .collect();
     candidates.sort_unstable_by_key(|(path, _)| *path);
+    candidates.dedup();
     let outcomes = pool::each(&candidates, ctx.threads, |(path, lang)| {
         one(path, *lang, ctx)
     });
+    let files: Vec<_> = candidates
+        .iter()
+        .map(|(path, _)| (*path).to_owned())
+        .collect();
+    let mut evidence = Evidence::new(&files, Requirement::Scan);
+    for (path, outcome) in files.into_iter().zip(outcomes) {
+        record(&mut evidence, path, outcome);
+    }
     let mut result = UnitResult::new(UNIT, TOOL);
     result.version = Some(env!("CARGO_PKG_VERSION").to_owned());
-    for outcome in outcomes {
-        match outcome {
-            Outcome::Passed => {}
-            Outcome::Findings(mut c) => {
-                result.problems.extend(c.problem);
-                result.files += 1;
-                result.checked += 1;
-                result.findings.append(&mut c.findings);
-            }
-            Outcome::Unread(d) => result.problems.push(d),
-        }
-    }
     result.millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    // Every file was read or reported as unread, and an unread file is an error that stops the unit.
-    result.complete().judged()
+    evidence.finish(result)
+}
+
+fn record(evidence: &mut Evidence, path: String, outcome: Outcome) {
+    let (checked, found) = match outcome {
+        Outcome::Passed => (0, Vec::new()),
+        Outcome::Findings(c) => {
+            if let Some(problem) = c.problem {
+                evidence.problem(problem);
+            }
+            (1, c.findings)
+        }
+        Outcome::Unread(problem) => {
+            evidence.problem(problem);
+            return;
+        }
+    };
+    if let Err(why) = evidence.record(&[path], checked, found) {
+        evidence.problem(Diagnostic::error(&code::TOOL_OUTPUT, why));
+    }
 }
 
 fn one(path: &str, lang: Lang, ctx: &Ctx<'_>) -> Outcome {

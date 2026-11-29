@@ -28,18 +28,18 @@ impl Summary {
             ..Self::default()
         };
         for r in results {
-            match r.status {
+            match r.status() {
                 Status::Passed => s.passed += 1,
                 Status::Failed => s.failed += 1,
                 Status::NotRun => s.not_run += 1,
             }
             s.errors += r.errors();
             s.warnings += r
-                .findings
+                .findings()
                 .iter()
                 .filter(|f| f.level == Level::Warning)
                 .count();
-            s.files += r.files;
+            s.files += r.files();
         }
         s
     }
@@ -62,7 +62,7 @@ pub fn problems(results: &[UnitResult]) -> Vec<Diagnostic> {
     results
         .iter()
         .flat_map(|r| {
-            r.problems
+            r.problems()
                 .iter()
                 .map(|d| d.clone().note(format!("unit `{}` ({})", r.name, r.tool)))
         })
@@ -86,7 +86,7 @@ pub fn text(results: &[UnitResult], verb: &str) -> String {
 fn findings_text(results: &[UnitResult]) -> String {
     let mut by_file: BTreeMap<&str, Vec<(&Finding, &str)>> = BTreeMap::new();
     for r in results {
-        for f in &r.findings {
+        for f in r.findings() {
             let file = f.file.as_deref().unwrap_or("(no file)");
             by_file.entry(file).or_default().push((f, &r.name));
         }
@@ -121,12 +121,12 @@ fn unit_line(r: &UnitResult) -> String {
         Some(v) => format!("{} {v}", r.tool),
         None => r.tool.clone(),
     };
-    let files = if r.files > 0 {
-        format!(", {} files", r.files)
+    let files = if r.files() > 0 {
+        format!(", {} files", r.files())
     } else {
         String::new()
     };
-    match r.status {
+    match r.status() {
         Status::Passed => format!("✓ {}  {tool}{files}, {} ms", r.name, r.millis),
         Status::Failed => format!(
             "✗ {}  {tool}: {} error(s){files}, {} ms",
@@ -164,18 +164,25 @@ mod tests {
     }
 
     fn results() -> Vec<UnitResult> {
-        let mut ruff = UnitResult::new("api-ruff", "ruff");
-        ruff.version = Some("0.17.6".into());
-        ruff.files = 4;
-        ruff.findings.push(finding("b.py", 9, Level::Error, "late"));
-        ruff.findings
-            .push(finding("a.py", 2, Level::Warning, "soft"));
-        let ruff = ruff.complete().judged();
-        let mut mypy = UnitResult::new("api-mypy", "mypy");
-        mypy.version = Some("2.4.1".into());
-        mypy.findings
-            .push(finding("b.py", 1, Level::Error, "early"));
-        let mypy = mypy.complete().judged();
+        use crate::result::{Evidence, Requirement};
+
+        let files = ["a.py".into(), "b.py".into(), "c.py".into(), "d.py".into()];
+        let mut ruff = Evidence::new(&files, Requirement::Files);
+        ruff.record(
+            &files,
+            4,
+            vec![
+                finding("b.py", 9, Level::Error, "late"),
+                finding("a.py", 2, Level::Warning, "soft"),
+            ],
+        )
+        .expect("ruff report");
+        let ruff = ruff.finish(UnitResult::new("api-ruff", "ruff"));
+        let files = ["b.py".into()];
+        let mut mypy = Evidence::new(&files, Requirement::Files);
+        mypy.record(&files, 1, vec![finding("b.py", 1, Level::Error, "early")])
+            .expect("mypy report");
+        let mypy = mypy.finish(UnitResult::new("api-mypy", "mypy"));
         let tsc = UnitResult::new("web-tsc", "tsc")
             .not_run(Diagnostic::error(&code::TOOL_MISSING, "no tsc"));
         vec![ruff, mypy, tsc]
@@ -186,7 +193,7 @@ mod tests {
         let all = results();
         let s = Summary::of(&all);
         assert_eq!((s.passed, s.failed, s.not_run), (0, 2, 1));
-        assert_eq!((s.errors, s.warnings, s.files), (2, 1, 4));
+        assert_eq!((s.errors, s.warnings, s.files), (2, 1, 5));
         assert_eq!(s.exit(), Some(ExitClass::CouldNotRun));
         assert_eq!(Summary::of(&all[..2]).exit(), Some(ExitClass::Failed));
         assert_eq!(Summary::of(&[]).exit(), None);

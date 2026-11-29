@@ -38,7 +38,7 @@ fn each_state_of_a_tools_run_has_one_verdict() {
         } else {
             *status
         };
-        assert_eq!(r.status, want, "state `{state}`: {:?}", r.problems);
+        assert_eq!(r.status(), want, "state `{state}`: {:?}", r.problems());
         if let Some(code) = code {
             assert!(codes(&r).contains(code), "state `{state}`: {:?}", codes(&r));
         }
@@ -52,12 +52,12 @@ fn a_check_that_edits_a_file_is_not_run() {
     p.set("state", "edit");
     let unit = p.unit(Tool::Ruff, &["pkg"], &[]);
     let edited = p.run(&unit);
-    assert_eq!(edited.status, Status::NotRun, "{:?}", edited.problems);
+    assert_eq!(edited.status(), Status::NotRun, "{:?}", edited.problems());
     p.set("state", "");
     std::fs::write(p.root().join("app/pkg/c.py"), "bad = 3\n").expect("restore");
     let again = p.run(&unit);
     assert_eq!(
-        again.status,
+        again.status(),
         Status::Failed,
         "the restored fault must fail the next check"
     );
@@ -90,7 +90,7 @@ fn a_projects_argument_that_controls_fixing_or_the_report_is_refused() {
     ] {
         let p = ruff_project();
         let r = p.run(&p.unit(Tool::Ruff, &["pkg"], args));
-        assert_eq!(r.status, Status::NotRun, "{args:?}");
+        assert_eq!(r.status(), Status::NotRun, "{args:?}");
         assert_eq!(codes(&r), ["FG9008"], "{args:?}");
         assert_eq!(p.calls(), "", "{args:?}: the tool never ran");
     }
@@ -101,7 +101,7 @@ fn a_version_banner_before_the_tools_own_is_refused() {
     let p = ruff_project();
     p.set("version.txt", "0.17.6 wrapper\nruff 0.11.0\n");
     let r = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
-    assert_eq!(r.status, Status::NotRun);
+    assert_eq!(r.status(), Status::NotRun);
     assert_eq!(codes(&r), ["FG9003"]);
 }
 
@@ -109,10 +109,10 @@ fn a_version_banner_before_the_tools_own_is_refused() {
 fn a_version_change_is_refused_on_a_repeat_run() {
     let p = ruff_project();
     let unit = p.unit(Tool::Ruff, &["pkg"], &[]);
-    assert_eq!(p.run(&unit).status, Status::Passed);
+    assert_eq!(p.run(&unit).status(), Status::Passed);
     p.set("version.txt", "ruff 0.18.0\n");
     let r = p.run(&unit);
-    assert_eq!(r.status, Status::NotRun);
+    assert_eq!(r.status(), Status::NotRun);
     assert_eq!(codes(&r), ["FG9003"]);
 }
 
@@ -121,15 +121,15 @@ fn a_mypy_syntax_error_fails_with_its_finding() {
     let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "def f(:\n")]);
     p.set("state", "syntax");
     let r = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
-    assert_eq!(r.status, Status::Failed, "{:?}", r.problems);
-    assert_eq!(r.findings[0].rule.as_deref(), Some("syntax"));
+    assert_eq!(r.status(), Status::Failed, "{:?}", r.problems());
+    assert_eq!(r.findings()[0].rule.as_deref(), Some("syntax"));
 }
 
 #[test]
 fn a_typechecker_asked_to_fix_has_not_run() {
     let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "x = 1\n")]);
     let r = p.run_with(&p.unit(Tool::Mypy, &["pkg"], &[]), Mode::Fix, 4);
-    assert_eq!(r.status, Status::NotRun);
+    assert_eq!(r.status(), Status::NotRun);
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn a_whole_unit_the_formatter_ignores_has_not_run() {
     let p = Project::new(Tool::Oxfmt, &[("app/src/a.ts", "const a = 1;\n")]);
     p.set("state", "ignored");
     let r = p.run(&p.unit(Tool::Oxfmt, &["src"], &[]));
-    assert_eq!(r.status, Status::NotRun, "{:?}", r.findings);
+    assert_eq!(r.status(), Status::NotRun, "{:?}", r.findings());
     assert_eq!(codes(&r), ["FG9007"]);
 }
 
@@ -149,8 +149,8 @@ fn a_warning_limit_holds_over_the_whole_unit() {
     );
     let unit = p.unit(Tool::Oxlint, &["src"], &["--max-warnings=1"]);
     let r = p.run(&unit);
-    assert_eq!(r.status, Status::Failed, "{:?}", r.problems);
-    assert_eq!(p.run(&unit).status, Status::Failed, "and on a repeat run");
+    assert_eq!(r.status(), Status::Failed, "{:?}", r.problems());
+    assert_eq!(p.run(&unit).status(), Status::Failed, "and on a repeat run");
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn a_mypy_version_suffix_must_be_its_compiled_status() {
         "printf 'mypy 2.4.1 (wrapper, actual 2.5.0)\\n'\n",
     );
     let r = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
-    assert_eq!(r.status, Status::NotRun);
+    assert_eq!(r.status(), Status::NotRun);
     assert_eq!(codes(&r), ["FG9003"]);
 }
 
@@ -186,7 +186,7 @@ esac
         &p.unit(Tool::Ruff, &["pkg"], &[]),
         std::time::Duration::from_millis(500),
     );
-    assert_eq!(r.status, Status::NotRun);
+    assert_eq!(r.status(), Status::NotRun);
     assert_eq!(codes(&r), ["FG9004"]);
     let pid = std::fs::read_to_string(p.root().join("app/helper.pid")).expect("helper started");
     let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
@@ -213,7 +213,7 @@ esac
 "#,
     );
     let r = p.run_with(&p.unit(Tool::Ruff, &["pkg"], &[]), Mode::Check, 1);
-    assert_eq!(r.status, Status::Passed, "{:?}", r.problems);
+    assert_eq!(r.status(), Status::Passed, "{:?}", r.problems());
     let masks = std::fs::read_to_string(p.root().join("app/cores.log")).expect("three phases");
     let cpus: Vec<_> = masks.lines().map(str::parse::<usize>).collect();
     assert_eq!(cpus.len(), 3, "{masks}");
@@ -234,7 +234,7 @@ fn report_writing_arguments_are_refused_before_any_tool_phase() {
         &["--junit-xm=pkg/a.py"],
     ] {
         let r = p.run(&p.unit(Tool::Mypy, &["pkg"], args));
-        assert_eq!(r.status, Status::NotRun, "{args:?}");
+        assert_eq!(r.status(), Status::NotRun, "{args:?}");
         assert_eq!(codes(&r), ["FG9008"], "{args:?}");
         assert_eq!(p.calls(), "");
     }
@@ -269,11 +269,75 @@ esac
         );
         p.set("state", state);
         let r = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
-        assert_eq!(r.status, Status::NotRun, "{state}: {:?}", r.problems);
+        assert_eq!(r.status(), Status::NotRun, "{state}: {:?}", r.problems());
         assert_eq!(codes(&r), ["FG9013"], "{state}");
         assert_eq!(
             std::fs::read_to_string(p.root().join("app/pkg/a.py")).expect("file"),
             "x = 1\n"
         );
     }
+}
+
+#[test]
+fn launch_failure_and_timeout_are_not_run() {
+    let timeout = std::time::Duration::from_millis(500);
+    for (launchable, code) in [(false, "FG9002"), (true, "FG9005")] {
+        let p = ruff_project();
+        p.set(
+            "fake.sh",
+            r#"
+if [ "$1" = --version ]; then echo 'ruff 0.17.6'; exit 0; fi
+case "$*" in
+  *--show-files*) echo pkg/a.py ;;
+  *) exec sleep 30 ;;
+esac
+"#,
+        );
+        let mut unit = p.unit(Tool::Ruff, &["pkg"], &[]);
+        if !launchable {
+            unit.launcher = vec!["./absent-launcher".into()];
+        }
+        let result = p.run_limit(&unit, timeout);
+        assert_eq!(result.status(), Status::NotRun);
+        assert_eq!(codes(&result), [code]);
+    }
+}
+
+#[test]
+fn a_failure_in_a_late_formatter_chunk_stops_the_whole_unit() {
+    let mut p = Project::new(Tool::Oxfmt, &[]);
+    for i in 0..500 {
+        p.put(
+            &format!("app/src/a{i:03}{}.ts", "z".repeat(210)),
+            "let x = 1;\n",
+        );
+    }
+    p.put("app/src/z-trigger.ts", "let x = 1;\n");
+    p.set("fake.sh", r#"
+if [ "$1" = --version ]; then echo 'Version: 0.80.0'; exit 0; fi
+case "$*" in
+  *z-trigger.ts*) echo "missing report suffix"; exit 0 ;;
+esac
+n=0
+for arg in "$@"; do case "$arg" in *.ts) n=$((n+1));; esac; done
+printf 'answered %s\n' "$n" >> calls.log
+printf 'Checking formatting...\n\nAll matched files use the correct format.\nFinished in 1ms on %s files using 1 threads.\n' "$n"
+"#);
+    let result = p.run(&p.unit(Tool::Oxfmt, &["src"], &[]));
+    assert!(p.calls().contains("answered "), "an early chunk ran");
+    assert_eq!(result.status(), Status::NotRun);
+    assert_eq!(codes(&result), ["FG9004"]);
+}
+
+#[test]
+fn a_finding_from_outside_a_formatter_chunk_is_not_evidence() {
+    let p = Project::new(Tool::Oxfmt, &[("app/src/a.ts", "let x = 1;\n")]);
+    p.set("fake.sh", r#"
+if [ "$1" = --version ]; then echo 'Version: 0.80.0'; exit 0; fi
+printf 'Checking formatting...\n\nother/a.ts (0ms)\nFormat issues found in above 1 files. Run without `--check` to fix.\nFinished in 0ms on 1 files using 1 threads.\n'
+exit 1
+"#);
+    let result = p.run(&p.unit(Tool::Oxfmt, &["src"], &[]));
+    assert_eq!(result.status(), Status::NotRun);
+    assert_eq!(codes(&result), ["FG9004"]);
 }

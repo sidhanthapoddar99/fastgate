@@ -118,5 +118,5 @@ impl Project {
 
 /// The ids of a result's problems, in order.
 pub fn codes(r: &UnitResult) -> Vec<&str> {
-    r.problems.iter().map(|d| d.code.id).collect()
+    r.problems().iter().map(|d| d.code.id).collect()
 }

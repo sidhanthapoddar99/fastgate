@@ -1,48 +1,37 @@
-//! What one unit's run produced: its status, its findings and file counts.
-//!
-//! [`UnitResult::judged`] is the one place that decides a unit's status, and it decides "passed"
-//! only on positive evidence: the checker recorded with [`UnitResult::complete`] that it checked
-//! every file of the unit and read its whole report. A result starts as not run, so a path that
-//! forgets to record its evidence can never pass.
+//! Compute a unit's verdict from the files it covered and the findings it received.
 
 use crate::finding::{Finding, Level};
-use fast_gate_diag::{Diagnostic, ExitClass, Severity};
+use fast_gate_diag::{Diagnostic, ExitClass, Severity, codes::lint};
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 /// One unit's verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
-    /// The checker ran on every file and reported no error.
     Passed,
-    /// The checker reported at least one error.
     Failed,
-    /// The checker could not run, or what it did is not all known: nothing is known.
     NotRun,
 }
 
-/// What one unit's run produced.
+/// A finished verdict and its report. Its evidence and verdict cannot be changed separately.
+///
+/// ```compile_fail
+/// use fast_gate_findings::UnitResult;
+/// let _ = UnitResult::new("unit", "checker").complete();
+/// ```
 #[derive(Debug, Clone, Serialize)]
 pub struct UnitResult {
     pub name: String,
-    /// The checker that ran: an outside tool's name, such as `ruff`, or fast-gate's own.
     pub tool: String,
-    pub status: Status,
-    /// The version the tool reported, once read.
+    status: Status,
     pub version: Option<String>,
-    /// Every finding, sorted by file, line and column.
-    pub findings: Vec<Finding>,
-    /// The files the unit covers.
-    pub files: usize,
-    /// The files checked in this run.
-    pub checked: usize,
+    findings: Vec<Finding>,
+    files: usize,
+    checked: usize,
     pub millis: u64,
-    /// Why the unit did not run, and the warnings of its run.
     #[serde(skip)]
-    pub problems: Vec<Diagnostic>,
-    /// Set by the checker once every file of the unit was checked and its whole report read.
-    #[serde(skip)]
-    pub complete: bool,
+    problems: Vec<Diagnostic>,
 }
 
 impl UnitResult {
@@ -57,42 +46,33 @@ impl UnitResult {
             checked: 0,
             millis: 0,
             problems: Vec::new(),
-            complete: false,
         }
     }
 
-    /// The unit as not run, for `problem`.
     pub fn not_run(mut self, problem: Diagnostic) -> Self {
         self.problems.push(problem);
-        self.complete = false;
         self.status = Status::NotRun;
         self
     }
 
-    /// Records that every file was checked and the whole report read.
-    pub fn complete(mut self) -> Self {
-        self.complete = true;
-        self
+    pub fn status(&self) -> Status {
+        self.status
     }
 
-    /// Sorts the findings and sets the status: not run when a problem stops the unit or the run is
-    /// not complete, failed on an error finding, passed otherwise.
-    pub fn judged(mut self) -> Self {
-        self.findings.sort_by(|a, b| {
-            (&a.file, a.line, a.column, a.level).cmp(&(&b.file, b.line, b.column, b.level))
-        });
-        let stopped = self
-            .problems
-            .iter()
-            .any(|d| d.severity == Severity::Error && d.code.exit != ExitClass::Failed);
-        self.status = if stopped || !self.complete {
-            Status::NotRun
-        } else if self.errors() > 0 {
-            Status::Failed
-        } else {
-            Status::Passed
-        };
-        self
+    pub fn findings(&self) -> &[Finding] {
+        &self.findings
+    }
+
+    pub fn files(&self) -> usize {
+        self.files
+    }
+
+    pub fn checked(&self) -> usize {
+        self.checked
+    }
+
+    pub fn problems(&self) -> &[Diagnostic] {
+        &self.problems
     }
 
     pub fn errors(&self) -> usize {
@@ -103,34 +83,115 @@ impl UnitResult {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use fast_gate_diag::codes::lint as code;
+/// Whether zero observations can be a normal result of a completed scan.
+#[derive(Clone, Copy)]
+pub enum Requirement {
+    /// An outside checker needs at least one checked file.
+    Files,
+    /// A scan can fully examine the candidates and find no test files to measure.
+    Scan,
+}
 
-    #[test]
-    fn a_problem_beats_a_finding_and_an_error_beats_a_warning() {
-        let mut r = UnitResult::new("u", "ruff").complete();
-        r.findings.push(Finding::new(Level::Warning, "w"));
-        assert_eq!(r.clone().judged().status, Status::Passed);
-        r.findings.push(Finding::new(Level::Error, "e"));
-        assert_eq!(r.clone().judged().status, Status::Failed);
-        r.problems
-            .push(Diagnostic::warning(&code::TEST_FILE_UNREAD, "c"));
-        assert_eq!(
-            r.clone().judged().status,
-            Status::Failed,
-            "a warning stops nothing"
-        );
-        r.problems.push(Diagnostic::error(&code::TOOL_OUTPUT, "o"));
-        assert_eq!(r.judged().status, Status::NotRun);
+/// Coverage from actual invocations or reads. Each requested input must be accounted for once.
+pub struct Evidence {
+    expected: BTreeSet<String>,
+    answered: BTreeSet<String>,
+    checked: usize,
+    findings: Vec<Finding>,
+    problems: Vec<Diagnostic>,
+    requirement: Requirement,
+}
+
+impl Evidence {
+    pub fn new(paths: &[String], requirement: Requirement) -> Self {
+        Self {
+            expected: paths.iter().cloned().collect(),
+            answered: BTreeSet::new(),
+            checked: 0,
+            findings: Vec::new(),
+            problems: Vec::new(),
+            requirement,
+        }
     }
 
-    #[test]
-    fn a_result_with_no_evidence_never_passes() {
-        assert_eq!(UnitResult::new("u", "ruff").judged().status, Status::NotRun);
-        let mut r = UnitResult::new("u", "ruff");
-        r.findings.push(Finding::new(Level::Error, "e"));
-        assert_eq!(r.judged().status, Status::NotRun, "nor fails");
+    /// Records the accepted report on these supplied files and its proved count.
+    pub fn record(
+        &mut self,
+        files: &[String],
+        checked: usize,
+        findings: Vec<Finding>,
+    ) -> Result<(), &'static str> {
+        let batch: BTreeSet<_> = files.iter().map(String::as_str).collect();
+        if batch.len() != files.len()
+            || !batch
+                .iter()
+                .all(|f| self.expected.contains(*f) && !self.answered.contains(*f))
+        {
+            return Err("a batch contains an unexpected or repeated input");
+        }
+        findings_fit(files, checked, &findings)?;
+        self.answered.extend(files.iter().cloned());
+        self.checked += checked;
+        self.findings.extend(findings);
+        Ok(())
     }
+
+    pub fn problem(&mut self, problem: Diagnostic) {
+        self.problems.push(problem);
+    }
+
+    pub fn finish(self, mut unit: UnitResult) -> UnitResult {
+        unit.status = Status::NotRun;
+        unit.files = match self.requirement {
+            Requirement::Files => self.expected.len(),
+            Requirement::Scan => self.checked,
+        };
+        unit.checked = self.checked;
+        unit.findings = self.findings;
+        unit.problems.extend(self.problems);
+        unit.findings.sort_by(|a, b| {
+            (&a.file, a.line, a.column, a.level).cmp(&(&b.file, b.line, b.column, b.level))
+        });
+        if unit.problems.iter().any(stopping) {
+            return unit;
+        }
+        if self.answered != self.expected {
+            return unit.not_run(Diagnostic::error(
+                &lint::TOOL_OUTPUT,
+                "the report did not account for all supplied files",
+            ));
+        }
+        if matches!(self.requirement, Requirement::Files) && self.checked == 0 {
+            return unit.not_run(Diagnostic::error(
+                &lint::NO_FILES,
+                "the tool checked no file",
+            ));
+        }
+        unit.status = if unit.errors() > 0 {
+            Status::Failed
+        } else {
+            Status::Passed
+        };
+        unit
+    }
+}
+
+fn stopping(problem: &Diagnostic) -> bool {
+    problem.severity == Severity::Error && problem.code.exit != ExitClass::Failed
+}
+
+pub fn findings_fit(
+    files: &[String],
+    checked: usize,
+    found: &[Finding],
+) -> Result<(), &'static str> {
+    let paths: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    let named: BTreeSet<&str> = found.iter().filter_map(|f| f.file.as_deref()).collect();
+    if !named.is_subset(&paths) {
+        return Err("a finding names a file outside the supplied batch");
+    }
+    if checked < named.len() || checked > paths.len() {
+        return Err("the reported count disagrees with the supplied files or findings");
+    }
+    Ok(())
 }

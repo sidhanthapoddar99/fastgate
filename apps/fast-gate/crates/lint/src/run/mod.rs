@@ -37,7 +37,7 @@ pub fn run(unit: &Unit, ctx: Ctx<'_>) -> UnitResult {
         )),
     };
     result.millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    result.judged()
+    result
 }
 
 fn normalized(unit: &Unit, root: &Path) -> Result<Unit, String> {
