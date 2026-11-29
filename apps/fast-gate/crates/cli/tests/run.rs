@@ -386,3 +386,22 @@ env = { SHORT_SECRET = "qZ" }
     assert!(kept.lines().any(|line| line == "[redacted]"));
     assert_eq!(kept.matches("https://user:[redacted]@host").count(), 2);
 }
+
+#[test]
+fn every_url_password_in_one_command_argument_stays_out_of_the_log() {
+    let sample = Sample::new();
+    let settings = r#"
+[target.t]
+runner = "command"
+command = ["sh", "-c", "echo 'https://public.example/some/path' 'https://user:firstPass74@a.example' 'https://user:secondPass85@b.example'"]
+"#;
+    std::fs::write(sample.dir.path().join("fast-gate.toml"), settings).expect("config");
+    let (doc, out) = sample.json(&["run"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let log = doc["targets"][0]["log"].as_str().expect("log");
+    let kept = std::fs::read_to_string(log).expect("read");
+    assert!(!kept.contains("firstPass74") && !kept.contains("secondPass85"));
+    assert!(kept.contains("https://public.example/some/path"));
+    assert!(kept.contains("https://user:[redacted]@a.example"));
+    assert!(kept.contains("https://user:[redacted]@b.example"));
+}

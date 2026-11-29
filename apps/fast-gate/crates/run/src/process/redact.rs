@@ -1,7 +1,7 @@
 //! Keeping secrets out of logs and the terminal: the value of every variable whose name marks it
 //! as a secret is replaced wherever it appears, because people without that access read logs.
 
-use fast_gate_config::secret::url_password;
+use fast_gate_config::secret::url_passwords;
 pub use fast_gate_config::secret::{MASK, is_secret_name};
 
 /// The secret values and literal encodings to hide, longest first.
@@ -21,7 +21,7 @@ impl Redactor {
                 values.push(v.to_owned());
                 values.extend(v.lines().map(str::to_owned));
             }
-            values.extend(url_password(v).map(str::to_owned));
+            values.extend(url_passwords(v).map(str::to_owned));
         }
         Self::default().with_values(values)
     }
@@ -55,7 +55,7 @@ impl Redactor {
     pub fn with_arguments<'a>(self, args: impl IntoIterator<Item = &'a String>) -> Self {
         self.with_values(
             args.into_iter()
-                .filter_map(|arg| url_password(arg))
+                .flat_map(|arg| url_passwords(arg))
                 .map(str::to_owned),
         )
     }
@@ -90,7 +90,7 @@ impl Redactor {
     }
 
     pub fn with_filter(self, filter: &crate::contract::Filter) -> Self {
-        let masked = self.with_values(url_password(filter.text()).map(str::to_owned));
+        let masked = self.with_values(url_passwords(filter.text()).map(str::to_owned));
         if masked.apply(filter.text()) == filter.text() {
             return masked;
         }

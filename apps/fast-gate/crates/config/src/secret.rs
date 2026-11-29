@@ -23,11 +23,22 @@ pub fn is_secret_name(name: &str) -> bool {
     SECRET_WORDS.iter().any(|w| upper.contains(w)) || upper.ends_with("_KEY")
 }
 
-/// The password in a URL's user part, as in `postgres://user:password@host/db`, whatever the
-/// variable's name, because a URL with a password is a credential.
+/// The first URL password in text, for callers showing a single value.
 pub fn url_password(value: &str) -> Option<&str> {
-    let (_, rest) = value.split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
+    url_passwords(value).next()
+}
+
+/// The userinfo password in every URL within an environment value, filter or argument.
+pub fn url_passwords(value: &str) -> impl Iterator<Item = &str> {
+    value.match_indices("://").filter_map(|(at, _)| {
+        let authority = value[at + 3..]
+            .split(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '<' | '>' | '"'))
+            .next()?;
+        authority_password(authority)
+    })
+}
+
+fn authority_password(authority: &str) -> Option<&str> {
     let (user, _) = authority.rsplit_once('@')?;
     let (_, password) = user.split_once(':')?;
     (!password.is_empty()).then_some(password)
