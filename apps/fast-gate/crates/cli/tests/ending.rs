@@ -333,3 +333,94 @@ fn a_whole_command_with_no_budget_is_stopped_at_the_targets_timeout() {
     assert!(took < Duration::from_secs(20), "took {took:?}");
     assert_ne!(code(&out), 0, "{doc}");
 }
+
+#[test]
+fn a_leftover_whose_first_thread_ended_while_another_works_is_still_found() {
+    let s = Sample::new();
+    let pid_file = s.dir.path().join("threads.pid");
+    let work = s.dir.path().join("threads.py");
+    std::fs::write(
+        &work,
+        format!(
+            "import ctypes, os, threading, time\n\
+             threading.Thread(target=time.sleep, args=(120,)).start()\n\
+             open({:?}, 'w').write(str(os.getpid()))\n\
+             ctypes.CDLL(None).pthread_exit(None)\n",
+            pid_file.to_str().expect("UTF-8")
+        ),
+    )
+    .expect("write");
+    // Its leader shows as ended in its own stat while its second thread still runs.
+    let script = format!(
+        "/usr/bin/python3 {} </dev/null >/dev/null 2>&1 & while [ ! -s {} ]; do sleep 0.05; done; sleep 0.2; echo done",
+        work.display(),
+        pid_file.display()
+    );
+    let (doc, exit, _) = run(&s, &script, "off");
+    let pid = read_pid(&pid_file);
+    let threads_left = std::fs::read_dir(format!("/proc/{pid}/task")).map_or(0, |t| t.count());
+    if threads_left > 0 {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+    assert_eq!(exit, 3, "work left running is never green: {doc}");
+    assert_eq!(threads_left, 0, "the leftover was killed");
+}
+
+#[test]
+fn a_time_limit_too_long_for_the_clock_could_not_run_and_never_panics() {
+    let s = Sample::new();
+    let path = s.dir.path().join("long.toml");
+    std::fs::write(
+        &path,
+        "[target.e]\nrunner = \"command\"\ncommand = [\"true\"]\ntimeout = \"18446744073709551615s\"\n",
+    )
+    .expect("write");
+    let out = s.run_env(
+        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
+        &[("FASTGATE_GUARD", "off")],
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    assert_eq!(
+        code(&out),
+        3,
+        "{doc} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
+}
+
+#[test]
+fn git_that_reads_the_commit_never_runs_beside_a_target_with_the_guard_off() {
+    let s = Sample::new();
+    let bin = s.dir.path().join(".slow-git");
+    std::fs::create_dir(&bin).expect("mkdir");
+    let real = String::from_utf8(
+        Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .expect("sh")
+            .stdout,
+    )
+    .expect("UTF-8");
+    let stand_in = bin.join("git");
+    std::fs::write(&stand_in, format!(
+            "#!/bin/sh\ncase \"$*\" in *\"rev-parse --verify --quiet HEAD\"*) sleep 12;; esac\nexec {} \"$@\"\n",
+            real.trim()
+        ))
+        .expect("write");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
+    let config = s.dir.path().join("quick.toml");
+    std::fs::write(
+        &config,
+        "[target.e]\nrunner = \"command\"\ncommand = [\"true\"]\nbudget = \"1m\"\n",
+    )
+    .expect("write");
+    let out = s.run_env(
+        &["run", "--config", config.to_str().expect("UTF-8"), "--json"],
+        &[("FASTGATE_GUARD", "off"), ("PATH", &path)],
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    assert_eq!(code(&out), 0, "fast-gate's own git is no leftover: {doc}");
+}

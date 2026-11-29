@@ -60,6 +60,13 @@ pub struct Launcher {
     faults: Mutex<Vec<Diagnostic>>,
     /// A log write failed, so the log the output points at is not whole.
     log_failed: AtomicBool,
+    /// The children that exited, not yet reaped.
+    exited: Mutex<Vec<Child>>,
+}
+
+/// The value behind `m`, even when a thread that held it panicked.
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// What a launcher saw once the target's last child ended.
@@ -110,6 +117,7 @@ impl Launcher {
             starts: AtomicU32::new(0),
             faults: Mutex::new(Vec::new()),
             log_failed: AtomicBool::new(false),
+            exited: Mutex::new(Vec::new()),
         })
     }
 
@@ -168,14 +176,17 @@ impl Launcher {
         let (full, marker) = self.command_line(argv);
         let shown: Vec<&str> = self.wrap.iter().chain(argv).map(String::as_str).collect();
         self.note(&format!("$ {}", shown.join(" ")));
-        let started = Instant::now();
-        let child = self.spawn(&full, extra_env)?;
-        let pid = child.id();
         let limits = drain::Limits {
             cap,
             grace: self.grace,
         };
-        let drained = drain::wait(
+        limits
+            .check()
+            .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
+        let started = Instant::now();
+        let child = self.spawn(&full, extra_env)?;
+        let pid = child.id();
+        let mut drained = drain::wait(
             child,
             &limits,
             &mut |line| {
@@ -187,6 +198,9 @@ impl Launcher {
             &mut || self.kill_tree(pid),
         );
         owned::hold_if_stopping();
+        if let Some(child) = drained.child.take() {
+            lock(&self.exited).push(child);
+        }
         self.ended(&drained, started, marker.as_deref())
     }
 
@@ -207,8 +221,11 @@ impl Launcher {
         if let Err(d) = self.guard_started(marker) {
             self.fault(*d);
         }
+        if let Some(why) = &drained.unseen {
+            self.fault(Diagnostic::error(&code::INTERRUPTED, why.clone()));
+        }
         let ended = Ended {
-            exit: drained.status.and_then(|s| s.code()),
+            exit: drained.exit,
             killed: drained.capped,
             wall: started.elapsed(),
         };
@@ -224,10 +241,29 @@ impl Launcher {
     /// child. Processes still running get the grace, then are killed.
     pub fn finish(&self) -> Finished {
         let forced = self.forced.load(Ordering::Relaxed);
+        let reap = || {
+            for child in std::mem::take(&mut *lock(&self.exited)) {
+                owned::reap(child);
+            }
+        };
+        // A slice is killed whole by its cgroup, never by a group ID, and an unreaped child stays
+        // in it, so its children are reaped before it retires. With no slice, the children are
+        // reaped only after the tree retired, so no group ID of theirs was free for another
+        // process while the tree could still be killed by it.
         let (peak_bytes, retire) = match self.slice.lock().as_deref() {
-            Ok(Some(slice)) => (slice.peak_bytes(), retire::slice(slice, self.grace)),
-            Ok(None) => (None, retire::tree(self.grace)),
-            Err(_) => (None, Retire::Unknown),
+            Ok(Some(slice)) => {
+                reap();
+                (slice.peak_bytes(), retire::slice(slice, self.grace))
+            }
+            Ok(None) => {
+                let r = retire::tree(self.grace);
+                reap();
+                (None, r)
+            }
+            Err(_) => {
+                reap();
+                (None, Retire::Unknown)
+            }
         };
         let retire = match retire {
             Retire::Clean if forced => Retire::Killed,

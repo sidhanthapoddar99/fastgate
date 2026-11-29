@@ -226,9 +226,8 @@ fn targets(
         threads: u32::MAX,
         guard,
     };
-    let head = head_of(run.loaded.root.clone());
+    let commit = head_of(&run.loaded.root);
     let report = session::run(&req, &mut |e| progress.event(e))?;
-    let commit = head.join().ok().flatten();
     let at = (run.loaded.root.as_path(), commit);
     if let Err(d) = record::record(run.home, run.project, at, run.run_id, &report) {
         diags.push(warn(d));
@@ -236,14 +235,14 @@ fn targets(
     Ok(report)
 }
 
-/// The commit the run tests, read on a thread beside the run, so its git calls add no time.
-fn head_of(root: PathBuf) -> std::thread::JoinHandle<Option<String>> {
-    std::thread::spawn(move || {
-        fast_gate_git::Repo::open(&root)
-            .and_then(|r| r.head())
-            .ok()
-            .flatten()
-    })
+/// The commit the run tests, read before any target starts, because with the guard off every
+/// process fast-gate starts while a target runs is taken for part of that target's tree. `None`
+/// when it cannot be read: the history then names no commit, which is never a wrong one.
+fn head_of(root: &std::path::Path) -> Option<String> {
+    fast_gate_git::Repo::open(root)
+        .and_then(|r| r.head())
+        .ok()
+        .flatten()
 }
 
 /// The filter the command line gives: `--filter` text, or one `--case`.

@@ -9,7 +9,9 @@
 use super::scope;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
 
@@ -68,15 +70,52 @@ pub fn hold_if_stopping() {
     }
 }
 
+/// The children fast-gate started and has not reaped, by process ID, each the leader of its own
+/// group. An unreaped child keeps its ID, so its group can be killed by that ID with no chance of
+/// hitting another process, even when the process table cannot be read.
+static CHILDREN: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
+
 /// Starts a child with `start`, unless a stop has begun: then the thread waits here for the signal's
-/// thread to end the process, and starts nothing.
-pub fn launch<T>(start: impl FnOnce() -> T) -> T {
+/// thread to end the process, and starts nothing. The child is known from the moment it starts,
+/// so a stop that follows kills its group.
+pub fn launch(start: impl FnOnce() -> std::io::Result<Child>) -> std::io::Result<Child> {
     let held = LAUNCH.lock();
     if STOPPING.load(Ordering::SeqCst) {
         drop(held);
         hold_if_stopping();
     }
-    start()
+    let child = start()?;
+    with_children(|c| {
+        c.insert(child.id() as i32);
+    });
+    Ok(child)
+}
+
+/// The children started and not yet reaped.
+pub fn children() -> BTreeSet<i32> {
+    let mut all = BTreeSet::new();
+    with_children(|c| all.clone_from(c));
+    all
+}
+
+/// Reaps `child` and forgets it. A child whose exit was never seen is killed first, so the wait
+/// cannot hang on it.
+pub fn reap(mut child: Child) {
+    let pid = child.id() as i32;
+    if !matches!(child.try_wait(), Ok(Some(_))) {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    with_children(|c| {
+        c.remove(&pid);
+    });
+}
+
+fn with_children(f: impl FnOnce(&mut BTreeSet<i32>)) {
+    match CHILDREN.lock() {
+        Ok(mut c) => f(&mut c),
+        Err(poisoned) => f(&mut poisoned.into_inner()),
+    }
 }
 
 /// Records the run's slice, or that the run has none and its trees are found through `/proc`.
@@ -94,17 +133,31 @@ pub fn release() {
     }
 }
 
+/// Kills every process of the run: every group of a child it started, first, because no failed
+/// read can hide those, then the slice or, with the guard off, every descendant, pass after pass
+/// until none is seen or the deadline passes.
 fn stop_everything() {
-    let o = OWNED.lock().map(|o| (o.slice.clone(), o.unguarded));
+    for group in children() {
+        let _ = nix::sys::signal::killpg(
+            nix::unistd::Pid::from_raw(group),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+    let o = match OWNED.lock() {
+        Ok(o) => (o.slice.clone(), o.unguarded),
+        Err(poisoned) => {
+            let o = poisoned.into_inner();
+            (o.slice.clone(), o.unguarded)
+        }
+    };
     let ended = match o {
-        Ok((Some((name, dir)), _)) => scope::stop_named(&name, &dir),
-        Ok((None, true)) => match super::tree::kill_all() {
+        (Some((name, dir)), _) => scope::stop_named(&name, &dir),
+        (None, true) => match super::tree::kill_all() {
             Ok(true) => Ok(()),
             Ok(false) => Err("processes of the run outlived 5s of kills".to_owned()),
             Err(why) => Err(why),
         },
-        Ok((None, false)) => Ok(()),
-        Err(_) => Err("what the run owns could not be read".to_owned()),
+        (None, false) => Ok(()),
     };
     match ended {
         Ok(()) => eprintln!("fast-gate: stopped by a signal; every process of the run ended"),
