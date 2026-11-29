@@ -115,10 +115,7 @@ fn judge(
         .map(|cases| cases.into_iter().map(|r| masked(ctx.launcher, r)).collect());
     let selected = match selected(ctx, grain, filter, inventory.cases, &end) {
         Ok(ids) => ids,
-        Err(d) => {
-            let s = stopped(*d, tool);
-            return (s.verdict, s.tool);
-        }
+        Err(d) => return (missed(ctx.target, *d, &end, streamed), tool),
     };
     let mut verdict = verdict::judge(&Inputs {
         target: ctx.target,
@@ -143,14 +140,14 @@ fn selected(
     inventory: Vec<CaseId>,
     end: &RunEnd,
 ) -> fast_gate_diag::Result<Vec<CaseId>> {
-    let inventory: Vec<CaseId> = inventory
-        .into_iter()
-        .map(|c| CaseId(ctx.launcher.redact(&c.0)))
-        .collect();
-    let mut ids = match filter {
-        Some(f) if grain != Grain::Whole => narrow(ctx.target, &inventory, f)?,
+    // The filter is matched on the IDs as the runner gave them, the IDs the runner itself was
+    // filtered on, because a mask can hide the very text the filter names.
+    let mask = |id: &str| ctx.launcher.redact(id);
+    let raw = match filter {
+        Some(f) if grain != Grain::Whole => narrow(ctx.target, &inventory, f, &mask)?,
         _ => inventory,
     };
+    let mut ids: Vec<CaseId> = raw.iter().map(|c| CaseId(mask(&c.0))).collect();
     if grain == Grain::Whole {
         extend_from_report(&mut ids, end);
     }
@@ -159,7 +156,36 @@ fn selected(
 
 /// The cases `filter` takes, or an error that names the closest ones: by name for a text filter,
 /// by whole ID for one case.
-fn narrow(target: &str, cases: &[CaseId], filter: &Filter) -> fast_gate_diag::Result<Vec<CaseId>> {
+/// The verdict of a target whose filter matched no listed case. A runner that was killed, or that
+/// reported cases all the same, contradicts the miss, so the target is not run, exit 3, never a
+/// plain miss another target's match could excuse.
+fn missed(target: &str, miss: Diagnostic, end: &RunEnd, streamed: &[CaseResult]) -> Verdict {
+    let mut v = stopped(miss, None).verdict;
+    let reported = !streamed.is_empty() || end.report.as_ref().is_some_and(|r| !r.is_empty());
+    if end.killed {
+        v.diagnostics.push(Diagnostic::error(
+            &code::INTERRUPTED,
+            format!("target `{target}`: its process tree was killed at its time cap"),
+        ));
+    }
+    if reported {
+        v.diagnostics.push(Diagnostic::error(
+            &code::REPORT_DISAGREES,
+            format!("target `{target}`: the filter matched none of its listed cases, but the runner reported cases"),
+        ));
+    }
+    if end.killed || reported {
+        v.status = TargetStatus::NotRun;
+    }
+    v
+}
+
+fn narrow(
+    target: &str,
+    cases: &[CaseId],
+    filter: &Filter,
+    mask: &dyn Fn(&str) -> String,
+) -> fast_gate_diag::Result<Vec<CaseId>> {
     let hits: Vec<CaseId> = cases
         .iter()
         .filter(|c| filter.matches(c))
@@ -189,7 +215,7 @@ fn narrow(target: &str, cases: &[CaseId], filter: &Filter) -> fast_gate_diag::Re
         ),
     );
     for (_, c) in scored.iter().take(5) {
-        d = d.note(format!("closest: {c}"));
+        d = d.note(format!("closest: {}", mask(&c.0)));
     }
     Err(Box::new(d))
 }
@@ -223,13 +249,19 @@ mod tests {
             .map(|s| CaseId(s.into()))
             .to_vec();
         let holds = |t: &str| Filter::Holds(t.into());
-        assert_eq!(narrow("t", &cases, &holds("lease")).expect("two").len(), 2);
+        let plain = |s: &str| s.to_owned();
+        assert_eq!(
+            narrow("t", &cases, &holds("lease"), &plain)
+                .expect("two")
+                .len(),
+            2
+        );
         let exact = Filter::Case(CaseId("b lease_renews".into()));
         assert_eq!(
-            narrow("t", &cases, &exact).expect("one"),
+            narrow("t", &cases, &exact, &plain).expect("one"),
             [CaseId("b lease_renews".into())]
         );
-        let d = narrow("t", &cases, &holds("lease_expire_x")).expect_err("none");
+        let d = narrow("t", &cases, &holds("lease_expire_x"), &plain).expect_err("none");
         assert_eq!(d.code.id, "FG6030");
         assert!(d.notes[0].contains("lease_expires"), "{:?}", d.notes);
     }

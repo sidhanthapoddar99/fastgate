@@ -190,3 +190,40 @@ fn a_project_nextest_config_that_lifts_the_cap_stops_the_run_before_it_starts() 
         "nothing was started: {doc}"
     );
 }
+
+#[test]
+fn a_filtered_failure_whose_ids_are_masked_is_never_taken_for_a_miss() {
+    let dir = fixture::workspace();
+    let home = tempfile::tempdir().expect("temp");
+    // The secret covers the matching text of `all`'s IDs, so their masked IDs no longer hold the
+    // filter's text; `peer` has no such secret and passes.
+    // Under the fixture's ignored build folder, so the file is in the checkout but not tracked.
+    std::fs::create_dir_all(dir.join("target")).expect("mkdir");
+    let config = dir.join("target/masked-filter.toml");
+    std::fs::write(
+        &config,
+        "[target.all]\nrunner = \"nextest\"\nmanifest = \"../Cargo.toml\"\n\
+         env = { FIXTURE_TOKEN = \"foo tests::works\" }\n\n\
+         [target.peer]\nrunner = \"nextest\"\nmanifest = \"../Cargo.toml\"\nfilter = \"binary_id(foo)\"\n",
+    )
+    .expect("write");
+    let out = fixture::run(
+        &dir,
+        home.path(),
+        &[
+            "run",
+            "all",
+            "peer",
+            "--config",
+            config.to_str().expect("UTF-8"),
+            "--filter",
+            "tests::wo",
+            "--json",
+        ],
+        &[("FIXTURE_FAIL", "bin")],
+    );
+    assert_eq!(code(&out), 1, "the bin's failure stands: {}", stdout(&out));
+    let doc = json(&out);
+    assert_eq!(doc["targets"][0]["status"], "failed", "{doc}");
+    assert_eq!(doc["targets"][1]["status"], "passed", "{doc}");
+}

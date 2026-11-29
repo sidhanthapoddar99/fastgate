@@ -60,6 +60,8 @@ struct Doc {
     closed: bool,
     /// The root's own `tests` count, when it gives one.
     count: Option<usize>,
+    /// The whole texts of the open case's output elements so far.
+    parts: Vec<String>,
 }
 
 impl Doc {
@@ -135,9 +137,15 @@ impl Doc {
     }
 
     fn start(&mut self, e: &BytesStart<'_>, empty: bool) -> Result<(), String> {
-        match e.name().as_ref() {
+        let name = e.name();
+        let name: &str = name.as_ref();
+        match name {
             "testcase" => {
+                if self.open.is_some() {
+                    return Err("a <testcase> starts inside another <testcase>".into());
+                }
                 let case = testcase(e)?;
+                self.parts.clear();
                 if empty {
                     self.cases.push(case);
                 } else {
@@ -145,31 +153,42 @@ impl Doc {
                 }
             }
             "failure" | "error" => {
-                if let Some(c) = self.open.as_mut() {
-                    let kind = attr(e, "type")?.unwrap_or_default();
-                    c.reported = if kind.contains("timeout") {
-                        Reported::TimedOut
-                    } else {
-                        Reported::Failed
-                    };
-                    c.message = attr(e, "message")?;
+                let c = self.case_of(name)?;
+                if c.reported == Reported::Skipped {
+                    return Err(format!("case `{}` is both skipped and failed", c.id));
                 }
+                let kind = attr(e, "type")?.unwrap_or_default();
+                if kind.contains("timeout") {
+                    c.reported = Reported::TimedOut;
+                } else if c.reported != Reported::TimedOut {
+                    c.reported = Reported::Failed;
+                }
+                c.message = c.message.take().or(attr(e, "message")?);
                 self.part = (!empty).then(String::new);
             }
             "flakyFailure" | "flakyError" | "rerunFailure" | "rerunError" => {
-                if let Some(c) = self.open.as_mut() {
-                    c.earlier.push(time_of(e)?);
-                }
+                let time = time_of(e)?;
+                self.case_of(name)?.earlier.push(time);
             }
             "skipped" => {
-                if let Some(c) = self.open.as_mut() {
-                    c.reported = Reported::Skipped;
+                let c = self.case_of(name)?;
+                if !matches!(c.reported, Reported::Passed | Reported::Skipped) {
+                    return Err(format!("case `{}` is both failed and skipped", c.id));
                 }
+                c.reported = Reported::Skipped;
             }
             "system-out" | "system-err" => self.part = (!empty).then(String::new),
             _ => {}
         }
         Ok(())
+    }
+
+    /// The open case an outcome element belongs to; one outside any case is an error, because
+    /// a failure that names no case cannot be judged and must not be dropped.
+    fn case_of(&mut self, element: &str) -> Result<&mut CaseResult, String> {
+        self.open
+            .as_mut()
+            .ok_or_else(|| format!("a <{element}> lies outside any <testcase>"))
     }
 
     fn text(&mut self, text: &str) {
@@ -185,9 +204,16 @@ impl Doc {
             "testcase" => self.cases.extend(self.open.take()),
             "failure" | "error" | "system-out" | "system-err" => {
                 let part = self.part.take().unwrap_or_default();
+                // Only an element whose whole text was already kept is left out, as when a
+                // runner writes the same output twice; text that merely occurs inside another
+                // element is its own.
+                let repeated = self.parts.iter().any(|p| p.trim() == part.trim());
+                if !repeated && !part.trim().is_empty() {
+                    self.parts.push(part.clone());
+                }
                 if let Some(c) = self.open.as_mut()
                     && !part.trim().is_empty()
-                    && !c.output.contains(part.trim())
+                    && !repeated
                 {
                     if !c.output.is_empty() && !c.output.ends_with('\n') {
                         c.output.push('\n');

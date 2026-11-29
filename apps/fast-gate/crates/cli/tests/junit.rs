@@ -129,3 +129,15 @@ fn a_command_stopped_at_its_timeout_is_never_green_whatever_its_report_says() {
         "the timeout did not stop it"
     );
 }
+
+#[test]
+fn a_report_that_contradicts_itself_beside_a_passing_case_is_exit_3() {
+    let s = Sample::new();
+    for cases in [
+        "<testcase name=\"ok\" time=\"0.01\"/><testcase name=\"bad\" time=\"0.01\"><failure>no</failure><skipped/></testcase>",
+        "<testcase name=\"ok\" time=\"0.01\"/><testcase name=\"outer\" time=\"0.01\"><failure>no</failure><testcase name=\"inner\" time=\"0.01\"></testcase></testcase>",
+    ] {
+        let (doc, exit) = run(&s, &report(cases));
+        assert_eq!(exit, 3, "{cases}: {doc}");
+    }
+}

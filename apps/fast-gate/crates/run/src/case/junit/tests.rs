@@ -87,3 +87,36 @@ fn a_report_whose_count_disagrees_with_its_cases_is_an_error() {
     let one = r#"<testsuite tests="1"><testcase name="a"/></testsuite>"#;
     assert_eq!(parse(one).expect("parses").len(), 1);
 }
+
+#[test]
+fn a_case_nested_in_another_never_erases_the_outer_failure() {
+    let xml = r#"<testsuite><testcase name="outer"><failure>boom</failure><testcase name="inner"></testcase></testcase><testcase name="peer"/></testsuite>"#;
+    assert!(parse(xml).expect_err("nested").contains("inside another"));
+}
+
+#[test]
+fn a_case_both_failed_and_skipped_is_not_a_report() {
+    for xml in [
+        r#"<testsuite><testcase name="a"><failure>no</failure><skipped/></testcase></testsuite>"#,
+        r#"<testsuite><testcase name="a"><skipped/><error>no</error></testcase></testsuite>"#,
+    ] {
+        assert!(parse(xml).expect_err(xml).contains("both"), "{xml}");
+    }
+}
+
+#[test]
+fn an_outcome_outside_any_case_is_not_dropped() {
+    let xml = r#"<testsuite><failure>setup failed</failure><testcase name="a"/></testsuite>"#;
+    assert!(parse(xml).expect_err("outside").contains("outside any"));
+}
+
+#[test]
+fn an_element_whose_text_lies_inside_another_is_still_kept() {
+    let xml = r#"<testsuite><testcase name="a"><failure>boom</failure><system-out>boom and more</system-out><system-err>more</system-err></testcase></testsuite>"#;
+    let cases = parse(xml).expect("parses");
+    assert!(
+        cases[0].output.lines().any(|l| l == "more"),
+        "{:?}",
+        cases[0].output
+    );
+}

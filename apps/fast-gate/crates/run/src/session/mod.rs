@@ -210,13 +210,20 @@ fn each_target(
 }
 
 /// With a filter over several targets, the case may live in only some of them: a target the
-/// filter misses then has no tests, with a warning, and the miss is an error only when the filter
-/// matched no case in any target.
+/// filter misses, with no other fault, then has no tests, with a warning, and the miss is an error
+/// only when the filter matched no case in any target.
 fn spare_filter_misses(targets: &mut [TargetReport]) {
+    // Only a target whose one fault is the miss: a runner fault beside it must stand.
     let missed = |t: &TargetReport| {
-        t.diagnostics
+        let errors: Vec<_> = t
+            .diagnostics
             .iter()
-            .any(|d| d.code.id == code::FILTER_MATCHES_NOTHING.id)
+            .filter(|d| d.severity == fast_gate_diag::Severity::Error)
+            .collect();
+        !errors.is_empty()
+            && errors
+                .iter()
+                .all(|d| d.code.id == code::FILTER_MATCHES_NOTHING.id)
     };
     if targets.iter().all(missed) {
         return;
@@ -248,5 +255,31 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         peak_bytes: None,
         peak_scope: "none",
         log,
+    }
+}
+
+#[cfg(test)]
+mod spare_tests {
+    use super::*;
+
+    #[test]
+    fn a_miss_beside_a_runner_fault_is_never_excused_by_another_targets_match() {
+        let miss = || Diagnostic::error(&code::FILTER_MATCHES_NOTHING, "missed");
+        let mut killed = faulted("k", PathBuf::from("k.log"), miss());
+        killed
+            .diagnostics
+            .push(Diagnostic::error(&code::INTERRUPTED, "killed"));
+        let plain = faulted("m", PathBuf::from("m.log"), miss());
+        let mut peer = faulted("p", PathBuf::from("p.log"), miss());
+        peer.diagnostics.clear();
+        peer.status = TargetStatus::Passed;
+        let mut targets = vec![killed, plain, peer];
+        spare_filter_misses(&mut targets);
+        assert_eq!(targets[0].status, TargetStatus::NotRun, "the kill stands");
+        assert_eq!(
+            targets[1].status,
+            TargetStatus::NoTests,
+            "a plain miss is spared"
+        );
     }
 }
