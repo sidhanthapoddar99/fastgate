@@ -318,7 +318,7 @@ fn targets(
             Default::default()
         });
     let cache = if matches!(guard, Guard::Required)
-        && targets_use_cargo(&run.loaded.config, &picked.targets)
+        && targets_use_cargo(&run.loaded.root, &run.loaded.config, &picked.targets)
     {
         run.machine.build_cache(run.home.root())
     } else {
@@ -354,15 +354,19 @@ fn targets(
     Ok(report)
 }
 
-fn targets_use_cargo(config: &fast_gate_config::Config, names: &[String]) -> bool {
+fn targets_use_cargo(
+    root: &std::path::Path,
+    config: &fast_gate_config::Config,
+    names: &[String],
+) -> bool {
     names
         .iter()
         .filter_map(|name| config.runs.get(name))
         .any(|run| {
             if let fast_gate_config::RunKind::Parts(parts) = &run.kind {
-                return targets_use_cargo(config, parts);
+                return targets_use_cargo(root, config, parts);
             }
-            fast_gate_run::builds::native(run)
+            fast_gate_run::builds::native(root, run)
         })
 }
 

@@ -1,0 +1,210 @@
+//! Changes placement after Studio's own native profile and target routing have run.
+
+use super::namespace;
+use crate::folder::Folder;
+use fast_gate_config::{Run, RunKind};
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+pub(crate) struct Entry {
+    path: String,
+    marker: PathBuf,
+    pub(crate) target: PathBuf,
+}
+
+impl Entry {
+    pub(crate) fn environment(&self) -> [(String, String); 1] {
+        [("PATH".to_owned(), self.path.clone())]
+    }
+
+    pub(crate) fn routed(&self) -> bool {
+        self.marker.symlink_metadata().is_ok_and(|m| {
+            m.is_file() && m.len() == 0 && m.uid() == rustix::process::geteuid().as_raw()
+        })
+    }
+}
+
+fn lane(run: &Run) -> Option<&'static str> {
+    let name = match &run.kind {
+        RunKind::Command { argv, .. }
+            if argv.first().is_some_and(|s| s == "./ctl")
+                && argv.get(1).is_some_and(|s| s == "test")
+                && argv.len() == 3
+                && run.wrap.is_empty() =>
+        {
+            argv[2].as_str()
+        }
+        RunKind::CargoTest(c) => manifest_lane(&c.manifest)?,
+        RunKind::Nextest(n) => manifest_lane(&n.manifest)?,
+        _ => return None,
+    };
+    match name {
+        "agent-gateway" if run.wrap.is_empty() => Some("agent-gateway"),
+        "document-service"
+            if run.wrap.is_empty()
+                || run.wrap == ["bash", "scripts/test/fast-gate-parts.sh", "document-native"] =>
+        {
+            Some("document-service")
+        }
+        _ => None,
+    }
+}
+
+fn manifest_lane(manifest: &str) -> Option<&str> {
+    manifest.strip_prefix("apps/")?.strip_suffix("/Cargo.toml")
+}
+
+pub(crate) fn applies(root: &Path, run: &Run) -> bool {
+    lane(run).is_some()
+        && root.join("scripts/common/native-profile.ts").is_file()
+        && root.join("scripts/common/package-cargo.sh").is_file()
+}
+
+pub(crate) fn prepare(
+    root: &Path,
+    run: &Run,
+    cache: &Path,
+    scratch: &Folder,
+) -> Result<Entry, String> {
+    let lane = lane(run).ok_or("no supported Studio native Cargo entry")?;
+    if !applies(root, run) || super::cargo_config_is_custom(root)? {
+        return Err(
+            "the Studio native routing or Cargo configuration could not be verified".into(),
+        );
+    }
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let workspace = root.join("apps").join(lane);
+    if workspace.canonicalize().ok().as_ref() != Some(&workspace) {
+        return Err("the Studio Cargo workspace is not at its managed path".into());
+    }
+    let manifest = workspace.join("Cargo.toml");
+    let expected = if lane == "document-service" {
+        workspace.join("target/dev-fast")
+    } else {
+        workspace.join("target")
+    };
+    let target = namespace(cache, &workspace, &expected)?;
+    let path = run.env.get("PATH").map(String::as_str).map_or_else(
+        || std::env::var("PATH").map_err(|error| error.to_string()),
+        |path| Ok(path.to_owned()),
+    )?;
+    let cargo = cargo_on(&root, &path)?;
+    let folder = scratch.claim_child("studio-cargo")?;
+    let marker = folder.path().join("routed");
+    let script = script(&manifest, &expected, &target, &cargo, &marker)?;
+    folder.replace_executable("cargo", script.as_bytes())?;
+    let path = std::env::join_paths(
+        std::iter::once(folder.path().to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .map_err(|error| error.to_string())?
+    .into_string()
+    .map_err(|_| "Studio's scoped PATH is not UTF-8")?;
+    Ok(Entry {
+        path,
+        marker,
+        target,
+    })
+}
+
+fn cargo_on(root: &Path, value: &str) -> Result<PathBuf, String> {
+    for dir in std::env::split_paths(value) {
+        let cargo = root.join(dir).join("cargo");
+        if cargo
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        {
+            // Keep the basename and the toolchain selector, including a mise or rustup shim.
+            return Ok(cargo);
+        }
+    }
+    Err("the original Cargo executable was not found".into())
+}
+
+fn script(
+    manifest: &Path,
+    expected: &Path,
+    target: &Path,
+    cargo: &Path,
+    marker: &Path,
+) -> Result<String, String> {
+    let quote = |path: &Path| {
+        path.to_str()
+            .map(|s| format!("'{}'", s.replace('\'', "'\\''")))
+            .ok_or("a Studio Cargo path is not UTF-8")
+    };
+    Ok(format!(
+        "#!/bin/bash\nmanifest={}\nexpected={}\nram={}\nreal={}\nmarker={}\n{}",
+        quote(manifest)?,
+        quote(expected)?,
+        quote(target)?,
+        quote(cargo)?,
+        quote(marker)?,
+        include_str!("studio.sh"),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn managed_native_output_redirects_and_portable_cargo_passes_through() {
+        let f = tempfile::tempdir().expect("fixture");
+        let base = f.path();
+        let manifest = base.join("Cargo.toml");
+        let expected = base.join("target");
+        let ram = base.join("ram");
+        let cargo = base.join("real-cargo");
+        let marker = base.join("routed");
+        fs::write(&manifest, "[package]\nname='fixture'\n").expect("manifest");
+        fs::write(
+            &cargo,
+            "#!/bin/sh\nprintf '%s\\n' \"$CARGO_TARGET_DIR\" \"$CARGO_BUILD_BUILD_DIR\" \"$@\"\n",
+        )
+        .expect("fake Cargo");
+        fs::set_permissions(&cargo, fs::Permissions::from_mode(0o700)).expect("executable");
+        let adapter = base.join("cargo");
+        fs::write(
+            &adapter,
+            script(&manifest, &expected, &ram, &cargo, &marker).expect("script"),
+        )
+        .expect("adapter");
+        let run = |args: &[&str]| {
+            let result = Command::new("/bin/bash")
+                .arg(&adapter)
+                .args(args)
+                .env_clear()
+                .output()
+                .expect("run fixture");
+            assert!(result.status.success(), "{result:?}");
+            String::from_utf8(result.stdout).expect("output")
+        };
+        let env = run(&[
+            "test",
+            "--manifest-path",
+            manifest.to_str().unwrap(),
+            "--target-dir",
+            expected.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            env.lines().take(2).collect::<Vec<_>>(),
+            vec![ram.to_str().unwrap(); 2]
+        );
+        assert!(env.ends_with(&format!("--target-dir\n{}\n", ram.display())));
+        assert!(marker.exists());
+        fs::remove_file(&marker).expect("clear fixture marker");
+        let portable = run(&["metadata", "--manifest-path", manifest.to_str().unwrap()]);
+        assert!(portable.starts_with("\n\nmetadata\n"));
+        let cross = run(&[
+            "test",
+            "--manifest-path",
+            manifest.to_str().unwrap(),
+            "--target",
+            "wasm32-wasip1",
+        ]);
+        assert!(cross.starts_with("\n\ntest\n"));
+        assert!(!marker.exists());
+    }
+}

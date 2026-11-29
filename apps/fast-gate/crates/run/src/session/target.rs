@@ -4,7 +4,7 @@
 
 use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
-use crate::builds::{self, Placement};
+use crate::builds::{self, Placement, studio};
 use crate::cargo_test::CargoTestRunner;
 use crate::command::CommandRunner;
 use crate::contract::{Filter, Listing, RunCtx};
@@ -82,8 +82,8 @@ pub(super) fn run(
 ) -> Leaf {
     let log_name = format!("{}.log", t.name);
     let log = t.dir.path().join(&log_name);
-    let placement = builds::placement(req.root, t.run, req.build_cache);
-    let (folder, launcher) = match launcher(req, t, &log_name, &placement) {
+    let route = route(req, t);
+    let (folder, launcher) = match launcher(req, t, &log_name, &route) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
@@ -134,7 +134,7 @@ pub(super) fn run(
         },
         peak_bytes,
         writes: launcher.writes(),
-        build_placement: placement,
+        build_placement: route.observed(),
         log,
         parts: Vec::new(),
     };
@@ -189,13 +189,58 @@ pub(super) fn judged(
     }
 }
 
+enum Route {
+    Native(Placement),
+    Studio(studio::Entry),
+}
+
+impl Route {
+    fn observed(self) -> Placement {
+        match self {
+            Self::Native(placement) => placement,
+            Self::Studio(entry) if entry.routed() => Placement::Ram(entry.target),
+            Self::Studio(_) => {
+                Placement::Disk("Studio did not start the managed native Cargo route".into())
+            }
+        }
+    }
+
+    fn environment(&self) -> Vec<(String, String)> {
+        match self {
+            Self::Native(placement) => placement.environment(),
+            Self::Studio(entry) => entry.environment().to_vec(),
+        }
+    }
+}
+
+fn route(req: &Request<'_>, t: &In<'_>) -> Route {
+    if !studio::applies(req.root, t.run) {
+        return Route::Native(builds::placement(req.root, t.run, req.build_cache));
+    }
+    let entry = req.build_cache.map_err(str::to_owned).and_then(|cache| {
+        let part = t
+            .part
+            .map_or_else(|| "target".to_owned(), |(_, index)| index.to_string());
+        let scratch = Folder::claim(
+            &req.scratch
+                .staging()
+                .join(format!("studio-cargo-{}-{part}", t.index)),
+        )?;
+        studio::prepare(req.root, t.run, cache, &scratch)
+    });
+    match entry {
+        Ok(entry) => Route::Studio(entry),
+        Err(why) => Route::Native(Placement::Disk(why)),
+    }
+}
+
 /// The target's folder, made by this run alone, and the launcher that starts its children in its
 /// own slice.
 fn launcher(
     req: &Request<'_>,
     t: &In<'_>,
     log_name: &str,
-    placement: &Placement,
+    route: &Route,
 ) -> fast_gate_diag::Result<(Folder, Launcher)> {
     let folder = t
         .dir
@@ -206,7 +251,7 @@ fn launcher(
         None => s.target(t.index),
     });
     let mut env = super::run_env(req, &t.run.env);
-    env.extend(placement.environment());
+    env.extend(route.environment());
     let launcher = Launcher::new(req.root, &t.run.wrap, &env, t.dir, log_name, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check())

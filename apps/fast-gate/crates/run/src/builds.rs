@@ -1,5 +1,7 @@
 //! Placement of the native Cargo outputs of one run target.
 
+pub(crate) mod studio;
+
 use fast_gate_config::{Run, RunKind};
 use sha2::{Digest, Sha256};
 use std::fs::{self, DirBuilder};
@@ -47,8 +49,8 @@ impl Placement {
     }
 }
 
-pub fn native(run: &Run) -> bool {
-    matches!(run.kind, RunKind::CargoTest(_) | RunKind::Nextest(_))
+pub fn native(root: &Path, run: &Run) -> bool {
+    matches!(run.kind, RunKind::CargoTest(_) | RunKind::Nextest(_)) || studio::applies(root, run)
 }
 
 pub(crate) fn placement(root: &Path, run: &Run, cache: Result<&Path, &str>) -> Placement {
