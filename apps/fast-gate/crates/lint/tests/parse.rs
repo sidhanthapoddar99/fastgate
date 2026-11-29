@@ -292,3 +292,20 @@ fn ruff_progress_requires_a_real_timestamp_and_a_complete_message_shape() {
         );
     }
 }
+
+#[test]
+fn mypy_must_use_one_path_for_each_module_it_counts() {
+    let root = "LOG:  Found source: BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\n";
+    let summary = "LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\n";
+    for record in [
+        "LOG:  Found source: BuildSource(path='b.py', module='a', has_text=False, base_dir='.', followed=False)\n",
+        "LOG:  Parsing b.py (a)\n",
+    ] {
+        let output = out(0, "", &format!("{root}{record}{summary}"));
+        let error = read(Tool::Mypy, Mode::Check, &output, place()).expect_err("contradiction");
+        assert!(error.contains("more than one path for the same module"));
+    }
+    let parsed = format!("LOG:  Parsing {} (a)\n", place().cwd.join("a.py").display());
+    let output = out(0, "", &format!("{root}{parsed}{summary}"));
+    assert!(read(Tool::Mypy, Mode::Check, &output, place()).is_ok());
+}

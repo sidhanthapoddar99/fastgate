@@ -117,7 +117,7 @@ pub fn read_with(
         }),
         Tool::Mypy => {
             let findings = mypy::read(&out.stdout, place)?;
-            let inventory = mypy_sources::read(&out.stderr, findings.len(), code)?;
+            let inventory = mypy_sources::read(&out.stderr, findings.len(), code, place)?;
             Ok(Report {
                 findings,
                 sources: inventory.sources,

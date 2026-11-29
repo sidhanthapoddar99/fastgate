@@ -8,12 +8,19 @@ pub(super) struct Inventory {
 }
 
 mod phase;
+use crate::finding::{Place, lexical};
 use phase::{Phase, Record};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, btree_map::Entry};
+use std::path::{Path, PathBuf};
 
-pub(super) fn read(stderr: &str, findings: usize, exit: i32) -> Result<Inventory, String> {
+pub(super) fn read(
+    stderr: &str,
+    findings: usize,
+    exit: i32,
+    place: Place<'_>,
+) -> Result<Inventory, String> {
     let mut inventory = Inventory::default();
-    let mut modules_seen = BTreeSet::new();
+    let mut modules_seen = BTreeMap::new();
     let mut phase = Phase::Reading;
     for line in stderr.lines().filter(|line| !line.is_empty()) {
         let words = line
@@ -31,10 +38,10 @@ pub(super) fn read(stderr: &str, findings: usize, exit: i32) -> Result<Inventory
             }
             Record::Source(source_record) => {
                 let (path, module) = source(source_record)?;
+                observe_module(&mut modules_seen, module, &path, place.cwd)?;
                 inventory.sources.push(path);
-                modules_seen.insert(module);
             }
-            Record::Progress => read_progress(words, &mut inventory, &mut modules_seen)?,
+            Record::Progress => read_progress(words, &mut inventory, &mut modules_seen, place.cwd)?,
             Record::Graph(_) | Record::Stopped => {}
         }
     }
@@ -47,16 +54,37 @@ pub(super) fn read(stderr: &str, findings: usize, exit: i32) -> Result<Inventory
 fn read_progress(
     words: &str,
     inventory: &mut Inventory,
-    modules_seen: &mut BTreeSet<String>,
+    modules_seen: &mut BTreeMap<String, PathBuf>,
+    cwd: &Path,
 ) -> Result<(), &'static str> {
     if let Some(record) = words.strip_prefix("Parsing ") {
         let (path, module) = module_path(record).ok_or("invalid mypy parsing record")?;
+        observe_module(modules_seen, module.to_owned(), path, cwd)?;
         inventory.imports.push(path.to_owned());
-        modules_seen.insert(module.to_owned());
     } else if !progress(words) {
         return Err("an unknown mypy progress record");
     }
     Ok(())
+}
+
+fn observe_module(
+    modules: &mut BTreeMap<String, PathBuf>,
+    name: String,
+    path: &str,
+    cwd: &Path,
+) -> Result<(), &'static str> {
+    if path.contains(['\r', '\n', '\0']) {
+        return Err("an invalid mypy module path");
+    }
+    let path = lexical(&cwd.join(path));
+    match modules.entry(name) {
+        Entry::Vacant(entry) => {
+            entry.insert(path);
+            Ok(())
+        }
+        Entry::Occupied(entry) if entry.get() == &path => Ok(()),
+        Entry::Occupied(_) => Err("mypy named more than one path for the same module"),
+    }
 }
 
 fn progress(words: &str) -> bool {
