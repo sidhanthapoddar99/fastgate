@@ -244,3 +244,36 @@ fn a_fault_in_an_included_rule_names_its_place_in_that_file() {
         ("FG2011", Path::new("part.toml"), Some("rule[0].paths"))
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_name_that_is_not_utf8_keeps_its_value_and_its_exact_path() {
+    use std::os::unix::ffi::OsStrExt;
+    let bad = std::ffi::OsStr::from_bytes(b"b\xff.toml");
+    let heavy = "[defaults]\ntier = \"heavy\"\n";
+    let s = Setup::new(
+        &[(
+            "fast-gate.toml",
+            &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
+        )],
+        &[],
+    );
+    std::fs::create_dir(s.project.path().join("parts")).expect("mkdir");
+    std::fs::write(s.project.path().join("parts").join(bad), heavy).expect("write");
+    let l = s
+        .load(&[], &[])
+        .expect("an include named in any bytes loads");
+    assert_eq!(l.config.tier, Tier::Heavy);
+    assert_eq!(
+        l.project.defaults.tier.source.file(),
+        Some(Path::new("parts").join(bad).as_path())
+    );
+
+    // A home folder named in any bytes, too.
+    let home = s.home.path().join(std::ffi::OsStr::from_bytes(b"h\xff"));
+    write(&home, &[("config.toml", "[defaults]\nbudget = \"5s\"\n")]);
+    let mut options = s.options(&[], &[]);
+    options.home = Some(home);
+    let l = fast_gate_config::load(&options).expect("loads");
+    assert_eq!(l.config.budget, std::time::Duration::from_secs(5));
+}

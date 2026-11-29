@@ -6,6 +6,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::fmt;
 
 /// A value with the place it was written and its dotted key.
@@ -44,6 +45,17 @@ impl<T> Sourced<T> {
     }
 }
 
+thread_local! {
+    /// The source [`NodeDe`] hands to the [`Sourced`] it is reading. It goes beside serde, not
+    /// through it, so a path that is not UTF-8 arrives exactly as it is.
+    static HANDOFF: RefCell<Option<Source>> = const { RefCell::new(None) };
+}
+
+/// Puts the source of the value being read where the next `Sourced` takes it.
+pub(super) fn hand_over(source: Source) {
+    HANDOFF.with(|h| *h.borrow_mut() = Some(source));
+}
+
 /// The struct name [`NodeDe`] recognises to hand over a source. No real struct has it.
 pub(super) const SOURCED: &str = "$fast_gate_config::Sourced";
 pub(super) const SOURCED_FIELDS: &[&str] = &["value", "key", "source"];
@@ -73,7 +85,10 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for SourcedVisitor<T> {
             match name.as_str() {
                 "value" => value = Some(map.next_value()?),
                 "key" => key = map.next_value()?,
-                "source" => source = map.next_value()?,
+                "source" => {
+                    map.next_value::<de::IgnoredAny>()?;
+                    source = HANDOFF.with(|h| h.borrow_mut().take()).unwrap_or_default();
+                }
                 other => return Err(de::Error::unknown_field(other, SOURCED_FIELDS)),
             }
         }

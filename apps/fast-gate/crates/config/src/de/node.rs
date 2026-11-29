@@ -2,8 +2,9 @@
 //! it, skips and records unknown struct keys, and hands [`super::Sourced`] its source.
 
 use super::error::{DeError, Kind};
-use super::sourced::{SOURCED, SOURCED_FIELDS};
+use super::sourced::{SOURCED, SOURCED_FIELDS, hand_over};
 use super::{Sink, unknown_key};
+use crate::tree::source::Source;
 use crate::tree::{Entry, Node, Value, join_index, join_key};
 use serde::Deserializer;
 use serde::de::{
@@ -80,8 +81,7 @@ impl<'de> Deserializer<'de> for NodeDe<'_> {
         v: V,
     ) -> Result<V::Value, DeError> {
         if name == SOURCED {
-            let source = serde_json::to_value(&self.node.source)
-                .map_err(|e| self.locate(de::Error::custom(e)))?;
+            let source = self.node.source.clone();
             return v
                 .visit_map(SourcedMap {
                     de: Some(NodeDe {
@@ -208,7 +208,7 @@ impl<'de, 'a, I: Iterator<Item = (&'a String, &'a Entry)>> MapAccess<'de> for Ma
 struct SourcedMap<'a> {
     de: Option<NodeDe<'a>>,
     key: Option<String>,
-    source: Option<serde_json::Value>,
+    source: Option<Source>,
     step: usize,
 }
 
@@ -237,9 +237,10 @@ impl<'de> MapAccess<'de> for SourcedMap<'_> {
                     self.key.take().ok_or_else(missing)?.into_deserializer();
                 seed.deserialize(key)
             }
-            _ => seed
-                .deserialize(self.source.take().ok_or_else(missing)?)
-                .map_err(de::Error::custom),
+            _ => {
+                hand_over(self.source.take().ok_or_else(missing)?);
+                seed.deserialize(().into_deserializer())
+            }
         }
     }
 }
