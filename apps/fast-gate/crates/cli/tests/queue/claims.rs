@@ -25,10 +25,15 @@ fn claim_helper() {
         locks: Default::default(),
         alone: false,
     };
+    let repo = fast_gate_git::Repo::open(&std::env::current_dir().expect("working directory"))
+        .expect("the enclosing checkout");
+    let project = fast_gate_home::ProjectId::from_git_common_dir(
+        &repo.common_dir().expect("the repository's common folder"),
+    );
     let request = Request {
         run: RunId::generate(),
-        project: "p".into(),
-        worktree: home.clone(),
+        project: project.as_str().to_owned(),
+        worktree: repo.top,
         target: "db".into(),
         class: Class::Edit,
         priority: Priority::Normal,

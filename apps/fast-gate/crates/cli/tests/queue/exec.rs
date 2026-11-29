@@ -558,9 +558,10 @@ fn an_inner_exec_cannot_spend_an_enclosing_lease_in_another_checkout() {
         "ran",
     ]);
     let doc: Value = serde_json::from_slice(&output.stdout).expect("outer execution JSON");
-    assert_eq!(code(&output), 3, "{doc:#}");
     let log = std::fs::read_to_string(doc["exec"]["output"].as_str().expect("log path"))
         .expect("inner report");
+    assert_eq!(code(&output), 1, "{doc:#}\n{log}");
+    assert_eq!(doc["exec"]["exit_code"], 2, "{doc:#}\n{log}");
     assert!(log.contains("checkout boundary"), "{log}");
     assert!(!root.join("ran").exists());
 }
