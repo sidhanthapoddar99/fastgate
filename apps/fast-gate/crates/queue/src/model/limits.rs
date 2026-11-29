@@ -39,11 +39,11 @@ impl Limits {
         })
     }
 
-    /// The budget these limits leave on `machine`. A reserve that leaves no thread or no memory
-    /// is an error, because every run would wait forever.
+    /// The budget these limits leave on `machine`. A reserve that leaves no thread or no memory,
+    /// or an edit lane of the whole budget, is an error, because some run would wait forever.
     pub fn budget(&self, machine: &Machine) -> fast_gate_diag::Result<Budget> {
         let threads_total = u64::from(machine.threads);
-        let reserve_threads = self.reserve_cpu.of(threads_total).min(threads_total);
+        let reserve_threads = self.reserve_threads(threads_total);
         let reserve_memory = self.reserve_memory.of(machine.memory_total);
         let threads = threads_total - reserve_threads;
         let memory = machine.memory_total.saturating_sub(reserve_memory);
@@ -58,6 +58,12 @@ impl Limits {
                 ),
             )));
         }
+        if self.edit_lane >= 100 {
+            return Err(Box::new(Diagnostic::error(
+                &code::NO_BUDGET,
+                "an edit lane of 100% leaves suites nothing: every suite would wait forever",
+            )));
+        }
         let lane = Amount::Percent(self.edit_lane);
         Ok(Budget {
             threads: threads as u32,
@@ -65,10 +71,23 @@ impl Limits {
             reserve_threads: reserve_threads as u32,
             reserve_memory,
             floor: self.memory_floor.of(machine.memory_total),
-            lane_threads: lane.of(threads) as u32,
+            // Suites keep at least one thread, however small the budget.
+            lane_threads: lane.of(threads).min(threads - 1) as u32,
             lane_memory: lane.of(memory),
             starve_after_ms: self.starve_after.as_millis() as u64,
         })
+    }
+}
+
+impl Limits {
+    /// The threads the reserve keeps of `total`. A percentage scales with the machine and keeps a
+    /// thread for fast-gate on the smallest one; a count is what was asked for, and may leave
+    /// nothing.
+    fn reserve_threads(&self, total: u64) -> u64 {
+        match self.reserve_cpu {
+            Amount::Percent(_) => self.reserve_cpu.of(total).min(total.saturating_sub(1)),
+            Amount::Count(n) => n.min(total),
+        }
     }
 }
 
@@ -117,12 +136,41 @@ mod tests {
     }
 
     #[test]
+    fn the_defaults_leave_a_small_machine_a_thread_for_suites() {
+        let limits = Limits::from_config(&Reserve::default()).expect("defaults parse");
+        for threads in [1, 2, 3] {
+            let b = limits.budget(&machine(threads, 4)).expect("a budget");
+            assert!(b.threads >= 1, "{threads}: {b:?}");
+            assert!(
+                b.threads - b.lane_threads >= 1,
+                "{threads}: suites keep a thread: {b:?}"
+            );
+        }
+        let mut r = Reserve::default();
+        r.edit_lane.value = "100%".into();
+        let d = Limits::from_config(&r)
+            .expect("parses")
+            .budget(&machine(8, 16));
+        assert_eq!(
+            d.expect_err("no room for suites").code.id,
+            code::NO_BUDGET.id
+        );
+    }
+
+    #[test]
     fn a_reserve_that_leaves_nothing_is_an_error() {
         let mut r = Reserve::default();
         r.cpu.value = "100%".into();
         let limits = Limits::from_config(&r).expect("parses");
-        let d = limits.budget(&machine(8, 16)).expect_err("nothing left");
+        let b = limits
+            .budget(&machine(8, 16))
+            .expect("a percentage keeps one thread");
+        assert_eq!(b.threads, 1);
+        r.memory.value = "100%".into();
+        let limits = Limits::from_config(&r).expect("parses");
+        let d = limits.budget(&machine(8, 16)).expect_err("no memory left");
         assert_eq!(d.code.id, code::NO_BUDGET.id);
+        r.memory.value = "20%".into();
         r.cpu.value = "64".into();
         let d = Limits::from_config(&r)
             .expect("parses")

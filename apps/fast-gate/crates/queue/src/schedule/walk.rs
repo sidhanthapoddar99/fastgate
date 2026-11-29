@@ -3,7 +3,7 @@
 
 use super::room::Room;
 use super::{Live, Reason, Verdict, Waiter};
-use crate::model::RunId;
+use crate::model::{LockMode, Priority, RunId, Ticket};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -31,12 +31,38 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
 /// The state of one pass over the order.
 pub(super) struct Walk {
     pub room: Room,
-    /// Each lock an earlier waiter waits on, with that waiter.
-    pub locks: BTreeMap<String, RunId>,
-    /// The first starved waiter that did not fit for lack of room every run shares.
-    pub starved: Option<RunId>,
+    /// The first starved run or landing gate that did not fit for lack of room every run shares:
+    /// after it, only the edit lane passes.
+    pub ahead: Option<Ahead>,
     /// What each waiter's cgroup has spent: the leases under it, then the grants of this pass.
     pub spent: BTreeMap<PathBuf, u64>,
+    /// Each lock the waiters ask for, with when each asked, its run and its mode.
+    pub claims: BTreeMap<String, Vec<(u64, RunId, LockMode)>>,
+}
+
+/// The run the lane passes, and the slots and locks it asks for, which no run passing it takes.
+pub(super) struct Ahead {
+    run: RunId,
+    landing: bool,
+    slots: Vec<String>,
+    locks: Vec<String>,
+}
+
+/// Each lock the unheld waiters ask for, with when each asked, its run and its mode.
+pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<(u64, RunId, LockMode)>> {
+    let mut out: BTreeMap<String, Vec<_>> = BTreeMap::new();
+    for t in waiters
+        .iter()
+        .filter(|w| w.held.is_none())
+        .map(|w| &w.ticket)
+    {
+        for (name, mode) in &t.ask.locks {
+            out.entry(name.clone())
+                .or_default()
+                .push((t.asked_at_ms, t.run.clone(), *mode));
+        }
+    }
+    out
 }
 
 impl Walk {
@@ -54,33 +80,74 @@ impl Walk {
                 }
             }
             Err(reason) => {
-                if starved && self.starved.is_none() && shared(&reason) {
-                    self.starved = Some(t.run.clone());
-                }
-                for name in t.ask.locks.keys() {
-                    self.locks.entry(name.clone()).or_insert(t.run.clone());
-                }
+                self.waits(t, starved, &reason);
                 Verdict::Waits { reason, place }
             }
+        }
+    }
+
+    /// Notes what a waiter that cannot start keeps from the runs after it: its slots when it is
+    /// starved, and the lane rule when it is starved or a landing gate and shared room stops it.
+    /// Its locks it keeps by arriving first, which [`Walk::lock_order`] checks.
+    fn waits(&mut self, t: &Ticket, starved: bool, reason: &Reason) {
+        let landing = t.who.priority == Priority::Landing;
+        if (starved || landing) && self.ahead.is_none() && shared(reason) {
+            self.ahead = Some(Ahead {
+                run: t.run.clone(),
+                landing: landing && !starved,
+                slots: t.ask.slots.keys().cloned().collect(),
+                locks: t.ask.locks.keys().cloned().collect(),
+            });
+        }
+        if starved {
+            self.room.hold_slots(t);
         }
     }
 
     fn check(&self, w: &Waiter) -> Result<u32, Reason> {
         let t = &w.ticket;
         self.bounds(w)?;
-        for name in t.ask.locks.keys() {
-            if let Some(run) = self.locks.get(name) {
+        self.lock_order(t)?;
+        let threads = self.room.fits(t)?;
+        let Some(ahead) = &self.ahead else {
+            return Ok(threads);
+        };
+        let behind = || match ahead.landing {
+            true => Reason::BehindLanding {
+                run: ahead.run.clone(),
+            },
+            false => Reason::BehindStarved {
+                run: ahead.run.clone(),
+            },
+        };
+        let contested = t.ask.slots.keys().any(|n| ahead.slots.contains(n))
+            || t.ask.locks.keys().any(|n| ahead.locks.contains(n));
+        match self.room.in_lane(t, threads) {
+            Some(lane) if !contested => Ok(lane),
+            _ => Err(behind()),
+        }
+    }
+
+    /// Whether a run that asked earlier waits for a lock `t` asks for in a mode that conflicts:
+    /// conflicting claims go in the order they arrived, whatever the class, and readers pass
+    /// readers.
+    fn lock_order(&self, t: &Ticket) -> Result<(), Reason> {
+        for (name, mode) in &t.ask.locks {
+            let me = (t.asked_at_ms, &t.run);
+            let earlier = self
+                .claims
+                .get(name)
+                .into_iter()
+                .flatten()
+                .find(|(at, run, m)| {
+                    (*at, run) < me && (*m == LockMode::Exclusive || *mode == LockMode::Exclusive)
+                });
+            if let Some((_, run, _)) = earlier {
                 let (name, run) = (name.clone(), run.clone());
                 return Err(Reason::BehindLock { name, run });
             }
         }
-        let threads = self.room.fits(t)?;
-        match &self.starved {
-            Some(run) if !self.room.fits_lane(t, threads) => {
-                Err(Reason::BehindStarved { run: run.clone() })
-            }
-            _ => Ok(threads),
-        }
+        Ok(())
     }
 
     /// Whether every cgroup above the waiter has room for its ask, after what is spent under it.
@@ -104,7 +171,7 @@ impl Walk {
 /// Whether `reason` is room every run shares, so a starved run waiting on it holds back the
 /// runs after it. Its own cgroup, its project's share, a slot or a lock are not: holding others
 /// back would free none of them for it.
-fn shared(reason: &Reason) -> bool {
+pub(super) fn shared(reason: &Reason) -> bool {
     matches!(
         reason,
         Reason::Threads { .. } | Reason::Memory { .. } | Reason::Floor { .. }

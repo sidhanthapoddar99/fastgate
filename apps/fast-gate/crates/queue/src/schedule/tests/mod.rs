@@ -1,4 +1,5 @@
 mod memory;
+mod turns;
 
 use super::*;
 use crate::model::{Ask, Cap, Grant, LockMode, Priority, Slot, Who};
@@ -83,6 +84,7 @@ fn waiting(ts: Vec<Ticket>) -> Vec<Waiter> {
             ticket,
             held: None,
             bounds: Vec::new(),
+            served_ms: 0,
         })
         .collect()
 }

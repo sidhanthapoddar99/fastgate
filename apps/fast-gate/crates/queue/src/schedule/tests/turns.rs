@@ -1,0 +1,135 @@
+//! Who goes first across grants, and what a run that waits keeps from the runs after it: a
+//! landing gate, a starved run's slots and locks, and conflicting lock claims by arrival.
+
+use super::*;
+
+const STARVED: u64 = 600_001;
+
+fn waiter(t: Ticket, served_ms: u64) -> Waiter {
+    Waiter {
+        ticket: t,
+        held: None,
+        bounds: Vec::new(),
+        served_ms,
+    }
+}
+
+fn plan_now(m: &Machine, leases: &[Live], waiters: Vec<Waiter>, now: u64) -> Plan {
+    plan(&budget(m), m, leases, &waiters, now)
+}
+
+fn behind_starved(run: &str) -> Reason {
+    Reason::BehindStarved {
+        run: RunId::new(run).expect("id"),
+    }
+}
+
+#[test]
+fn a_project_whose_run_just_ended_does_not_win_its_turn_again() {
+    // 8 threads: the reserve leaves 6, the lane 1, so one suite of 4 fits at a time.
+    let m = Machine::fixed(8, 128 * GIB, 128 * GIB);
+    let a2 = ticket("a2", "a", Class::Suite, (4, 4), 1, 1);
+    let b1 = ticket("b1", "b", Class::Suite, (4, 4), 1, 3);
+    let p = plan_now(&m, &[], vec![waiter(a2, 900), waiter(b1, 0)], 1_000);
+    assert_eq!(granted(&p), vec![("b1".into(), 4)], "a was served last");
+}
+
+#[test]
+fn a_landing_gate_that_does_not_fit_holds_back_later_suites_at_once() {
+    let m = machine();
+    let busy = [live(suite("x", "q", 0), 18)];
+    let mut land = ticket("land", "p", Class::Suite, (8, 8), 1, 5);
+    land.who.priority = Priority::Landing;
+    let small = ticket("small", "r", Class::Suite, (1, 1), 1, 0);
+    let e = ticket("e", "r", Class::Edit, (1, 1), 1, 0);
+    let ws = vec![waiter(land, 0), waiter(small, 0), waiter(e, 0)];
+    let p = plan_now(&m, &busy, ws, 1_000);
+    assert!(matches!(reason(&p, "land"), Reason::Threads { .. }));
+    let run = RunId::new("land").expect("id");
+    assert_eq!(reason(&p, "small"), Reason::BehindLanding { run });
+    assert_eq!(
+        granted(&p),
+        vec![("e".into(), 1)],
+        "the edit lane still passes"
+    );
+}
+
+#[test]
+fn an_edit_run_passing_a_starved_run_is_cut_to_the_lane() {
+    let m = machine();
+    let busy = [live(suite("x", "q", 0), 12)];
+    let big = ticket("big", "p", Class::Suite, (16, 16), 1, 0);
+    let wide = ticket("e", "r", Class::Edit, (1, 8), 1, STARVED - 1);
+    let p = plan_now(&m, &busy, vec![waiter(big, 0), waiter(wide, 0)], STARVED);
+    assert!(matches!(reason(&p, "big"), Reason::Threads { .. }));
+    assert_eq!(granted(&p), vec![("e".into(), budget(&m).lane_threads)]);
+}
+
+#[test]
+fn a_run_passing_a_starved_run_takes_none_of_its_slots_or_locks() {
+    let m = machine();
+    let busy = [live(suite("x", "q", 0), 12)];
+    let pg = |count| Slot {
+        count,
+        capacity: 10,
+        per_thread: false,
+    };
+    let mut big = ticket("big", "p", Class::Suite, (16, 16), 1, 0);
+    big.ask.slots.insert("db:pg".into(), pg(2));
+    big.ask.locks.insert("schema".into(), LockMode::Shared);
+    let mut slot = ticket("s", "r", Class::Edit, (1, 1), 1, STARVED - 1);
+    slot.ask.slots.insert("db:pg".into(), pg(1));
+    let mut lock = ticket("l", "r", Class::Edit, (1, 1), 1, STARVED - 1);
+    lock.ask.locks.insert("schema".into(), LockMode::Shared);
+    let ws = vec![waiter(big, 0), waiter(slot, 0), waiter(lock, 0)];
+    let p = plan_now(&m, &busy, ws, STARVED);
+    assert_eq!(reason(&p, "s"), behind_starved("big"));
+    assert!(
+        matches!(
+            reason(&p, "l"),
+            Reason::BehindStarved { .. } | Reason::BehindLock { .. }
+        ),
+        "{p:?}"
+    );
+}
+
+#[test]
+fn a_starved_run_waiting_for_a_slot_keeps_what_frees_up() {
+    let pg = |count| Slot {
+        count,
+        capacity: 3,
+        per_thread: false,
+    };
+    let mut holder = suite("x", "q", 0);
+    holder.ask.slots.insert("db:pg".into(), pg(2));
+    let busy = [live(holder, 4)];
+    let mut starved = ticket("old", "p", Class::Suite, (1, 1), 1, 0);
+    starved.ask.slots.insert("db:pg".into(), pg(2));
+    let mut late = ticket("late", "r", Class::Edit, (1, 1), 1, STARVED - 1);
+    late.ask.slots.insert("db:pg".into(), pg(1));
+    let ws = vec![waiter(starved, 0), waiter(late, 0)];
+    let p = plan_now(&machine(), &busy, ws, STARVED);
+    assert!(matches!(reason(&p, "old"), Reason::Slot { .. }));
+    assert!(
+        matches!(reason(&p, "late"), Reason::Slot { .. }),
+        "the freed connection is kept for the starved run: {p:?}"
+    );
+}
+
+#[test]
+fn conflicting_lock_claims_go_in_the_order_they_arrived() {
+    let m = machine();
+    let busy = [live(suite("x", "q", 0), 20)];
+    let mut writer = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
+    writer
+        .ask
+        .locks
+        .insert("schema".into(), LockMode::Exclusive);
+    let mut reader = ticket("r", "q", Class::Edit, (1, 1), 1, 5);
+    reader.ask.locks.insert("schema".into(), LockMode::Shared);
+    let p = plan_now(&m, &busy, vec![waiter(writer, 0), waiter(reader, 0)], 1_000);
+    assert!(matches!(reason(&p, "w"), Reason::Threads { .. }));
+    let run = RunId::new("w").expect("id");
+    let name = "schema".to_owned();
+    assert_eq!(reason(&p, "r"), Reason::BehindLock { name, run });
+}

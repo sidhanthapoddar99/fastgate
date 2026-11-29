@@ -182,3 +182,60 @@ fn a_repository_with_no_config_is_a_project_too() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
+    let s = sample();
+    let pinned = |args: &[&str]| {
+        std::process::Command::new("taskset")
+            .args(["-c", "0", env!("CARGO_BIN_EXE_fast-gate")])
+            .args(args)
+            .current_dir(s.dir.path())
+            .env("HOME", s.home.path())
+            .env("FASTGATE_HOME", s.home.path().join("fastgate"))
+            .output()
+            .expect("taskset runs")
+    };
+    let out = pinned(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--threads",
+        "1-8",
+        "--memory",
+        "8MiB",
+        "--",
+        "true",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
+    assert_eq!(doc["exec"]["threads"], 1, "the caller may run on one CPU");
+    let out = pinned(&["queue", "--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
+    let host = std::fs::read_to_string("/proc/stat")
+        .expect("stat")
+        .lines()
+        .filter(|l| l.starts_with("cpu") && l.as_bytes().get(3).is_some_and(u8::is_ascii_digit))
+        .count();
+    assert_eq!(
+        doc["queue"]["machine"]["threads"], host,
+        "every caller sees the same machine"
+    );
+    let out = pinned(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--threads",
+        "2",
+        "--memory",
+        "8MiB",
+        "--",
+        "true",
+    ]);
+    assert!(
+        stderr(&out).starts_with("error[FG8006]"),
+        "{}",
+        stderr(&out)
+    );
+}

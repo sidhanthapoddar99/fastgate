@@ -1,5 +1,6 @@
 //! The machine's live state: its threads, its memory, what is free now, its load and pressure,
-//! and the cgroup limits above a process. Linux only: elsewhere the probe is an error, never a guess.
+//! and the cgroup limits above a process. Every process reads the same host numbers, so they all
+//! plan alike; what binds one process alone, its affinity or a cgroup above it, bounds its own runs. Linux only: elsewhere the probe is an error, never a guess.
 
 pub mod cgroup;
 mod parse;
@@ -15,7 +16,8 @@ use std::path::{Path, PathBuf};
 /// from the same numbers; a cgroup limit on one process binds that process alone, and [`cgroup`] reads it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Machine {
-    /// The threads this process may run on, which honours CPU affinity and a cgroup CPU quota.
+    /// The host's online CPUs, the same for every process. A caller's own CPU affinity or quota
+    /// bounds only its own runs, through [`own_threads`].
     pub threads: u32,
     /// Bytes of RAM, `MemTotal`.
     pub memory_total: u64,
@@ -58,10 +60,8 @@ pub fn probe() -> fast_gate_diag::Result<Machine> {
             .ok_or_else(|| unreadable(Path::new(MEMINFO), &format!("no `{name}` in kB")))
     };
     let loadavg = read(Path::new(LOADAVG))?;
-    let threads = std::thread::available_parallelism()
-        .map_err(|e| unreadable(Path::new("/proc/self/status"), &e.to_string()))?;
     Ok(Machine {
-        threads: u32::try_from(threads.get()).unwrap_or(u32::MAX),
+        threads: cpu_ticks()?.cpus,
         memory_total: field("MemTotal")?,
         memory_available: field("MemAvailable")?,
         load1: parse::load1(&loadavg)
@@ -73,6 +73,13 @@ pub fn probe() -> fast_gate_diag::Result<Machine> {
 }
 
 const STAT: &str = "/proc/stat";
+
+/// The threads this process may run on, which honours its CPU affinity and a cgroup CPU quota.
+pub fn own_threads() -> fast_gate_diag::Result<u32> {
+    let n = std::thread::available_parallelism()
+        .map_err(|e| unreadable(Path::new("/proc/self/status"), &e.to_string()))?;
+    Ok(u32::try_from(n.get()).unwrap_or(u32::MAX))
+}
 
 /// The machine's CPU time so far, from `/proc/stat`.
 pub fn cpu_ticks() -> fast_gate_diag::Result<CpuTicks> {

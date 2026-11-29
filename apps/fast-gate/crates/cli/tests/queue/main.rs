@@ -14,10 +14,10 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// The edit lane is the whole budget and nothing is reserved, so edit runs ignore the machine's
-/// other load and only fast-gate's own leases decide who waits.
+/// The edit lane is all of the budget but the one thread suites keep, and nothing is reserved, so
+/// edit runs ignore the machine's other load and only fast-gate's own leases decide who waits.
 pub(crate) const GLOBAL: &str =
-    "[reserve]\ncpu = \"0\"\nmemory = \"0%\"\nmemory-floor = \"1MiB\"\nedit-lane = \"100%\"\n";
+    "[reserve]\ncpu = \"0\"\nmemory = \"0%\"\nmemory-floor = \"1MiB\"\nedit-lane = \"99%\"\n";
 
 pub(crate) fn sample() -> Sample {
     let s = Sample::new();
@@ -156,9 +156,10 @@ pub(crate) fn settles(s: &Sample, running: usize, waiting: usize) -> Value {
     }
 }
 
-/// Starts a run that takes every thread of the budget and holds it.
+/// Starts a run that takes every thread of the edit lane and holds it.
 pub(crate) fn fill(s: &Sample) -> Bg {
-    let threads = queue(s)["budget"]["threads"]
+    // The lane is all of the budget an edit run may count on whatever else the machine runs.
+    let threads = queue(s)["budget"]["lane_threads"]
         .as_u64()
         .expect("threads")
         .to_string();

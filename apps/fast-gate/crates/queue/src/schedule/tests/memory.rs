@@ -19,6 +19,7 @@ fn under(t: Ticket, max: u64, used: u64) -> Waiter {
                 used: used * GIB,
             }),
         }],
+        served_ms: 0,
     }
 }
 
@@ -91,6 +92,7 @@ fn a_cgroup_that_cannot_be_read_holds_only_its_own_waiter() {
         ticket: ticket("b", "q", Class::Edit, (1, 1), 1, 1),
         held: None,
         bounds: Vec::new(),
+        served_ms: 0,
     };
     let p = plan_at(&[], &[a, b], 1_000);
     let why = "permission denied".to_owned();
@@ -105,6 +107,7 @@ fn a_starved_run_held_back_by_its_own_limits_holds_back_no_one_else() {
         ticket: ticket("small", "r", Class::Suite, (2, 2), 1, 999),
         held: None,
         bounds: Vec::new(),
+        served_ms: 0,
     };
     let own_cgroup = under(ticket("big", "p", Class::Suite, (2, 2), 6, 0), 8, 7);
     let p = plan_at(&[], &[own_cgroup, small()], starve);
@@ -116,6 +119,7 @@ fn a_starved_run_held_back_by_its_own_limits_holds_back_no_one_else() {
         ticket: capped,
         held: None,
         bounds: Vec::new(),
+        served_ms: 0,
     };
     let p = plan_at(&[], &[capped, small()], starve);
     assert!(matches!(reason(&p, "big"), Reason::ShareThreads { .. }));

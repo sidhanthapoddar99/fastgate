@@ -5,7 +5,8 @@
 //! 3. Within a priority, the edit loop (one test or a filter) before a suite.
 //! 4. Within a class, projects take turns: a run's turn is how many runs its project already has
 //!    running, plus how many of its project's runs in the same class asked before it.
-//! 5. Then the oldest first, and the run ID last, so every process sorts the same way.
+//! 5. On the same turn, the project that got a grant longer ago first.
+//! 6. Then the oldest first, and the run ID last, so every process sorts the same way.
 
 use super::Waiter;
 use crate::model::{Class, Priority, Ticket};
@@ -20,6 +21,7 @@ struct Key {
     priority: Priority,
     class: Class,
     turn: usize,
+    served: u64,
     asked_at: u64,
     run: String,
 }
@@ -45,6 +47,7 @@ pub fn order(
                 priority: t.who.priority,
                 class: t.who.class,
                 turn: turns[i],
+                served: w.served_ms,
                 asked_at: t.asked_at_ms,
                 run: t.run.to_string(),
             };

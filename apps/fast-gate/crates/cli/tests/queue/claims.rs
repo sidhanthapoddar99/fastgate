@@ -21,7 +21,7 @@ fn claim_helper() {
         reserve_cpu: Amount::Count(0),
         reserve_memory: Amount::Count(0),
         memory_floor: Amount::Count(1),
-        edit_lane: 100,
+        edit_lane: 99,
         starve_after: Duration::from_secs(600),
     };
     let queue = Queue::new(Store::at(&home.join("queue")).expect("the queue"), limits);

@@ -63,12 +63,16 @@ impl Live {
     }
 }
 
-/// A waiting ticket, the hold on it if there is one, and the limits of its bounds as read now.
+/// A waiting ticket, the hold on it if there is one, the limits of its bounds as read now, and its
+/// project's last grant.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waiter {
     pub ticket: Ticket,
     pub held: Option<HoldBy>,
     pub bounds: Vec<Bound>,
+    /// When its project last got a grant here, 0 for never: of two projects with as many runs
+    /// going, the one served longer ago goes first.
+    pub served_ms: u64,
 }
 
 /// One cgroup that limits a waiter's memory, as read for this plan: its limit and use, or why it
@@ -141,14 +145,20 @@ pub enum Reason {
     Lock {
         name: String,
     },
-    /// An earlier run waits for the same lock, and nothing passes it on that lock.
+    /// A run that asked earlier waits for the same lock in a mode that conflicts, and nothing
+    /// passes it on that lock.
     BehindLock {
         name: String,
         run: RunId,
     },
     /// An earlier run has waited past the bound for room every run shares, and nothing passes it
-    /// outside the edit lane.
+    /// outside the edit lane, nor takes a slot or lock it asks for.
     BehindStarved {
+        run: RunId,
+    },
+    /// A landing gate waits for room every run shares, and nothing passes it outside the edit
+    /// lane, nor takes a slot or lock it asks for.
+    BehindLanding {
         run: RunId,
     },
     /// A live lease cannot be read, so the room it holds is unknown and nothing starts.
@@ -242,9 +252,9 @@ pub fn plan(
     );
     let mut walk = Walk {
         room,
-        locks: BTreeMap::new(),
-        starved: None,
+        ahead: None,
         spent: spent_under(leases, waiters),
+        claims: walk::claims(waiters),
     };
     let (mut entries, mut held) = (Vec::new(), Vec::new());
     let mut place = 0;

@@ -47,12 +47,14 @@ fn read_bounds(tickets: &[Ticket]) -> BTreeMap<PathBuf, Option<Bound>> {
     read
 }
 
-/// The plan for the queue as `scan` read it, with `tickets` waiting and the holds applied.
+/// The plan for the queue as `scan` read it, with `tickets` waiting, the holds applied, and each
+/// project's last grant as `served` holds it.
 pub fn plan(
     limits: &Limits,
     machine: &Machine,
     scan: &Scan,
     tickets: Vec<Ticket>,
+    served: &BTreeMap<String, u64>,
 ) -> fast_gate_diag::Result<Plan> {
     let budget = limits.budget(machine)?;
     let bounds = read_bounds(&tickets);
@@ -71,10 +73,12 @@ pub fn plan(
                 .iter()
                 .filter_map(|d| bounds.get(d).cloned().flatten())
                 .collect();
+            let served_ms = served.get(&ticket.who.project).copied().unwrap_or(0);
             Waiter {
                 ticket,
                 held,
                 bounds,
+                served_ms,
             }
         })
         .collect();

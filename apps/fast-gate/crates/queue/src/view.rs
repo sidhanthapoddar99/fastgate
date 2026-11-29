@@ -70,9 +70,10 @@ impl Queue {
         let admission = self.store.admission()?;
         let mut scan = self.store.scan()?;
         let machine = self.measured(&admission, &mut scan)?;
+        let served = self.store.served(&admission);
         drop(admission);
         let budget = self.limits.budget(&machine)?;
-        let mut plan = plan(&self.limits, &machine, &scan, scan.tickets.clone())?;
+        let mut plan = plan(&self.limits, &machine, &scan, scan.tickets.clone(), &served)?;
         if let Some(d) = scan.damaged.iter().find(|d| d.lease) {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });
         }
@@ -237,6 +238,10 @@ pub fn reason_text(r: &Reason) -> String {
         Reason::BehindStarved { run } => format!(
             "run {run} has waited past the bound, and nothing passes it outside the edit lane"
         ),
+        Reason::BehindLanding { run } => format!(
+            "run {run} is a landing gate that waits for room, and nothing passes it outside the \
+             edit lane"
+        ),
         Reason::Damaged { run } => format!(
             "the lease of run {run} cannot be read, so the room it holds is unknown; \
              `fast-gate queue cancel {run}` ends it"
@@ -277,5 +282,45 @@ fn memory_text(r: &Reason) -> String {
             bytes(*free)
         ),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(run: &str, reason: Reason) -> Waiting {
+        Waiting {
+            run: RunId::new(run).expect("id"),
+            project: "p".into(),
+            worktree: PathBuf::from("/w"),
+            target: "t".into(),
+            class: Class::Suite,
+            priority: Priority::Normal,
+            threads_min: 1,
+            threads_max: 1,
+            memory: 1,
+            waited_ms: 0,
+            place: 1,
+            held: None,
+            why: String::new(),
+            reason: Some(reason),
+            estimate_ms: None,
+        }
+    }
+
+    #[test]
+    fn only_a_wait_for_room_every_run_shares_gets_an_estimate() {
+        let ends = [(Some(5_000), 4, 0)];
+        let mut rows = [
+            row("shared", Reason::Threads { need: 1, free: 0 }),
+            row("own", Reason::ShareThreads { need: 1, free: 0 }),
+        ];
+        estimate_waits(&mut rows, &ends);
+        assert_eq!(rows[0].estimate_ms, Some(5_000));
+        assert_eq!(
+            rows[1].estimate_ms, None,
+            "another project's end frees no share of this one"
+        );
     }
 }

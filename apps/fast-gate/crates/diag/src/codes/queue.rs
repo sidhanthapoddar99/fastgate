@@ -146,8 +146,10 @@ pub const NO_BUDGET: Code = Code {
     exit: ExitClass::Usage,
     title: "the reserve leaves fast-gate nothing to run with",
     explain: "`[reserve]` in the global config keeps so much of the machine free that no thread or no \
-memory is left for fast-gate's own runs, so every run would wait forever. Lower `reserve.cpu` or \
-`reserve.memory`. `fast-gate queue` shows the machine's size and the budget the reserve leaves.",
+memory is left for fast-gate's own runs, or gives the whole budget to the edit lane, so some run \
+would wait forever. Lower `reserve.cpu`, `reserve.memory` or `reserve.edit-lane`. A percentage \
+always leaves fast-gate one thread and suites one thread; a count is taken as written. `fast-gate \
+queue` shows the machine's size and the budget the reserve leaves.",
     next: Some("fast-gate queue"),
 };
 

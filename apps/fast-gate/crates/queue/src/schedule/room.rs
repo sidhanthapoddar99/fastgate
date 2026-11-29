@@ -245,11 +245,24 @@ impl Room {
         }
     }
 
-    /// Whether `t` fits in the edit lane alone, so it takes nothing a starved run waits for.
-    pub fn fits_lane(&self, t: &Ticket, threads: u32) -> bool {
-        t.who.class == Class::Edit
-            && i64::from(threads) <= self.lane_threads
-            && as_i64(t.ask.memory) <= self.lane_memory
+    /// The threads `t` gets in the edit lane alone, so it takes nothing a run ahead of it waits
+    /// for: `threads`, cut to what the lane has free, or `None` when it is no edit run or its
+    /// least does not fit there.
+    pub fn in_lane(&self, t: &Ticket, threads: u32) -> Option<u32> {
+        let lane = i64::from(threads).min(self.lane_threads);
+        let fits = t.who.class == Class::Edit
+            && lane >= i64::from(t.ask.threads_min)
+            && as_i64(t.ask.memory) <= self.lane_memory;
+        fits.then_some(lane as u32)
+    }
+
+    /// Keeps the slots a starved run asks for, at its least threads, from the runs after it.
+    pub fn hold_slots(&mut self, t: &Ticket) {
+        for (name, slot) in &t.ask.slots {
+            let s = self.slots.entry(name.clone()).or_insert((0, i64::MAX));
+            s.0 += i64::from(slot.taken(t.ask.threads_min));
+            s.1 = s.1.min(i64::from(slot.capacity));
+        }
     }
 }
 

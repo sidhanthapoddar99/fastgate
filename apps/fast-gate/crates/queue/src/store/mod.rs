@@ -13,6 +13,7 @@
 //! v1/peaks/<project>/<target>.<class>.json  the measured peaks of recent runs, and its `.lock`
 //! v1/output/<run>.log    a `--json` run's command output, kept a week
 //! v1/cpu.json            the CPU sampler's recent readings
+//! v1/turns.json          when each project last got a grant, for taking turns
 //! ```
 //!
 //! Format 1 lives in `v1/`. A record only ever gains fields, and an enum value a reader does not
@@ -30,6 +31,7 @@ mod open;
 
 pub(crate) use open::read_small;
 mod reclaim;
+mod turns;
 
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};

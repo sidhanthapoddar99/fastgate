@@ -107,6 +107,14 @@ impl Queue {
         Ok(machine)
     }
 
+    /// The threads this process may run on; the whole machine on a fixed one.
+    fn own_threads(&self, machine: &Machine) -> fast_gate_diag::Result<u32> {
+        match &self.probe {
+            Probe::Live => machine::own_threads(),
+            Probe::Fixed(_) => Ok(machine.threads),
+        }
+    }
+
     /// The cgroups above this process that limit its memory; none on a fixed machine.
     fn bounds(&self) -> fast_gate_diag::Result<Vec<PathBuf>> {
         match &self.probe {
@@ -220,6 +228,13 @@ impl Queue {
         let machine = self.machine()?;
         let budget = self.limits.budget(&machine)?;
         let (pid, pid_start) = machine::procs::this_process();
+        let own = self.own_threads(&machine)?;
+        let mut ask = req.ask;
+        let too_wide = (ask.threads_min > own).then(|| {
+            let need = ask.threads_min;
+            format!("it needs at least {need} threads, and this process may run on {own}")
+        });
+        ask.threads_max = ask.threads_max.min(own).max(ask.threads_min);
         let ticket = Ticket {
             format: model::FORMAT,
             run: req.run,
@@ -232,14 +247,12 @@ impl Queue {
                 pid,
                 pid_start,
             },
-            ask: req.ask,
+            ask,
             cap: req.cap,
             bounds: self.bounds()?,
             asked_at_ms: now_ms(),
         };
-        let never = schedule::never_fits(&budget, &machine, &ticket)
-            .map_or_else(|| above_bound(&ticket), |why| Ok(Some(why)))?;
-        match never {
+        match never_starts(too_wide, &budget, &machine, &ticket)? {
             Some(why) => Err(Box::new(
                 Diagnostic::error(
                     &code::NEVER_FITS,
@@ -268,7 +281,8 @@ impl Queue {
             .collect();
         tickets.push(own.clone());
         let machine = self.measured(a, &mut scan)?;
-        let mut plan = plan(&self.limits, &machine, &scan, tickets)?;
+        let served = self.store.served(a);
+        let mut plan = plan(&self.limits, &machine, &scan, tickets, &served)?;
         if let Some(d) = scan.damaged.iter().find(|d| d.lease) {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });
         }
@@ -294,8 +308,25 @@ impl Queue {
             cgroup: None,
         };
         let held = self.store.write_lease(admission, &record)?;
+        if !record.ticket.ask.claims_only() {
+            self.store.serve(admission, &record.ticket.who.project)?;
+        }
         drop(file);
         Ok(Lease::held(self, record, held, started.elapsed()))
+    }
+}
+
+/// Why `t` could never start: wider than its caller may run, past the whole budget, or above a
+/// cgroup's limit; `None` when it can.
+fn never_starts(
+    too_wide: Option<String>,
+    budget: &model::Budget,
+    machine: &Machine,
+    t: &Ticket,
+) -> fast_gate_diag::Result<Option<String>> {
+    match too_wide.or_else(|| schedule::never_fits(budget, machine, t)) {
+        Some(why) => Ok(Some(why)),
+        None => above_bound(t),
     }
 }
 

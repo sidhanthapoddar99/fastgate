@@ -229,6 +229,9 @@ mod tests {
         age(&record, RETIRED_KEEP_MS + 1_000);
         age(&unfinished, LEFTOVER_KEEP_MS + 1_000);
         prune_folders(&dir.path().join("peaks")).expect("prunes");
-        assert!(record.exists() && !unfinished.exists(), "an unfinished write is swept");
+        assert!(
+            record.exists() && !unfinished.exists(),
+            "an unfinished write is swept"
+        );
     }
 }
