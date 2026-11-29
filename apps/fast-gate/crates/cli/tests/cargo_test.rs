@@ -190,6 +190,63 @@ fi
     }
 }
 
+fn truncated_doctests(sample: &Sample, mode: &str) -> (Value, i32) {
+    let tools = tempfile::tempdir().unwrap();
+    let path = fixture::cargo_shim(
+        tools.path(),
+        r#"
+if [ "$1" = test ]; then
+    for word in "$@"; do
+        if [ "$word" = --report-time ]; then
+            "$real" "$@" > fixture-cargo-output
+            code=$?
+            if [ "$FIXTURE_TRUNCATE" = invocation ]; then
+                awk '/"fast_gate_doctests"/ {exit} {print}' fixture-cargo-output
+            else
+                awk '!/"fast_gate_doctests_end"/' fixture-cargo-output
+            fi
+            exit "$code"
+        fi
+    done
+fi
+"#,
+    );
+    run(sample, &[], &[("PATH", &path), ("FIXTURE_TRUNCATE", mode)])
+}
+
+#[test]
+fn passing_binaries_cannot_hide_missing_selected_doctests() {
+    let sample = project();
+    let (doc, exit) = truncated_doctests(&sample, "invocation");
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(doc["cases"]["not_run"], 2, "{doc}");
+}
+
+#[test]
+fn rustdoc_invocations_need_independent_inventory_and_an_explicit_close() {
+    let sample = project();
+    fs::write(
+        sample.dir.path().join("src/lib.rs"),
+        "#[test]\nfn ordinary() {}\n",
+    )
+    .unwrap();
+    for (mode, cause) in [
+        (
+            "invocation",
+            "did not account for the same rustdoc invocations",
+        ),
+        (
+            "closing-marker",
+            "did not finish every selected test harness",
+        ),
+    ] {
+        let (doc, exit) = truncated_doctests(&sample, mode);
+        assert_eq!(exit, 3, "{doc}");
+        assert!(doc.to_string().contains(cause), "{doc}");
+        assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+    }
+}
+
 #[test]
 fn an_early_exit_with_status_zero_leaves_the_selected_cases_unrun() {
     let sample = project();

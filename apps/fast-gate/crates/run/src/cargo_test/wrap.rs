@@ -26,12 +26,12 @@ pub fn dispatch() -> Option<ExitCode> {
         .and_then(|role| role.into_string().ok())
         .as_deref()
     {
-        Some("binary") => binary(args.collect()),
+        Some("binary") => binary(args.collect()).map(|()| ExitCode::SUCCESS),
         Some("rustdoc") => rustdoc(args.collect()),
         _ => Err(io::Error::other("missing libtest wrapper role")),
     };
     Some(match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(exit) => exit,
         Err(err) => {
             eprintln!("fast-gate libtest wrapper: {err}");
             ExitCode::from(125)
@@ -63,7 +63,7 @@ fn binary(mut args: Vec<OsString>) -> io::Result<()> {
     Ok(())
 }
 
-fn rustdoc(args: Vec<OsString>) -> io::Result<()> {
+fn rustdoc(args: Vec<OsString>) -> io::Result<ExitCode> {
     let rustdoc = std::env::var_os(RUSTDOC).unwrap_or_else(|| "rustdoc".into());
     let mut cmd = Command::new(rustdoc);
     cmd.args(&args);
@@ -73,9 +73,16 @@ fn rustdoc(args: Vec<OsString>) -> io::Result<()> {
         let selected = selected(&Program::Doc(package.clone()))?;
         marker(json!({"fast_gate_doctests": package, "selected": selected}))?;
         if !selected {
-            return Ok(());
+            return Ok(ExitCode::SUCCESS);
         }
         cmd.env("RUSTC_BOOTSTRAP", "1").env(DOCTEST, "1");
+        let exit = cmd
+            .status()?
+            .code()
+            .and_then(|exit| u8::try_from(exit).ok())
+            .ok_or_else(|| io::Error::other("rustdoc did not exit normally"))?;
+        marker(json!({"fast_gate_doctests_end": package}))?;
+        return Ok(ExitCode::from(exit));
     }
     Err(cmd.exec())
 }

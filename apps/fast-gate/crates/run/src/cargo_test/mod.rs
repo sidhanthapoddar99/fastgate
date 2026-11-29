@@ -87,12 +87,17 @@ impl CargoTestRunner<'_> {
             Some(Filter::Case(case)) => listed.trace.listed.get(case),
             _ => None,
         };
-        let primary = self.observe(ctx, Action::Run { filter, pick }, &mut |case| {
+        let mut primary = self.observe(ctx, Action::Run { filter, pick }, &mut |case| {
             sink.case(case)
         })?;
         let inventory = if primary.trace.built_failed() && !primary.ended.killed {
             Listing::Unbuilt(issue(ctx, &code::TARGET_FAILED, "Cargo's build failed"))
         } else {
+            if !primary.trace.matches_doctests(&listed.trace) {
+                primary.trace.fault.get_or_insert_with(|| {
+                    "Cargo did not account for the same rustdoc invocations it listed".into()
+                });
+            }
             Listing::Cases(listed.trace.listed.into_keys().collect())
         };
         Ok(primary.executed(ctx, inventory))

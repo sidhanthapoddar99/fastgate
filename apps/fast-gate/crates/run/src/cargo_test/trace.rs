@@ -35,6 +35,7 @@ enum Event<'a> {
     Open(Suite),
     Output(&'a Value),
     Close(&'a Value),
+    DocClosed(&'a str),
 }
 
 pub(super) enum Line {
@@ -108,12 +109,18 @@ impl Trace {
             Some(_) => return Ok(Line::Log),
             None => match program(&value)? {
                 Some((program, selected)) => Event::Marker(program, selected),
-                None => match suite::event(&value, listing)? {
-                    suite::Event::Open(suite) => Event::Open(suite),
-                    suite::Event::Output => Event::Output(&value),
-                    suite::Event::Close => Event::Close(&value),
-                    suite::Event::Other => return Ok(Line::Log),
-                },
+                None => {
+                    if let Some(package) = value.get("fast_gate_doctests_end") {
+                        Event::DocClosed(text(package)?)
+                    } else {
+                        match suite::event(&value, listing)? {
+                            suite::Event::Open(suite) => Event::Open(suite),
+                            suite::Event::Output => Event::Output(&value),
+                            suite::Event::Close => Event::Close(&value),
+                            suite::Event::Other => return Ok(Line::Log),
+                        }
+                    }
+                }
             },
         };
         self.advance(event, ignores, pick)
@@ -135,12 +142,14 @@ impl Trace {
                 },
                 Line::Protocol,
             ),
-            (Phase::Between | Phase::Closed(_), Event::Marker(program, selected)) => {
-                (self.mark(program, selected, pick)?, Line::Protocol)
-            }
-            (Phase::Named(program) | Phase::Closed(program), Event::Open(suite)) => {
-                (Phase::Active(program, suite), Line::Protocol)
-            }
+            (
+                Phase::Between | Phase::Closed(Program::Binary(_)),
+                Event::Marker(program, selected),
+            ) => (self.mark(program, selected, pick)?, Line::Protocol),
+            (
+                Phase::Named(program) | Phase::Closed(program @ Program::Doc(_)),
+                Event::Open(suite),
+            ) => (Phase::Active(program, suite), Line::Protocol),
             (Phase::Active(program, mut suite), Event::Output(v)) => {
                 let id = self.case_id(&program, suite::name(v)?);
                 let line = self.record(&program, id, suite.read(v)?, ignores)?;
@@ -149,6 +158,9 @@ impl Trace {
             (Phase::Active(program, suite), Event::Close(v)) => {
                 suite.close(v)?;
                 (Phase::Closed(program), Line::Protocol)
+            }
+            (Phase::Closed(Program::Doc(name)), Event::DocClosed(package)) if name == package => {
+                (Phase::Between, Line::Protocol)
             }
             _ => return Err("Cargo or libtest reported an event out of order".into()),
         };
@@ -217,12 +229,26 @@ impl Trace {
     }
 
     pub fn complete(&self) -> bool {
-        matches!(self.phase, Phase::Closed(_) | Phase::Between)
-            && !self.marked.is_empty()
+        matches!(
+            self.phase,
+            Phase::Closed(Program::Binary(_)) | Phase::Between
+        ) && !self.marked.is_empty()
             && self
                 .binaries
                 .keys()
                 .all(|path| self.marked.contains(&Program::Binary(path.clone())))
+    }
+
+    /// The run must account for every rustdoc invocation that provided the inventory, even when
+    /// a package listed zero runnable doctests or the requested selection excludes them.
+    pub fn matches_doctests(&self, inventory: &Self) -> bool {
+        self.marked
+            .iter()
+            .filter(|id| matches!(id, Program::Doc(_)))
+            .eq(inventory
+                .marked
+                .iter()
+                .filter(|id| matches!(id, Program::Doc(_))))
     }
 
     fn case_id(&self, program: &Program, name: &str) -> CaseId {

@@ -9,6 +9,7 @@ const DOC: &str = r#"{"fast_gate_doctests":"library","selected":true}"#;
 const START: &str = r#"{"type":"suite","event":"started","test_count":0}"#;
 const CLOSE: &str =
     r#"{"type":"suite","event":"ok","passed":0,"failed":0,"ignored":0,"measured":0}"#;
+const DOC_END: &str = r#"{"fast_gate_doctests_end":"library"}"#;
 
 #[test]
 fn build_marker_open_and_close_account_for_a_suite() {
@@ -22,16 +23,28 @@ fn build_marker_open_and_close_account_for_a_suite() {
     assert!(!trace.complete());
     read(&mut trace, CLOSE);
     assert!(matches!(trace.phase, Phase::Closed(_)));
+    assert!(!trace.complete());
+    read(&mut trace, DOC_END);
+    assert!(matches!(trace.phase, Phase::Between));
     assert!(trace.complete());
 }
 
 #[test]
 fn rustdoc_can_open_another_suite_after_a_complete_one() {
     let mut trace = Trace::default();
-    for line in [BUILT, DOC, START, CLOSE, START, CLOSE] {
+    for line in [BUILT, DOC, START, CLOSE, START, CLOSE, DOC_END] {
         read(&mut trace, line);
     }
     assert!(trace.complete());
+}
+
+#[test]
+fn rustdoc_cannot_close_while_its_second_suite_is_still_open() {
+    let mut trace = Trace::default();
+    for line in [BUILT, DOC, START, CLOSE, START, DOC_END] {
+        read(&mut trace, line);
+    }
+    assert!(matches!(trace.phase, Phase::Invalid));
 }
 
 #[test]
