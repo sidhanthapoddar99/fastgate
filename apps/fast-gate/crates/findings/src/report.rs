@@ -184,7 +184,7 @@ mod tests {
         let files = ["b.py".into()];
         let mut mypy = Evidence::files(UnitResult::new("api-mypy", "mypy"), &files);
         mypy.record_invocation(Invocation {
-            exit: InvocationExit::Clean,
+            exit: InvocationExit::Findings,
             supplied: &files,
             checked: &files,
             excluded: &[],

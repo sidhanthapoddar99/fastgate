@@ -48,8 +48,7 @@ fn checked(
         consistent(unit, native.report, &observed)?;
     }
     if ctx.mode != Mode::Check {
-        observed.findings = write(unit, ctx, argv, &observed.files)?;
-        observed.exit = InvocationExit::Clean;
+        observed = write(unit, ctx, argv, &observed.files)?;
     }
     let checked: std::collections::BTreeSet<_> = observed.files.iter().collect();
     let excluded: Vec<_> = paths
@@ -171,15 +170,11 @@ fn consistent(
     Ok(())
 }
 
-fn write(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    argv: &Argv,
-    files: &[String],
-) -> invoke::Result<Vec<Finding>> {
-    let mut found = Vec::new();
+fn write(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, files: &[String]) -> invoke::Result<Observation> {
+    let mut observed = Observation::default();
     for chunk in chunks(files) {
-        let report = invoke::check(unit, ctx, argv, &words(unit, chunk))?.report;
+        let checked = invoke::check(unit, ctx, argv, &words(unit, chunk))?;
+        let report = checked.report;
         let count = report.checked.unwrap_or(chunk.len());
         findings_fit(chunk, count, &report.findings)
             .map_err(|why| invoke::unreadable(unit, why))?;
@@ -189,9 +184,13 @@ fn write(
                 "formatter count differs from the read-only preflight",
             ));
         }
-        found.extend(report.findings);
+        observed.append(Observation {
+            files: chunk.to_vec(),
+            findings: report.findings,
+            exit: checked.exit,
+        });
     }
-    Ok(found)
+    Ok(observed)
 }
 
 fn words(unit: &Unit, chunk: &[String]) -> Vec<String> {

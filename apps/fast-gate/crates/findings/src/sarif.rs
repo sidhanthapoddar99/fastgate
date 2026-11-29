@@ -119,7 +119,7 @@ mod tests {
         let mut evidence = Evidence::files(ran, &files);
         evidence
             .record_invocation(Invocation {
-                exit: InvocationExit::Clean,
+                exit: InvocationExit::Findings,
                 supplied: &files,
                 checked: &files,
                 excluded: &[],
