@@ -122,6 +122,17 @@ zero. Correct the setting.",
     next: Some("fast-gate check"),
 };
 
+pub const TEST_FINDINGS: Code = Code {
+    id: "FG9012",
+    exit: ExitClass::Failed,
+    title: "a test-code rule set to fail found a test over its limit",
+    explain: "The project set a test-code rule to `fail`, and a test, a test file or a test module \
+is over that rule's limit. Each finding names the test, its measure and the limit. Split the test by \
+the cases or behaviours it holds, or, when it must stay whole, put `fast-gate: allow <rule> -- \
+<reason>` in a comment on it.",
+    next: Some("fast-gate lint-tests"),
+};
+
 pub const ALL: &[&Code] = &[
     &FINDINGS,
     &TOOL_MISSING,
@@ -134,4 +145,5 @@ pub const ALL: &[&Code] = &[
     &CHECK_UNIT_SHAPE,
     &TEST_FILE_UNREAD,
     &TEST_RULE_SETTING,
+    &TEST_FINDINGS,
 ];

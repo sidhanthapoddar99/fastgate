@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate lint-tests --json",
+  "description": "The project's tests measured against its limits: the totals, and the findings of the one test-code unit.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "enum": [
+            "lint-tests"
+          ]
+        },
+        "root": {
+          "type": "string",
+          "description": "The project root, the root of every path in a finding."
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The merge base the changes were counted from, with --changed."
+        },
+        "summary": {
+          "$ref": "#/$defs/summary"
+        },
+        "units": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/unit"
+          },
+          "description": "One unit, `test-code`, checked by fast-gate itself."
+        }
+      },
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "root",
+          "base",
+          "summary",
+          "units"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "units",
+        "passed",
+        "failed",
+        "not_run",
+        "errors",
+        "warnings",
+        "files",
+        "cached"
+      ],
+      "properties": {
+        "units": { "$ref": "#/$defs/count" },
+        "passed": { "$ref": "#/$defs/count" },
+        "failed": { "$ref": "#/$defs/count" },
+        "not_run": { "$ref": "#/$defs/count" },
+        "errors": { "$ref": "#/$defs/count", "description": "Findings of a rule set to fail." },
+        "warnings": { "$ref": "#/$defs/count", "description": "Findings of a rule set to warn." },
+        "files": { "$ref": "#/$defs/count", "description": "Test files read." },
+        "cached": { "$ref": "#/$defs/count", "description": "Test files answered from the cache." }
+      }
+    },
+    "unit": {
+      "type": "object",
+      "required": [
+        "name",
+        "tool",
+        "status",
+        "version",
+        "findings",
+        "files",
+        "checked",
+        "cached",
+        "millis"
+      ],
+      "properties": {
+        "name": { "const": "test-code" },
+        "tool": { "const": "fast-gate" },
+        "status": { "enum": ["passed", "failed", "not-run"] },
+        "version": { "type": ["string", "null"] },
+        "findings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/finding" }
+        },
+        "files": { "$ref": "#/$defs/count" },
+        "checked": { "$ref": "#/$defs/count" },
+        "cached": { "$ref": "#/$defs/count" },
+        "millis": { "$ref": "#/$defs/count" }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "file",
+        "line",
+        "column",
+        "rule",
+        "level",
+        "message",
+        "fix"
+      ],
+      "properties": {
+        "file": { "type": ["string", "null"], "description": "Relative to the project root." },
+        "line": { "type": ["integer", "null"], "minimum": 1 },
+        "column": { "type": ["integer", "null"], "minimum": 1 },
+        "rule": { "enum": ["test-length", "test-file-length", "test-logic", "allow"] },
+        "level": { "enum": ["error", "warning", "note"] },
+        "message": { "type": "string" },
+        "fix": { "enum": ["safe", "unsafe", "none", "unknown"] }
+      }
+    }
+  }
+}

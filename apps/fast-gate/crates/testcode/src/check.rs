@@ -25,8 +25,9 @@ pub struct Measured {
 pub struct Checked {
     pub findings: Vec<Finding>,
     pub tests: Vec<Measured>,
-    /// The syntax tree holds errors, so a test may be missed.
-    pub broken: bool,
+    /// Where the syntax tree first holds an error, 1-based line and column, so a test may be
+    /// missed.
+    pub broken: Option<(u32, u32)>,
 }
 
 /// Measures and judges one file's tests. `Err` when the file's language cannot be parsed at all.
@@ -37,7 +38,7 @@ pub fn check_file(path: &str, lang: Lang, text: &str, policy: &Policy) -> Result
     let (tests, modules) = find(lang, &tree, src);
     let allows = Allows::new(root, src, &code_rows(root));
     let mut out = Checked {
-        broken: root.has_error(),
+        broken: root.has_error().then(|| first_error(root)),
         ..Checked::default()
     };
     let file = Place {
@@ -87,6 +88,19 @@ fn measure(test: &Test<'_>, lang: Lang, src: &[u8]) -> Measured {
 
 fn row(node: Node<'_>) -> u32 {
     u32::try_from(node.start_position().row + 1).unwrap_or(u32::MAX)
+}
+
+/// The place of the first error or missing node, depth first.
+fn first_error(node: Node<'_>) -> (u32, u32) {
+    if node.is_error() || node.is_missing() {
+        let p = node.start_position();
+        let at = |n: usize| u32::try_from(n + 1).unwrap_or(u32::MAX);
+        return (at(p.row), at(p.column));
+    }
+    crate::find::children(node)
+        .into_iter()
+        .find(|c| c.has_error())
+        .map_or((row(node), 1), first_error)
 }
 
 fn first_code_row(root: Node<'_>) -> usize {

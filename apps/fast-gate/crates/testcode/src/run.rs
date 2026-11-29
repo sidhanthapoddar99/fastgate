@@ -37,9 +37,12 @@ pub struct Ctx<'a> {
 enum Outcome {
     /// Not a test file, or a Rust file with no test in it.
     Passed,
+    /// The file's findings, and, when its syntax tree holds an error, the problem: the parts
+    /// that parsed are still measured, but a test inside the broken part may be missed.
     Findings {
         findings: Vec<Finding>,
         cached: bool,
+        problem: Option<Diagnostic>,
     },
     Unread(Diagnostic),
 }
@@ -65,7 +68,9 @@ pub fn check(ctx: &Ctx<'_>) -> UnitResult {
             Outcome::Findings {
                 mut findings,
                 cached,
+                problem,
             } => {
+                result.problems.extend(problem);
                 result.files += 1;
                 if cached {
                     result.cached += 1;
@@ -115,36 +120,46 @@ fn one(path: &str, lang: Lang, ctx: &Ctx<'_>) -> Outcome {
         return Outcome::Findings {
             findings,
             cached: true,
+            problem: None,
         };
     }
     match check_file(path, lang, text, &policy) {
         Err(why) => unread(path, &policy, why),
-        Ok(c) if c.broken => unread(
-            path,
-            &policy,
-            format!("{path} has syntax errors, so a test inside them may be missed"),
-        ),
-        Ok(c) if c.tests.is_empty() && lang == Lang::Rust => Outcome::Passed,
+        Ok(c) if c.tests.is_empty() && c.broken.is_none() && lang == Lang::Rust => Outcome::Passed,
         Ok(c) => {
-            if let Some(cache) = ctx.cache {
+            let problem = c.broken.map(|(line, column)| {
+                let cause = format!(
+                    "{path}:{line}:{column}: the {} grammar reads a syntax error here, so a test inside it may be missed",
+                    lang.name()
+                );
+                problem(path, &policy, cause)
+            });
+            if let Some(cache) = ctx.cache.filter(|_| problem.is_none()) {
                 // A failed write is only a miss next time.
                 let _ = cache.put(&key, &c.findings);
             }
             Outcome::Findings {
                 findings: c.findings,
                 cached: false,
+                problem,
             }
         }
     }
 }
 
 fn unread(path: &str, policy: &Policy, cause: String) -> Outcome {
+    Outcome::Unread(problem(path, policy, cause))
+}
+
+/// A file read in part or not at all: an error when a rule that applies to it fails, because
+/// what it would have found is unknown, and a warning otherwise.
+fn problem(path: &str, policy: &Policy, cause: String) -> Diagnostic {
     let d = if policy.any_fail() {
         Diagnostic::error(&code::TEST_FILE_UNREAD, cause)
     } else {
         Diagnostic::warning(&code::TEST_FILE_UNREAD, cause)
     };
-    Outcome::Unread(d.at(fast_gate_diag::Location::file(path)))
+    d.at(fast_gate_diag::Location::file(path))
 }
 
 fn key(path: &str, content: &[u8], policy: &Policy) -> String {

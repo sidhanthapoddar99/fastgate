@@ -107,3 +107,34 @@ fn a_broken_test_file_is_reported_and_not_cached() {
         "an error when a rule would fail"
     );
 }
+
+#[test]
+fn a_test_beside_a_grammar_gap_is_still_measured_and_the_gap_is_named() {
+    let (dir, mut files) = project();
+    // tree-sitter-typescript 0.23.2 cannot read `typeof import(..)` as a type argument.
+    let gap = "vi.mock('./x', async (original) => ({\n  ...(await original<typeof import('./x')>()),\n}));\n\
+               test('long', () => {\n  a();\n  b();\n  c();\n});\n";
+    fs::write(dir.path().join("src/gap.test.ts"), gap).expect("write");
+    files.push("src/gap.test.ts".to_owned());
+    let cache_dir = tempfile::tempdir().expect("cache");
+    let cache = Cache::new(cache_dir.path().to_path_buf());
+    let r = run(dir.path(), &files, &settings(Enforce::Warn), &cache);
+    let gap_findings: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.file.as_deref() == Some("src/gap.test.ts"))
+        .collect();
+    assert_eq!(gap_findings.len(), 1, "the test after the gap is measured");
+    assert_eq!(r.problems.len(), 1);
+    assert!(
+        r.problems[0].cause.starts_with("src/gap.test.ts:2:"),
+        "{}",
+        r.problems[0].cause
+    );
+    let again = run(dir.path(), &files, &settings(Enforce::Warn), &cache);
+    assert_eq!(
+        (again.cached, again.problems.len()),
+        (2, 1),
+        "a file read in part is never cached"
+    );
+}

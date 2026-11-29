@@ -34,6 +34,7 @@ fast-gate-git = { path = "crates/git" }
 fast-gate-home = { path = "crates/home" }
 fast-gate-lint = { path = "crates/lint" }
 fast-gate-select = { path = "crates/select" }
+fast-gate-testcode = { path = "crates/testcode" }
 globset = "0.4.22"
 jsonc-parser = "0.34.0"
 jsonschema = { version = "0.63.2", default-features = false }
