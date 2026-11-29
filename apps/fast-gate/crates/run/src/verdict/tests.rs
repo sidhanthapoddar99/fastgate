@@ -195,3 +195,35 @@ fn a_kill_with_every_case_passed_is_never_green() {
     assert_ne!(v.status, TargetStatus::Passed);
     assert_eq!(fast_gate_diag::exit_code(&v.diagnostics), 3);
 }
+
+#[test]
+fn cases_that_ended_before_the_runner_stopped_keep_their_results() {
+    let fault = Diagnostic::error(&code::NO_REPORT, "the report does not parse");
+    let streamed = [r("a", Reported::Passed, 5), r("b", Reported::Failed, 5)];
+    let v = cut_short(fault, &streamed, Some(Duration::from_secs(1)), false);
+    assert_eq!(v.cases.len(), 2);
+    assert_eq!(v.status, TargetStatus::Failed);
+    assert_eq!(v.cases[1].status, CaseStatus::Failed);
+    let fault = Diagnostic::error(&code::NO_REPORT, "the report does not parse");
+    let v = cut_short(fault, &streamed[..1], Some(Duration::from_secs(1)), false);
+    assert_eq!(
+        v.status,
+        TargetStatus::NotRun,
+        "a pass that is cut short never passes"
+    );
+}
+
+#[test]
+fn a_case_stopped_at_its_cap_on_an_over_full_machine_is_unjudged() {
+    let sel = [id("a")];
+    let e = RunEnd {
+        exit: Some(100),
+        killed: false,
+        report: Some(vec![r("a", Reported::TimedOut, 300)]),
+    };
+    let v = judge(&inputs(&sel, &e, true));
+    assert_eq!(v.cases[0].status, CaseStatus::Unjudged);
+    assert_eq!(fast_gate_diag::exit_code(&v.diagnostics), 3);
+    let v = judge(&inputs(&sel, &e, false));
+    assert_eq!(v.cases[0].status, CaseStatus::Failed);
+}

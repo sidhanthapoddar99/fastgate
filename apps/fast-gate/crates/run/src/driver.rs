@@ -68,7 +68,13 @@ pub fn drive<R: Runner>(
         warnings,
     } = match runner.execute(ctx, filter, &mut sink) {
         Ok(e) => e,
-        Err(d) => return stopped(*d, None),
+        Err(d) => {
+            let verdict = verdict::cut_short(*d, &sink.results, ctx.run.budget, over_full());
+            return Driven {
+                verdict,
+                tool: None,
+            };
+        }
     };
     end.report = end
         .report

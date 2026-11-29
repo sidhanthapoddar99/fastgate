@@ -168,6 +168,44 @@ pub fn judge(i: &Inputs<'_>) -> Verdict {
     }
 }
 
+/// The verdict of a target whose runner stopped with `fault` after some cases had ended: those
+/// cases keep their results, because a failure an agent has already seen must not vanish, but
+/// nothing says they were all, so the target cannot pass.
+pub fn cut_short(
+    fault: Diagnostic,
+    streamed: &[CaseResult],
+    budget: Option<Duration>,
+    over_full: bool,
+) -> Verdict {
+    let cases: Vec<Judged> = streamed
+        .iter()
+        .filter(|r| r.reported != Reported::Skipped)
+        .map(|r| case(&r.id, Some(r), budget, over_full))
+        .collect();
+    let failed = cases
+        .iter()
+        .filter(|c| c.status == CaseStatus::Failed)
+        .count();
+    let status = if failed > 0 || fault.code.exit == fast_gate_diag::ExitClass::Failed {
+        TargetStatus::Failed
+    } else {
+        TargetStatus::NotRun
+    };
+    let mut diagnostics = vec![fault];
+    if failed > 0 {
+        diagnostics.push(Diagnostic::error(
+            &code::CASE_FAILED,
+            format!("{failed} case(s) failed before the runner stopped"),
+        ));
+    }
+    Verdict {
+        cases,
+        skipped: 0,
+        status,
+        diagnostics,
+    }
+}
+
 /// The results by case, when each selected case has at most one row and every row that is not a
 /// skip belongs to a selected case; else the error that says which does not.
 fn one_row_each<'r>(
@@ -212,6 +250,8 @@ fn case(
     };
     let (status, why) = match r.reported {
         Reported::Failed => (CaseStatus::Failed, Some(Why::Failed)),
+        // A case stopped at its cap on an over-full machine may only have waited for a CPU.
+        Reported::TimedOut if over_full => (CaseStatus::Unjudged, Some(Why::TimedOut)),
         Reported::TimedOut => (CaseStatus::Failed, Some(Why::TimedOut)),
         Reported::Skipped => (CaseStatus::NotRun, Some(Why::NoResult)),
         Reported::Passed => match (r.duration, budget) {
@@ -264,6 +304,11 @@ fn tail_faults(i: &Inputs<'_>, cases: &[Judged], diags: &mut Vec<Diagnostic>) {
         unjudged,
         &code::UNJUDGED,
         "ran over their budget on an over-full machine",
+    );
+    add(
+        count(CaseStatus::Unjudged, Some(Why::TimedOut)),
+        &code::UNJUDGED,
+        "were stopped at their cap on an over-full machine",
     );
     add(
         no_time,

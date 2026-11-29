@@ -54,6 +54,7 @@ pub fn run(
         launcher: &launcher,
     };
     progress(Event::Start(t.name));
+    watch.begin_window();
     let started = Instant::now();
     let driven = drive(req, &ctx, watch, progress);
     let (peak_bytes, retire) = launcher.finish();
@@ -86,7 +87,7 @@ fn drive(
     watch: &LoadWatch,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Driven {
-    let over_full = || watch.seen().over_full;
+    let over_full = || watch.window().over_full;
     if let Some(r) = NextestRunner::of(&ctx.run.kind) {
         driver::drive(&r, ctx, req.filter, &over_full, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
