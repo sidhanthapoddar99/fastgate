@@ -258,13 +258,18 @@ fn pick(model: &Model, traces: &[PathTrace]) -> BTreeMap<String, Vec<Reason>> {
         let r = reaches
             .entry(owner.as_str())
             .or_insert_with(|| reach(model, owner));
-        let found = r.followed.iter().map(|(n, via)| (n, via, false));
-        let found = found.chain(r.direct.iter().map(|(n, via)| (n, via, true)));
-        for (name, via, direct) in found {
+        let found = r.followed.keys().map(|n| (n, false));
+        let found = found.chain(r.direct.keys().map(|n| (n, true)));
+        for (name, direct) in found {
             if !model.targets.contains_key(name) {
                 continue;
             }
-            let (rule, owner, via) = (rule.clone(), owner.clone(), via.clone());
+            let via = if direct {
+                r.direct_chain(name)
+            } else {
+                r.chain(name)
+            };
+            let (rule, owner) = (rule.clone(), owner.clone());
             let why = if direct {
                 Why::Selects { rule, owner, via }
             } else {

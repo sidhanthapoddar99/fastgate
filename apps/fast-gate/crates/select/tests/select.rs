@@ -329,3 +329,31 @@ fn a_fallback_or_full_run_with_no_default_target_cannot_be_checked() {
     // A change that reaches the affected target still plans it.
     assert_eq!(run(&plan(&c, &["web/a.ts"])), ["web"]);
 }
+
+#[test]
+fn a_long_chain_of_groups_keeps_the_shortest_chain_without_quadratic_cost() {
+    const N: usize = 5_000;
+    let mut m = M::new().owner(&["x/**"], "g0");
+    for i in 0..N {
+        let next = if i + 1 == N {
+            "t".to_string()
+        } else {
+            format!("g{}", i + 1)
+        };
+        m = m.reaches(&format!("g{i}"), &[&next]);
+    }
+    // A shortcut from the owner, so the shortest chain is two steps long.
+    m = m.reaches("g0", &["g1", "g4999"]).target("t");
+    let c = m.compile();
+    let start = std::time::Instant::now();
+    let p = plan(&c, &["x/a"]);
+    let took = start.elapsed();
+    assert_eq!(run(&p), ["t"]);
+    assert!(
+        matches!(&p.run[0].reasons[0].why, Why::Owner { via, .. } if via == &["g4999", "t"]),
+        "{:?}",
+        p.run[0].reasons[0]
+    );
+    // One predecessor per name is linear; a chain copied at every name was ~12.5 million steps.
+    assert!(took.as_millis() < 1_000, "took {took:?}");
+}
