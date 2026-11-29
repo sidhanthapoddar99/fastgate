@@ -340,7 +340,7 @@ fn tsc_uses_the_checks_inventory_for_installed_project_diagnostics() {
         r#"
 if [ "$1" = --version ]; then echo 'Version 7.0.2'; exit 0; fi
 case "$*" in
-  *--listFilesOnly*) echo "$(pwd)/a.ts"; exit 0 ;;
+  *--listFilesOnly*) printf '%s\n' "$(pwd)/a.ts" "$(pwd)/node_modules/lib/index.d.ts"; exit 0 ;;
 esac
 echo "node_modules/lib/index.d.ts(1,1): error TS2322: incompatible type"
 printf '%s\n' "$(pwd)/a.ts" "$(pwd)/node_modules/lib/index.d.ts"
@@ -369,4 +369,36 @@ fn a_linked_config_cannot_certify_a_check() {
             .contains("not a regular config file")
     );
     assert!(p.calls().is_empty());
+}
+
+#[test]
+fn tsc_rejects_missing_dependencies_and_malformed_inventory_records() {
+    let p = Project::new(
+        Tool::Tsc,
+        &[("app/a.ts", ""), ("app/node_modules/lib/index.d.ts", "")],
+    );
+    p.set(
+        "fake.sh",
+        r#"
+if [ "$1" = --version ]; then echo 'Version 7.0.2'; exit 0; fi
+echo "$(pwd)/a.ts"
+case "$*" in
+  *--listFilesOnly*) echo "$(pwd)/node_modules/lib/index.d.ts" ;;
+  *) if [ "$(cat state)" = malformed ]; then
+       echo "$(pwd)/node_modules/lib/index.d.ts(0,1): error TS2322: bad location"
+     fi ;;
+esac
+"#,
+    );
+    for state in ["missing", "malformed"] {
+        p.set("state", state);
+        let result = p.run(&p.unit(Tool::Tsc, &[], &[]));
+        assert_eq!(
+            result.status(),
+            Status::NotRun,
+            "{state}: {:?}",
+            result.problems()
+        );
+        assert_eq!(codes(&result), ["FG9004"]);
+    }
 }

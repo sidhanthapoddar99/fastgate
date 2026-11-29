@@ -30,8 +30,10 @@ fn checked(
     watch: &mut Watch,
     result: &UnitResult,
 ) -> invoke::Result<Evidence> {
-    if unit.tool == Tool::Mypy {
-        return mypy(unit, ctx, argv, paths, result);
+    match unit.tool {
+        Tool::Mypy => return mypy(unit, ctx, argv, paths, result),
+        Tool::Tsc => return tsc(unit, ctx, argv, watch, result),
+        _ => {}
     }
     let files = checked_files(unit, ctx, argv, paths)?;
     watch.extend(unit, ctx, &files)?;
@@ -44,25 +46,24 @@ fn checked(
         _ => paths.given.clone(),
     };
     let report = invoke::check(unit, ctx, argv, &given)?;
-    let deps = match unit.tool {
-        Tool::Ruff | Tool::Tsc => check_inventory(unit, ctx, &files, &report)?,
-        _ => Vec::new(),
-    };
-    verified(unit, result, files, report, &deps)
+    if unit.tool == Tool::Ruff {
+        verify_ruff(unit, ctx, &files, &report.sources)?;
+    }
+    verified(unit, result, files, report, &[])
 }
 
-fn check_inventory(
+fn verify_ruff(
     unit: &Unit,
     ctx: &Ctx<'_>,
     files: &[String],
-    report: &crate::parse::Report,
-) -> invoke::Result<Vec<String>> {
+    reported: &[String],
+) -> invoke::Result<()> {
     let cwd = unit.cwd(ctx.root);
     let place = Place {
         root: ctx.root,
         cwd: &cwd,
     };
-    let checked = inputs::listed(unit.tool, &report.sources.join("\n"), place)
+    let checked = inputs::listed(unit.tool, &reported.join("\n"), place)
         .map_err(|_| invoke::unreadable(unit, "could not verify the reported checks"))?;
     if checked != files {
         return Err(invoke::unreadable(
@@ -70,11 +71,62 @@ fn check_inventory(
             "did not report checks on every discovered input",
         ));
     }
-    if unit.tool == Tool::Tsc {
-        return inputs::diagnostic_paths(&report.sources, &report.findings, place)
-            .map_err(|why| invoke::unreadable(unit, why));
+    Ok(())
+}
+
+fn tsc(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    watch: &mut Watch,
+    result: &UnitResult,
+) -> invoke::Result<Evidence> {
+    let cwd = unit.cwd(ctx.root);
+    let place = Place {
+        root: ctx.root,
+        cwd: &cwd,
+    };
+    let before = tsc_preflight(unit, ctx, argv, place)?;
+    let files = inputs::listed(unit.tool, &before.join("\n"), place)
+        .map_err(|why| invoke::unreadable(unit, &why))?;
+    if files.is_empty() {
+        return Err(invoke::error(
+            &code::NO_FILES,
+            format!("{}: TypeScript listed no project source", unit.name),
+        ));
     }
-    Ok(Vec::new())
+    watch.extend(unit, ctx, &files)?;
+    let report = invoke::check(unit, ctx, argv, &[])?;
+    let after = inputs::tsc_inventory(report.sources.iter().map(String::as_str), place)
+        .map_err(|why| invoke::unreadable(unit, why))?;
+    if before != after {
+        return Err(invoke::unreadable(
+            unit,
+            "the check and preflight inventories differ",
+        ));
+    }
+    let deps = inputs::diagnostic_paths(&after, &report.findings, place)
+        .map_err(|why| invoke::unreadable(unit, why))?;
+    verified(unit, result, files, report, &deps)
+}
+
+fn tsc_preflight(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    grant: &Argv,
+    place: Place<'_>,
+) -> invoke::Result<Vec<String>> {
+    let mut args = grant.words(&unit.args, &[]);
+    args.retain(|arg| arg != "--listFiles");
+    args.push("--listFilesOnly".into());
+    let out = invoke::call(unit, ctx, &args, &grant.env)?;
+    if out.code != Some(0) || !out.stderr.is_empty() {
+        return Err(invoke::unreadable(
+            unit,
+            "the TypeScript preflight did not return a complete inventory",
+        ));
+    }
+    inputs::tsc_inventory(out.stdout.lines(), place).map_err(|why| invoke::unreadable(unit, why))
 }
 
 fn mypy(
@@ -156,12 +208,6 @@ fn listed_files(
 ) -> invoke::Result<Vec<String>> {
     let args = match unit.tool.discovery() {
         Discovery::Lists(words) => discovery_args(words, unit, grant, paths),
-        Discovery::ProjectFile => {
-            let mut args = grant.words(&unit.args, &[]);
-            args.retain(|arg| arg != "--listFiles");
-            args.push("--listFilesOnly".into());
-            args
-        }
         _ => return Ok(paths.tree.clone()),
     };
     let out = invoke::call(unit, ctx, &args, &grant.env)?;
