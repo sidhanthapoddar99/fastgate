@@ -66,9 +66,10 @@ impl Store {
     /// Reads each lease's cgroup CPU time again.
     fn refresh(&self, leases: &mut [Live]) {
         for l in leases {
-            let slice = self.launch_record(l.lease.run()).and_then(|r| r.slice_dir);
-            l.cpu_usec = slice
-                .and_then(|dir| machine::usage(&dir))
+            l.cpu_usec = l
+                .slice
+                .as_deref()
+                .and_then(machine::usage)
                 .and_then(|u| u.cpu_usec);
         }
     }

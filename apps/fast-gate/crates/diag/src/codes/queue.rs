@@ -215,6 +215,19 @@ the run's result stands.",
     next: Some("fast-gate queue exec --help"),
 };
 
+pub const ESTIMATE_ABOVE: Code = Code {
+    id: "FG8021",
+    exit: ExitClass::Failed,
+    title: "a run's memory estimate is above the most it could be granted",
+    explain: "A run's memory ask came from what its target's recent runs measured, and that \
+estimate is more than fast-gate could ever grant it here: its budget, its project's share, or a \
+cgroup above it. Refusing would lock the target out for good, because no new run could replace the \
+measurement, so the ask was lowered to that most. The run waits until it can run alone with it. This \
+is a warning; if the run then runs out of memory, give fast-gate more of the machine in the global \
+config, or the target less to do.",
+    next: Some("fast-gate queue"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -236,4 +249,5 @@ pub const ALL: &[&Code] = &[
     &BAD_ASK,
     &ASKS_MORE,
     &LEFT_BEHIND,
+    &ESTIMATE_ABOVE,
 ];

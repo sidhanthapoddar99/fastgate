@@ -1,0 +1,196 @@
+//! The cgroups above a process: which of them limit its memory, the room each leaves now, and the
+//! limits a run's scope must carry when its slice sits outside them. A limit file that cannot be
+//! read is an error, never "no limit": admission would then pass on evidence it does not have.
+
+use super::{CGROUP_ROOT, cgroup_dir, parse, unreadable};
+use std::path::{Path, PathBuf};
+
+/// A cgroup's memory limit, and what it holds now that the kernel cannot simply drop:
+/// `memory.current` less the inactive page cache, which it gives back on demand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CgroupMemory {
+    pub max: u64,
+    pub used: u64,
+}
+
+impl CgroupMemory {
+    /// The memory the limit leaves free now.
+    pub fn room(&self) -> u64 {
+        self.max.saturating_sub(self.used)
+    }
+}
+
+/// The memory limit of the cgroup at `dir` and its use now. `None` when it sets no limit, has no
+/// memory controller, or is gone.
+pub fn memory(dir: &Path) -> fast_gate_diag::Result<Option<CgroupMemory>> {
+    let max_file = dir.join("memory.max");
+    let Some(text) = read_opt(&max_file)? else {
+        return Ok(None);
+    };
+    let Some(max) = parse::limit(&text).ok_or_else(|| unreadable(&max_file, "not a limit"))? else {
+        return Ok(None);
+    };
+    let current_file = dir.join("memory.current");
+    let Some(current) = read_opt(&current_file)? else {
+        return Ok(None);
+    };
+    let current =
+        parse::count(&current).ok_or_else(|| unreadable(&current_file, "not a byte count"))?;
+    let stat_file = dir.join("memory.stat");
+    let Some(stat) = read_opt(&stat_file)? else {
+        return Ok(None);
+    };
+    let inactive = parse::keyed(&stat, "inactive_file")
+        .ok_or_else(|| unreadable(&stat_file, "no `inactive_file`"))?;
+    Ok(Some(CgroupMemory {
+        max,
+        used: current.saturating_sub(inactive),
+    }))
+}
+
+/// The CPU quota of the cgroup at `dir`, as a percentage of one CPU rounded up, or `None` when it
+/// sets none, has no CPU controller, or is gone.
+pub fn cpu_quota(dir: &Path) -> fast_gate_diag::Result<Option<u64>> {
+    let file = dir.join("cpu.max");
+    let Some(text) = read_opt(&file)? else {
+        return Ok(None);
+    };
+    let mut words = text.split_whitespace();
+    let (quota, period) = (words.next(), words.next().map(str::parse::<u64>));
+    match (quota, period) {
+        (Some("max"), Some(Ok(_))) => Ok(None),
+        (Some(q), Some(Ok(period))) if period > 0 => {
+            let quota: u64 = q.parse().map_err(|_| unreadable(&file, "not a quota"))?;
+            Ok(Some((quota * 100).div_ceil(period)))
+        }
+        _ => Err(unreadable(&file, "not `<quota> <period>`")),
+    }
+}
+
+/// The cgroup folder this process runs in.
+pub fn own() -> fast_gate_diag::Result<PathBuf> {
+    let file = Path::new("/proc/self/cgroup");
+    let text = std::fs::read_to_string(file).map_err(|e| unreadable(file, &e.to_string()))?;
+    let rel = parse::cgroup_path(&text).ok_or_else(|| unreadable(file, "no cgroup v2 line"))?;
+    Ok(cgroup_dir(rel))
+}
+
+/// `dir` and every cgroup above it, up to the root, deepest first.
+pub fn ancestors(dir: &Path) -> Vec<PathBuf> {
+    let root = Path::new(CGROUP_ROOT);
+    dir.ancestors()
+        .take_while(|d| d.starts_with(root))
+        .map(Path::to_path_buf)
+        .collect()
+}
+
+/// The cgroups above this process, its own included, that limit its memory, deepest first.
+pub fn bounds() -> fast_gate_diag::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for dir in ancestors(&own()?) {
+        if memory(&dir)?.is_some() {
+            out.push(dir);
+        }
+    }
+    Ok(out)
+}
+
+/// The limits a run's scope must carry so the caller's limits still bind it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Lids {
+    /// The least room any limit outside the run's slice leaves now.
+    pub memory: Option<u64>,
+    /// The least CPU quota outside the run's slice, in percent of one CPU.
+    pub cpu_percent: Option<u64>,
+}
+
+/// The limits on the cgroups above `own` that are not above `slice`: a run whose slice sits beside
+/// a capped scope or service escapes that cap, so its scope takes the room the cap leaves and the
+/// cap's CPU quota.
+pub fn lids_outside(own: &Path, slice: &Path) -> fast_gate_diag::Result<Lids> {
+    let mut lids = Lids::default();
+    for dir in ancestors(own).into_iter().filter(|d| !slice.starts_with(d)) {
+        if let Some(m) = memory(&dir)? {
+            lids.memory = Some(lids.memory.map_or(m.room(), |r| r.min(m.room())));
+        }
+        if let Some(q) = cpu_quota(&dir)? {
+            lids.cpu_percent = Some(lids.cpu_percent.map_or(q, |p| p.min(q)));
+        }
+    }
+    Ok(lids)
+}
+
+/// A file's text, or `None` when it is not there.
+fn read_opt(file: &Path) -> fast_gate_diag::Result<Option<String>> {
+    match std::fs::read_to_string(file) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(unreadable(file, &e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("temp");
+        for (name, text) in files {
+            std::fs::write(dir.path().join(name), text).expect("write");
+        }
+        dir
+    }
+
+    #[test]
+    fn room_leaves_out_cache_the_kernel_can_drop() {
+        let g = group(&[
+            ("memory.max", "1000\n"),
+            ("memory.current", "900\n"),
+            ("memory.stat", "anon 300\ninactive_file 500\n"),
+        ]);
+        let m = memory(g.path()).expect("reads").expect("a limit");
+        assert_eq!((m.max, m.used, m.room()), (1000, 400, 600));
+        let free = group(&[("memory.max", "max\n"), ("memory.current", "9\n")]);
+        assert_eq!(memory(free.path()).expect("reads"), None);
+        assert_eq!(memory(&g.path().join("gone")).expect("reads"), None);
+    }
+
+    #[test]
+    fn a_limit_that_cannot_be_read_is_an_error_not_no_limit() {
+        let bad = group(&[("memory.max", "lots\n")]);
+        assert!(memory(bad.path()).is_err());
+        let dir = tempfile::tempdir().expect("temp");
+        std::fs::create_dir(dir.path().join("memory.max")).expect("a folder in its place");
+        assert!(
+            memory(dir.path()).is_err(),
+            "a read error is not an absent limit"
+        );
+        let no_stat = group(&[
+            ("memory.max", "1000\n"),
+            ("memory.current", "900\n"),
+            ("memory.stat", "anon 300\n"),
+        ]);
+        assert!(memory(no_stat.path()).is_err());
+    }
+
+    #[test]
+    fn a_cpu_quota_reads_as_a_percentage() {
+        let half = group(&[("cpu.max", "50000 100000\n")]);
+        assert_eq!(cpu_quota(half.path()).expect("reads"), Some(50));
+        let none = group(&[("cpu.max", "max 100000\n")]);
+        assert_eq!(cpu_quota(none.path()).expect("reads"), None);
+        let bad = group(&[("cpu.max", "half\n")]);
+        assert!(cpu_quota(bad.path()).is_err());
+    }
+
+    #[test]
+    fn this_process_reads_its_bounds() {
+        let own = own().expect("a cgroup v2 line");
+        assert!(
+            ancestors(&own)
+                .last()
+                .is_some_and(|r| r == Path::new(CGROUP_ROOT))
+        );
+        bounds().expect("the cgroup chain reads");
+    }
+}

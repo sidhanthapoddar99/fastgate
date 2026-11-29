@@ -1,12 +1,17 @@
 //! Asking for a share of the machine: take a lease now if the plan grants one, else wait in the
 //! queue with a ticket until it does.
 
+mod estimate;
+mod plan;
 mod within;
+
+use plan::above_bound;
+pub use plan::plan;
 
 use crate::lease::{self, Lease};
 use crate::machine::{self, Machine};
 use crate::model::{self, Ask, Cap, Class, Grant, Limits, Priority, RunId, Ticket, Who, now_ms};
-use crate::schedule::{self, HoldBy, Plan, Reason, Verdict, Waiter};
+use crate::schedule::{self, Bound, HoldBy, Plan, Reason, Verdict, Waiter};
 use crate::store::{Admission, Scan, Store, TicketFile};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use std::path::PathBuf;
@@ -102,11 +107,11 @@ impl Queue {
         Ok(machine)
     }
 
-    /// The memory this process's cgroups leave room for; none on a fixed machine.
-    fn cgroup_room(&self) -> fast_gate_diag::Result<Option<u64>> {
+    /// The cgroups above this process that limit its memory; none on a fixed machine.
+    fn bounds(&self) -> fast_gate_diag::Result<Vec<PathBuf>> {
         match &self.probe {
-            Probe::Live => machine::cgroup_room(),
-            Probe::Fixed(_) => Ok(None),
+            Probe::Live => machine::cgroup::bounds(),
+            Probe::Fixed(_) => Ok(Vec::new()),
         }
     }
 
@@ -229,10 +234,12 @@ impl Queue {
             },
             ask: req.ask,
             cap: req.cap,
-            cgroup_room: self.cgroup_room()?,
+            bounds: self.bounds()?,
             asked_at_ms: now_ms(),
         };
-        match schedule::never_fits(&budget, &machine, &ticket) {
+        let never = schedule::never_fits(&budget, &machine, &ticket)
+            .map_or_else(|| above_bound(&ticket), |why| Ok(Some(why)))?;
+        match never {
             Some(why) => Err(Box::new(
                 Diagnostic::error(
                     &code::NEVER_FITS,
@@ -290,36 +297,6 @@ impl Queue {
         drop(file);
         Ok(Lease::held(self, record, held, started.elapsed()))
     }
-}
-
-/// The plan for the queue as `scan` read it, with `tickets` waiting and the holds applied.
-pub fn plan(
-    limits: &Limits,
-    machine: &Machine,
-    scan: &Scan,
-    tickets: Vec<Ticket>,
-) -> fast_gate_diag::Result<Plan> {
-    let budget = limits.budget(machine)?;
-    let waiters: Vec<Waiter> = tickets
-        .into_iter()
-        .map(|ticket| {
-            let held = if scan.holds.runs.contains(&ticket.run) {
-                Some(HoldBy::Run)
-            } else if scan.holds.projects.contains(&ticket.who.project) {
-                Some(HoldBy::Project)
-            } else {
-                None
-            };
-            Waiter { ticket, held }
-        })
-        .collect();
-    Ok(schedule::plan(
-        &budget,
-        machine,
-        &scan.leases,
-        &waiters,
-        now_ms(),
-    ))
 }
 
 /// The budget in one line, for messages.

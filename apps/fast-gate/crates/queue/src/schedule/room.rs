@@ -6,7 +6,8 @@
 //!   the excess, so a browser or another agent shrinks what is admitted. Outside CPU is measured
 //!   over the last few seconds, as the sampler sets it.
 //! - the live floor: available memory now, less what granted runs have not taken yet, must stay
-//!   above the floor after the ask.
+//!   at or above the floor and the memory reserve after the ask, because the reserve is memory
+//!   that stays free for work outside fast-gate.
 
 use super::{Live, Reason};
 use crate::machine::Machine;
@@ -62,7 +63,7 @@ impl Room {
             ledger_threads: i64::from(budget.threads) - held_threads,
             memory: as_i64(budget.memory) - held_memory - over_memory,
             live: as_i64(machine.memory_available) - unstarted,
-            floor: as_i64(budget.floor),
+            floor: as_i64(budget.floor.max(budget.reserve_memory)),
             lane_threads: i64::from(budget.lane_threads),
             lane_total: i64::from(budget.lane_threads),
             edit_waiting: 0,
@@ -113,31 +114,45 @@ impl Room {
                 free: memory.max(0) as u64,
             });
         }
+        let threads = threads.min(self.share_fits(t)?);
         let threads = self.slot_threads(t, threads.min(i64::from(t.ask.threads_max)))?;
         self.claims_fit(t)?;
         Ok(threads as u32)
     }
 
-    /// The threads and memory `t` may take: the room, less the free edit lane for a suite, and
-    /// no more than its project's cap leaves. Load outside fast-gate shrinks a suite's threads,
-    /// but not the edit lane's: one more test on a busy machine costs little, and the edit loop
-    /// must never starve. Memory has no such exception.
+    /// The threads and memory `t` may take of the room every run shares: the room, less the free
+    /// edit lane for a suite. Load outside fast-gate shrinks a suite's threads, but not the edit
+    /// lane's: one more test on a busy machine costs little, and the edit loop must never starve.
+    /// Memory has no such exception.
     fn free_for(&self, t: &Ticket) -> (i64, i64) {
-        let (mut threads, mut memory) = match t.who.class {
+        match t.who.class {
             Class::Edit => (self.edit_threads(), self.memory),
             Class::Suite => (
                 self.threads - self.lane_threads.max(0),
                 self.memory - self.lane_memory.max(0),
             ),
-        };
+        }
+    }
+
+    /// The threads `t`'s project's share leaves it, unbounded without a cap, or why the share
+    /// stops it.
+    fn share_fits(&self, t: &Ticket) -> Result<i64, Reason> {
         let (used_t, used_m) = self.projects.get(&t.who.project).copied().unwrap_or((0, 0));
-        if let Some(cap) = t.cap.threads {
-            threads = threads.min(i64::from(cap) - used_t);
+        let threads = t.cap.threads.map_or(i64::MAX, |c| i64::from(c) - used_t);
+        let memory = t.cap.memory.map_or(i64::MAX, |c| as_i64(c) - used_m);
+        if threads < i64::from(t.ask.threads_min) {
+            return Err(Reason::ShareThreads {
+                need: t.ask.threads_min,
+                free: threads.max(0) as u32,
+            });
         }
-        if let Some(cap) = t.cap.memory {
-            memory = memory.min(as_i64(cap) - used_m);
+        if memory < as_i64(t.ask.memory) {
+            return Err(Reason::ShareMemory {
+                need: t.ask.memory,
+                free: memory.max(0) as u64,
+            });
         }
-        (threads, memory)
+        Ok(threads)
     }
 
     /// The threads an edit run may take: the room outside the lane and the free lane, which load

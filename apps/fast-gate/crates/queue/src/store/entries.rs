@@ -87,15 +87,16 @@ impl Store {
         let now = now_ms();
         let mut scan = Scan::default();
         for (path, lease, _) in self.entries::<Lease>("leases", &mut scan)? {
-            let used = self
-                .launch_of(&path)
-                .and_then(|r| r.slice_dir)
-                .and_then(|dir| crate::machine::usage(&dir));
+            let slice = self.launch_of(&path).and_then(|r| r.slice_dir);
+            // A claim follows the slice of the run it is part of, whose use that run counts.
+            let own = slice.as_deref().filter(|_| !lease.ticket.ask.claims_only());
+            let used = own.and_then(crate::machine::usage);
             scan.leases.push(Live {
                 age_ms: now.saturating_sub(lease.grant.at_ms),
                 memory_now: used.as_ref().map(|u| u.memory),
                 cpu_usec: used.and_then(|u| u.cpu_usec),
                 cpu_threads: None,
+                slice: own.map(Path::to_path_buf),
                 lease,
             });
         }
@@ -223,5 +224,78 @@ pub(crate) fn remove(path: &Path) -> fast_gate_diag::Result<()> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(io(path, "removed", &e)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Ask, Cap, Class, Grant, Priority, Who};
+    use crate::store::LaunchRecord;
+
+    fn lease(run: &str, threads: u32, memory: u64) -> Lease {
+        Lease {
+            ticket: Ticket {
+                format: FORMAT,
+                run: RunId::new(run).expect("id"),
+                who: Who {
+                    project: "p".into(),
+                    worktree: PathBuf::from("/w"),
+                    target: "t".into(),
+                    class: Class::Edit,
+                    priority: Priority::Normal,
+                    pid: 1,
+                    pid_start: 1,
+                },
+                ask: Ask {
+                    threads_min: threads,
+                    threads_max: threads,
+                    memory,
+                    slots: Default::default(),
+                    locks: Default::default(),
+                },
+                cap: Cap::default(),
+                bounds: Vec::new(),
+                asked_at_ms: 0,
+            },
+            grant: Grant {
+                threads,
+                memory,
+                at_ms: 0,
+            },
+            cgroup: None,
+        }
+    }
+
+    #[test]
+    fn a_claim_in_a_runs_slice_leaves_the_slices_use_to_the_run() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let slice = dir.path().join("app-fastgate_r.slice");
+        std::fs::create_dir(&slice).expect("slice");
+        std::fs::write(slice.join("memory.current"), "1073741824\n").expect("write");
+        std::fs::write(slice.join("memory.stat"), "inactive_file 0\n").expect("write");
+        let a = store.admission().expect("lock");
+        let mut record = LaunchRecord::admitted();
+        record.slice_dir = Some(slice.clone());
+        let mut held = Vec::new();
+        for l in [lease("run", 1, 1 << 30), lease("claim", 0, 0)] {
+            held.push(store.write_lease(&a, &l).expect("lease"));
+            store.write_launch(&a, l.run(), &record).expect("record");
+        }
+        let scan = store.scan().expect("scan");
+        let live = |run: &str| {
+            let found = scan.leases.iter().find(|l| l.lease.run().as_str() == run);
+            found.expect("listed").clone()
+        };
+        assert_eq!(live("run").memory_now, Some(1 << 30));
+        assert_eq!(live("run").slice, Some(slice));
+        assert_eq!(
+            live("claim").memory_now,
+            None,
+            "the run counts its slice once"
+        );
+        assert_eq!(live("claim").slice, None);
+        assert_eq!(live("claim").charged(), 0);
     }
 }

@@ -1,3 +1,5 @@
+mod memory;
+
 use super::*;
 use crate::model::{Ask, Cap, Grant, LockMode, Priority, Slot, Who};
 use std::path::PathBuf;
@@ -42,7 +44,7 @@ fn ticket(
             locks: Default::default(),
         },
         cap: Cap::default(),
-        cgroup_room: None,
+        bounds: Vec::new(),
         asked_at_ms: at,
     }
 }
@@ -71,12 +73,17 @@ fn live(t: Ticket, threads: u32) -> Live {
         cpu_usec: None,
         cpu_threads: None,
         age_ms: 60_000,
+        slice: None,
     }
 }
 
 fn waiting(ts: Vec<Ticket>) -> Vec<Waiter> {
     ts.into_iter()
-        .map(|ticket| Waiter { ticket, held: None })
+        .map(|ticket| Waiter {
+            ticket,
+            held: None,
+            bounds: Vec::new(),
+        })
         .collect()
 }
 
@@ -203,7 +210,8 @@ fn work_outside_fast_gate_past_the_reserve_shrinks_the_room() {
 
 #[test]
 fn grants_not_yet_used_fill_fast_gates_own_ledger() {
-    let m = Machine::fixed(32, 128 * GIB, 118 * GIB);
+    // Enough is available that the reserve stays free; only the ledger stops the ask.
+    let m = Machine::fixed(32, 128 * GIB, 128 * GIB);
     let mut held = live(suite("x", "q", 0), 4);
     held.lease.grant.memory = 100 * GIB;
     held.memory_now = Some(10 * GIB);
@@ -268,7 +276,7 @@ fn a_project_cap_bounds_its_runs() {
     };
     let busy = [live(suite("x", "p", 0), 4)];
     let p = run(&machine(), &busy, vec![a]);
-    assert_eq!(reason(&p, "a"), Reason::Threads { need: 4, free: 2 });
+    assert_eq!(reason(&p, "a"), Reason::ShareThreads { need: 4, free: 2 });
 }
 
 #[test]
@@ -318,21 +326,6 @@ fn a_held_run_waits_without_a_place_and_blocks_nothing() {
     assert_eq!(granted(&p), vec![("a".into(), 8)]);
     let held = p.verdict(&RunId::new("h").expect("id"));
     assert!(matches!(held, Some(Verdict::Waits { place: 0, .. })));
-}
-
-#[test]
-fn a_young_unmeasured_lease_counts_against_the_floor() {
-    let m = Machine::fixed(32, 128 * GIB, 20 * GIB);
-    let mut young = live(suite("x", "q", 0), 4);
-    young.lease.grant.memory = 18 * GIB;
-    young.memory_now = None;
-    young.age_ms = 1_000;
-    let one = || ticket("a", "p", Class::Edit, (1, 2), 1, 0);
-    let p = run(&m, &[young.clone()], vec![one()]);
-    assert!(matches!(reason(&p, "a"), Reason::Floor { .. }));
-    young.age_ms = SETTLE_MS;
-    let p = run(&m, &[young], vec![one()]);
-    assert_eq!(granted(&p).len(), 1);
 }
 
 #[test]

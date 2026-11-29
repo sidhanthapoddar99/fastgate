@@ -1,6 +1,7 @@
 //! The machine's live state: its threads, its memory, what is free now, its load and pressure,
 //! and the cgroup limits above a process. Linux only: elsewhere the probe is an error, never a guess.
 
+pub mod cgroup;
 mod parse;
 pub mod procs;
 
@@ -11,7 +12,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 /// What the probe read. Every process on the machine reads the same host files, so they all plan
-/// from the same numbers; a cgroup limit on one process is that process's own [`cgroup_room`].
+/// from the same numbers; a cgroup limit on one process binds that process alone, and [`cgroup`] reads it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Machine {
     /// The threads this process may run on, which honours CPU affinity and a cgroup CPU quota.
@@ -66,8 +67,8 @@ pub fn probe() -> fast_gate_diag::Result<Machine> {
         load1: parse::load1(&loadavg)
             .ok_or_else(|| unreadable(Path::new(LOADAVG), "no load average"))?,
         busy_threads: 0.0,
-        cpu_some10: pressure("/proc/pressure/cpu", "some"),
-        memory_full10: pressure("/proc/pressure/memory", "full"),
+        cpu_some10: pressure(Path::new("/proc/pressure/cpu"), "some")?,
+        memory_full10: pressure(Path::new("/proc/pressure/memory"), "full")?,
     })
 }
 
@@ -79,31 +80,20 @@ pub fn cpu_ticks() -> fast_gate_diag::Result<CpuTicks> {
     parse::cpu_stat(&text).ok_or_else(|| unreadable(Path::new(STAT), "no `cpu` line with 8 fields"))
 }
 
-/// A pressure reading, or `None` on a kernel built without pressure accounting.
-fn pressure(file: &str, line: &str) -> Option<f64> {
-    let text = std::fs::read_to_string(file).ok()?;
+/// A pressure reading, or `None` on a kernel built without pressure accounting. A file that is
+/// there but cannot be read or understood is an error: the pressure stop would be off unseen.
+fn pressure(file: &Path, line: &str) -> fast_gate_diag::Result<Option<f64>> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(unreadable(file, &e.to_string())),
+    };
     parse::pressure_avg10(&text, line)
+        .map(Some)
+        .ok_or_else(|| unreadable(file, &format!("no `{line}` line with `avg10`")))
 }
 
-/// The memory the cgroups above this process leave room for: the smallest of each ancestor's
-/// `memory.max` minus its `memory.current`. `None` when no ancestor sets a limit.
-pub fn cgroup_room() -> fast_gate_diag::Result<Option<u64>> {
-    let file = Path::new("/proc/self/cgroup");
-    let text = read(file)?;
-    let rel = parse::cgroup_path(&text).ok_or_else(|| unreadable(file, "no cgroup v2 line"))?;
-    let mut room: Option<u64> = None;
-    let mut dir = cgroup_dir(rel);
-    loop {
-        if let Some(r) = limit_room(&dir)? {
-            room = Some(room.map_or(r, |old| old.min(r)));
-        }
-        if dir == Path::new(CGROUP_ROOT) || !dir.pop() {
-            return Ok(room);
-        }
-    }
-}
-
-const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+pub(crate) const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
 /// The cgroup folder this process runs in, or `None` without cgroup v2.
 pub fn own_cgroup() -> Option<PathBuf> {
@@ -114,19 +104,6 @@ pub fn own_cgroup() -> Option<PathBuf> {
 /// The folder of a cgroup path such as `/user.slice/x.scope`.
 pub fn cgroup_dir(rel: &str) -> PathBuf {
     Path::new(CGROUP_ROOT).join(rel.trim_start_matches('/'))
-}
-
-/// `memory.max - memory.current` in `dir`, or `None` when it sets no limit or has no memory files.
-fn limit_room(dir: &Path) -> fast_gate_diag::Result<Option<u64>> {
-    let max_file = dir.join("memory.max");
-    let Ok(text) = std::fs::read_to_string(&max_file) else {
-        return Ok(None);
-    };
-    let Some(max) = parse::limit(&text).ok_or_else(|| unreadable(&max_file, "not a limit"))? else {
-        return Ok(None);
-    };
-    let current = read_count(&dir.join("memory.current"))?;
-    Ok(Some(max.saturating_sub(current)))
 }
 
 /// What a cgroup holds now: its memory, its peak and its CPU time. `None` once the cgroup is gone.
@@ -162,10 +139,6 @@ pub fn usage(dir: &Path) -> Option<Usage> {
     })
 }
 
-fn read_count(file: &Path) -> fast_gate_diag::Result<u64> {
-    parse::count(&read(file)?).ok_or_else(|| unreadable(file, "not a byte count"))
-}
-
 fn read(file: &Path) -> fast_gate_diag::Result<String> {
     std::fs::read_to_string(file).map_err(|e| unreadable(file, &e.to_string()))
 }
@@ -187,7 +160,20 @@ mod tests {
         assert!(m.threads >= 1);
         assert!(m.memory_total >= m.memory_available);
         assert!(m.memory_available > 0);
-        cgroup_room().expect("the cgroup chain reads");
+    }
+
+    #[test]
+    fn pressure_that_cannot_be_understood_is_an_error() {
+        let dir = tempfile::tempdir().expect("temp");
+        let file = dir.path().join("memory");
+        assert_eq!(pressure(&file, "full").expect("absent is fine"), None);
+        std::fs::write(&file, "some avg10=1.5 avg60=0 avg300=0 total=1\n").expect("write");
+        assert!(
+            pressure(&file, "full").is_err(),
+            "a missing line is not zero pressure"
+        );
+        std::fs::write(&file, "full avg10=2.50 avg60=0 avg300=0 total=1\n").expect("write");
+        assert_eq!(pressure(&file, "full").expect("reads"), Some(2.5));
     }
 
     #[test]

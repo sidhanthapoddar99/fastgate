@@ -210,7 +210,14 @@ fn time_to_free(ends: &[(Option<u64>, u32, u64)], threads: u64, memory: u64) -> 
 /// Why a run waits, in one line.
 pub fn reason_text(r: &Reason) -> String {
     match r {
-        Reason::Memory { .. } | Reason::Floor { .. } | Reason::Cgroup { .. } => memory_text(r),
+        Reason::Memory { .. }
+        | Reason::Floor { .. }
+        | Reason::Cgroup { .. }
+        | Reason::ShareMemory { .. } => memory_text(r),
+        Reason::Unprobed { why } => format!("a cgroup above it could not be read: {why}"),
+        Reason::ShareThreads { need, free } => {
+            format!("it needs {need} threads and its project's share leaves {free}")
+        }
         Reason::Held { by: HoldBy::Run } => {
             "it is held; `fast-gate queue release` lets it start".into()
         }
@@ -254,15 +261,20 @@ fn memory_text(r: &Reason) -> String {
             floor,
             need,
         } => format!(
-            "{} is available; with its {} that leaves less than the floor of {}",
+            "{} is available; with its {} that leaves less than the {} kept free",
             bytes(*available),
             bytes(*need),
             bytes(*floor)
         ),
         Reason::Cgroup { need, room } => format!(
-            "it needs {} and its own cgroup leaves {}",
+            "it needs {} and a cgroup above it leaves {}, after the runs under it",
             bytes(*need),
             bytes(*room)
+        ),
+        Reason::ShareMemory { need, free } => format!(
+            "it needs {} and its project's share leaves {}",
+            bytes(*need),
+            bytes(*free)
         ),
         _ => String::new(),
     }

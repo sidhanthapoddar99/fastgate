@@ -81,7 +81,10 @@
             "behind-lock",
             "behind-starved",
             "damaged",
-            "stalled"
+            "stalled",
+            "unprobed",
+            "share-threads",
+            "share-memory"
           ]
         }
       }

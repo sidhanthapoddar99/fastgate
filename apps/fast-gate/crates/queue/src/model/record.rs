@@ -155,9 +155,10 @@ pub struct Ticket {
     pub ask: Ask,
     #[serde(default)]
     pub cap: Cap,
-    /// The memory the asking process's own cgroup leaves room for, when a limit binds it.
+    /// The cgroups above the asking process that limit its memory, deepest first. The room each
+    /// leaves is read again at every plan, never kept here, because it changes as runs come and go.
     #[serde(default)]
-    pub cgroup_room: Option<u64>,
+    pub bounds: Vec<PathBuf>,
     pub asked_at_ms: u64,
 }
 

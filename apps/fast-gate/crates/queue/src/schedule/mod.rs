@@ -6,15 +6,19 @@
 
 mod order;
 mod room;
+mod walk;
 
 pub use order::starved;
 pub use room::PRESSURE_STOP;
 
 use crate::machine::Machine;
-use crate::model::{Budget, Class, Lease, RunId, Ticket};
+use crate::machine::cgroup::CgroupMemory;
+use crate::model::{Budget, Cap, Class, Lease, RunId, Ticket};
 use room::Room;
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use walk::{Walk, spent_under};
 
 /// A lease that is alive, with what its cgroup measures now when it names one.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,11 +32,9 @@ pub struct Live {
     pub cpu_threads: Option<f64>,
     /// How long ago it was granted.
     pub age_ms: u64,
+    /// The cgroup folder of its slice, when it has one.
+    pub slice: Option<PathBuf>,
 }
-
-/// How long an unmeasured grant counts as not yet taken up against the live floor: about the time
-/// a run takes to load its first programs into memory.
-pub const SETTLE_MS: u64 = 30_000;
 
 impl Live {
     /// What the lease counts for in fast-gate's ledger: its grant, or more if it uses more.
@@ -41,22 +43,40 @@ impl Live {
     }
 
     /// The part of its grant the run has not taken up yet, which available memory does not show.
-    /// Unmeasured, a young grant counts whole and an old one not at all, because by then its use
-    /// is in the machine's numbers.
+    /// Unmeasured, the whole grant counts until the run ends: nothing shows how much of it the
+    /// run has taken, and counting it twice only makes the next run wait.
     pub fn unstarted(&self) -> u64 {
         match self.memory_now {
             Some(now) => self.lease.grant.memory.saturating_sub(now),
-            None if self.age_ms < SETTLE_MS => self.lease.grant.memory,
-            None => 0,
+            None => self.lease.grant.memory,
+        }
+    }
+
+    /// What the lease counts for against the limit of the cgroup at `bound`: what it has not
+    /// taken up yet when its slice is inside that cgroup, which counts the rest; all it is charged
+    /// when its slice sits outside, where the cgroup counts none of it.
+    pub fn charged_under(&self, bound: &Path) -> u64 {
+        match &self.slice {
+            Some(slice) if !slice.starts_with(bound) => self.charged(),
+            _ => self.unstarted(),
         }
     }
 }
 
-/// A waiting ticket, and the hold on it if there is one.
+/// A waiting ticket, the hold on it if there is one, and the limits of its bounds as read now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waiter {
     pub ticket: Ticket,
     pub held: Option<HoldBy>,
+    pub bounds: Vec<Bound>,
+}
+
+/// One cgroup that limits a waiter's memory, as read for this plan: its limit and use, or why it
+/// could not be read. A bound that is gone is left out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bound {
+    pub dir: PathBuf,
+    pub read: Result<CgroupMemory, String>,
 }
 
 /// What a hold names.
@@ -93,10 +113,25 @@ pub enum Reason {
         floor: u64,
         need: u64,
     },
-    /// The cgroup the run asked from leaves less room than it needs.
+    /// A cgroup above the process that asked leaves less room than it needs, counting the runs
+    /// already granted under it.
     Cgroup {
         need: u64,
         room: u64,
+    },
+    /// A cgroup above the process that asked could not be read, so its room is unknown.
+    Unprobed {
+        why: String,
+    },
+    /// Its project's share leaves fewer threads than it needs.
+    ShareThreads {
+        need: u32,
+        free: u32,
+    },
+    /// Its project's share leaves less memory than it needs.
+    ShareMemory {
+        need: u64,
+        free: u64,
     },
     Slot {
         name: String,
@@ -111,7 +146,8 @@ pub enum Reason {
         name: String,
         run: RunId,
     },
-    /// An earlier run has waited past the bound, and nothing passes it outside the edit lane.
+    /// An earlier run has waited past the bound for room every run shares, and nothing passes it
+    /// outside the edit lane.
     BehindStarved {
         run: RunId,
     },
@@ -172,7 +208,6 @@ impl Plan {
     }
 }
 
-/// The plan for these waiters on this machine now.
 /// How many runs each project has running.
 fn per_project(leases: &[Live]) -> BTreeMap<&str, usize> {
     let mut running: BTreeMap<&str, usize> = BTreeMap::new();
@@ -184,6 +219,7 @@ fn per_project(leases: &[Live]) -> BTreeMap<&str, usize> {
     running
 }
 
+/// The plan for these waiters on this machine now.
 pub fn plan(
     budget: &Budget,
     machine: &Machine,
@@ -208,6 +244,7 @@ pub fn plan(
         room,
         locks: BTreeMap::new(),
         starved: None,
+        spent: spent_under(leases, waiters),
     };
     let (mut entries, mut held) = (Vec::new(), Vec::new());
     let mut place = 0;
@@ -220,77 +257,33 @@ pub fn plan(
         }
         place += 1;
         let starved = order::starved(&w.ticket, now_ms, budget.starve_after_ms);
-        entries.push((w.ticket.run.clone(), walk.decide(&w.ticket, starved, place)));
+        entries.push((w.ticket.run.clone(), walk.decide(w, starved, place)));
     }
     entries.append(&mut held);
     Plan { entries }
 }
 
-/// The state of one pass over the order.
-struct Walk {
-    room: Room,
-    /// Each lock an earlier waiter waits on, with that waiter.
-    locks: BTreeMap<String, RunId>,
-    /// The first starved waiter that did not fit.
-    starved: Option<RunId>,
-}
-
-impl Walk {
-    fn decide(&mut self, t: &Ticket, starved: bool, place: usize) -> Verdict {
-        match self.check(t) {
-            Ok(threads) => {
-                self.room.take(t, threads, t.ask.memory, true);
-                Verdict::Granted {
-                    threads,
-                    memory: t.ask.memory,
-                }
-            }
-            Err(reason) => {
-                if starved && self.starved.is_none() {
-                    self.starved = Some(t.run.clone());
-                }
-                for name in t.ask.locks.keys() {
-                    self.locks.entry(name.clone()).or_insert(t.run.clone());
-                }
-                Verdict::Waits { reason, place }
-            }
-        }
+/// The most threads and memory a run of `class` under `cap` could ever be granted here, with
+/// nothing else running.
+pub fn most(budget: &Budget, machine: &Machine, class: Class, cap: Cap) -> (u32, u64) {
+    let (mut threads, mut memory) = (budget.threads, budget.memory);
+    if class == Class::Suite {
+        threads = threads.saturating_sub(budget.lane_threads);
+        memory = memory.saturating_sub(budget.lane_memory);
     }
-
-    fn check(&self, t: &Ticket) -> Result<u32, Reason> {
-        if let Some(room) = t.cgroup_room.filter(|r| *r < t.ask.memory) {
-            return Err(Reason::Cgroup {
-                need: t.ask.memory,
-                room,
-            });
-        }
-        for name in t.ask.locks.keys() {
-            if let Some(run) = self.locks.get(name) {
-                let (name, run) = (name.clone(), run.clone());
-                return Err(Reason::BehindLock { name, run });
-            }
-        }
-        let threads = self.room.fits(t)?;
-        match &self.starved {
-            Some(run) if !self.room.fits_lane(t, threads) => {
-                Err(Reason::BehindStarved { run: run.clone() })
-            }
-            _ => Ok(threads),
-        }
-    }
+    threads = cap.threads.map_or(threads, |c| c.min(threads));
+    memory = cap.memory.map_or(memory, |c| c.min(memory));
+    let kept = budget.floor.max(budget.reserve_memory);
+    (
+        threads,
+        memory.min(machine.memory_total.saturating_sub(kept)),
+    )
 }
 
 /// Why `t` could never start on this machine, whatever else runs, or `None` when it can.
 pub fn never_fits(budget: &Budget, machine: &Machine, t: &Ticket) -> Option<String> {
     let ask = &t.ask;
-    let (mut threads, mut memory) = (budget.threads, budget.memory);
-    if t.who.class == Class::Suite {
-        threads = threads.saturating_sub(budget.lane_threads);
-        memory = memory.saturating_sub(budget.lane_memory);
-    }
-    threads = t.cap.threads.map_or(threads, |c| c.min(threads));
-    memory = t.cap.memory.map_or(memory, |c| c.min(memory));
-    memory = memory.min(machine.memory_total.saturating_sub(budget.floor));
+    let (threads, memory) = most(budget, machine, t.who.class, t.cap);
     if ask.threads_min > threads {
         return Some(format!(
             "it needs at least {} threads, and fast-gate may hold at most {threads} for it",

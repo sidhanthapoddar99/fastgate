@@ -128,7 +128,13 @@ impl Lease {
         let cancel = self.store.cancel_path(self.run());
         let launcher = launcher_argv(self.launcher.as_deref(), ack, &cancel, argv)?;
         let mut cmd = match slice {
-            Some(s) => s.command(&launcher),
+            Some(s) => {
+                let own = crate::machine::cgroup::own()?;
+                s.command(
+                    &launcher,
+                    crate::machine::cgroup::lids_outside(&own, &s.dir())?,
+                )
+            }
             None => plain(&launcher, !self.is_inherited()),
         };
         cmd.envs(self.env());
