@@ -49,34 +49,55 @@ fn places(diags: &[Diagnostic]) -> Vec<(&'static str, String, u32, String)> {
         .collect()
 }
 
+fn sample() -> fast_gate_config::Config {
+    load(Find::Upward(fixture("every-key")))
+        .expect("loads")
+        .config
+}
+
 #[test]
-fn the_sample_with_every_key_loads_into_the_model() {
-    let loaded = load(Find::Upward(fixture("every-key"))).expect("loads");
-    let c = &loaded.config;
+fn the_sample_with_every_key_loads_its_options() {
+    let c = sample();
     assert_eq!(c.project_id.as_deref(), Some("sample"));
     assert_eq!(c.budget, Duration::from_secs(30));
-    let m = &c.model;
-    // Explicit rules in file order, then one rule per target `owns`, in target-name order.
+    assert_eq!(c.model.ignore_untracked.len(), 2);
+    assert_eq!(
+        c.runs["platform-api"],
+        Run::Command {
+            argv: vec!["./ctl".into(), "test".into(), "platform-api".into()]
+        }
+    );
+}
+
+#[test]
+fn explicit_rules_come_in_file_order_then_one_rule_per_owns() {
+    let m = sample().model;
     let origins: Vec<_> = m.rules.iter().map(|r| r.origin.clone()).collect();
+    let owns = |t: &str| RuleOrigin::Owns { target: t.into() };
+    let explicit = RuleOrigin::Explicit;
     assert_eq!(
         origins,
         [
-            RuleOrigin::Explicit,
-            RuleOrigin::Explicit,
-            RuleOrigin::Explicit,
-            RuleOrigin::Explicit,
-            RuleOrigin::Owns {
-                target: "agent-protocol".into()
-            },
-            RuleOrigin::Owns {
-                target: "platform-api".into()
-            },
+            explicit.clone(),
+            explicit.clone(),
+            explicit.clone(),
+            explicit,
+            owns("agent-protocol"),
+            owns("platform-api"),
         ]
     );
     assert_eq!(m.rules[1].action, RuleAction::Ignore);
     assert_eq!(m.rules[2].except[0].glob, "apps/**");
+    assert_eq!(
+        m.rules[0].action,
+        RuleAction::Owner("agent-protocol".into())
+    );
+}
+
+#[test]
+fn every_rule_and_pattern_knows_its_place() {
+    let m = sample().model;
     let first = &m.rules[0];
-    assert_eq!(first.action, RuleAction::Owner("agent-protocol".into()));
     assert_eq!(first.source.file, Path::new("fast-gate.toml"));
     assert_eq!(first.source.line, Some(14));
     assert_eq!(first.paths[0].source.line, Some(15));
@@ -88,6 +109,12 @@ fn the_sample_with_every_key_loads_into_the_model() {
         m.rules[5].source.key.as_deref(),
         Some("target.platform-api.owns")
     );
+    assert_eq!(m.targets["platform-api"].reads[0].source.line, Some(46));
+}
+
+#[test]
+fn groups_and_targets_take_their_keys_and_defaults() {
+    let m = sample().model;
     assert_eq!(
         m.groups["web-editor"].edges,
         GroupEdges::Selects(vec!["web-frontend".into()])
@@ -95,18 +122,11 @@ fn the_sample_with_every_key_loads_into_the_model() {
     let api = &m.targets["platform-api"];
     assert_eq!(api.tier, Tier::Heavy);
     assert_eq!(api.reaches, ["agent-protocol"]);
-    assert_eq!(api.reads[0].source.line, Some(46));
     assert_eq!(m.targets["agent-protocol"].tier, Tier::Fast);
-    assert_eq!(m.targets["web-frontend"].selection, SelectionKind::Affected);
-    assert_eq!(m.targets["web-frontend"].covered_by, ["web-browser"]);
+    let frontend = &m.targets["web-frontend"];
+    assert_eq!(frontend.selection, SelectionKind::Affected);
+    assert_eq!(frontend.covered_by, ["web-browser"]);
     assert_eq!(m.targets["web-browser"].selection, SelectionKind::OptIn);
-    assert_eq!(m.ignore_untracked.len(), 2);
-    assert_eq!(
-        c.runs["platform-api"],
-        Run::Command {
-            argv: vec!["./ctl".into(), "test".into(), "platform-api".into()]
-        }
-    );
 }
 
 #[test]

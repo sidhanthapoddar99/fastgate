@@ -68,6 +68,14 @@ fn budget_source(l: &Loaded) -> String {
         .map_or_else(|| Source::Default.to_string(), |n| n.source.to_string())
 }
 
+/// Loads and checks the budget in force and where it came from.
+fn assert_budget(s: &Setup, env: &[(&str, &str)], flags: &[(&str, &str)], secs: u64, source: &str) {
+    let l = s.load(env, flags).expect("loads");
+    assert_eq!(l.config.budget, Duration::from_secs(secs), "from {source}");
+    let got = budget_source(&l);
+    assert!(got.ends_with(source), "{got} is not {source}");
+}
+
 #[test]
 fn each_layer_wins_over_the_one_below() {
     let project = format!("[defaults]\nbudget = \"2s\"\n{TARGET}");
@@ -79,55 +87,41 @@ fn each_layer_wins_over_the_one_below() {
                 "{\"defaults\": {\"budget\": \"3s\"}}",
             ),
         ],
-        &[(
-            "config.toml",
-            "[defaults]\nbudget = \"1s\"\ntier = \"heavy\"\n",
-        )],
+        &[("config.toml", "[defaults]\nbudget = \"1s\"\n")],
     );
     let env = [("FASTGATE_BUDGET", "4s")];
-    let flag = [("defaults.budget", "5s")];
+    assert_budget(&s, &env, &[("defaults.budget", "5s")], 5, "flag --budget");
+    assert_budget(&s, &env, &[], 4, "env FASTGATE_BUDGET");
+    assert_budget(&s, &[], &[], 3, "fast-gate.extra.json:1:25");
+    std::fs::remove_file(s.project.path().join("fast-gate.extra.json")).expect("rm");
+    assert_budget(&s, &[], &[], 2, "fast-gate.toml:2:10");
+    std::fs::write(s.project.path().join("fast-gate.toml"), TARGET).expect("write");
+    assert_budget(&s, &[], &[], 1, "config.toml:2:10");
+    std::fs::remove_file(s.home.path().join("config.toml")).expect("rm");
+    assert_budget(&s, &[], &[], 30, "built-in default");
+    let kinds: Vec<_> = s
+        .load(&[], &[])
+        .expect("loads")
+        .layers
+        .into_iter()
+        .map(|l| l.kind)
+        .collect();
+    assert_eq!(kinds, [LayerKind::Project]);
+}
 
-    let all = s.load(&env, &flag).expect("loads");
-    assert_eq!(all.config.budget, Duration::from_secs(5));
-    assert_eq!(budget_source(&all), "flag --budget");
-    // The global tier is not overridden anywhere, so it stands, with the global file as its source.
-    assert_eq!(all.config.tier, Tier::Heavy);
-    let tier = all.tree.at(&["defaults", "tier"]).expect("tier");
+#[test]
+fn a_global_value_no_layer_overrides_stands_with_its_source() {
+    let s = Setup::new(
+        &[("fast-gate.toml", TARGET)],
+        &[("config.toml", "[defaults]\ntier = \"heavy\"\n")],
+    );
+    let l = s.load(&[], &[]).expect("loads");
+    assert_eq!(l.config.tier, Tier::Heavy);
+    let tier = l.tree.at(&["defaults", "tier"]).expect("tier");
     assert!(
-        tier.source.to_string().ends_with("config.toml:3:8"),
+        tier.source.to_string().ends_with("config.toml:2:8"),
         "{}",
         tier.source
-    );
-
-    let no_flag = s.load(&env, &[]).expect("loads");
-    assert_eq!(no_flag.config.budget, Duration::from_secs(4));
-    assert_eq!(budget_source(&no_flag), "env FASTGATE_BUDGET");
-
-    let no_env = s.load(&[], &[]).expect("loads");
-    assert_eq!(no_env.config.budget, Duration::from_secs(3));
-    assert_eq!(budget_source(&no_env), "fast-gate.extra.json:1:25");
-
-    std::fs::remove_file(s.project.path().join("fast-gate.extra.json")).expect("rm");
-    let no_extra = s.load(&[], &[]).expect("loads");
-    assert_eq!(no_extra.config.budget, Duration::from_secs(2));
-    assert_eq!(budget_source(&no_extra), "fast-gate.toml:2:10");
-
-    std::fs::write(s.project.path().join("fast-gate.toml"), TARGET).expect("write");
-    let global = s.load(&[], &[]).expect("loads");
-    assert_eq!(global.config.budget, Duration::from_secs(1));
-    assert!(budget_source(&global).ends_with("config.toml:2:10"));
-
-    std::fs::remove_file(s.home.path().join("config.toml")).expect("rm");
-    let builtin = s.load(&[], &[]).expect("loads");
-    assert_eq!(builtin.config.budget, Duration::from_secs(30));
-    assert_eq!(budget_source(&builtin), "built-in default");
-    assert_eq!(
-        builtin
-            .layers
-            .iter()
-            .map(|l| l.kind.clone())
-            .collect::<Vec<_>>(),
-        [LayerKind::Project]
     );
 }
 
