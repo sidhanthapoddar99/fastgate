@@ -367,7 +367,7 @@ fn a_star_ported_as_one_folder_is_caught_by_a_nested_path() {
     );
     // The nested path is unowned in the wrong port, so fast-gate runs every default target: the
     // check sees the status change, and the extras have no accepted explanation.
-    assert_eq!(report.status_differences.len(), 1);
+    assert_eq!(report.unexplained_status().count(), 1);
     assert!(report.unexplained().next().is_some());
 }
 
@@ -401,6 +401,31 @@ fn dropping_the_nested_native_glob_or_the_vendor_read_fails_its_own_case() {
             from.trim()
         );
     }
+}
+
+#[test]
+fn a_document_in_a_vendor_folder_selects_ctl_through_the_vendor_read() {
+    let studio = Studio::locate();
+    let compiled = side::load(&studio.root);
+    let path = "apps/packages/documents/vector/vendor/acme/README.md";
+    let report = compare(
+        "vendor-readme",
+        &studio.root,
+        &compiled,
+        &[case(path, vec![path.into()])],
+    );
+    let extras: Vec<(&str, Option<&str>)> = report
+        .extras
+        .iter()
+        .map(|e| (e.target.as_str(), e.explanation))
+        .collect();
+    assert_eq!(
+        extras,
+        [("ctl", Some(explained::VENDOR_DOC_SELECTS_CTL))],
+        "Studio runs no suite; fast-gate runs ctl, for the vendor read alone"
+    );
+    assert!(report.status_differences.iter().all(|d| d.explained));
+    report.assert_passes();
 }
 
 #[test]
@@ -503,7 +528,7 @@ fn two_empty_plans_with_different_run_exits_are_a_failure() {
     };
     let mut report = Report::new("mutation-status");
     report.add(&c, &swapped, &answer, &plan);
-    assert_eq!(report.status_differences.len(), 1);
+    assert_eq!(report.unexplained_status().count(), 1);
     let passed = std::panic::catch_unwind(|| report.assert_passes()).is_ok();
     assert!(!passed, "a status difference fails the check");
 }

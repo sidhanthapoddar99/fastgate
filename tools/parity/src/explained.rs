@@ -14,6 +14,14 @@ pub const API_REACHES_SERVICE_DB: &str = "review edge: platform-api reaches docu
 /// gives the file to `shared` only.
 pub const PROJECT_EVENTS_SELECTS_API: &str = "review edge: web-shared's project-events.json fixture selects platform-api, whose tests read it";
 
+/// A documentation file in a family's vendor folder: Studio's documentation arm comes before its
+/// vendor read, so it runs no suite; fast-gate's readers win over an ignore, so `ctl` runs. ctl's
+/// registry test needs each vendor folder to exist, and a folder lives only through its files.
+pub const VENDOR_DOC_SELECTS_CTL: &str = "a documentation file in a family's vendor folder selects ctl, whose registry test needs the folder; Studio's documentation arm comes first";
+
+/// The vendor read of `ctl` in the port.
+const VENDOR_READ: &str = "apps/packages/documents/**/vendor/**";
+
 /// The one fixture the second edge names.
 pub const PROJECT_EVENTS: &str = "apps/packages/web-shared/api/fixtures/project-events.json";
 
@@ -33,6 +41,19 @@ fn reads_project_events(reason: &Reason) -> bool {
         && matches!(&reason.why, Why::Reads { pattern } if pattern.glob == PROJECT_EVENTS)
 }
 
+/// The reason is ctl's vendor read, for a documentation file inside a family's vendor folder.
+fn reads_vendor_doc(reason: &Reason) -> bool {
+    let Some(path) = reason.path.as_deref() else {
+        return false;
+    };
+    let doc = ["README.md", "AGENTS.md", "CLAUDE.md"]
+        .iter()
+        .any(|name| path.rsplit('/').next() == Some(name));
+    doc && path.starts_with("apps/packages/documents/")
+        && path.contains("/vendor/")
+        && matches!(&reason.why, Why::Reads { pattern } if pattern.glob == VENDOR_READ)
+}
+
 /// The accepted explanation for one extra target, or `None`.
 pub fn explain(target: &str, reasons: &[Reason], _oracle: &Answer) -> Option<&'static str> {
     if target == "document-service-db" && reasons.iter().any(api_to_db) {
@@ -40,6 +61,9 @@ pub fn explain(target: &str, reasons: &[Reason], _oracle: &Answer) -> Option<&'s
     }
     if target == "platform-api" && reasons.iter().any(reads_project_events) {
         return Some(PROJECT_EVENTS_SELECTS_API);
+    }
+    if target == "ctl" && reasons.iter().any(reads_vendor_doc) {
+        return Some(VENDOR_DOC_SELECTS_CTL);
     }
     None
 }

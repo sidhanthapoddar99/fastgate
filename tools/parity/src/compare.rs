@@ -40,9 +40,18 @@ pub struct Report {
     pub fallback_fast_gate: usize,
     /// The cases fast-gate ran every default target for, by label.
     pub fallback_cases: Vec<String>,
-    /// Cases whose status differs: the case, the oracle's status and fast-gate's. Each fails, because
-    /// two statuses with the same empty target set can still give a run different exits.
-    pub status_differences: Vec<(String, Status, Status)>,
+    /// Cases whose status differs: the case, the oracle's status, fast-gate's, and whether it is
+    /// explained. Only one difference is: the oracle ran nothing for documentation and every target
+    /// fast-gate runs instead is an explained extra. Any other fails, because two statuses with the
+    /// same empty target set can still give a run different exits.
+    pub status_differences: Vec<StatusDifference>,
+}
+
+pub struct StatusDifference {
+    pub case: String,
+    pub oracle: Status,
+    pub fast_gate: Status,
+    pub explained: bool,
 }
 
 fn is_fallback(s: Status) -> bool {
@@ -71,10 +80,7 @@ impl Report {
             self.fallback_fast_gate += 1;
             self.fallback_cases.push(case.label.clone());
         }
-        if oracle.status != fast_gate.status {
-            self.status_differences
-                .push((case.label.clone(), oracle.status, fast_gate.status));
-        }
+        let extras_before = self.extras.len();
         for t in oracle.targets.difference(&fast_gate.targets) {
             self.missing.push(Missing {
                 case: case.label.clone(),
@@ -96,6 +102,23 @@ impl Report {
                 explanation: explained::explain(t, &planned.reasons, oracle),
             });
         }
+        if oracle.status != fast_gate.status {
+            let added = &self.extras[extras_before..];
+            let explained = oracle.status == Status::Docs
+                && fast_gate.status == Status::Selected
+                && !added.is_empty()
+                && added.iter().all(|e| e.explanation.is_some());
+            self.status_differences.push(StatusDifference {
+                case: case.label.clone(),
+                oracle: oracle.status,
+                fast_gate: fast_gate.status,
+                explained,
+            });
+        }
+    }
+
+    pub fn unexplained_status(&self) -> impl Iterator<Item = &StatusDifference> {
+        self.status_differences.iter().filter(|d| !d.explained)
     }
 
     pub fn unexplained(&self) -> impl Iterator<Item = &Extra> {
@@ -106,7 +129,7 @@ impl Report {
     pub fn passes(&self) -> bool {
         self.missing.is_empty()
             && self.unexplained().next().is_none()
-            && self.status_differences.is_empty()
+            && self.unexplained_status().next().is_none()
     }
 
     /// The counts, as the terminal shows them.
@@ -122,8 +145,9 @@ impl Report {
         );
         let _ = writeln!(
             out,
-            "- status differences (fail): {}",
-            self.status_differences.len()
+            "- status differences: {} ({} unexplained, which fail)",
+            self.status_differences.len(),
+            self.unexplained_status().count()
         );
         let _ = writeln!(
             out,
@@ -137,8 +161,17 @@ impl Report {
     pub fn render(&self) -> String {
         let mut out = self.summary();
         out.push_str("\n## Status differences\n\n");
-        for (case, o, f) in &self.status_differences {
-            let _ = writeln!(out, "- {case}: oracle {o:?}, fast-gate {f:?}");
+        for d in &self.status_differences {
+            let note = if d.explained {
+                "explained by its extras"
+            } else {
+                "UNEXPLAINED"
+            };
+            let _ = writeln!(
+                out,
+                "- {}: oracle {:?}, fast-gate {:?} ({note})",
+                d.case, d.oracle, d.fast_gate
+            );
         }
         out.push_str("\n## Every-default fallback in fast-gate\n\n");
         for c in &self.fallback_cases {
@@ -187,10 +220,10 @@ impl Report {
         println!("{}report: {}", self.summary(), file.display());
         assert!(
             self.passes(),
-            "{} missing, {} unexplained extra, {} status differences; see {}",
+            "{} missing, {} unexplained extra, {} unexplained status differences; see {}",
             self.missing.len(),
             self.unexplained().count(),
-            self.status_differences.len(),
+            self.unexplained_status().count(),
             file.display()
         );
     }
