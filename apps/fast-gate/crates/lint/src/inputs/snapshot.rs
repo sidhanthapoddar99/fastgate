@@ -2,6 +2,7 @@
 
 use fast_gate_findings::input::{self, Identity};
 use std::collections::BTreeMap;
+use std::fs::Metadata;
 use std::io;
 use std::path::Path;
 
@@ -47,22 +48,38 @@ impl Snapshot {
     }
 }
 
-fn stamp(root: &Path, path: &Path) -> io::Result<Option<Identity>> {
+/// A resolved checker config, when present, must be a regular file.
+pub(crate) fn check_configs<'a>(
+    root: &Path,
+    paths: impl IntoIterator<Item = &'a String>,
+) -> Result<(), String> {
+    for path in paths {
+        let entry = metadata(root, Path::new(path))
+            .map_err(|e| format!("`{path}` could not be inspected: {e}"))?;
+        if entry.is_some_and(|meta| !meta.is_file()) {
+            return Err(format!("`{path}` is not a regular config file"));
+        }
+    }
+    Ok(())
+}
+
+fn metadata(root: &Path, path: &Path) -> io::Result<Option<Metadata>> {
     let full = root.join(path);
-    let entry = match full.strip_prefix(root) {
-        Ok(relative) => input::metadata(root, relative)?,
+    match full.strip_prefix(root) {
+        Ok(relative) => input::metadata(root, relative),
         Err(_) => match std::fs::symlink_metadata(&full) {
-            Ok(meta) => Some(meta),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
+            Ok(meta) => Ok(Some(meta)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
         },
-    };
+    }
+}
+
+fn stamp(root: &Path, path: &Path) -> io::Result<Option<Identity>> {
     // A directory's metadata changes when another run publishes an unrelated report, and
     // Git can list a submodule as one entry. Check only file entries.
-    Ok(entry
-        .filter(|meta| !meta.is_dir())
-        .as_ref()
-        .map(Identity::from))
+    let entry = metadata(root, path)?.filter(|meta| !meta.is_dir());
+    Ok(entry.as_ref().map(Identity::from))
 }
 
 #[cfg(test)]

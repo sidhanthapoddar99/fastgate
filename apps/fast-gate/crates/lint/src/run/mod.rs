@@ -111,7 +111,7 @@ impl Watch {
         if ctx.mode != Mode::Check {
             return Ok(Self(Snapshot::default()));
         }
-        let configs = inputs::configs::resolve(unit, ctx.root, files);
+        let configs = observed_configs(unit, ctx, files)?;
         let paths: Vec<String> = ctx
             .tracked_files
             .iter()
@@ -129,7 +129,7 @@ impl Watch {
 
     fn extend(&mut self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {
         if ctx.mode == Mode::Check {
-            let configs = inputs::configs::resolve(unit, ctx.root, files);
+            let configs = observed_configs(unit, ctx, files)?;
             self.0
                 .extend(ctx.root, files.iter().chain(&configs).cloned())
                 .map_err(|why| invoke::unreadable(unit, &why))?;
@@ -143,6 +143,17 @@ impl Watch {
             Err(d) => result.not_run(*d),
         }
     }
+}
+
+fn observed_configs(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    files: &[String],
+) -> invoke::Result<std::collections::BTreeSet<String>> {
+    let configs = inputs::configs::resolve(unit, ctx.root, files);
+    inputs::snapshot::check_configs(ctx.root, &configs)
+        .map_err(|why| invoke::unreadable(unit, &why))?;
+    Ok(configs)
 }
 
 /// Every input as it is before the tool runs, or `Err` when one cannot be read, because a change

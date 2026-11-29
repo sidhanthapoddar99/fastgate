@@ -355,3 +355,18 @@ exit 1
         Some("app/node_modules/lib/index.d.ts")
     );
 }
+
+#[test]
+fn a_linked_config_cannot_certify_a_check() {
+    let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "pass\n")]);
+    p.set("policy.txt", "bad");
+    std::os::unix::fs::symlink("policy.txt", p.root().join("app/policy-link.toml")).expect("link");
+    let got = p.run(&p.unit(Tool::Ruff, &["pkg"], &["--config", "policy-link.toml"]));
+    assert_eq!(got.status(), Status::NotRun);
+    assert!(
+        got.problems()[0]
+            .cause
+            .contains("not a regular config file")
+    );
+    assert!(p.calls().is_empty());
+}
