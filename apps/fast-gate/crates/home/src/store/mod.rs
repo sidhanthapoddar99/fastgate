@@ -12,9 +12,9 @@ pub use migrate::{MIGRATIONS, Migration};
 use crate::home::Home;
 use crate::layout::Area;
 use fast_gate_diag::{Diagnostic, Location, codes::home as code};
-use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a write waits for another process's write to finish. Fifteen runs writing batches at
 /// once wait milliseconds; a minute only turns a hung writer into an error.
@@ -93,9 +93,7 @@ impl Store {
 fn configure(conn: &Connection, path: &Path) -> crate::Result<()> {
     conn.busy_timeout(BUSY_TIMEOUT)
         .map_err(|e| open_error(path, &e))?;
-    let mode: String = conn
-        .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
-        .map_err(|e| open_error(path, &e))?;
+    let mode = journal_mode_wal(conn, path)?;
     if !mode.eq_ignore_ascii_case("wal") {
         return Err(Box::new(
             Diagnostic::error(
@@ -111,6 +109,31 @@ fn configure(conn: &Connection, path: &Path) -> crate::Result<()> {
     conn.pragma_update(None, "synchronous", "NORMAL")
         .and_then(|()| conn.pragma_update(None, "foreign_keys", "ON"))
         .map_err(|e| open_error(path, &e))
+}
+
+/// Switches the store to WAL mode and returns the mode SQLite reports. While another process
+/// switches a new store at the same moment, SQLite can answer "database is locked" at once instead
+/// of waiting, so a busy answer is retried, with a growing pause, until [`BUSY_TIMEOUT`].
+fn journal_mode_wal(conn: &Connection, path: &Path) -> crate::Result<String> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    let mut pause = Duration::from_millis(1);
+    loop {
+        match conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0)) {
+            Ok(mode) => return Ok(mode),
+            Err(e) if is_busy(&e) && Instant::now() < deadline => {
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_millis(50));
+            }
+            Err(e) => return Err(open_error(path, &e)),
+        }
+    }
+}
+
+fn is_busy(e: &rusqlite::Error) -> bool {
+    matches!(
+        e.sqlite_error_code(),
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+    )
 }
 
 pub(crate) fn open_error(path: &Path, e: &rusqlite::Error) -> Box<Diagnostic> {
