@@ -2,6 +2,7 @@
 //! It stays in the root until the directory is gone, including across retries.
 
 use super::*;
+use rustix::fs::AtFlags;
 const SIDECAR: &str = ".claim-";
 
 #[derive(Debug, Serialize, Deserialize)]

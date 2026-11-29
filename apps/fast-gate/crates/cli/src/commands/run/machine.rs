@@ -285,7 +285,12 @@ fn relay(
         let entries = doc["diagnostics"]
             .as_array_mut()
             .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
-        entries.extend(warnings.iter().map(fast_gate_diag::render::json));
+        for warning in &warnings {
+            entries.push(
+                serde_json::to_value(fast_gate_diag::render::json(warning))
+                    .map_err(output_fault)?,
+            );
+        }
     }
     if let Some(usage) = temp {
         doc["tmpfs"] = serde_json::to_value(usage).map_err(output_fault)?;

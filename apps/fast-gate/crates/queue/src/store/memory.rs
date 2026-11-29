@@ -46,9 +46,9 @@ impl Retirement {
     fn victim(&self) -> Option<(&str, &Registration, &str)> {
         match self {
             Self::Watching => None,
-            Self::Stopping { boot, victim, why }
-            | Self::Recovering { boot, victim, why }
-            | Self::UnverifiedGroup { boot, victim, why } => Some((boot, victim, why)),
+            Self::Stopping { boot, victim, why } | Self::Recovering { boot, victim, why } => {
+                Some((boot, victim, why))
+            }
         }
     }
 }
@@ -378,7 +378,8 @@ impl Store {
         let Some(raw) = read_small(&path)? else {
             return Ok(Retirement::Watching);
         };
-        let value = serde_json::from_slice(&raw).map_err(|e| io(&path, "read", &e.into()))?;
+        let value: Retirement =
+            serde_json::from_slice(&raw).map_err(|e| io(&path, "read", &e.into()))?;
         if let Some((boot, _, _)) = value.victim()
             && boot != super::boot_id()?
         {
