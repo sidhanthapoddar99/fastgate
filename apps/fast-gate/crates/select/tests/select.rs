@@ -3,7 +3,7 @@
 mod common;
 
 use common::{M, changes, plan, run};
-use fast_gate_select::{Changes, Fate, Outcome, SelectionKind, Why, explain, full, select};
+use fast_gate_select::{Changes, Fate, Outcome, Place, SelectionKind, Why, explain, full, select};
 
 /// The shape of Studio's map in small: docs ignored first, ordered owners, a group that reaches,
 /// a group that selects, a covered target and an opt-in one.
@@ -240,7 +240,7 @@ fn the_full_run_is_every_default_target() {
 #[test]
 fn explain_traces_one_path() {
     let c = studio_like().compile();
-    let p = explain(&c, "apps/api/package.json").unwrap();
+    let p = explain(&c, &Place::of("apps/api/package.json").unwrap()).unwrap();
     assert_eq!(p.paths.len(), 1);
     let t = &p.paths[0];
     assert!(matches!(&t.fate, Fate::Owned { owner, rule } if owner == "api" && rule.index == 6));
@@ -253,7 +253,7 @@ fn explain_traces_one_path() {
 #[test]
 fn explain_names_the_rules_a_path_matched_but_lost() {
     let c = studio_like().compile();
-    let p = explain(&c, "apps/web/src/layout/nav.tsx").unwrap();
+    let p = explain(&c, &Place::of("apps/web/src/layout/nav.tsx").unwrap()).unwrap();
     let t = &p.paths[0];
     assert!(matches!(&t.fate, Fate::Owned { owner, .. } if owner == "web-editor"));
     let lost: Vec<_> = t
@@ -356,4 +356,27 @@ fn a_long_chain_of_groups_keeps_the_shortest_chain_without_quadratic_cost() {
     );
     // One predecessor per name is linear; a chain copied at every name was ~12.5 million steps.
     assert!(took.as_millis() < 1_000, "took {took:?}");
+}
+
+#[test]
+fn a_path_is_placed_against_the_project_root_by_its_text() {
+    let inside = |p: &str| Some(Place::Inside(p.to_string()));
+    let outside = |p: &str| Some(Place::Outside(p.to_string()));
+    assert_eq!(Place::of("./a/../b/c.rs"), inside("b/c.rs"));
+    assert_eq!(
+        Place::of("../sibling/README.md"),
+        outside("../sibling/README.md")
+    );
+    assert_eq!(Place::of("a/../../x"), outside("../x"));
+    assert_eq!(Place::of("/abs/x"), None);
+    assert_eq!(Place::of("a/.."), None);
+}
+
+#[test]
+fn explaining_a_path_outside_the_root_runs_every_default_target() {
+    let c = studio_like().compile();
+    let p = explain(&c, &Place::of("../sibling/README.md").unwrap()).unwrap();
+    assert_eq!(p.outcome, Outcome::Unowned);
+    assert_eq!(p.paths[0].fate, Fate::OutsideRoot);
+    assert_eq!(p.run.len(), 5);
 }

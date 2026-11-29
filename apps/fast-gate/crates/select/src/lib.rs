@@ -17,6 +17,8 @@ pub use compiled::{Compiled, validate};
 pub use model::{
     GroupEdges, Model, Pattern, Rule, RuleAction, RuleOrigin, Rung, SelectionKind, Target, Tier,
 };
-pub use plan::{Changes, Covered, Fate, Outcome, PathTrace, Plan, Planned, Reason, RuleRef, Why};
+pub use plan::{
+    Changes, Covered, Fate, Outcome, PathTrace, Place, Plan, Planned, Reason, RuleRef, Why,
+};
 pub use select::{explain, full, select, trace};
 pub use tree::check_tree;

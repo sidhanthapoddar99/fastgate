@@ -17,7 +17,7 @@
 use crate::compiled::Compiled;
 use crate::model::{Model, RuleAction, RuleOrigin, SelectionKind};
 use crate::plan::{
-    Changes, Covered, Fate, Outcome, PathTrace, Plan, Planned, Reason, RuleRef, Why,
+    Changes, Covered, Fate, Outcome, PathTrace, Place, Plan, Planned, Reason, RuleRef, Why,
 };
 use crate::reach::{Reach, default_targets, reach};
 use fast_gate_diag::{Diagnostic, codes};
@@ -80,15 +80,20 @@ pub fn full(compiled: &Compiled) -> fast_gate_diag::Result<Plan> {
     everything(compiled.model(), Outcome::FullRun, why, Vec::new())
 }
 
-/// What one path selects on its own, and why.
-pub fn explain(compiled: &Compiled, path: &str) -> Result<Plan, Vec<Diagnostic>> {
-    select(
-        compiled,
-        &Changes {
-            paths: vec![path.to_string()],
+/// What one path selects on its own, and why. A path outside the project root runs every default
+/// target, as it does when git reports it.
+pub fn explain(compiled: &Compiled, place: &Place) -> Result<Plan, Vec<Diagnostic>> {
+    let changes = match place {
+        Place::Inside(path) => Changes {
+            paths: vec![path.clone()],
             outside: Vec::new(),
         },
-    )
+        Place::Outside(path) => Changes {
+            paths: Vec::new(),
+            outside: vec![path.clone()],
+        },
+    };
+    select(compiled, &changes)
 }
 
 /// One path's fate and readers. Two `owns` rules matching the path is an error, even when an

@@ -13,6 +13,45 @@ pub struct Changes {
     pub outside: Vec<String>,
 }
 
+/// A path given on its own, such as to `--explain`, placed against the project root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// Under the project root, relative to it.
+    Inside(String),
+    /// Above the project root, relative to it, starting with `../`.
+    Outside(String),
+}
+
+impl Place {
+    /// Places a path relative to the project root, by its text alone: `.` is dropped and `..` steps
+    /// up, so a path that climbs above the root is outside. `None` for an absolute path, which only
+    /// the caller can make relative, and for a path that names the root itself.
+    pub fn of(path: &str) -> Option<Self> {
+        if path.starts_with('/') {
+            return None;
+        }
+        let mut parts: Vec<&str> = Vec::new();
+        let mut above = 0;
+        for part in path.split('/') {
+            match part {
+                "" | "." => {}
+                ".." if parts.pop().is_none() => above += 1,
+                ".." => {}
+                name => parts.push(name),
+            }
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        let rest = parts.join("/");
+        Some(if above == 0 {
+            Self::Inside(rest)
+        } else {
+            Self::Outside(format!("{}{rest}", "../".repeat(above)))
+        })
+    }
+}
+
 /// A rule as a reason names it: its place in the rule list and the glob that matched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleRef {
