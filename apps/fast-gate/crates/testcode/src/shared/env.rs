@@ -86,6 +86,7 @@ pub(super) fn unrestored<'t>(writes: &[Write<'t>]) -> Vec<Hit<'t>> {
             what: match w.key.as_str() {
                 ALL => "the environment".to_owned(),
                 CWD => "the working directory".to_owned(),
+                key if held_in_variable(key) => format!("the environment variables `{key}` names"),
                 key => format!("environment variable `{key}`"),
             },
             place: None,

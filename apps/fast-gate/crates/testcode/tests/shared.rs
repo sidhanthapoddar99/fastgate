@@ -227,6 +227,17 @@ fn a_loop_over_saved_names_restores_and_a_script_keeps_its_environment_to_itself
     assert_eq!(summary("scripts/test/start.ts", script), []);
     let python = "import os\n\ndef main():\n    os.environ[\"A\"] = \"1\"\n\nif __name__ == \"__main__\":\n    main()\n";
     assert_eq!(summary("app/tests/support/serve.py", python), []);
+    let unexported =
+        "for (const [key, value] of Object.entries(defaults)) process.env[key] = value;\n";
+    assert_eq!(summary("scripts/test/browser.ts", unexported), []);
+    let exported = format!("export const start = () => {{}};\n{unexported}");
+    assert_eq!(
+        summary("scripts/test/browser.ts", &exported),
+        [row(
+            "test-global-env",
+            "the environment variables `key` names"
+        )]
+    );
     let imported = "import os\n\ndef start():\n    os.environ[\"A\"] = \"1\"\n";
     assert_eq!(summary("app/tests/support/serve.py", imported).len(), 1);
 }

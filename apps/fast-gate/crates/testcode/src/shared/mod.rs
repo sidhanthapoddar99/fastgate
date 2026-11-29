@@ -113,7 +113,8 @@ fn place(hit: Hit<'_>, lang: Lang, tests: &[Test<'_>]) -> Share {
 }
 
 /// Whether a helper, not a test file, runs as a program of its own: a Python `__main__` guard,
-/// or JavaScript that reads its command line or checks `import.meta.main`.
+/// or JavaScript that reads its command line, checks `import.meta.main`, or exports nothing, so
+/// no test can import it.
 fn runs_as_script(lang: Lang, path: &str, src: &[u8]) -> bool {
     let text = String::from_utf8_lossy(src);
     let marks: &[&str] = match lang {
@@ -121,7 +122,8 @@ fn runs_as_script(lang: Lang, path: &str, src: &[u8]) -> bool {
         Lang::Rust => &[],
         _ => &["process.argv", "Bun.argv", "import.meta.main"],
     };
-    !lang.may_hold_tests(path) && marks.iter().any(|m| text.contains(m))
+    let exports_nothing = lang.is_js() && !text.contains("export ");
+    !lang.may_hold_tests(path) && (exports_nothing || marks.iter().any(|m| text.contains(m)))
 }
 
 /// The callee's last name: `bind` for `TcpListener::bind`, `serve` for `Bun.serve`.
