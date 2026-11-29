@@ -11,7 +11,11 @@
 
 pub mod de;
 pub mod duration;
+pub mod global;
+mod include;
 pub mod load;
+pub mod merge;
+pub mod options;
 pub mod parse;
 pub mod project;
 pub mod read;
@@ -19,6 +23,7 @@ pub mod resolve;
 pub mod source;
 pub mod tree;
 
-pub use load::{Find, Loaded, PROJECT_FILE, find, load};
+pub use load::{EXTRA_FILE, Find, Layer, LayerKind, LoadOptions, Loaded, PROJECT_FILE, find, load};
+pub use options::{FlagValue, OPTIONS, OptionDef};
 pub use resolve::{Config, Run};
 pub use source::Source;

@@ -1,7 +1,7 @@
 //! Loading whole project configs from disk: finding the file, the model it builds, and the
 //! file, line and key of every fault.
 
-use fast_gate_config::{Find, Run, load};
+use fast_gate_config::{Find, LoadOptions, Loaded, Run};
 use fast_gate_diag::Diagnostic;
 use fast_gate_select::{GroupEdges, RuleAction, RuleOrigin, SelectionKind, Tier};
 use std::path::{Path, PathBuf};
@@ -24,9 +24,13 @@ fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
     dir
 }
 
+fn load(find: Find) -> Result<Loaded, Vec<Diagnostic>> {
+    fast_gate_config::load(&LoadOptions::files_only(find))
+}
+
 fn errors(files: &[(&str, &str)]) -> Vec<Diagnostic> {
     let dir = project(files);
-    load(&Find::Upward(dir.path().into())).expect_err("the config is bad")
+    load(Find::Upward(dir.path().into())).expect_err("the config is bad")
 }
 
 /// (code, file, line, key) of each diagnostic.
@@ -47,7 +51,7 @@ fn places(diags: &[Diagnostic]) -> Vec<(&'static str, String, u32, String)> {
 
 #[test]
 fn the_sample_with_every_key_loads_into_the_model() {
-    let loaded = load(&Find::Upward(fixture("every-key"))).expect("loads");
+    let loaded = load(Find::Upward(fixture("every-key"))).expect("loads");
     let c = &loaded.config;
     assert_eq!(c.project_id.as_deref(), Some("sample"));
     assert_eq!(c.budget, Duration::from_secs(30));
@@ -114,16 +118,16 @@ fn the_file_is_found_from_a_folder_below_the_root() {
         ),
         ("apps/x/.keep", ""),
     ]);
-    let loaded = load(&Find::Upward(dir.path().join("apps/x"))).expect("loads");
+    let loaded = load(Find::Upward(dir.path().join("apps/x"))).expect("loads");
     assert_eq!(loaded.root, dir.path());
-    let named = load(&Find::File(dir.path().join("fast-gate.toml"))).expect("loads");
+    let named = load(Find::File(dir.path().join("fast-gate.toml"))).expect("loads");
     assert_eq!(named.root, dir.path());
 }
 
 #[test]
 fn no_file_is_its_own_error() {
     let dir = project(&[]);
-    let err = load(&Find::Upward(dir.path().into())).expect_err("no file");
+    let err = load(Find::Upward(dir.path().into())).expect_err("no file");
     assert_eq!(err[0].code.id, "FG2001");
 }
 

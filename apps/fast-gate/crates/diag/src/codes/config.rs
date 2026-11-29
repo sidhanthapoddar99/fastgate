@@ -146,6 +146,15 @@ digit. Names that start with `@` are reserved for sets fast-gate defines, such a
     next: None,
 };
 
+pub const EMPTY_INCLUDE: Code = Code {
+    id: "FG2021",
+    exit: ExitClass::Usage,
+    title: "an include glob matches no file",
+    explain: "A glob in `project.include` matched no file, so it adds nothing. This is a warning: an \
+empty folder of parts can be on purpose. Remove the glob if it is a leftover.",
+    next: None,
+};
+
 pub const UNKNOWN_OPTION: Code = Code {
     id: "FG2030",
     exit: ExitClass::Usage,
@@ -171,5 +180,6 @@ pub const ALL: &[&Code] = &[
     &NOT_IN_INCLUDE,
     &SET_TWICE,
     &BAD_NAME,
+    &EMPTY_INCLUDE,
     &UNKNOWN_OPTION,
 ];

@@ -42,9 +42,8 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
     let budget = match duration::parse(&file.defaults.budget.value) {
         Ok(d) => d,
         Err(why) => {
-            faults.push(fault(
+            faults.push(file.defaults.budget.diagnostic(
                 &codes::config::BAD_DURATION,
-                &file.defaults.budget,
                 format!("`{}` is not a duration: {why}", file.defaults.budget.value),
             ));
             Duration::ZERO
@@ -98,14 +97,6 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
     })
 }
 
-fn fault<T>(code: &'static fast_gate_diag::Code, at: &Sourced<T>, cause: String) -> Diagnostic {
-    let diag = Diagnostic::error(code, format!("`{}`: {cause}", at.key));
-    match at.source.location(&at.key) {
-        Some(loc) => diag.at(loc),
-        None => diag,
-    }
-}
-
 /// The model needs a file location for everything it holds. Only options come from variables
 /// or flags, so a model entry without a file means the loader is wrong.
 fn location<T>(at: &Sourced<T>, faults: &mut Vec<Diagnostic>) -> Location {
@@ -137,10 +128,9 @@ fn patterns(globs: &[Sourced<String>], faults: &mut Vec<Diagnostic>) -> Vec<Patt
 fn explicit_rule(rule: &Sourced<RuleDef>, faults: &mut Vec<Diagnostic>) -> Option<Rule> {
     let def = &rule.value;
     if def.paths.is_empty() {
-        faults.push(fault(
+        faults.push(rule.diagnostic(
             &codes::config::BAD_VALUE,
-            rule,
-            "`paths` is empty; a rule needs at least one glob".into(),
+            "`paths` is empty; a rule needs at least one glob",
         ));
     }
     // `ignore = false` says nothing, so it counts as absent.
@@ -149,18 +139,16 @@ fn explicit_rule(rule: &Sourced<RuleDef>, faults: &mut Vec<Diagnostic>) -> Optio
         (Some(owner), false) => RuleAction::Owner(owner.value.clone()),
         (None, true) => RuleAction::Ignore,
         (Some(_), true) => {
-            faults.push(fault(
+            faults.push(rule.diagnostic(
                 &codes::config::RULE_ACTION,
-                rule,
-                "the rule sets both `owner` and `ignore = true`; keep one".into(),
+                "the rule sets both `owner` and `ignore = true`; keep one",
             ));
             return None;
         }
         (None, false) => {
-            faults.push(fault(
+            faults.push(rule.diagnostic(
                 &codes::config::RULE_ACTION,
-                rule,
-                "the rule sets neither `owner` nor `ignore = true`".into(),
+                "the rule sets neither `owner` nor `ignore = true`",
             ));
             return None;
         }
@@ -185,7 +173,7 @@ fn group_of(group: &Sourced<project::GroupDef>, faults: &mut Vec<Diagnostic>) ->
             } else {
                 "the group sets neither `reaches` nor `selects`; an empty group is `reaches = []`"
             };
-            faults.push(fault(&codes::config::GROUP_EDGES, group, cause.into()));
+            faults.push(group.diagnostic(&codes::config::GROUP_EDGES, cause));
             return None;
         }
     };
@@ -200,10 +188,9 @@ fn run_of(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Option<R
     match target.value.runner {
         project::Runner::Command => match &target.value.command {
             None => {
-                let mut d = fault(
+                let mut d = target.diagnostic(
                     &codes::config::MISSING_KEY,
-                    target,
-                    "`command` is required when `runner = \"command\"`".into(),
+                    "`command` is required when `runner = \"command\"`",
                 );
                 if let Some(loc) = &mut d.location {
                     loc.key = Some(format!("{}.command", target.key));
@@ -212,10 +199,9 @@ fn run_of(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Option<R
                 None
             }
             Some(argv) if argv.value.is_empty() || argv.value[0].is_empty() => {
-                faults.push(fault(
+                faults.push(argv.diagnostic(
                     &codes::config::BAD_VALUE,
-                    argv,
-                    "the command is empty; give the program and its arguments".into(),
+                    "the command is empty; give the program and its arguments",
                 ));
                 None
             }
@@ -277,9 +263,8 @@ fn check_name<T>(name: &str, at: &Sourced<T>, what: &str, faults: &mut Vec<Diagn
     } else {
         "use ASCII letters, digits, `-` and `_`, starting with a letter or a digit".to_owned()
     };
-    faults.push(fault(
+    faults.push(at.diagnostic(
         &codes::config::BAD_NAME,
-        at,
         format!("`{name}` is not a valid {what} name: {why}"),
     ));
 }

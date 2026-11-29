@@ -39,6 +39,21 @@ impl<T> Sourced<T> {
     }
 }
 
+impl<T> Sourced<T> {
+    /// An error about this value: the cause names its key, and the location is its place.
+    pub fn diagnostic(
+        &self,
+        code: &'static fast_gate_diag::Code,
+        cause: impl fmt::Display,
+    ) -> Diagnostic {
+        let diag = Diagnostic::error(code, format!("`{}`: {cause}", self.key));
+        match self.source.location(&self.key) {
+            Some(loc) => diag.at(loc),
+            None => diag,
+        }
+    }
+}
+
 /// The struct name [`NodeDe`] recognises to hand over a source. No real struct has it.
 const SOURCED: &str = "$fast_gate_config::Sourced";
 const SOURCED_FIELDS: &[&str] = &["value", "key", "source"];
