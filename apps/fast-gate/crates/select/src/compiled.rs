@@ -248,44 +248,48 @@ fn check_covers(model: &Model, faults: &mut Vec<Diagnostic>) {
 
 /// A loop in `covered-by`, as the names around it with the first repeated at the end.
 fn cover_cycle(model: &Model) -> Option<Vec<String>> {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Mark {
-        Open,
-        Done,
-    }
-    fn visit(
-        model: &Model,
-        name: &str,
-        marks: &mut BTreeMap<String, Mark>,
-        stack: &mut Vec<String>,
-    ) -> Option<Vec<String>> {
-        match marks.get(name) {
-            Some(Mark::Done) => return None,
-            Some(Mark::Open) => {
-                let from = stack.iter().position(|n| n == name).unwrap_or(0);
-                let mut cycle = stack[from..].to_vec();
-                cycle.push(name.to_string());
-                return Some(cycle);
-            }
-            None => {}
-        }
-        marks.insert(name.to_string(), Mark::Open);
-        stack.push(name.to_string());
-        let next = model.targets.get(name).map(|t| t.covered_by.as_slice());
-        for by in next.unwrap_or_default().iter().map(|n| n.name.as_str()) {
-            if by != name
-                && let Some(c) = visit(model, by, marks, stack)
-            {
-                return Some(c);
-            }
-        }
-        stack.pop();
-        marks.insert(name.to_string(), Mark::Done);
-        None
-    }
     let mut marks = BTreeMap::new();
     model
         .targets
         .keys()
-        .find_map(|name| visit(model, name, &mut marks, &mut Vec::new()))
+        .find_map(|name| visit_cover(model, name, &mut marks, &mut Vec::new()))
+}
+
+/// Where the depth-first walk of `covered-by` stands with one name.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    Open,
+    Done,
+}
+
+/// Walks `covered-by` from `name`; a name met again while still open closes a loop.
+fn visit_cover(
+    model: &Model,
+    name: &str,
+    marks: &mut BTreeMap<String, Mark>,
+    stack: &mut Vec<String>,
+) -> Option<Vec<String>> {
+    match marks.get(name) {
+        Some(Mark::Done) => return None,
+        Some(Mark::Open) => {
+            let from = stack.iter().position(|n| n == name).unwrap_or(0);
+            let mut cycle = stack[from..].to_vec();
+            cycle.push(name.to_string());
+            return Some(cycle);
+        }
+        None => {}
+    }
+    marks.insert(name.to_string(), Mark::Open);
+    stack.push(name.to_string());
+    let next = model.targets.get(name).map(|t| t.covered_by.as_slice());
+    for by in next.unwrap_or_default().iter().map(|n| n.name.as_str()) {
+        if by != name
+            && let Some(c) = visit_cover(model, by, marks, stack)
+        {
+            return Some(c);
+        }
+    }
+    stack.pop();
+    marks.insert(name.to_string(), Mark::Done);
+    None
 }

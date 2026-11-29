@@ -46,21 +46,22 @@ pub fn reason(r: &Reason) -> String {
         Why::OutsideRoot => {
             format!("{path}: outside the project root, so every default target runs")
         }
-        Why::NoTargetReached {
-            rule: rr,
-            owner: Some(owner),
-        } => format!(
+        Why::NoTargetReached { rule: rr, owner } => no_target(path, rr, owner.as_deref()),
+        Why::FullRun => "no change set: the full run is every default target".into(),
+    }
+}
+
+/// Why a path that was meant to select a target selected none.
+fn no_target(path: &str, rr: &RuleRef, owner: Option<&str>) -> String {
+    match owner {
+        Some(owner) => format!(
             "{path}: {} → `{owner}` reaches no target, so the rules are wrong and every default target runs",
             rule(rr)
         ),
-        Why::NoTargetReached {
-            rule: rr,
-            owner: None,
-        } => format!(
+        None => format!(
             "{path}: {} ignores it and only opt-in targets read it, so every default target runs",
             rule(rr)
         ),
-        Why::FullRun => "no change set: the full run is every default target".into(),
     }
 }
 

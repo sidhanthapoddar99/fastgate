@@ -16,6 +16,7 @@
 //! 9. When no path changed, the plan is empty and a run exits 3, because nothing was checked.
 
 use crate::compiled::Compiled;
+use crate::matcher::RuleHit;
 use crate::model::{Model, RuleAction, RuleOrigin, SelectionKind};
 use crate::plan::{
     Changes, Covered, Fate, Outcome, PathTrace, Place, Plan, Planned, Reason, RuleRef, Why,
@@ -130,23 +131,7 @@ pub fn trace(compiled: &Compiled, path: &str) -> fast_gate_diag::Result<PathTrac
     if owners.len() > 1 {
         return Err(Box::new(owns_overlap(model, path, &owners)));
     }
-    let fate = match hits.first() {
-        None => Fate::Unowned,
-        Some(first) => {
-            let rule = &model.rules[first.rule];
-            let rule_ref = RuleRef {
-                index: first.rule,
-                pattern: first.pattern.clone(),
-            };
-            match &rule.action {
-                RuleAction::Ignore => Fate::Ignored { rule: rule_ref },
-                RuleAction::Owner(owner) => Fate::Owned {
-                    rule: rule_ref,
-                    owner: owner.clone(),
-                },
-            }
-        }
-    };
+    let fate = fate(model, hits.first());
     let shadowed = hits
         .iter()
         .skip(1)
@@ -161,6 +146,24 @@ pub fn trace(compiled: &Compiled, path: &str) -> fast_gate_diag::Result<PathTrac
         readers,
         shadowed,
     })
+}
+
+/// What the first rule that matched does with the path; no rule leaves it unowned.
+fn fate(model: &Model, first: Option<&RuleHit<'_>>) -> Fate {
+    let Some(first) = first else {
+        return Fate::Unowned;
+    };
+    let rule = RuleRef {
+        index: first.rule,
+        pattern: first.pattern.clone(),
+    };
+    match &model.rules[first.rule].action {
+        RuleAction::Ignore => Fate::Ignored { rule },
+        RuleAction::Owner(owner) => Fate::Owned {
+            rule,
+            owner: owner.clone(),
+        },
+    }
 }
 
 fn owns_target(model: &Model, rule: usize) -> Option<&str> {

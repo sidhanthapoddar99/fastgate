@@ -50,33 +50,7 @@ impl Repo {
 
     /// As [`Repo::open`], with the inherited variables given.
     pub fn open_with(root: &Path, inherited: &Inherited) -> fast_gate_diag::Result<Self> {
-        let inside = git(root, &["rev-parse", "--is-inside-work-tree"], &[128])?;
-        if inside.code != Some(0) {
-            // git exits 128 for many causes. Only a folder with no `.git` at or above it is outside
-            // git; anything else is a checkout git could not read, such as one owned by another user.
-            let code = if in_a_checkout(root) {
-                &codes::git::GIT_FAILED
-            } else {
-                &codes::git::NOT_A_REPO
-            };
-            return Err(fail(
-                code,
-                format!(
-                    "git cannot read a work tree at {}: {}",
-                    root.display(),
-                    inside.stderr
-                ),
-            ));
-        }
-        if line(&inside.stdout) != "true" {
-            return Err(fail(
-                &codes::git::NOT_A_REPO,
-                format!(
-                    "{} is inside a git directory, not a work tree",
-                    root.display()
-                ),
-            ));
-        }
+        in_a_work_tree(root)?;
         // One value per call: a path may hold a newline, so two values on two lines cannot be
         // told apart.
         let top = git(root, &["rev-parse", "--show-toplevel"], &[])?;
@@ -130,22 +104,7 @@ impl Repo {
         skip_untracked: impl Fn(&str) -> bool,
     ) -> fast_gate_diag::Result<Changed> {
         let base = self.merge_base(reference)?;
-        let scratch = self.scratch_index()?;
-        let read = |args: &[&str]| {
-            let ran = git_with(&self.top, args, &[], Some(&scratch.path().join("index")))?;
-            nul_paths(&ran.stdout)
-        };
-        let diff = |cached: &[&str]| -> fast_gate_diag::Result<Vec<String>> {
-            // `--ignore-submodules=none`: a moved submodule is a change, whatever the config says.
-            let mut args = vec!["diff", "--name-only", "--no-renames", "--no-relative"];
-            args.extend(["--no-ext-diff", "--ignore-submodules=none", "-z"]);
-            args.extend(cached);
-            args.extend([base.as_str(), "--"]);
-            read(&args)
-        };
-        let mut tracked = diff(&["--cached"])?;
-        tracked.extend(diff(&[])?);
-        let untracked = read(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+        let (tracked, untracked) = self.changed_paths(&base)?;
         let mut inside = BTreeSet::new();
         let mut outside = BTreeSet::new();
         let mut skipped_untracked = 0;
@@ -172,6 +131,28 @@ impl Repo {
             outside: outside.into_iter().collect(),
             skipped_untracked,
         })
+    }
+
+    /// The tracked paths that differ from `base` in the index or the working tree, and the
+    /// untracked paths, relative to the top level, read from a copy of the index.
+    fn changed_paths(&self, base: &str) -> fast_gate_diag::Result<(Vec<String>, Vec<String>)> {
+        let scratch = self.scratch_index()?;
+        let read = |args: &[&str]| {
+            let ran = git_with(&self.top, args, &[], Some(&scratch.path().join("index")))?;
+            nul_paths(&ran.stdout)
+        };
+        let diff = |cached: &[&str]| -> fast_gate_diag::Result<Vec<String>> {
+            // `--ignore-submodules=none`: a moved submodule is a change, whatever the config says.
+            let mut args = vec!["diff", "--name-only", "--no-renames", "--no-relative"];
+            args.extend(["--no-ext-diff", "--ignore-submodules=none", "-z"]);
+            args.extend(cached);
+            args.extend([base, "--"]);
+            read(&args)
+        };
+        let mut tracked = diff(&["--cached"])?;
+        tracked.extend(diff(&[])?);
+        let untracked = read(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+        Ok((tracked, untracked))
     }
 
     /// Every file git tracks under the project root, relative to it, sorted.
@@ -219,6 +200,35 @@ impl Repo {
     fn relative<'a>(&self, path: &'a str) -> Option<&'a str> {
         path.strip_prefix(self.prefix.as_str())
     }
+}
+
+/// `root` is inside a git work tree, or the reason it is not. git exits 128 for many causes: only a
+/// folder with no `.git` at or above it is outside git (FG3001); anything else is a checkout git
+/// could not read, such as one owned by another user (FG3004). A git directory with no work tree is
+/// FG3001.
+fn in_a_work_tree(root: &Path) -> fast_gate_diag::Result<()> {
+    let inside = git(root, &["rev-parse", "--is-inside-work-tree"], &[128])?;
+    if inside.code != Some(0) {
+        let code = if in_a_checkout(root) {
+            &codes::git::GIT_FAILED
+        } else {
+            &codes::git::NOT_A_REPO
+        };
+        let cause = format!(
+            "git cannot read a work tree at {}: {}",
+            root.display(),
+            inside.stderr
+        );
+        return Err(fail(code, cause));
+    }
+    if line(&inside.stdout) != "true" {
+        let cause = format!(
+            "{} is inside a git directory, not a work tree",
+            root.display()
+        );
+        return Err(fail(&codes::git::NOT_A_REPO, cause));
+    }
+    Ok(())
 }
 
 /// A `.git` file or folder at `root` or above it, read from the path alone.
