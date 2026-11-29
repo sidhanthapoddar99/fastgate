@@ -499,9 +499,10 @@ fn queue_exec_uses_an_explicit_projects_identity_and_clamps_its_shares_once() {
         "[share]\ncpu = \"99999\"\nmemory = \"999TiB\"\n",
     )
     .expect("local project");
-    let (doc, output) = sample.json(&[
+    let output = sample.run(&[
         "queue",
         "exec",
+        "--json",
         "--config",
         "alt/named.toml",
         "--edit",
@@ -512,8 +513,54 @@ fn queue_exec_uses_an_explicit_projects_identity_and_clamps_its_shares_once() {
         "--",
         "true",
     ]);
+    let doc: Value = serde_json::from_slice(&output.stdout).expect("queue execution JSON");
     assert_eq!(code(&output), 0, "{doc:#}");
-    assert_eq!(doc["project"], "explicit-test");
+    assert_eq!(doc["exec"]["project"], "explicit-test");
     let warnings = doc["diagnostics"].as_array().expect("diagnostics");
     assert_eq!(warnings.iter().filter(|d| d["code"] == "FG8026").count(), 1);
+}
+
+#[test]
+fn an_inner_exec_cannot_spend_an_enclosing_lease_in_another_checkout() {
+    let s = sample();
+    let root = s.dir.path();
+    std::fs::create_dir(root.join("other")).expect("other checkout");
+    crate::common::git(&root.join("other"), &["init", "-q"]);
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        "[project]\nid = \"shared-name\"\n",
+    )
+    .expect("outer config");
+    std::fs::write(
+        root.join("other/fast-gate.toml"),
+        "[project]\nid = \"shared-name\"\n[share]\ncpu = \"1\"\n",
+    )
+    .expect("inner config");
+    let output = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--",
+        env!("CARGO_BIN_EXE_fast-gate"),
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--config",
+        "other/fast-gate.toml",
+        "--memory",
+        "64MiB",
+        "--",
+        "touch",
+        "ran",
+    ]);
+    let doc: Value = serde_json::from_slice(&output.stdout).expect("outer execution JSON");
+    assert_eq!(code(&output), 3, "{doc:#}");
+    let log = std::fs::read_to_string(doc["exec"]["output"].as_str().expect("log path"))
+        .expect("inner report");
+    assert!(log.contains("checkout boundary"), "{log}");
+    assert!(!root.join("ran").exists());
 }

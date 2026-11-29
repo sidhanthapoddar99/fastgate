@@ -41,12 +41,18 @@ pub fn project(
     warnings.extend(loaded.warnings.iter().cloned());
     let id = crate::runview::project_id(&loaded)?;
     let (cap, checkout_cap) = caps(queue, &loaded, warnings)?;
-    let root = loaded.root.canonicalize().map_err(|error| {
-        Diagnostic::error(
-            &config_code::UNREADABLE,
-            format!("the project root could not be resolved: {error}"),
-        )
-    })?;
+    let root = match fast_gate_git::Repo::open(&loaded.root) {
+        Ok(repo) => repo.top,
+        Err(error) if error.code.id == fast_gate_diag::codes::git::NOT_A_REPO.id => {
+            loaded.root.canonicalize().map_err(|error| {
+                Diagnostic::error(
+                    &config_code::UNREADABLE,
+                    format!("the project root could not be resolved: {error}"),
+                )
+            })?
+        }
+        Err(error) => return Err(Failure::from(error)),
+    };
     Ok(Project {
         id: id.as_str().to_owned(),
         cap,

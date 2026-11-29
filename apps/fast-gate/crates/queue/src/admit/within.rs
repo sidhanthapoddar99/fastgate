@@ -23,14 +23,24 @@ impl Queue {
         if req.ask.threads_min > outer.threads() || req.ask.memory > outer.memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
-        let cap = req.cap.strictest(req.checkout_cap);
-        if cap.threads.is_some_and(|limit| outer.threads() > limit)
-            || cap.memory.is_some_and(|limit| outer.memory() > limit)
+        let enclosing = &outer.record().ticket;
+        if req.project != enclosing.who.project || req.worktree != enclosing.who.worktree {
+            return Err(Box::new(Diagnostic::error(
+                &code::ASKS_MORE,
+                format!(
+                    "run {} cannot inherit run {}'s share across a project or checkout boundary",
+                    req.run,
+                    outer.run()
+                ),
+            )));
+        }
+        if enclosing.cap.strictest(req.cap) != enclosing.cap
+            || enclosing.checkout_cap.strictest(req.checkout_cap) != enclosing.checkout_cap
         {
             return Err(Box::new(Diagnostic::error(
                 &code::ASKS_MORE,
                 format!(
-                    "run {} cannot inherit a grant above its configured share",
+                    "run {} cannot inherit a lease that omits its configured share",
                     req.run
                 ),
             )));
