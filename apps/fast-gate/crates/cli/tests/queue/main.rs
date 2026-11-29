@@ -57,6 +57,7 @@ impl Bg {
             .env("HOME", s.home.path())
             .env("FASTGATE_HOME", s.home.path().join("fastgate"))
             .env("XDG_RUNTIME_DIR", s.runtime())
+            .env("FASTGATE_PRIVATE_QUEUE", "1")
             .envs(env.iter().copied())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

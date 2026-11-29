@@ -33,6 +33,7 @@ impl Capped {
                 s.home.path().join("fastgate").display()
             ))
             .arg(format!("XDG_RUNTIME_DIR={}", s.runtime().display()))
+            .arg("FASTGATE_PRIVATE_QUEUE=1")
             .arg(env!("CARGO_BIN_EXE_fast-gate"))
             .args(args)
             .current_dir(s.dir.path());

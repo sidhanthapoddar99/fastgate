@@ -238,6 +238,7 @@ fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
             .env("HOME", s.home.path())
             .env("FASTGATE_HOME", s.home.path().join("fastgate"))
             .env("XDG_RUNTIME_DIR", s.runtime())
+            .env("FASTGATE_PRIVATE_QUEUE", "1")
             .output()
             .expect("taskset runs")
     };

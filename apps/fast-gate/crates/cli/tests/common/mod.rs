@@ -56,6 +56,8 @@ impl Sample {
                 "XDG_RUNTIME_DIR",
                 runtime.to_str().expect("a UTF-8 temp path"),
             ),
+            // The sample's queue is its own, apart from the machine's real one.
+            ("FASTGATE_PRIVATE_QUEUE", "1"),
         ];
         all.extend(env.iter().copied());
         fast_gate(dir, self.home.path(), args, &all)

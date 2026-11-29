@@ -253,8 +253,10 @@ pub const NO_RUNTIME_DIR: Code = Code {
 can never each grant the same memory. Its live state, the leases, the tickets and the admission \
 lock, lives in `$XDG_RUNTIME_DIR/fastgate/queue/`, which the login session sets, usually to \
 `/run/user/<uid>`. `XDG_RUNTIME_DIR` is not set, is not an absolute path, or names a folder that is \
-missing or not this user's own. Run from a login session, or set `XDG_RUNTIME_DIR` to this user's \
-runtime folder.",
+missing or not this user's own, or is not the folder the login manager made for the user, \
+`/run/user/<uid>`, when there is one: a second runtime folder would hold a second queue. Run from a \
+login session, or set `XDG_RUNTIME_DIR` to this user's runtime folder. `FASTGATE_PRIVATE_QUEUE=1` \
+keeps a queue apart under the folder given, on purpose, as a test does.",
     next: Some("fast-gate queue --help"),
 };
 

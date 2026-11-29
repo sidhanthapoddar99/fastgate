@@ -357,8 +357,13 @@ fn unknown(run: &RunId, why: &str) -> Box<Diagnostic> {
     ))
 }
 
+/// Set to `1`, the queue lives under `XDG_RUNTIME_DIR` as given, apart from the user's one queue,
+/// on purpose: for a test that must not touch the machine's real queue.
+pub const PRIVATE_QUEUE_ENV: &str = "FASTGATE_PRIVATE_QUEUE";
+
 /// `$XDG_RUNTIME_DIR/fastgate/queue`, the user's one queue, with `fastgate/` made. The runtime
-/// folder itself must be there and be this user's own, as the login session makes it.
+/// folder itself must be there and be this user's own, as the login session makes it, and be the
+/// user's one runtime folder, so no two processes of one user ever plan in two queues.
 fn runtime_queue() -> fast_gate_diag::Result<PathBuf> {
     let set = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     let Some(runtime) = set.filter(|d| d.is_absolute()) else {
@@ -373,9 +378,35 @@ fn runtime_queue() -> fast_gate_diag::Result<PathBuf> {
         }
         Err(e) => return Err(no_runtime(&runtime, &e.to_string())),
     }
+    if std::env::var_os(PRIVATE_QUEUE_ENV).is_none_or(|v| v != "1") {
+        let uid = rustix::process::getuid().as_raw();
+        the_users_one(&runtime, &PathBuf::from(format!("/run/user/{uid}")))?;
+    }
     let ours = runtime.join("fastgate");
     make_dir(&ours)?;
     Ok(ours.join("queue"))
+}
+
+/// Checks that `runtime` is the user's one runtime folder: `logind`, the folder the login manager
+/// makes for the user, when there is one. With none, the folder the session set is the only one.
+fn the_users_one(runtime: &Path, logind: &Path) -> fast_gate_diag::Result<()> {
+    match std::fs::symlink_metadata(logind) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(no_runtime(logind, &e.to_string())),
+        Ok(_) => {}
+    }
+    let same = |p: &Path| std::fs::canonicalize(p).map_err(|e| no_runtime(p, &e.to_string()));
+    if same(runtime)? == same(logind)? {
+        return Ok(());
+    }
+    Err(no_runtime(
+        runtime,
+        &format!(
+            "is not this user's runtime folder {}, so a queue there would be apart from the \
+             user's one queue; set {PRIVATE_QUEUE_ENV}=1 for a queue apart on purpose",
+            logind.display()
+        ),
+    ))
 }
 
 fn no_runtime(dir: &Path, why: &str) -> Box<Diagnostic> {
@@ -504,5 +535,27 @@ mod tests {
             .status();
         assert!(made.expect("mkfifo runs").success());
         assert!(store.admission().is_err(), "refused, not waited on");
+    }
+
+    #[test]
+    fn only_the_users_one_runtime_folder_holds_the_queue() {
+        let dir = tempfile::tempdir().expect("temp");
+        let (logind, other) = (dir.path().join("logind"), dir.path().join("other"));
+        std::fs::create_dir(&logind).expect("folder");
+        std::fs::create_dir(&other).expect("folder");
+        assert!(the_users_one(&logind, &logind).is_ok());
+        let d = the_users_one(&other, &logind).expect_err("a second runtime folder");
+        assert_eq!(d.code.id, code::NO_RUNTIME_DIR.id);
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&logind, &link).expect("link");
+        assert!(
+            the_users_one(&link, &logind).is_ok(),
+            "the same folder by another name"
+        );
+        let none = dir.path().join("no-logind");
+        assert!(
+            the_users_one(&other, &none).is_ok(),
+            "without a login manager it is the one"
+        );
     }
 }

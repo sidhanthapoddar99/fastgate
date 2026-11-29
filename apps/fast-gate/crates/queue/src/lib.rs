@@ -27,7 +27,7 @@ pub use launch::{Ended, Finished, LAUNCHER, Launch, Started};
 pub use lease::{LEASE_ENV, Lease, MEMORY_ENV, SLOTS_ENV, THREADS_ENV};
 pub use model::{Ask, Cap, Class, Limits, POOL_PREFIX, Priority, RunId, Slot, connection_pool};
 pub use steer::{Cancelled, Reached};
-pub use store::{Mark, RunState, Store};
+pub use store::{Mark, PRIVATE_QUEUE_ENV, RunState, Store};
 pub use tree::TreeState;
 pub use view::Snapshot;
 

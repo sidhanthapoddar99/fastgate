@@ -14,19 +14,26 @@ const RUNTIME: EnvVar = EnvVar {
     default: None,
 };
 
+const PRIVATE: EnvVar = EnvVar {
+    name: fast_gate_queue::PRIVATE_QUEUE_ENV,
+    meaning: "1 keeps a queue apart under XDG_RUNTIME_DIR as given, on purpose, as a test does; else XDG_RUNTIME_DIR must be the folder the login manager made, /run/user/<uid>, when there is one",
+    default: None,
+};
+
 const LEASE: EnvVar = EnvVar {
     name: fast_gate_queue::LEASE_ENV,
     meaning: "set by fast-gate in every process of a run: the run's ID, so a fast-gate started inside the run takes no second share",
     default: None,
 };
 
-const HOME_ONLY: &[EnvVar] = &[HOME, RUNTIME];
+const HOME_ONLY: &[EnvVar] = &[HOME, RUNTIME, PRIVATE];
 
 /// Every variable the queue reads, and those it sets in a run, so a run's own variables never draw
 /// the unknown-variable warning.
 pub const ENV: &[EnvVar] = &[
     HOME,
     RUNTIME,
+    PRIVATE,
     LEASE,
     EnvVar {
         name: fast_gate_queue::THREADS_ENV,
@@ -195,5 +202,5 @@ pub const EXEC: Doc = Doc {
         (3, "it would wait and --no-wait was given, it was cancelled, or the command could not run to its end"),
     ],
     schema: schema!("queue-exec.json"),
-    env: Some(&[HOME, RUNTIME, LEASE]),
+    env: Some(&[HOME, RUNTIME, PRIVATE, LEASE]),
 };
