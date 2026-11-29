@@ -17,6 +17,7 @@ mod events;
 mod list;
 mod script;
 
+use crate::case::Reported;
 use crate::contract::{
     Capabilities, DatabaseMode, Executed, Grain, Inventory, ResultSink, RunCtx, RunEnd, Runner,
 };
@@ -56,7 +57,7 @@ impl Runner for NextestRunner<'_> {
     fn execute(
         &self,
         ctx: &RunCtx<'_>,
-        filter: Option<&str>,
+        filter: Option<&crate::contract::Filter>,
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<Executed> {
         let files = Files::in_dir(ctx.dir);
@@ -125,7 +126,7 @@ impl NextestRunner<'_> {
         &self,
         ctx: &RunCtx<'_>,
         files: &Files,
-        filter: Option<&str>,
+        filter: Option<&crate::contract::Filter>,
         priorities: &[(crate::case::CaseId, i32)],
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<(crate::process::Ended, Stream)> {
@@ -148,6 +149,17 @@ impl NextestRunner<'_> {
                 }
                 match stream.read(line) {
                     Line::Case(r) => {
+                        // The event line itself stays out of the log, so the log is readable;
+                        // a case that did not pass gets its whole output there instead, because
+                        // the failure view shows only its first lines and points here.
+                        if !matches!(r.reported, Reported::Passed | Reported::Skipped) {
+                            ctx.launcher.note(&format!(
+                                "---- {} ({:?}) ----\n{}",
+                                r.id,
+                                r.reported,
+                                r.output.trim_end()
+                            ));
+                        }
                         sink.case(r);
                         false
                     }

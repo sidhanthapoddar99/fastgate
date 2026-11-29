@@ -141,6 +141,7 @@ impl Launcher {
             &mut |line| self.note(line),
             &mut || self.kill_tree(pid),
         );
+        owned::hold_if_stopping();
         if drained.leftovers || drained.abandoned {
             self.forced.store(true, Ordering::Relaxed);
             self.note(

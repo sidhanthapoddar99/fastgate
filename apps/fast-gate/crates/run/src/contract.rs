@@ -76,11 +76,40 @@ pub struct Inventory {
     pub cases: Vec<CaseId>,
 }
 
-/// Whether a case's own name, without its group such as a test program, holds `text`. One rule
-/// for every runner, so the cases fast-gate expects are the cases the runner was asked for.
-pub fn matches(id: &CaseId, text: &str) -> bool {
-    let name = id.0.split_once(' ').map_or(id.0.as_str(), |(_, name)| name);
-    name.contains(text)
+/// Which cases of a target a run keeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Filter {
+    /// The cases whose own name, without its group such as a test program, holds this text.
+    Holds(String),
+    /// The one case with this whole ID.
+    Case(CaseId),
+}
+
+impl Filter {
+    /// One rule for every runner, so the cases fast-gate expects are the cases the runner was
+    /// asked for.
+    pub fn matches(&self, id: &CaseId) -> bool {
+        match self {
+            Self::Holds(text) => id.name().contains(text.as_str()),
+            Self::Case(c) => c == id,
+        }
+    }
+
+    /// The text as given on the command line.
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Holds(text) => text,
+            Self::Case(c) => &c.0,
+        }
+    }
+
+    /// The command-line flag that gives this filter.
+    pub fn flag(&self) -> &'static str {
+        match self {
+            Self::Holds(_) => "--filter",
+            Self::Case(_) => "--case",
+        }
+    }
 }
 
 /// Where results go as each case ends, so a killed run keeps what finished and progress is live.
@@ -118,13 +147,13 @@ pub trait Runner {
 
     /// Builds, lists and runs the target's cases in one child of the target's launcher, so a
     /// guard's fixed cost is paid once per target, and sends each result to `sink` as it ends.
-    /// With a filter, it runs only the cases [`matches`] takes, and none when it cannot run part of
+    /// With a filter, it runs only the cases [`Filter::matches`] takes, and none when it cannot run part of
     /// itself and its own case does not match. An error is a step before the cases ran that failed,
     /// such as a missing tool or a failed build.
     fn execute(
         &self,
         ctx: &RunCtx<'_>,
-        filter: Option<&str>,
+        filter: Option<&Filter>,
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<Executed>;
 }

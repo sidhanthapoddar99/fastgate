@@ -3,6 +3,7 @@
 //! profiles; the tool config is written for each run, beside the run's report.
 
 use crate::case::CaseId;
+use crate::contract::Filter;
 use fast_gate_config::Nextest;
 use fast_gate_config::project::RunIgnored;
 use std::path::Path;
@@ -59,7 +60,12 @@ pub fn list_command(n: &Nextest, tool_config: &Path) -> Vec<String> {
 
 /// `cargo nextest run`, which finds the list step's build fresh and runs the cases the target
 /// selects and the name filter takes. `--no-tests fail`, so a run that ran nothing never passes.
-pub fn run_command(n: &Nextest, tool_config: &Path, width: u32, text: Option<&str>) -> Vec<String> {
+pub fn run_command(
+    n: &Nextest,
+    tool_config: &Path,
+    width: u32,
+    text: Option<&Filter>,
+) -> Vec<String> {
     let mut a: Vec<String> = ["cargo", "nextest", "run"].map(String::from).to_vec();
     a.extend(build_args(n));
     a.extend(
@@ -96,16 +102,21 @@ fn path(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// The filterset of the run step: the target's filter, and with a name filter only the cases whose
-/// own name holds its text, the rule the driver checks the list with. Not `binary_id`, which
-/// nextest refuses when it matches no test program.
-pub fn expression(filter: Option<&str>, text: Option<&str>) -> String {
+/// The filterset of the run step: the target's filter, and with a name filter only the cases the
+/// driver's rule takes. A text filter matches the test's name only, never `binary_id`, which
+/// nextest refuses when it matches no test program. One case names its program too: if that
+/// program is gone, nextest refuses the run, and the list then shows the closest cases.
+pub fn expression(filter: Option<&str>, text: Option<&Filter>) -> String {
     let base = filter.map_or_else(|| "all()".to_owned(), |f| format!("({f})"));
     match text {
         None => base,
-        Some(t) => {
-            let holds = format!("/{}/", regex_escape(t));
-            format!("{base} & test({holds})")
+        Some(Filter::Holds(t)) => format!("{base} & test(/{}/)", regex_escape(t)),
+        Some(Filter::Case(id)) => {
+            let exact = format!("test(/^{}$/)", regex_escape(id.name()));
+            match id.group().and_then(literal) {
+                Some(binary) => format!("{base} & binary_id(={binary}) & {exact}"),
+                None => format!("{base} & {exact}"),
+            }
         }
     }
 }
@@ -126,16 +137,6 @@ fn regex_escape(text: &str) -> String {
 pub fn priority_expr(id: &CaseId) -> Option<String> {
     let (_, test) = id.0.split_once(' ').unwrap_or(("", &id.0));
     Some(format!("test(={})", literal(test)?))
-}
-
-/// The filterset for exactly one case, the test program and the test.
-pub fn exact_expr(id: &CaseId) -> Option<String> {
-    let (binary, test) = id.0.split_once(' ')?;
-    Some(format!(
-        "(binary_id(={}) & test(={}))",
-        literal(binary)?,
-        literal(test)?
-    ))
 }
 
 /// `text` as the literal of an `=` matcher, in nextest's string syntax: `\`, `)` and `,` escaped,
@@ -201,8 +202,8 @@ mod tests {
         let id = CaseId("foo::bin/foo tests::works".into());
         assert_eq!(priority_expr(&id).as_deref(), Some("test(=tests::works)"));
         assert_eq!(
-            exact_expr(&id).as_deref(),
-            Some("(binary_id(=foo::bin/foo) & test(=tests::works))")
+            expression(None, Some(&Filter::Case(id))),
+            "all() & binary_id(=foo::bin/foo) & test(/^tests::works$/)"
         );
         let odd = CaseId("foo::odd call(1),x\\y".into());
         assert_eq!(
@@ -216,7 +217,7 @@ mod tests {
     #[test]
     fn a_name_filter_becomes_a_literal_match_on_the_test_name() {
         assert_eq!(
-            expression(Some("not test(slow)"), Some("a.b/c")),
+            expression(Some("not test(slow)"), Some(&Filter::Holds("a.b/c".into()))),
             "(not test(slow)) & test(/a\\.b\\/c/)"
         );
     }

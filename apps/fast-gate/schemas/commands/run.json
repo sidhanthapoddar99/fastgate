@@ -259,7 +259,9 @@
         "duration_ms",
         "location",
         "cause",
+        "cause_cut",
         "same_cause",
+        "same_cause_count",
         "rerun",
         "log"
       ],
@@ -309,12 +311,21 @@
           },
           "description": "The first lines of the cause."
         },
+        "cause_cut": {
+          "type": "boolean",
+          "description": "Lines or characters of the cause were left out; the log holds them."
+        },
         "same_cause": {
           "type": "array",
           "items": {
             "type": "string"
           },
           "description": "Other cases of the target that failed with the same cause."
+        },
+        "same_cause_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many other cases failed the same way; same_cause lists at most 20."
         },
         "rerun": {
           "type": "string",

@@ -3,7 +3,7 @@
 //! every language takes the same path.
 
 use crate::case::{CaseId, CaseResult};
-use crate::contract::{Executed, Grain, ResultSink, RunCtx, RunEnd, Runner, matches};
+use crate::contract::{Executed, Filter, Grain, ResultSink, RunCtx, RunEnd, Runner};
 use crate::process::Launcher;
 use crate::verdict::{self, Inputs, TargetStatus, Verdict};
 use fast_gate_diag::{Diagnostic, ExitClass, codes::run as code};
@@ -20,6 +20,8 @@ pub enum Event<'a> {
 pub struct Driven {
     pub verdict: Verdict,
     pub tool: Option<String>,
+    /// The runner can run a chosen case.
+    pub filterable: bool,
 }
 
 /// The sink that keeps streamed results and passes each one on as progress.
@@ -51,7 +53,7 @@ impl ResultSink for Collect<'_> {
 pub fn drive<R: Runner>(
     runner: &R,
     ctx: &RunCtx<'_>,
-    filter: Option<&str>,
+    filter: Option<&Filter>,
     over_full: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Driven {
@@ -74,6 +76,7 @@ pub fn drive<R: Runner>(
             return Driven {
                 verdict,
                 tool: None,
+                filterable: caps.filter,
             };
         }
     };
@@ -109,7 +112,11 @@ pub fn drive<R: Runner>(
     });
     let mut verdict = verdict;
     verdict.diagnostics.extend(warnings);
-    Driven { verdict, tool }
+    Driven {
+        verdict,
+        tool,
+        filterable: caps.filter,
+    }
 }
 
 /// A runner that lists only the whole command learns its cases from its report, so every case in
@@ -122,24 +129,34 @@ fn extend_from_report(selected: &mut Vec<CaseId>, end: &RunEnd) {
     }
 }
 
-/// The cases [`matches`] takes, or an error that names the closest ones.
-fn narrow(target: &str, cases: &[CaseId], text: &str) -> fast_gate_diag::Result<Vec<CaseId>> {
-    let hits: Vec<CaseId> = cases.iter().filter(|c| matches(c, text)).cloned().collect();
+/// The cases `filter` takes, or an error that names the closest ones: by name for a text filter,
+/// by whole ID for one case.
+fn narrow(target: &str, cases: &[CaseId], filter: &Filter) -> fast_gate_diag::Result<Vec<CaseId>> {
+    let hits: Vec<CaseId> = cases
+        .iter()
+        .filter(|c| filter.matches(c))
+        .cloned()
+        .collect();
     if !hits.is_empty() {
         return Ok(hits);
     }
+    let text = filter.text();
     let mut scored: Vec<(f64, &CaseId)> = cases
         .iter()
         .map(|c| {
-            let name = c.0.rsplit(' ').next().unwrap_or(&c.0);
-            (strsim::jaro_winkler(text, name), c)
+            let against = match filter {
+                Filter::Holds(_) => c.name(),
+                Filter::Case(_) => c.0.as_str(),
+            };
+            (strsim::jaro_winkler(text, against), c)
         })
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut d = Diagnostic::error(
         &code::FILTER_MATCHES_NOTHING,
         format!(
-            "target `{target}`: --filter `{text}` matches none of its {} case(s)",
+            "target `{target}`: {} `{text}` matches none of its {} case(s)",
+            filter.flag(),
             cases.len()
         ),
     );
@@ -164,6 +181,7 @@ pub(crate) fn stopped(d: Diagnostic, tool: Option<String>) -> Driven {
             diagnostics: vec![d],
         },
         tool,
+        filterable: false,
     }
 }
 
@@ -176,8 +194,14 @@ mod tests {
         let cases: Vec<CaseId> = ["b lease_expires", "b lease_renews", "b other"]
             .map(|s| CaseId(s.into()))
             .to_vec();
-        assert_eq!(narrow("t", &cases, "lease").expect("two").len(), 2);
-        let d = narrow("t", &cases, "lease_expire_x").expect_err("none");
+        let holds = |t: &str| Filter::Holds(t.into());
+        assert_eq!(narrow("t", &cases, &holds("lease")).expect("two").len(), 2);
+        let exact = Filter::Case(CaseId("b lease_renews".into()));
+        assert_eq!(
+            narrow("t", &cases, &exact).expect("one"),
+            [CaseId("b lease_renews".into())]
+        );
+        let d = narrow("t", &cases, &holds("lease_expire_x")).expect_err("none");
         assert_eq!(d.code.id, "FG6030");
         assert!(d.notes[0].contains("lease_expires"), "{:?}", d.notes);
     }

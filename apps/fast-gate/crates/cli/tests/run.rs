@@ -44,7 +44,17 @@ fn a_failing_case_exits_1_with_its_cause_and_a_rerun() {
     let failures = doc["failures"].as_array().expect("failures");
     assert_eq!(failures.len(), 1, "{doc}");
     assert_eq!(failures[0]["case"], "bad");
-    assert_eq!(failures[0]["rerun"], "fast-gate run bad --filter bad");
+    // The rerun reads the same project file, and a command target reruns whole.
+    let rerun = format!("fast-gate run --config {config} bad");
+    assert_eq!(failures[0]["rerun"], rerun.as_str());
+    let words: Vec<&str> = rerun.split(' ').skip(1).collect();
+    let again = s.run(&words);
+    assert_eq!(
+        code(&again),
+        1,
+        "the rerun reproduces the failure: {}",
+        stdout(&again)
+    );
     let codes: Vec<&str> = doc["diagnostics"]
         .as_array()
         .expect("diagnostics")
@@ -197,4 +207,36 @@ fn a_target_named_twice_runs_once_and_its_run_is_recorded() {
     );
     let (times, _) = s.json(&["times"]);
     assert_eq!(times["cases"][0]["runs"], 1);
+}
+
+#[test]
+fn a_filter_over_several_targets_errs_only_when_no_target_has_the_case() {
+    let s = Sample::new();
+    let config = with_targets(&s);
+    let (doc, out) = s.json(&["run", "--config", &config, "--filter", "ok"]);
+    assert_eq!(
+        code(&out),
+        0,
+        "the target without the case is not an error: {doc}"
+    );
+    assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+    let (doc, out) = s.json(&["run", "--config", &config, "--filter", "nowhere"]);
+    assert_eq!(code(&out), 2, "{doc}");
+}
+
+#[test]
+fn a_variable_that_is_not_utf8_does_not_stop_the_run() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = Sample::new();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+        .args(["run", "t"])
+        .current_dir(s.dir.path())
+        .env("FASTGATE_HOME", s.home.path().join("fastgate"))
+        .env(
+            "ODD_TOKEN",
+            std::ffi::OsStr::from_bytes(b"\xff\xfe-not-text"),
+        )
+        .output()
+        .expect("runs");
+    assert_eq!(code(&out), 0, "{}", common::stderr(&out));
 }

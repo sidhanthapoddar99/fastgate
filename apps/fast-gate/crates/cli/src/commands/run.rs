@@ -14,6 +14,8 @@ use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_home::{Area, Home, ProjectId};
 use fast_gate_run::guard::{GUARD_ENV, Guard};
 use fast_gate_run::machine::{NoQueue, Seen};
+use crate::frame::usage_error::quote;
+use fast_gate_run::contract::Filter;
 use fast_gate_run::session::{self, Report, Request};
 use fast_gate_timings::{CaseRow, KEEP_RUNS, RunRow, TargetRow};
 use std::path::Path;
@@ -32,12 +34,12 @@ pub const SPEC: Spec = Spec {
                 does: "The full run: every default target, each case judged against its budget",
             },
             Example {
-                run: "fast-gate run --changed HEAD~1 --config fast-gate.toml --tier heavy --budget 1m",
-                does: "The targets the changes since the commit before HEAD reach, from a named project file with options set over it",
+                run: "fast-gate run --changed HEAD~1 --config fast-gate.toml --tier heavy --budget 1m --filter t",
+                does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it",
             },
             Example {
-                run: "fast-gate run t --filter t --max-output 20 --quiet",
-                does: "One target, only the cases whose name holds `t`, with at most 20 lines of failures and only the summary",
+                run: "fast-gate run t --case t --max-output 20 --quiet",
+                does: "One case by its whole ID, as a failure's rerun line names it, with at most 20 lines of failures and only the summary",
             },
         ],
         failing: &[
@@ -49,12 +51,16 @@ pub const SPEC: Spec = Spec {
                 run: "fast-gate run no-such-target",
                 does: "Exit 2: no target has that name",
             },
+            Example {
+                run: "fast-gate run t --filter no-such-case",
+                does: "Exit 2: no case name holds that text; the closest names are listed",
+            },
         ],
         related: &["plan", "times"],
         exit_codes: &[
             (0, "every selected case passed within its budget, or every changed path is ignored"),
             (1, "a case failed, ran over its budget, or a target's build failed"),
-            (2, "a config error, an unknown target or ref, or a --filter that matches no case"),
+            (2, "a config error, an unknown target or ref, or a --filter or --case that matches no case"),
             (3, "a selected case has no result, a report is missing, a case is unjudged, or nothing changed"),
         ],
         schema: Some(include_str!("../../../../schemas/commands/run.json")),
@@ -106,6 +112,13 @@ fn command() -> Command {
                 .help("Run only the cases whose name holds TEXT; one that matches none is an error [default: every case]"),
         )
         .arg(
+            Arg::new("case")
+                .long("case")
+                .value_name("ID")
+                .conflicts_with("filter")
+                .help("Run only the case with this whole ID, as a failure's rerun names it [default: every case]"),
+        )
+        .arg(
             Arg::new("max-output")
                 .long("max-output")
                 .value_name("LINES")
@@ -127,6 +140,15 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
     let picked = pick(&loaded, m)?;
     let max_output = m.get_one::<usize>("max-output").copied().unwrap_or(30);
+    let filter = match (m.get_one::<String>("filter"), m.get_one::<String>("case")) {
+        (Some(t), _) => Some(Filter::Holds(t.clone())),
+        (_, Some(id)) => Some(Filter::Case(fast_gate_run::CaseId(id.clone()))),
+        _ => None,
+    };
+    let rerun = std::iter::once("fast-gate run".to_owned())
+        .chain(crate::commands::load_args::given(m).iter().map(|a| quote(a)))
+        .collect::<Vec<_>>()
+        .join(" ");
     let quiet = m.get_flag("quiet");
     let (home, project) = runview::home_and_project(&loaded)?;
     let run_id = new_run_id();
@@ -154,7 +176,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
                 targets: &picked.targets,
                 dir: &run_dir,
                 run_id: &run_id,
-                filter: m.get_one::<String>("filter").map(String::as_str),
+                filter: filter.as_ref(),
                 priorities: &priorities,
                 machine: &NoQueue,
                 threads: u32::MAX,
@@ -182,6 +204,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         run_dir: &run_dir,
         max_output,
         quiet,
+        rerun: &rerun,
     };
     Ok(output::outcome(&shown).field("root", &loaded.root).diagnostics(diags))
 }

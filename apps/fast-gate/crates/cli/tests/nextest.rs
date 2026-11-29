@@ -92,11 +92,27 @@ fn a_failure_in_one_of_three_programs_named_foo_lands_on_that_program() {
             &[("FIXTURE_FAIL", which)],
         );
         assert_eq!(code(&out), 1, "{which}: {}", stdout(&out));
+        let doc = json(&out);
         assert_eq!(
-            failed(&json(&out)),
+            failed(&doc),
             [(case.to_owned(), "failed".to_owned())],
             "{which}"
         );
+        // The rerun names this one case and runs it alone, though four programs have a case
+        // named `works`.
+        let rerun = doc["failures"][0]["rerun"]
+            .as_str()
+            .expect("a rerun")
+            .to_owned();
+        assert!(rerun.ends_with(&format!("--case '{case}'")), "{rerun}");
+        let again = fixture::run(
+            &dir,
+            home.path(),
+            &["run", "all", "--case", case, "--json"],
+            &[("FIXTURE_FAIL", which)],
+        );
+        assert_eq!(code(&again), 1, "{which}: {}", stdout(&again));
+        assert_eq!(json(&again)["cases"]["selected"], 1, "{which}");
     }
 }
 

@@ -9,7 +9,11 @@ use super::scope;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
+
+/// Set the moment a signal arrives, before anything is killed.
+static STOPPING: AtomicBool = AtomicBool::new(false);
 
 /// The exit code of a run stopped by a signal.
 pub const STOPPED_EXIT: i32 = 130;
@@ -37,6 +41,7 @@ pub fn install() -> Result<(), String> {
             .map(|mut signals| {
                 std::thread::spawn(move || {
                     if signals.forever().next().is_some() {
+                        STOPPING.store(true, Ordering::SeqCst);
                         stop_everything();
                         std::process::exit(STOPPED_EXIT);
                     }
@@ -45,6 +50,15 @@ pub fn install() -> Result<(), String> {
             .map_err(|e| format!("fast-gate could not catch SIGINT and SIGTERM: {e}"));
     });
     result
+}
+
+/// Never returns once a signal has arrived. The signal's thread kills the run's processes, so the
+/// run's own thread sees its children end and would report them as failures and exit with their
+/// code; it waits here instead, and the signal's thread ends the process with exit 130.
+pub fn hold_if_stopping() {
+    while STOPPING.load(Ordering::SeqCst) {
+        std::thread::park();
+    }
 }
 
 /// Records the run's slice, or that the run has none and its trees are found through `/proc`.

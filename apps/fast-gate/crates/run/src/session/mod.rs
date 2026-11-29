@@ -10,6 +10,7 @@ mod steps;
 mod target;
 
 use crate::case::CaseId;
+use crate::contract::Filter;
 use crate::driver::Event;
 use crate::guard::{self, Guard};
 use crate::machine::{LoadWatch, Machine, Need, Seen};
@@ -33,7 +34,7 @@ pub struct Request<'a> {
     pub dir: &'a Path,
     pub run_id: &'a str,
     /// Keep only the cases whose ID holds this text.
-    pub filter: Option<&'a str>,
+    pub filter: Option<&'a Filter>,
     /// Cases to start first, per target.
     pub priorities: &'a BTreeMap<String, Vec<(CaseId, i32)>>,
     pub machine: &'a dyn Machine,
@@ -52,6 +53,9 @@ pub struct TargetReport {
     pub skipped: usize,
     pub diagnostics: Vec<Diagnostic>,
     pub tool: Option<String>,
+    /// The runner can run one chosen case, so a failure's rerun names it; else a rerun runs the
+    /// whole target.
+    pub filterable: bool,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
@@ -70,7 +74,7 @@ pub struct StepReport {
 /// A whole run's result.
 pub struct Report {
     pub targets: Vec<TargetReport>,
-    /// The `--filter` text, when the run kept only some cases.
+    /// The filter as given, such as `--filter lease`, when the run kept only some cases.
     pub filter: Option<String>,
     pub steps: Vec<StepReport>,
     pub width: u32,
@@ -122,6 +126,10 @@ pub fn run(
         };
         targets.push(report);
     }
+    owned::hold_if_stopping();
+    if req.filter.is_some() {
+        spare_filter_misses(&mut targets);
+    }
     let seen = watch.stop();
     // The slice stops, and the share is let go, only after every tree has retired.
     drop(slice);
@@ -130,7 +138,7 @@ pub fn run(
     drop(share);
     Ok(Report {
         targets,
-        filter: req.filter.map(str::to_owned),
+        filter: req.filter.map(|f| format!("{} {}", f.flag(), f.text())),
         steps: ctx.reports,
         width,
         queue,
@@ -179,6 +187,28 @@ impl Drop for OwnedSlice {
     }
 }
 
+/// With a filter over several targets, the case may live in only some of them: a target the
+/// filter misses then has no tests, with a warning, and the miss is an error only when the filter
+/// matched no case in any target.
+fn spare_filter_misses(targets: &mut [TargetReport]) {
+    let missed = |t: &TargetReport| {
+        t.diagnostics
+            .iter()
+            .any(|d| d.code.id == code::FILTER_MATCHES_NOTHING.id)
+    };
+    if targets.iter().all(missed) {
+        return;
+    }
+    for t in targets.iter_mut().filter(|t| missed(t)) {
+        t.status = TargetStatus::NoTests;
+        for d in &mut t.diagnostics {
+            if d.code.id == code::FILTER_MATCHES_NOTHING.id {
+                d.severity = fast_gate_diag::Severity::Warning;
+            }
+        }
+    }
+}
+
 /// The diagnostic of a target whose fault stopped it, with no cases.
 fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
     TargetReport {
@@ -191,6 +221,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         skipped: 0,
         diagnostics: vec![d],
         tool: None,
+        filterable: false,
         wall: Duration::ZERO,
         peak_bytes: None,
         peak_scope: "none",

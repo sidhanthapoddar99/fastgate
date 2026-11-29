@@ -10,6 +10,21 @@ use std::time::Duration;
 #[serde(transparent)]
 pub struct CaseId(pub String);
 
+impl CaseId {
+    /// The case's own name, without its group: the text after the first space, or the whole ID
+    /// when it has none. A test program's ID never holds a space, and a test's name may.
+    pub fn name(&self) -> &str {
+        self.0
+            .split_once(' ')
+            .map_or(self.0.as_str(), |(_, name)| name)
+    }
+
+    /// The group, such as the test program, when the ID has one.
+    pub fn group(&self) -> Option<&str> {
+        self.0.split_once(' ').map(|(group, _)| group)
+    }
+}
+
 impl fmt::Display for CaseId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)

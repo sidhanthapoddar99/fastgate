@@ -21,6 +21,8 @@ pub struct Shown<'a> {
     pub max_output: usize,
     /// Only the summary.
     pub quiet: bool,
+    /// How the run was started, without its targets and filter, for each failure's rerun.
+    pub rerun: &'a str,
 }
 
 /// Case counts of one target or of the run.
@@ -59,7 +61,7 @@ impl Counts {
 }
 
 pub fn outcome(s: &Shown<'_>) -> Outcome {
-    let fails = failures::collect(&s.report.targets);
+    let fails = failures::collect(&s.report.targets, s.rerun);
     let (fail_text, truncated) = failures::text(&fails, s.max_output);
     let mut total = Counts::default();
     let mut body = format!("fast-gate run: {}\n", s.picked.header);
@@ -189,8 +191,19 @@ fn fields(
         ("steps", json!(steps)),
         ("left_out", json!(left_out)),
         ("cases", json!(total)),
-        ("failures", json!(fails)),
-        ("truncated", json!(truncated)),
+        (
+            "failures",
+            json!(
+                fails
+                    .iter()
+                    .take(failures::MAX_FAILURES)
+                    .collect::<Vec<_>>()
+            ),
+        ),
+        (
+            "truncated",
+            json!(truncated || fails.len() > failures::MAX_FAILURES),
+        ),
     ]
 }
 

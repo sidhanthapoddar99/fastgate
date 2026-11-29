@@ -70,6 +70,7 @@ pub fn run(
         skipped: verdict.skipped,
         diagnostics: verdict.diagnostics,
         tool: driven.tool,
+        filterable: driven.filterable,
         wall: started.elapsed(),
         peak_scope: if peak_bytes.is_some() {
             "cgroup slice"

@@ -4,8 +4,8 @@
 
 use crate::case::{CaseId, CaseResult, Reported};
 use crate::contract::{
-    Capabilities, DatabaseMode, Executed, Grain, Inventory, ResultSink, RunCtx, RunEnd, Runner,
-    matches,
+    Capabilities, DatabaseMode, Executed, Filter, Grain, Inventory, ResultSink, RunCtx, RunEnd,
+    Runner,
 };
 use crate::junit;
 use fast_gate_config::RunKind;
@@ -53,18 +53,20 @@ impl Runner for CommandRunner<'_> {
     fn execute(
         &self,
         ctx: &RunCtx<'_>,
-        filter: Option<&str>,
+        filter: Option<&Filter>,
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<Executed> {
         // A command runs whole or not at all, so a filter must name the target.
         if let Some(f) = filter
-            && !matches(&Self::whole(ctx.target), f)
+            && !f.matches(&Self::whole(ctx.target))
         {
             return Err(Box::new(Diagnostic::error(
                 &code::FILTER_MATCHES_NOTHING,
                 format!(
-                    "target `{}`: --filter `{f}` does not match it, and a command target runs whole",
-                    ctx.target
+                    "target `{}`: {} `{}` does not match it, and a command target runs whole",
+                    ctx.target,
+                    f.flag(),
+                    f.text()
                 ),
             )));
         }

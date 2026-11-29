@@ -35,6 +35,26 @@ pub const BUDGET_VAR: EnvVar = EnvVar {
 /// per option. A test checks this list against the config crate's own.
 pub const CONFIG_VARS: &[EnvVar] = &[HOME_VAR, CONFIG_VAR, TIER_VAR, BUDGET_VAR];
 
+/// The load arguments given on the command line, as they were given, so a command printed for the
+/// user to run next reads the same config.
+pub fn given(m: &clap::ArgMatches) -> Vec<String> {
+    let typed = |id: &str| m.value_source(id) == Some(clap::parser::ValueSource::CommandLine);
+    let mut out = Vec::new();
+    if typed("config")
+        && let Some(p) = m.get_one::<PathBuf>("config")
+    {
+        out.extend(["--config".to_owned(), p.to_string_lossy().into_owned()]);
+    }
+    for opt in OPTIONS {
+        if typed(opt.key)
+            && let Some(v) = m.get_one::<String>(opt.key)
+        {
+            out.extend([opt.flag.to_owned(), v.clone()]);
+        }
+    }
+    out
+}
+
 /// `--config` and one flag per option a flag can set. Every command that loads the config takes
 /// these, so a flag means the same thing everywhere.
 pub fn load_args() -> Vec<Arg> {
