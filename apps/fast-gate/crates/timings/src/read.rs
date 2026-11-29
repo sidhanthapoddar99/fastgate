@@ -344,6 +344,8 @@ mod case_key_tests {
             tx.execute_batch(
                 "INSERT INTO run (id, project, started_ms, worktree, width, over_full, fast_gate)
                  VALUES ('legacy', 'p', 1, 'w', 1, 0, 'old');
+                 INSERT INTO target_run (run_id, target, status, wall_ns)
+                 VALUES ('legacy', 't', 'passed', 2000000);
                  INSERT INTO case_run (run_id, target, whole, case_id, attempt, status, duration_ns)
                  VALUES ('legacy', 't', 0, 'same display', 1, 'passed', 2000000);",
             )
