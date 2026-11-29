@@ -117,8 +117,9 @@ pub const TEST_RULE_SETTING: Code = Code {
     exit: ExitClass::Usage,
     title: "a test-code rule's setting is wrong",
     explain: "Each test-code rule takes a limit and a level, `off`, `warn` or `fail`, for the \
-project and for the paths an override names. An override's glob does not compile, or a limit is \
-zero. Correct the setting.",
+project and for the paths an override names. An override's glob does not compile, a limit is zero, \
+or test-logic is set to fail: complexity is a heuristic, so test-logic warns at most, and only \
+test-length and test-file-length may fail. Correct the setting.",
     next: Some("fast-gate check"),
 };
 

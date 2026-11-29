@@ -13,7 +13,8 @@ pub enum Rule {
     TestLength,
     /// A test file, or a Rust `#[cfg(test)]` module, over its limit of lines of code.
     TestFileLength,
-    /// A test whose cyclomatic or cognitive complexity is over its limit.
+    /// A test whose cyclomatic or cognitive complexity is over its limit. A heuristic, so it
+    /// warns at most: a project may not set it to fail.
     TestLogic,
 }
 
@@ -179,6 +180,14 @@ fn setting(cause: String) -> Box<Diagnostic> {
 }
 
 fn check_limits(p: &Policy) -> fast_gate_diag::Result<()> {
+    // Complexity only suggests that a test holds several cases; a length is a count.
+    if p.test_logic_level == Enforce::Fail {
+        return Err(setting(
+            "test-logic is a heuristic, so it warns at most; set it to `warn` or `off`. Only \
+             test-length and test-file-length may fail"
+                .to_owned(),
+        ));
+    }
     let limits = [
         ("test-length", p.test_length),
         ("test-file-length", p.test_file_length),
@@ -205,7 +214,7 @@ mod tests {
                     "apps/**",
                     Patch {
                         test_length: Some(60),
-                        test_logic_level: Some(Enforce::Fail),
+                        test_length_level: Some(Enforce::Fail),
                         ..Patch::default()
                     },
                 )
@@ -223,7 +232,7 @@ mod tests {
         assert_eq!(s.for_path("lib/a.rs"), Policy::default());
         let legacy = s.for_path("apps/legacy/x_test.py");
         assert_eq!(
-            (legacy.test_length, legacy.test_logic_level),
+            (legacy.test_length, legacy.test_length_level),
             (120, Enforce::Fail)
         );
         assert_eq!(s.for_path("apps/new/x_test.py").test_length, 60);
@@ -238,5 +247,20 @@ mod tests {
         assert_eq!(Settings::new(zero).expect_err("zero").code.id, "FG9011");
         let bad = Settings::default().with_override("a/[", Patch::default());
         assert_eq!(bad.expect_err("glob").code.id, "FG9011");
+    }
+
+    #[test]
+    fn test_logic_may_warn_but_never_fail() {
+        let fail = Policy {
+            test_logic_level: Enforce::Fail,
+            ..Policy::default()
+        };
+        assert_eq!(Settings::new(fail).expect_err("fail").code.id, "FG9011");
+        let patch = Patch {
+            test_logic_level: Some(Enforce::Fail),
+            ..Patch::default()
+        };
+        let over = Settings::default().with_override("apps/**", patch);
+        assert_eq!(over.expect_err("override").code.id, "FG9011");
     }
 }

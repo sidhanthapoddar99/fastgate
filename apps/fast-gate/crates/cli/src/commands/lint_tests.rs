@@ -52,8 +52,9 @@ fn command() -> Command {
              functions and Test classes, bun's and vitest's test and it calls) and check three \
              rules: test-length, a test's lines of code with literal data apart (40); \
              test-file-length, a test file's or a Rust test module's lines of code (500); \
-             test-logic, a test's cyclomatic (10) and cognitive (15) complexity. Each rule warns \
-             unless the project sets it to fail. A comment `fast-gate: allow <rule> -- <reason>` \
+             test-logic, a test's cyclomatic (10) and cognitive (15) complexity. Each rule warns; \
+             a project may set test-length or test-file-length to fail, while test-logic, a \
+             heuristic, warns at most. A comment `fast-gate: allow <rule> -- <reason>` \
              on a test allows it. Reads only: no test is changed.",
         )
         .arg(

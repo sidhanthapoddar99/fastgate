@@ -4,7 +4,8 @@
 //!
 //! Three rules: `test-length`, a test's lines of code with literal data apart; `test-file-length`,
 //! a test file's or a Rust test module's lines of code; and `test-logic`, a test's cyclomatic and
-//! cognitive complexity. Each warns by default; a project may set one to fail.
+//! cognitive complexity. Each warns by default; a project may set either length rule to fail,
+//! while `test-logic`, a heuristic, warns at most.
 
 pub mod allow;
 pub mod check;
