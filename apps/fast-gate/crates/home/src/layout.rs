@@ -48,7 +48,7 @@ impl Area {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Config => "config.toml",
-            Self::Store => "store-v1.sqlite",
+            Self::Store => "store-v2.sqlite",
             Self::Cache => "cache",
             Self::Queue => "queue",
             Self::Runs => "runs",
@@ -73,8 +73,8 @@ impl Area {
             Self::Store => "fast-gate-home",
             Self::Cache => "fast-gate-cache",
             Self::Queue => "fast-gate-sched",
-            Self::Runs => "fast-gate-runner",
-            Self::Tools => "fast-gate-runner",
+            Self::Runs => "fast-gate-run",
+            Self::Tools => "fast-gate-run",
             Self::Db => "fast-gate-db",
         }
     }

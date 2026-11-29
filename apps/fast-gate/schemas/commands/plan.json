@@ -275,8 +275,44 @@
           ]
         },
         "last_time": {
-          "type": "null",
-          "description": "The target's last run time; null until fast-gate records timings."
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "The target's run times over its kept runs that passed or failed, from the home's store; null when it has none.",
+          "required": [
+            "runs",
+            "last_ms",
+            "previous_ms",
+            "p50_ms",
+            "p95_ms"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "runs": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "last_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "previous_ms": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "p50_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "p95_ms": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
         },
         "paths": {
           "type": "array",

@@ -1,0 +1,344 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate run --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "The project root."
+        },
+        "run_id": {
+          "type": "string",
+          "description": "This run's ID; its logs and reports are under run_dir."
+        },
+        "run_dir": {
+          "type": "string"
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The merge base, with --changed."
+        },
+        "no_work": {
+          "enum": ["every_change_ignored", null],
+          "description": "Verified reason an empty run passed, when there was one."
+        },
+        "queue": {
+          "type": "string",
+          "description": "The queue that granted the run's share of the machine, or `none` when nothing was reserved."
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many test processes ran at once."
+        },
+        "machine": {
+          "type": "object",
+          "required": [
+            "load_max",
+            "over_full"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "load_max": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "The highest one-minute load average per CPU seen."
+            },
+            "over_full": {
+              "type": "boolean",
+              "description": "The machine was over-full at some point, so a case over budget is unjudged."
+            }
+          }
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/target"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "passed",
+              "wall_ms",
+              "log"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "passed": {
+                "type": "boolean"
+              },
+              "wall_ms": {
+                "type": "number",
+                "minimum": 0
+              },
+              "log": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "left_out": {
+          "type": "array",
+          "description": "Targets selection left out, each with why.",
+          "items": {
+            "type": "object",
+            "required": [
+              "target",
+              "why"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "cases": {
+          "$ref": "#/$defs/counts"
+        },
+        "failures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/failure"
+          },
+          "description": "Every case that did not pass, repeated causes collapsed."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "The text output cut failures at --max-output lines; the logs hold the rest."
+        }
+      },
+      "if": {
+        "required": [
+          "targets"
+        ]
+      },
+      "then": {
+        "required": [
+          "root",
+          "run_id",
+          "run_dir",
+          "base",
+          "queue",
+          "width",
+          "machine",
+          "targets",
+          "steps",
+          "left_out",
+          "cases",
+          "failures",
+          "truncated"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "counts": {
+      "type": "object",
+      "required": [
+        "selected",
+        "passed",
+        "failed",
+        "not_run",
+        "unjudged",
+        "skipped"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "selected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_run": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unjudged": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "required": [
+        "name",
+        "status",
+        "tool",
+        "wall_ms",
+        "peak_bytes",
+        "peak_scope",
+        "log",
+        "cases"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run",
+            "no_tests"
+          ],
+          "description": "passed, failed, not_run (a case or the target could not run or be judged; exits 3) or no_tests (the runner found no case; exits 1)."
+        },
+        "tool": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The runner's tool and version, such as `cargo-nextest 0.9.152`."
+        },
+        "wall_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "peak_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The peak memory of the target's whole process tree, from its cgroup slice."
+        },
+        "peak_scope": {
+          "enum": [
+            "cgroup slice",
+            "none"
+          ],
+          "description": "What the peak covers; `none` when no cgroup measured it."
+        },
+        "log": {
+          "type": "string",
+          "description": "The target's full output."
+        },
+        "cases": {
+          "$ref": "#/$defs/counts"
+        }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "required": [
+        "target",
+        "case",
+        "status",
+        "why",
+        "duration_ms",
+        "location",
+        "cause",
+        "cause_cut",
+        "same_cause",
+        "same_cause_count",
+        "rerun",
+        "log"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "case": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "failed",
+            "not_run",
+            "unjudged"
+          ]
+        },
+        "why": {
+          "enum": [
+            "failed",
+            "timed_out",
+            "over_budget",
+            "no_result",
+            "no_time",
+            null
+          ]
+        },
+        "duration_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "location": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "file:line:column of the panic or assertion."
+        },
+        "cause": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The first lines of the cause."
+        },
+        "cause_cut": {
+          "type": "boolean",
+          "description": "Lines or characters of the cause were left out; the log holds them."
+        },
+        "same_cause": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Other cases of the target that failed with the same cause."
+        },
+        "same_cause_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many other cases failed the same way; same_cause lists at most 20."
+        },
+        "rerun": {
+          "type": "string",
+          "description": "The command that reruns only this case."
+        },
+        "log": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

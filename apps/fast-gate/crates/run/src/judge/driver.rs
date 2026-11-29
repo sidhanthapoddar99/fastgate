@@ -1,0 +1,192 @@
+//! One target through the contract: one call that builds, lists and runs with results streaming to
+//! the sink, then the name filter applied to the list. What it gathers is [`Evidence`], judged by
+//! [`crate::verdict::decide`] once the target's tree has retired, so every fault met up to then
+//! counts. Generic over the runner, so every language takes the same path.
+
+use crate::case::{CaseId, CaseResult};
+use crate::contract::{Filter, Grain, Listing, ResultSink, RunCtx, RunEnd, Runner};
+use crate::judge::evidence::{Evidence, Pressure};
+use crate::process::Launcher;
+use fast_gate_diag::{Diagnostic, codes::run as code};
+
+/// Something the run reports as it happens.
+pub enum Event<'a> {
+    /// A target is about to prepare.
+    Start(&'a str),
+    /// A case ended, as shown: with secrets masked.
+    Case(&'a str, &'a CaseResult),
+}
+
+/// What one target's drive gives.
+pub struct Driven {
+    pub evidence: Evidence,
+    pub tool: Option<String>,
+    /// The runner can run a chosen case.
+    pub filterable: bool,
+}
+
+/// The sink that keeps streamed results as the runner gave them, for the judge, and passes each
+/// one on masked, as progress.
+struct Collect<'p> {
+    target: String,
+    results: Vec<CaseResult>,
+    progress: &'p mut dyn FnMut(Event<'_>),
+    launcher: &'p Launcher,
+}
+
+/// A result with secrets masked in its ID, output and message, as in the logs, because people
+/// without that access read what a run prints and keeps.
+fn masked(launcher: &Launcher, r: &CaseResult) -> CaseResult {
+    let mut r = r.clone();
+    r.id = CaseId(launcher.redact(&r.id.0));
+    r.output = launcher.redact(&r.output);
+    r.message = r.message.map(|m| launcher.redact(&m));
+    r
+}
+
+impl ResultSink for Collect<'_> {
+    fn case(&mut self, result: CaseResult) {
+        (self.progress)(Event::Case(&self.target, &masked(self.launcher, &result)));
+        self.results.push(result);
+    }
+}
+
+/// Drives one target and gathers its evidence.
+pub fn drive<R: Runner>(
+    runner: &R,
+    ctx: &RunCtx<'_>,
+    filter: Option<&Filter>,
+    progress: &mut dyn FnMut(Event<'_>),
+) -> Driven {
+    let caps = runner.capabilities();
+    let mut sink = Collect {
+        target: ctx.target.to_owned(),
+        results: Vec::new(),
+        progress,
+        launcher: ctx.launcher,
+    };
+    let executed = runner.execute(ctx, filter, &mut sink);
+    let selection = selected(
+        ctx.target,
+        caps.grain,
+        filter,
+        executed.inventory,
+        executed.end.as_ref(),
+    );
+    let tool = executed.tool.shown();
+    Driven {
+        evidence: Evidence {
+            target: ctx.target.to_owned(),
+            selection,
+            end: executed.end,
+            tool: executed.tool,
+            tool_required: caps.grain == Grain::Case,
+            prior_attempts: executed.prior_attempts,
+            streamed: sink.results,
+            faults: executed.faults,
+            warnings: executed.warnings,
+            budget: ctx.run.budget,
+            pressure: Pressure::NotApplicable,
+        },
+        tool,
+        filterable: caps.filter,
+    }
+}
+
+/// A runner that lists only the whole command learns its cases from its report, so every case in
+/// the report is selected and judged, apart from skipped ones, which prove nothing.
+fn extend_from_report(selected: &mut Vec<CaseId>, end: Option<&RunEnd>) {
+    let Some(crate::contract::Report::Read(rows)) = end.map(|end| &end.report) else {
+        return;
+    };
+    for r in rows {
+        if r.reported != crate::case::Reported::Skipped && !selected.contains(&r.id) {
+            selected.push(r.id.clone());
+        }
+    }
+}
+
+/// The cases the target is judged on, by the IDs the runner gave, narrowed by the filter. The
+/// filter is matched on those IDs, the IDs the runner itself was filtered on. A whole-grain runner
+/// checked the filter itself, and learns its cases from its report.
+fn selected(
+    target: &str,
+    grain: Grain,
+    filter: Option<&Filter>,
+    inventory: Listing,
+    end: Option<&RunEnd>,
+) -> Listing {
+    let Listing::Cases(mut cases) = inventory else {
+        return inventory;
+    };
+    if grain == Grain::Whole {
+        extend_from_report(&mut cases, end);
+        return Listing::Cases(cases);
+    }
+    match filter {
+        Some(f) => match narrow(target, &cases, f) {
+            Ok(hits) => Listing::Cases(hits),
+            Err(miss) => Listing::Missed(*miss),
+        },
+        None => Listing::Cases(cases),
+    }
+}
+
+/// The cases `filter` takes, or an error that names the closest ones: by name for a text filter,
+/// by whole ID for one case. The error holds the IDs as given; it is masked with the verdict.
+fn narrow(target: &str, cases: &[CaseId], filter: &Filter) -> fast_gate_diag::Result<Vec<CaseId>> {
+    let hits: Vec<CaseId> = cases
+        .iter()
+        .filter(|c| filter.matches(c))
+        .cloned()
+        .collect();
+    if !hits.is_empty() {
+        return Ok(hits);
+    }
+    let text = filter.text();
+    let mut scored: Vec<(f64, &CaseId)> = cases
+        .iter()
+        .map(|c| {
+            let against = match filter {
+                Filter::Holds(_) => c.name(),
+                Filter::Case(_) => c.0.as_str(),
+            };
+            (strsim::jaro_winkler(text, against), c)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut d = Diagnostic::error(
+        &code::FILTER_MATCHES_NOTHING,
+        format!(
+            "target `{target}`: {} `{text}` matches none of its {} case(s)",
+            filter.flag(),
+            cases.len()
+        ),
+    );
+    for (_, c) in scored.iter().take(5) {
+        d = d.note(format!("closest: {}", c.0));
+    }
+    Err(Box::new(d))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_filter_keeps_matching_cases_or_names_the_closest() {
+        let cases: Vec<CaseId> = ["b lease_expires", "b lease_renews", "b other"]
+            .map(|s| CaseId(s.into()))
+            .to_vec();
+        let holds = |t: &str| Filter::Holds(t.into());
+        assert_eq!(narrow("t", &cases, &holds("lease")).expect("two").len(), 2);
+        let exact = Filter::Case(CaseId("b lease_renews".into()));
+        assert_eq!(
+            narrow("t", &cases, &exact).expect("one"),
+            [CaseId("b lease_renews".into())]
+        );
+        let d = narrow("t", &cases, &holds("lease_expire_x")).expect_err("none");
+        assert_eq!(d.code.id, "FG6030");
+        assert!(d.notes[0].contains("lease_expires"), "{:?}", d.notes);
+    }
+}

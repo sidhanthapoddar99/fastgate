@@ -1,0 +1,209 @@
+use super::*;
+
+fn run_slice(id: &str) -> RunSlice {
+    let name = format!("fastgate_{}.slice", clean(id));
+    RunSlice {
+        dir: PathBuf::from("/sys/fs/cgroup/x").join(&name),
+        name,
+    }
+}
+
+#[test]
+fn a_target_slice_nests_in_the_runs_and_each_scope_has_its_own_unit() {
+    let run = run_slice("20261129-0830-ab");
+    assert_eq!(run.name, "fastgate_20261129_0830_ab.slice");
+    let s = run.target(3);
+    assert_eq!(s.name, "fastgate_20261129_0830_ab-3.slice");
+    assert!(
+        s.dir
+            .ends_with("fastgate_20261129_0830_ab.slice/fastgate_20261129_0830_ab-3.slice")
+    );
+    let a = s.prefix(Path::new("/m"), &[]).expect("prefix");
+    let b = s.prefix(Path::new("/m"), &[]).expect("prefix");
+    assert_ne!(a, b, "two scopes never share a unit name");
+    assert!(
+        a.iter()
+            .any(|x| x == "--unit=fastgate_20261129_0830_ab_3_0"),
+        "{a:?}"
+    );
+    assert_eq!(
+        a.last().map(String::as_str),
+        Some("/x/fastgate_20261129_0830_ab.slice/fastgate_20261129_0830_ab-3.slice")
+    );
+}
+
+/// Runs the check as a child's scope does, with `root` for the cgroup root and `want` for the
+/// target's slice, then `echo ran`.
+fn check(root: &Path, want: &str, marker: &Path) -> std::process::Output {
+    start_with_ack(
+        Command::new("bash")
+            .args(["-c", &check_script(&[]).expect("check"), "fast-gate-guard"])
+            .arg(marker)
+            .arg(root)
+            .args([want, "echo", "ran"]),
+    )
+}
+
+fn start_with_ack(command: &mut Command) -> std::process::Output {
+    use std::io::Write;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("sh runs");
+    let _ = child.stdin.take().expect("pipe").write_all(b"start\n");
+    child.wait_with_output().expect("sh ended")
+}
+
+fn own_cgroup() -> String {
+    std::fs::read_to_string("/proc/self/cgroup")
+        .expect("cgroup")
+        .lines()
+        .find_map(|l| l.strip_prefix("0::"))
+        .expect("a v2 line")
+        .to_owned()
+}
+
+#[test]
+fn a_child_starts_its_command_only_under_its_slice_with_swap_off() {
+    let dir = tempfile::tempdir().expect("temp");
+    let want = own_cgroup();
+    let parent = Path::new(&want).parent().expect("a parent").to_owned();
+    let limit = dir
+        .path()
+        .join(parent.strip_prefix("/").expect("absolute"))
+        .join("memory.swap.max");
+    std::fs::create_dir_all(limit.parent().expect("folder")).expect("mkdir");
+    let marker = dir.path().join("m");
+    for (value, starts) in [(Some("0\n"), true), (Some("max\n"), false), (None, false)] {
+        let _ = std::fs::remove_file(&limit);
+        if let Some(v) = value {
+            std::fs::write(&limit, v).expect("write");
+        }
+        let _ = std::fs::remove_file(&marker);
+        let out = check(dir.path(), &want, &marker);
+        let ran = String::from_utf8_lossy(&out.stdout).contains("ran");
+        assert_eq!(ran, starts, "{value:?}: {out:?}");
+        assert_eq!(marker.exists(), starts, "{value:?}");
+        if !starts {
+            assert_eq!(out.status.code(), Some(REFUSED_EXIT), "{value:?}");
+        }
+    }
+    std::fs::write(&limit, "0\n").expect("write");
+    let _ = std::fs::remove_file(&marker);
+    let elsewhere = check(dir.path(), "/not/this/one", &marker);
+    assert_eq!(elsewhere.status.code(), Some(REFUSED_EXIT), "{elsewhere:?}");
+    assert!(
+        !marker.exists(),
+        "a child outside its slice never starts its command"
+    );
+}
+
+#[test]
+fn the_check_sets_the_targets_settings_only_after_it_and_for_the_command_alone() {
+    let dir = tempfile::tempdir().expect("temp");
+    let want = own_cgroup();
+    let parent = Path::new(&want).parent().expect("a parent").to_owned();
+    let limit = dir
+        .path()
+        .join(parent.strip_prefix("/").expect("absolute"))
+        .join("memory.swap.max");
+    std::fs::create_dir_all(limit.parent().expect("folder")).expect("mkdir");
+    std::fs::write(&limit, "0\n").expect("write");
+    let marker = dir.path().join("m");
+    let env = [
+        ("SHOWN".to_owned(), "a b\n$c 'd'".to_owned()),
+        ("EMPTY".to_owned(), String::new()),
+        ("n".to_owned(), "0".to_owned()),
+        ("m".to_owned(), "a-target-value".to_owned()),
+    ];
+    let names: Vec<&str> = env.iter().map(|(name, _)| name.as_str()).collect();
+    let out = start_with_ack(
+        Command::new("bash")
+            .args([
+                "-c",
+                &check_script(&names).expect("check"),
+                "fast-gate-guard",
+            ])
+            .arg(&marker)
+            .arg(dir.path())
+            .arg(&want)
+            .args([
+                "sh",
+                "-c",
+                "printf '%s|%s|%s' \"$SHOWN\" \"${EMPTY-unset}\" \"${FASTGATE_GUARD_V_0-gone}\"",
+            ])
+            .envs(guard_env(&env)),
+    );
+    assert!(
+        marker.is_file(),
+        "the target could not change the marker path"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "a b\n$c 'd'||gone",
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
+    if std::env::var("FASTGATE_GUARD").as_deref() == Ok("off") {
+        return;
+    }
+    let uid = manager::uid().expect("the UID");
+    let root = Path::new(CGROUP_ROOT);
+    let session = format!("0::/user.slice/user-{uid}.slice/session-123.scope");
+    let dir = manager::find_manager(root, Some(&session), Some(uid)).expect("real sibling manager");
+    let name = format!("fastgate_login_probe_{}.slice", std::process::id());
+    start_transient(&name).expect("real StartTransientUnit call");
+    let slice = RunSlice {
+        dir: dir.join(&name),
+        name,
+    };
+    let confirmed = slice.confirm();
+    slice.stop().expect("stop slice");
+    confirmed.expect("the kernel applied the transient slice's swap limit");
+}
+
+#[test]
+fn a_failed_initial_count_preserves_the_error_and_still_retires_the_scope() {
+    let dir = tempfile::tempdir().expect("cgroup fixture");
+    let path = dir.path().join("pids.current");
+    std::fs::write(&path, "unreadable-count").expect("initial count");
+    std::fs::write(dir.path().join("cgroup.kill"), "0").expect("kill control");
+    let stopped = std::cell::Cell::new(false);
+    let found = stop_with("fixture.slice", dir.path(), |args, _| {
+        assert_eq!(args, ["--no-block", "stop"]);
+        stopped.set(true);
+        std::fs::write(&path, "0").expect("retired count");
+        Ok(())
+    });
+    assert!(stopped.get());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("cgroup.kill")).expect("control"),
+        "1"
+    );
+    assert!(
+        found
+            .expect_err("initial read fault")
+            .contains("pids.current")
+    );
+}
+
+#[test]
+fn a_missing_manager_leaves_no_pending_slice_record() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let record = dir.path().join("scope");
+    let failed = RunSlice::prepared(
+        "fixture",
+        || Err("the user manager is unavailable".into()),
+        |name| std::fs::write(&record, name).map_err(|e| e.to_string()),
+    );
+    assert!(matches!(failed, Err(StartFailure::Unsubmitted(why)) if why.contains("manager")));
+    assert!(
+        !record.exists(),
+        "an unsubmitted start left an ownership record"
+    );
+}

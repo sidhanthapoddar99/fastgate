@@ -14,7 +14,7 @@ This brief is a contract: audits compare the repo against the tables below, not 
 
 - No push, no public repo and no release without Sid's yes, because they publish.
 - Never push or merge anything into Studio, and never touch a Studio development or production database, stored object or bucket, because they hold real data.
-- In Studio, run Cargo only through `scripts/common/memory-scope.sh --` or `ctl`, because an unguarded build can exhaust the machine.
+- In Studio, run Cargo only through `ctl`, `scripts/common/memory-scope.sh --`, or `fast-gate run`, whose own guard runs each target in a user systemd scope with swap off, because an unguarded build can exhaust the machine. Never run bare Cargo there.
 - Never read a `.env` file, or anything under `~/.cswap`, because they hold credentials.
 - Only Sid marks an issue or a subtask `done` or `dropped`.
 
@@ -56,7 +56,7 @@ These bind every agent on every change.
 
 ## Skeletons
 
-`apps/fast-gate/crates/` holds one crate per job. Dependencies point one way: `select` depends only on `diag` and its matcher; `config` builds `select`'s model; `lint` and `testcode` report through `findings`, which depends on `diag`.
+`apps/fast-gate/crates/` holds one crate per job. Dependencies point one way. The `config` crate builds the `select` model. The `run` crate uses the configured runs, and `timings` writes through `home`. The `lint` and `testcode` crates report through `findings`.
 
 | Folder | Package | Job |
 |---|---|---|
@@ -69,6 +69,8 @@ These bind every agent on every change.
 | `findings` | `fast-gate-findings` | what the checkers share: one finding format, a unit's result that passes only on recorded evidence, the text report, SARIF, and a thread pool that keeps item order |
 | `lint` | `fast-gate-lint` | lint, format and typecheck units: runs each project's own tool at its pinned version over the files the tool itself lists, refuses an input that changed while it ran, reads its report into the findings format. No command runs it yet; the parity harness does |
 | `testcode` | `fast-gate-testcode` | reads test code: finds each test by its language's own marks with tree-sitter, measures its length and complexity against the project's limits, finds fixed sleeps and real-clock waits with the fake clock to use instead, and fixed ports, paths, environment changes and database names that break parallel runs, reports findings in the findings crate's format |
+| `timings` | `fast-gate-timings` | each run's target and case times in the home's store: record, prune to the last 50 runs per target, read medians and percentiles |
+| `run` | `fast-gate-run` | the runner contract, the nextest and command runners, judging each case against the inventory and its budget, a systemd slice per target, the machine seam a queue fills |
 
 The workspace sets edition 2024, `rust-version = "1.100"`, `unsafe_code = "forbid"` and clippy `all` as warnings, which the lint rung turns into errors. Every crate takes `[lints] workspace = true`. A dependency is declared once in `[workspace.dependencies]` and taken with `<name>.workspace = true`, so one version serves every crate.
 
@@ -107,13 +109,14 @@ None: the product has no frontend.
 | Argument parser | clap 4.6.10 |
 | Config readers | toml 1.2.3 (with spans), jsonc-parser 0.34.0 in strict mode, serde 1.0.229, serde_json 1.0.154 |
 | Globs | globset 0.4.22, one engine for rules and includes |
+| Test reports | quick-xml 0.42.0, for the JUnit files runners write |
 | JSON Schemas | schemars 1.2.3, generated from the config types |
 | Test helpers | tempfile 3.27.0; regex 1.13.2, which checks the duration and name patterns against their checks; jsonschema 0.63.2, which checks sample documents against the committed schemas and the loader |
 | Test runner | cargo-nextest 0.9.152, from the `github:nextest-rs/nextest` mise backend |
 | Config | `.env` from `.env.template` |
 | Dev | mise, jq 1.8.2 |
 
-Additions to the stack list, with the reason: clap, because the binary needs an argument parser from its first line; cargo-nextest, the runner fast-gate itself drives for Rust. Crates added with the command line and the home, each declared once in `[workspace.dependencies]`: serde_json, for every `--json` document; strsim, for the closest name to a typo; rusqlite with bundled SQLite, for the home's store, so no system library version matters; sha2, for derived project IDs; tempfile, for atomic writes in the home's own folders; libc, for opening `VERSION` without following a link or blocking on a pipe; jsonschema, a test-only dependency that checks each document against its schema. Crates added with the config: toml and jsonc-parser, because every error must name its line and column; globset, so includes and rules match paths the same way; schemars, so the committed schemas cannot drift from the types; regex, test-only, which checks the duration and name patterns against their checks. Crates added with the lint units: toml and jsonc-parser in `fast-gate-lint` too, to follow config inheritance during checks, and rustix 1.1.6 to supervise process groups and apply Linux CPU grants through safe system-call bindings. The findings crate takes serde_json for its documents and jsonschema to test SARIF against its schema. Crates added with the test-code rules: tree-sitter 0.27.2 with tree-sitter-rust 0.24.2, tree-sitter-python 0.25.0, tree-sitter-typescript 0.23.2 and tree-sitter-javascript 0.25.0, because the rules read test code in every language through one parser library and its maintained grammars.
+Additions to the stack list, with the reason: clap, because the binary needs an argument parser from its first line; cargo-nextest, the runner fast-gate itself drives for Rust. Crates added with the command line and the home, each declared once in `[workspace.dependencies]`: serde_json, for every `--json` document; strsim, for the closest name to a typo; rusqlite with bundled SQLite, for the home's store, so no system library version matters; sha2, for derived project IDs; tempfile, for atomic writes in the home's own folders; libc, for opening `VERSION`, and in `fast-gate-run` a runner's report, without following a link or blocking on a pipe; jsonschema, a test-only dependency that checks each document against its schema. Crates added with the config: toml and jsonc-parser, because every error must name its line and column; globset, so includes and rules match paths the same way; schemars, so the committed schemas cannot drift from the types; regex, test-only, which checks the duration and name patterns against their checks. Crates added with the runners: quick-xml 0.42.0, which reads the JUnit report a runner writes; toml in `fast-gate-run`, which reads a project's `.config/nextest.toml` and the Cargo manifests that find its workspace root, for `check` and before each `run`; nix 0.32.0 with only its `fs`, `process` and `signal` features, which opens a target's folder and the files a child wrote in it without following a link, and makes fast-gate a child subreaper and kills and reaps a target's tree when the guard is off; rustix 1.1.6 with its process API, which signals descendants through pidfds so a reused process ID cannot hit other work; signal-hook 0.4.6, which catches SIGINT, SIGTERM and SIGHUP on a thread, so a stopped run kills its processes and exits 130. Crates added with the lint units: toml and jsonc-parser in `fast-gate-lint` too, to follow config inheritance during checks, and rustix 1.1.6 to supervise process groups and apply Linux CPU grants through safe system-call bindings. The findings crate takes serde_json for its documents and jsonschema to test SARIF against its schema. Crates added with the test-code rules: tree-sitter 0.27.2 with tree-sitter-rust 0.24.2, tree-sitter-python 0.25.0, tree-sitter-typescript 0.23.2 and tree-sitter-javascript 0.25.0, because the rules read test code in every language through one parser library and its maintained grammars.
 
 `apps/fast-gate/schemas/` holds the committed JSON Schemas: `fast-gate.schema.json` for the merged project config, `fast-gate.fragment.schema.json` for an included file or `fast-gate.extra.json`, and `global-config.schema.json`, which `fast-gate config schema`, `--fragment` and `--global` print and a test compares; and `commands/`, one schema per command's `--json` document, each `allOf` the shared `envelope.json`.
 

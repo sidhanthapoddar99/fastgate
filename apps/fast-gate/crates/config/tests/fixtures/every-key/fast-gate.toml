@@ -46,6 +46,12 @@ reaches = ["agent-protocol"]
 reads = ["apps/packages/web-shared/api/fixtures/project-events.json"]
 covered-by = []
 description = "the API's integration suite"
+junit = true
+budget = "2m"
+timeout = "20m"
+wrap = ["scripts/common/memory-scope.sh", "--"]
+env = { API_TEST_JOBS = "4" }
+needs = ["stage-registry"]
 
 [target.agent-protocol]
 runner = "command"
@@ -62,3 +68,22 @@ covered-by = ["web-browser"]
 runner = "command"
 command = ["./ctl", "test", "web-browser"]
 selection = "opt-in"
+
+[target.gateway-crates]
+runner = "nextest"
+manifest = "apps/agent-gateway/Cargo.toml"
+packages = ["agent-gateway"]
+features = ["portable"]
+filter = "not test(/measure/)"
+run-ignored = "default"
+target-dir = "apps/agent-gateway/target"
+selection = "opt-in"
+
+[step.stage-registry]
+command = ["bun", "apps/build/build-registry.ts", "build"]
+inputs = ["apps/packages/documents/**"]
+outputs = ["logs/dev/test-build/**"]
+timeout = "5m"
+wrap = ["scripts/common/memory-scope.sh", "--"]
+env = { BUILD_JOBS = "8" }
+description = "stages the engine registry the service tests read"

@@ -2,6 +2,7 @@
 
 mod commands;
 mod frame;
+mod runview;
 mod selection;
 
 fn main() -> std::process::ExitCode {

@@ -4,7 +4,8 @@
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
-use crate::selection::{self, json, text};
+use crate::runview;
+use crate::selection::{self, Times, json, text};
 use clap::{Arg, ArgMatches, Command};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::cli as cli_code, codes::lint as lint_code};
@@ -145,7 +146,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     plannable(compiled, rung(m), word)?;
     if let Some(path) = m.get_one::<String>("explain") {
         let place = place(&loaded.root, path, "--explain")?;
-        return Ok(explained(compiled, path, &place, rung(m))?
+        return Ok(explained(&loaded, path, &place, rung(m))?
             .field("root", &loaded.root)
             .field("rung", m.get_one::<String>("rung"))
             .diagnostics(warnings));
@@ -155,7 +156,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     if let Some(word) = m.get_one::<String>("rung").filter(|r| *r != "test") {
         made.header = format!("{}, {word} units only", made.header);
     }
-    let mut o = outcome(compiled, &made)
+    let mut o = outcome(&loaded, &made)
         .field("root", &loaded.root)
         .field("rung", m.get_one::<String>("rung"))
         .field("base", made.base)
@@ -167,11 +168,11 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 /// A plan and what it was made from.
-struct Made {
-    plan: Plan,
-    header: String,
+pub(crate) struct Made {
+    pub(crate) plan: Plan,
+    pub(crate) header: String,
     /// The merge base, with --changed.
-    base: Option<String>,
+    pub(crate) base: Option<String>,
     /// Untracked paths `selection.ignore-untracked` left out, with --changed.
     skipped_untracked: Option<usize>,
     /// How many folders the project root sits below the git top level.
@@ -242,7 +243,11 @@ fn place(root: &Path, input: &str, flag: &str) -> Result<Place, Failure> {
 }
 
 /// The plan for the changes since `reference`.
-fn changed(loaded: &Loaded, compiled: &Compiled, reference: &str) -> Result<Made, Failure> {
+pub(crate) fn changed(
+    loaded: &Loaded,
+    compiled: &Compiled,
+    reference: &str,
+) -> Result<Made, Failure> {
     let repo = fast_gate_git::Repo::open(&loaded.root)?;
     let changed = repo.changed(reference, |p| compiled.ignores_untracked(p))?;
     let changes = Changes {
@@ -281,32 +286,42 @@ fn paths_from(root: &Path, file: &PathBuf) -> Result<Changes, Failure> {
 }
 
 fn explained(
-    compiled: &Compiled,
+    loaded: &Loaded,
     path: &str,
     place: &Place,
     rung: Rung,
 ) -> Result<Outcome, Failure> {
+    let compiled = &loaded.compiled;
     let plan = for_rung(compiled, explain(compiled, place)?, rung)?;
+    let (times, warnings) = times_of(loaded, &plan);
     let mut body = text::trace(&plan.paths[0]);
     body.push('\n');
-    body.push_str(&text::plan(compiled, &plan, &format!("for `{path}` alone")));
-    let mut o = Outcome::new().text(body);
-    for (key, value) in json::plan(compiled, &plan) {
+    body.push_str(&text::plan(compiled, &times, &plan, &format!("for `{path}` alone")));
+    let mut o = Outcome::new().text(body).diagnostics(warnings);
+    for (key, value) in json::plan(compiled, &times, &plan) {
         o = o.field(key, value);
     }
     Ok(o.field("base", None::<String>)
         .field("skipped_untracked", None::<usize>))
 }
 
-fn outcome(compiled: &Compiled, made: &Made) -> Outcome {
-    let mut body = text::plan(compiled, &made.plan, &made.header);
+/// The run times of every target the plan names, from the history.
+fn times_of(loaded: &Loaded, plan: &Plan) -> (Times, Vec<Diagnostic>) {
+    let names = plan.run.iter().chain(plan.covered.iter().map(|c| &c.target));
+    runview::last_times(loaded, names.map(|p| p.name.as_str()))
+}
+
+fn outcome(loaded: &Loaded, made: &Made) -> Outcome {
+    let compiled = &loaded.compiled;
+    let (times, warnings) = times_of(loaded, &made.plan);
+    let mut body = text::plan(compiled, &times, &made.plan, &made.header);
     if let Some(n) = made.skipped_untracked.filter(|n| *n > 0) {
         body.push_str(&format!(
             "\n{n} untracked path(s) left out, because `selection.ignore-untracked` matches them\n"
         ));
     }
-    let mut o = Outcome::new().text(body);
-    for (key, value) in json::plan(compiled, &made.plan) {
+    let mut o = Outcome::new().text(body).diagnostics(warnings);
+    for (key, value) in json::plan(compiled, &times, &made.plan) {
         o = o.field(key, value);
     }
     o.field("skipped_untracked", made.skipped_untracked)

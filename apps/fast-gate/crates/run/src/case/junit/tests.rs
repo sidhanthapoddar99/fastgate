@@ -1,0 +1,277 @@
+use super::*;
+
+const NEXTEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="4" failures="2">
+  <testsuite name="probe" tests="4">
+<testcase name="tests::fast" classname="probe" time="0.003"/>
+<testcase name="tests::fails" classname="probe" time="0.004">
+  <failure message="thread &apos;tests::fails&apos; panicked at src/lib.rs:5:26" type="test failure with exit code 101">assertion `left == right` failed: one &lt; two</failure>
+  <system-out>running 1 test</system-out>
+</testcase>
+<testcase name="tests::slow" classname="probe" time="3.001">
+  <failure type="test timeout">timed out</failure>
+</testcase>
+<testcase name="tests::skip" classname="probe"><skipped/></testcase>
+  </testsuite>
+</testsuites>"#;
+
+#[test]
+fn nextest_junit_reads_into_cases() {
+    let cases = parse(NEXTEST).expect("parses");
+    assert_eq!(cases.len(), 4);
+    assert_eq!(cases[0].id.0, "probe tests::fast");
+    assert_eq!(cases[0].reported, Reported::Passed);
+    assert_eq!(cases[0].duration, Some(Duration::from_millis(3)));
+    assert_eq!(cases[1].reported, Reported::Failed);
+    assert_eq!(
+        cases[1].message.as_deref(),
+        Some("thread 'tests::fails' panicked at src/lib.rs:5:26")
+    );
+    assert!(cases[1].output.contains("one < two"), "{}", cases[1].output);
+    assert!(cases[1].output.contains("running 1 test"));
+    assert_eq!(cases[2].reported, Reported::TimedOut);
+    assert_eq!(cases[3].reported, Reported::Skipped);
+}
+
+#[test]
+fn repeated_text_inside_one_failure_is_kept() {
+    let xml = r#"<testsuite><testcase name="a"><failure>left: &quot;abc&quot; but expected &lt;foo&gt; got &lt;foo&gt;</failure></testcase></testsuite>"#;
+    let cases = parse(xml).expect("parses");
+    assert_eq!(
+        cases[0].output,
+        "left: \"abc\" but expected <foo> got <foo>"
+    );
+}
+
+#[test]
+fn an_empty_or_foreign_or_cut_document_is_not_a_report() {
+    for doc in [
+        "",
+        "  \n",
+        "<html/>",
+        "<html><body/></html>",
+        "<testsuites>",
+        "<testsuite/><x/>",
+    ] {
+        assert!(parse(doc).is_err(), "{doc:?} was read as a report");
+    }
+    assert_eq!(parse("<testsuites/>").expect("an empty report").len(), 0);
+}
+
+#[test]
+fn a_broken_report_is_an_error() {
+    assert!(parse("<testsuite><testcase classname=\"x\"/></testsuite>").is_err());
+    assert!(parse("<testsuite><testcase name=\"a\" time=\"soon\"/></testsuite>").is_err());
+    assert!(parse("<testsuite><testcase name=\"a\"></testsuite>").is_err());
+}
+
+#[test]
+fn earlier_attempts_of_a_retried_case_are_kept() {
+    let xml = r#"<testsuites tests="2"><testsuite name="s">
+<testcase name="flaky" classname="s" time="0.2"><flakyFailure time="0.5" message="m">boom</flakyFailure><flakyFailure/></testcase>
+<testcase name="bad" classname="s" time="0.1"><failure>no</failure><rerunFailure time="0.3">no</rerunFailure></testcase>
+</testsuite></testsuites>"#;
+    let cases = parse(xml).expect("parses");
+    assert_eq!(cases[0].reported, Reported::Passed);
+    assert_eq!(cases[0].earlier, [Some(Duration::from_millis(500)), None]);
+    assert_eq!(cases[1].reported, Reported::Failed);
+    assert_eq!(cases[1].earlier, [Some(Duration::from_millis(300))]);
+}
+
+#[test]
+fn a_report_whose_count_disagrees_with_its_cases_is_an_error() {
+    let two = r#"<testsuites tests="2"><testsuite><testcase name="a"/></testsuite></testsuites>"#;
+    assert!(parse(two).expect_err("short").contains("says 2"));
+    let odd = r#"<testsuite tests="many"><testcase name="a"/></testsuite>"#;
+    assert!(parse(odd).is_err());
+    let one = r#"<testsuite tests="1"><testcase name="a"/></testsuite>"#;
+    assert_eq!(parse(one).expect("parses").len(), 1);
+}
+
+#[test]
+fn a_case_nested_in_another_never_erases_the_outer_failure() {
+    let xml = r#"<testsuite><testcase name="outer"><failure>boom</failure><testcase name="inner"></testcase></testcase><testcase name="peer"/></testsuite>"#;
+    assert!(parse(xml).expect_err("nested").contains("inside another"));
+}
+
+#[test]
+fn a_case_both_failed_and_skipped_is_not_a_report() {
+    for xml in [
+        r#"<testsuite><testcase name="a"><failure>no</failure><skipped/></testcase></testsuite>"#,
+        r#"<testsuite><testcase name="a"><skipped/><error>no</error></testcase></testsuite>"#,
+    ] {
+        assert!(parse(xml).expect_err(xml).contains("both"), "{xml}");
+    }
+}
+
+#[test]
+fn an_outcome_outside_any_case_is_not_dropped() {
+    let xml = r#"<testsuite><failure>setup failed</failure><testcase name="a"/></testsuite>"#;
+    assert!(parse(xml).expect_err("outside").contains("outside any"));
+}
+
+#[test]
+fn an_element_whose_text_lies_inside_another_is_still_kept() {
+    let xml = r#"<testsuite><testcase name="a"><failure>boom</failure><system-out>boom and more</system-out><system-err>more</system-err></testcase></testsuite>"#;
+    let cases = parse(xml).expect("parses");
+    assert!(
+        cases[0].output.lines().any(|l| l == "more"),
+        "{:?}",
+        cases[0].output
+    );
+}
+
+/// A producer's fresh folder for a report.
+fn claimed(dir: &tempfile::TempDir) -> crate::folder::Folder {
+    crate::folder::Folder::claim(&dir.path().join("run")).expect("claim")
+}
+
+#[test]
+fn a_linked_report_is_refused_and_what_it_points_at_is_left_alone() {
+    let dir = tempfile::tempdir().expect("temp");
+    let outside = dir.path().join("outside.xml");
+    let xml = r#"<testsuite tests="1"><testcase name="a" time="0.01"/></testsuite>"#;
+    std::fs::write(&outside, xml).expect("write");
+    let run = claimed(&dir);
+    std::os::unix::fs::symlink(&outside, run.path().join("junit.xml")).expect("link");
+    let read = read_kept(&run, "junit.xml", &|x: &str| x.replace("a", "MASKED"));
+    assert!(read.is_err(), "a link is not the runner's report: {read:?}");
+    assert_eq!(
+        std::fs::read_to_string(&outside).expect("read"),
+        xml,
+        "never written through"
+    );
+}
+
+#[test]
+fn a_hard_link_to_another_report_is_refused() {
+    let dir = tempfile::tempdir().expect("temp");
+    let xml = r#"<testsuite tests="1"><testcase name="a" time="0.01"/></testsuite>"#;
+    let run = claimed(&dir);
+    let old = dir.path().join("old.xml");
+    std::fs::write(&old, xml).expect("write");
+    std::fs::hard_link(&old, run.path().join("junit.xml")).expect("link");
+    let read = read_kept(&run, "junit.xml", &|x: &str| x.to_owned());
+    assert!(read.is_err(), "a second name of another file: {read:?}");
+}
+
+#[test]
+fn a_bad_report_is_masked_all_the_same() {
+    let dir = tempfile::tempdir().expect("temp");
+    let run = claimed(&dir);
+    let report = run.path().join("junit.xml");
+    let mut not_utf8 = b"<testsuite>SECRET ".to_vec();
+    not_utf8.push(0xff);
+    not_utf8.extend_from_slice(b"</testsuite>");
+    for raw in [b"<html>the token is SECRET</html>".to_vec(), not_utf8] {
+        std::fs::write(&report, &raw).expect("write");
+        let read = read_kept(&run, "junit.xml", &|x: &str| {
+            x.replace("SECRET", "[masked]")
+        });
+        assert!(read.is_err(), "{read:?}");
+        let kept = String::from_utf8_lossy(&std::fs::read(&report).expect("read")).into_owned();
+        assert!(!kept.contains("SECRET"), "{kept}");
+    }
+}
+
+#[test]
+fn a_suite_whose_totals_its_cases_do_not_bear_out_is_not_a_report() {
+    for (xml, what) in [
+        (
+            r#"<testsuites><testsuite name="s" tests="1" failures="1"><testcase name="a"/></testsuite></testsuites>"#,
+            "a failure no case shows",
+        ),
+        (
+            r#"<testsuites><testsuite name="s" errors="1"><testcase name="a"/></testsuite></testsuites>"#,
+            "an error no case shows",
+        ),
+        (
+            r#"<testsuite name="s" tests="2" skipped="1"><testcase name="a"/><testcase name="b"/></testsuite>"#,
+            "a skip no case shows",
+        ),
+        (
+            r#"<testsuites tests="1" failures="0"><testsuite name="s"><testcase name="a"><failure>x</failure></testcase></testsuite></testsuites>"#,
+            "a failure the root does not count",
+        ),
+        (
+            r#"<testsuites><testsuite name="outer" tests="2"><testsuite name="inner" tests="1"><testcase name="a"/></testsuite></testsuite></testsuites>"#,
+            "a nested suite's case counted once too few",
+        ),
+        (
+            r#"<testsuites><testsuite name="s" failures="1"/></testsuites>"#,
+            "an empty suite that counts a failure",
+        ),
+    ] {
+        assert!(parse(xml).is_err(), "{what}: {xml}");
+    }
+    let whole = r#"<testsuites tests="3" failures="1" errors="0" skipped="1"><testsuite name="s" tests="3" failures="1" errors="0" skipped="1"><testcase name="a"/><testcase name="b"><failure>x</failure></testcase><testcase name="c"><skipped/></testcase></testsuite></testsuites>"#;
+    assert_eq!(parse(whole).expect("its totals hold").len(), 3);
+}
+
+#[test]
+fn elements_that_differ_only_in_their_spaces_are_both_kept() {
+    let xml = r#"<testsuite><testcase name="a"><failure>boom</failure><system-out>  boom
+</system-out></testcase></testsuite>"#;
+    let cases = parse(xml).expect("parses");
+    assert_eq!(cases[0].output, "boom\n  boom\n", "{:?}", cases[0].output);
+}
+
+#[test]
+fn disabled_and_not_run_rows_can_never_be_passes() {
+    let disabled =
+        r#"<testsuite tests="1" disabled="1"><testcase name="a" status="notrun"/></testsuite>"#;
+    assert_eq!(
+        parse(disabled).expect("report")[0].reported,
+        Reported::Skipped
+    );
+    assert!(parse(&disabled.replace("notrun", "run")).is_err());
+    assert!(parse(&disabled.replace("notrun", "later")).is_err());
+    assert!(
+        parse(&format!(
+            r#"<testsuite failures="{}" errors="1"/>"#,
+            usize::MAX
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn distinct_nonempty_whitespace_elements_are_kept() {
+    let xml = "<testsuite><testcase name=\"a\"><system-out>  </system-out><system-err>\t </system-err></testcase></testsuite>";
+    assert_eq!(parse(xml).expect("report")[0].output, "  \n\t ");
+}
+
+#[test]
+fn unknown_outcomes_or_orphan_reruns_never_default_to_pass() {
+    for outcome in ["<aborted/>", "<rerunError/>", "<rerunFailure/>"] {
+        let xml = format!("<testsuite><testcase name='a'>{outcome}</testcase></testsuite>");
+        assert!(parse(&xml).is_err(), "{xml}");
+    }
+    let wrong =
+        "<testsuite failures='1' errors='0'><testcase name='a'><error/></testcase></testsuite>";
+    assert!(parse(wrong).is_err());
+}
+
+#[test]
+fn metadata_cannot_supply_cases_or_outcomes() {
+    for xml in [
+        "<testsuite><properties><property><testcase name='a'/></property></properties></testsuite>",
+        "<testsuites><property><testsuite><testcase name='a'/></testsuite></property></testsuites>",
+        "<testsuite><testcase name='a'><properties><failure/></properties></testcase></testsuite>",
+    ] {
+        assert!(parse(xml).is_err(), "{xml}");
+    }
+}
+
+#[test]
+fn all_junit_attributes_are_validated_even_after_deciding_fields() {
+    let xml = "<testsuite><testcase name='a' classname='s' time='0' status='passed' result='passed' status='failed'/></testsuite>";
+    assert!(parse(xml).is_err());
+}
+
+#[test]
+fn distinct_assertion_messages_survive_in_report_order() {
+    let xml = "<testsuite><testcase name='a'><failure message='first'/><failure message='second'/><failure message='first'/></testcase></testsuite>";
+    let cases = parse(xml).expect("report");
+    assert_eq!(cases[0].message.as_deref(), Some("first\nsecond"));
+}

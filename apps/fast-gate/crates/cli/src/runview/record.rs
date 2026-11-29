@@ -1,0 +1,130 @@
+//! Keeping a finished run in the home's store.
+
+use fast_gate_home::{Home, ProjectId};
+use fast_gate_run::session::{Report, TargetReport};
+use fast_gate_timings::{CaseRow, KEEP_RUNS, RunRow, TargetRow};
+use std::path::Path;
+
+/// Keeps the run's times in the home's store.
+pub fn record(
+    home: &Home,
+    project: &ProjectId,
+    (root, commit): (&Path, Option<String>),
+    run_id: &str,
+    report: &Report,
+) -> fast_gate_diag::Result<()> {
+    let started_ms = run_id
+        .split('-')
+        .next()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let run = RunRow {
+        id: run_id.to_owned(),
+        project: project.as_str().to_owned(),
+        started_ms,
+        commit,
+        worktree: path_text(root),
+        width: report.width,
+        load_max: report.seen.load_max,
+        over_full: report.seen.over_full,
+        fast_gate: env!("CARGO_PKG_VERSION").to_owned(),
+        filter: report.filter.clone(),
+    };
+    let targets: Vec<TargetRow> = report.targets.iter().map(target_row).collect();
+    let cases: Vec<CaseRow> = report
+        .targets
+        .iter()
+        .flat_map(|t| t.cases.iter().flat_map(|c| attempts(&t.name, c)))
+        .collect();
+    let mut store = fast_gate_home::Store::open(home)?;
+    fast_gate_timings::record(&mut store, &run, &targets, &cases, KEEP_RUNS)
+}
+
+fn target_row(t: &TargetReport) -> TargetRow {
+    TargetRow {
+        target: t.name.clone(),
+        status: t.status.name().to_owned(),
+        wall: t.wall,
+        tool: t.tool.clone(),
+        peak_bytes: t.peak_bytes,
+        peak_scope: Some(t.peak_scope.to_owned()),
+        log: Some(path_text(&t.log)),
+    }
+}
+
+/// One row per attempt of a case: each earlier one failed, the last has the case's own status.
+fn attempts(target: &str, c: &fast_gate_run::verdict::Judged) -> Vec<CaseRow> {
+    let Some(case_key) = &c.case_key else {
+        return Vec::new();
+    };
+    let row = |attempt: usize, status: &str, duration| CaseRow {
+        target: target.to_owned(),
+        case_key: case_key.clone(),
+        case_id: c.result.id.0.clone(),
+        whole: c.result.whole,
+        attempt: u32::try_from(attempt).unwrap_or(u32::MAX),
+        status: status.to_owned(),
+        duration,
+        cpu: None,
+        peak_bytes: None,
+    };
+    let mut rows: Vec<CaseRow> = c
+        .result
+        .earlier
+        .iter()
+        .enumerate()
+        .map(|(i, d)| row(i + 1, "failed", *d))
+        .collect();
+    rows.push(row(
+        rows.len() + 1,
+        status_name(c.status),
+        c.result.duration,
+    ));
+    rows
+}
+
+fn status_name(s: fast_gate_run::CaseStatus) -> &'static str {
+    use fast_gate_run::CaseStatus as S;
+    match s {
+        S::Passed => "passed",
+        S::Failed => "failed",
+        S::NotRun => "not_run",
+        S::Unjudged => "unjudged",
+    }
+}
+
+fn path_text(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fast_gate_run::verdict::Judged;
+    use fast_gate_run::{CaseId, CaseResult, CaseStatus, Reported};
+    use std::time::Duration;
+
+    #[test]
+    fn each_attempt_of_a_retried_case_is_a_row_of_its_own() {
+        let mut result = CaseResult::new(CaseId("s x".into()), Reported::Passed, None);
+        result.earlier = vec![Some(Duration::from_millis(5)), None];
+        let c = Judged {
+            case_key: Some("opaque".into()),
+            result,
+            status: CaseStatus::Passed,
+            why: None,
+        };
+        let rows: Vec<(u32, String)> = attempts("t", &c)
+            .into_iter()
+            .map(|r| (r.attempt, r.status))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (1, "failed".into()),
+                (2, "failed".into()),
+                (3, "passed".into())
+            ]
+        );
+    }
+}

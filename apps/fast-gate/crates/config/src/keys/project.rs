@@ -34,6 +34,11 @@ pub struct ProjectFile {
     #[serde(default)]
     #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
     pub target: BTreeMap<String, Sourced<TargetDef>>,
+    /// Steps several targets share, by name, such as staging a build that their tests read. A
+    /// target that `needs` a step runs after it, and a step runs at most once per run.
+    #[serde(default)]
+    #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
+    pub step: BTreeMap<String, Sourced<StepDef>>,
 }
 
 /// The form of a target or group name: ASCII letters, digits, `-` and `_`, starting with a letter
@@ -48,6 +53,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "rule",
     "group",
     "target",
+    "step",
 ];
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]
@@ -137,83 +143,4 @@ pub struct GroupDef {
     pub description: Option<String>,
 }
 
-/// One check fast-gate can run.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-#[schemars(extend("required" = ["runner", "command"]))]
-pub struct TargetDef {
-    /// The gate rung this target belongs to.
-    #[serde(default)]
-    pub rung: Rung,
-    /// How the target runs.
-    pub runner: Runner,
-    /// For `runner = "command"`: the program and its arguments, run from the project root.
-    /// Required for that runner.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
-    pub command: Option<Sourced<Vec<String>>>,
-    /// Which runs include this target.
-    #[serde(default)]
-    pub selection: Selection,
-    /// The tier this target runs in. Defaults to `defaults.tier`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tier: Option<Tier>,
-    /// Globs of paths this target owns. Each target's `owns` becomes a rule after every
-    /// `[[rule]]`; a path that two targets' `owns` match is an error.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1))]
-    pub owns: Option<Sourced<Vec<Sourced<String>>>>,
-    /// Targets or groups this target's own changes reach, followed until nothing new is added.
-    #[serde(default)]
-    pub reaches: Vec<Sourced<String>>,
-    /// Globs of paths that select this target whatever their owner, even when a rule ignores them.
-    #[serde(default)]
-    pub reads: Vec<Sourced<String>>,
-    /// Targets that run this one's work too. When one of them is selected, this one is not run.
-    #[serde(default)]
-    pub covered_by: Vec<Sourced<String>>,
-    /// What the target checks.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-}
-
-/// The gate rung a target belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum Rung {
-    Lint,
-    Format,
-    Typecheck,
-    #[default]
-    Test,
-}
-
-/// How a target runs. Each runner arrives with the stage that builds it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum Runner {
-    /// Runs `command` and judges it by its exit code.
-    Command,
-}
-
-/// Which runs include a target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum Selection {
-    /// In the full run, and selected by changes.
-    #[default]
-    Default,
-    /// Selected by changes, but not part of the full run.
-    Affected,
-    /// Only by name: never selected by changes, never in the full run.
-    OptIn,
-}
-
-/// The tier a target runs in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum Tier {
-    #[default]
-    Fast,
-    Heavy,
-}
+pub use super::target::{RunIgnored, Rung, Runner, Selection, StepDef, TargetDef, Tier};

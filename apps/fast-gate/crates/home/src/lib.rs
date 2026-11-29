@@ -2,6 +2,7 @@
 //! SQLite store.
 
 pub mod atomic;
+mod case_key;
 mod fault;
 mod first_use;
 mod home;
@@ -13,6 +14,7 @@ mod status;
 pub mod store;
 mod version;
 
+pub use case_key::CaseKeys;
 pub use home::{Home, entry_dir};
 pub use layout::{Area, CacheShare, Kind, VERSION_FILE};
 pub use locate::{DEFAULT_DIR, DEFAULT_TEXT, HOME_ENV, Located, Source, locate, locate_from};

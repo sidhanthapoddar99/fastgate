@@ -1,5 +1,5 @@
-//! `fast-gate check`: validates the config, measures its rules against the files git tracks, and
-//! reports every diagnostic. Exit 0 when there are no errors (warnings allowed), 2 on any config
+//! `fast-gate check`: validates the config, measures its rules against the files git tracks, checks
+//! the nextest config each nextest target runs under, and reports every diagnostic. Exit 0 when there are no errors (warnings allowed), 2 on any config
 //! error, 3 when a check could not run.
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
@@ -45,6 +45,13 @@ pub const SPEC: Spec = Spec {
 fn command() -> Command {
     Command::new("check")
         .about("Check the config: every key, type, value, name and glob, and the rules against the tracked files")
+        .long_about(
+            "Check the config: every key, type, value, name and glob, and the rules against the \
+             tracked files. For each nextest target, also check the project's \
+             `.config/nextest.toml`: it may not define fast-gate's own profile, let a slow case \
+             pass, or allow a case more than three times its budget, and wrapper scripts need its \
+             `experimental` line.",
+        )
         .args(load_args())
 }
 
@@ -66,6 +73,10 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     };
     diagnostics.extend(loaded.warnings.iter().cloned());
     diagnostics.extend(selection::tree(&loaded, &loaded.compiled));
+    diagnostics.extend(fast_gate_run::nextest::check::targets(
+        &loaded.root,
+        &loaded.config.runs,
+    ));
     Ok(Outcome::new()
         .text(format!(
             "config read: {} targets, {} groups, {} rules, from {}\n",

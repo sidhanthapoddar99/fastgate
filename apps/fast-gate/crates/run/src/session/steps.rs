@@ -1,0 +1,118 @@
+//! The steps a target needs, each run at most once per run, before the first target that needs it.
+//! A step passes only when its command exits 0 inside its time limit and its whole tree ends by
+//! itself, because a target that reads a step's output must not start while the step still writes.
+
+use super::{OwnedSlice, Request, StepReport, TargetReport, faulted, target};
+use crate::case::CaseId;
+use crate::command::whole_end;
+use crate::contract::Listing;
+use crate::judge::evidence::Evidence;
+use crate::process::{Ended, Launcher};
+use crate::verdict::{self, TargetStatus};
+use fast_gate_config::Run;
+use fast_gate_diag::{Diagnostic, Severity, codes::run as code};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// The slices of steps are numbered from here, after any target's.
+const FIRST_STEP_SLICE: usize = 1000;
+
+/// The steps that ran so far.
+#[derive(Default)]
+pub struct Done {
+    pub reports: Vec<StepReport>,
+}
+
+/// A step's log. A target name holds no `.`, so no target's log or folder can take this name.
+fn log_of(req: &Request<'_>, step: &str) -> PathBuf {
+    req.dir.join(format!("step.{step}.log"))
+}
+
+/// Runs each step `run` needs that has not run yet. The name of a step that failed, now or
+/// earlier, when the target cannot run.
+pub fn run_needed(
+    req: &Request<'_>,
+    run: &Run,
+    done: &mut Done,
+    slice: Option<&OwnedSlice>,
+) -> Option<(String, Option<String>)> {
+    for name in &run.needs {
+        if let Some(prev) = done.reports.iter().find(|s| &s.name == name) {
+            if !prev.passed {
+                return Some((name.clone(), prev.why.clone()));
+            }
+            continue;
+        }
+        let index = FIRST_STEP_SLICE + done.reports.len();
+        let report = one(req, name, slice.map(|s| s.target(index)));
+        let failed = (!report.passed).then(|| (name.clone(), report.why.clone()));
+        done.reports.push(report);
+        if failed.is_some() {
+            return failed;
+        }
+    }
+    None
+}
+
+/// Runs one step, judged as a whole command by the same judge as every target: it passes only
+/// when it exits 0 inside its limit, its tree ends by itself and no fault was met.
+fn one(req: &Request<'_>, name: &str, slice: Option<crate::process::scope::Slice>) -> StepReport {
+    let log = log_of(req, name);
+    let failed = |log: PathBuf, why: String| StepReport {
+        name: name.to_owned(),
+        passed: false,
+        wall: Duration::ZERO,
+        log,
+        why: Some(why),
+    };
+    let Some(step) = req.config.steps.get(name) else {
+        return failed(log, format!("the config has no step `{name}`"));
+    };
+    let launcher = match Launcher::new(req.root, &step.wrap, &step.env, &log, slice) {
+        Ok(l) => l.with_redactor(super::run_redactor(req.config, req.filter)),
+        Err(d) => return failed(log, d.cause.clone()),
+    };
+    let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
+    let finished = launcher.finish();
+    let id = format!("step.{name}");
+    let (mut evidence, wall) = match &ended {
+        Ok(e) => (whole(&id, e), e.wall),
+        Err(d) => (Evidence::stopped(&id, (**d).clone()), Duration::ZERO),
+    };
+    evidence.faults.extend(finished.faults);
+    evidence
+        .faults
+        .extend(target::retire_fault(&id, finished.retire));
+    let verdict = verdict::decide(&evidence);
+    for d in verdict
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+    {
+        launcher.note(&d.to_string());
+    }
+    StepReport {
+        name: name.to_owned(),
+        passed: verdict.status == TargetStatus::Passed,
+        wall,
+        log,
+        why: None,
+    }
+}
+
+/// The evidence of a step that ran: its one whole case.
+fn whole(id: &str, ended: &Ended) -> Evidence {
+    let selection = Listing::Cases(vec![CaseId(id.to_owned())]);
+    Evidence::new(id, selection, Some(whole_end(id, ended)))
+}
+
+/// The result of a target whose step failed.
+pub fn blocked(req: &Request<'_>, name: &str, step: &str, why: Option<&str>) -> TargetReport {
+    let log = log_of(req, step);
+    let told = why.map_or_else(|| format!("see {}", log.display()), str::to_owned);
+    let d = Diagnostic::error(
+        &code::STEP_FAILED,
+        format!("target `{name}` did not run: step `{step}` failed; {told}"),
+    );
+    faulted(name, log, d)
+}

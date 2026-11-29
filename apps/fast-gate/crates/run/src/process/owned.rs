@@ -1,0 +1,298 @@
+//! What a run owns, for stopping it when fast-gate is told to stop. Ctrl-C, a parent's timeout or a
+//! hang-up ends fast-gate alone unless it acts: its children run in groups and cgroups of their
+//! own, so they would keep building and testing at full width and hold the build folder's lock.
+//!
+//! On SIGINT, SIGTERM or SIGHUP, fast-gate stops starting processes, kills every process of the
+//! run until none is left, stops the run's slice, and exits 130, the shell's code for a run stopped
+//! by a signal. When it cannot see that every process ended, it says so.
+
+use super::scope;
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+use signal_hook::iterator::Signals;
+use std::collections::BTreeSet;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::Child;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+/// Set the moment a signal arrives, before anything is killed.
+static STOPPING: AtomicBool = AtomicBool::new(false);
+static RETIREMENT_UNKNOWN: AtomicBool = AtomicBool::new(false);
+
+pub fn launches_blocked() -> bool {
+    RETIREMENT_UNKNOWN.load(Ordering::SeqCst)
+}
+
+pub fn block_launches() {
+    RETIREMENT_UNKNOWN.store(true, Ordering::SeqCst);
+}
+
+/// Held while a child is started, so a stop waits for a start under way and every later start
+/// sees the stop.
+static LAUNCH: Mutex<()> = Mutex::new(());
+
+/// The exit code of a run stopped by a signal.
+pub const STOPPED_EXIT: i32 = 130;
+
+#[derive(Default)]
+struct Owned {
+    /// The run's slice, by name and folder.
+    slice: Option<(String, PathBuf)>,
+    /// The guard is off, so the trees are found through `/proc`.
+    unguarded: bool,
+}
+
+static OWNED: Mutex<Owned> = Mutex::new(Owned {
+    slice: None,
+    unguarded: false,
+});
+
+/// Starts the thread that stops the run on a signal. Called once per process; a later call does
+/// nothing.
+pub fn install() -> Result<(), String> {
+    static INSTALLED: OnceLock<Result<(), String>> = OnceLock::new();
+    INSTALLED.get_or_init(install_watcher).clone()
+}
+
+fn install_watcher() -> Result<(), String> {
+    install_watcher_with(|watch| {
+        std::thread::Builder::new()
+            .name("fast-gate signals".into())
+            .spawn(watch)
+    })
+}
+
+pub(crate) fn install_watcher_with(
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<std::thread::JoinHandle<()>>,
+) -> Result<(), String> {
+    let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])
+        .map_err(|e| format!("fast-gate could not catch SIGINT, SIGTERM and SIGHUP: {e}"))?;
+    spawn(Box::new(move || {
+        if signals.forever().next().is_some() {
+            STOPPING.store(true, Ordering::SeqCst);
+            // A start under way ends before anything is killed, so its child is seen.
+            drop(LAUNCH.lock());
+            clean_scratch(!stop_everything() || launches_blocked());
+            std::process::exit(STOPPED_EXIT);
+        }
+    }))
+    .map_err(|e| format!("fast-gate could not start the signal watcher: {e}"))?;
+    Ok(())
+}
+
+/// Never returns once a signal has arrived. The signal's thread kills the run's processes, so the
+/// run's own thread sees its children end and would report them as failures and exit with their
+/// code; it waits here instead, and the signal's thread ends the process with exit 130.
+pub fn hold_if_stopping() {
+    while STOPPING.load(Ordering::SeqCst) {
+        std::thread::park();
+    }
+}
+
+/// The children fast-gate started and has not reaped, by process ID, each the leader of its own
+/// group. An unreaped child keeps its ID, so its group can be killed by that ID with no chance of
+/// hitting another process, even when the process table cannot be read.
+static SCRATCH: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn own_scratch(path: &std::path::Path) {
+    let mut owned = SCRATCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *owned = Some(path.to_owned());
+}
+
+fn clean_scratch(keep_records: bool) {
+    let path = SCRATCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    if let Some(path) = path
+        && let Err(e) = crate::folder::clean_owned_scratch(&path, keep_records)
+    {
+        eprintln!("fast-gate: private scratch could not be cleaned: {e}");
+    }
+}
+
+static CHILDREN: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
+
+/// Starts a child with `start`, unless a stop has begun: then the thread waits here for the signal's
+/// thread to end the process, and starts nothing. The child is known from the moment it starts,
+/// so a stop that follows kills its group.
+pub fn launch(start: impl FnOnce() -> std::io::Result<Child>) -> std::io::Result<Child> {
+    let held = LAUNCH.lock();
+    if STOPPING.load(Ordering::SeqCst) {
+        drop(held);
+        hold_if_stopping();
+    }
+    if RETIREMENT_UNKNOWN.load(Ordering::SeqCst) {
+        return Err(std::io::Error::other(
+            "an earlier producer's retirement could not be confirmed",
+        ));
+    }
+    let mut child = start()?;
+    let pid = child.id() as i32;
+    with_children(|c| {
+        c.insert(pid);
+    });
+    if let Some(mut pipe) = child.stdin.take()
+        && let Err(why) = record_group(pid).and_then(|()| pipe.write_all(b"start\n"))
+    {
+        drop(pipe);
+        if let Err(cleanup) = reap(child) {
+            block_launches();
+            return Err(io::Error::other(format!("{why}; {cleanup}")));
+        }
+        return Err(why);
+    }
+    Ok(child)
+}
+
+fn record_group(pid: i32) -> io::Result<()> {
+    let (group, start) = super::tree::group_start(pid)
+        .map_err(io::Error::other)?
+        .ok_or_else(|| io::Error::other("the producer's PID could not be observed"))?;
+    if group != pid {
+        return Err(io::Error::other(
+            "the producer did not enter its own process group",
+        ));
+    }
+    let owned = SCRATCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let path = owned
+        .as_ref()
+        .ok_or_else(|| io::Error::other("the run has no scratch folder"))?;
+    crate::folder::record_scratch(
+        path,
+        &format!("group-{pid}"),
+        format!("{pid} {group} {start}\n").as_bytes(),
+    )
+}
+
+/// The children started and not yet reaped.
+pub fn children() -> BTreeSet<i32> {
+    let mut all = BTreeSet::new();
+    with_children(|c| all.clone_from(c));
+    all
+}
+
+/// Signals process groups while their unreaped leaders still own the IDs.
+pub fn kill_groups() {
+    with_children(|children| {
+        for group in children.iter() {
+            let _ = nix::sys::signal::killpg(
+                nix::unistd::Pid::from_raw(*group),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
+    });
+}
+
+/// Reaps a known leader. Signalling its group and releasing the PID share the same lock.
+pub fn reap(mut child: Child) -> Result<(), String> {
+    let pid = child.id() as i32;
+    let mut result = Ok(());
+    let gone = scope::wait(std::time::Duration::from_secs(5), || {
+        with_children(|children| match child.try_wait() {
+            Ok(Some(_)) => {
+                children.remove(&pid);
+                true
+            }
+            Ok(None) => {
+                if let Err(e) = child.kill() {
+                    result = Err(format!("child {pid} could not be stopped: {e}"));
+                }
+                false
+            }
+            Err(e) => {
+                result = Err(format!("child {pid} could not be reaped: {e}"));
+                true
+            }
+        })
+    });
+    if !gone {
+        return Err(format!(
+            "child {pid} was still alive after the reap deadline"
+        ));
+    }
+    result
+}
+
+pub(super) fn with_children<T>(f: impl FnOnce(&mut BTreeSet<i32>) -> T) -> T {
+    match CHILDREN.lock() {
+        Ok(mut c) => f(&mut c),
+        Err(poisoned) => f(&mut poisoned.into_inner()),
+    }
+}
+
+/// Prevents signal cleanup from racing between the manager accepting a slice and registration.
+pub fn prepare_slice<E>(
+    start: impl FnOnce() -> Result<scope::RunSlice, E>,
+) -> Result<scope::RunSlice, E> {
+    let held = LAUNCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if STOPPING.load(Ordering::SeqCst) {
+        drop(held);
+        hold_if_stopping();
+        unreachable!();
+    }
+    let slice = start()?;
+    own(Some(&slice));
+    Ok(slice)
+}
+
+/// Records the run's slice, or that the run has none and its trees are found through `/proc`.
+pub fn own(slice: Option<&scope::RunSlice>) {
+    if let Ok(mut o) = OWNED.lock() {
+        o.slice = slice.map(|s| (s.name.clone(), s.dir.clone()));
+        o.unguarded = slice.is_none();
+    }
+}
+
+/// Forgets the run's slice once it has stopped.
+pub fn release() {
+    if let Ok(mut o) = OWNED.lock() {
+        *o = Owned::default();
+    }
+}
+
+/// Kills every process of the run: every group of a child it started, first, because no failed
+/// read can hide those, then the slice or, with the guard off, every descendant, pass after pass
+/// until none is seen or the deadline passes.
+fn stop_everything() -> bool {
+    kill_groups();
+    let o = match OWNED.lock() {
+        Ok(o) => (o.slice.clone(), o.unguarded),
+        Err(poisoned) => {
+            let o = poisoned.into_inner();
+            (o.slice.clone(), o.unguarded)
+        }
+    };
+    let ended = match o {
+        (Some((name, dir)), _) => scope::stop_named(&name, &dir),
+        (None, true) => {
+            let mut fault = None;
+            let gone = super::retire::kill_adopted(&mut fault);
+            match (gone, fault) {
+                (_, Some(why)) => Err(why),
+                (true, None) => Ok(()),
+                (false, None) => Err("processes of the run outlived 5s of kills".to_owned()),
+            }
+        }
+        (None, false) => Ok(()),
+    };
+    match ended {
+        Ok(()) => {
+            eprintln!("fast-gate: stopped by a signal; every process of the run ended");
+            true
+        }
+        Err(why) => {
+            eprintln!(
+                "fast-gate: stopped by a signal, but it could not see every process of the run end: {why}"
+            );
+            false
+        }
+    }
+}

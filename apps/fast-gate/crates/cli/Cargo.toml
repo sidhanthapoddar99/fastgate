@@ -17,13 +17,16 @@ fast-gate-diag.workspace = true
 fast-gate-git.workspace = true
 fast-gate-home.workspace = true
 fast-gate-findings.workspace = true
-fast-gate-select.workspace = true
 fast-gate-testcode.workspace = true
+fast-gate-run.workspace = true
+fast-gate-select.workspace = true
+fast-gate-timings.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 strsim.workspace = true
 
 [dev-dependencies]
+fast-gate-run = { workspace = true, features = ["test-scratch"] }
 jsonschema.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
