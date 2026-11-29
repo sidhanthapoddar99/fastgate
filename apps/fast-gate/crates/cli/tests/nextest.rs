@@ -202,11 +202,7 @@ fn a_case_over_its_budget_fails_and_one_past_its_cap_is_stopped() {
         &["run", "all", "--budget", "300ms", "--json"],
         &[("FIXTURE_SLOW_MS", "500")],
     );
-    assert_eq!(code(&out), 1, "{}", stdout(&out));
-    assert_eq!(
-        failed(&json(&out)),
-        [("foo tests::slow".to_owned(), "failed".to_owned())]
-    );
+    check_budget_result(&out, "over_budget", "FG6011");
 
     let out = fixture::run(
         &dir,
@@ -214,22 +210,31 @@ fn a_case_over_its_budget_fails_and_one_past_its_cap_is_stopped() {
         &["run", "all", "--budget", "200ms", "--json"],
         &[("FIXTURE_SLOW_MS", "60000")],
     );
-    assert_eq!(
-        code(&out),
-        1,
-        "a case stopped at three budgets fails: {}",
-        stdout(&out)
-    );
-    let doc = json(&out);
-    let failure = doc["failures"]
+    check_budget_result(&out, "timed_out", "FG6010");
+}
+
+/// This real-process fixture inherits the host's pressure. The judge's unit tests set pressure
+/// independently and cover both outcomes. Here require the right case, reason and sole error.
+fn check_budget_result(out: &std::process::Output, why: &str, calm_error: &str) {
+    let doc = json(out);
+    let errors: Vec<_> = doc["diagnostics"]
         .as_array()
-        .and_then(|f| f.iter().find(|f| f["case"] == "foo tests::slow"))
-        .cloned();
-    assert_eq!(
-        failure.map(|f| f["why"].clone()),
-        Some(Value::from("timed_out")),
-        "{doc}"
-    );
+        .expect("diagnostics")
+        .iter()
+        .filter(|d| d["severity"] == "error")
+        .map(|d| d["code"].as_str().expect("error code"))
+        .collect();
+    let status = if errors == ["FG6023"] {
+        assert_eq!(doc["machine"]["over_full"], true, "{doc}");
+        assert_eq!(code(out), 3, "{doc}");
+        "unjudged"
+    } else {
+        assert_eq!(errors, [calm_error], "{doc}");
+        assert_eq!(code(out), 1, "{doc}");
+        "failed"
+    };
+    assert_eq!(failed(&doc), [("foo tests::slow".into(), status.into())]);
+    assert_eq!(doc["failures"][0]["why"], why, "{doc}");
 }
 
 #[test]
