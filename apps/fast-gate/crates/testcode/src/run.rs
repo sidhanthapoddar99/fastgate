@@ -112,7 +112,8 @@ fn one(path: &str, lang: Lang, ctx: &Ctx<'_>) -> Outcome {
     let Ok(text) = std::str::from_utf8(&bytes) else {
         return unread(path, &policy, format!("{path} is not UTF-8 text"));
     };
-    if lang == Lang::Rust && !text.contains("test") {
+    // Outside a test folder, Rust test code sits under a test attribute, which names `test`.
+    if lang == Lang::Rust && !lang.whole_file_is_tests(path) && !text.contains("test") {
         return Outcome::Passed;
     }
     let key = key(path, &bytes, &policy);

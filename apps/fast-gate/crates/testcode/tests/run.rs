@@ -138,3 +138,28 @@ fn a_test_beside_a_grammar_gap_is_still_measured_and_the_gap_is_named() {
         "a file read in part is never cached"
     );
 }
+
+#[test]
+fn a_rust_helper_in_a_test_folder_is_read_without_the_word_test() {
+    let dir = tempfile::tempdir().expect("temp");
+    let helper =
+        "pub async fn settle() {\n    tokio::time::sleep(Duration::from_secs(5)).await;\n}\n";
+    let to = dir.path().join("tests/support/server.rs");
+    fs::create_dir_all(to.parent().expect("parent")).expect("mkdir");
+    fs::write(&to, helper).expect("write");
+    let files = ["tests/support/server.rs".to_owned()];
+    let result = check(&Ctx {
+        root: dir.path(),
+        files: &files,
+        settings: &Settings::default(),
+        cache: None,
+        threads: 1,
+    });
+    let rules: Vec<_> = result
+        .findings
+        .iter()
+        .filter_map(|f| f.rule.as_deref())
+        .collect();
+    assert_eq!(rules, ["test-sleep"]);
+    assert_eq!(result.status, Status::Passed, "a wait only warns");
+}
