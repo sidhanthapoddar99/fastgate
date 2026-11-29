@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::PermissionsExt;
 
 fn fixture() -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -41,7 +42,13 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
     assert!(dead_path.exists(), "the in-process claim lock is held");
     let unclaimed = root.join("run-unclaimed");
     private_dir(&unclaimed).expect("unclaimed dir");
-    std::fs::copy(dead_path.join(CLAIM), unclaimed.join(CLAIM)).expect("copied marker");
+    let dead_name = dead_path.file_name().expect("name");
+    let unclaimed_name = unclaimed.file_name().expect("name");
+    std::fs::copy(
+        root.join(claim::sidecar(dead_name)),
+        root.join(claim::sidecar(unclaimed_name)),
+    )
+    .expect("copied sidecar");
     drop(dead);
     sweep(root).expect("sweep");
     assert!(!dead_path.exists());
@@ -90,4 +97,28 @@ fn tmpdir_and_registered_scratch_have_separate_caps() {
         scratch.exists(),
         "scratch is removed by its own claim owner"
     );
+}
+
+#[test]
+fn a_sweep_repairs_tempdir_interrupted_before_binding_or_after_directory_removal() {
+    let fixture = fixture();
+    let root = fixture.path();
+    let owner = || Owner::Slice(root.join("absent"));
+    let (claim, lock) =
+        Claim::reserve(root, registration(), owner()).expect("reserve before mkdir");
+    let path = root.join(claim.name());
+    let marker = root.join(claim::sidecar(claim.name()));
+    assert!(marker.exists() && !path.exists());
+    private_dir(&path).expect("mkdir before binding");
+    drop(lock);
+    sweep(root).expect("finish an interrupted reservation");
+    assert!(!path.exists() && !marker.exists());
+
+    let temp = TempRun::start(root, registration(), owner(), 8 * MIB).expect("bound run");
+    let marker = root.join(claim::sidecar(temp.claim.name()));
+    std::fs::remove_dir_all(&temp.path).expect("folder removed before sidecar");
+    assert!(marker.exists());
+    drop(temp);
+    sweep(root).expect("remove leftover sidecar");
+    assert!(!marker.exists());
 }

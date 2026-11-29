@@ -1,19 +1,22 @@
 //! Temporary files of an owned launch. The lock protects the live writer. The boot and tree in the
 //! claim protect its descendants if the launcher dies. Recovery only removes marked directories.
 
+mod claim;
 mod tree;
+
+use claim::Claim;
 
 use crate::machine::{self, procs};
 use crate::model::{FORMAT, Registration};
 use crate::store::{Presence, populated};
 use rustix::fd::OwnedFd;
-use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags};
+use rustix::fs::{self, Dir, FileType, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::fs::{DirBuilder, File};
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 const CLAIM: &str = ".fastgate-claim";
@@ -43,16 +46,6 @@ impl Owner {
         let stat = crate::bounded_io::text(&path.join("memory.stat")).ok()?;
         machine::parse::keyed(&stat, "shmem")
     }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Claim {
-    format: u32,
-    boot: String,
-    registration: Registration,
-    device: u64,
-    inode: u64,
-    owner: Owner,
 }
 
 /// Peaks sampled while the run owned its temporary files. The kernel's shmem value includes
@@ -145,35 +138,15 @@ impl TempRun {
     ) -> io::Result<Self> {
         let handle = tree::open_dir(root)?;
         check_private(&handle)?;
-        let temp = tempfile::Builder::new()
-            .prefix(PREFIX)
-            .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir_in(root)?;
-        let name = temp
-            .path()
-            .file_name()
-            .ok_or_else(|| io::Error::other("invalid temp name"))?;
-        let directory = tree::subdir(&handle, name)?;
+        if !is_tmpfs(&handle)? {
+            return Err(io::Error::other("temporary root is not RAM-backed tmpfs"));
+        }
+        let (mut claim, reservation) = Claim::reserve(root, registration, owner)?;
+        fs::mkdirat(&handle, claim.name(), Mode::RWXU)?;
+        let directory = tree::subdir(&handle, claim.name())?;
         check_private(&directory)?;
-        let stat = fs::fstat(&directory)?;
-        let claim = Claim {
-            format: FORMAT,
-            boot: crate::store::boot_id()
-                .map_err(|d| io::Error::other(d.cause))?
-                .into(),
-            registration,
-            device: stat.st_dev,
-            inode: stat.st_ino,
-            owner,
-        };
-        let mut lock = File::from(fs::openat(
-            &directory,
-            CLAIM,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
-            Mode::RUSR | Mode::WUSR,
-        )?);
-        lock.lock()?;
-        lock.write_all(&serde_json::to_vec(&claim)?)?;
+        let lock = claim.bind(root, &directory)?;
+        drop(reservation);
         for name in [DATA, SCRATCH] {
             fs::mkdirat(&directory, name, Mode::RWXU)?;
         }
@@ -185,7 +158,7 @@ impl TempRun {
             scratch_limit_bytes: (budget / 10).clamp(1, 256 * MIB),
         };
         Ok(Self {
-            path: temp.keep(),
+            path: root.join(claim.name()),
             root: handle,
             directory,
             _lock: lock,
@@ -217,11 +190,7 @@ impl TempRun {
     }
 
     pub(super) fn finish(&self) -> io::Result<TempUsage> {
-        let name = self
-            .path
-            .file_name()
-            .ok_or_else(|| io::Error::other("invalid temp name"))?;
-        remove_owned(&self.root, name, &self.directory)?;
+        self.claim.remove(&self.root)?;
         Ok(self.usage)
     }
 }
@@ -271,12 +240,7 @@ pub(super) fn sweep(root: &Path) -> io::Result<()> {
     for entry in Dir::read_from(&root)? {
         let entry = entry?;
         let name = OsStr::from_bytes(entry.file_name().to_bytes());
-        if !name.as_encoded_bytes().starts_with(PREFIX.as_bytes())
-            || entry.file_type() != FileType::Directory
-        {
-            continue;
-        }
-        if let Err(why) = sweep_one(&root, name, boot) {
+        if let Err(why) = claim::sweep_one(&root, name, boot) {
             eprintln!(
                 "fast-gate: could not sweep claimed temporary folder {}: {why}",
                 name.to_string_lossy()
@@ -284,45 +248,6 @@ pub(super) fn sweep(root: &Path) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-fn sweep_one(root: &OwnedFd, name: &OsStr, boot: &str) -> io::Result<()> {
-    let directory = match tree::subdir(root, name) {
-        Ok(directory) => directory,
-        Err(rustix::io::Errno::NOENT) => return Ok(()),
-        Err(e) => return Err(e.into()),
-    };
-    check_private(&directory)?;
-    let Some((marker, claim)) = read_claim(&directory)? else {
-        return Ok(());
-    };
-    match fs::flock(&marker, fs::FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => {}
-        Err(rustix::io::Errno::WOULDBLOCK) => return Ok(()),
-        Err(e) => return Err(e.into()),
-    }
-    if claim.boot == boot && !claim.owner.ended() {
-        return Ok(());
-    }
-    remove_owned(root, name, &directory)
-}
-
-fn read_claim(directory: &OwnedFd) -> io::Result<Option<(File, Claim)>> {
-    let Some(marker) = open_small(directory, OsStr::new(CLAIM))? else {
-        return Ok(None);
-    };
-    let bytes = crate::bounded_io::bytes(&marker, 4096, crate::bounded_io::READ_TIMEOUT)?;
-    let Ok(claim) = serde_json::from_slice::<Claim>(&bytes) else {
-        return Ok(None);
-    };
-    let stat = fs::fstat(directory)?;
-    let boot = &claim.boot;
-    let matches = claim.format == FORMAT
-        && claim.device == stat.st_dev
-        && claim.inode == stat.st_ino
-        && boot.len() == 36
-        && boot.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
-    Ok(matches.then_some((marker, claim)))
 }
 
 fn open_small(directory: &OwnedFd, name: &OsStr) -> io::Result<Option<File>> {
@@ -345,22 +270,6 @@ fn open_small(directory: &OwnedFd, name: &OsStr) -> io::Result<Option<File>> {
     Ok(Some(File::from(fd)))
 }
 
-fn remove_owned(root: &OwnedFd, name: &OsStr, directory: &OwnedFd) -> io::Result<()> {
-    let still_named = || {
-        let live = fs::fstat(directory)?;
-        let named = fs::statat(root, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        if live.st_dev != named.st_dev || live.st_ino != named.st_ino {
-            return Err(rustix::io::Errno::STALE);
-        }
-        Ok(())
-    };
-    still_named()?;
-    tree::clear(directory, Some(CLAIM))?;
-    still_named()?;
-    tree::unlink(directory, OsStr::new(CLAIM), AtFlags::empty())?;
-    tree::unlink(root, name, AtFlags::REMOVEDIR)
-}
-
 /// The runner registers the actual scratch directory, which may differ across logins and fixtures.
 pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::Result<()> {
     let control = std::env::var_os(CONTROL_ENV)
@@ -374,10 +283,12 @@ pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::
                 && n.as_encoded_bytes().starts_with(PREFIX.as_bytes())
         })
         .ok_or_else(|| io::Error::other("invalid temporary control directory"))?;
-    let directory = tree::subdir(&tree::open_dir(&root)?, name)?;
-    let Some((_, claim)) = read_claim(&directory)? else {
+    let root = tree::open_dir(&root)?;
+    let directory = tree::subdir(&root, name)?;
+    let Some((_, claim)) = claim::read(&root, &claim::sidecar(name))? else {
         return Err(io::Error::other("the temporary directory has no claim"));
     };
+    claim.owns(&directory)?;
     if &claim.registration != registration {
         return Err(io::Error::other(
             "the temporary directory belongs to a different lease",

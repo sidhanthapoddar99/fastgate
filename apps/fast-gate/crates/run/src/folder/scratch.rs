@@ -8,6 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod claim;
 mod cleanup;
 mod recovery;
 use cleanup::{OpenRun, clear_producers, open_run};
@@ -50,10 +51,15 @@ impl Scratch {
             )))
         })?;
         let path = root.join(run);
+        if path.parent() != Some(root.as_path()) {
+            return Err(cannot(io::Error::other("invalid scratch run ID")));
+        }
+        let mut claim = claim::Claim::reserve(&path).map_err(cannot)?;
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(&path)
             .map_err(cannot)?;
+        claim.bind(&path).map_err(cannot)?;
         let lock = lock(&path.join(LOCK), FlockArg::LockExclusive).map_err(cannot)?;
         OpenOptions::new()
             .write(true)
@@ -131,6 +137,11 @@ pub(crate) fn record(path: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
 /// sweeper must not open a replacement inode after the lock name has been unlinked.
 pub(crate) fn clean_owned(path: &Path, keep_records: bool) -> io::Result<()> {
     with_root_lock(path, |path| {
+        if let Some(claim) = claim::Claim::read(path)?
+            && !claim.needs_recovery(path)?
+        {
+            return Ok(());
+        }
         if keep_records {
             clear_producers(path, open_run)
         } else {
@@ -153,14 +164,8 @@ fn with_root_lock(path: &Path, clean: impl FnOnce(&Path) -> io::Result<()>) -> i
 /// Remove raw data first so an interrupted recursive removal cannot strand it without a claim.
 fn remove_run(path: &Path, open_run: OpenRun) -> io::Result<()> {
     clear_producers(path, open_run)?;
-    remove(path)
-}
-
-pub(super) fn remove(path: &Path) -> io::Result<()> {
-    match std::fs::remove_dir_all(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        other => other,
-    }
+    cleanup::remove_run(path, open_run)?;
+    claim::release(path)
 }
 
 fn private(path: &Path) -> io::Result<PathBuf> {
@@ -238,14 +243,39 @@ fn sweep(root: &Path, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) -> io::
     let boot = BootId::current();
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
-        if let Err(why) = sweep_entry(&entry, &boot, warnings, open_run) {
+        let marker = entry.file_name();
+        let Some(name) = marker
+            .to_str()
+            .and_then(|name| name.strip_prefix(claim::PREFIX))
+        else {
+            continue;
+        };
+        let path = root.join(name);
+        if path.parent() != Some(root) {
+            continue;
+        }
+        let result = (|| {
+            if let Some(claim) = claim::Claim::read(&path)?
+                && claim.needs_recovery(&path)?
+            {
+                retire_claim(&path, &boot, warnings, open_run)?;
+            }
+            Ok(())
+        })();
+        if let Err(why) = result {
+            warnings.push(kept_warning(&path, &entry.path(), &why));
+        }
+    }
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if let Err(why) = sweep_legacy(&entry, &boot, warnings, open_run) {
             warnings.push(kept_warning(&entry.path(), &entry.path(), &why));
         }
     }
     Ok(())
 }
 
-fn sweep_entry(
+fn sweep_legacy(
     entry: &std::fs::DirEntry,
     boot: &io::Result<BootId>,
     warnings: &mut Vec<Diagnostic>,
@@ -255,6 +285,11 @@ fn sweep_entry(
         return Ok(());
     }
     let path = entry.path();
+    match claim::marker(&path)?.symlink_metadata() {
+        Ok(_) => return Ok(()), // An external claim is always authoritative.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     if !claimed(&path) {
         warnings.push(
             warning(&format!(
@@ -265,20 +300,29 @@ fn sweep_entry(
         );
         return Ok(());
     }
+    retire_claim(&path, boot, warnings, open_run)
+}
+
+fn retire_claim(
+    path: &Path,
+    boot: &io::Result<BootId>,
+    warnings: &mut Vec<Diagnostic>,
+    open_run: OpenRun,
+) -> io::Result<()> {
     match lock(&path.join(LOCK), FlockArg::LockExclusiveNonblock) {
-        Ok(_lock) => match recover(&path, boot) {
-            Ok(Recovered::Complete) => remove_run(&path, open_run),
+        Ok(_lock) => match recover(path, boot) {
+            Ok(Recovered::Complete) => remove_run(path, open_run),
             Ok(Recovered::Keep(faults)) => {
                 warnings.extend(
                     faults
                         .iter()
-                        .map(|(record, why)| kept_warning(&path, record, why)),
+                        .map(|(record, why)| kept_warning(path, record, why)),
                 );
-                clear_producers(&path, open_run)
+                clear_producers(path, open_run)
             }
             Err(why) => {
-                warnings.push(kept_warning(&path, &path, &why));
-                clear_producers(&path, open_run)
+                warnings.push(kept_warning(path, path, &why));
+                clear_producers(path, open_run)
             }
         },
         Err(e)
@@ -437,11 +481,30 @@ mod tests {
                 Err(why) if why.kind() == io::ErrorKind::WouldBlock => {}
                 _ => panic!("sweep could enter a half-removed run"),
             }
-            remove(path)
+            remove_run(path, open_run)
         })
         .expect("retire run");
         assert!(!run.exists());
         let _sweeper = lock(&root.join(ROOT_LOCK), FlockArg::LockExclusiveNonblock)
             .expect("sweep can start once retirement ends");
+    }
+    #[test]
+    fn the_sweep_finishes_scratch_creation_and_removal_with_an_external_claim() {
+        let root = tempfile::tempdir_in("/dev/shm").expect("root");
+        let run = root.path().join("interrupted");
+        claim::Claim::reserve(&run).expect("reserve before mkdir");
+        let marker = claim::marker(&run).expect("marker");
+        assert!(marker.is_file() && !run.exists());
+        private(&run).expect("mkdir before binding");
+        sweep(root.path(), &mut Vec::new(), open_run).expect("repair startup");
+        assert!(!run.exists() && !marker.exists());
+
+        let mut claim = claim::Claim::reserve(&run).expect("reserve again");
+        private(&run).expect("mkdir");
+        claim.bind(&run).expect("bind");
+        std::fs::remove_dir(&run).expect("interrupted after rmdir");
+        assert!(marker.is_file());
+        sweep(root.path(), &mut Vec::new(), open_run).expect("repair retirement");
+        assert!(!marker.exists());
     }
 }

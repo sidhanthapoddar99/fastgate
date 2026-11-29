@@ -56,18 +56,18 @@ pub(super) fn allocated(directory: &OwnedFd, limit: u64) -> Result<u64> {
     Ok(total)
 }
 
-pub(super) fn clear(directory: &OwnedFd, marker: Option<&str>) -> Result<()> {
+pub(super) fn clear(directory: &OwnedFd) -> Result<()> {
     for item in Dir::read_from(directory)? {
         let item = item?;
         let bytes = item.file_name().to_bytes();
-        if matches!(bytes, b"." | b"..") || marker.is_some_and(|name| name.as_bytes() == bytes) {
+        if matches!(bytes, b"." | b"..") {
             continue;
         }
         let name = OsStr::from_bytes(bytes);
         if matches!(item.file_type(), FileType::Directory | FileType::Unknown) {
             match open_for_cleanup(directory, name) {
                 Ok(child) => {
-                    clear(&child, None)?;
+                    clear(&child)?;
                     unlink(directory, name, AtFlags::REMOVEDIR)?;
                     continue;
                 }

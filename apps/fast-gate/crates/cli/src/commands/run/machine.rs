@@ -105,7 +105,9 @@ pub(super) fn launch(
     let mut lease = queue
         .admit(request, Wait::yes(), &mut |_| {})
         .map_err(queue_fault)?;
-    let output = tempfile::tempfile_in(home.root()).map_err(output_fault)?;
+    let output = rustix::fs::memfd_create(c"fast-gate-report", rustix::fs::MemfdFlags::CLOEXEC)
+        .map(File::from)
+        .map_err(output_fault)?;
     let mut peaks = vec![None; work.picked.targets.len()];
     let finished = supervised(ctx, &mut lease, &output, &work, &mut peaks)?;
     if matches!(finished.0.ended, Ended::Exited(_))
