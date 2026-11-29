@@ -1,7 +1,8 @@
 Selection: which targets a change reaches
 
 fast-gate takes the paths a change touched since a base (committed, staged, unstaged and untracked),
-and picks the targets they reach. Two things select a target, and both apply to every path:
+and picks the targets they reach. Two things select a target, and both apply to every path: the
+targets that read it, and the first [[rule]] that matches it.
 
   1. A target whose `reads` match a path is selected directly, even when the path is ignored.
   2. The path also takes the first [[rule]] that matches it, like a shell `case`. An `ignore` rule
@@ -9,6 +10,7 @@ and picks the targets they reach. Two things select a target, and both apply to 
   3. An owner that is a group with `selects` selects those targets; any other owner is followed
      along `reaches` until nothing new is added. `@default` means every default target.
   4. A path no rule matches runs every default target, because fast-gate cannot tell what reads it.
+     So does a change that reaches no target at all, because then the rules are wrong.
   5. A target `covered-by` a selected target is not run twice; the plan records it as covered.
 
 Example: `docs/api.md` changed. The target docs-lint reads `docs/**`, and the first rule that
@@ -18,6 +20,9 @@ reaches, by the rule. Had that rule been `ignore`, only docs-lint would run.
 Every selected target carries its reasons: the path, the rule and its line, and each `reaches` step.
 If paths changed and all were ignored, nothing runs and that is a pass. If no path changed, nothing
 was checked, and a run exits 3.
+
+`fast-gate plan --explain <path>` shows the rule one path takes, the rules it also matches and the
+targets that read it.
 
 Related:
   fast-gate help config-files    where the rules and targets are written
