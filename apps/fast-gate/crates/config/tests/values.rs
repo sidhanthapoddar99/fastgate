@@ -75,3 +75,41 @@ fn a_failed_load_names_the_project_root_once() {
     assert!(with_root(&err[0]), "{:?}", err[0].notes);
     assert_eq!(err.iter().filter(|d| with_root(d)).count(), 1);
 }
+
+#[test]
+fn an_empty_command_or_owns_is_refused_in_its_own_layer_even_when_overridden() {
+    let base = "[target.t]\nrunner = \"command\"\n";
+    for (bad, good, key) in [
+        (
+            "command = [\"\"]\n",
+            "{\"target\": {\"t\": {\"command\": [\"x\"]}}}",
+            "target.t.command",
+        ),
+        (
+            "command = [\"x\"]\nowns = []\n",
+            "{\"target\": {\"t\": {\"owns\": [\"a/**\"]}}}",
+            "target.t.owns",
+        ),
+    ] {
+        let alone = Setup::new(&[("fast-gate.toml", &format!("{base}{bad}"))], &[]);
+        let err = alone.load(&[], &[]).expect_err(bad);
+        assert_eq!(err.len(), 1, "reported once: {err:?}");
+        let over = Setup::new(
+            &[
+                ("fast-gate.toml", &format!("{base}{bad}")),
+                ("fast-gate.extra.json", good),
+            ],
+            &[],
+        );
+        let err = over
+            .load(&[], &[])
+            .expect_err("the lower value is still wrong");
+        let loc = err[0].location.as_ref().expect("located");
+        assert_eq!(
+            (err[0].code.id, loc.file.to_str(), loc.key.as_deref()),
+            ("FG2013", Some("fast-gate.toml"), Some(key)),
+            "{err:?}"
+        );
+        assert_eq!(err.len(), 1, "{err:?}");
+    }
+}

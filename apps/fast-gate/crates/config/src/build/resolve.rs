@@ -5,6 +5,7 @@
 
 use super::names::check_name;
 use super::rules::{explicit_rule, owns_rule, patterns};
+use super::values::command_fault;
 use crate::build::duration;
 use crate::de::Sourced;
 use crate::keys::project::{self, ProjectFile, TargetDef};
@@ -146,16 +147,15 @@ fn run_of(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Option<R
                 faults.push(d);
                 None
             }
-            Some(argv) if argv.value.is_empty() || argv.value[0].is_empty() => {
-                faults.push(argv.diagnostic(
-                    &codes::config::BAD_VALUE,
-                    "the command is empty; give the program and its arguments",
-                ));
-                None
-            }
-            Some(argv) => Some(Run::Command {
-                argv: argv.value.clone(),
-            }),
+            Some(argv) => match command_fault(argv) {
+                Some(d) => {
+                    faults.push(d);
+                    None
+                }
+                None => Some(Run::Command {
+                    argv: argv.value.clone(),
+                }),
+            },
         },
     }
 }

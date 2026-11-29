@@ -2,6 +2,7 @@
 //! a rule takes.
 
 use super::resolve::location;
+use super::values::owns_fault;
 use crate::de::Sourced;
 use crate::keys::project::{RuleDef, TargetDef};
 use fast_gate_diag::{Diagnostic, codes};
@@ -15,11 +16,8 @@ pub(super) fn owns_rule(
     faults: &mut Vec<Diagnostic>,
 ) -> Option<Rule> {
     let owns = target.value.owns.as_ref()?;
-    if owns.value.is_empty() {
-        faults.push(owns.diagnostic(
-            &codes::config::BAD_VALUE,
-            "is empty; leave `owns` out, or give it at least one glob",
-        ));
+    if let Some(d) = owns_fault(owns) {
+        faults.push(d);
         return None;
     }
     Some(Rule {

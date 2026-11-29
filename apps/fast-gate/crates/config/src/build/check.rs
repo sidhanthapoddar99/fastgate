@@ -4,7 +4,8 @@
 //! fragment and another layer may supply them.
 
 use super::duration;
-use crate::de::{Sink, check_fields, read, unknown_key};
+use super::values::{command_fault, owns_fault};
+use crate::de::{Sink, Sourced, check_fields, read, unknown_key};
 use crate::keys::global::GLOBAL_KEYS;
 use crate::keys::project::{
     Defaults, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef, SelectionSection, TargetDef,
@@ -30,7 +31,10 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
             "rule" => each_element::<RuleDef>(node, name, &sink),
             "group" => each_entry::<GroupDef>(node, name, &sink),
-            "target" => each_entry::<TargetDef>(node, name, &sink),
+            "target" => {
+                each_entry::<TargetDef>(node, name, &sink);
+                target_values(node, name, &mut faults);
+            }
             _ => {}
         }
     }
@@ -67,6 +71,25 @@ fn defaults(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
         && let Some(d) = duration::fault(text, &budget.source, "defaults.budget")
     {
         faults.push(d);
+    }
+}
+
+/// The values of each target that are wrong whatever another layer sets. Their types were
+/// checked already, so a value of the wrong type is skipped here.
+fn target_values(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
+    for (name, entry) in node.table().map(|t| &t.entries).into_iter().flatten() {
+        let at = join_key(key, name);
+        let quiet = Sink::default();
+        if let Some(n) = entry.node.at(&["command"])
+            && let Some(argv) = read::<Sourced<Vec<String>>>(n, &join_key(&at, "command"), &quiet)
+        {
+            faults.extend(command_fault(&argv));
+        }
+        if let Some(n) = entry.node.at(&["owns"])
+            && let Some(owns) = read::<Sourced<Vec<String>>>(n, &join_key(&at, "owns"), &quiet)
+        {
+            faults.extend(owns_fault(&owns));
+        }
     }
 }
 
