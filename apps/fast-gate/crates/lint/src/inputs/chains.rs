@@ -11,6 +11,9 @@ const MAX_CHAIN: usize = 32;
 
 /// The chain from `config`, which may not exist. `Err` when a config in it cannot be read.
 pub fn extended(tool: Tool, config: &Path) -> Result<Vec<PathBuf>, String> {
+    if !(tool == Tool::Ruff || tool == Tool::Oxlint && is_json(config)) {
+        return Ok(Vec::new());
+    }
     let mut chain = Vec::new();
     let mut queue = vec![config.to_path_buf()];
     while let Some(path) = queue.pop() {

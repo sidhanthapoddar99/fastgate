@@ -65,16 +65,29 @@ fn folders(root: &Path, cwd: &Path, files: &[String]) -> BTreeSet<PathBuf> {
     out
 }
 
-/// The user's own config, which Ruff reads when no project config sets a value.
+/// User configuration candidates the tool can use when no project config takes precedence.
 fn user_configs(tool: Tool) -> Vec<PathBuf> {
-    if tool != Tool::Ruff {
-        return Vec::new();
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match tool {
+        Tool::Ruff => xdg
+            .or_else(|| home.map(|h| h.join(".config")))
+            .map(|base| {
+                names(tool)
+                    .iter()
+                    .map(|name| base.join("ruff").join(name))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Tool::Mypy => {
+            let xdg = xdg.map(|p| p.join("mypy/config"));
+            let home = home
+                .into_iter()
+                .flat_map(|p| [p.join(".config/mypy/config"), p.join(".mypy.ini")]);
+            xdg.into_iter().chain(home).collect()
+        }
+        _ => Vec::new(),
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
-    base.map(|b| names(tool).iter().map(|n| b.join("ruff").join(n)).collect())
-        .unwrap_or_default()
 }
 
 /// Each file an argument names, as a word or after `=`, that exists from `cwd`.

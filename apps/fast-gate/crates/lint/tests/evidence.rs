@@ -341,3 +341,18 @@ exit 1
     assert_eq!(result.status(), Status::NotRun);
     assert_eq!(codes(&result), ["FG9004"]);
 }
+
+#[test]
+fn a_mypy_report_in_the_project_config_is_refused() {
+    let p = Project::new(
+        Tool::Mypy,
+        &[
+            ("app/pkg/a.py", "x = 1\n"),
+            ("app/pyproject.toml", "[tool.mypy]\nhtml_report = 'pkg'\n"),
+        ],
+    );
+    let r = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(r.status(), Status::NotRun);
+    assert_eq!(codes(&r), ["FG9008"]);
+    assert!(p.calls().is_empty());
+}

@@ -57,6 +57,24 @@ impl Snapshot {
             .map(Self)
     }
 
+    /// Adds newly discovered files without resetting the observation of any earlier input.
+    pub fn extend(
+        &mut self,
+        root: &Path,
+        paths: impl IntoIterator<Item = String>,
+    ) -> Result<(), String> {
+        let added: Vec<_> = paths
+            .into_iter()
+            .filter(|path| !self.0.contains_key(path))
+            .collect();
+        self.0.extend(Self::take(root, &added)?.0);
+        Ok(())
+    }
+
+    pub fn paths(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
+
     pub fn changed_since(&self, earlier: &Snapshot) -> Vec<&str> {
         self.0
             .iter()

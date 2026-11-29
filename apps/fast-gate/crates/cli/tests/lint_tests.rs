@@ -91,3 +91,17 @@ fn sarif_cannot_replace_a_file_the_command_checks() {
         LONG_TEST
     );
 }
+
+#[test]
+fn a_metadata_error_is_not_treated_as_a_deleted_test() {
+    let s = sample();
+    let tests = s.dir.path().join("tests");
+    fs::remove_dir_all(&tests).expect("replace the temporary tests directory");
+    fs::write(&tests, "a file blocks access to the tracked test names").expect("replacement");
+    let (doc, out) = s.json(&["lint-tests"]);
+    assert_eq!(code(&out), 3, "{doc:#}");
+    assert!(
+        doc.to_string().contains("could not be inspected"),
+        "{doc:#}"
+    );
+}

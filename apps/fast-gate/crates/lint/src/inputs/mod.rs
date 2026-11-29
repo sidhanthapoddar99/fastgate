@@ -9,6 +9,7 @@
 mod chains;
 pub mod configs;
 pub mod snapshot;
+pub mod writes;
 
 use crate::tool::{Discovery, Tool};
 use crate::unit::Unit;

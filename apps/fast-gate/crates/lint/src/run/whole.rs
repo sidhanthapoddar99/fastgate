@@ -1,31 +1,38 @@
 //! Evidence from a check whose tool runs the entire unit once.
 
-use super::{Ctx, invoke};
+use super::{Ctx, Watch, invoke};
 use crate::finding::Place;
-use crate::inputs::{self, Paths, configs};
+use crate::inputs::{self, Paths};
 use crate::result::{Evidence, Requirement, UnitResult};
 use crate::tool::{Argv, Discovery, Tool};
 use crate::unit::Unit;
 use fast_gate_diag::codes::lint as code;
 
-pub fn run(
+pub(super) fn run(
     unit: &Unit,
     ctx: &Ctx<'_>,
     argv: &Argv,
     paths: &Paths,
+    watch: &mut Watch,
     result: UnitResult,
 ) -> UnitResult {
-    match checked(unit, ctx, argv, paths) {
+    match checked(unit, ctx, argv, paths, watch) {
         Ok(evidence) => evidence.finish(result),
         Err(d) => result.not_run(*d),
     }
 }
 
-fn checked(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Result<Evidence> {
+fn checked(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    paths: &Paths,
+    watch: &mut Watch,
+) -> invoke::Result<Evidence> {
     let files = checked_files(unit, ctx, argv, paths)?;
-    let configs = configs::resolve(unit, ctx.root, &files);
-    let watched: Vec<String> = files.iter().chain(&configs).cloned().collect();
-    let before = super::snapshot(unit, ctx, &watched)?;
+    if matches!(unit.tool.discovery(), Discovery::Lists(_)) {
+        watch.extend(unit, ctx, &files)?;
+    }
     let given = match unit.tool.discovery() {
         Discovery::Lists(_) => files
             .iter()
@@ -46,7 +53,6 @@ fn checked(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Re
     evidence
         .record(&files, counted, report.findings)
         .map_err(|why| invoke::unreadable(unit, why))?;
-    super::unchanged(unit, ctx, &before, &watched)?;
     Ok(evidence)
 }
 

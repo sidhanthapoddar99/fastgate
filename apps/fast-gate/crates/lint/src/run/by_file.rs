@@ -1,7 +1,7 @@
 //! Run the formatter in chunks small enough for one command line.
 
 use super::{Ctx, invoke};
-use crate::inputs::{Paths, configs};
+use crate::inputs::Paths;
 use crate::result::{Evidence, Requirement, UnitResult, findings_fit};
 use crate::tool::{Argv, Mode};
 use crate::unit::Unit;
@@ -23,15 +23,11 @@ pub fn run(
 }
 
 fn checked(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Result<Evidence> {
-    let configs = configs::resolve(unit, ctx.root, &paths.tree);
-    let watched: Vec<String> = paths.tree.iter().chain(&configs).cloned().collect();
-    let before = super::snapshot(unit, ctx, &watched)?;
     let mut evidence = Evidence::new(&paths.tree, Requirement::Files);
     let mut selected = Vec::new();
     for chunk in chunks(&paths.tree) {
         check_chunk(unit, ctx, argv, chunk, &mut (&mut evidence, &mut selected))?;
     }
-    super::unchanged(unit, ctx, &before, &watched)?;
     if ctx.mode == Mode::Check {
         paths
             .ensure_covered(unit, &selected)
