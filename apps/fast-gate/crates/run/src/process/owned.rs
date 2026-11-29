@@ -2,8 +2,9 @@
 //! hang-up ends fast-gate alone unless it acts: its children run in groups and cgroups of their
 //! own, so they would keep building and testing at full width and hold the build folder's lock.
 //!
-//! On SIGINT, SIGTERM or SIGHUP, fast-gate kills every process of the run, stops the run's slice,
-//! and exits 130, the shell's code for a run stopped by a signal.
+//! On SIGINT, SIGTERM or SIGHUP, fast-gate stops starting processes, kills every process of the
+//! run until none is left, stops the run's slice, and exits 130, the shell's code for a run stopped
+//! by a signal. When it cannot see that every process ended, it says so.
 
 use super::scope;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -14,6 +15,10 @@ use std::sync::{Mutex, Once};
 
 /// Set the moment a signal arrives, before anything is killed.
 static STOPPING: AtomicBool = AtomicBool::new(false);
+
+/// Held while a child is started, so a stop waits for a start under way and every later start
+/// sees the stop.
+static LAUNCH: Mutex<()> = Mutex::new(());
 
 /// The exit code of a run stopped by a signal.
 pub const STOPPED_EXIT: i32 = 130;
@@ -42,6 +47,8 @@ pub fn install() -> Result<(), String> {
                 std::thread::spawn(move || {
                     if signals.forever().next().is_some() {
                         STOPPING.store(true, Ordering::SeqCst);
+                        // A start under way ends before anything is killed, so its child is seen.
+                        drop(LAUNCH.lock());
                         stop_everything();
                         std::process::exit(STOPPED_EXIT);
                     }
@@ -61,6 +68,17 @@ pub fn hold_if_stopping() {
     }
 }
 
+/// Starts a child with `start`, unless a stop has begun: then the thread waits here for the signal's
+/// thread to end the process, and starts nothing.
+pub fn launch<T>(start: impl FnOnce() -> T) -> T {
+    let held = LAUNCH.lock();
+    if STOPPING.load(Ordering::SeqCst) {
+        drop(held);
+        hold_if_stopping();
+    }
+    start()
+}
+
 /// Records the run's slice, or that the run has none and its trees are found through `/proc`.
 pub fn own(slice: Option<&scope::RunSlice>) {
     if let Ok(mut o) = OWNED.lock() {
@@ -78,12 +96,20 @@ pub fn release() {
 
 fn stop_everything() {
     let o = OWNED.lock().map(|o| (o.slice.clone(), o.unguarded));
-    match o {
+    let ended = match o {
         Ok((Some((name, dir)), _)) => scope::stop_named(&name, &dir),
-        Ok((None, true)) => {
-            let _ = super::tree::kill_all();
-        }
-        _ => {}
+        Ok((None, true)) => match super::tree::kill_all() {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("processes of the run outlived 5s of kills".to_owned()),
+            Err(why) => Err(why),
+        },
+        Ok((None, false)) => Ok(()),
+        Err(_) => Err("what the run owns could not be read".to_owned()),
+    };
+    match ended {
+        Ok(()) => eprintln!("fast-gate: stopped by a signal; every process of the run ended"),
+        Err(why) => eprintln!(
+            "fast-gate: stopped by a signal, but it could not see every process of the run end: {why}"
+        ),
     }
-    eprintln!("fast-gate: stopped by a signal; every process of the run was killed");
 }

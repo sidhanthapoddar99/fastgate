@@ -20,7 +20,7 @@ use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -52,6 +52,8 @@ pub struct Launcher {
     grace: Duration,
     /// A tree outlived its child and was killed.
     forced: AtomicBool,
+    /// How many children this launcher has started, which names each one's guard marker.
+    starts: AtomicU32,
 }
 
 /// How one child ended.
@@ -89,6 +91,7 @@ impl Launcher {
             slice: Mutex::new(slice),
             grace: GRACE,
             forced: AtomicBool::new(false),
+            starts: AtomicU32::new(0),
         })
     }
 
@@ -123,8 +126,9 @@ impl Launcher {
         cap: Option<Duration>,
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fast_gate_diag::Result<Ended> {
-        let full = self.command_line(argv);
-        self.note(&format!("$ {}", full.join(" ")));
+        let (full, marker) = self.command_line(argv);
+        let shown: Vec<&str> = self.wrap.iter().chain(argv).map(String::as_str).collect();
+        self.note(&format!("$ {}", shown.join(" ")));
         let started = Instant::now();
         let child = self.spawn(&full, extra_env)?;
         let pid = child.id();
@@ -144,19 +148,24 @@ impl Launcher {
             &mut || self.kill_tree(pid),
         );
         owned::hold_if_stopping();
-        self.ended(&drained, started)
+        self.ended(&drained, started, marker.as_deref())
     }
 
     /// How a drained child ended, noted in the log. Leftovers that held its output mark the tree
     /// as forced, so it is never taken as retired by itself.
-    fn ended(&self, drained: &drain::Drained, started: Instant) -> fast_gate_diag::Result<Ended> {
+    fn ended(
+        &self,
+        drained: &drain::Drained,
+        started: Instant,
+        marker: Option<&Path>,
+    ) -> fast_gate_diag::Result<Ended> {
         if drained.leftovers || drained.abandoned {
             self.forced.store(true, Ordering::Relaxed);
             self.note(
                 "processes the child left behind held its output past the grace, and were killed",
             );
         }
-        self.guard_started()?;
+        self.guard_started(marker)?;
         let ended = Ended {
             exit: drained.status.and_then(|s| s.code()),
             killed: drained.capped,
@@ -186,23 +195,28 @@ impl Launcher {
         (peak, retire)
     }
 
-    /// With a slice, its cgroup must exist once a child has run in it; a missing one means
-    /// `systemd-run` did not start the scope, so the child ran in no guard or not at all.
-    fn guard_started(&self) -> fast_gate_diag::Result<()> {
-        let Ok(guard) = self.slice.lock() else {
+    /// With a slice, the child's check must have left its marker: it saw itself under the
+    /// target's slice with the run's slice holding swap off before its command started. A missing
+    /// marker means the command did not start, or `systemd-run` put it somewhere else.
+    fn guard_started(&self, marker: Option<&Path>) -> fast_gate_diag::Result<()> {
+        let Some(marker) = marker else {
             return Ok(());
         };
-        let Some(slice) = guard.as_ref() else {
-            return Ok(());
-        };
-        if slice.locate().is_some() {
-            return Ok(());
+        match std::fs::remove_file(marker) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let name = self
+                    .slice
+                    .lock()
+                    .ok()
+                    .and_then(|s| s.as_ref().map(|s| s.name.clone()))
+                    .unwrap_or_default();
+                Err(crate::guard::unavailable(&format!(
+                    "the child was not seen inside slice {name} with swap off before its command started ({e}); see {}",
+                    self.log_path().display()
+                )))
+            }
         }
-        let log = self.log_path().display().to_string();
-        Err(crate::guard::unavailable(&format!(
-            "`systemd-run --user --scope` did not start the scope of slice {}; see {log}",
-            slice.name
-        )))
     }
 
     /// Whether the children run in a measured cgroup slice.
@@ -210,16 +224,22 @@ impl Launcher {
         self.slice.lock().is_ok_and(|s| s.is_some())
     }
 
-    fn command_line(&self, argv: &[String]) -> Vec<String> {
+    /// The full command line, and with a slice, the marker its check leaves once the child is
+    /// seen inside the guard, named for this one start.
+    fn command_line(&self, argv: &[String]) -> (Vec<String>, Option<PathBuf>) {
         let mut full = Vec::new();
+        let mut marker = None;
         if let Ok(guard) = self.slice.lock()
             && let Some(slice) = guard.as_ref()
         {
-            full.extend(slice.prefix());
+            let n = self.starts.fetch_add(1, Ordering::Relaxed);
+            let m = self.log_path.with_extension(format!("guard{n}"));
+            full.extend(slice.prefix(&m));
+            marker = Some(m);
         }
         full.extend(self.wrap.iter().cloned());
         full.extend(argv.iter().cloned());
-        full
+        (full, marker)
     }
 
     fn spawn(
@@ -241,7 +261,7 @@ impl Launcher {
         {
             cmd.env(SLICE_ENV, &slice.name);
         }
-        cmd.spawn().map_err(|e| start_error(&full[0], &e))
+        owned::launch(|| cmd.spawn()).map_err(|e| start_error(&full[0], &e))
     }
 
     /// Kills the tree of the child `pid`: every process in the slice, or with no slice the
@@ -272,17 +292,26 @@ fn retire_slice(slice: &Slice, grace: Duration) -> Retire {
     }
 }
 
+/// How the tree ended with no slice: clean when a scan finds nothing left within the grace,
+/// killed when the kill passes leave nothing, else unknown, as it is whenever the process table
+/// cannot be read, because a scan that failed proves nothing ended.
 fn retire_tree(grace: Duration) -> Retire {
+    let mut unreadable = false;
     let clean = scope::wait(grace, || {
         tree::reap();
-        tree::leftovers().is_empty()
+        match tree::leftovers() {
+            Ok(left) => left.is_empty(),
+            Err(_) => {
+                unreadable = true;
+                true
+            }
+        }
     });
-    if clean {
-        Retire::Clean
-    } else if tree::kill_all() {
-        Retire::Killed
-    } else {
-        Retire::Unknown
+    match (unreadable, clean) {
+        (true, _) => Retire::Unknown,
+        (false, true) => Retire::Clean,
+        (false, false) if tree::kill_all() == Ok(true) => Retire::Killed,
+        (false, false) => Retire::Unknown,
     }
 }
 

@@ -70,11 +70,9 @@ impl Runner for NextestRunner<'_> {
         // The project's config is checked before anything starts, because a config that lifts
         // the hard cap would let a hung case run on.
         let project = check::for_run(ctx.root, &self.settings.manifest, ctx.run)?;
-        if project.is_none() {
-            fault::write(&files.no_config, "")?;
-        }
+        fault::write(&files.project_config, project.as_deref().unwrap_or(""))?;
         let configs = args::Configs {
-            project: project.as_deref().unwrap_or(&files.no_config),
+            project: &files.project_config,
             tool: &files.tool_config,
         };
         let mut warnings = Vec::new();

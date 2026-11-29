@@ -52,32 +52,45 @@ pub fn targets(root: &Path, runs: &BTreeMap<String, Run>) -> Vec<Diagnostic> {
     out
 }
 
-/// The nextest config `run` reads, after checking it, or the first fault with the rest as notes.
-/// `None` when the workspace has no nextest config.
-pub fn for_run(root: &Path, manifest: &str, run: &Run) -> Result<Option<PathBuf>, Box<Diagnostic>> {
+/// The text of the nextest config `run` reads, once it is checked, or the first fault with the
+/// rest as notes. `None` when the workspace has no nextest config. nextest is given this text, not
+/// the file, so it runs with exactly the settings that were checked.
+pub fn for_run(root: &Path, manifest: &str, run: &Run) -> Result<Option<String>, Box<Diagnostic>> {
     let path = workspace::config_for(root, manifest)
         .map_err(|why| Box::new(fault(&root.join(manifest), why)))?;
     let Some(path) = path else {
         return Ok(None);
     };
-    let mut faults = check(&path, case_cap(run)).into_iter();
-    match faults.next() {
-        None => Ok(Some(path)),
-        Some(first) => Err(Box::new(
-            faults.fold(first.next("fast-gate check"), |d, f| d.note(f.cause)),
-        )),
+    match checked(&path, case_cap(run)) {
+        Ok(text) => Ok(Some(text)),
+        Err(faults) => {
+            let mut faults = faults.into_iter();
+            let first = faults
+                .next()
+                .unwrap_or_else(|| fault(&path, "it was refused".into()));
+            Err(Box::new(
+                faults.fold(first.next("fast-gate check"), |d, f| d.note(f.cause)),
+            ))
+        }
     }
 }
 
 /// Every fault in the nextest config at `path` for a target whose cases stop at `cap`.
 pub fn check(path: &Path, cap: Option<Duration>) -> Vec<Diagnostic> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) => return vec![fault(path, format!("it could not be read: {e}"))],
-    };
-    match toml::from_str::<Value>(&text) {
-        Ok(doc) => faults(path, &doc, cap),
-        Err(e) => vec![fault(path, format!("it is not valid TOML: {e}"))],
+    checked(path, cap).err().unwrap_or_default()
+}
+
+/// The config's text when it has no fault, else every fault.
+fn checked(path: &Path, cap: Option<Duration>) -> Result<String, Vec<Diagnostic>> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| vec![fault(path, format!("it could not be read: {e}"))])?;
+    let doc = toml::from_str::<Value>(&text)
+        .map_err(|e| vec![fault(path, format!("it is not valid TOML: {e}"))])?;
+    let found = faults(path, &doc, cap);
+    if found.is_empty() {
+        Ok(text)
+    } else {
+        Err(found)
     }
 }
 

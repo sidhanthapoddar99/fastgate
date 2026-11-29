@@ -182,3 +182,113 @@ fn a_wrappers_own_scope_in_the_targets_slice_has_swap_off() {
     let (doc, exit, _) = run(&s, script, "required");
     assert_eq!(exit, 0, "{doc}");
 }
+
+/// A script that starts `sleep 300` in fast-gate's own process group, which its parent, fast-gate
+/// itself with the guard off, shares with whatever fast-gate starts beside the targets, and writes
+/// its ID to `pid_file`.
+fn joins_fast_gates_group(pid_file: &std::path::Path) -> String {
+    format!(
+        "pg=$(ps -o pgid= -p $PPID | tr -d ' '); /usr/bin/perl -e 'setpgrp(0, $ARGV[0]) or die qq(setpgrp: $!); exec qq(sleep), 300' \"$pg\" </dev/null >/dev/null 2>&1 & echo $! > {}; echo done",
+        pid_file.display()
+    )
+}
+
+/// Kills a process the test started, whatever the run did with it.
+fn tidy(pid: i32) {
+    let _ = Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+}
+
+#[test]
+fn a_leftover_in_fast_gates_own_group_is_never_clean_for_a_target_or_a_step() {
+    let s = Sample::new();
+    for which in ["target", "step"] {
+        let pid_file = s.dir.path().join(format!("joined-{which}"));
+        let script = joins_fast_gates_group(&pid_file)
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let text = match which {
+            "target" => format!(
+                "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"1m\"\n"
+            ),
+            _ => format!(
+                "[step.s]\ncommand = [\"sh\", \"-c\", \"{script}\"]\n\n\
+                 [target.e]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"s\"]\n"
+            ),
+        };
+        let path = s.dir.path().join(format!("joined-{which}.toml"));
+        std::fs::write(&path, text).expect("write");
+        let out = s.run_env(
+            &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
+            &[("FASTGATE_GUARD", "off")],
+        );
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        let pid = read_pid(&pid_file);
+        let survived = alive(pid);
+        tidy(pid);
+        assert_eq!(code(&out), 3, "{which}: {doc}");
+        assert!(!survived, "{which}: the leftover still runs");
+    }
+}
+
+#[test]
+fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
+    let s = Sample::new();
+    for guard in guards() {
+        let pid_file = s.dir.path().join(format!("born-{guard}"));
+        let path = s.dir.path().join("born.toml");
+        // Eight loops each start a sleeper every few milliseconds, so some are born while the
+        // signal's kills are under way.
+        let script = format!(
+            "for i in 1 2 3 4 5 6 7 8; do (while :; do sleep 300 </dev/null >/dev/null 2>&1 & echo $! >> {}; sleep 0.002; done) & done; wait",
+            pid_file.display()
+        );
+        let text = format!(
+            "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"10m\"\n"
+        );
+        std::fs::write(&path, text).expect("write");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+            .args(["run", "--config", path.to_str().expect("UTF-8")])
+            .current_dir(s.dir.path())
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", s.home.path())
+            .envs(
+                ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
+                    .into_iter()
+                    .filter_map(|k| std::env::var_os(k).map(|v| (k, v))),
+            )
+            .env("FASTGATE_HOME", s.home.path().join("fastgate"))
+            .env("FASTGATE_GUARD", guard)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("starts");
+        let started = Instant::now();
+        let enough = || std::fs::read_to_string(&pid_file).is_ok_and(|t| t.lines().count() > 200);
+        while !enough() && started.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .expect("kill runs");
+        let status = child.wait().expect("waits");
+        std::thread::sleep(Duration::from_millis(300));
+        let pids: Vec<i32> = std::fs::read_to_string(&pid_file)
+            .expect("pids")
+            .lines()
+            .filter_map(|l| l.trim().parse().ok())
+            .collect();
+        let survivors: Vec<i32> = pids.iter().copied().filter(|p| alive(*p)).collect();
+        survivors.iter().for_each(|p| tidy(*p));
+        assert_eq!(status.code(), Some(130), "guard {guard}");
+        assert!(
+            survivors.is_empty(),
+            "guard {guard}: {} of {} sleepers outlived the stop",
+            survivors.len(),
+            pids.len()
+        );
+    }
+}

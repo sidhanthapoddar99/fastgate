@@ -2,9 +2,11 @@
 //! subreaper, so a process its children leave behind is re-parented to fast-gate instead of to
 //! init, and the tree can still be found by walking `/proc` from fast-gate's own ID.
 //!
-//! Every child starts in a process group of its own, and a test runner may make more, so a
-//! target's tree is every live descendant whose process group is not fast-gate's own. A process in
-//! fast-gate's group, such as the `git` it runs beside the targets, is not part of any tree.
+//! While a target's tree is looked at, fast-gate starts no process of its own beside it: `git`
+//! runs before the targets and after them. So a target's tree is every live descendant of
+//! fast-gate, whatever its process group, because a process can join fast-gate's own group and
+//! must not escape by it. A process table that cannot be read whole gives no answer, never an
+//! empty tree.
 
 use nix::sys::signal::{Signal, kill};
 use nix::sys::wait::{WaitPidFlag, waitpid};
@@ -24,32 +26,50 @@ struct Proc {
     zombie: bool,
 }
 
-/// Every live process of the targets' trees.
-pub fn leftovers() -> Vec<i32> {
-    let (own, procs) = scan();
-    let group = own_group(&procs, own);
-    descendants(own, &procs)
+/// Every live process of the targets' trees, or why the process table could not be read.
+pub fn leftovers() -> Result<Vec<i32>, String> {
+    let (own, procs) = scan()?;
+    Ok(descendants(own, &procs)
         .into_iter()
-        .filter(|p| procs.get(p).is_some_and(|x| !x.zombie && x.group != group))
-        .collect()
+        .filter(|p| procs.get(p).is_some_and(|x| !x.zombie))
+        .collect())
 }
 
-/// Kills every live process of the targets' trees, then reaps those that were fast-gate's own
-/// children. Whether none is left.
-pub fn kill_all() -> bool {
-    for pid in leftovers() {
-        let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
-    }
-    super::scope::wait(std::time::Duration::from_secs(5), || {
+/// Kills every live process of the targets' trees, pass after pass, because a process can start
+/// another while the pass before kills it; then reaps those that were fast-gate's own children.
+/// `Ok(true)` once a scan finds none left, `Ok(false)` when some outlive the wait, or why the
+/// process table could not be read.
+pub fn kill_all() -> Result<bool, String> {
+    let mut unreadable = None;
+    let gone = super::scope::wait(std::time::Duration::from_secs(5), || {
         reap();
-        leftovers().is_empty()
-    })
+        match leftovers() {
+            Ok(left) if left.is_empty() => true,
+            Ok(left) => {
+                for pid in left {
+                    let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
+                }
+                false
+            }
+            Err(why) => {
+                unreadable = Some(why);
+                true
+            }
+        }
+    });
+    match unreadable {
+        Some(why) => Err(why),
+        None => Ok(gone),
+    }
 }
 
 /// Reaps the targets' processes that ended as fast-gate's own children, so none stays a zombie.
 /// Only those outside fast-gate's process group: a child another thread waits for is left to it.
+/// A zombie left this way has ended, so no scan counts it.
 pub fn reap() {
-    let (own, procs) = scan();
+    let Ok((own, procs)) = scan() else {
+        return;
+    };
     let group = own_group(&procs, own);
     for (pid, p) in &procs {
         if p.parent == own && p.zombie && p.group != group {
@@ -62,10 +82,15 @@ fn own_group(procs: &BTreeMap<i32, Proc>, own: i32) -> i32 {
     procs.get(&own).map_or(own, |p| p.group)
 }
 
-fn scan() -> (i32, BTreeMap<i32, Proc>) {
+/// Every process in `/proc`. A process that ended between the listing and the read is left out,
+/// because it is gone; any other failure, a listing or a stat that cannot be read, is an error.
+fn scan() -> Result<(i32, BTreeMap<i32, Proc>), String> {
     let own = std::process::id() as i32;
     let mut procs = BTreeMap::new();
-    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+    let listing =
+        std::fs::read_dir("/proc").map_err(|e| format!("/proc could not be listed: {e}"))?;
+    for entry in listing {
+        let entry = entry.map_err(|e| format!("/proc could not be listed: {e}"))?;
         let Some(pid) = entry
             .file_name()
             .to_str()
@@ -73,14 +98,29 @@ fn scan() -> (i32, BTreeMap<i32, Proc>) {
         else {
             continue;
         };
-        if let Some(p) = std::fs::read_to_string(entry.path().join("stat"))
-            .ok()
-            .and_then(|s| parse_stat(&s))
-        {
+        if let Some(p) = read_proc(&entry.path().join("stat"))? {
             procs.insert(pid, p);
         }
     }
-    (own, procs)
+    Ok((own, procs))
+}
+
+/// One process's stat, `None` when the process has already ended.
+fn read_proc(path: &std::path::Path) -> Result<Option<Proc>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse_stat(&text)
+            .map(Some)
+            .ok_or_else(|| format!("{} could not be read: {text:?}", path.display())),
+        Err(e) if gone(&e) => Ok(None),
+        Err(e) => Err(format!("{} could not be read: {e}", path.display())),
+    }
+}
+
+/// Whether a read failed because the process ended: its folder is gone, or the kernel says no
+/// such process.
+fn gone(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::NotFound
+        || e.raw_os_error() == Some(nix::errno::Errno::ESRCH as i32)
 }
 
 /// The fields after the command name, which may hold spaces and parentheses, so the text is cut at
@@ -118,6 +158,22 @@ mod tests {
         let p = parse_stat("123 (a (b) c) S 7 99 99 0").expect("parses");
         assert_eq!((p.parent, p.group, p.zombie), (7, 99, false));
         assert!(parse_stat("123 (x) Z 1 5 5").expect("parses").zombie);
+    }
+
+    #[test]
+    fn a_stat_that_cannot_be_read_is_an_error_and_one_that_is_gone_is_not() {
+        let dir = tempfile::tempdir().expect("temp");
+        let bad = dir.path().join("stat");
+        std::fs::write(&bad, "garbage").expect("write");
+        assert!(read_proc(&bad).is_err(), "an unreadable stat is no answer");
+        assert!(
+            read_proc(dir.path()).is_err(),
+            "a stat that is a folder is no answer"
+        );
+        assert_eq!(
+            read_proc(&dir.path().join("gone")).map(|p| p.is_none()),
+            Ok(true)
+        );
     }
 
     #[test]

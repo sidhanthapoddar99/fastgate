@@ -17,9 +17,9 @@ pub struct Files {
     pub version_status: PathBuf,
     pub list: PathBuf,
     pub tool_config: PathBuf,
-    /// An empty project config, given to nextest when the workspace has none of its own, so
-    /// nextest reads no other file.
-    pub no_config: PathBuf,
+    /// The project's nextest config as fast-gate checked it, or an empty one when the workspace
+    /// has none, given to nextest by name, so nextest reads no other file.
+    pub project_config: PathBuf,
     pub junit: PathBuf,
 }
 
@@ -32,7 +32,7 @@ impl Files {
             version_status: dir.join("version.status"),
             list: dir.join("list.json"),
             tool_config: dir.join("nextest-tool.toml"),
-            no_config: dir.join("nextest-none.toml"),
+            project_config: dir.join("nextest-project.toml"),
             junit: dir.join("junit.xml"),
         }
     }

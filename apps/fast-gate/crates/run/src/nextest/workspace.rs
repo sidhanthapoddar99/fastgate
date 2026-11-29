@@ -28,7 +28,7 @@ pub fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, String> {
     }
     for dir in own.ancestors().skip(1) {
         let candidate = dir.join("Cargo.toml");
-        if !candidate.is_file() {
+        if !is_file(&candidate)? {
             continue;
         }
         let ws = read(&candidate)?;
@@ -47,7 +47,19 @@ pub fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, String> {
 /// The nextest config at the workspace root of `manifest`, when there is one.
 pub fn config_for(root: &Path, manifest: &str) -> Result<Option<PathBuf>, String> {
     let file = root_of(root, manifest)?.join(".config/nextest.toml");
-    Ok(file.is_file().then_some(file))
+    Ok(is_file(&file)?.then_some(file))
+}
+
+/// Whether a file is at `path`: `Ok(false)` only when nothing is there. Something else in its
+/// place, or a path that cannot be looked at, is an error, never taken for absence, because
+/// nextest would then run with settings nobody checked.
+fn is_file(path: &Path) -> Result<bool, String> {
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => Ok(true),
+        Ok(_) => Err(format!("{} is there but is not a file", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{} could not be looked at: {e}", path.display())),
+    }
 }
 
 fn read(path: &Path) -> Result<Value, String> {
@@ -134,5 +146,32 @@ mod tests {
         let d = tree(&[("Cargo.toml", "not = = toml")]);
         assert!(root_of(d.path(), "Cargo.toml").is_err());
         assert!(root_of(d.path(), "missing/Cargo.toml").is_err());
+    }
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_config_that_is_not_a_file_or_cannot_be_looked_at_is_never_absent() {
+        let d = tempfile::tempdir().expect("tempdir");
+        std::fs::write(d.path().join("Cargo.toml"), "[workspace]\n").expect("write");
+        let config = d.path().join(".config/nextest.toml");
+        std::fs::create_dir_all(&config).expect("a folder in its place");
+        assert!(
+            config_for(d.path(), "Cargo.toml").is_err(),
+            "a folder is not absence"
+        );
+        std::fs::remove_dir(&config).expect("rmdir");
+        let folder = d.path().join(".config");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+        let found = config_for(d.path(), "Cargo.toml");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert!(
+            found.is_err(),
+            "a folder that cannot be looked into is not absence: {found:?}"
+        );
     }
 }

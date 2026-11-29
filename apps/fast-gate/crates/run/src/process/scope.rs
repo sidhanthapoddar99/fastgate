@@ -119,6 +119,31 @@ fn start_transient(name: &str) -> Result<(), String> {
     }
 }
 
+/// The root of the cgroup v2 tree.
+const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+
+/// The exit of a child that refused to start its work, because it could not see itself under its
+/// slice with swap off.
+pub const REFUSED_EXIT: i32 = 125;
+
+/// What each child runs first, inside its new scope, before its own command: it reads its own
+/// cgroup, requires it to lie under the target's slice and the run's slice to read swap off, and
+/// only then leaves the marker and runs the command in its place. A cgroup or a limit it cannot
+/// read refuses the start, so the work never runs outside the guard.
+const CHECK: &str = r#"m=$1 root=$2 want=$3; shift 3
+cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
+case "$cg/" in
+  "$want"/*) ;;
+  *) echo "fast-gate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2; exit 125 ;;
+esac
+limit=$(cat "$root${want%/*}/memory.swap.max" 2>/dev/null)
+if [ "$limit" != 0 ]; then
+  echo "fast-gate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
+  exit 125
+fi
+: > "$m" || exit 125
+exec "$@""#;
+
 /// A target's slice.
 #[derive(Debug)]
 pub struct Slice {
@@ -130,10 +155,15 @@ pub struct Slice {
 }
 
 impl Slice {
-    /// The prefix that starts a command in a new scope of this slice.
-    pub fn prefix(&self) -> Vec<String> {
+    /// The prefix that starts a command in a new scope of this slice, behind the check that
+    /// leaves `marker` only once the scope is seen under this slice with swap off.
+    pub fn prefix(&self, marker: &Path) -> Vec<String> {
         let n = self.scopes.fetch_add(1, Ordering::Relaxed);
         let unit = self.name.trim_end_matches(".slice").replace('-', "_");
+        let want = self.dir.strip_prefix(CGROUP_ROOT).map_or_else(
+            |_| self.dir.to_string_lossy().into_owned(),
+            |p| format!("/{}", p.to_string_lossy()),
+        );
         vec![
             "systemd-run".into(),
             "--user".into(),
@@ -144,6 +174,13 @@ impl Slice {
             format!("--unit={unit}_{n}"),
             format!("--slice={}", self.name),
             "--".into(),
+            "sh".into(),
+            "-c".into(),
+            CHECK.into(),
+            "fast-gate-guard".into(),
+            marker.to_string_lossy().into_owned(),
+            CGROUP_ROOT.into(),
+            want,
         ]
     }
 
@@ -157,12 +194,10 @@ impl Slice {
         read_number(&self.locate()?.join("memory.peak"))
     }
 
-    /// Whether no process is left in the slice.
+    /// Whether no process is left in the slice: its count reads 0, or its folder is known not to
+    /// exist. A folder that cannot be looked at, or a count that cannot be read, is not retired.
     pub fn retired(&self) -> bool {
-        match self.locate() {
-            Some(dir) => read_number(&dir.join("pids.current")) == Some(0),
-            None => true,
-        }
+        emptied(&self.dir)
     }
 
     /// Kills every process in the slice.
@@ -185,9 +220,36 @@ fn stop(dir: &Path, name: &str) {
         .status();
 }
 
-/// The name of a run's slice, for stopping it from a signal handler that holds only its name.
-pub fn stop_named(name: &str, dir: &Path) {
+/// Stops a run's slice from a signal handler that holds only its name and folder: kills it until
+/// no process is left, then stops it. Whether the slice was seen to empty.
+pub fn stop_named(name: &str, dir: &Path) -> Result<(), String> {
+    let emptied = wait(Duration::from_secs(5), || {
+        let _ = kill_dir(dir);
+        emptied(dir)
+    });
     stop(dir, name);
+    if emptied {
+        Ok(())
+    } else {
+        Err(format!(
+            "processes were still in {} after 5s of kills, or its count could not be read",
+            dir.display()
+        ))
+    }
+}
+
+/// Whether no process is left in the cgroup at `dir`: its count reads 0, or the folder is gone.
+/// A count that cannot be read in a folder that is there is not empty.
+fn emptied(dir: &Path) -> bool {
+    match read_number(&dir.join("pids.current")) {
+        Some(n) => n == 0,
+        None => absent(dir),
+    }
+}
+
+/// Whether `dir` is known not to exist, as opposed to failing to be looked at.
+fn absent(dir: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 fn clean(run_id: &str) -> String {
@@ -242,14 +304,73 @@ mod tests {
             s.dir
                 .ends_with("fastgate_20261129_0830_ab.slice/fastgate_20261129_0830_ab-3.slice")
         );
-        let a = s.prefix();
-        let b = s.prefix();
+        let a = s.prefix(Path::new("/m"));
+        let b = s.prefix(Path::new("/m"));
         assert_ne!(a, b, "two scopes never share a unit name");
         assert!(
             a.iter()
                 .any(|x| x == "--unit=fastgate_20261129_0830_ab_3_0"),
             "{a:?}"
         );
-        assert_eq!(a.last().map(String::as_str), Some("--"));
+        assert_eq!(
+            a.last().map(String::as_str),
+            Some("/x/fastgate_20261129_0830_ab.slice/fastgate_20261129_0830_ab-3.slice")
+        );
+    }
+
+    /// Runs the check as a child's scope does, with `root` for the cgroup root and `want` for the
+    /// target's slice, then `echo ran`.
+    fn check(root: &Path, want: &str, marker: &Path) -> std::process::Output {
+        Command::new("sh")
+            .args(["-c", CHECK, "fast-gate-guard"])
+            .arg(marker)
+            .arg(root)
+            .args([want, "echo", "ran"])
+            .output()
+            .expect("sh runs")
+    }
+
+    fn own_cgroup() -> String {
+        std::fs::read_to_string("/proc/self/cgroup")
+            .expect("cgroup")
+            .lines()
+            .find_map(|l| l.strip_prefix("0::"))
+            .expect("a v2 line")
+            .to_owned()
+    }
+
+    #[test]
+    fn a_child_starts_its_command_only_under_its_slice_with_swap_off() {
+        let dir = tempfile::tempdir().expect("temp");
+        let want = own_cgroup();
+        let parent = Path::new(&want).parent().expect("a parent").to_owned();
+        let limit = dir
+            .path()
+            .join(parent.strip_prefix("/").expect("absolute"))
+            .join("memory.swap.max");
+        std::fs::create_dir_all(limit.parent().expect("folder")).expect("mkdir");
+        let marker = dir.path().join("m");
+        for (value, starts) in [(Some("0\n"), true), (Some("max\n"), false), (None, false)] {
+            let _ = std::fs::remove_file(&limit);
+            if let Some(v) = value {
+                std::fs::write(&limit, v).expect("write");
+            }
+            let _ = std::fs::remove_file(&marker);
+            let out = check(dir.path(), &want, &marker);
+            let ran = String::from_utf8_lossy(&out.stdout).contains("ran");
+            assert_eq!(ran, starts, "{value:?}: {out:?}");
+            assert_eq!(marker.exists(), starts, "{value:?}");
+            if !starts {
+                assert_eq!(out.status.code(), Some(REFUSED_EXIT), "{value:?}");
+            }
+        }
+        std::fs::write(&limit, "0\n").expect("write");
+        let _ = std::fs::remove_file(&marker);
+        let elsewhere = check(dir.path(), "/not/this/one", &marker);
+        assert_eq!(elsewhere.status.code(), Some(REFUSED_EXIT), "{elsewhere:?}");
+        assert!(
+            !marker.exists(),
+            "a child outside its slice never starts its command"
+        );
     }
 }
