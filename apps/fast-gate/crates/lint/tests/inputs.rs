@@ -262,3 +262,25 @@ printf 'Checking formatting...\n\nAll matched files use the correct format.\nFin
     assert_eq!(r.status(), Status::NotRun);
     assert_eq!(codes(&r), ["FG9004"]);
 }
+
+#[test]
+fn ruff_checks_native_glob_matches_that_git_does_not_list() {
+    let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
+    std::fs::write(p.root().join("app/pkg/ignored.py"), "bad\n").expect("ignored file");
+    let got = p.run(&p.unit(Tool::Ruff, &["pkg/*.py"], &[]));
+    assert_eq!(got.status(), Status::Failed, "{:?}", got.problems());
+    assert_eq!(got.checked(), 2);
+    assert_eq!(
+        got.findings()[0].file.as_deref(),
+        Some("app/pkg/ignored.py")
+    );
+}
+
+#[test]
+fn a_ruff_listing_alone_cannot_prove_toml_was_checked() {
+    let p = Project::new(Tool::Ruff, &[("app/pyproject.toml", "[tool.ruff]\n")]);
+    p.set("state", "skip-toml");
+    let got = p.run(&p.unit(Tool::Ruff, &["pyproject.toml"], &[]));
+    assert_eq!(got.status(), Status::NotRun);
+    assert_eq!(got.checked(), 0);
+}

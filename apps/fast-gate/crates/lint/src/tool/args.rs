@@ -63,25 +63,27 @@ impl Argv {
 fn command(tool: Tool, mode: Mode) -> (&'static [&'static str], &'static [&'static str]) {
     match (tool, mode) {
         (Tool::Ruff, Mode::Check) => (
-            &["check", "--output-format", "json"],
+            &["check", "--output-format", "json", "--verbose"],
             &["--no-fix", "--no-fix-only", "--no-cache", "--force-exclude"],
         ),
         (Tool::Ruff, Mode::Fix) => (
-            &["check", "--output-format", "json"],
+            &["check", "--output-format", "json", "--verbose"],
             &[
                 "--fix",
                 "--no-unsafe-fixes",
                 "--no-fix-only",
                 "--force-exclude",
+                "--no-cache",
             ],
         ),
         (Tool::Ruff, Mode::FixUnsafe) => (
-            &["check", "--output-format", "json"],
+            &["check", "--output-format", "json", "--verbose"],
             &[
                 "--fix",
                 "--unsafe-fixes",
                 "--no-fix-only",
                 "--force-exclude",
+                "--no-cache",
             ],
         ),
         (Tool::Mypy, _) => (
@@ -124,6 +126,7 @@ const RUFF_LONG: &[&str] = &[
     "--stdin-filename",
     "--quiet",
     "--silent",
+    "--verbose",
 ];
 const RUFF_SHORT: &[char] = &['w', 'o', 'e', 'q', 's', 'v'];
 const MYPY_LONG: &[&str] = &[
@@ -164,6 +167,7 @@ const OXLINT_LONG: &[&str] = &[
     "--threads",
     "--quiet",
     "--silent",
+    "--verbose",
     "--debug",
     "--print-config",
     "--init",

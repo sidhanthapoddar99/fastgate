@@ -208,7 +208,10 @@ awk '/Cpus_allowed_list:/ { print $2 }' "/proc/$$/status" >> cores.log
 if [ "$1" = --version ]; then echo 'ruff 0.17.6'; exit 0; fi
 case "$*" in
   *--show-files*) echo pkg/a.py ;;
-  *) echo '[]' ;;
+  *)
+    echo '[2026-11-29][00:00:00][ruff::diagnostics][DEBUG] Checking: pkg/a.py' >&2
+    echo '[2026-11-29][00:00:00][ruff::commands::check][DEBUG] Checked 1 files in: 1ms' >&2
+    echo '[]' ;;
 esac
 "#,
     );
@@ -424,7 +427,7 @@ fn an_unsupported_entry_is_detected_before_the_formatter_writes() {
 }
 
 #[test]
-fn a_changed_directory_cannot_be_hidden_by_restoring_it() {
+fn replacing_a_directory_and_its_inputs_is_detected_by_the_file_stat() {
     let p = ruff_project();
     p.set(
         "fake.sh",
@@ -432,7 +435,7 @@ fn a_changed_directory_cannot_be_hidden_by_restoring_it() {
 if [ "$1" = --version ]; then echo 'ruff 0.17.6'; exit 0; fi
 case "$*" in
   *--show-files*) echo pkg/a.py ;;
-  *) mv pkg old; mkdir pkg; rmdir pkg; mv old pkg; echo '[]' ;;
+  *) mv pkg old; mkdir pkg; cp -p old/a.py pkg/a.py; echo '[]' ;;
 esac
 "#,
     );

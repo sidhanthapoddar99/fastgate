@@ -45,7 +45,32 @@ fn checked(
         _ => paths.given.clone(),
     };
     let report = invoke::check(unit, ctx, argv, &given)?;
+    if unit.tool == Tool::Ruff {
+        verify_ruff(unit, ctx, &files, &report.sources)?;
+    }
     verified(unit, files, report)
+}
+
+fn verify_ruff(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    files: &[String],
+    observed: &[String],
+) -> invoke::Result<()> {
+    let cwd = unit.cwd(ctx.root);
+    let place = Place {
+        root: ctx.root,
+        cwd: &cwd,
+    };
+    let checked = inputs::listed(unit.tool, &observed.join("\n"), place)
+        .map_err(|_| invoke::unreadable(unit, "could not verify the reported checks"))?;
+    if checked != files {
+        return Err(invoke::unreadable(
+            unit,
+            "did not report checks on every discovered input",
+        ));
+    }
+    Ok(())
 }
 
 fn mypy(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Result<Evidence> {
@@ -147,6 +172,12 @@ fn listed_files(
     };
     let listed = inputs::listed(unit.tool, &out.stdout, place)
         .map_err(|why| invoke::unreadable(unit, &why))?;
+    if paths.walks_for_globs() {
+        return Ok(listed
+            .into_iter()
+            .filter(|file| paths.includes(unit, file))
+            .collect());
+    }
     if listed.iter().any(|file| !paths.includes(unit, file)) {
         return Err(invoke::unreadable(
             unit,
@@ -157,11 +188,17 @@ fn listed_files(
 }
 
 fn discovery_args(words: &[&str], unit: &Unit, grant: &Argv, paths: &Paths) -> Vec<String> {
+    let operands: &[String] = if paths.walks_for_globs() {
+        &[]
+    } else {
+        &paths.given
+    };
     words
         .iter()
         .map(|w| (*w).to_owned())
         .chain(unit.args.iter().cloned())
         .chain(grant.threads.iter().cloned())
-        .chain(paths.given.iter().cloned())
+        .chain(operands.iter().cloned())
+        .chain(paths.walks_for_globs().then(|| ".".to_owned()))
         .collect()
 }

@@ -72,6 +72,11 @@ impl Paths {
         Ok(())
     }
 
+    /// A native lister must walk before a glob can select from its eligible files.
+    pub(crate) fn walks_for_globs(&self) -> bool {
+        self.entries.iter().any(|entry| entry.glob.is_some())
+    }
+
     /// The original path declarations in the formatter's own path syntax.
     pub(super) fn formatter_paths(&self) -> Vec<String> {
         self.entries
@@ -141,6 +146,10 @@ pub fn paths(unit: &Unit, root: &Path, project_files: &[String]) -> Result<Paths
             }
         }
         let explicit = entry.glob.is_some() || discovery == Discovery::GivenFiles;
+        if entry.glob.is_some() && matches!(discovery, Discovery::Lists(_)) {
+            out.tree.extend(matched);
+            continue;
+        }
         supply(
             unit,
             discovery,
@@ -296,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn folders_stay_folders_globs_become_files_and_a_formatter_gets_every_file() {
+    fn native_discovery_resolves_globs_and_a_formatter_gets_every_git_candidate() {
         let (dir, files) = project(&["w/src/a.ts", "w/src/c.json", "w/tests/t.ts", "w2/x.ts"]);
         let p = paths(
             &unit(Tool::Oxlint, "w", &["src", "tests/*.ts"]),
@@ -304,7 +313,8 @@ mod tests {
             &files,
         )
         .expect("paths");
-        assert_eq!(p.given, ["src", "tests/t.ts"]);
+        assert_eq!(p.given, ["src"]);
+        assert!(p.walks_for_globs());
         assert_eq!(p.tree, ["w/src/a.ts", "w/src/c.json", "w/tests/t.ts"]);
         let f = paths(&unit(Tool::Oxfmt, "w", &["src"]), dir.path(), &files).expect("formatter");
         assert_eq!(f.given, ["src/a.ts", "src/c.json"]);

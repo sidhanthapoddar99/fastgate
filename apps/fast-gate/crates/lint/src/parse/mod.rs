@@ -10,6 +10,7 @@ mod mypy_sources;
 mod oxfmt;
 mod oxlint;
 mod ruff;
+mod ruff_progress;
 mod tsc;
 
 use crate::finding::{Finding, Level, Place};
@@ -103,13 +104,17 @@ pub fn read_with(
             "it exited {code}, which it does not use for findings"
         ));
     }
-    if !matches!(tool, Tool::Oxfmt | Tool::Mypy) && !out.stderr.is_empty() {
+    if !matches!(tool, Tool::Oxfmt | Tool::Mypy | Tool::Ruff) && !out.stderr.is_empty() {
         return Err(format!(
             "it wrote unexpected output on stderr and exited {code}"
         ));
     }
     let mut report = match tool {
-        Tool::Ruff => ruff::read(&out.stdout, place).map(Report::of),
+        Tool::Ruff => Ok(Report {
+            findings: ruff::read(&out.stdout, place)?,
+            sources: ruff_progress::read(&out.stderr)?,
+            ..Report::default()
+        }),
         Tool::Mypy => {
             let findings = mypy::read(&out.stdout, place)?;
             let inventory = mypy_sources::read(&out.stderr, findings.len(), code)?;

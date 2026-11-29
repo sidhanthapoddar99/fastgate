@@ -29,9 +29,15 @@ case "$(cat state 2>/dev/null)" in
   exit7) echo "[]"; exit 7 ;;
   edit) for f in $files; do sed -i 's/bad/fixed/' "$f"; done; echo "[]"; exit 0 ;;
 esac
-out="" code=0
+out="" code=0 checked=0
 for f in $files; do
-  case "$f" in *.py) ;; *) continue ;; esac
+  case "$f" in
+    *.py) ;;
+    pyproject.toml|*/pyproject.toml) [ "$(cat state 2>/dev/null)" != skip-toml ] || continue ;;
+    *) continue ;;
+  esac
+  printf '[2026-11-29][00:00:00][ruff::diagnostics][DEBUG] Checking: %s/%s\n' "$(pwd)" "$f" >&2
+  checked=$((checked + 1))
   hit=0
   grep -q "$word" "$f" && hit=1
   grep -q "import foo" "$f" && [ -d "$(dirname "$f")/foo" ] && hit=1
@@ -41,5 +47,6 @@ for f in $files; do
     code=1
   fi
 done
+printf '[2026-11-29][00:00:00][ruff::commands::check][DEBUG] Checked %s files in: 1ms\n' "$checked" >&2
 echo "[$out]"
 exit $code
