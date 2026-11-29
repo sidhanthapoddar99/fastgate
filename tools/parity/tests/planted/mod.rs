@@ -167,7 +167,8 @@ fn fast_gate_agrees(case: &Case, scratch: &Scratch, want: &[Key]) {
         limit: Duration::from_secs(600),
     };
     let got = run_all(std::slice::from_ref(&unit), ctx, 2).remove(0);
-    assert_eq!(got.status(), status, "{}: {:#?}", unit.name, got.problems());
+    let codes: Vec<_> = got.problems().iter().map(|d| d.code.id).collect();
+    assert_eq!(got.status(), status, "{}: {codes:?}", unit.name);
     assert!(
         keys(got.findings()) == want,
         "{}: fast-gate's findings differ from the native expectations",

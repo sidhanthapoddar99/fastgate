@@ -234,7 +234,24 @@ fn a_follower_of_a_direct_default_set_retains_its_trigger() {
 }
 
 #[test]
-fn check_readers_reach_followers_from_the_original_and_test_plans() {
+fn reusing_the_test_plan_keeps_the_check_readers() {
+    let c = reading(
+        M::new().ignore(&["tools/**"], &[]),
+        "style",
+        Rung::Lint,
+        &["tools/**"],
+    )
+    .compile();
+    let raw = plan(&c, &["tools/x"]);
+    let test = for_rung(&c, raw.clone(), Rung::Test).expect("test plan");
+    assert!(test.paths[0].readers.is_empty());
+    let lint = for_rung(&c, raw, Rung::Lint).expect("lint plan");
+    assert_eq!(names(&lint), ["style"]);
+    assert_eq!(for_rung(&c, test, Rung::Lint).expect("derived lint"), lint);
+}
+
+#[test]
+fn check_followers_keep_their_reader_trigger_on_the_original_plan() {
     let c = reading(
         M::new().ignore(&["tools/**"], &[]),
         "style",
@@ -249,15 +266,7 @@ fn check_readers_reach_followers_from_the_original_and_test_plans() {
     )
     .compile();
     let raw = plan(&c, &["tools/x"]);
-    let test = for_rung(&c, raw.clone(), Rung::Test).expect("test plan");
-    assert!(test.paths[0].readers.is_empty());
-    let lint = for_rung(&c, raw.clone(), Rung::Lint).expect("lint plan");
-    assert_eq!(names(&lint), ["style"]);
-    assert_eq!(
-        for_rung(&c, test.clone(), Rung::Lint).expect("derived lint"),
-        lint
-    );
-    let types = for_rung(&c, test, Rung::Typecheck).expect("typecheck plan");
+    let types = for_rung(&c, raw, Rung::Typecheck).expect("typecheck plan");
     assert_eq!(names(&types), ["types"]);
     assert_eq!(
         types.run[0].reasons[0].why,

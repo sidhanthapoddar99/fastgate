@@ -65,6 +65,12 @@ fn duration(value: &str) -> bool {
 }
 
 fn progress(target: &str, message: &str) -> bool {
+    if target == "ruff_workspace::pyproject" {
+        return message
+            .strip_prefix("Detected minimum supported `requires-python` version: ")
+            .is_some_and(crate::tool::is_version)
+            || message.starts_with("No `target-version` found in `");
+    }
     let prefixes: &[&str] = match target {
         "ruff::resolve" => &["Using configuration file", "Using defaults"],
         "ignore::gitignore" => &["opened gitignore file: "],

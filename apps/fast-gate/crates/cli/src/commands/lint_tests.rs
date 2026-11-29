@@ -190,14 +190,17 @@ fn refuse_input_destination(
     let root = root
         .canonicalize()
         .map_err(|_| failed("could not be compared to the project root"))?;
-    if let Ok(relative) = full.strip_prefix(&root)
-        && let Some(relative) = relative.to_str()
-        && repo
+    if let Ok(relative) = full.strip_prefix(&root) {
+        let relative = relative
+            .to_str()
+            .ok_or_else(|| failed("has an unverifiable project name"))?;
+        if repo
             .protected_paths()?
             .binary_search_by(|p| p.as_str().cmp(relative))
             .is_ok()
-    {
-        return Err(failed("names a check input or tracked project path"));
+        {
+            return Err(failed("names a check input or tracked project path"));
+        }
     }
     let input = files
         .iter()
