@@ -418,3 +418,49 @@ fn connections_claimed_inside_a_run_are_held_until_the_run_ends() {
         "a's claim ended with a"
     );
 }
+
+/// The exit of a one-thread run started inside `outer`'s lease after `damage` rewrote that lease
+/// in place: 11 when it took the lease as its own, 10 when it took a new one beside it, 3 when the
+/// lease could not be trusted.
+fn inside_a_damaged_lease(damage: impl FnOnce(&mut serde_json::Value)) -> i32 {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let q = queue(root);
+    let mut outer = q
+        .admit(
+            request("outer", "p", Class::Suite, 6),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("the outer run");
+    let path = q.store.root().join("leases/outer.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("JSON");
+    damage(&mut doc);
+    // In place: the outer run's lock stays on the file.
+    std::fs::write(&path, serde_json::to_vec(&doc).expect("JSON")).expect("rewrite");
+    let (argv, vars) = helper::helper_command(root, Mode::NoWait, "inner", "p", Class::Suite, 1);
+    let inner = match outer.launch(&argv, |cmd| {
+        cmd.envs(vars);
+    }) {
+        Ok(fast_gate_queue::Launch::Started(s)) => s.wait().expect("waits"),
+        other => panic!("{other:?}"),
+    };
+    match inner.ended {
+        fast_gate_queue::Ended::Exited(status) => status.code().expect("an exit code"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_enclosing_lease_in_another_format_is_never_taken_on_trust() {
+    let code = inside_a_damaged_lease(|doc| doc["format"] = 2.into());
+    assert_eq!(code, 3);
+}
+
+#[test]
+fn an_enclosing_lease_that_names_another_run_is_never_taken_on_trust() {
+    let code = inside_a_damaged_lease(|doc| doc["run"] = "someone-else".into());
+    assert_eq!(code, 3);
+}

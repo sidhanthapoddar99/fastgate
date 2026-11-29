@@ -23,8 +23,8 @@ impl Queue {
         if req.ask.threads_min > outer.threads() || req.ask.memory > outer.memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
-        let held = &outer.record().ticket.ask;
-        let claim = uncovered(held, &req.ask, outer.threads())
+        let held = outer.held_asks();
+        let claim = uncovered(&held, &req.ask, outer.threads())
             .map_err(|lock| asks_more(&req, &outer, &format!("the lock `{lock}` exclusively")))?;
         if claim.slots.is_empty() && claim.locks.is_empty() {
             return Ok(outer);
@@ -77,10 +77,12 @@ impl Queue {
     }
 }
 
-/// The slots and locks `inner` asks for that `outer` does not hold, as a claim of fixed counts for
-/// the enclosing run's `threads`. A lock held shared that is asked for exclusively is an error,
-/// named: the claim would wait on the enclosing run itself.
-fn uncovered(outer: &Ask, inner: &Ask, threads: u32) -> Result<Ask, String> {
+/// The slots and locks `inner` asks for that the enclosing run's `held` asks, its own and the
+/// claims made for it, do not hold, as a claim of fixed counts for the enclosing run's `threads`:
+/// only what is missing, because what it holds is already counted against the pool. A lock held
+/// shared that is asked for exclusively is an error, named: the claim would wait on the enclosing
+/// run itself.
+fn uncovered(held: &[&Ask], inner: &Ask, threads: u32) -> Result<Ask, String> {
     let mut claim = Ask {
         threads_min: 0,
         threads_max: 0,
@@ -91,10 +93,14 @@ fn uncovered(outer: &Ask, inner: &Ask, threads: u32) -> Result<Ask, String> {
     };
     for (name, slot) in &inner.slots {
         let need = slot.taken(threads);
-        let have = outer.slots.get(name).map_or(0, |s| s.taken(threads));
+        let have: u32 = held
+            .iter()
+            .filter_map(|a| a.slots.get(name))
+            .map(|s| s.taken(threads))
+            .sum();
         if need > have {
             let fixed = Slot {
-                count: need,
+                count: need - have,
                 capacity: slot.capacity,
                 per_thread: false,
             };
@@ -102,7 +108,14 @@ fn uncovered(outer: &Ask, inner: &Ask, threads: u32) -> Result<Ask, String> {
         }
     }
     for (name, mode) in &inner.locks {
-        match (outer.locks.get(name), mode) {
+        let mode_held = held
+            .iter()
+            .filter_map(|a| a.locks.get(name))
+            .max_by_key(|m| match m {
+                LockMode::Shared => 0,
+                LockMode::Exclusive => 1,
+            });
+        match (mode_held, mode) {
             (Some(LockMode::Exclusive), _) | (Some(LockMode::Shared), LockMode::Shared) => {}
             (Some(LockMode::Shared), LockMode::Exclusive) => return Err(name.clone()),
             (None, m) => {
@@ -153,7 +166,7 @@ mod tests {
         inner = inner.connections("pg-b", 3, 50).expect("pool");
         inner.locks.insert("schema".into(), LockMode::Shared);
         inner.locks.insert("cache".into(), LockMode::Exclusive);
-        let claim = uncovered(&outer, &inner, 4).expect("a claim");
+        let claim = uncovered(&[&outer], &inner, 4).expect("a claim");
         let names: Vec<&str> = claim.slots.keys().map(String::as_str).collect();
         assert_eq!(names, ["db:pg-b"], "pg-a is covered: 4 of 8");
         assert_eq!(
@@ -163,6 +176,33 @@ mod tests {
         assert!(!claim.slots["db:pg-b"].per_thread);
         assert_eq!(claim.locks.keys().collect::<Vec<_>>(), ["cache"]);
         inner.locks.insert("schema".into(), LockMode::Exclusive);
-        assert_eq!(uncovered(&outer, &inner, 4), Err("schema".into()));
+        assert_eq!(uncovered(&[&outer], &inner, 4), Err("schema".into()));
+    }
+
+    #[test]
+    fn a_partly_covered_pool_claims_only_what_is_missing() {
+        // The run holds 2 of a pool of 4, and the inner run needs all 4: it claims the other 2,
+        // never 4 more, which the pool could not hold beside the run's own 2.
+        let fixed = |n| {
+            let mut a = ask();
+            a.slots.insert(
+                "db:pg".into(),
+                Slot {
+                    count: n,
+                    capacity: 4,
+                    per_thread: false,
+                },
+            );
+            a
+        };
+        let (outer, inner) = (fixed(2), fixed(4));
+        let claim = uncovered(&[&outer], &inner, 1).expect("a claim");
+        assert_eq!(claim.slots["db:pg"].count, 2);
+        // A claim made for the run already holds 1 more: the next inner run claims 1.
+        let earlier = fixed(1);
+        let claim = uncovered(&[&outer, &earlier], &inner, 1).expect("a claim");
+        assert_eq!(claim.slots["db:pg"].count, 1);
+        let all = uncovered(&[&outer, &fixed(2)], &inner, 1).expect("covered");
+        assert!(all.slots.is_empty());
     }
 }

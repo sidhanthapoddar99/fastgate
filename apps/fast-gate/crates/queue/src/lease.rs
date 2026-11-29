@@ -102,6 +102,14 @@ impl Lease {
     }
 
     /// Adds a claim taken under this enclosing run.
+    /// What the run holds: its own ask, and each claim made for it in this process.
+    pub(crate) fn held_asks(&self) -> Vec<&model::Ask> {
+        std::iter::once(&self.record)
+            .chain(self.claims.iter().map(|(r, _)| r))
+            .map(|r| &r.ticket.ask)
+            .collect()
+    }
+
     pub(crate) fn add_claim(&mut self, record: model::Lease, file: LeaseFile) {
         self.claims.push((record, file));
     }
@@ -116,9 +124,10 @@ impl Lease {
         ];
         env.extend(WIDTH_ENV.iter().map(|v| ((*v).to_owned(), n.clone())));
         let threads = self.threads();
-        let slots: Vec<String> = std::iter::once(&self.record)
-            .chain(self.claims.iter().map(|(r, _)| r))
-            .flat_map(|r| r.ticket.ask.slots.iter())
+        let slots: Vec<String> = self
+            .held_asks()
+            .into_iter()
+            .flat_map(|a| a.slots.iter())
             .map(|(name, s)| format!("{name}={}", s.taken(threads)))
             .collect();
         if !slots.is_empty() {
