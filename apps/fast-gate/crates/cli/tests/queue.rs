@@ -54,6 +54,11 @@ impl Bg {
         Self(child, s.home.path().join("fastgate/queue/v1/leases"))
     }
 
+    /// Kills its process group as a crash would, leaving its slice for the queue to clean up.
+    fn crash(mut self) {
+        self.1 = std::path::PathBuf::new();
+    }
+
     /// Its exit code once it ends within `limit`; `None` for a signal.
     fn ends(&mut self, limit: Duration) -> Option<i32> {
         let end = Instant::now() + limit;
@@ -308,16 +313,42 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     let sidecar = s.home.path().join("fastgate/queue/v1/leases/full.cgroup");
     let slice =
         std::path::PathBuf::from(std::fs::read_to_string(&sidecar).expect("the run's cgroup"));
+    // The lease names its slice before systemd makes it.
+    let end = Instant::now() + Duration::from_secs(5);
+    while !slice.exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(slice.exists(), "{}", slice.display());
-    drop(full);
+    full.crash();
     // The killed command, a grandchild nobody waits on, lets go of the lease a moment later.
     settles(&s, 0, 0);
     let out = s.run(&["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let end = Instant::now() + Duration::from_secs(3);
+    while slice.exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(
         !slice.exists(),
         "the dead run's slice is gone: {}",
         slice.display()
     );
     assert!(!sidecar.exists());
+}
+
+#[test]
+fn a_repository_with_no_config_is_a_project_too() {
+    let s = sample();
+    std::fs::remove_file(s.dir.path().join("fast-gate.toml")).expect("remove the config");
+    let out = s.run(&[
+        "queue", "exec", "--json", "--edit", "--memory", "8MiB", "--", "true",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert!(
+        !doc["exec"]["project"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
 }
