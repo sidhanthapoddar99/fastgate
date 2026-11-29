@@ -109,7 +109,7 @@ impl Queue {
                 let who = &l.lease.ticket.who;
                 let left = self
                     .store
-                    .estimate(&who.project, &who.target)
+                    .estimate(&who.project, &who.target, who.class)
                     .map(|e| e.wall_ms.saturating_sub(l.age_ms));
                 (left, l.lease.grant.threads, l.charged())
             })

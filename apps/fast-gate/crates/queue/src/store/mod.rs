@@ -10,7 +10,7 @@
 //! v1/cleanup/<slice>.json  a slice a dead run left, to stop
 //! v1/holds/<name>.json   `run-<run>` or `project-<id>`: a hold `fast-gate queue hold` placed
 //! v1/cancel/<run>.json   a run `fast-gate queue cancel` named
-//! v1/peaks/<project>/<target>.json  the measured peaks of recent runs
+//! v1/peaks/<project>/<target>.<class>.json  the measured peaks of recent runs, and its `.lock`
 //! v1/output/<run>.log    a `--json` run's command output, kept a week
 //! v1/cpu.json            the CPU sampler's recent readings
 //! ```
@@ -27,6 +27,8 @@ mod files;
 mod launch;
 mod marks;
 mod open;
+
+pub(crate) use open::read_small;
 mod reclaim;
 
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
@@ -140,7 +142,7 @@ impl Store {
 use std::os::unix::fs::OpenOptionsExt;
 
 /// Creates `dir` if it is missing, and checks it is a real folder this user owns.
-fn make_dir(dir: &Path) -> fast_gate_diag::Result<()> {
+pub(crate) fn make_dir(dir: &Path) -> fast_gate_diag::Result<()> {
     match std::fs::create_dir(dir) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}

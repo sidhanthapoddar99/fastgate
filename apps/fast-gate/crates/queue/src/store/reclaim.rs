@@ -10,6 +10,7 @@ use crate::model::now_ms;
 use crate::scope::Slice;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 /// How often old files are pruned.
@@ -113,7 +114,25 @@ impl Store {
         ] {
             let _ = prune_dir(&self.dir(dir), keep_json);
         }
+        let _ = prune_folders(&self.dir("peaks"));
     }
+}
+
+/// Prunes the hidden leftovers in each folder inside `dir`, such as one project's peaks, and
+/// keeps every record.
+fn prune_folders(dir: &Path) -> rustix::io::Result<()> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = rustix::fs::open(dir, flags, Mode::empty())?;
+    for entry in rustix::fs::Dir::read_from(&fd)? {
+        let entry = entry?;
+        let bytes = entry.file_name().to_bytes();
+        if bytes == b"." || bytes == b".." {
+            continue;
+        }
+        let name = std::ffi::OsStr::from_bytes(bytes);
+        let _ = prune_dir(&dir.join(name), true);
+    }
+    Ok(())
 }
 
 /// Removes old files in `dir`, through a handle on the folder itself: the folder is opened without
@@ -201,5 +220,15 @@ mod tests {
         age(&leftover, LEFTOVER_KEEP_MS + 1_000);
         prune_dir(&tickets, true).expect("prunes");
         assert!(live.exists() && !leftover.exists());
+
+        let project = dir.path().join("peaks").join("p");
+        std::fs::create_dir_all(&project).expect("dir");
+        let (record, unfinished) = (project.join("t.suite.json"), project.join(".new-1-2"));
+        std::fs::write(&record, b"{}").expect("write");
+        std::fs::write(&unfinished, b"{}").expect("write");
+        age(&record, RETIRED_KEEP_MS + 1_000);
+        age(&unfinished, LEFTOVER_KEEP_MS + 1_000);
+        prune_folders(&dir.path().join("peaks")).expect("prunes");
+        assert!(record.exists() && !unfinished.exists(), "an unfinished write is swept");
     }
 }
