@@ -1,15 +1,67 @@
 //! Small local files only. Refuse special files, cap the bytes read, and check a monotonic
-//! deadline before each nonblocking read. A blocked kernel syscall is outside the read loop.
+//! deadline before each nonblocking read. A small pool keeps stalled kernel calls out of the
+//! caller's deadline and bounds how many such operations can remain outstanding.
 
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(2);
 const TEXT_LIMIT: usize = 1 << 20;
 
+type Job = Box<dyn FnOnce() + Send>;
+type Readers = mpsc::SyncSender<Job>;
+
+fn readers() -> io::Result<&'static Readers> {
+    static READERS: OnceLock<io::Result<Readers>> = OnceLock::new();
+    READERS
+        .get_or_init(|| {
+            let (send, receive) = mpsc::sync_channel::<Job>(32);
+            let receive = Arc::new(Mutex::new(receive));
+            for _ in 0..2 {
+                let receive = Arc::clone(&receive);
+                std::thread::Builder::new()
+                    .name("fast-gate-read".into())
+                    .spawn(move || {
+                        loop {
+                            let next = receive.lock().ok().and_then(|rx| rx.recv().ok());
+                            let Some(job) = next else { return };
+                            job();
+                        }
+                    })?;
+            }
+            Ok(send)
+        })
+        .as_ref()
+        .map_err(|e| io::Error::other(format!("queue readers could not be started: {e}")))
+}
+
+pub(crate) fn with_deadline<T: Send + 'static>(
+    read: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    let (send, receive) = mpsc::sync_channel(1);
+    let start = Instant::now();
+    let job = Box::new(move || {
+        if start.elapsed() < READ_TIMEOUT {
+            let _ = send.send(read());
+        }
+    });
+    readers()?
+        .try_send(job)
+        .map_err(|_| io::Error::other("queue readers are busy"))?;
+    receive
+        .recv_timeout(READ_TIMEOUT.saturating_sub(start.elapsed()))
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "read deadline elapsed"))?
+}
+
 pub(crate) fn text(path: &Path) -> io::Result<String> {
+    let path = path.to_path_buf();
+    with_deadline(move || text_now(&path))
+}
+
+fn text_now(path: &Path) -> io::Result<String> {
     let flags = rustix::fs::OFlags::RDONLY
         | rustix::fs::OFlags::NOFOLLOW
         | rustix::fs::OFlags::NONBLOCK
@@ -58,15 +110,17 @@ mod tests {
 
     #[test]
     fn a_read_does_not_retry_past_its_deadline() {
-        let interrupted =
-            std::iter::repeat_with(|| Err::<u8, _>(io::Error::from(io::ErrorKind::Interrupted)));
-        struct Interrupted<I>(I);
-        impl<I: Iterator<Item = io::Result<u8>>> Read for Interrupted<I> {
+        struct Interrupted(Instant);
+        impl Read for Interrupted {
             fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                self.0.next().expect("keeps interrupting").map(usize::from)
+                if self.0.elapsed() >= Duration::from_millis(100) {
+                    Ok(0)
+                } else {
+                    Err(io::ErrorKind::Interrupted.into())
+                }
             }
         }
-        let e = bytes(Interrupted(interrupted), 256, Duration::from_millis(10))
+        let e = bytes(Interrupted(Instant::now()), 256, Duration::from_millis(10))
             .expect_err("interruptions did not block the caller");
         assert_eq!(e.kind(), io::ErrorKind::TimedOut);
     }

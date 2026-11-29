@@ -22,6 +22,12 @@ pub(crate) struct Opened {
 
 /// Opens `path` for reading, or `None` when it is gone.
 pub(crate) fn open(path: &Path) -> fast_gate_diag::Result<Option<Opened>> {
+    let name = path.to_path_buf();
+    crate::bounded_io::with_deadline(move || Ok(open_now(&name)))
+        .map_err(|e| io(path, "opened", &e))?
+}
+
+fn open_now(path: &Path) -> fast_gate_diag::Result<Option<Opened>> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let fd = match rustix::fs::open(path, flags, Mode::empty()) {
         Ok(fd) => fd,
@@ -61,8 +67,14 @@ pub(super) fn read_bounded(
     path: &Path,
     limit: usize,
 ) -> fast_gate_diag::Result<Vec<u8>> {
-    crate::bounded_io::bytes(&opened.file, limit, crate::bounded_io::READ_TIMEOUT)
-        .map_err(|e| io(path, "read", &e))
+    let file = opened
+        .file
+        .try_clone()
+        .map_err(|e| io(path, "opened", &e))?;
+    crate::bounded_io::with_deadline(move || {
+        crate::bounded_io::bytes(&file, limit, crate::bounded_io::READ_TIMEOUT)
+    })
+    .map_err(|e| io(path, "read", &e))
 }
 
 /// Reads a small file the queue wrote, such as a sidecar, or `None` when it is gone.
