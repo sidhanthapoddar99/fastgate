@@ -109,6 +109,14 @@ with bytes that are not UTF-8 makes `fast-gate home status --json` fail with thi
     next: Some("fast-gate help json"),
 };
 
+pub const SARIF_DESTINATION: Code = Code {
+    id: "FG1013",
+    exit: ExitClass::Usage,
+    title: "the SARIF destination is not safe to replace",
+    explain: "A SARIF destination must be absent or a regular report of the same kind made by fast-gate. A symbolic link, a check input, a tracked path or a Git administration path is always refused. Give the report its own path.",
+    next: Some("fast-gate help lint-tests"),
+};
+
 pub const PANIC: Code = Code {
     id: "FG1900",
     exit: ExitClass::Crashed,
@@ -142,6 +150,7 @@ pub const ALL: &[&Code] = &[
     &OUTPUT,
     &CURRENT_DIR,
     &NOT_JSON,
+    &SARIF_DESTINATION,
     &PANIC,
     &INTERNAL,
 ];

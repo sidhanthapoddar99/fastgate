@@ -36,7 +36,10 @@ pub const SPEC: Spec = Spec {
         related: &["check"],
         exit_codes: &[
             (0, "the scan finished; findings warn"),
-            (2, "a config error, an unknown ref, or no merge base"),
+            (
+                2,
+                "a config error, an unknown ref, no merge base, or a refused SARIF destination",
+            ),
             (
                 3,
                 "git failed, a test file could not be read, or the SARIF log could not be written",
@@ -107,7 +110,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .filter_map(|layer| layer.file.as_deref())
         .collect::<Vec<_>>();
     if let Some(output) = sarif {
-        refuse_input_destination(
+        let destination = refuse_input_destination(
             output,
             &loaded.root,
             &repo,
@@ -115,6 +118,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             &files,
             &config,
         )?;
+        existing_report(&destination)?;
     }
     let threads = m.get_one::<u16>("threads").map_or_else(
         || std::thread::available_parallelism().map_or(1, usize::from),
@@ -189,12 +193,7 @@ fn refuse_input_destination(
     files: &[String],
     config: &[&Path],
 ) -> Result<PathBuf, Failure> {
-    let failed = |why: &str| {
-        Failure::from(Diagnostic::error(
-            &cli_code::OUTPUT,
-            format!("--sarif {} {why}", file.display()),
-        ))
-    };
+    let failed = |why: &str| refused_destination(file, why);
     let parent = file
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -238,6 +237,34 @@ fn refuse_input_destination(
     Ok(full)
 }
 
+fn refused_destination(file: &Path, why: &str) -> Failure {
+    Failure::from(Diagnostic::error(
+        &cli_code::SARIF_DESTINATION,
+        format!("--sarif {} {why}", file.display()),
+    ))
+}
+
+fn existing_report(file: &Path) -> Result<bool, Failure> {
+    let refusal = || {
+        refused_destination(
+            file,
+            "must be absent or a regular fast-gate test-code SARIF report",
+        )
+    };
+    if !fast_gate_home::regular::absent_or_regular(file).map_err(|_| refusal())? {
+        return Ok(false);
+    }
+    match fast_gate_home::regular::open(file) {
+        Ok(None) => Ok(false),
+        Ok(Some(report))
+            if sarif::is_log_for(std::io::BufReader::new(&report), run::UNIT, run::TOOL) =>
+        {
+            Ok(true)
+        }
+        _ => Err(refusal()),
+    }
+}
+
 /// Writes the log whole or not at all, so a reader never takes part of one for the run.
 fn write_sarif(file: &Path, results: &[fast_gate_findings::UnitResult]) -> Result<(), Failure> {
     let failed = |why: String| {
@@ -246,6 +273,14 @@ fn write_sarif(file: &Path, results: &[fast_gate_findings::UnitResult]) -> Resul
     };
     let text =
         serde_json::to_vec_pretty(&sarif::log(results)).map_err(|e| failed(e.to_string()))?;
-    let _ = fast_gate_home::atomic::write(file, &text).map_err(|d| failed(d.cause.clone()))?;
+    if existing_report(file)? {
+        let _ = fast_gate_home::atomic::write(file, &text).map_err(|d| failed(d.cause.clone()))?;
+    } else {
+        let (created, _) =
+            fast_gate_home::atomic::create_new(file, &text).map_err(|d| failed(d.cause.clone()))?;
+        if !created {
+            return Err(refused_destination(file, "appeared before publication"));
+        }
+    }
     Ok(())
 }

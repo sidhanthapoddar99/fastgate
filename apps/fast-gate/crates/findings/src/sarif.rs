@@ -8,7 +8,9 @@
 use crate::finding::{Finding, Level};
 use crate::result::{Status, UnitResult};
 use fast_gate_diag::Severity;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
+use std::io::Read;
 
 /// The SARIF version written.
 pub const VERSION: &str = "2.1.0";
@@ -19,6 +21,59 @@ const SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
 pub fn log(results: &[UnitResult]) -> Value {
     let runs: Vec<Value> = results.iter().map(run).collect();
     json!({ "$schema": SCHEMA, "version": VERSION, "runs": runs })
+}
+
+/// Recognizes one report of the given kind by its fast-gate run ID and SARIF structure.
+pub fn is_log_for(report: impl Read, unit: &str, tool: &str) -> bool {
+    let Ok(log) = serde_json::from_reader::<_, LogIdentity>(report) else {
+        return false;
+    };
+    let [run] = log.runs;
+    log.schema == SCHEMA
+        && log.version == VERSION
+        && run.automation_details.id == format!("fast-gate/{unit}")
+        && run.tool.driver.name == tool
+}
+
+// Consume the document without retaining its findings or imposing a size the writer lacks.
+#[derive(Deserialize)]
+struct LogIdentity {
+    #[serde(rename = "$schema")]
+    schema: String,
+    version: String,
+    runs: [RunIdentity; 1],
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunIdentity {
+    automation_details: AutomationIdentity,
+    tool: ToolIdentity,
+    #[serde(rename = "invocations")]
+    _invocations: [InvocationIdentity; 1],
+    #[serde(rename = "results")]
+    _results: Vec<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct AutomationIdentity {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct ToolIdentity {
+    driver: DriverIdentity,
+}
+
+#[derive(Deserialize)]
+struct DriverIdentity {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct InvocationIdentity {
+    #[serde(rename = "executionSuccessful")]
+    _execution_successful: bool,
 }
 
 fn run(r: &UnitResult) -> Value {

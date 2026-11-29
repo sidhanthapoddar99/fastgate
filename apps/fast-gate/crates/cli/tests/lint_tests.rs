@@ -84,7 +84,7 @@ fn sarif_cannot_replace_a_file_the_command_checks() {
     let s = sample();
     let source = s.dir.path().join("tests/test_a.py");
     let out = s.run(&["lint-tests", "--sarif", "tests/../tests/test_a.py"]);
-    assert_eq!(code(&out), 3, "{}", common::stderr(&out));
+    assert_eq!(code(&out), 2, "{}", common::stderr(&out));
     assert!(common::stderr(&out).contains("names a check input"));
     assert_eq!(
         fs::read_to_string(source).expect("the input survives"),
@@ -123,7 +123,7 @@ fn sarif_cannot_replace_the_loaded_project_configuration() {
     let config = s.dir.path().join("fast-gate.toml");
     let before = fs::read(&config).expect("existing config");
     let out = s.run(&["lint-tests", "--sarif", "fast-gate.toml"]);
-    assert_eq!(code(&out), 3);
+    assert_eq!(code(&out), 2);
     assert_eq!(fs::read(config).expect("the config survives"), before);
 }
 
@@ -153,7 +153,7 @@ fn changed_only_sarif_refuses_unchanged_and_staged_deleted_tracked_paths() {
     let removed = "tests/test_gone.py";
     for output in [untouched, removed] {
         let out = s.run(&["lint-tests", "--changed", "main", "--sarif", output]);
-        assert_eq!(code(&out), 3, "{}", common::stderr(&out));
+        assert_eq!(code(&out), 2, "{}", common::stderr(&out));
         assert!(common::stderr(&out).contains("tracked project path"));
     }
     assert_eq!(
@@ -171,7 +171,7 @@ fn changed_only_sarif_refuses_a_path_deleted_since_the_base_commit() {
     git(dir, &["rm", "--quiet", removed]);
     git(dir, &["commit", "-q", "-m", "delete an old test"]);
     let out = s.run(&["lint-tests", "--changed", "main", "--sarif", removed]);
-    assert_eq!(code(&out), 3, "{}", common::stderr(&out));
+    assert_eq!(code(&out), 2, "{}", common::stderr(&out));
     assert!(common::stderr(&out).contains("tracked project path"));
     assert!(!dir.join(removed).exists());
 }
@@ -215,11 +215,105 @@ fn sarif_cannot_replace_the_active_index_or_linked_worktree_administration() {
             ],
             &[("GIT_INDEX_FILE", active_index.to_str().expect("index path"))],
         );
-        assert_eq!(code(&out), 3, "{}", common::stderr(&out));
+        assert_eq!(code(&out), 2, "{}", common::stderr(&out));
         assert!(common::stderr(&out).contains("names a Git administration path"));
         assert_eq!(
             fs::read(&path).expect("administrative file preserved"),
             before
         );
     }
+}
+
+#[test]
+fn sarif_only_replaces_its_own_report_and_never_a_link_to_it() {
+    let s = sample();
+    let report = s.dir.path().join("out.sarif");
+    let args = ["lint-tests", "--sarif", "out.sarif"];
+    let foreign = r#"{"version":"2.1.0","runs":[]}"#;
+    fs::write(&report, foreign).expect("foreign report");
+    assert_eq!(code(&s.run(&args)), 2);
+    assert_eq!(fs::read_to_string(&report).expect("report"), foreign);
+    fs::remove_file(&report).expect("vacant destination");
+    assert_eq!(code(&s.run(&args)), 0);
+    let old = fs::read(&report).expect("fast-gate report");
+    let mut padded = fs::OpenOptions::new()
+        .append(true)
+        .open(&report)
+        .expect("report");
+    let mut whitespace = std::io::Read::take(std::io::repeat(b' '), 64 * 1024 * 1024);
+    std::io::copy(&mut whitespace, &mut padded).expect("large report");
+    drop(padded);
+    fs::write(s.dir.path().join("tests/test_a.py"), b"\xff\xfe").expect("bad input");
+    assert_eq!(code(&s.run(&args)), 3);
+    let new = fs::read(&report).expect("updated fast-gate report");
+    assert_ne!(new, old);
+    let link = s.dir.path().join("link.sarif");
+    std::os::unix::fs::symlink(&report, &link).expect("link");
+    assert_eq!(code(&s.run(&["lint-tests", "--sarif", "link.sarif"])), 2);
+    assert!(link.is_symlink());
+    assert_eq!(fs::read(&report).expect("target unchanged"), new);
+}
+
+#[test]
+fn sarif_leaves_existing_endpoints_in_place() {
+    use std::os::unix::fs::FileTypeExt;
+    let s = sample();
+    let fifo = s.dir.path().join("pipe.sarif");
+    let socket = s.dir.path().join("socket.sarif");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let _server = std::os::unix::net::UnixListener::bind(&socket).expect("socket");
+    for file in [&fifo, &socket] {
+        let out = s.run(&["lint-tests", "--sarif", file.to_str().expect("path")]);
+        assert_eq!(code(&out), 2, "{}", common::stderr(&out));
+    }
+    assert!(
+        fs::symlink_metadata(fifo)
+            .expect("fifo")
+            .file_type()
+            .is_fifo()
+    );
+    assert!(
+        fs::symlink_metadata(socket)
+            .expect("socket")
+            .file_type()
+            .is_socket()
+    );
+}
+
+#[test]
+fn sarif_leaves_the_backing_file_of_a_symlinked_default_index() {
+    let s = sample();
+    let index = s.dir.path().join(".git/index");
+    let backing = s.home.path().join("backing-index");
+    fs::rename(&index, &backing).expect("backing file");
+    std::os::unix::fs::symlink(&backing, &index).expect("index symlink");
+    let before = fs::read(&backing).expect("index bytes");
+    let out = s.run(&["lint-tests", "--sarif", backing.to_str().expect("path")]);
+    assert_eq!(code(&out), 2, "{}", common::stderr(&out));
+    assert_eq!(fs::read(&backing).expect("index survives"), before);
+}
+
+#[test]
+fn sarif_leaves_tracked_source_inside_a_submodule() {
+    let s = sample();
+    let sub = s.dir.path().join("vendor");
+    fs::create_dir(&sub).expect("submodule directory");
+    git(&sub, &["init", "-q", "-b", "main"]);
+    fs::write(sub.join("source.py"), "source = 7\n").expect("source");
+    git(&sub, &["add", "source.py"]);
+    git(&sub, &["commit", "-q", "-m", "source"]);
+    git(s.dir.path(), &["add", "--no-warn-embedded-repo", "vendor"]);
+    git(s.dir.path(), &["commit", "-q", "-m", "record gitlink"]);
+    let out = s.run(&["lint-tests", "--sarif", "vendor/source.py"]);
+    assert_eq!(code(&out), 2, "{}", common::stderr(&out));
+    assert_eq!(
+        fs::read_to_string(sub.join("source.py")).expect("source survives"),
+        "source = 7\n"
+    );
 }
