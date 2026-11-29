@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # studio-oracle.sh [--targets <file>] <studio checkout> <cases file>
 # studio-oracle.sh --repo <studio checkout> <git repo> <ref>
+# studio-oracle.sh --checks <lint|typecheck> <studio checkout> <cases file>
 # Studio's own test selection, as the oracle the parity harness compares fast-gate against.
 #
 # It sources the checkout's real scripts/common/targets.sh, so the answers are Studio's own code, or
@@ -22,11 +23,20 @@
 #   docs       only documentation changed: no suite
 #   empty      no path: Studio refuses, nothing ran
 #   error      the selection failed in another way; the line holds its message
+#
+# With --checks, the oracle answers Studio's lint or typecheck selection instead: check_select over
+# the case's paths, as `ctl gate <rung> --changed` runs it, keeping the units that rung checks. A
+# case with no path is the full run, `ctl gate <rung>` with no target. Each line is the status, then
+# one tab-separated field per selected unit, the unit's CHECK_UNITS line as written:
+#   units      the units the rung would check, maybe none
+#   error      the selection failed; the second field holds its message
 set -euo pipefail
 
-usage='usage: studio-oracle.sh [--targets <file>] <studio checkout> <cases file> | --repo <studio checkout> <git repo> <ref>'
-mode=cases targets=""
+usage='usage: studio-oracle.sh [--targets <file>] <studio checkout> <cases file> | --repo <studio checkout> <git repo> <ref> | --checks <lint|typecheck> <studio checkout> <cases file>'
+mode=cases targets="" rung=""
 if [[ ${1:-} == --targets ]]; then targets=${2:?$usage}; shift 2; fi
+if [[ ${1:-} == --checks ]]; then mode=checks rung=${2:?$usage}; shift 2; fi
+[[ -z $rung || $rung == lint || $rung == typecheck ]] || { echo "$usage" >&2; exit 2; }
 if [[ ${1:-} == --repo ]]; then mode=repo; shift; fi
 studio=${1:?$usage}
 CTL_ROOT=$(cd -- "$studio" && pwd -P)
@@ -82,8 +92,35 @@ if [[ $mode == repo ]]; then
   exit 0
 fi
 
+# run_checks — run Studio's check selection for the current case and print its line. A case with
+# no path is the full run.
+run_checks() {
+  local rc=0 log args=(--changed HEAD)
+  (( ${#ORACLE_PATHS[@]} )) || args=()
+  (
+    check_select "$rung" ${args[@]+"${args[@]}"} || exit 1
+    local index
+    for index in "${!CHECK_UNITS[@]}"; do
+      check_unit_selected "$index" || continue
+      check_unit "${CHECK_UNITS[$index]}"
+      [[ -z $UNIT_ONLY || $UNIT_ONLY == "$rung" ]] || continue
+      printf '%s\n' "${CHECK_UNITS[$index]}"
+    done
+  ) > "$work/out" 2> "$work/log" || rc=$?
+  if (( rc != 0 )); then
+    log=$(< "$work/log")
+    printf 'error\t%s\n' "${log//[$'\n\t']/ }"
+    return
+  fi
+  local units=()
+  mapfile -t units < "$work/out"
+  printf 'units'; printf '\t%s' ${units[@]+"${units[@]}"}; printf '\n'
+}
+
 cases=${2:?$usage}
 git() { echo 0000000; }
+# check_select asks _lib.sh's require_tools for the rung's tools; the oracle runs none.
+require_tools() { :; }
 ORACLE_PATHS=()
 changed_paths() {
   CHANGED_BASE=HEAD
@@ -92,5 +129,5 @@ changed_paths() {
 while IFS= read -r line || [[ -n $line ]]; do
   ORACLE_PATHS=()
   [[ -z $line ]] || IFS=$'\t' read -r -a ORACLE_PATHS <<< "$line"
-  run_case HEAD
+  if [[ $mode == checks ]]; then run_checks; else run_case HEAD; fi
 done < "$cases"
