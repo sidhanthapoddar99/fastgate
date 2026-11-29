@@ -85,15 +85,30 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for SourcedVisitor<T> {
             match name.as_str() {
                 "value" => value = Some(map.next_value()?),
                 "key" => key = map.next_value()?,
-                "source" => {
-                    map.next_value::<de::IgnoredAny>()?;
-                    source = HANDOFF.with(|h| h.borrow_mut().take()).unwrap_or_default();
-                }
+                "source" => source = given_source(map.next_value()?)?,
                 other => return Err(de::Error::unknown_field(other, SOURCED_FIELDS)),
             }
         }
         let value = value.ok_or_else(|| de::Error::missing_field("value"))?;
         Ok(Sourced { value, source, key })
+    }
+}
+
+/// The `source` field as it arrives: `()` from [`NodeDe`], whose source waits in the handoff, or
+/// a source written out, from any other deserializer, which is kept as it is.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SourceField {
+    Handed(()),
+    Given(Source),
+}
+
+fn given_source<E: de::Error>(field: SourceField) -> Result<Source, E> {
+    match field {
+        SourceField::Given(source) => Ok(source),
+        SourceField::Handed(()) => HANDOFF
+            .with(|h| h.borrow_mut().take())
+            .ok_or_else(|| E::custom("the value's source was not handed over")),
     }
 }
 
@@ -116,5 +131,29 @@ impl<T: JsonSchema> JsonSchema for Sourced<T> {
     }
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         T::json_schema(generator)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_written_out_survives_ordinary_serde() {
+        let text = r#"{"value": "heavy", "key": "defaults.tier", "source": {"kind": "env", "var": "FASTGATE_TIER"}}"#;
+        let s: Sourced<String> = serde_json::from_str(text).expect("reads");
+        assert_eq!(
+            s.source,
+            Source::Env {
+                var: "FASTGATE_TIER".into()
+            }
+        );
+        assert_eq!(s.key, "defaults.tier");
+    }
+
+    #[test]
+    fn a_unit_source_with_nothing_handed_over_is_an_error() {
+        let text = r#"{"value": "heavy", "source": null}"#;
+        assert!(serde_json::from_str::<Sourced<String>>(text).is_err());
     }
 }
