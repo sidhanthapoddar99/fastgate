@@ -133,6 +133,7 @@ impl CommandRunner<'_> {
                 REPORT,
                 ctx.folder,
                 "report.json",
+                junit::CaseNames::NumberDuplicates,
                 &|xml| ctx.launcher.redact(xml),
             )
         });

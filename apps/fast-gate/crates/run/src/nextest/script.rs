@@ -126,6 +126,7 @@ pub(super) fn report(ctx: &RunCtx<'_>, files: &Files<'_>, prefix: &str) -> Repor
         name,
         ctx.folder,
         &format!("{prefix}report.json"),
+        crate::junit::CaseNames::AsReported,
         &|xml| ctx.launcher.redact(xml),
     ) {
         Ok(Some(rows)) => Report::Read(rows),
