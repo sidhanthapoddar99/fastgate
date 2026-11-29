@@ -283,6 +283,7 @@ fn a_project_cap_bounds_its_runs() {
     a.cap = Cap {
         threads: Some(6),
         memory: None,
+        ..Cap::default()
     };
     let busy = [live(suite("x", "p", 0), 4)];
     let p = run(&machine(), &busy, vec![a]);
@@ -467,5 +468,41 @@ fn a_checkout_caps_its_own_runs_and_every_checkout_obeys_the_project_ceiling() {
     assert_eq!(
         reason(&plan, "third"),
         Reason::ShareThreads { need: 4, free: 0 }
+    );
+}
+
+#[test]
+fn percentages_use_the_effective_budget_after_a_live_reserve_tightens_it() {
+    use crate::model::{Kept, WaitingPolicy};
+
+    let machine = machine();
+    let mut holder = live(edit("holder", "other", 0), 1);
+    holder.lease.kept = Some(Kept {
+        threads: 16,
+        memory: 96 * GIB,
+        floor: 0,
+    });
+    let mut first = ticket("first", "p", Class::Edit, (1, 32), 1, 1);
+    first.cap.threads_percent = Some(50);
+    first.policy = Some(WaitingPolicy {
+        kept: Kept {
+            threads: 0,
+            memory: 0,
+            floor: 0,
+        },
+        edit_lane: 0,
+        starve_after_ms: 600_000,
+    });
+    let mut second = ticket("second", "q", Class::Edit, (1, 1), 20, 2);
+    second.checkout_cap.memory_percent = Some(50);
+    second.policy = first.policy;
+    let plan = run(&machine, &[holder], vec![first, second]);
+    assert_eq!(granted(&plan), [("first".to_owned(), 8)]);
+    assert_eq!(
+        reason(&plan, "second"),
+        Reason::ShareMemory {
+            need: 20 * GIB,
+            free: 16 * GIB
+        }
     );
 }

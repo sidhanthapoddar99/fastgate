@@ -4,7 +4,7 @@
 use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
-use fast_gate_config::amount::{Unit, parse};
+use fast_gate_config::amount::{Amount, Unit, parse};
 use fast_gate_config::de::Sourced;
 use fast_gate_config::{Find, Loaded, load};
 use fast_gate_diag::Diagnostic;
@@ -96,51 +96,56 @@ fn caps(
     let machine = Cap {
         threads: Some(budget.threads),
         memory: Some(budget.memory),
+        ..Cap::default()
     };
-    let read = |share: &fast_gate_config::project::ShareSection| -> Result<Cap, Failure> {
-        let threads = resolve(share.cpu.as_ref(), Unit::Threads, u64::from(budget.threads))?;
-        let memory = resolve(share.memory.as_ref(), Unit::Memory, budget.memory)?;
-        Ok(Cap {
-            threads: threads.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
-            memory,
-        })
-    };
-    let project = read(&project)?;
-    let checkout = read(&checkout)?;
-    let cap = clamp(project, machine);
-    let local = clamp(checkout, machine.strictest(cap));
-    if cap != project || local != checkout {
+    let project = share(&project)?;
+    let checkout = share(&checkout)?;
+    let project_ceiling = project.resolved(&budget);
+    let checkout_ceiling = checkout.resolved(&budget);
+    if exceeds(project_ceiling, machine)
+        || exceeds(checkout_ceiling, machine.strictest(project_ceiling))
+    {
         warnings.push(Diagnostic::warning(
             &code::SHARE_CLAMPED,
             "the configured project or checkout share was reduced to its enclosing budget",
         ));
     }
-    Ok((cap, local))
+    Ok((project, checkout))
 }
 
-/// Keep absent dimensions absent: a cap alone must not freeze machine budget into the plan.
-fn clamp(request: Cap, ceiling: Cap) -> Cap {
-    Cap {
-        threads: request
-            .threads
-            .map(|n| ceiling.threads.map_or(n, |c| c.min(n))),
-        memory: request
-            .memory
-            .map(|n| ceiling.memory.map_or(n, |c| c.min(n))),
+fn share(share: &fast_gate_config::project::ShareSection) -> Result<Cap, Failure> {
+    let mut cap = Cap::default();
+    match limit(share.cpu.as_ref(), Unit::Threads)? {
+        Some(Amount::Count(n)) => cap.threads = Some(u32::try_from(n).unwrap_or(u32::MAX)),
+        Some(Amount::Percent(n)) => cap.threads_percent = Some(n),
+        None => {}
     }
+    match limit(share.memory.as_ref(), Unit::Memory)? {
+        Some(Amount::Count(n)) => cap.memory = Some(n),
+        Some(Amount::Percent(n)) => cap.memory_percent = Some(n),
+        None => {}
+    }
+    Ok(cap)
 }
 
-/// One `[share]` value as a count of `total`, or `None` when it is unset.
-fn resolve(
-    value: Option<&Sourced<String>>,
-    unit: Unit,
-    total: u64,
-) -> Result<Option<u64>, Failure> {
+fn exceeds(request: Cap, ceiling: Cap) -> bool {
+    request
+        .threads
+        .zip(ceiling.threads)
+        .is_some_and(|(need, max)| need > max)
+        || request
+            .memory
+            .zip(ceiling.memory)
+            .is_some_and(|(need, max)| need > max)
+}
+
+/// One configured limit, in the units the user supplied.
+fn limit(value: Option<&Sourced<String>>, unit: Unit) -> Result<Option<Amount>, Failure> {
     let Some(v) = value else {
         return Ok(None);
     };
     match parse(&v.value, unit) {
-        Ok(a) => Ok(Some(a.of(total))),
+        Ok(a) => Ok(Some(a)),
         Err(why) => Err(Diagnostic::error(&code::BAD_AMOUNT, format!("`{}`: {why}", v.key)).into()),
     }
 }

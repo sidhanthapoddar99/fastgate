@@ -7,11 +7,11 @@ mod record;
 pub use fast_gate_config::Amount;
 pub use ids::RunId;
 pub use limits::{Budget, Limits, WaitingPolicy};
-pub(crate) use record::CHECKOUT_CAP;
 pub use record::{
     ALONE, Ask, Cap, Class, FORMAT, Grant, KNOWN_NEEDS, Kept, Lease, LockMode, POOL_PREFIX,
     Priority, Registration, Slot, Ticket, Who, connection_pool,
 };
+pub(crate) use record::{CHECKOUT_CAP, SHARE_PERCENT};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

@@ -338,6 +338,7 @@ pub fn most(budget: &Budget, machine: &Machine, class: Class, cap: Cap) -> (u32,
         threads = threads.saturating_sub(budget.lane_threads);
         memory = memory.saturating_sub(budget.lane_memory);
     }
+    let cap = cap.resolved(budget);
     threads = cap.threads.map_or(threads, |c| c.min(threads));
     memory = cap.memory.map_or(memory, |c| c.min(memory));
     let kept = budget.floor.max(budget.reserve_memory);

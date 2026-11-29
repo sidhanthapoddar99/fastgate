@@ -64,8 +64,8 @@ struct Share {
 }
 
 impl Share {
-    fn free(self, cap: Cap) -> (i64, i64) {
-        let cap = self.cap.strictest(cap);
+    fn free(self, cap: Cap, budget: &Budget) -> (i64, i64) {
+        let cap = self.cap.strictest(cap).resolved(budget);
         (
             cap.threads
                 .map_or(i64::MAX, |maximum| i64::from(maximum) - self.threads),
@@ -274,10 +274,14 @@ impl Room {
     pub(super) fn share_fits(&self, t: &Ticket) -> Result<i64, Reason> {
         let project = self.projects.get(&t.who.project);
         let checkout = project.and_then(|p| p.checkouts.get(&t.who.worktree));
-        let (project_threads, project_memory) =
-            project.map(|p| p.total).unwrap_or_default().free(t.cap);
-        let (local_threads, local_memory) =
-            checkout.copied().unwrap_or_default().free(t.checkout_cap);
+        let (project_threads, project_memory) = project
+            .map(|p| p.total)
+            .unwrap_or_default()
+            .free(t.cap, &self.budget);
+        let (local_threads, local_memory) = checkout
+            .copied()
+            .unwrap_or_default()
+            .free(t.checkout_cap, &self.budget);
         let (threads, memory) = (
             project_threads.min(local_threads),
             project_memory.min(local_memory),

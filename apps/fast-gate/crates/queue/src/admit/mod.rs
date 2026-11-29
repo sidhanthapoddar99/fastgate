@@ -341,6 +341,10 @@ impl Queue {
             needs: (!req.checkout_cap.is_empty())
                 .then(|| model::CHECKOUT_CAP.to_owned())
                 .into_iter()
+                .chain(
+                    (req.cap.needs_percentage() || req.checkout_cap.needs_percentage())
+                        .then(|| model::SHARE_PERCENT.to_owned()),
+                )
                 .collect(),
         };
         match never_starts(too_wide, &budget, &machine, &ticket)? {
