@@ -46,8 +46,9 @@ reaches = ["agent-protocol"]
 reads = ["apps/packages/web-shared/api/fixtures/project-events.json"]
 covered-by = []
 description = "the API's integration suite"
-junit = "logs/platform-api/junit.xml"
+junit = true
 budget = "2m"
+timeout = "20m"
 wrap = ["scripts/common/memory-scope.sh", "--"]
 env = { API_TEST_JOBS = "4" }
 needs = ["stage-registry"]
@@ -82,6 +83,7 @@ selection = "opt-in"
 command = ["bun", "apps/build/build-registry.ts", "build"]
 inputs = ["apps/packages/documents/**"]
 outputs = ["logs/dev/test-build/**"]
+timeout = "5m"
 wrap = ["scripts/common/memory-scope.sh", "--"]
 env = { BUILD_JOBS = "8" }
 description = "stages the engine registry the service tests read"

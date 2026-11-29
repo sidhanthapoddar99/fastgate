@@ -138,9 +138,11 @@ impl NextestRunner<'_> {
         write(&files.run_script, &script::run_script(files, &run))?;
         let env = [(args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned())];
         let mut stream = Stream::default();
-        let ended = ctx
-            .launcher
-            .run(&sh(&files.run_script), &env, None, &mut |line| {
+        let ended = ctx.launcher.run(
+            &sh(&files.run_script),
+            &env,
+            ctx.target_cap(),
+            &mut |line| {
                 if !line.starts_with('{') {
                     return true;
                 }
@@ -152,7 +154,8 @@ impl NextestRunner<'_> {
                     Line::Event => false,
                     Line::Other => true,
                 }
-            })?;
+            },
+        )?;
         Ok((ended, stream))
     }
 
@@ -164,9 +167,11 @@ impl NextestRunner<'_> {
     ) -> fast_gate_diag::Result<Vec<crate::case::CaseId>> {
         let list = args::list_command(self.settings, &files.tool_config);
         write(&files.list_script, &script::list_script(files, &list))?;
-        let ended = ctx
-            .launcher
-            .run(&sh(&files.list_script), &[], None, &mut |_| true)?;
+        let ended =
+            ctx.launcher
+                .run(&sh(&files.list_script), &[], ctx.target_cap(), &mut |_| {
+                    true
+                })?;
         if ended.exit != Some(0) {
             return Err(failed(
                 ctx,

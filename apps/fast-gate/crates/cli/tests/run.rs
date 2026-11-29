@@ -93,11 +93,11 @@ fn a_piped_run_shows_no_secret_and_no_colour() {
                  <failure message=\"token $API_TOKEN\">token $API_TOKEN</failure>\
                  <system-out>token $API_TOKEN</system-out></testcase></testsuite></testsuites>";
     let script = format!(
-        "echo token $API_TOKEN; printf '%s' \"{}\" > report.xml; exit 1",
+        "echo token $API_TOKEN; printf '%s' \"{}\" > \"$FASTGATE_JUNIT\"; exit 1",
         junit.replace('"', "\\\"")
     );
     let text = format!(
-        "[target.leak]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {}]\njunit = \"report.xml\"\nbudget = \"30s\"\n",
+        "[target.leak]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {}]\njunit = true\nbudget = \"30s\"\n",
         toml_string(&script)
     );
     std::fs::write(&path, text).expect("write");

@@ -61,7 +61,12 @@ pub struct RunCtx<'a> {
 impl RunCtx<'_> {
     /// The hard cap of one case: three times its budget.
     pub fn case_cap(&self) -> Option<Duration> {
-        self.run.budget.map(|b| b * 3)
+        self.run.budget.map(|b| (b * 3).min(self.run.timeout))
+    }
+
+    /// The outer limit of any one process the target starts, whatever runs inside it.
+    pub fn target_cap(&self) -> Option<Duration> {
+        Some(self.run.timeout)
     }
 }
 

@@ -38,6 +38,8 @@ pub enum Why {
     OverBudget,
     /// No result for it.
     NoResult,
+    /// It passed, but its report gives no time to judge against its budget.
+    NoTime,
 }
 
 /// One judged case.
@@ -77,6 +79,8 @@ impl TargetStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verdict {
     pub cases: Vec<Judged>,
+    /// Cases the runner reported as skipped, which are not selected and prove nothing.
+    pub skipped: usize,
     pub status: TargetStatus,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -99,14 +103,35 @@ pub struct Inputs<'a> {
 /// Judges one target's run.
 pub fn judge(i: &Inputs<'_>) -> Verdict {
     let mut diags = Vec::new();
+    let skipped = i
+        .end
+        .report
+        .iter()
+        .flatten()
+        .filter(|r| r.reported == Reported::Skipped && !i.selected.contains(&r.id))
+        .count();
     if i.selected.is_empty() {
+        // With no report there is nothing to say there were no cases.
+        let (c, status, what) = match (&i.end.report, i.wants_report) {
+            (None, true) => (
+                &code::NO_REPORT,
+                TargetStatus::NotRun,
+                "the runner wrote no report",
+            ),
+            _ => (
+                &code::NO_TESTS,
+                TargetStatus::NoTests,
+                "it selected no test case",
+            ),
+        };
         diags.push(Diagnostic::error(
-            &code::NO_TESTS,
-            format!("target `{}` selected no test case", i.target),
+            c,
+            format!("target `{}`: {what}", i.target),
         ));
         return Verdict {
             cases: Vec::new(),
-            status: TargetStatus::NoTests,
+            skipped,
+            status,
             diagnostics: diags,
         };
     }
@@ -137,6 +162,7 @@ pub fn judge(i: &Inputs<'_>) -> Verdict {
     let status = status(&cases, &diags);
     Verdict {
         cases,
+        skipped,
         status,
         diagnostics: diags,
     }
@@ -193,6 +219,7 @@ fn case(
                 (CaseStatus::Unjudged, Some(Why::OverBudget))
             }
             (Some(d), Some(b)) if d > b => (CaseStatus::Failed, Some(Why::OverBudget)),
+            (None, Some(_)) => (CaseStatus::Unjudged, Some(Why::NoTime)),
             _ => (CaseStatus::Passed, None),
         },
     };
@@ -220,7 +247,8 @@ fn tail_faults(i: &Inputs<'_>, cases: &[Judged], diags: &mut Vec<Diagnostic>) {
         + count(CaseStatus::Failed, Some(Why::TimedOut));
     let over = count(CaseStatus::Failed, Some(Why::OverBudget));
     let not_run = count(CaseStatus::NotRun, None);
-    let unjudged = count(CaseStatus::Unjudged, None);
+    let unjudged = count(CaseStatus::Unjudged, Some(Why::OverBudget));
+    let no_time = count(CaseStatus::Unjudged, Some(Why::NoTime));
     let mut add = |n: usize, c: &'static fast_gate_diag::Code, what: &str| {
         if n > 0 {
             diags.push(Diagnostic::error(
@@ -236,6 +264,11 @@ fn tail_faults(i: &Inputs<'_>, cases: &[Judged], diags: &mut Vec<Diagnostic>) {
         unjudged,
         &code::UNJUDGED,
         "ran over their budget on an over-full machine",
+    );
+    add(
+        no_time,
+        &code::UNJUDGED,
+        "passed with no time in the report, so their budget could not be judged",
     );
     if i.end.killed {
         diags.push(Diagnostic::error(

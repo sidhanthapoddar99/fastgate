@@ -157,7 +157,8 @@
         "passed",
         "failed",
         "not_run",
-        "unjudged"
+        "unjudged",
+        "skipped"
       ],
       "additionalProperties": false,
       "properties": {
@@ -178,6 +179,10 @@
           "minimum": 0
         },
         "unjudged": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
           "type": "integer",
           "minimum": 0
         }
@@ -279,6 +284,7 @@
             "timed_out",
             "over_budget",
             "no_result",
+            "no_time",
             null
           ]
         },

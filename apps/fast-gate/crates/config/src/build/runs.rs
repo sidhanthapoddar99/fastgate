@@ -27,16 +27,19 @@ pub struct Run {
     pub budget: Option<Duration>,
     /// The steps that run first, by name.
     pub needs: Vec<String>,
+    /// The outer time limit of each process the target starts.
+    pub timeout: Duration,
 }
+
+/// The time limit of a process when its target or step sets none.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 /// The runner and its own settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunKind {
-    /// A program and its arguments, run from the project root, with the JUnit file it writes.
-    Command {
-        argv: Vec<String>,
-        junit: Option<String>,
-    },
+    /// A program and its arguments, run from the project root, and whether it writes a JUnit
+    /// report to the path fast-gate gives it.
+    Command { argv: Vec<String>, junit: bool },
     /// `cargo nextest` over one Cargo manifest.
     Nextest(Nextest),
 }
@@ -63,6 +66,8 @@ pub struct Step {
     pub outputs: Vec<Pattern>,
     pub wrap: Vec<String>,
     pub env: BTreeMap<String, String>,
+    /// The step's time limit.
+    pub timeout: Duration,
 }
 
 /// The run of one target. `fast_budget` is `defaults.budget`, which a fast-tier target takes when
@@ -80,7 +85,7 @@ pub(super) fn run_of(
         Runner::Command => command_kind(target, faults),
         Runner::Nextest => Some(nextest_kind(def)),
     };
-    let per_case = !matches!(&kind, Some(RunKind::Command { junit: None, .. }));
+    let per_case = !matches!(&kind, Some(RunKind::Command { junit: false, .. }));
     let budget = budget_of(target, heavy, per_case, fast_budget, faults);
     let wrap = wrap_of(def.wrap.as_ref(), faults);
     let run = Run {
@@ -89,6 +94,7 @@ pub(super) fn run_of(
         env: values(&def.env),
         budget,
         needs: def.needs.iter().map(|n| n.value.clone()).collect(),
+        timeout: timeout_of(def.timeout.as_ref(), faults),
     };
     (faults.len() == before).then_some(run)
 }
@@ -114,6 +120,7 @@ pub(super) fn step_of(
         outputs,
         wrap,
         env: values(&def.env),
+        timeout: timeout_of(def.timeout.as_ref(), faults),
     };
     (faults.len() == before).then_some(made)
 }
@@ -178,7 +185,7 @@ fn command_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Op
     }
     Some(RunKind::Command {
         argv: argv.value.clone(),
-        junit: def.junit.as_ref().map(|j| j.value.clone()),
+        junit: def.junit.as_ref().is_some_and(|j| j.value),
     })
 }
 
@@ -200,6 +207,17 @@ fn nextest_kind(def: &TargetDef) -> RunKind {
 /// The case budget: the target's own, else `defaults.budget` for a fast-tier target whose runner
 /// reports cases. A heavy target that reports cases must set its own, because the fast budget
 /// would fail it and no other number is written down.
+/// A `timeout` key's value, or the default; a value that does not parse is a fault.
+fn timeout_of(key: Option<&Sourced<String>>, faults: &mut Vec<Diagnostic>) -> Duration {
+    let Some(t) = key else {
+        return DEFAULT_TIMEOUT;
+    };
+    duration::parse(&t.value).unwrap_or_else(|_| {
+        faults.extend(duration::fault(&t.value, &t.source, &t.key));
+        DEFAULT_TIMEOUT
+    })
+}
+
 fn budget_of(
     target: &Sourced<TargetDef>,
     heavy: bool,

@@ -1,86 +1,147 @@
 //! Reading a JUnit XML report into case results, because most runners can write one. A case's ID is
 //! its `classname`, a space, and its `name`, which for nextest is the test program and the test.
+//!
+//! The reader is strict, because a report is evidence: the root must be `<testsuites>` or
+//! `<testsuite>`, the document must close it, and a `<testcase>` must have a name. An empty file, an
+//! HTML page or a cut-off report is an error, never an empty list of cases.
 
 use crate::case::{CaseId, CaseResult, Reported};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::time::Duration;
 
-/// The cases in a JUnit document, or why it could not be read. A `<testcase>` without a `name`
-/// is an error, because a result that cannot be matched to a case proves nothing.
+/// The cases in a JUnit document, or why it could not be read.
 pub fn parse(xml: &str) -> Result<Vec<CaseResult>, String> {
     let mut reader = Reader::from_str(xml);
-    let mut cases = Vec::new();
-    let mut open: Option<CaseResult> = None;
-    let mut text_into: Option<Part> = None;
+    let mut doc = Doc::default();
     loop {
         let event = reader
             .read_event()
             .map_err(|e| format!("at byte {}: {e}", reader.buffer_position()))?;
         match event {
-            Event::Start(e) => start(&e, false, &mut open, &mut text_into, &mut cases)?,
-            Event::Empty(e) => start(&e, true, &mut open, &mut text_into, &mut cases)?,
-            Event::Text(t) => add_text(&mut open, text_into, &t.xml10_content()),
-            Event::CData(t) => add_text(&mut open, text_into, &t.xml10_content()),
-            Event::GeneralRef(r) => {
-                let name = r.into_inner();
-                add_text(&mut open, text_into, &unescape(&format!("&{name};")));
+            Event::Start(e) => {
+                doc.root(&e)?;
+                doc.depth += 1;
+                doc.start(&e, false)?;
             }
-            Event::End(e) => match e.name().as_ref() {
-                "testcase" => cases.extend(open.take()),
-                "failure" | "error" | "system-out" | "system-err" => text_into = None,
-                _ => {}
-            },
+            Event::Empty(e) => {
+                doc.root(&e)?;
+                doc.start(&e, true)?;
+                if doc.depth == 0 {
+                    doc.closed = true;
+                }
+            }
+            Event::Text(t) => doc.text(&t.xml10_content()),
+            Event::CData(t) => doc.text(&t.xml10_content()),
+            Event::GeneralRef(r) => doc.text(&unescape(&format!("&{};", r.into_inner()))),
+            Event::End(e) => {
+                doc.depth -= 1;
+                if doc.depth == 0 {
+                    doc.closed = true;
+                }
+                doc.end(e.name().as_ref());
+            }
             Event::Eof => break,
             _ => {}
         }
     }
-    Ok(cases)
-}
-
-/// Where text inside a `<testcase>` goes.
-#[derive(Debug, Clone, Copy)]
-enum Part {
-    Output,
-}
-
-fn start(
-    e: &BytesStart<'_>,
-    empty: bool,
-    open: &mut Option<CaseResult>,
-    text_into: &mut Option<Part>,
-    cases: &mut Vec<CaseResult>,
-) -> Result<(), String> {
-    match e.name().as_ref() {
-        "testcase" => {
-            let case = testcase(e)?;
-            if empty {
-                cases.push(case);
-            } else {
-                *open = Some(case);
-            }
-        }
-        "failure" | "error" => {
-            if let Some(c) = open.as_mut() {
-                let kind = attr(e, "type")?.unwrap_or_default();
-                c.reported = if kind.contains("timeout") {
-                    Reported::TimedOut
-                } else {
-                    Reported::Failed
-                };
-                c.message = attr(e, "message")?;
-            }
-            *text_into = (!empty).then_some(Part::Output);
-        }
-        "skipped" => {
-            if let Some(c) = open.as_mut() {
-                c.reported = Reported::Skipped;
-            }
-        }
-        "system-out" | "system-err" => *text_into = (!empty).then_some(Part::Output),
-        _ => {}
+    match (doc.seen_root, doc.closed) {
+        (false, _) => Err("the document has no root element".into()),
+        (true, false) => Err("the document ends before its root element closes".into()),
+        (true, true) => Ok(doc.cases),
     }
-    Ok(())
+}
+
+/// The reader's state.
+#[derive(Default)]
+struct Doc {
+    cases: Vec<CaseResult>,
+    open: Option<CaseResult>,
+    /// The text of the failure or output element being read, whole.
+    part: Option<String>,
+    depth: usize,
+    seen_root: bool,
+    closed: bool,
+}
+
+impl Doc {
+    /// Checks the first element is a JUnit root, and that nothing follows the root.
+    fn root(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
+        if self.closed {
+            return Err("an element follows the root element".into());
+        }
+        if !self.seen_root {
+            let qname = e.name();
+            let name: &str = qname.as_ref();
+            if name != "testsuites" && name != "testsuite" {
+                return Err(format!(
+                    "the root element is <{name}>, not <testsuites> or <testsuite>"
+                ));
+            }
+            self.seen_root = true;
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, e: &BytesStart<'_>, empty: bool) -> Result<(), String> {
+        match e.name().as_ref() {
+            "testcase" => {
+                let case = testcase(e)?;
+                if empty {
+                    self.cases.push(case);
+                } else {
+                    self.open = Some(case);
+                }
+            }
+            "failure" | "error" => {
+                if let Some(c) = self.open.as_mut() {
+                    let kind = attr(e, "type")?.unwrap_or_default();
+                    c.reported = if kind.contains("timeout") {
+                        Reported::TimedOut
+                    } else {
+                        Reported::Failed
+                    };
+                    c.message = attr(e, "message")?;
+                }
+                self.part = (!empty).then(String::new);
+            }
+            "skipped" => {
+                if let Some(c) = self.open.as_mut() {
+                    c.reported = Reported::Skipped;
+                }
+            }
+            "system-out" | "system-err" => self.part = (!empty).then(String::new),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn text(&mut self, text: &str) {
+        if let Some(part) = self.part.as_mut() {
+            part.push_str(text);
+        }
+    }
+
+    /// Ends an element. A failure's or an output's whole text joins the case's output, unless the
+    /// output already holds that whole text, as when a runner writes the same output twice.
+    fn end(&mut self, name: &str) {
+        match name {
+            "testcase" => self.cases.extend(self.open.take()),
+            "failure" | "error" | "system-out" | "system-err" => {
+                let part = self.part.take().unwrap_or_default();
+                if let Some(c) = self.open.as_mut()
+                    && !part.trim().is_empty()
+                    && !c.output.contains(part.trim())
+                {
+                    if !c.output.is_empty() && !c.output.ends_with('\n') {
+                        c.output.push('\n');
+                    }
+                    c.output.push_str(&part);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn testcase(e: &BytesStart<'_>) -> Result<CaseResult, String> {
@@ -112,14 +173,6 @@ fn seconds(text: &str) -> Result<Duration, String> {
         .parse()
         .map_err(|_| format!("`{text}` is not a time in seconds"))?;
     Duration::try_from_secs_f64(secs).map_err(|_| format!("`{text}` is not a time in seconds"))
-}
-
-fn add_text(open: &mut Option<CaseResult>, into: Option<Part>, text: &str) {
-    if let (Some(c), Some(Part::Output)) = (open.as_mut(), into)
-        && !c.output.contains(text.trim())
-    {
-        c.output.push_str(text);
-    }
 }
 
 /// XML's five named entities and numeric character references.
@@ -194,6 +247,31 @@ mod tests {
         assert!(cases[1].output.contains("running 1 test"));
         assert_eq!(cases[2].reported, Reported::TimedOut);
         assert_eq!(cases[3].reported, Reported::Skipped);
+    }
+
+    #[test]
+    fn repeated_text_inside_one_failure_is_kept() {
+        let xml = r#"<testsuite><testcase name="a"><failure>left: &quot;abc&quot; but expected &lt;foo&gt; got &lt;foo&gt;</failure></testcase></testsuite>"#;
+        let cases = parse(xml).expect("parses");
+        assert_eq!(
+            cases[0].output,
+            "left: \"abc\" but expected <foo> got <foo>"
+        );
+    }
+
+    #[test]
+    fn an_empty_or_foreign_or_cut_document_is_not_a_report() {
+        for doc in [
+            "",
+            "  \n",
+            "<html/>",
+            "<html><body/></html>",
+            "<testsuites>",
+            "<testsuite/><x/>",
+        ] {
+            assert!(parse(doc).is_err(), "{doc:?} was read as a report");
+        }
+        assert_eq!(parse("<testsuites/>").expect("an empty report").len(), 0);
     }
 
     #[test]

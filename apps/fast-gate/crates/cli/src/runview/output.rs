@@ -31,6 +31,8 @@ pub struct Counts {
     pub failed: usize,
     pub not_run: usize,
     pub unjudged: usize,
+    /// Reported as skipped by the runner; not selected.
+    pub skipped: usize,
 }
 
 impl Counts {
@@ -42,6 +44,7 @@ impl Counts {
             failed: n(CaseStatus::Failed),
             not_run: n(CaseStatus::NotRun),
             unjudged: n(CaseStatus::Unjudged),
+            skipped: t.skipped,
         }
     }
 
@@ -51,6 +54,7 @@ impl Counts {
         self.failed += o.failed;
         self.not_run += o.not_run;
         self.unjudged += o.unjudged;
+        self.skipped += o.skipped;
     }
 }
 
@@ -94,6 +98,7 @@ fn target_line(t: &TargetReport, c: Counts) -> String {
         (c.failed, "failed"),
         (c.not_run, "not run"),
         (c.unjudged, "unjudged"),
+        (c.skipped, "skipped"),
     ] {
         if n > 0 {
             extra.push(format!("{n} {what}"));
@@ -121,7 +126,7 @@ fn summary(s: &Shown<'_>, total: Counts) -> String {
     let r = s.report;
     let count = |st: TargetStatus| r.targets.iter().filter(|t| t.status == st).count();
     let mut out = format!(
-        "summary: {} target(s) selected: {} passed, {} failed, {} not run, {} no tests; cases: {} selected, {} passed, {} failed, {} not run, {} unjudged\n",
+        "summary: {} target(s) selected: {} passed, {} failed, {} not run, {} no tests; cases: {} selected, {} passed, {} failed, {} not run, {} unjudged, {} skipped\n",
         r.targets.len(),
         count(TargetStatus::Passed),
         count(TargetStatus::Failed),
@@ -132,6 +137,7 @@ fn summary(s: &Shown<'_>, total: Counts) -> String {
         total.failed,
         total.not_run,
         total.unjudged,
+        total.skipped,
     );
     if !s.picked.left_out.is_empty() {
         let mut why: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();

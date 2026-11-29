@@ -225,6 +225,7 @@ slow-timeout = "10m"
             env: BTreeMap::new(),
             budget: Some(Duration::from_secs(secs)),
             needs: Vec::new(),
+            timeout: fast_gate_config::DEFAULT_TIMEOUT,
         }
     }
 

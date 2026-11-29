@@ -42,6 +42,8 @@ pub struct TargetReport {
     pub name: String,
     pub status: TargetStatus,
     pub cases: Vec<Judged>,
+    /// Cases the runner reported as skipped.
+    pub skipped: usize,
     pub diagnostics: Vec<Diagnostic>,
     pub tool: Option<String>,
     pub wall: Duration,
@@ -206,6 +208,7 @@ fn target(
         name: t.name.to_owned(),
         status: verdict.status,
         cases: verdict.cases,
+        skipped: verdict.skipped,
         diagnostics: verdict.diagnostics,
         tool: driven.tool,
         wall: started.elapsed(),
@@ -233,6 +236,7 @@ fn unreachable_kind(name: &str) -> Driven {
     Driven {
         verdict: Verdict {
             cases: Vec::new(),
+            skipped: 0,
             status: TargetStatus::NotRun,
             diagnostics: vec![Diagnostic::error(
                 &fast_gate_diag::codes::cli::INTERNAL,
@@ -269,10 +273,10 @@ fn needed_steps(
         let log = req.dir.join(format!("step-{name}.log"));
         let slice = scoped.then(|| scope::Slice::new(req.run_id, 1000 + done.len()));
         let launcher = Launcher::new(req.root, &step.wrap, &step.env, &log, slice)?;
-        let ended = launcher.run(&step.argv, &[], None, &mut |_| true);
+        let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
         let _ = launcher.finish();
         let (passed, wall) = match ended {
-            Ok(e) => (e.exit == Some(0), e.wall),
+            Ok(e) => (e.exit == Some(0) && !e.killed, e.wall),
             Err(d) => {
                 launcher.note(&d.to_string());
                 (false, Duration::ZERO)
@@ -297,6 +301,7 @@ fn blocked_report(req: &Request<'_>, name: &str, step: &str) -> TargetReport {
         name: name.to_owned(),
         status: TargetStatus::NotRun,
         cases: Vec::new(),
+        skipped: 0,
         diagnostics: vec![Diagnostic::error(
             &code::STEP_FAILED,
             format!(

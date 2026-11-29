@@ -73,8 +73,10 @@ pub fn drive<R: Runner>(
     end.report = end
         .report
         .map(|cases| cases.into_iter().map(|r| masked(ctx.launcher, r)).collect());
+    // A whole-grain runner checked the filter itself, and learns its cases from its report.
     let mut selected = match filter {
         None => inventory.cases,
+        Some(_) if caps.grain == Grain::Whole => inventory.cases,
         Some(text) => match narrow(ctx.target, &inventory.cases, text) {
             Ok(ids) => ids,
             Err(d) => return stopped(*d, tool),
@@ -98,10 +100,10 @@ pub fn drive<R: Runner>(
 }
 
 /// A runner that lists only the whole command learns its cases from its report, so every case in
-/// the report is selected and judged.
+/// the report is selected and judged, apart from skipped ones, which prove nothing.
 fn extend_from_report(selected: &mut Vec<CaseId>, end: &RunEnd) {
     for r in end.report.iter().flatten() {
-        if !selected.contains(&r.id) {
+        if r.reported != crate::case::Reported::Skipped && !selected.contains(&r.id) {
             selected.push(r.id.clone());
         }
     }
@@ -144,6 +146,7 @@ fn stopped(d: Diagnostic, tool: Option<String>) -> Driven {
     Driven {
         verdict: Verdict {
             cases: Vec::new(),
+            skipped: 0,
             status,
             diagnostics: vec![d],
         },

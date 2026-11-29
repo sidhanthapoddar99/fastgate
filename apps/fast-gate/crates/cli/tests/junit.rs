@@ -1,0 +1,131 @@
+//! A command target that writes a JUnit report: fast-gate names the report's path for each run,
+//! reads only that file, and takes nothing that is not a whole JUnit document as a report.
+
+mod common;
+
+use common::{Sample, code};
+use serde_json::Value;
+
+/// Runs one command target whose shell script is `script`, and returns the run's document.
+fn run(s: &Sample, script: &str) -> (Value, i32) {
+    run_with(s, script, "")
+}
+
+fn run_with(s: &Sample, script: &str, keys: &str) -> (Value, i32) {
+    let path = s.dir.path().join("junit.toml");
+    let text = format!(
+        "[target.j]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{}\"]\njunit = true\nbudget = \"30s\"\n{keys}",
+        script.replace('\\', "\\\\").replace('"', "\\\"")
+    );
+    std::fs::write(&path, text).expect("write");
+    let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
+    (doc, code(&out))
+}
+
+fn report(cases: &str) -> String {
+    format!(
+        "printf '%s' '<testsuites><testsuite name=\"s\">{cases}</testsuite></testsuites>' > \"$FASTGATE_JUNIT\""
+    )
+}
+
+#[test]
+fn an_empty_or_foreign_report_is_exit_3_never_a_pass() {
+    let s = Sample::new();
+    for write in [
+        ": > \"$FASTGATE_JUNIT\"",
+        "echo '<html><body>ok</body></html>' > \"$FASTGATE_JUNIT\"",
+        "echo '<testsuites>' > \"$FASTGATE_JUNIT\"",
+    ] {
+        let (doc, exit) = run(&s, write);
+        assert_eq!(exit, 3, "{write}: {doc}");
+        assert_ne!(doc["targets"][0]["status"], "passed");
+    }
+}
+
+#[test]
+fn a_command_that_writes_no_report_is_exit_3_even_after_a_run_that_did() {
+    let s = Sample::new();
+    let (doc, exit) = run(
+        &s,
+        &report("<testcase classname=\"s\" name=\"a\" time=\"0.01\"/>"),
+    );
+    assert_eq!(exit, 0, "{doc}");
+    let (doc, exit) = run(&s, "exit 0");
+    assert_eq!(exit, 3, "the last run's report was read: {doc}");
+}
+
+#[test]
+fn the_report_path_is_fast_gates_own_and_a_project_file_is_never_removed() {
+    let s = Sample::new();
+    let kept = s.dir.path().join("report.xml");
+    std::fs::write(&kept, "mine").expect("write");
+    let (doc, exit) = run(
+        &s,
+        &format!(
+            "{}; test -f report.xml",
+            report("<testcase classname=\"s\" name=\"a\" time=\"0.01\"/>")
+        ),
+    );
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(std::fs::read_to_string(&kept).expect("kept"), "mine");
+    // The placeholder names the same path as the variable.
+    let (doc, exit) = run(
+        &s,
+        "test \"{junit}\" = \"$FASTGATE_JUNIT\" && : > ok; test -f ok && printf '<testsuite><testcase name=\"b\" time=\"0\"/></testsuite>' > \"{junit}\"",
+    );
+    assert_eq!(exit, 0, "{doc}");
+}
+
+#[test]
+fn a_skipped_case_is_counted_as_skipped_not_as_not_run() {
+    let s = Sample::new();
+    let (doc, exit) = run(
+        &s,
+        &report(
+            "<testcase classname=\"s\" name=\"a\" time=\"0.01\"/><testcase classname=\"s\" name=\"b\"><skipped/></testcase>",
+        ),
+    );
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["selected"], 1);
+    assert_eq!(doc["cases"]["skipped"], 1);
+}
+
+#[test]
+fn a_passing_case_with_no_time_cannot_be_judged_against_its_budget() {
+    let s = Sample::new();
+    let (doc, exit) = run(&s, &report("<testcase classname=\"s\" name=\"a\"/>"));
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(doc["cases"]["unjudged"], 1);
+}
+
+#[test]
+fn a_report_case_can_never_be_taken_for_the_whole_command() {
+    let s = Sample::new();
+    // The report passes its one case, but the command failed: the target fails or is not run.
+    let (doc, exit) = run(
+        &s,
+        &format!("{}; exit 1", report("<testcase name=\"j\" time=\"0.01\"/>")),
+    );
+    assert_eq!(
+        exit, 3,
+        "a passing report with a failing exit is a runner fault, not a test failure: {doc}"
+    );
+    assert_eq!(doc["cases"]["failed"], 0, "no case was invented: {doc}");
+}
+
+#[test]
+fn a_command_stopped_at_its_timeout_is_never_green_whatever_its_report_says() {
+    let s = Sample::new();
+    let started = std::time::Instant::now();
+    let script = format!(
+        "{}; sleep 30",
+        report("<testcase name=\"a\" time=\"0.01\"/>")
+    );
+    let (doc, exit) = run_with(&s, &script, "timeout = \"500ms\"\n");
+    assert_eq!(exit, 3, "{doc}");
+    assert_ne!(doc["targets"][0]["status"], "passed");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "the timeout did not stop it"
+    );
+}

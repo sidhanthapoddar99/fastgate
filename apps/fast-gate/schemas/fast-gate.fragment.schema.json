@@ -231,8 +231,8 @@
           ]
         },
         "junit": {
-          "type": "string",
-          "description": "For `runner = \"command\"`: a JUnit XML file the command writes, relative to the project\nroot, for one result per test case. Without it the command is one case."
+          "type": "boolean",
+          "description": "For `runner = \"command\"`: the command writes a JUnit XML report, for one result per test\ncase. fast-gate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and\nin place of `{junit}` in the command's arguments. Without it the command is one case."
         },
         "manifest": {
           "type": "string",
@@ -292,6 +292,12 @@
         "budget": {
           "type": "string",
           "description": "The time budget of one test case. Defaults to `defaults.budget` in the fast tier; a\nheavy-tier target sets its own. A case over its budget fails.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
+        "timeout": {
+          "type": "string",
+          "description": "The outer time limit of each process the target starts, as a backstop for a runner that\nhangs outside any one case. Past it, the target's processes are stopped and the target has\nnot run. Defaults to `60m`.",
           "minLength": 1,
           "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
         },
@@ -449,6 +455,12 @@
           },
           "description": "Globs, relative to the project root, of the files the step writes.",
           "default": []
+        },
+        "timeout": {
+          "type": "string",
+          "description": "The step's time limit. Past it, the step is stopped and has failed. Defaults to `60m`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
         },
         "wrap": {
           "type": "array",

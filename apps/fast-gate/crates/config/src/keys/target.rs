@@ -26,10 +26,11 @@ pub struct TargetDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
     pub command: Option<Sourced<Vec<String>>>,
-    /// For `runner = "command"`: a JUnit XML file the command writes, relative to the project
-    /// root, for one result per test case. Without it the command is one case.
+    /// For `runner = "command"`: the command writes a JUnit XML report, for one result per test
+    /// case. fast-gate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and
+    /// in place of `{junit}` in the command's arguments. Without it the command is one case.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub junit: Option<Sourced<String>>,
+    pub junit: Option<Sourced<bool>>,
     /// For `runner = "nextest"`: the `Cargo.toml` of the workspace or package to test, relative to
     /// the project root. Defaults to `Cargo.toml`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,6 +67,12 @@ pub struct TargetDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(regex(pattern = crate::build::duration::PATTERN), length(min = 1))]
     pub budget: Option<Sourced<String>>,
+    /// The outer time limit of each process the target starts, as a backstop for a runner that
+    /// hangs outside any one case. Past it, the target's processes are stopped and the target has
+    /// not run. Defaults to `60m`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = crate::build::duration::PATTERN), length(min = 1))]
+    pub timeout: Option<Sourced<String>>,
     /// Steps, by name, that run before this target, once per run.
     #[serde(default)]
     pub needs: Vec<Sourced<String>>,
@@ -109,6 +116,10 @@ pub struct StepDef {
     /// Globs, relative to the project root, of the files the step writes.
     #[serde(default)]
     pub outputs: Vec<Sourced<String>>,
+    /// The step's time limit. Past it, the step is stopped and has failed. Defaults to `60m`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = crate::build::duration::PATTERN), length(min = 1))]
+    pub timeout: Option<Sourced<String>>,
     /// A command prefix the step runs under, as a target's `wrap`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]

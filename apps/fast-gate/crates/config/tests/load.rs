@@ -68,11 +68,20 @@ fn the_sample_with_every_key_loads_its_options() {
         api.kind,
         RunKind::Command {
             argv: vec!["./ctl".into(), "test".into(), "platform-api".into()],
-            junit: Some("logs/platform-api/junit.xml".into()),
+            junit: true,
         }
     );
     assert_eq!(api.budget, Some(Duration::from_secs(120)));
     assert_eq!(api.needs, ["stage-registry"]);
+    assert_eq!(api.timeout, Duration::from_secs(20 * 60));
+    assert_eq!(
+        c.runs["web-frontend"].timeout,
+        fast_gate_config::DEFAULT_TIMEOUT
+    );
+    assert_eq!(
+        c.steps["stage-registry"].timeout,
+        Duration::from_secs(5 * 60)
+    );
     assert_eq!(api.wrap, ["scripts/common/memory-scope.sh", "--"]);
     let RunKind::Nextest(n) = &c.runs["gateway-crates"].kind else {
         panic!("gateway-crates is a nextest target");
