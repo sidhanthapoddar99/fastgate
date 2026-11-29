@@ -222,3 +222,42 @@ fn a_newer_store_is_refused_before_its_journal_mode_changes() {
         "refusing must not switch the store to WAL"
     );
 }
+
+#[test]
+fn a_store_from_before_the_runs_filter_column_is_left_alone_and_never_written() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = crate::Located {
+        path: dir.path().join("h"),
+        source: crate::Source::Variable,
+    };
+    let home = crate::Home::open(&located).expect("open");
+    // Unreleased builds wrote schema 2 without `run.filter` into `store-v1.sqlite`.
+    let old = home.root().join("store-v1.sqlite");
+    let conn = rusqlite::Connection::open(&old).expect("old");
+    conn.execute_batch(
+        "CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) STRICT;
+         INSERT INTO meta VALUES ('oldest_usable_schema', '1');
+         CREATE TABLE run (id TEXT PRIMARY KEY NOT NULL, project TEXT NOT NULL) STRICT;
+         PRAGMA user_version = 2;",
+    )
+    .expect("old schema");
+    drop(conn);
+    let store = Store::open(&home).expect("store");
+    let has_filter: bool = store
+        .conn
+        .query_row(
+            "SELECT count(*) FROM pragma_table_info('run') WHERE name = 'filter'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .expect("columns")
+        == 1;
+    assert!(has_filter, "the store in use has the runs' filter column");
+    let columns: i64 = rusqlite::Connection::open(&old)
+        .expect("old")
+        .query_row("SELECT count(*) FROM pragma_table_info('run')", [], |r| {
+            r.get(0)
+        })
+        .expect("old columns");
+    assert_eq!(columns, 2, "the old store is left as it was");
+}

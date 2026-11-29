@@ -76,11 +76,12 @@ fn insert_target(tx: &Transaction<'_>, run_id: &str, t: &TargetRow) -> rusqlite:
 fn insert_case(tx: &Transaction<'_>, run_id: &str, c: &CaseRow) -> rusqlite::Result<usize> {
     tx.execute(
         "INSERT OR REPLACE INTO case_run
-           (run_id, target, case_id, attempt, status, duration_ns, cpu_ns, peak_bytes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+           (run_id, target, whole, case_id, attempt, status, duration_ns, cpu_ns, peak_bytes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             run_id,
             c.target,
+            c.whole,
             c.case_id,
             c.attempt,
             c.status,

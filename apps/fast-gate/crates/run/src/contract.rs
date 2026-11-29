@@ -127,6 +127,12 @@ pub struct RunEnd {
     /// The final per-case report, read after the runner ended, when the runner writes one. The
     /// streamed results give progress; this is the record that is judged.
     pub report: Option<Vec<CaseResult>>,
+    /// The runner ended in a way that is no test result, such as a setup error, or a signal it
+    /// did not get from fast-gate, so a failed case beside it does not explain it.
+    pub crashed: bool,
+    /// Why the report the runner wrote could not be read. The cases are then judged from what
+    /// the runner streamed, so every listed case with no streamed result stays outstanding.
+    pub unreadable: Option<String>,
 }
 
 /// What a runner's one call left.

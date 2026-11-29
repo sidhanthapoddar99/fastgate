@@ -48,7 +48,7 @@ impl Area {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Config => "config.toml",
-            Self::Store => "store-v1.sqlite",
+            Self::Store => "store-v2.sqlite",
             Self::Cache => "cache",
             Self::Queue => "queue",
             Self::Runs => "runs",

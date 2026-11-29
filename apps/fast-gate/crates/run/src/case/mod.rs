@@ -63,6 +63,10 @@ pub struct CaseResult {
     /// runner that retries a failed case reports them, and the history keeps each.
     #[serde(skip)]
     pub earlier: Vec<Option<Duration>>,
+    /// The case stands for a whole command with no report: it is the target's own run, which the
+    /// target's history already holds, never a test case of its own.
+    #[serde(skip)]
+    pub whole: bool,
 }
 
 impl CaseResult {
@@ -74,6 +78,7 @@ impl CaseResult {
             output: String::new(),
             message: None,
             earlier: Vec::new(),
+            whole: false,
         }
     }
 }

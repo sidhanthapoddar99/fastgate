@@ -115,6 +115,10 @@ impl CommandRunner<'_> {
             exit: ended.exit,
             killed: ended.killed,
             report,
+            // Any exit code may mean a failed case, but a signal fast-gate did not send means
+            // the command did not end on its own.
+            crashed: ended.exit.is_none() && !ended.killed,
+            unreadable: None,
         })
     }
 
@@ -133,6 +137,7 @@ impl CommandRunner<'_> {
             _ => Reported::Failed,
         };
         let mut whole = CaseResult::new(Self::whole(ctx.target), reported, Some(ended.wall));
+        whole.whole = true;
         if reported != Reported::Passed {
             whole.message = Some(match ended.exit {
                 Some(c) => format!("the command exited {c}"),
@@ -145,6 +150,9 @@ impl CommandRunner<'_> {
             exit: ended.exit,
             killed: ended.killed,
             report: Some(vec![whole]),
+            // The command's exit, a signal's included, is its one case's result.
+            crashed: false,
+            unreadable: None,
         })
     }
 }

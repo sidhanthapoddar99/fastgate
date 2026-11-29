@@ -66,6 +66,9 @@ pub struct TargetRow {
 pub struct CaseRow {
     pub target: String,
     pub case_id: String,
+    /// The row stands for a whole command with no report, so it never shares a key with a
+    /// reported case of the same name.
+    pub whole: bool,
     /// 1 for the first attempt.
     pub attempt: u32,
     /// `passed`, `failed`, `not_run` or `unjudged`.
@@ -83,6 +86,8 @@ pub struct CaseRow {
 pub struct CaseStats {
     pub target: String,
     pub case_id: String,
+    /// The case is a whole command with no report.
+    pub whole: bool,
     #[serde(flatten)]
     pub stats: Stats,
     /// The status of the newest attempt.

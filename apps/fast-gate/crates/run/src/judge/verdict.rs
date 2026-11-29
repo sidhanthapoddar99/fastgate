@@ -10,9 +10,8 @@ use crate::case::{CaseId, CaseResult, Reported};
 use crate::contract::RunEnd;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use faults::{count_faults, end_faults};
-use rows::{case, one_row_each, rows};
+use rows::{by_case, case, rows};
 use serde::Serialize;
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// A case's judged status. These four, and no `skipped`, because a case either proved something
@@ -111,18 +110,14 @@ pub fn judge(i: &Inputs<'_>) -> Verdict {
         .flatten()
         .filter(|r| r.reported == Reported::Skipped && !i.selected.contains(&r.id))
         .count();
-    if i.selected.is_empty() {
-        return nothing_selected(i, skipped);
-    }
     let mut diags = Vec::new();
     let results = rows(i, &mut diags);
-    let by_id = match one_row_each(i.target, results, i.selected) {
-        Ok(map) => map,
-        Err(d) => {
-            diags.push(*d);
-            BTreeMap::new()
-        }
-    };
+    // A report that contradicts itself is a fault even when it selects nothing, such as one whose
+    // every row is a skip.
+    let by_id = by_case(i.target, results, i.selected, &mut diags);
+    if i.selected.is_empty() {
+        return nothing_selected(i, skipped, diags);
+    }
     let cases: Vec<Judged> = i
         .selected
         .iter()
@@ -139,29 +134,24 @@ pub fn judge(i: &Inputs<'_>) -> Verdict {
     }
 }
 
-/// The verdict of a target that selected no case. With no report there is nothing to say there
-/// were no cases, so a missing report is could-not-run.
-fn nothing_selected(i: &Inputs<'_>, skipped: usize) -> Verdict {
-    let (c, status, what) = match (&i.end.report, i.wants_report) {
-        (None, true) => (
-            &code::NO_REPORT,
-            TargetStatus::NotRun,
-            "the runner wrote no report",
-        ),
-        _ => (
+/// The verdict of a target that selected no case: no tests, unless the runner ended badly or its
+/// report is missing or contradicts itself, which says nothing about whether there were cases.
+fn nothing_selected(i: &Inputs<'_>, skipped: usize, mut diags: Vec<Diagnostic>) -> Verdict {
+    end_faults(i, &[], &mut diags);
+    let status = if diags.is_empty() {
+        diags.push(Diagnostic::error(
             &code::NO_TESTS,
-            TargetStatus::NoTests,
-            "it selected no test case",
-        ),
+            format!("target `{}`: it selected no test case", i.target),
+        ));
+        TargetStatus::NoTests
+    } else {
+        TargetStatus::NotRun
     };
     Verdict {
         cases: Vec::new(),
         skipped,
         status,
-        diagnostics: vec![Diagnostic::error(
-            c,
-            format!("target `{}`: {what}", i.target),
-        )],
+        diagnostics: diags,
     }
 }
 

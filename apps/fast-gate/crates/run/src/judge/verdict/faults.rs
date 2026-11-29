@@ -1,6 +1,7 @@
 //! The faults of a target's verdict: one per kind of case that did not pass, and those of how its
 //! runner ended.
 
+use super::rows::failing;
 use super::{CaseStatus, Inputs, Judged, Why};
 use fast_gate_diag::{Code, Diagnostic, codes::run as code};
 
@@ -69,27 +70,33 @@ pub(super) fn count_faults(t: &str, cases: &[Judged], diags: &mut Vec<Diagnostic
     }
 }
 
-/// The faults in how the runner ended. A kill that stopped a case the report already names as
-/// timed out is that case's result. Any other kill cut work short, so nothing the run reported
-/// can stand for a whole result. A runner that failed while every case passed disagrees with its
-/// own report.
+/// The faults in how the runner ended. Only a whole command stopped at its own cap has the kill
+/// as its result; any other kill cut work short that its report may not hold, even when a case
+/// had timed out before it. The runner's exit is read against what the cases reported, not how
+/// they were judged, because a case over its budget still passed as far as the runner knows: a
+/// runner that failed while no case it reported failed did not end the way its report says.
 pub(super) fn end_faults(i: &Inputs<'_>, cases: &[Judged], diags: &mut Vec<Diagnostic>) {
     let t = i.target;
-    let timed_out = cases.iter().any(|c| c.why == Some(Why::TimedOut));
-    if i.end.killed && !timed_out {
+    let own_cap = matches!(cases, [c] if c.result.whole && c.why == Some(Why::TimedOut));
+    if i.end.killed && !own_cap {
         diags.push(Diagnostic::error(
             &code::INTERRUPTED,
             format!("target `{t}`: its process tree was killed at its time cap"),
         ));
     }
-    let all_passed = cases.iter().all(|c| c.status == CaseStatus::Passed);
-    if all_passed && i.end.exit != Some(0) && !i.end.killed {
-        let how = i.end.exit.map_or("was killed by a signal".to_owned(), |c| {
-            format!("exited {c}")
-        });
+    let how = i.end.exit.map_or("was killed by a signal".to_owned(), |c| {
+        format!("exited {c}")
+    });
+    let none_failed = !cases.iter().any(|c| failing(&c.result));
+    if i.end.crashed {
         diags.push(Diagnostic::error(
             &code::EXIT_DISAGREES,
-            format!("target `{t}`: the runner {how}, but every selected case passed"),
+            format!("target `{t}`: the runner {how}, which is no test result"),
+        ));
+    } else if none_failed && i.end.exit != Some(0) && !i.end.killed {
+        diags.push(Diagnostic::error(
+            &code::EXIT_DISAGREES,
+            format!("target `{t}`: the runner {how}, but it reported no failed case"),
         ));
     }
 }

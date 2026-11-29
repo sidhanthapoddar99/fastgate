@@ -72,15 +72,16 @@ CREATE INDEX target_run_by_target ON target_run (target);
 CREATE TABLE case_run (
   run_id TEXT NOT NULL REFERENCES run (id) ON DELETE CASCADE,
   target TEXT NOT NULL,
+  whole INTEGER NOT NULL,
   case_id TEXT NOT NULL,
   attempt INTEGER NOT NULL,
   status TEXT NOT NULL,
   duration_ns INTEGER,
   cpu_ns INTEGER,
   peak_bytes INTEGER,
-  PRIMARY KEY (run_id, target, case_id, attempt)
+  PRIMARY KEY (run_id, target, whole, case_id, attempt)
 ) STRICT;
-CREATE INDEX case_run_by_case ON case_run (target, case_id);
+CREATE INDEX case_run_by_case ON case_run (target, whole, case_id);
 ";
 
 /// The two numbers of a store.

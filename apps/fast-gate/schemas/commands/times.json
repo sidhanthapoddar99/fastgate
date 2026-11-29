@@ -46,6 +46,7 @@
       "required": [
         "target",
         "case_id",
+        "whole",
         "runs",
         "last_ms",
         "previous_ms",
@@ -60,6 +61,10 @@
         },
         "case_id": {
           "type": "string"
+        },
+        "whole": {
+          "type": "boolean",
+          "description": "The case is a whole command with no report, its ID the target's name, never one of its reported cases."
         },
         "runs": {
           "type": "integer",

@@ -141,3 +141,39 @@ fn a_report_that_contradicts_itself_beside_a_passing_case_is_exit_3() {
         assert_eq!(exit, 3, "{cases}: {doc}");
     }
 }
+
+#[test]
+fn a_whole_command_and_a_reported_case_of_its_name_keep_separate_histories() {
+    let s = Sample::new();
+    let whole = s.dir.path().join("whole.toml");
+    std::fs::write(
+        &whole,
+        "[target.j]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+    )
+    .expect("write");
+    let whole = whole.to_str().expect("UTF-8");
+    let (doc, out) = s.json(&["run", "--config", whole]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let (doc, exit) = run(&s, &report("<testcase name=\"j\" time=\"0.01\"/>"));
+    assert_eq!(exit, 0, "{doc}");
+    let (times, out) = s.json(&["times", "j", "--config", whole]);
+    assert_eq!(code(&out), 0, "{times}");
+    let cases = times["cases"].as_array().expect("cases");
+    assert_eq!(cases.len(), 2, "two histories, not one: {times}");
+    assert!(cases.iter().all(|c| c["runs"] == 1), "{times}");
+}
+
+#[test]
+fn a_report_with_a_failure_from_a_command_killed_by_a_signal_is_exit_3() {
+    let s = Sample::new();
+    let script = format!(
+        "{}; kill -KILL $$",
+        report("<testcase name=\"a\" time=\"0.01\"><failure>no</failure></testcase>")
+    );
+    let (doc, exit) = run(&s, &script);
+    assert_eq!(exit, 3, "the crash is not explained by the failure: {doc}");
+    assert_eq!(
+        doc["targets"][0]["status"], "failed",
+        "the failure stands: {doc}"
+    );
+}

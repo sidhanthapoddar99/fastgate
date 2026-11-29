@@ -21,7 +21,7 @@ pub const STATE_FORMAT: u32 = 1;
 
 /// The oldest format that can use a home this build writes. It never rises: a breaking change never
 /// alters an existing file or folder in place, but uses new names beside the old, such as
-/// `store-v2.sqlite`, so every older build keeps working with what it knows.
+/// `store-v3.sqlite`, so every older build keeps working with what it knows.
 pub const OLDEST_USABLE: u32 = 1;
 
 /// The most bytes a valid file holds: two ten-digit numbers, a space and a newline.

@@ -88,12 +88,18 @@ impl Runner for NextestRunner<'_> {
             return Err(fault::no_tool(ctx, ended.exit));
         }
         let cases = self.cases(&pass, &ended, &stream)?;
+        let (report, unreadable) = match report(ctx, &files) {
+            Ok(r) => (r, None),
+            Err(why) => (None, Some(why)),
+        };
         Ok(Executed {
             inventory: Inventory { cases },
             end: RunEnd {
                 exit: ended.exit,
                 killed: ended.killed,
-                report: report(ctx, &files)?,
+                report,
+                unreadable,
+                crashed: !ended.killed && !matches!(ended.exit, Some(0 | TEST_RUN_FAILED)),
             },
             tool: files.version(),
             warnings,
@@ -253,11 +259,8 @@ fn read_list(files: &Files) -> Result<list::Listed, String> {
     list::parse(&text)
 }
 
-/// The JUnit report, or `None` when the run wrote none.
-fn report(
-    ctx: &RunCtx<'_>,
-    files: &Files,
-) -> fast_gate_diag::Result<Option<Vec<crate::case::CaseResult>>> {
+/// The JUnit report, `None` when the run wrote none, or why it could not be read.
+fn report(ctx: &RunCtx<'_>, files: &Files) -> Result<Option<Vec<crate::case::CaseResult>>, String> {
     junit::read_kept(&files.junit, &|xml| ctx.launcher.redact_xml(xml))
-        .map_err(|e| fault::no_report(ctx, &format!("the JUnit report: {e}")))
+        .map_err(|e| format!("the JUnit report {}: {e}", files.junit.display()))
 }

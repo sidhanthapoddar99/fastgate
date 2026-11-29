@@ -3,7 +3,7 @@
 use super::{CaseStatus, Inputs, Judged, Why};
 use crate::case::{CaseId, CaseResult, Reported};
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 /// The rows the cases are judged from: the report, or the streamed results when the runner keeps
@@ -12,9 +12,13 @@ pub(super) fn rows<'a>(i: &Inputs<'a>, diags: &mut Vec<Diagnostic>) -> &'a [Case
     match (&i.end.report, i.wants_report) {
         (Some(report), _) => report.as_slice(),
         (None, true) => {
+            let why = match &i.end.unreadable {
+                Some(why) => format!("its report could not be read: {why}"),
+                None => "the runner wrote no report".to_owned(),
+            };
             diags.push(Diagnostic::error(
                 &code::NO_REPORT,
-                format!("target `{}`: the runner wrote no report", i.target),
+                format!("target `{}`: {why}", i.target),
             ));
             i.streamed
         }
@@ -22,33 +26,62 @@ pub(super) fn rows<'a>(i: &Inputs<'a>, diags: &mut Vec<Diagnostic>) -> &'a [Case
     }
 }
 
-/// The results by case, when each selected case has at most one row and every row that is not a
-/// skip belongs to a selected case; else the error that says which does not.
-pub(super) fn one_row_each<'r>(
+/// The row each selected case is judged from. Two rows for one case, or a row that is not a skip
+/// for a case that was not selected, contradict the report: each such case gets a fault, exit 3,
+/// that names it, and every other case keeps its row. A contested case keeps a failing row,
+/// because a failure already reported must not vanish; else it has no result.
+pub(super) fn by_case<'r>(
     target: &str,
     results: &'r [CaseResult],
     selected: &[CaseId],
-) -> Result<BTreeMap<&'r CaseId, &'r CaseResult>, Box<Diagnostic>> {
-    let chosen: std::collections::BTreeSet<&CaseId> = selected.iter().collect();
-    let mut map = BTreeMap::new();
+    diags: &mut Vec<Diagnostic>,
+) -> BTreeMap<&'r CaseId, &'r CaseResult> {
+    let chosen: BTreeSet<&CaseId> = selected.iter().collect();
+    let mut seen: BTreeMap<&CaseId, Vec<&CaseResult>> = BTreeMap::new();
     for r in results {
-        if map.insert(&r.id, r).is_some() {
-            return Err(Box::new(Diagnostic::error(
-                &code::REPORT_DISAGREES,
-                format!("target `{target}`: the report holds case `{}` twice", r.id),
-            )));
+        seen.entry(&r.id).or_default().push(r);
+    }
+    let (mut twice, mut unselected) = (Vec::new(), Vec::new());
+    let mut map = BTreeMap::new();
+    for (id, rows) in seen {
+        if let [r] = rows[..] {
+            if r.reported == Reported::Skipped || chosen.contains(id) {
+                map.insert(id, r);
+            } else {
+                unselected.push(id);
+            }
+            continue;
         }
-        if r.reported != Reported::Skipped && !chosen.contains(&r.id) {
-            return Err(Box::new(Diagnostic::error(
-                &code::REPORT_DISAGREES,
-                format!(
-                    "target `{target}`: the report holds case `{}`, which was not selected",
-                    r.id
-                ),
-            )));
+        twice.push(id);
+        if let Some(f) = rows.iter().find(|r| failing(r)) {
+            map.insert(id, *f);
         }
     }
-    Ok(map)
+    for (ids, what) in [(twice, "twice"), (unselected, "though not selected")] {
+        if !ids.is_empty() {
+            diags.push(Diagnostic::error(
+                &code::REPORT_DISAGREES,
+                format!("target `{target}`: the report holds {} {what}", named(&ids)),
+            ));
+        }
+    }
+    map
+}
+
+/// Whether the runner reported the case as not passing.
+pub(super) fn failing(r: &CaseResult) -> bool {
+    matches!(r.reported, Reported::Failed | Reported::TimedOut)
+}
+
+/// Up to five case IDs, and how many more.
+fn named(ids: &[&CaseId]) -> String {
+    let shown: Vec<String> = ids.iter().take(5).map(|id| format!("`{id}`")).collect();
+    let more = ids.len().saturating_sub(5);
+    let one = if ids.len() == 1 { "case" } else { "cases" };
+    match more {
+        0 => format!("{one} {}", shown.join(", ")),
+        n => format!("{one} {} and {n} more", shown.join(", ")),
+    }
 }
 
 pub(super) fn case(

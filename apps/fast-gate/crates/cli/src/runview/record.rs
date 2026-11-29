@@ -57,6 +57,7 @@ fn attempts(target: &str, c: &fast_gate_run::verdict::Judged) -> Vec<CaseRow> {
     let row = |attempt: usize, status: &str, duration| CaseRow {
         target: target.to_owned(),
         case_id: c.result.id.0.clone(),
+        whole: c.result.whole,
         attempt: u32::try_from(attempt).unwrap_or(u32::MAX),
         status: status.to_owned(),
         duration,

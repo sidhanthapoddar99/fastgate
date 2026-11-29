@@ -17,17 +17,33 @@ fn names(doc: &Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// A config with one step that appends to `count` and exits `exit`, and two targets that need it.
+/// A config with one step that appends to `count`, leaves its marker and exits `exit`, and two
+/// targets that need it, each of which fails unless the step's marker is there and leaves a marker
+/// of its own.
 fn needing(s: &Sample, count: &Path, exit: u8) -> String {
-    let path = s.dir.path().join("steps.toml");
+    let dir = s.dir.path();
+    let path = dir.join("steps.toml");
+    let target = |t: &str| {
+        format!(
+            "[target.{t}]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"test -f '{}' && touch '{}'\"]\nneeds = [\"prep\"]\n",
+            dir.join("prep.done").display(),
+            dir.join(format!("{t}.done")).display()
+        )
+    };
     let text = format!(
-        "[step.prep]\ncommand = [\"sh\", \"-c\", \"echo ran >> '{}'; exit {exit}\"]\n\n\
-         [target.a]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"prep\"]\n\n\
-         [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"prep\"]\n",
-        count.display()
+        "[step.prep]\ncommand = [\"sh\", \"-c\", \"echo ran >> '{}'; touch '{}'; exit {exit}\"]\n\n{}\n{}",
+        count.display(),
+        dir.join("prep.done").display(),
+        target("a"),
+        target("b"),
     );
     std::fs::write(&path, text).expect("write");
     path.to_str().expect("UTF-8").to_owned()
+}
+
+/// Whether target `t` ran and left its marker.
+fn ran(s: &Sample, t: &str) -> bool {
+    s.dir.path().join(format!("{t}.done")).exists()
 }
 
 fn runs(count: &Path) -> usize {
@@ -45,6 +61,10 @@ fn a_step_two_targets_need_runs_once_before_them() {
     assert_eq!(names(&doc, "steps"), ["prep"]);
     assert_eq!(doc["steps"][0]["passed"], true);
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    assert!(
+        ran(&s, "a") && ran(&s, "b"),
+        "both ran after the step: {doc}"
+    );
 }
 
 #[test]
@@ -55,6 +75,7 @@ fn a_failed_step_keeps_every_target_that_needs_it_from_running() {
     let (doc, out) = s.json(&["run", "--config", &config]);
     assert_eq!(code(&out), 3, "{doc}");
     assert_eq!(runs(&count), 1, "a failed step is not tried again: {doc}");
+    assert!(!ran(&s, "a") && !ran(&s, "b"), "neither ran: {doc}");
     assert_eq!(doc["steps"][0]["passed"], false);
     for t in doc["targets"].as_array().expect("targets") {
         assert_eq!(t["status"], "not_run", "{doc}");
@@ -99,4 +120,46 @@ fn run_changed_runs_exactly_the_targets_plan_names() {
         !mark("web").exists(),
         "a target the change does not reach never runs"
     );
+}
+
+#[test]
+fn a_step_and_a_target_whose_names_could_meet_keep_their_own_transcripts() {
+    let s = Sample::new();
+    let path = s.dir.path().join("logs.toml");
+    std::fs::write(
+        &path,
+        "[step.build]\ncommand = [\"echo\", \"from-the-step\"]\n\n\
+         [target.step-build]\nrunner = \"command\"\ncommand = [\"echo\", \"from-the-target\"]\nneeds = [\"build\"]\n",
+    )
+    .expect("write");
+    let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let read = |v: &Value| std::fs::read_to_string(v.as_str().expect("a log")).expect("the log");
+    let step = read(&doc["steps"][0]["log"]);
+    let target = read(&doc["targets"][0]["log"]);
+    assert!(
+        step.contains("from-the-step") && !step.contains("from-the-target"),
+        "{step}"
+    );
+    assert!(
+        target.contains("from-the-target") && !target.contains("from-the-step"),
+        "{target}"
+    );
+}
+
+#[test]
+fn a_later_target_whose_log_cannot_be_made_leaves_the_earlier_result_standing() {
+    let s = Sample::new();
+    let path = s.dir.path().join("logs.toml");
+    // `a` puts a folder where `b`'s log goes, in the newest run folder, its own run's.
+    std::fs::write(
+        &path,
+        "[target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/runs/*/*/ | head -1); mkdir \\\"${d}b.log\\\"\"]\n\n\
+         [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+    )
+    .expect("write");
+    let (doc, out) = s.json(&["run", "a", "b", "--config", path.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
+    assert_eq!(doc["targets"][1]["status"], "not_run", "{doc}");
 }

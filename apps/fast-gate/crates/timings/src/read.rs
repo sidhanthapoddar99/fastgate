@@ -60,18 +60,19 @@ pub fn case_stats(
 ) -> fast_gate_diag::Result<Vec<CaseStats>> {
     let rows = query(
         reader,
-        "SELECT c.target, c.case_id, c.status, c.duration_ns FROM case_run c
+        "SELECT c.target, c.whole, c.case_id, c.status, c.duration_ns FROM case_run c
          JOIN run r ON r.id = c.run_id
          WHERE r.project = ?1 AND (?2 = '' OR c.target = ?2)
          ORDER BY r.started_ms DESC, r.id DESC, c.attempt DESC",
         &[project, target.unwrap_or("")],
         |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<i64>>(3)?,
-            ))
+            Ok(Row {
+                target: row.get(0)?,
+                whole: row.get(1)?,
+                case_id: row.get(2)?,
+                status: row.get(3)?,
+                ns: row.get(4)?,
+            })
         },
     )?;
     let mut all = by_case(rows);
@@ -82,26 +83,36 @@ pub fn case_stats(
 /// Each case's stats from its rows, newest first. The newest row gives the last status; only a
 /// passed case's time says how long the case takes, because a failed one may stop early and a
 /// timed-out one stops at its cap. A case that never passed has no stats and is left out.
-fn by_case(rows: Vec<(String, String, String, Option<i64>)>) -> Vec<CaseStats> {
-    let mut cases: BTreeMap<(String, String), (String, Vec<Duration>)> = BTreeMap::new();
-    for (t, case, status, ns) in rows {
-        let passed = status == "passed";
+fn by_case(rows: Vec<Row>) -> Vec<CaseStats> {
+    let mut cases: BTreeMap<(String, bool, String), (String, Vec<Duration>)> = BTreeMap::new();
+    for r in rows {
+        let passed = r.status == "passed";
         let entry = cases
-            .entry((t, case))
-            .or_insert_with(|| (status, Vec::new()));
-        entry.1.extend(ns.filter(|_| passed).map(nanos));
+            .entry((r.target, r.whole, r.case_id))
+            .or_insert_with(|| (r.status, Vec::new()));
+        entry.1.extend(r.ns.filter(|_| passed).map(nanos));
     }
     cases
         .into_iter()
-        .filter_map(|((target, case_id), (last_status, times))| {
+        .filter_map(|((target, whole, case_id), (last_status, times))| {
             Some(CaseStats {
                 target,
                 case_id,
+                whole,
                 stats: Stats::of(&times)?,
                 last_status,
             })
         })
         .collect()
+}
+
+/// One attempt of a case as the store holds it.
+struct Row {
+    target: String,
+    whole: bool,
+    case_id: String,
+    status: String,
+    ns: Option<i64>,
 }
 
 fn query<T>(
@@ -165,6 +176,7 @@ mod tests {
         CaseRow {
             target: "t".into(),
             case_id: id.into(),
+            whole: false,
             attempt: 1,
             status: "passed".into(),
             duration: Some(Duration::from_millis(ms)),

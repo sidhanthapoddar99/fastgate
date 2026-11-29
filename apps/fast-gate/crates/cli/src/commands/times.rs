@@ -109,7 +109,7 @@ fn text(shown: &[&CaseStats]) -> String {
             c.stats.runs,
             c.last_status,
             c.target,
-            c.case_id,
+            if c.whole { "(the whole command)" } else { &c.case_id },
         ));
     }
     body

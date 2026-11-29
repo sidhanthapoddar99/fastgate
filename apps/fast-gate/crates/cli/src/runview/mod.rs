@@ -169,6 +169,7 @@ pub fn priorities(
         cases.sort_by(|a, b| b.stats.p95_ms.total_cmp(&a.stats.p95_ms));
         let top: Vec<(CaseId, i32)> = cases
             .into_iter()
+            .filter(|c| !c.whole)
             .take(SLOW_FIRST)
             .zip((1..=100).rev())
             .map(|(c, p)| (CaseId(c.case_id), p))
