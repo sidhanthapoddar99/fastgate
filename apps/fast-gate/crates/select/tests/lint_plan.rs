@@ -200,3 +200,39 @@ fn the_full_run_is_every_default_unit_of_the_rung() {
     let all = for_rung(c.model(), full(&c).expect("full"), Rung::Lint);
     assert_eq!(names(&all), ["tools-lint", "web-oxlint"]);
 }
+
+#[test]
+fn an_ignored_path_with_only_check_readers_does_not_change_the_test_plan() {
+    let base = || M::new().ignore(&["docs/**"], &[]);
+    let plain = base().compile();
+    let with = reading(base(), "docs-lint", Rung::Lint, &["docs/**"]).compile();
+    let changes = &["docs/a.md"];
+    let test = for_rung(with.model(), plan(&with, changes), Rung::Test);
+    assert_eq!(test, plan(&plain, changes));
+    let lint = for_rung(with.model(), plan(&with, changes), Rung::Lint);
+    assert_eq!(lint.outcome, Outcome::Selected);
+    assert_eq!(names(&lint), ["docs-lint"]);
+}
+
+#[test]
+fn a_follower_of_a_direct_default_set_retains_its_trigger() {
+    let c = M::new()
+        .owner(&["shared/**"], "group")
+        .selects("group", &["@default"])
+        .target("web")
+        .unit(
+            "wide-lint",
+            Rung::Lint,
+            SelectionKind::Affected,
+            &["@default"],
+        )
+        .compile();
+    let p = for_rung(c.model(), plan(&c, &["shared/data"]), Rung::Lint);
+    assert_eq!(names(&p), ["wide-lint"]);
+    assert_eq!(
+        p.run[0].reasons[0].why,
+        Why::Follows {
+            name: "@default".into()
+        }
+    );
+}

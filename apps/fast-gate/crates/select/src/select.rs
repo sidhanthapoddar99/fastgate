@@ -44,7 +44,7 @@ pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagno
     let fallback: Vec<Reason> = traces
         .iter()
         .zip(&by_path)
-        .filter_map(|(t, picked)| fallback_reason(t, *picked))
+        .filter_map(|(t, picked)| fallback_reason(model, t, *picked))
         .collect();
     if !fallback.is_empty() {
         return fall_back(model, fallback, (reasons, reached), traces);
@@ -227,7 +227,7 @@ fn empty(
 /// counts. An owned path counts when its owner reaches no selectable target, and an ignored path
 /// counts when targets read it but none of them is selectable, because each was meant to select
 /// something and selects nothing, so the rules are wrong.
-fn fallback_reason(t: &PathTrace, picked: bool) -> Option<Reason> {
+fn fallback_reason(model: &Model, t: &PathTrace, picked: bool) -> Option<Reason> {
     let why = match &t.fate {
         Fate::Unowned => Why::Unowned,
         Fate::OutsideRoot => Why::OutsideRoot,
@@ -236,7 +236,7 @@ fn fallback_reason(t: &PathTrace, picked: bool) -> Option<Reason> {
             rule: rule.clone(),
             owner: Some(owner.clone()),
         },
-        Fate::Ignored { rule } if !t.readers.is_empty() => Why::NoTargetReached {
+        Fate::Ignored { rule } if test_readers(model, t).next().is_some() => Why::NoTargetReached {
             rule: rule.clone(),
             owner: None,
         },
@@ -316,8 +316,8 @@ fn pick(model: &Model, traces: &[PathTrace]) -> Picked {
     };
     let mut reaches: HashMap<&str, Reach> = HashMap::new();
     for t in traces {
-        let mut found = read_reasons(t);
-        let mut names: Vec<&str> = t.readers.iter().map(|(n, _)| n.as_str()).collect();
+        let mut found = read_reasons(model, t);
+        let mut names: Vec<&str> = test_readers(model, t).map(|(n, _)| n.as_str()).collect();
         if let Fate::Owned { rule, owner } = &t.fate {
             let r = reaches
                 .entry(owner.as_str())
@@ -353,10 +353,18 @@ fn reached_names(r: &Reach) -> impl Iterator<Item = &str> {
         .map(String::as_str)
 }
 
-/// Step 1: each target that reads the path.
-fn read_reasons(t: &PathTrace) -> Vec<(String, Reason)> {
+fn test_readers<'a>(
+    model: &'a Model,
+    t: &'a PathTrace,
+) -> impl Iterator<Item = &'a (String, crate::Pattern)> {
     t.readers
         .iter()
+        .filter(|(name, _)| model.targets[name].rung == Rung::Test)
+}
+
+/// Step 1: each target that reads the path.
+fn read_reasons(model: &Model, t: &PathTrace) -> Vec<(String, Reason)> {
+    test_readers(model, t)
         .map(|(target, pattern)| {
             let why = Why::Reads {
                 pattern: pattern.clone(),

@@ -14,8 +14,7 @@ pub struct Reach {
     /// Targets a `selects` group picked, with that group. They are not followed through their own
     /// `reaches`.
     pub direct: BTreeMap<String, String>,
-    /// Groups a `selects` list names. A group runs nothing, so it picks no target, but a check unit
-    /// may follow it, so it is reached.
+    /// Groups and `@default` named by a `selects` list. Check units can follow these names.
     pub named: BTreeSet<String>,
 }
 
@@ -69,7 +68,9 @@ pub fn reach(model: &Model, owner: &str) -> Reach {
             match &group.edges {
                 GroupEdges::Reaches(names) => follow.extend(names.iter().map(|n| n.name.clone())),
                 GroupEdges::Selects(names) => {
-                    let groups = names.iter().filter(|n| model.groups.contains_key(&n.name));
+                    let groups = names
+                        .iter()
+                        .filter(|n| n.name == DEFAULT_SET || model.groups.contains_key(&n.name));
                     out.named.extend(groups.map(|n| n.name.clone()));
                     for picked in selected_targets(model, names) {
                         out.direct

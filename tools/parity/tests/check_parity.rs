@@ -237,8 +237,11 @@ fn explained(
                 || got.plan.reached.contains_key(*n) && compiled.model().groups.contains_key(*n)
         })
         .collect();
-    let extra =
-        |n: &&str| extra_tests.contains(*n) || only_through(compiled, &got.plan, n, extra_tests);
+    let extra = |n: &&str| {
+        extra_tests.contains(*n)
+            || (compiled.model().groups.contains_key(*n)
+                && only_through(compiled, &got.plan, n, extra_tests))
+    };
     !brought.is_empty() && brought.iter().all(extra)
 }
 
@@ -300,4 +303,56 @@ fn a_wrong_mapping_is_seen() {
         !found.is_empty(),
         "a mapping that drops platform-api must differ from Studio"
     );
+}
+
+#[test]
+fn a_wrong_mapping_on_a_direct_test_is_not_excused() {
+    use fast_gate_select::model::Group;
+    use fast_gate_select::{GroupEdges, Model, Rule, RuleAction, RuleOrigin};
+
+    let source = Location::file("fast-gate.toml");
+    let rule = Rule {
+        paths: vec![Pattern {
+            glob: "web/**".into(),
+            source: source.clone(),
+        }],
+        except: Vec::new(),
+        action: RuleAction::Owner("web-group".into()),
+        origin: RuleOrigin::Explicit,
+        source: source.clone(),
+    };
+    let group = Group {
+        edges: GroupEdges::Selects(vec![name("web")]),
+        description: None,
+        source,
+    };
+    let mut web = unit_for(
+        "web",
+        &["web".into()],
+        &["web"].into(),
+        &BTreeSet::new(),
+        Rung::Lint,
+        check_target,
+    )
+    .expect("web");
+    let wrong = web.clone();
+    web.rung = Rung::Test;
+    web.follows.clear();
+    let model = Model {
+        rules: vec![rule],
+        groups: [("web-group".into(), group)].into(),
+        targets: [("web".into(), web), ("wrong lint".into(), wrong)].into(),
+        ..Model::default()
+    };
+    let compiled = Compiled::new(model).expect("valid model");
+    let got = fast_gate(&compiled, Rung::Lint, &["web/main.ts".into()]);
+    assert_eq!(got.tests, ["web".to_owned()].into());
+    assert!(got.units.contains("wrong lint"));
+    assert!(!explained(
+        "wrong lint",
+        &compiled,
+        &BTreeSet::new(),
+        &got,
+        &BTreeSet::new()
+    ));
 }

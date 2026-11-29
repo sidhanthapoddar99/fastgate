@@ -50,9 +50,15 @@ pub const SPEC: Spec = Spec {
         ],
         related: &["check", "help selection"],
         exit_codes: &[
-            (0, "the plan was made; the text and `run_exit` say what a run would exit"),
+            (
+                0,
+                "the plan was made; the text and `run_exit` say what a run would exit",
+            ),
             (2, "a config error, an unknown ref, or no merge base"),
-            (3, "git failed, so the changes are unknown; the plan must run every default target and the config has none (FG4020); or a lint, format or typecheck rung has no unit that follows a target or group (FG9014)"),
+            (
+                3,
+                "git failed, so the changes are unknown; the plan must run every default target and the config has none (FG4020); or a lint, format or typecheck rung has no unit that follows a target or group (FG9014)",
+            ),
         ],
         schema: Some(include_str!("../../../../schemas/commands/plan.json")),
         env: None,
@@ -116,16 +122,19 @@ fn rung(m: &ArgMatches) -> Rung {
 /// `Err` when a check rung has no unit that follows or reads anything: no change could select one,
 /// and the empty plan would read as a pass.
 fn plannable(compiled: &Compiled, rung: Rung, word: &str) -> Result<(), Failure> {
-    let selectable = compiled
-        .model()
-        .targets
-        .values()
-        .any(|t| t.rung == rung && (!t.follows.is_empty() || !t.reads.is_empty()));
+    let selectable = compiled.model().targets.values().any(|t| {
+        t.rung == rung
+            && t.selection != fast_gate_select::SelectionKind::OptIn
+            && (!t.follows.is_empty() || !t.reads.is_empty())
+    });
     if rung == Rung::Test || selectable {
         return Ok(());
     }
-    let why = format!("the config loads no {word} unit that `follows` a target or group, so no change can select one and the plan could not be made");
-    Err(Failure::from(Diagnostic::error(&lint_code::NO_CHECK_CONFIG, why)))
+    let why = format!("the config loads no selectable {word} unit with `follows` or `reads`");
+    Err(Failure::from(Diagnostic::error(
+        &lint_code::NO_CHECK_CONFIG,
+        why,
+    )))
 }
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -199,7 +208,11 @@ fn follow_up(first: &PathTrace, depth: usize, rung: &str) -> String {
     } else {
         first.path.clone()
     };
-    let on = if rung == "test" { String::new() } else { format!(" --rung {rung}") };
+    let on = if rung == "test" {
+        String::new()
+    } else {
+        format!(" --rung {rung}")
+    };
     format!("fast-gate plan --explain {}{on}", quote(&path))
 }
 
@@ -311,7 +324,40 @@ mod tests {
             readers: Vec::new(),
             shadowed: Vec::new(),
         };
-        assert_eq!(follow_up(&trace, 0, "lint"), "fast-gate plan --explain apps/web/a.ts --rung lint");
-        assert_eq!(follow_up(&trace, 0, "test"), "fast-gate plan --explain apps/web/a.ts");
+        assert_eq!(
+            follow_up(&trace, 0, "lint"),
+            "fast-gate plan --explain apps/web/a.ts --rung lint"
+        );
+        assert_eq!(
+            follow_up(&trace, 0, "test"),
+            "fast-gate plan --explain apps/web/a.ts"
+        );
+    }
+    #[test]
+    fn an_opt_in_checker_does_not_make_a_changed_plan_runnable() {
+        use fast_gate_diag::Location;
+        use fast_gate_select::{Model, Pattern, SelectionKind, Target};
+
+        let source = Location::file("fast-gate.toml");
+        let unit = Target {
+            rung: Rung::Lint,
+            selection: SelectionKind::OptIn,
+            tier: Default::default(),
+            reaches: Vec::new(),
+            reads: vec![Pattern {
+                glob: "web/**".into(),
+                source: source.clone(),
+            }],
+            covered_by: Vec::new(),
+            follows: Vec::new(),
+            description: None,
+            source,
+        };
+        let model = Model {
+            targets: [("explicit-lint".into(), unit)].into(),
+            ..Model::default()
+        };
+        let compiled = Compiled::new(model).expect("valid check unit");
+        assert!(plannable(&compiled, Rung::Lint, "lint").is_err());
     }
 }

@@ -3,6 +3,8 @@
 //! [`Compiled::new`] is the one way to get one, so selection never meets a dangling name or a glob
 //! that was never compiled.
 
+mod shape;
+
 use crate::matcher::{PatternSet, RuleMatcher};
 use crate::model::{DEFAULT_SET, GroupEdges, Model, Name, RuleAction};
 use fast_gate_diag::{Diagnostic, Location, codes};
@@ -26,7 +28,7 @@ impl Compiled {
         check_names(&model, &mut faults);
         check_selects(&model, &mut faults);
         check_covers(&model, &mut faults);
-        crate::shape::check(&model, &mut faults);
+        shape::check(&model, &mut faults);
         let rules = RuleMatcher::new(&model.rules, &mut faults);
         let mut reads = BTreeMap::new();
         for (name, target) in &model.targets {

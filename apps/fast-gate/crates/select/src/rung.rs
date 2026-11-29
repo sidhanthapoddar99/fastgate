@@ -15,7 +15,11 @@ use crate::select::split_covered;
 use std::collections::BTreeMap;
 
 /// The plan of `rung` alone.
-pub fn for_rung(model: &Model, plan: Plan, rung: Rung) -> Plan {
+pub fn for_rung(model: &Model, mut plan: Plan, rung: Rung) -> Plan {
+    for path in &mut plan.paths {
+        path.readers
+            .retain(|(name, _)| model.targets[name].rung == rung);
+    }
     if rung == Rung::Test {
         return plan;
     }
@@ -39,6 +43,7 @@ pub fn for_rung(model: &Model, plan: Plan, rung: Rung) -> Plan {
         // Paths changed, but no unit of this rung follows what they reached: nothing to check, and
         // that passes.
         Outcome::Selected if run.is_empty() && covered.is_empty() => Outcome::AllIgnored,
+        Outcome::AllIgnored if !run.is_empty() => Outcome::Selected,
         o => o,
     };
     Plan {
