@@ -70,6 +70,14 @@ impl DeError {
         };
         let source = self.source.clone().unwrap_or_default();
         let mut diag = source.place(Diagnostic::error(code, cause), &self.key);
+        // An unknown key is explained by its table, which lists the keys it takes.
+        let explained = match &self.kind {
+            Kind::UnknownKey { .. } => parent_key(&self.key),
+            _ => &self.key,
+        };
+        if let Some(next) = explain_hint(explained) {
+            diag = diag.next(next);
+        }
         if let Kind::UnknownKey { allowed } = &self.kind {
             let field = self.key.rsplit('.').next().unwrap_or(&self.key);
             if let Some(near) = closest(field, allowed) {
@@ -88,6 +96,16 @@ impl fmt::Display for DeError {
 }
 
 impl std::error::Error for DeError {}
+
+/// The key a dotted key sits in: `target.t.ownz` is in `target.t`; a top-level key in none.
+fn parent_key(key: &str) -> &str {
+    key.rfind('.').map_or("", |i| &key[..i])
+}
+
+/// The command that explains a key, when there is a key to explain.
+pub(crate) fn explain_hint(key: &str) -> Option<String> {
+    (!key.is_empty()).then(|| format!("fast-gate config explain {key}"))
+}
 
 /// What was found, in TOML's words. The user's own value is quoted as written, never passed
 /// through [`toml_words`], so a value such as `"a map"` is not rewritten.

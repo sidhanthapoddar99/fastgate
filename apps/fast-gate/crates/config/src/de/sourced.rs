@@ -34,7 +34,12 @@ impl<T> Sourced<T> {
         code: &'static fast_gate_diag::Code,
         cause: impl fmt::Display,
     ) -> Diagnostic {
-        let diag = Diagnostic::error(code, format!("`{}`: {cause}", self.key));
+        let mut diag = Diagnostic::error(code, format!("`{}`: {cause}", self.key));
+        if code.next.is_none()
+            && let Some(next) = super::error::explain_hint(&self.key)
+        {
+            diag = diag.next(next);
+        }
         self.source.place(diag, &self.key)
     }
 }

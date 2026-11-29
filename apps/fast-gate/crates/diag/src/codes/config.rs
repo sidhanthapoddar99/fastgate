@@ -48,7 +48,7 @@ pub const UNKNOWN_KEY: Code = Code {
     explain: "Every key in a config file must be one fast-gate reads, because a misspelt key would \
 otherwise be ignored and its setting silently lost. The message lists the keys allowed at that place. \
 `fast-gate config explain <key>` describes each one.",
-    next: Some("fast-gate config explain"),
+    next: None,
 };
 
 pub const WRONG_TYPE: Code = Code {
@@ -57,7 +57,7 @@ pub const WRONG_TYPE: Code = Code {
     title: "a config value has the wrong type",
     explain: "The value is a different kind of value from the one the key takes, such as a string where \
 a list of strings belongs. The message names both.",
-    next: Some("fast-gate config explain"),
+    next: None,
 };
 
 pub const MISSING_KEY: Code = Code {
@@ -66,7 +66,7 @@ pub const MISSING_KEY: Code = Code {
     title: "a required config key is missing",
     explain: "The table needs this key and has no default for it, such as `paths` in a `[[rule]]` or \
 `runner` in a target. The location points at the table.",
-    next: Some("fast-gate config explain"),
+    next: None,
 };
 
 pub const BAD_VALUE: Code = Code {
@@ -76,7 +76,7 @@ pub const BAD_VALUE: Code = Code {
     explain: "The value has the right type but is not one the key accepts, such as an unknown `rung` or \
 an empty list where at least one entry is needed. The message lists the allowed values when there is \
 a fixed set.",
-    next: Some("fast-gate config explain"),
+    next: None,
 };
 
 pub const BAD_DURATION: Code = Code {

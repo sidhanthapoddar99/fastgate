@@ -280,3 +280,18 @@ fn the_walk_up_stops_at_the_checkout_root() {
         assert!(load(Find::File(dir.path().join("fast-gate.toml"))).is_ok());
     }
 }
+
+#[test]
+fn every_explain_hint_names_a_key_explain_knows() {
+    let text = "[defaults]\ntier = \"warm\"\nbudgte = \"5s\"\n[[rule]]\npaths = \"a\"\nowner = \"t\"\n\
+                [target.t]\nrunner = \"command\"\nreaches = 1\n[target.\"web.app\"]\nrunner = \"command\"\nownz = []\n";
+    let diags = errors(&[("fast-gate.toml", text)]);
+    let hints: Vec<&str> = diags
+        .iter()
+        .filter_map(|d| d.next.as_deref()?.strip_prefix("fast-gate config explain "))
+        .collect();
+    assert!(hints.len() >= 4, "{diags:#?}");
+    for key in hints {
+        fast_gate_config::explain::explain(key).unwrap_or_else(|e| panic!("{key}: {}", e.cause));
+    }
+}
