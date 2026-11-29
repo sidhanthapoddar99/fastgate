@@ -283,3 +283,13 @@ fn each_distinct_report_assertion_message_reaches_the_failure_log() {
     assert!(text.contains("first detail"));
     assert!(text.contains("second detail"));
 }
+
+#[test]
+fn an_undeclared_entity_cannot_supply_a_passing_case_name() {
+    let sample = Sample::new();
+    let script = report(r#"<testcase name="x&bogus;" time="0.1"/>"#);
+    let (doc, code) = run(&sample, &script);
+    assert_eq!(code, 3, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 0, "{doc}");
+    assert!(doc.to_string().contains("FG6021"), "{doc}");
+}

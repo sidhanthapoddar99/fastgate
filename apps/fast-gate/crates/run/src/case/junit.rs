@@ -128,7 +128,7 @@ impl Doc {
             }
             Event::Text(t) => self.text(&t.xml10_content())?,
             Event::CData(t) => self.text(&t.xml10_content())?,
-            Event::GeneralRef(r) => self.text(&unescape(&format!("&{};", r.into_inner())))?,
+            Event::GeneralRef(r) => self.text(&unescape(&format!("&{};", r.into_inner()))?)?,
             Event::End(e) => {
                 self.depth -= 1;
                 if self.depth == 0 {
@@ -176,7 +176,8 @@ impl Doc {
         let name: &str = name.as_ref();
         let depth = self.depth + usize::from(empty);
         for attribute in e.attributes() {
-            attribute.map_err(|err| err.to_string())?;
+            let attribute = attribute.map_err(|err| err.to_string())?;
+            unescape(&attribute.value)?;
         }
         if self.open.is_some() && depth == self.case_depth + 1 && !case_child(name) {
             return Err(format!("unknown testcase element <{name}>"));
