@@ -143,3 +143,22 @@ fn lint_tests_reports_length_warnings_through_the_command() {
     assert_eq!(unit["findings"][0]["rule"], "test-length", "{doc:#}");
     assert_eq!(unit["findings"][0]["level"], "warning", "{doc:#}");
 }
+
+#[test]
+fn changed_only_sarif_refuses_unchanged_and_staged_deleted_tracked_paths() {
+    let s = sample();
+    let dir = s.dir.path();
+    git(dir, &["rm", "--quiet", "tests/test_gone.py"]);
+    let untouched = "tests/test_a.py";
+    let removed = "tests/test_gone.py";
+    for output in [untouched, removed] {
+        let out = s.run(&["lint-tests", "--changed", "main", "--sarif", output]);
+        assert_eq!(code(&out), 3, "{}", common::stderr(&out));
+        assert!(common::stderr(&out).contains("tracked project path"));
+    }
+    assert_eq!(
+        fs::read_to_string(dir.join(untouched)).expect("source"),
+        LONG_TEST
+    );
+    assert!(!dir.join(removed).exists());
+}

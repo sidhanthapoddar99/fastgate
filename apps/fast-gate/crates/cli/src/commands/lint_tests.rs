@@ -8,6 +8,7 @@ use crate::selection;
 use clap::{Arg, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, ExitClass, codes::cli as cli_code, codes::lint as code};
 use fast_gate_findings::{Summary, report, sarif};
+use fast_gate_git::Repo;
 use fast_gate_testcode::{Settings, run};
 use std::path::{Path, PathBuf};
 
@@ -91,7 +92,7 @@ fn command() -> Command {
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
-    let repo = fast_gate_git::Repo::open(&loaded.root)?;
+    let repo = Repo::open(&loaded.root)?;
     let (files, base) = match m.get_one::<String>("changed") {
         Some(reference) => {
             let changed = repo.changed(reference, |_| false)?;
@@ -106,7 +107,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .filter_map(|layer| layer.file.as_deref())
         .collect::<Vec<_>>();
     if let Some(output) = sarif {
-        refuse_input_destination(output, &loaded.root, &files, &config)?;
+        refuse_input_destination(output, &loaded.root, &repo, &files, &config)?;
     }
     let threads = m.get_one::<u16>("threads").map_or_else(
         || std::thread::available_parallelism().map_or(1, usize::from),
@@ -114,8 +115,8 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     );
     let checked = check_and_report(&loaded.root, &files, &Settings::default(), threads)?;
     if let Some(output) = sarif {
-        refuse_input_destination(output, &loaded.root, &files, &config)?;
-        write_sarif(output, &checked.1)?;
+        let destination = refuse_input_destination(output, &loaded.root, &repo, &files, &config)?;
+        write_sarif(&destination, &checked.1)?;
     }
     Ok(checked
         .0
@@ -165,36 +166,39 @@ fn outcome(results: &[fast_gate_findings::UnitResult]) -> Outcome {
         .diagnostics(failed)
 }
 
-/// The report may replace an existing report, but never a source file selected for this run.
+/// Resolve the output parent and refuse project source names before publication.
 fn refuse_input_destination(
     file: &Path,
     root: &Path,
+    repo: &Repo,
     files: &[String],
     config: &[&Path],
-) -> Result<(), Failure> {
+) -> Result<PathBuf, Failure> {
     let failed = |why: &str| {
         Failure::from(Diagnostic::error(
             &cli_code::OUTPUT,
             format!("--sarif {} {why}", file.display()),
         ))
     };
-    let full = match file.canonicalize() {
-        Ok(path) => path,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let parent = file
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            let parent = parent
-                .canonicalize()
-                .map_err(|_| failed("has an unverified parent directory"))?;
-            parent.join(file.file_name().ok_or_else(|| failed("has no filename"))?)
-        }
-        Err(_) => return Err(failed("could not be inspected")),
-    };
+    let parent = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()
+        .map_err(|_| failed("has an unverified parent directory"))?;
+    let full = parent.join(file.file_name().ok_or_else(|| failed("has no filename"))?);
     let root = root
         .canonicalize()
         .map_err(|_| failed("could not be compared to the project root"))?;
+    if let Ok(relative) = full.strip_prefix(&root)
+        && let Some(relative) = relative.to_str()
+        && repo
+            .protected_paths()?
+            .binary_search_by(|p| p.as_str().cmp(relative))
+            .is_ok()
+    {
+        return Err(failed("names a check input or tracked project path"));
+    }
     let input = files
         .iter()
         .filter(|path| {
@@ -210,7 +214,7 @@ fn refuse_input_destination(
     {
         return Err(failed("names a check input"));
     }
-    Ok(())
+    Ok(full)
 }
 
 /// Writes the log whole or not at all, so a reader never takes part of one for the run.

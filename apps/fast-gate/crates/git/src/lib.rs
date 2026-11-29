@@ -167,6 +167,25 @@ impl Repo {
         Ok(paths)
     }
 
+    /// The index and HEAD both protect project paths from output replacement, including paths
+    /// staged for deletion.
+    pub fn protected_paths(&self) -> fast_gate_diag::Result<Vec<String>> {
+        let mut paths = self.tracked()?;
+        let head = self.git(&["rev-parse", "--verify", "--quiet", "HEAD"], &[1])?;
+        if head.code == Some(0) {
+            let id = line(&head.stdout);
+            let tree = self.git(&["ls-tree", "-r", "--name-only", "-z", &id], &[])?;
+            paths.extend(
+                nul_paths(&tree.stdout)?
+                    .iter()
+                    .filter_map(|p| self.relative(p).map(String::from)),
+            );
+            paths.sort();
+            paths.dedup();
+        }
+        Ok(paths)
+    }
+
     /// Every file under the project root that git tracks or would add, the untracked files its
     /// ignore rules do not exclude, relative to the root and sorted. This is the set a linter
     /// walking the folders finds, because linters skip ignored files too. A tracked file deleted
