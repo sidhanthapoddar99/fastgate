@@ -254,7 +254,13 @@ mod tests {
         assert!(explain("target.\"web.app\".reaches").is_ok());
         assert!(explain("rule[12].paths[0]").is_ok());
         // Only a list takes an index.
-        for key in ["defaults[0].tier", "defaults.tier[0]", "target[0].t.rung"] {
+        for key in [
+            "defaults[0].tier",
+            "defaults.tier[0]",
+            "target[0].t.rung",
+            "rule[0][0].paths",
+            "target.t.command[0][1]",
+        ] {
             assert_eq!(explain(key).expect_err(key).code.id, "FG2030", "{key}");
         }
     }

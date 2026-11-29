@@ -8,8 +8,8 @@ pub struct Step {
 
 /// The dotted key's parts, with array indexes dropped: `rule[0].paths` is `rule`, `paths`. A
 /// part is a bare name of letters, digits, `-`, `_` or a `<name>` or `*` stand-in, or a name in double
-/// quotes; each may be followed by whole-number indexes. Anything else is an error, because a
-/// key read loosely could explain a key the user did not mean.
+/// quotes; each may be followed by one whole-number index, because no key is a list of lists.
+/// Anything else is an error, because a key read loosely could explain a key the user did not mean.
 pub fn steps(key: &str) -> Result<Vec<Step>, String> {
     let mut out = Vec::new();
     let mut rest = key;
@@ -48,15 +48,15 @@ fn segment(text: &str) -> Option<(String, &str)> {
     (end > 0).then(|| (text[..end].to_owned(), &text[end..]))
 }
 
-/// The text after any `[<digits>]` at its start, or `None` for a malformed index.
-fn indexes(mut text: &str) -> Option<&str> {
-    while let Some(inner) = text.strip_prefix('[') {
-        let end = inner.find(']')?;
-        let digits = &inner[..end];
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        text = &inner[end + 1..];
+/// The text after one `[<digits>]` at its start, if there is one, or `None` for a malformed index.
+fn indexes(text: &str) -> Option<&str> {
+    let Some(inner) = text.strip_prefix('[') else {
+        return Some(text);
+    };
+    let end = inner.find(']')?;
+    let digits = &inner[..end];
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
-    Some(text)
+    Some(&inner[end + 1..])
 }
