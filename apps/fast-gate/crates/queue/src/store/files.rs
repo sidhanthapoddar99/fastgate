@@ -27,24 +27,18 @@ impl Drop for TicketFile {
     }
 }
 
-/// A running run's lease, locked while this value lives. Its descriptor is closed to new programs;
-/// the run's command gets its own copy at launch, so the lock also lasts while the command's tree
-/// keeps it, and no other child of the holder ever holds it.
+/// A running run's lease, locked while this value lives. Its descriptor is closed to new programs,
+/// so no child of the holder ever holds it: once the holder is gone, the run's slice or group keeps
+/// the lease while anything of the run is left.
 #[derive(Debug)]
 pub struct LeaseFile {
     path: PathBuf,
-    file: File,
+    _file: File,
 }
 
 impl LeaseFile {
     pub fn path(&self) -> &Path {
         &self.path
-    }
-
-    /// A copy of the descriptor that a program started next inherits. Drop it once that program
-    /// has started.
-    pub(crate) fn inheritable(&self) -> fast_gate_diag::Result<rustix::fd::OwnedFd> {
-        rustix::io::dup(&self.file).map_err(|e| io(&self.path, "copied", &e.into()))
     }
 }
 
@@ -67,7 +61,7 @@ impl Store {
             let _ = std::fs::remove_file(self.launch_path(lease.run()));
         }
         let (path, file) = placed?;
-        Ok(LeaseFile { path, file })
+        Ok(LeaseFile { path, _file: file })
     }
 
     /// Writes `value` as `<dir>/<run>.json`, locked before it appears under that name.

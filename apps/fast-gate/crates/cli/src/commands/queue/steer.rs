@@ -105,13 +105,12 @@ fn line(c: &Cancelled) -> String {
     match &c.reached {
         Reached::Waiter => format!("run {run} leaves the queue\n"),
         Reached::BeforeLaunch => format!("run {run} is cancelled before its command starts\n"),
-        Reached::Scope { name } => format!("run {run}: SIGTERM sent to its scope {name}\n"),
+        Reached::Scope { name } => {
+            format!("run {run}: SIGTERM sent to every process in its slice {name}\n")
+        }
         Reached::Group { leader } => {
-            format!("run {run}: SIGTERM sent to its process group {leader}\n")
+            format!("run {run}: SIGTERM sent to its launcher {leader}, which ends its group\n")
         }
         Reached::Ended => format!("run {run}'s command had already ended\n"),
-        Reached::NotFound => format!(
-            "run {run} is marked cancelled, but its command could not be found; it ends when its command does\n"
-        ),
     }
 }

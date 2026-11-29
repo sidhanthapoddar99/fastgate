@@ -40,6 +40,43 @@ pub fn group_presence(pid: u32, start: u64) -> crate::store::Presence {
     }
 }
 
+/// A pidfd for process `pid`, which names that process and no other for as long as it is open.
+pub fn pin(pid: u32) -> Result<rustix::fd::OwnedFd, String> {
+    let p = rustix::process::Pid::from_raw(pid as i32).ok_or(format!("{pid} is no process ID"))?;
+    rustix::process::pidfd_open(p, rustix::process::PidfdFlags::empty())
+        .map_err(|e| format!("process {pid} cannot be pinned: {e}"))
+}
+
+/// Waits up to `wait` for the pinned process to exit, without reaping it, and says whether it has.
+pub fn exited_within(pidfd: &rustix::fd::OwnedFd, wait: std::time::Duration) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec};
+    let mut fds = [PollFd::new(pidfd, PollFlags::IN)];
+    let timeout = Timespec {
+        tv_sec: wait.as_secs() as i64,
+        tv_nsec: i64::from(wait.subsec_nanos()),
+    };
+    matches!(rustix::event::poll(&mut fds, Some(&timeout)), Ok(n) if n > 0)
+}
+
+/// Sends SIGTERM to the process `pid` that started at `start`, through a pidfd, so a process ID
+/// reused since the record was written is never signalled. `Ok(false)` when it is gone.
+pub fn signal_pinned(pid: u32, start: u64) -> Result<bool, String> {
+    let pinned = match pin(pid) {
+        Ok(fd) => fd,
+        Err(_) if start_of(pid).is_none() => return Ok(false),
+        Err(why) => return Err(why),
+    };
+    // Read through the pin: while the pidfd's process lives, the ID is its own.
+    if !same_process(pid, start) {
+        return Ok(false);
+    }
+    match rustix::process::pidfd_send_signal(&pinned, rustix::process::Signal::TERM) {
+        Ok(()) => Ok(true),
+        Err(rustix::io::Errno::SRCH) => Ok(false),
+        Err(e) => Err(format!("process {pid} could not be signalled: {e}")),
+    }
+}
+
 /// Whether process `pid` has `file` open.
 pub fn has_open(pid: u32, file: &Path) -> bool {
     file.canonicalize().is_ok_and(|f| holds(pid, &f))
@@ -51,36 +88,6 @@ fn holds(pid: u32, file: &Path) -> bool {
     };
     fds.filter_map(Result::ok)
         .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == file))
-}
-
-/// Sends SIGTERM to the process group led by `pid`, when `pid` is still the process that started
-/// at `start`. The leader is pinned through a pidfd before its start time is checked, so a process
-/// ID reused since the record was written is never signalled. Says whether the group was signalled.
-pub fn signal_group(pid: u32, start: u64) -> bool {
-    let Some(p) = rustix::process::Pid::from_raw(pid as i32) else {
-        return false;
-    };
-    let Ok(_pinned) = rustix::process::pidfd_open(p, rustix::process::PidfdFlags::empty()) else {
-        return false;
-    };
-    same_process(pid, start)
-        && rustix::process::kill_process_group(p, rustix::process::Signal::TERM).is_ok()
-}
-
-/// Sends SIGTERM to the process group of this process's own child `pid`, which cannot have been
-/// reused, because the child is not reaped yet.
-pub fn signal_child_group(pid: u32) {
-    if let Some(p) = rustix::process::Pid::from_raw(pid as i32) {
-        let _ = rustix::process::kill_process_group(p, rustix::process::Signal::TERM);
-    }
-}
-
-/// Sends SIGKILL to the process group of this process's own child `pid`, for a group that did not
-/// end on SIGTERM.
-pub fn kill_child_group(pid: u32) {
-    if let Some(p) = rustix::process::Pid::from_raw(pid as i32) {
-        let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
-    }
 }
 
 #[cfg(test)]
@@ -101,24 +108,24 @@ mod tests {
     }
 
     #[test]
-    fn a_group_is_signalled_only_while_its_leader_is_the_recorded_process() {
-        use std::os::unix::process::CommandExt;
+    fn a_process_is_signalled_only_while_it_is_the_recorded_one() {
         let mut child = std::process::Command::new("sleep")
             .arg("30")
-            .process_group(0)
             .spawn()
             .expect("sleep");
         let pid = child.id();
         let start = start_of(pid).expect("start");
-        assert!(
-            !signal_group(pid, start + 1),
+        assert_eq!(
+            signal_pinned(pid, start + 1),
+            Ok(false),
             "a different start time is another process"
         );
-        assert!(signal_group(pid, start));
+        assert_eq!(signal_pinned(pid, start), Ok(true));
         let status = child.wait().expect("waits");
         assert_eq!(
             std::os::unix::process::ExitStatusExt::signal(&status),
             Some(15)
         );
+        assert_eq!(signal_pinned(pid, start), Ok(false), "gone");
     }
 }

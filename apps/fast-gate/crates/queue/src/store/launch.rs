@@ -66,10 +66,15 @@ impl LaunchRecord {
                 Err(why) => Presence::Unknown(why),
             };
         }
-        match self.group {
-            Some((pid, start)) => crate::machine::procs::group_presence(pid, start),
-            // No slice and no group: the command never started, or only the lock holds the run.
-            None => Presence::Absent,
+        match (self.group, &self.stage) {
+            (Some((pid, start)), _) => crate::machine::procs::group_presence(pid, start),
+            // No slice and no group: the command never started, or has ended and left nothing.
+            (None, Stage::Admitted | Stage::Ended) => Presence::Absent,
+            (None, _) => Presence::Unknown(format!(
+                "its command may be running, but its launch record is at {:?} and names no slice \
+                 or process group",
+                self.stage
+            )),
         }
     }
 }

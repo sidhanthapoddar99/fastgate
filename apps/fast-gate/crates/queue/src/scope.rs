@@ -32,7 +32,7 @@ const PREFIX: &str = "fastgate_";
 /// A run's slice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slice {
-    /// The unit name, such as `app-fastgate_19c8f0_3039_0_4d2_19c8f0a2b31.slice`.
+    /// The unit name, such as `app-fastgate_19c8f0_3039_19c8f0a2b31_0.slice`.
     pub name: String,
     /// The scope the command runs in.
     pub scope: String,
@@ -41,8 +41,9 @@ pub struct Slice {
 
 impl Slice {
     /// A new slice for `run`, inside the slice this process runs in, so any limit a caller put
-    /// on that slice binds the run too. Run IDs are unique only within one home, so the name also
-    /// holds this process's ID and the time, and two homes' runs never share a slice. A `-` in a
+    /// on that slice binds the run too. Run IDs are unique only within one home, and two IDs can
+    /// map to one name, so the name also holds this process's ID, the time and a count of the
+    /// slices this process made, and no two registrations ever share a slice. A `-` in a
     /// slice name nests it under another slice, so every character of the run ID other than a
     /// letter or a digit becomes `_`.
     pub fn for_run(run: &RunId) -> Self {
@@ -51,8 +52,10 @@ impl Slice {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let unit = format!(
-            "{PREFIX}{id}_{:x}_{:x}",
+            "{PREFIX}{id}_{:x}_{:x}_{n:x}",
             std::process::id(),
             crate::model::now_ms()
         );
@@ -138,24 +141,13 @@ impl Slice {
     }
 }
 
-/// Sends SIGTERM to every process in the scope `scope`, through systemd, which knows exactly which
-/// processes it holds. Says whether systemd found the scope.
-pub fn kill(scope: &str) -> bool {
-    quiet(user_command("systemctl").args(["--user", "kill", "--signal=SIGTERM", scope]))
-}
-
-/// Sends SIGKILL to every process in the scope `scope`, for processes that did not end on SIGTERM.
-pub fn kill_hard(scope: &str) -> bool {
-    quiet(user_command("systemctl").args(["--user", "kill", "--signal=SIGKILL", scope]))
-}
-
 /// The slice fast-gate starts shared servers and build daemons in: outside every run's slice, so
 /// stopping a run never ends a server other runs use, and a server never keeps a run's lease.
 pub const SHARED_SLICE: &str = "fastgate_shared.slice";
 
 /// `argv` as a command that runs in a scope of [`SHARED_SLICE`], for a program meant to outlive the
-/// run that starts it. Without systemd it runs as it is; it gets no lease descriptor either way,
-/// because lease descriptors are closed to new programs.
+/// run that starts it. Without systemd it runs in a process group of its own. It gets no lease
+/// descriptor either way, because lease descriptors are closed to new programs.
 pub fn shared(argv: &[OsString]) -> Command {
     if available() {
         let mut cmd = user_command("systemd-run");
@@ -165,27 +157,14 @@ pub fn shared(argv: &[OsString]) -> Command {
         cmd.arg("--").args(argv);
         cmd
     } else {
-        // An empty `argv` names no program, so spawning it fails instead of running something.
+        // An empty `argv` names no program, so spawning it fails instead of running something. A
+        // group of its own keeps it out of the run's group, which keeps the run's lease and which
+        // a cancel ends.
         let mut cmd = Command::new(argv.first().cloned().unwrap_or_default());
         cmd.args(argv.get(1..).unwrap_or_default());
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         cmd
     }
-}
-
-/// How many processes the cgroup at `dir` and every cgroup below it hold.
-pub fn processes(dir: &Path) -> usize {
-    let own = std::fs::read_to_string(dir.join("cgroup.procs"))
-        .map_or(0, |t| t.lines().filter(|l| !l.trim().is_empty()).count());
-    let below: usize = std::fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                .map(|e| processes(&e.path()))
-                .sum()
-        })
-        .unwrap_or(0);
-    own + below
 }
 
 /// The cgroup of this user's systemd manager, under which every slice it makes lives.
@@ -300,6 +279,15 @@ mod tests {
             Slice::from_dir(Path::new("/sys/fs/cgroup/user.slice")),
             None
         );
+    }
+
+    #[test]
+    fn two_runs_whose_ids_map_to_one_name_get_two_slices() {
+        let a = Slice::for_run(&RunId::new("a-b").expect("id"));
+        let b = Slice::for_run(&RunId::new("a_b").expect("id"));
+        let c = Slice::for_run(&RunId::new("a-b").expect("id"));
+        assert_ne!(a.name, b.name);
+        assert_ne!(a.name, c.name, "the same ID registered again");
     }
 
     #[test]

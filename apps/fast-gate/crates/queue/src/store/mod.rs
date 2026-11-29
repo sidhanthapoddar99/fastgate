@@ -72,10 +72,12 @@ pub struct Store {
     root: PathBuf,
     lock: PathBuf,
     kept: PathBuf,
-    /// The device and inode of the format's folder, `leases/` and `tickets/` when the queue was
-    /// opened. A scan checks them again, so a folder moved or replaced since is an error, never an
-    /// empty queue.
-    pinned: [(u64, u64); 3],
+    /// The device and inode of the format's folder and of every live folder in it, in the order of
+    /// [`LIVE`], when the queue was opened. A scan checks them again, so a folder moved or replaced
+    /// since is an error, never an empty queue, and a prune works only in the folders pinned.
+    pinned: Vec<(u64, u64)>,
+    /// The same for the kept folder, when the queue made it; `None` for a queue opened to read.
+    kept_pin: Option<(u64, u64)>,
 }
 
 impl Store {
@@ -102,6 +104,7 @@ impl Store {
         Ok(Some(Self {
             lock: queue.join(LOCK),
             pinned: pin(&root)?,
+            kept_pin: None,
             root,
             kept: kept.join(GENERATION),
         }))
@@ -130,6 +133,7 @@ impl Store {
         Ok(Self {
             lock: live.join(LOCK),
             pinned: pin(&root)?,
+            kept_pin: Some(identity(&kept)?),
             root,
             kept,
         })
@@ -142,6 +146,25 @@ impl Store {
         }
         let why = "it was moved or replaced since this fast-gate opened the queue";
         Err(io(&self.root, "used", &std::io::Error::other(why)))
+    }
+
+    /// The pinned identity of the live folder `name`, or of the format's folder for `""`.
+    pub(crate) fn pinned(&self, name: &str) -> Option<(u64, u64)> {
+        if name.is_empty() {
+            return self.pinned.first().copied();
+        }
+        let at = LIVE.iter().position(|d| *d == name)?;
+        self.pinned.get(at + 1).copied()
+    }
+
+    /// The pinned identity of the kept folder, when the queue made it.
+    pub(crate) fn kept_pinned(&self) -> Option<(u64, u64)> {
+        self.kept_pin
+    }
+
+    /// The kept folder.
+    pub(crate) fn kept(&self) -> &Path {
+        &self.kept
     }
 
     pub fn root(&self) -> &Path {
@@ -161,9 +184,15 @@ impl Store {
         self.dir("leases").join(format!("{run}.json"))
     }
 
-    /// The file a run started under `--json` writes its command's output to.
+    /// A new file for the output of one command started under `--json` in `run`. A run may start
+    /// more than one, and a run inside it has its ID, so the name also holds this process's ID, the
+    /// time and a count of the names this process made.
     pub fn output_path(&self, run: &RunId) -> PathBuf {
-        self.dir("output").join(format!("{run}.log"))
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // `+` is in no run ID, so the run's name is what comes before it.
+        let name = format!("{run}+{:x}-{:x}-{n:x}.log", std::process::id(), now_ms());
+        self.dir("output").join(name)
     }
 
     /// Where `run`'s ticket is, whether or not it exists.
@@ -276,17 +305,26 @@ fn layout(root: &Path) -> fast_gate_diag::Result<()> {
     Ok(())
 }
 
-/// The device and inode of the format's folder, `leases/` and `tickets/`.
-fn pin(root: &Path) -> fast_gate_diag::Result<[(u64, u64); 3]> {
-    let id = |dir: &Path| {
-        let meta = std::fs::symlink_metadata(dir).map_err(|e| io(dir, "read", &e))?;
-        Ok::<_, Box<Diagnostic>>((meta.dev(), meta.ino()))
-    };
-    Ok([
-        id(root)?,
-        id(&root.join("leases"))?,
-        id(&root.join("tickets"))?,
-    ])
+/// The device and inode of the format's folder and of every live folder in it. Every live folder
+/// must be on the format folder's device, so a lease always moves to `retired/` by a rename.
+fn pin(root: &Path) -> fast_gate_diag::Result<Vec<(u64, u64)>> {
+    let mut out = vec![identity(root)?];
+    for name in LIVE {
+        let dir = root.join(name);
+        let id = identity(&dir)?;
+        if id.0 != out[0].0 {
+            let why = "it is on another filesystem than the queue's folder";
+            return Err(io(&dir, "used", &std::io::Error::other(why)));
+        }
+        out.push(id);
+    }
+    Ok(out)
+}
+
+/// The device and inode of `dir`, never through a link.
+pub(crate) fn identity(dir: &Path) -> fast_gate_diag::Result<(u64, u64)> {
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| io(dir, "read", &e))?;
+    Ok((meta.dev(), meta.ino()))
 }
 
 /// Whether `run` is still in the queue cannot be told.

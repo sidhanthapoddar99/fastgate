@@ -24,18 +24,35 @@ pub fn queue(root: &Path) -> Queue {
     };
     let mut q = Queue::new(Store::at(&root.join("queue")).expect("store"), limits);
     q.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
-    q.launcher = Some(LAUNCHER.iter().map(OsString::from).collect());
+    q.launcher = Some(launcher());
+    // A helper reads the test's own memory reading when the test wrote one, and runs without
+    // systemd when the test asks.
+    if root.join("meminfo").exists() {
+        q.meminfo = root.join("meminfo");
+    }
+    q.scopes = std::env::var_os("FGQ_PLAIN").is_none();
     q
 }
 
-/// A launcher that keeps fast-gate's protocol, for this test binary, which is not fast-gate: it
-/// refuses after a cancel, acknowledges, and replaces itself with the command.
-const LAUNCHER: [&str; 4] = [
-    "sh",
-    "-c",
-    r#"if [ -e "$2" ]; then echo cancelled > "$1"; exit 3; fi; echo started > "$1" || exit 3; shift 3; exec "$@""#,
-    "launcher",
-];
+/// fast-gate's own launcher, run by this test binary, which is not fast-gate: the helper test
+/// calls it for the arguments after `fgq-launch`.
+pub fn launcher() -> Vec<OsString> {
+    let exe = std::env::current_exe().expect("this test binary");
+    [exe.into_os_string()]
+        .into_iter()
+        .chain(
+            [
+                "--exact",
+                "helper",
+                "--quiet",
+                "--test-threads=1",
+                "--",
+                "fgq-launch",
+            ]
+            .map(OsString::from),
+        )
+        .collect()
+}
 
 pub fn request(run: &str, project: &str, class: Class, threads: u32) -> Request {
     Request {
@@ -181,6 +198,10 @@ pub fn kill9(kid: &mut Kid) {
 
 /// The child's side. Runs only when `FGQ_MODE` is set.
 pub fn run_helper() {
+    let args: Vec<OsString> = std::env::args_os().collect();
+    if let Some(at) = args.iter().position(|a| a == "fgq-launch") {
+        std::process::exit(fast_gate_queue::launch::launcher(&args[at + 1..]));
+    }
     let Ok(mode) = std::env::var("FGQ_MODE") else {
         return;
     };
@@ -229,11 +250,8 @@ fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl
     };
     match mode {
         "HoldClosed" => {
-            let started = launch(
-                &mut lease,
-                r#"eval "exec $FASTGATE_LEASE_FD>&-"; exec sleep 600"#,
-            );
-            write(&format!("child-{run}"), &started.pid().to_string());
+            let started = launch(&mut lease, "exec sleep 600");
+            write(&format!("child-{run}"), &command_pid(&started).to_string());
             return;
         }
         "Run" => {
@@ -250,7 +268,7 @@ fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl
         "HoldChild" => {
             let argv = ["sleep", "600"].map(OsString::from);
             let pid = match lease.launch(&argv, |_| {}).expect("launches") {
-                fast_gate_queue::Launch::Started(started) => started.pid(),
+                fast_gate_queue::Launch::Started(started) => command_pid(&started),
                 fast_gate_queue::Launch::Cancelled => std::process::exit(3),
             };
             write(&format!("child-{run}"), &pid.to_string());
@@ -258,6 +276,18 @@ fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl
         _ => {}
     }
     let _ = root;
+}
+
+/// The started command's own process ID, once its launcher has written it.
+pub fn command_pid(started: &fast_gate_queue::Started) -> u32 {
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end {
+        if let Some(pid) = started.command_pid() {
+            return pid;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the launcher never said the command started");
 }
 
 fn claim(q: &Queue, req: Request, root: &Path, run: &str) {

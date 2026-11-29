@@ -82,6 +82,13 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let argv: Vec<OsString> = m.get_many::<OsString>("command").into_iter().flatten().cloned().collect();
     let output = ctx.json.then(|| queue.store.output_path(lease.run()));
     let finished = launch(&mut lease, &argv, output.as_deref())?;
+    // The log is kept for a week from now, when its run is known to have ended.
+    if let Some(path) = &output {
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    }
     let ended = finished.as_ref().map_or(Ended::Cancelled(None), |f| f.ended.clone());
     warnings.extend(warn(&lease, &ended, finished.as_ref()));
     let status = match &ended {
@@ -120,12 +127,23 @@ fn launch(
     argv: &[OsString],
     output: Option<&std::path::Path>,
 ) -> Result<Option<Finished>, Failure> {
-    let log = output.map(log_file).transpose()?;
+    // Both descriptors are made before the command starts, so a failure is an error rather than a
+    // command whose output lands in the JSON document.
+    let streams = match output {
+        Some(path) => {
+            let log = log_file(path)?;
+            let copy = log.try_clone().map_err(|e| {
+                Failure::from(Diagnostic::error(
+                    &code::QUEUE_IO,
+                    format!("{} could not be opened twice: {e}", path.display()),
+                ))
+            })?;
+            Some((log, copy))
+        }
+        None => None,
+    };
     let launched = lease.launch(argv, |cmd| {
-        if let Some(log) = &log
-            && let Ok(err) = log.try_clone()
-            && let Ok(out) = log.try_clone()
-        {
+        if let Some((out, err)) = streams {
             cmd.stdout(out).stderr(err);
         }
     })?;
@@ -142,6 +160,9 @@ fn warn(lease: &fast_gate_queue::Lease, ended: &Ended, finished: Option<&Finishe
     if unmeasured && !lease.is_inherited() && matches!(ended, Ended::Exited(_)) {
         let why = "no systemd user scope could be made, so the run was not measured";
         out.push(Diagnostic::warning(&code::NOT_MEASURED, format!("run {}: {why}", lease.run())));
+    }
+    for why in finished.map_or(&[][..], |f| &f.warnings[..]) {
+        out.push(Diagnostic::warning(&code::WEIGHT_REFUSED, format!("run {}: {why}", lease.run())));
     }
     let left = finished.map_or(0, |f| f.left);
     if left > 0 {

@@ -29,11 +29,6 @@ pub const ENV: &[EnvVar] = &[
     RUNTIME,
     LEASE,
     EnvVar {
-        name: fast_gate_queue::LEASE_FD_ENV,
-        meaning: "set by fast-gate in a run: the descriptor that holds the lease",
-        default: None,
-    },
-    EnvVar {
         name: fast_gate_queue::THREADS_ENV,
         meaning: "set by fast-gate in a run: the threads its lease grants",
         default: None,

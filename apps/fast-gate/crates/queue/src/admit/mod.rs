@@ -64,13 +64,16 @@ pub struct Queue {
     pub store: Store,
     pub limits: Limits,
     pub probe: Probe,
-    /// The program that starts a run's command, and its first arguments, before the
-    /// acknowledgement file, the cancel file, `--` and the command. `None` is this program's own
-    /// `__launch`, which is fast-gate; a test binary that is not names its own.
+    /// The program that starts a run's command, and its first arguments, before the launcher's
+    /// own arguments and the command. `None` is this program's own `__launch`, which is fast-gate;
+    /// a test binary that is not names its own.
     pub launcher: Option<Vec<std::ffi::OsString>>,
-    /// Where a run's starter reads available memory while the run works: `/proc/meminfo`, or a
+    /// Where a run's launcher reads available memory while the run works: `/proc/meminfo`, or a
     /// file of its format a test writes.
     pub meminfo: std::path::PathBuf,
+    /// Whether a run's command runs in a systemd scope when the user has a systemd manager. A test
+    /// turns it off to run the path a machine without one takes.
+    pub scopes: bool,
 }
 
 /// What one look at the queue decided.
@@ -87,6 +90,7 @@ impl Queue {
             probe: Probe::Live,
             launcher: None,
             meminfo: machine::MEMINFO.into(),
+            scopes: true,
         }
     }
 
@@ -165,10 +169,16 @@ impl Queue {
             };
             let step = self.step(&a, &mut ticket, &mut file, wait, started)?;
             drop(a);
-            self.store.cleanup();
             match step {
-                Step::Granted(lease) => return Ok(*lease),
+                // The grant goes back at once; what dead runs left is set aside beside it, and a
+                // process that exits first leaves the rest to the next sweep.
+                Step::Granted(lease) => {
+                    let store = self.store.clone();
+                    std::thread::spawn(move || store.cleanup());
+                    return Ok(*lease);
+                }
                 Step::Waits(v, poll) => {
+                    self.store.cleanup();
                     waiting(&v);
                     std::thread::sleep(poll);
                 }

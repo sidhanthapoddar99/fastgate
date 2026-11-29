@@ -66,93 +66,190 @@ impl Store {
         Ok(())
     }
 
+    /// Writes a slice to stop, under a hidden name renamed into place, so a cleaner never reads a
+    /// record half written.
     fn pend(&self, p: &Pending) -> fast_gate_diag::Result<()> {
-        let path = self.dir("cleanup").join(format!("{}.json", p.slice));
+        let dir = self.dir("cleanup");
+        let path = dir.join(format!("{}.json", p.slice));
+        let tmp = dir.join(format!(
+            ".pend-{}-{:x}-{:x}",
+            p.slice,
+            std::process::id(),
+            now_ms()
+        ));
         let bytes = serde_json::to_vec(p).map_err(|e| io(&path, "written", &e.into()))?;
-        std::fs::write(&path, bytes).map_err(|e| io(&path, "written", &e))
+        std::fs::write(&tmp, bytes).map_err(|e| io(&tmp, "written", &e))?;
+        std::fs::rename(&tmp, &path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            io(&path, "written", &e)
+        })
     }
 
     /// Stops the slices dead runs left, without waiting for systemd, and prunes old files once an
-    /// hour. Never under the admission lock.
+    /// hour. Never under the admission lock. One process cleans at a time, holding the lock of the
+    /// `pruned` stamp; another that finds it held does nothing, because the holder is at it. Each
+    /// sweep does a bounded amount of work, and what it leaves waits for the next.
     pub fn cleanup(&self) {
+        let Some(stamp) = self.cleaner() else {
+            return;
+        };
         let dir = self.dir("cleanup");
-        for path in super::entries::list(&dir).unwrap_or_default() {
-            let pending = std::fs::read(&path)
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Pending>(&b).ok());
-            let slice = pending.and_then(|p| Slice::from_dir(&p.dir).filter(|s| s.name == p.slice));
-            match slice {
+        let records = super::entries::list(&dir).unwrap_or_default();
+        for path in records.iter().filter(|p| is_json(p)).take(STOPS_PER_SWEEP) {
+            // A record that cannot be read now stays, for the next sweep to try again.
+            let Ok(bytes) = std::fs::read(path) else {
+                continue;
+            };
+            let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) else {
+                continue;
+            };
+            match Slice::from_dir(&pending.dir).filter(|s| s.name == pending.slice) {
                 Some(s) if s.stop_now() => {
-                    let _ = std::fs::remove_file(&path);
+                    let _ = std::fs::remove_file(path);
                 }
                 Some(_) => {}
+                // A record that names no slice fast-gate made can never be acted on.
                 None => {
-                    let _ = std::fs::remove_file(&path);
+                    let _ = std::fs::remove_file(path);
                 }
             }
         }
-        if self.prune_due() {
+        if prune_due(&stamp) {
             self.prune();
         }
     }
 
-    /// Whether an hour has passed since the last prune, and if so marks this one.
-    fn prune_due(&self) -> bool {
-        let stamp = self.root.join("pruned");
-        let last = std::fs::metadata(&stamp)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_millis() as u64);
-        if now_ms().saturating_sub(last) < PRUNE_EVERY_MS {
-            return false;
-        }
-        std::fs::write(&stamp, b"").is_ok()
+    /// The `pruned` stamp, locked by this process, or `None` when another process cleans now or
+    /// the stamp cannot be opened.
+    fn cleaner(&self) -> Option<std::fs::File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
+            .open(self.root.join("pruned"))
+            .ok()?;
+        let regular = file.metadata().is_ok_and(|m| m.is_file());
+        (regular && file.try_lock().is_ok()).then_some(file)
     }
 
-    /// Removes retired leases older than a week, and hidden files writers left behind.
+    /// Removes retired leases older than a week, the acknowledgements and logs of runs whose lease
+    /// is gone, and hidden files writers left behind. Every folder is opened through the folder
+    /// above it, never through a link, and must be the folder the queue pinned when it opened, so
+    /// nothing outside the queue is ever removed.
     fn prune(&self) {
+        let Ok(root) = open_pinned(rustix::fs::CWD, &self.root, self.pinned("")) else {
+            return;
+        };
+        let leases = self.dir("leases");
+        let run_gone = |name: &[u8]| {
+            let Some(run) = name
+                .split(|b| *b == b'+')
+                .next()
+                .filter(|_| name.contains(&b'+'))
+            else {
+                // A name from before runs were named in it: kept until it is old.
+                return true;
+            };
+            let lease = leases.join(format!("{}.json", String::from_utf8_lossy(run)));
+            // Only a lease known to be gone lets its run's files go.
+            matches!(std::fs::symlink_metadata(&lease), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        };
         for (dir, keep_json) in [
             ("retired", false),
             ("leases", true),
             ("tickets", true),
             ("holds", true),
             ("cancel", true),
-            ("launch", false),
-            ("output", false),
+            ("cleanup", true),
         ] {
-            let _ = prune_dir(&self.dir(dir), keep_json);
+            if let Ok(fd) = open_pinned(&root, Path::new(dir), self.pinned(dir)) {
+                let _ = prune_dir(&fd, keep_json, &|_| true);
+            }
         }
-        let _ = prune_folders(&self.dir("peaks"));
+        if let Ok(fd) = open_pinned(&root, Path::new("launch"), self.pinned("launch")) {
+            let _ = prune_dir(&fd, false, &run_gone);
+        }
+        let Ok(kept) = open_pinned(rustix::fs::CWD, self.kept(), self.kept_pinned()) else {
+            return;
+        };
+        if let Ok(fd) = open_pinned(&kept, Path::new("output"), None) {
+            let _ = prune_dir(&fd, false, &run_gone);
+        }
+        if let Ok(fd) = open_pinned(&kept, Path::new("peaks"), None) {
+            let _ = prune_folders(&fd);
+        }
+    }
+}
+
+/// How many dead runs' slices one sweep stops.
+const STOPS_PER_SWEEP: usize = 16;
+/// How many files one sweep removes from one folder.
+const REMOVALS_PER_FOLDER: usize = 512;
+
+/// Whether an hour has passed since the last prune, by the time the stamp this cleaner holds
+/// locked says, and if so marks this one. A stamp that says nothing has never pruned.
+fn prune_due(mut stamp: &std::fs::File) -> bool {
+    use std::io::{Read, Seek, Write};
+    let mut text = String::new();
+    let _ = stamp.read_to_string(&mut text);
+    let last: u64 = text.trim().parse().unwrap_or(0);
+    if now_ms().saturating_sub(last) < PRUNE_EVERY_MS {
+        return false;
+    }
+    stamp.set_len(0).is_ok()
+        && stamp.rewind().is_ok()
+        && stamp.write_all(now_ms().to_string().as_bytes()).is_ok()
+}
+
+/// Opens the folder `name` under `at`, never through a link, and checks it is `pin` when one is
+/// given: the folder the queue pinned when it opened.
+fn open_pinned<Fd: rustix::fd::AsFd>(
+    at: Fd,
+    name: &Path,
+    pin: Option<(u64, u64)>,
+) -> rustix::io::Result<rustix::fd::OwnedFd> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = rustix::fs::openat(at, name, flags, Mode::empty())?;
+    let stat = rustix::fs::fstat(&fd)?;
+    match pin {
+        Some((dev, ino)) if (stat.st_dev, stat.st_ino) != (dev, ino) => {
+            Err(rustix::io::Errno::STALE)
+        }
+        _ => Ok(fd),
     }
 }
 
 /// Prunes the hidden leftovers in each folder inside `dir`, such as one project's peaks, and
 /// keeps every record.
-fn prune_folders(dir: &Path) -> rustix::io::Result<()> {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = rustix::fs::open(dir, flags, Mode::empty())?;
-    for entry in rustix::fs::Dir::read_from(&fd)? {
+fn prune_folders(dir: &rustix::fd::OwnedFd) -> rustix::io::Result<()> {
+    for entry in rustix::fs::Dir::read_from(dir)? {
         let entry = entry?;
         let bytes = entry.file_name().to_bytes();
         if bytes == b"." || bytes == b".." {
             continue;
         }
-        let name = std::ffi::OsStr::from_bytes(bytes);
-        let _ = prune_dir(&dir.join(name), true);
+        let name = Path::new(std::ffi::OsStr::from_bytes(bytes));
+        if let Ok(fd) = open_pinned(dir, name, None) {
+            let _ = prune_dir(&fd, true, &|_| true);
+        }
     }
     Ok(())
 }
 
-/// Removes old files in `dir`, through a handle on the folder itself: the folder is opened without
-/// following a link, and each file is looked at and removed relative to it, so a link planted
-/// anywhere cannot point the prune outside the queue. With `keep_json`, only hidden leftovers go.
-fn prune_dir(dir: &Path, keep_json: bool) -> rustix::io::Result<()> {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = rustix::fs::open(dir, flags, Mode::empty())?;
+/// Removes old files in the folder `fd`, each looked at and removed relative to it, so a link
+/// planted anywhere cannot point the prune outside the queue. With `keep_json`, only hidden
+/// leftovers go; otherwise a file goes when it is old and `may_go` allows it.
+fn prune_dir(
+    fd: &rustix::fd::OwnedFd,
+    keep_json: bool,
+    may_go: &dyn Fn(&[u8]) -> bool,
+) -> rustix::io::Result<()> {
     let now = now_ms();
     let mut names = Vec::new();
-    for entry in rustix::fs::Dir::read_from(&fd)? {
+    for entry in rustix::fs::Dir::read_from(fd)? {
         let entry = entry?;
         let name = entry.file_name().to_owned();
         let bytes = name.to_bytes();
@@ -162,20 +259,23 @@ fn prune_dir(dir: &Path, keep_json: bool) -> rustix::io::Result<()> {
         let hidden = bytes.starts_with(b".");
         let keep_ms = if hidden {
             LEFTOVER_KEEP_MS
-        } else if keep_json {
+        } else if keep_json || !may_go(bytes) {
             continue;
         } else {
             RETIRED_KEEP_MS
         };
-        let stat = rustix::fs::statat(&fd, &name, AtFlags::SYMLINK_NOFOLLOW)?;
+        let stat = rustix::fs::statat(fd, &name, AtFlags::SYMLINK_NOFOLLOW)?;
         let regular = rustix::fs::FileType::from_raw_mode(stat.st_mode).is_file();
         let mtime_ms = (stat.st_mtime as u64).saturating_mul(1000);
         if regular && now.saturating_sub(mtime_ms) > keep_ms {
             names.push(name);
         }
+        if names.len() >= REMOVALS_PER_FOLDER {
+            break;
+        }
     }
     for name in names {
-        let _ = rustix::fs::unlinkat(&fd, &name, AtFlags::empty());
+        let _ = rustix::fs::unlinkat(fd, &name, AtFlags::empty());
     }
     Ok(())
 }
@@ -193,54 +293,107 @@ mod tests {
             .expect("aged");
     }
 
+    fn old_file(path: &Path) {
+        std::fs::write(path, b"{}").expect("write");
+        age(path, RETIRED_KEEP_MS + 1_000);
+    }
+
     #[test]
     fn the_prune_removes_old_files_only_and_never_through_a_link() {
         let dir = tempfile::tempdir().expect("temp");
-        let retired = dir.path().join("retired");
-        std::fs::create_dir(&retired).expect("dir");
-        let old = retired.join("old.json");
-        let young = retired.join("young.json");
-        std::fs::write(&old, b"{}").expect("write");
-        std::fs::write(&young, b"{}").expect("write");
-        age(&old, RETIRED_KEEP_MS + 1_000);
-        prune_dir(&retired, false).expect("prunes");
-        assert!(!old.exists() && young.exists());
-
-        let elsewhere = dir.path().join("elsewhere");
-        std::fs::create_dir(&elsewhere).expect("dir");
-        let precious = elsewhere.join("precious.json");
-        std::fs::write(&precious, b"{}").expect("write");
-        age(&precious, RETIRED_KEEP_MS + 1_000);
-        let link = dir.path().join("linked");
-        std::os::unix::fs::symlink(&elsewhere, &link).expect("link");
-        assert!(
-            prune_dir(&link, false).is_err(),
-            "a linked folder is refused"
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let root = store.root().to_path_buf();
+        let (old, young) = (
+            root.join("retired/old.json"),
+            root.join("retired/young.json"),
         );
-        assert!(precious.exists());
-
-        let tickets = dir.path().join("tickets");
-        std::fs::create_dir(&tickets).expect("dir");
-        let live = tickets.join("run.json");
-        let leftover = tickets.join(".new-run");
-        std::fs::write(&live, b"{}").expect("write");
+        old_file(&old);
+        std::fs::write(&young, b"{}").expect("write");
+        let (live, leftover) = (root.join("tickets/run.json"), root.join("tickets/.new-run"));
+        old_file(&live);
         std::fs::write(&leftover, b"{}").expect("write");
-        age(&live, RETIRED_KEEP_MS + 1_000);
         age(&leftover, LEFTOVER_KEEP_MS + 1_000);
-        prune_dir(&tickets, true).expect("prunes");
-        assert!(live.exists() && !leftover.exists());
-
-        let project = dir.path().join("peaks").join("p");
+        let project = store.dir("peaks").join("p");
         std::fs::create_dir_all(&project).expect("dir");
         let (record, unfinished) = (project.join("t.suite.json"), project.join(".new-1-2"));
-        std::fs::write(&record, b"{}").expect("write");
+        old_file(&record);
         std::fs::write(&unfinished, b"{}").expect("write");
-        age(&record, RETIRED_KEEP_MS + 1_000);
         age(&unfinished, LEFTOVER_KEEP_MS + 1_000);
-        prune_folders(&dir.path().join("peaks")).expect("prunes");
+        store.prune();
+        assert!(!old.exists() && young.exists());
+        assert!(live.exists() && !leftover.exists());
         assert!(
             record.exists() && !unfinished.exists(),
             "an unfinished write is swept"
         );
+
+        // `retired/` replaced by a link to a folder elsewhere.
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).expect("dir");
+        let precious = elsewhere.join("precious.json");
+        old_file(&precious);
+        std::fs::remove_dir_all(root.join("retired")).expect("rm");
+        std::os::unix::fs::symlink(&elsewhere, root.join("retired")).expect("link");
+        store.prune();
+        assert!(precious.exists(), "a linked folder is refused");
+    }
+
+    #[test]
+    fn a_prune_never_follows_a_changed_ancestor() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        // The queue's own folder moves away, and a link to a folder of the same shape takes its
+        // place.
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::rename(store.root(), dir.path().join("moved")).expect("move");
+        std::fs::create_dir_all(elsewhere.join("retired")).expect("dirs");
+        let precious = elsewhere.join("retired/precious.json");
+        old_file(&precious);
+        std::os::unix::fs::symlink(&elsewhere, store.root()).expect("link");
+        store.prune();
+        assert!(precious.exists());
+        // A real folder in its place is not the one the queue opened either.
+        std::fs::remove_file(store.root()).expect("unlink");
+        std::fs::rename(&elsewhere, store.root()).expect("swap in");
+        store.prune();
+        assert!(store.root().join("retired/precious.json").exists());
+    }
+
+    #[test]
+    fn a_runs_acknowledgement_and_log_stay_while_its_lease_does() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let root = store.root().to_path_buf();
+        old_file(&root.join("leases/live.json"));
+        let (ack, log) = (
+            root.join("launch/live+1-2.ack"),
+            store.dir("output").join("live+1-2-0.log"),
+        );
+        let (done_ack, done_log) = (
+            root.join("launch/done+1-2.ack"),
+            store.dir("output").join("done+1-2-0.log"),
+        );
+        for f in [&ack, &log, &done_ack, &done_log] {
+            old_file(f);
+        }
+        store.prune();
+        assert!(
+            ack.exists() && log.exists(),
+            "a live run's evidence stays, however old"
+        );
+        assert!(!done_ack.exists() && !done_log.exists());
+    }
+
+    #[test]
+    fn one_cleaner_at_a_time_and_a_record_that_cannot_be_read_stays() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let held = store.cleaner().expect("the stamp");
+        assert!(store.cleaner().is_none(), "another process cleans now");
+        drop(held);
+        let record = store.dir("cleanup").join("app-fastgate_x.slice.json");
+        std::fs::write(&record, b"{\"slice\":").expect("half a record");
+        store.cleanup();
+        assert!(record.exists(), "kept for the next sweep");
     }
 }

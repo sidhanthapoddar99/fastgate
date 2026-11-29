@@ -17,9 +17,6 @@ pub const THREADS_ENV: &str = "FASTGATE_LEASE_THREADS";
 /// The variable that gives the lease's memory in bytes.
 pub const MEMORY_ENV: &str = "FASTGATE_LEASE_MEMORY";
 
-/// The variable that gives the number of the descriptor that holds the lease in the run's command.
-pub const LEASE_FD_ENV: &str = "FASTGATE_LEASE_FD";
-
 /// The variables the common build and test tools read their width from.
 const WIDTH_ENV: [&str; 5] = [
     "CARGO_BUILD_JOBS",
@@ -30,11 +27,14 @@ const WIDTH_ENV: [&str; 5] = [
 ];
 
 /// A share of the machine. Its starter holds it while this value lives; the run's command, launched
-/// through [`Lease::launch`], holds it while any process of the command's tree lives.
+/// through [`Lease::launch`], holds it while any process of the run's slice, or without systemd of
+/// its launcher's process group, lives.
 #[derive(Debug)]
 pub struct Lease {
     pub(crate) store: Store,
     pub(crate) launcher: Option<Vec<std::ffi::OsString>>,
+    /// Whether its command may run in a systemd scope.
+    pub(crate) scopes: bool,
     record: model::Lease,
     /// `None` for the lease of an enclosing run, taken over rather than granted.
     pub(crate) file: Option<LeaseFile>,
@@ -61,6 +61,7 @@ impl Lease {
         Self {
             store: queue.store.clone(),
             launcher: queue.launcher.clone(),
+            scopes: queue.scopes,
             record,
             file: Some(file),
             claims: Vec::new(),
@@ -105,11 +106,6 @@ impl Lease {
         self.claims.push((record, file));
     }
 
-    /// The lease files a launched command must hold: the run's own, and every claim's.
-    pub(crate) fn files(&self) -> impl Iterator<Item = &LeaseFile> {
-        self.file.iter().chain(self.claims.iter().map(|(_, f)| f))
-    }
-
     /// The variables a run's tools read their width from, and the lease's own name.
     pub fn env(&self) -> Vec<(String, String)> {
         let n = self.threads().to_string();
@@ -133,7 +129,8 @@ impl Lease {
 }
 
 /// The lease this process already runs under: the one `FASTGATE_LEASE` names, when it is alive and
-/// this process is part of it, by holding its descriptor or by running inside its slice. A variable
+/// this process is part of it, by running inside its slice, or without systemd in its launcher's
+/// process group. A variable
 /// left over from elsewhere is ignored. The lease is read as admission reads it, so one in a format
 /// this fast-gate does not read is FG8003, never taken on trust.
 pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<Lease>> {
@@ -155,11 +152,18 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
         }
         Liveness::Dead | Liveness::Gone => return Ok(None),
     }
-    let in_slice = store
-        .launch_record(&run)?
-        .and_then(|r| r.slice_dir)
-        .is_some_and(|dir| crate::machine::own_cgroup().is_some_and(|own| own.starts_with(&dir)));
-    if !in_slice && !crate::machine::procs::has_open(std::process::id(), &path) {
+    let Some(launch) = store.launch_record(&run)? else {
+        return Ok(None);
+    };
+    let in_slice = launch
+        .slice_dir
+        .as_ref()
+        .is_some_and(|dir| crate::machine::own_cgroup().is_some_and(|own| own.starts_with(dir)));
+    // Without systemd, the run's launcher leads a process group of its own, and the run's
+    // processes are in it.
+    let own_group = rustix::process::getpgrp().as_raw_nonzero().get() as u32;
+    let in_group = launch.group.is_some_and(|(leader, _)| leader == own_group);
+    if !in_slice && !in_group {
         return Ok(None);
     }
     let Some(record) = store.read_lease(&path)? else {
@@ -168,6 +172,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
     Ok(Some(Lease {
         store: store.clone(),
         launcher: queue.launcher.clone(),
+        scopes: queue.scopes,
         record,
         file: None,
         claims: Vec::new(),

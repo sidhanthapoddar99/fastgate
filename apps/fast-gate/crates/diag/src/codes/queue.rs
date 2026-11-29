@@ -56,8 +56,8 @@ pub const CANCELLED: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "the run was cancelled",
     explain: "`fast-gate queue cancel` named this run, or its project. A waiting run left the queue \
-without running anything; a running run's command was sent SIGTERM through its scope, or never \
-started when the cancel came first. Nothing it would have checked is known.",
+without running anything; a running run's whole tree was sent SIGTERM, and SIGKILL a few seconds \
+later, or its command never started when the cancel came first. Nothing it would have checked is known.",
     next: Some("fast-gate queue"),
 };
 
@@ -158,9 +158,12 @@ pub const SIGNAL_FAILED: Code = Code {
     id: "FG8015",
     exit: ExitClass::CouldNotRun,
     title: "a cancelled run's processes could not be stopped",
-    explain: "`fast-gate queue cancel` sends SIGTERM to every process that still holds the run's \
-lease, which is the run's whole process tree. One of them could not be signalled, most often \
-because another user owns it. The message names the process. The lease stays held until it exits.",
+    explain: "`fast-gate queue cancel` marks the run cancelled, then sends SIGTERM to every process \
+in the run's slice, or without systemd to the run's launcher, which ends its process group. Where \
+the run is, or one of its processes, could not be reached: its launch record could not be read, a \
+process could not be signalled, or its launcher is gone while its group is not. The message says \
+which. The run's launcher still ends the run when it reads the mark, and the lease stays held for \
+as long as anything of the run is left.",
     next: Some("fast-gate queue"),
 };
 
@@ -262,9 +265,21 @@ pub const FLOOR_BROKEN: Code = Code {
     explain: "While a run's command works, fast-gate reads the machine's available memory, and ends \
 the command when it falls below `reserve.memory-floor` in the global config, the strictest floor of \
 the runs going, or when it cannot be read: the machine is close to running out of memory, and an \
-out-of-memory kill would take work outside fast-gate with it. The command got SIGTERM through its \
-scope, then SIGKILL a few seconds later. Nothing it would have checked is known. The message says \
+out-of-memory kill would take work outside fast-gate with it. The command's whole tree got SIGTERM \
+from its launcher, then SIGKILL a few seconds later, whether or not the program that started it \
+was still there. Nothing it would have checked is known. The message says \
 what was read. `fast-gate queue` shows the machine's memory now.",
+    next: Some("fast-gate queue"),
+};
+
+pub const WEIGHT_REFUSED: Code = Code {
+    id: "FG8025",
+    exit: ExitClass::CouldNotRun,
+    title: "systemd did not take the run's CPU weight",
+    explain: "fast-gate gives each run's slice a CPU weight before the run starts, so on a busy CPU \
+an edit run goes first and a suite yields to it and to work outside fast-gate. systemd refused it \
+here, so the run went ahead sharing the CPU evenly with everything beside it. The run's own result \
+holds. `systemctl --user status` shows whether the user manager works.",
     next: Some("fast-gate queue"),
 };
 
@@ -293,4 +308,5 @@ pub const ALL: &[&Code] = &[
     &NETWORK_FS,
     &NO_RUNTIME_DIR,
     &FLOOR_BROKEN,
+    &WEIGHT_REFUSED,
 ];

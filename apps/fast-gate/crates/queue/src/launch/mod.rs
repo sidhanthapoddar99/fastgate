@@ -2,28 +2,33 @@
 //!
 //! The command starts through fast-gate's own launcher, `fast-gate __launch`: in the run's scope
 //! when this user has a systemd user manager, else in a process group of its own. The launcher
-//! looks for a cancel, writes an acknowledgement, and replaces itself with the command; when the
-//! command cannot be started, it writes why. So the starter always knows whether the command ran,
-//! and never starts it a second time. Each stage is recorded under the admission lock, so a cancel
-//! either finds the command where it runs, or is seen before the command starts.
+//! looks for a cancel, starts the command, and stays its parent: it writes an acknowledgement of
+//! what came of the start and of how the command ended, and while the run lives it keeps the floor
+//! and ends the whole tree on a cancel. So the starter always knows whether the command ran, never
+//! starts it a second time, and a starter that is gone takes no watch with it. Each stage is
+//! recorded under the admission lock, so a cancel either finds the command where it runs, or is
+//! seen before the command starts.
+//!
+//! No lease descriptor reaches the command: the starter holds the lease's lock, and once it is
+//! gone the run's slice, or the launcher's group, keeps the lease for as long as anything of the
+//! run is left.
 
 mod launcher;
 mod wait;
 mod watch;
 
 pub use launcher::launcher;
-use launcher::{Ack, read_ack};
+use launcher::{Ack, Start, read_ack};
 pub use watch::Watch;
 
 use crate::history::Measured;
-use crate::lease::{LEASE_FD_ENV, Lease};
+use crate::lease::Lease;
 use crate::machine::procs;
 use crate::model::{RunId, now_ms};
 use crate::scope::{self, Slice};
 use crate::store::{Stage, Store};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use std::ffi::OsString;
-use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
@@ -58,10 +63,9 @@ pub struct Started {
     slice: Option<Slice>,
     ack: PathBuf,
     began: Instant,
-    /// The floor this run keeps, for a run of its own; an enclosing run watches its own.
-    watch: Option<Watch>,
-    /// Why the run was retired, when, and whether the grace has run out on it.
-    retired: Option<(String, Instant, bool)>,
+    /// What the starter could not do and the run goes on without, such as a CPU weight systemd
+    /// refused.
+    pub warnings: Vec<String>,
 }
 
 /// How the command ended.
@@ -85,6 +89,8 @@ pub struct Finished {
     pub measured: Option<Measured>,
     /// Processes still in the slice after the grace, which were stopped.
     pub left: usize,
+    /// What the starter could not do and the run went on without.
+    pub warnings: Vec<String>,
 }
 
 impl Lease {
@@ -96,21 +102,29 @@ impl Lease {
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<Launch> {
         let (store, run, owns) = (self.store.clone(), self.run().clone(), !self.is_inherited());
-        let slice = (owns && scope::available()).then(|| Slice::for_run(&run));
+        let slice = (owns && self.scopes && scope::available()).then(|| Slice::for_run(&run));
         if !self.mark_launching(slice.as_ref())? {
             return Ok(Launch::Cancelled);
         }
+        let mut warnings = Vec::new();
         if let Some(s) = &slice {
-            s.weigh(scope::weight(self.record().ticket.who.class));
+            let weight = scope::weight(self.record().ticket.who.class);
+            if !s.weigh(weight) {
+                warnings.push(format!(
+                    "systemd did not take CPU weight {weight} for {}, so the run shares the CPU \
+                     evenly",
+                    s.name
+                ));
+            }
         }
-        let name = format!("{run}-{:x}-{:x}.ack", std::process::id(), now_ms());
+        // `+` is in no run ID, so the run's name is what comes before it.
+        let name = format!("{run}+{:x}-{:x}.ack", std::process::id(), now_ms());
         let ack = store.dir("launch").join(name);
-        let (mut cmd, copies) = self.command(slice.as_ref(), &ack, argv)?;
+        let mut cmd = self.command(slice.as_ref(), &ack, argv)?;
         setup(&mut cmd);
         let child = cmd
             .spawn()
             .map_err(|e| not_started(cmd.get_program(), &e))?;
-        drop(copies);
         if owns && slice.is_none() {
             self.record_group(&child)?;
         }
@@ -122,21 +136,23 @@ impl Lease {
             slice,
             ack,
             began: Instant::now(),
-            watch: if owns { self.watch.clone() } else { None },
-            retired: None,
+            warnings,
         })))
     }
 
-    /// The command that starts the launcher, with the lease's variables, and the copies of the
-    /// lease descriptors it inherits, to drop once it has started.
+    /// The command that starts the launcher, with the lease's variables.
     fn command(
         &self,
         slice: Option<&Slice>,
         ack: &Path,
         argv: &[OsString],
-    ) -> fast_gate_diag::Result<(Command, Vec<rustix::fd::OwnedFd>)> {
+    ) -> fast_gate_diag::Result<Command> {
         let cancel = self.store.cancel_path(self.run());
-        let launcher = launcher_argv(self.launcher.as_deref(), ack, &cancel, argv)?;
+        let owns = !self.is_inherited();
+        let watch = self.watch.as_ref().filter(|_| owns);
+        let dir = slice.map(Slice::dir);
+        let tail = launcher::args(ack, &cancel, watch, dir.as_deref(), owns);
+        let launcher = launcher_argv(self.launcher.as_deref(), tail, argv)?;
         let mut cmd = match slice {
             Some(s) => {
                 let own = crate::machine::cgroup::own()?;
@@ -145,17 +161,10 @@ impl Lease {
                     crate::machine::cgroup::lids_outside(&own, &s.dir())?,
                 )
             }
-            None => plain(&launcher, !self.is_inherited()),
+            None => plain(&launcher, owns),
         };
         cmd.envs(self.env());
-        let copies = self
-            .files()
-            .map(|f| f.inheritable())
-            .collect::<fast_gate_diag::Result<Vec<_>>>()?;
-        if let Some(fd) = copies.first() {
-            cmd.env(LEASE_FD_ENV, fd.as_raw_fd().to_string());
-        }
-        Ok((cmd, copies))
+        Ok(cmd)
     }
 
     /// Moves the run to `Launching` under the admission lock, with where its command will run.
@@ -185,8 +194,8 @@ impl Lease {
         Ok(true)
     }
 
-    /// Records the command's process group under the admission lock, and ends the group at once
-    /// when a cancel came between the launch and now: the cancel found no group to end.
+    /// Records the launcher's process group under the admission lock. A cancel that came between
+    /// the launch and now is the launcher's to see: it reads the cancel mark while the run lives.
     fn record_group(&self, child: &Child) -> fast_gate_diag::Result<()> {
         let a = self.store.admission()?;
         let mut record = match self.store.launch_record(self.run())? {
@@ -196,20 +205,15 @@ impl Lease {
         };
         let pid = child.id();
         record.group = Some((pid, procs::start_of(pid).unwrap_or(0)));
-        self.store.write_launch(&a, self.run(), &record)?;
-        if self.store.is_cancelled(self.run()) {
-            procs::signal_child_group(pid);
-        }
-        Ok(())
+        self.store.write_launch(&a, self.run(), &record)
     }
 }
 
-/// The launcher's command line: `launcher`, else this program's `__launch`, the acknowledgement
-/// and cancel files, then the command.
+/// The launcher's command line: `launcher`, else this program's `__launch`, then `tail`, the
+/// launcher's own arguments, then the command.
 fn launcher_argv(
     launcher: Option<&[OsString]>,
-    ack: &Path,
-    cancel: &Path,
+    tail: Vec<OsString>,
     argv: &[OsString],
 ) -> fast_gate_diag::Result<Vec<OsString>> {
     let mut out = match launcher {
@@ -222,11 +226,7 @@ fn launcher_argv(
             vec![exe.into_os_string(), LAUNCHER.into()]
         }
     };
-    out.extend([
-        ack.as_os_str().to_owned(),
-        cancel.as_os_str().to_owned(),
-        "--".into(),
-    ]);
+    out.extend(tail);
     out.extend(argv.iter().cloned());
     Ok(out)
 }

@@ -1,0 +1,204 @@
+//! The launcher as the run's supervisor: it keeps the floor and ends the tree for the run's whole
+//! life, whether or not the program that started it is still there; a run's command starts once;
+//! and no lease descriptor reaches the command or any other program.
+
+use super::{helper, id, serial};
+use fast_gate_queue::machine::procs;
+use fast_gate_queue::{Class, Launch, TreeState, Wait};
+use helper::{Mode, await_file, spawn_env};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// Waits for `file` to hold a whole line with a process ID, and returns it.
+fn await_line(file: &Path) -> u32 {
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        if let Some(pid) = text.strip_suffix('\n').and_then(|t| t.parse().ok()) {
+            return pid;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("{} never held a process ID", file.display());
+}
+
+/// Waits up to 15 s for `run`'s tree to be `want`.
+fn await_tree(q: &fast_gate_queue::Queue, run: &str, want: TreeState) -> bool {
+    let end = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < end {
+        if q.store.tree(&id(run)).expect("an answer") == want {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+fn floor_after_the_starter_is_gone(plain: bool) {
+    let dir = tempfile::tempdir().expect("temp");
+    let meminfo = dir.path().join("meminfo");
+    std::fs::write(&meminfo, "MemAvailable: 33554432 kB\n").expect("32 GiB free");
+    let q = helper::queue(dir.path());
+    let env: &[(&str, &str)] = if plain { &[("FGQ_PLAIN", "1")] } else { &[] };
+    let mut starter = spawn_env(dir.path(), Mode::HoldChild, "h", "p", Class::Suite, 2, env);
+    let pid: u32 = await_file(dir.path(), "child-h")
+        .parse()
+        .expect("a process ID");
+    assert_eq!(starter.code(), Some(0), "the starter is gone");
+    assert_eq!(q.store.tree(&id("h")).expect("tree"), TreeState::Running);
+    std::fs::write(&meminfo, "MemAvailable: 524288 kB\n").expect("512 MiB free, below 1 GiB");
+    assert!(
+        await_tree(&q, "h", TreeState::Exited),
+        "plain {plain}: the launcher retired the run with no starter left"
+    );
+    assert!(
+        procs::start_of(pid).is_none(),
+        "plain {plain}: the command is gone"
+    );
+}
+
+#[test]
+fn the_floor_is_kept_after_the_starter_is_gone() {
+    let _one = serial();
+    floor_after_the_starter_is_gone(false);
+}
+
+#[test]
+fn the_floor_is_kept_after_the_starter_is_gone_without_systemd() {
+    let _one = serial();
+    floor_after_the_starter_is_gone(true);
+}
+
+#[test]
+fn a_runs_command_starts_once() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = helper::queue(dir.path());
+    let mut lease = q
+        .admit(
+            helper::request("once", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("a lease");
+    let Launch::Started(s) = lease.launch(&["true".into()], |_| {}).expect("launch") else {
+        panic!("no cancel was asked for");
+    };
+    s.wait().expect("ends");
+    let again = lease.launch(&["true".into()], |_| {});
+    let d = again.expect_err("an ended run does not start again");
+    assert!(d.cause.contains("not launched again"), "{}", d.cause);
+}
+
+/// Whether any process but this one holds `file` open.
+fn held_elsewhere(file: &Path) -> Vec<u32> {
+    let me = std::process::id();
+    std::fs::read_dir("/proc")
+        .expect("/proc")
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|p| *p != me && procs::has_open(*p, file))
+        .collect()
+}
+
+#[test]
+fn no_lease_descriptor_reaches_the_command_or_a_program_started_beside_it() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = helper::queue(dir.path());
+    let mut lease = q
+        .admit(
+            helper::request("fd", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("a lease");
+    let lease_path = q.store.lease_path(&id("fd"));
+    // Programs started from another thread while the command starts.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = std::sync::Arc::clone(&stop);
+    let beside = std::thread::spawn(move || {
+        let mut kids = Vec::new();
+        while !flag.load(std::sync::atomic::Ordering::Relaxed) {
+            kids.push(
+                std::process::Command::new("sleep")
+                    .arg("5")
+                    .spawn()
+                    .expect("sleep"),
+            );
+        }
+        kids
+    });
+    let Launch::Started(s) = lease
+        .launch(&["sleep".into(), "5".into()], |_| {})
+        .expect("launch")
+    else {
+        panic!("no cancel was asked for");
+    };
+    let command = helper::command_pid(&s);
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut kids = beside.join().expect("the spawner");
+    let holders = held_elsewhere(&lease_path);
+    assert!(
+        !holders.contains(&command),
+        "the command holds the lease: {holders:?}"
+    );
+    assert_eq!(holders, Vec::<u32>::new(), "no other program holds it");
+    for k in &mut kids {
+        let _ = k.kill();
+        let _ = k.wait();
+    }
+    let _ = procs::signal_pinned(command, procs::start_of(command).unwrap_or(0));
+    s.wait().expect("ends");
+}
+
+#[test]
+fn a_cancel_reaches_every_process_in_the_runs_slice() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = helper::queue(dir.path());
+    let mut lease = q
+        .admit(
+            helper::request("wide", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("a lease");
+    let marker = dir.path().join("second");
+    // One of the command's processes moves itself out of the command's scope into a cgroup of
+    // its own in the run's slice, then waits; the command waits too.
+    let script = format!(
+        r#"d=/sys/fs/cgroup$(dirname "$(cut -d: -f3 /proc/self/cgroup)")/extra; mkdir "$d" && (echo 0 > "$d/cgroup.procs" && echo $(sh -c 'echo $PPID') > {m}; exec sleep 600) & exec sleep 600"#,
+        m = marker.display()
+    );
+    let Launch::Started(s) = lease
+        .launch(&["sh".into(), "-c".into(), script.into()], |_| {})
+        .expect("launch")
+    else {
+        panic!("no cancel was asked for");
+    };
+    let second = await_line(&marker);
+    let reached = q.cancel(&id("wide")).expect("cancelled");
+    assert!(
+        matches!(reached.reached, fast_gate_queue::Reached::Scope { .. }),
+        "{reached:?}"
+    );
+    let finished = s.wait().expect("ends");
+    assert!(
+        matches!(finished.ended, fast_gate_queue::Ended::Cancelled(_)),
+        "{:?}",
+        finished.ended
+    );
+    assert!(
+        procs::start_of(second).is_none(),
+        "the process outside the scope ended too"
+    );
+    // The cgroup the test made is not systemd's to remove.
+    let record = q
+        .store
+        .launch_record(&id("wide"))
+        .expect("reads")
+        .expect("a record");
+    let slice = record.slice_dir.expect("a slice");
+    let _ = std::fs::remove_dir(slice.join("extra"));
+    let _ = std::fs::remove_dir(&slice);
+}

@@ -5,6 +5,7 @@
 
 mod floor;
 mod helper;
+mod supervise;
 
 use fast_gate_diag::codes::queue as code;
 use fast_gate_queue::{Class, Mark, RunId, TreeState, Wait};

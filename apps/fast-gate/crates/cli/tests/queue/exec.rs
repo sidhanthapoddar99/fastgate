@@ -80,6 +80,49 @@ fn json_output_stays_one_document_and_the_commands_output_goes_to_its_log() {
 }
 
 #[test]
+fn each_json_run_gets_a_log_of_its_own_with_a_repeated_id_and_inside_a_json_run() {
+    let s = sample();
+    let bin = env!("CARGO_BIN_EXE_fast-gate");
+    let args = [
+        "queue", "exec", "--json", "--edit", "--run", "again", "--memory", "8MiB", "--",
+    ];
+    let log = |out: &std::process::Output| -> String {
+        let doc: Value = serde_json::Deserializer::from_slice(&out.stdout)
+            .into_iter()
+            .last()
+            .expect("a document")
+            .expect("JSON");
+        doc["exec"]["output"]
+            .as_str()
+            .expect("the log's path")
+            .to_owned()
+    };
+    let first = s.run(&[&args[..], &["true"]].concat());
+    assert_eq!(code(&first), 0, "{}", stderr(&first));
+    let second = s.run(&[&args[..], &["true"]].concat());
+    assert_eq!(code(&second), 0, "the same ID again: {}", stderr(&second));
+    assert_ne!(log(&first), log(&second));
+    // A run inside it has its ID, and writes its own document to the outer run's log.
+    let nested = s.run(
+        &[
+            &args[..],
+            &[
+                bin, "queue", "exec", "--json", "--memory", "8MiB", "--", "true",
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(code(&nested), 0, "{}", stderr(&nested));
+    let outer_log = std::fs::read_to_string(log(&nested)).expect("the outer log");
+    let inner: Value = serde_json::from_str(&outer_log).expect("the inner run's document");
+    assert_eq!(inner["exec"]["run"], "again");
+    assert_ne!(
+        inner["exec"]["output"].as_str(),
+        Some(log(&nested).as_str())
+    );
+}
+
+#[test]
 fn a_program_that_cannot_start_and_a_commands_own_exit_3_are_could_not_run() {
     let s = sample();
     let out = s.run(&[

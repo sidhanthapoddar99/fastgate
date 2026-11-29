@@ -1,16 +1,20 @@
 //! Steering the queue: holds, releases and cancels. Each one looks at the run and leaves its mark
 //! in one admission transaction, so a waiter that starts in between is treated as running, never
-//! left a mark it no longer reads.
+//! left a mark it no longer reads. A project's cancel picks its runs and marks them in the same
+//! transaction, so a run that registers meanwhile under a reused ID is never marked for another.
 //!
-//! A cancel never signals a process found by scanning. A waiting run reads its cancel at its next
-//! check and leaves. A running run's command is ended where its launch record says it runs: its
-//! systemd scope, or the process group whose leader is pinned and checked first. A run not started
-//! yet sees the cancel before its command starts.
+//! A cancel never signals a process found by scanning for its name. A waiting run reads its cancel
+//! at its next check and leaves. A running run's launcher reads the mark too, and ends the run's
+//! tree; the cancel also signals where the launch record says the run is: every process of its
+//! slice, each pinned and checked to be in the slice, or without systemd the launcher, pinned and
+//! checked by its start time. A run not started yet sees the cancel before its command starts.
+//! Where the run is cannot always be told: then the cancel is marked, and is exit 3.
 
 use crate::admit::Queue;
 use crate::machine::procs;
 use crate::model::RunId;
-use crate::store::{Mark, RunState, Stage};
+use crate::scope::Slice;
+use crate::store::{Admission, Liveness, Mark, Presence, RunState, Stage};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use serde::Serialize;
 
@@ -22,15 +26,13 @@ pub enum Reached {
     Waiter,
     /// A run whose command had not started; it never will.
     BeforeLaunch,
-    /// The systemd scope its command runs in, sent SIGTERM.
+    /// The run's slice: every process in it was sent SIGTERM, and its launcher ends what is left
+    /// after the grace.
     Scope { name: String },
-    /// The process group its command runs in, sent SIGTERM.
+    /// The launcher of a run without systemd, sent SIGTERM, which ends its process group.
     Group { leader: u32 },
-    /// A run whose command had already ended.
+    /// A run whose command had already ended, or whose lease was dead and is set aside now.
     Ended,
-    /// A run whose command could not be found: its launch record is gone or unreadable, or its
-    /// scope or group was gone by the time the signal was sent. It ends when its command does.
-    NotFound,
 }
 
 /// One cancelled run.
@@ -44,12 +46,13 @@ pub struct Cancelled {
 /// Where a running run's command is, as its launch record says.
 enum Target {
     Before,
-    /// The scope, and whether the command was still starting: then a scope systemd does not know
-    /// yet is fine, because the launcher reads the cancel before it starts the command.
-    Scope(String, bool),
+    /// The slice's folder and name, and whether the command was still starting: then a slice with
+    /// no process yet is fine, because the launcher reads the cancel before it starts the command.
+    Slice(std::path::PathBuf, String, bool),
     Group(u32, u64),
     Ended,
-    Unknown,
+    /// Where the run is cannot be told: why.
+    Unknown(String),
 }
 
 impl Queue {
@@ -80,57 +83,82 @@ impl Queue {
         self.store.release(mark)
     }
 
-    /// Cancels one run that waits or runs.
+    /// Cancels one run that waits or runs. A dead lease that could not be read is set aside.
     pub fn cancel(&self, run: &RunId) -> fast_gate_diag::Result<Cancelled> {
-        let (state, target) = {
-            let _a = self.store.admission()?;
-            let state = self.store.state(run)?.ok_or_else(|| no_such_run(run))?;
-            self.store.cancel(run)?;
-            (state, self.target(run, state))
-        };
-        let reached = match target {
-            None => Reached::Waiter,
-            Some(Target::Before) => Reached::BeforeLaunch,
-            Some(Target::Ended) => Reached::Ended,
-            Some(Target::Unknown) => Reached::NotFound,
-            Some(Target::Scope(name, _)) if crate::scope::kill(&name) => Reached::Scope { name },
-            Some(Target::Scope(_, true)) => Reached::BeforeLaunch,
-            Some(Target::Group(leader, start)) if procs::signal_group(leader, start) => {
-                Reached::Group { leader }
+        let marked = {
+            let a = self.store.admission()?;
+            match self.store.state(run)? {
+                Some(state) => self.mark(&a, run, state)?,
+                None if self.retire_dead(&a, run)? => {
+                    return Ok(Cancelled {
+                        run: run.clone(),
+                        state: RunState::Running,
+                        reached: Reached::Ended,
+                    });
+                }
+                None => return Err(no_such_run(run)),
             }
-            Some(_) => Reached::NotFound,
         };
-        Ok(Cancelled {
+        reach(marked)
+    }
+
+    /// Cancels every run of `project` that waits or runs: chosen and marked in one transaction,
+    /// then signalled. Every run is tried; the first one whose reach cannot be told is the error.
+    pub fn cancel_project(&self, project: &str) -> fast_gate_diag::Result<Vec<Cancelled>> {
+        let marked = {
+            let a = self.store.admission()?;
+            let scan = self.store.scan()?;
+            let runs: Vec<RunId> = scan
+                .tickets
+                .iter()
+                .chain(&scan.stalled)
+                .filter(|t| t.who.project == project)
+                .map(|t| t.run.clone())
+                .chain(
+                    scan.leases
+                        .iter()
+                        .filter(|l| l.lease.ticket.who.project == project)
+                        .map(|l| l.lease.run().clone()),
+                )
+                .collect();
+            let mut marked = Vec::new();
+            for run in runs {
+                if let Some(state) = self.store.state(&run)? {
+                    marked.push(self.mark(&a, &run, state)?);
+                }
+            }
+            marked
+        };
+        let mut done = Vec::new();
+        let mut first = None;
+        for m in marked {
+            match reach(m) {
+                Ok(c) => done.push(c),
+                Err(d) => drop(first.get_or_insert(d)),
+            }
+        }
+        first.map_or(Ok(done), Err)
+    }
+
+    /// Marks `run`, in state `state`, cancelled, and says where its command is.
+    fn mark(&self, _: &Admission, run: &RunId, state: RunState) -> fast_gate_diag::Result<Marked> {
+        self.store.cancel(run)?;
+        Ok(Marked {
             run: run.clone(),
             state,
-            reached,
+            target: self.target(run, state),
         })
     }
 
-    /// Cancels every run of `project` that waits or runs.
-    pub fn cancel_project(&self, project: &str) -> fast_gate_diag::Result<Vec<Cancelled>> {
-        let scan = self.store.scan()?;
-        let runs = scan
-            .tickets
-            .iter()
-            .chain(&scan.stalled)
-            .filter(|t| t.who.project == project)
-            .map(|t| t.run.clone())
-            .chain(
-                scan.leases
-                    .iter()
-                    .filter(|l| l.lease.ticket.who.project == project)
-                    .map(|l| l.lease.run().clone()),
-            );
-        let mut done = Vec::new();
-        for run in runs.collect::<Vec<_>>() {
-            match self.cancel(&run) {
-                Ok(c) => done.push(c),
-                Err(d) if d.code.id == code::NO_SUCH_RUN.id => {}
-                Err(d) => return Err(d),
-            }
+    /// Sets aside `run`'s lease when it is there and known dead, such as one that cannot be read
+    /// whose run's processes are all gone. Says whether it did.
+    fn retire_dead(&self, a: &Admission, run: &RunId) -> fast_gate_diag::Result<bool> {
+        let path = self.store.lease_path(run);
+        if self.store.lease_liveness(&path) != Liveness::Dead {
+            return Ok(false);
         }
-        Ok(done)
+        self.store.reclaim(a, std::slice::from_ref(&path))?;
+        Ok(!path.exists())
     }
 
     /// Where `run`'s command is; `None` for a waiting run.
@@ -138,24 +166,86 @@ impl Queue {
         if state == RunState::Waiting {
             return None;
         }
-        let Ok(Some(record)) = self.store.launch_record(run) else {
-            return Some(Target::Unknown);
+        let record = match self.store.launch_record(run) {
+            Ok(Some(record)) => record,
+            Ok(None) => return Some(Target::Unknown("it has no launch record".to_owned())),
+            Err(d) => return Some(Target::Unknown(d.cause.clone())),
         };
+        let starting = record.stage == Stage::Launching;
         Some(match record.stage {
             Stage::Admitted => Target::Before,
             Stage::Ended => Target::Ended,
             Stage::Launching | Stage::Running | Stage::Unknown => {
-                let starting = record.stage == Stage::Launching;
-                match (record.scope, record.group) {
-                    (Some(scope), _) => Target::Scope(scope, starting),
-                    (None, Some((pid, start))) => Target::Group(pid, start),
-                    // The starter records the group under the lock and then reads the cancel.
-                    (None, None) if starting => Target::Before,
-                    (None, None) => Target::Unknown,
+                match (record.slice_dir, record.slice, record.group) {
+                    (Some(dir), Some(name), _) => Target::Slice(dir, name, starting),
+                    (None, _, Some((pid, start))) => Target::Group(pid, start),
+                    // The starter records the group under the lock and then the launcher reads
+                    // the cancel before it starts the command.
+                    (None, _, None) if starting => Target::Before,
+                    _ => Target::Unknown("its launch record names no slice or group".to_owned()),
                 }
             }
         })
     }
+}
+
+/// A run marked cancelled, and where its command is.
+struct Marked {
+    run: RunId,
+    state: RunState,
+    target: Option<Target>,
+}
+
+/// Signals a marked run where it is, outside the admission lock.
+fn reach(m: Marked) -> fast_gate_diag::Result<Cancelled> {
+    let unknown = |why: &str| {
+        Box::new(Diagnostic::error(
+            &code::SIGNAL_FAILED,
+            format!(
+                "run {} is marked cancelled, but where its command runs cannot be told: {why}; \
+                 it ends when its launcher reads the mark, or when its command ends",
+                m.run
+            ),
+        ))
+    };
+    let reached = match m.target {
+        None => Reached::Waiter,
+        Some(Target::Before) => Reached::BeforeLaunch,
+        Some(Target::Ended) => Reached::Ended,
+        Some(Target::Unknown(why)) => return Err(unknown(&why)),
+        Some(Target::Slice(dir, name, starting)) => {
+            if Slice::from_dir(&dir).is_none_or(|s| s.name != name) {
+                return Err(unknown(&format!(
+                    "{} is not the run's slice",
+                    dir.display()
+                )));
+            }
+            match crate::machine::members::signal(&dir, rustix::process::Signal::TERM, None) {
+                Ok(0) if starting => Reached::BeforeLaunch,
+                Ok(0) => Reached::Ended,
+                Ok(_) => Reached::Scope { name },
+                Err(why) => return Err(unknown(&why)),
+            }
+        }
+        Some(Target::Group(leader, start)) => match procs::signal_pinned(leader, start) {
+            Ok(true) => Reached::Group { leader },
+            Ok(false) => match procs::group_presence(leader, start) {
+                Presence::Absent => Reached::Ended,
+                Presence::Present => {
+                    return Err(unknown(
+                        "its launcher is gone, and its group is still there",
+                    ));
+                }
+                Presence::Unknown(why) => return Err(unknown(&why)),
+            },
+            Err(why) => return Err(unknown(&why)),
+        },
+    };
+    Ok(Cancelled {
+        run: m.run,
+        state: m.state,
+        reached,
+    })
 }
 
 fn no_such_run(run: &RunId) -> Box<Diagnostic> {
