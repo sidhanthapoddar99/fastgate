@@ -8,6 +8,7 @@ pub mod guard;
 pub mod manager;
 pub mod owned;
 pub mod redact;
+mod retire;
 pub mod scope;
 pub mod tree;
 
@@ -184,8 +185,8 @@ impl Launcher {
     pub fn finish(&self) -> (Option<u64>, Retire) {
         let forced = self.forced.load(Ordering::Relaxed);
         let (peak, retire) = match self.slice.lock().as_deref() {
-            Ok(Some(slice)) => (slice.peak_bytes(), retire_slice(slice, self.grace)),
-            Ok(None) => (None, retire_tree(self.grace)),
+            Ok(Some(slice)) => (slice.peak_bytes(), retire::slice(slice, self.grace)),
+            Ok(None) => (None, retire::tree(self.grace)),
             Err(_) => (None, Retire::Unknown),
         };
         let retire = match retire {
@@ -277,41 +278,6 @@ impl Launcher {
             nix::sys::signal::Signal::SIGKILL,
         );
         let _ = tree::kill_all();
-    }
-}
-
-fn retire_slice(slice: &Slice, grace: Duration) -> Retire {
-    if scope::wait(grace, || slice.retired()) {
-        return Retire::Clean;
-    }
-    slice.kill();
-    if scope::wait(Duration::from_secs(5), || slice.retired()) {
-        Retire::Killed
-    } else {
-        Retire::Unknown
-    }
-}
-
-/// How the tree ended with no slice: clean when a scan finds nothing left within the grace,
-/// killed when the kill passes leave nothing, else unknown, as it is whenever the process table
-/// cannot be read, because a scan that failed proves nothing ended.
-fn retire_tree(grace: Duration) -> Retire {
-    let mut unreadable = false;
-    let clean = scope::wait(grace, || {
-        tree::reap();
-        match tree::leftovers() {
-            Ok(left) => left.is_empty(),
-            Err(_) => {
-                unreadable = true;
-                true
-            }
-        }
-    });
-    match (unreadable, clean) {
-        (true, _) => Retire::Unknown,
-        (false, true) => Retire::Clean,
-        (false, false) if tree::kill_all() == Ok(true) => Retire::Killed,
-        (false, false) => Retire::Unknown,
     }
 }
 

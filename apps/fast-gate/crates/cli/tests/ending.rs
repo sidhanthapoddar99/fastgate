@@ -292,3 +292,44 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
         );
     }
 }
+
+#[test]
+fn a_child_that_prints_without_a_pause_is_still_stopped_at_its_cap() {
+    let s = Sample::new();
+    let path = s.dir.path().join("busy.toml");
+    // The budget's cap is 3s; the loop would print for 20s.
+    std::fs::write(
+        &path,
+        "[target.e]\nrunner = \"command\"\ncommand = [\"timeout\", \"20\", \"sh\", \"-c\", \"while :; do echo x; done\"]\nbudget = \"1s\"\n",
+    )
+    .expect("write");
+    let started = Instant::now();
+    let out = s.run_env(
+        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
+        &[],
+    );
+    let took = started.elapsed();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    assert!(took < Duration::from_secs(15), "took {took:?}");
+    assert_ne!(code(&out), 0, "{doc}");
+}
+
+#[test]
+fn a_whole_command_with_no_budget_is_stopped_at_the_targets_timeout() {
+    let s = Sample::new();
+    let path = s.dir.path().join("unbudgeted.toml");
+    std::fs::write(
+        &path,
+        "[target.e]\nrunner = \"command\"\ncommand = [\"sleep\", \"30\"]\ntimeout = \"2s\"\n",
+    )
+    .expect("write");
+    let started = Instant::now();
+    let out = s.run_env(
+        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
+        &[],
+    );
+    let took = started.elapsed();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    assert!(took < Duration::from_secs(20), "took {took:?}");
+    assert_ne!(code(&out), 0, "{doc}");
+}

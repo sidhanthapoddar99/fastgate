@@ -95,6 +95,16 @@ impl Loop {
         kill: &mut dyn FnMut(),
     ) {
         while self.exited.is_none() || self.open > 0 {
+            // A deadline is checked before each message, because a child that prints without a
+            // pause never lets the channel wait out its timeout.
+            if self.deadline.is_some_and(|at| Instant::now() >= at) {
+                if self.killed_at.is_some() {
+                    self.d.abandoned = true;
+                    return;
+                }
+                self.deadline_passed(kill);
+                continue;
+            }
             let msg = match self.deadline {
                 Some(at) => self
                     .rx

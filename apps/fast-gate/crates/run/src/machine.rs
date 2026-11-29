@@ -79,7 +79,7 @@ pub const OVER_FULL_MEMORY_PRESSURE: f64 = 10.0;
 /// window of the target that runs now, so one busy moment never judges another target's cases.
 pub struct LoadWatch {
     stop: Arc<AtomicBool>,
-    seen: Arc<Mutex<[Seen; 2]>>,
+    seen: Arc<Mutex<Records>>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -91,14 +91,21 @@ pub struct Seen {
     pub over_full: bool,
 }
 
-/// Which of the watch's two records.
-const RUN: usize = 0;
-const WINDOW: usize = 1;
+/// The watch's two records, and which window is current: a sample begun in one window counts for
+/// that window alone, so one that ends after the next target's window began adds to the run's
+/// record and never to the new window's.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Records {
+    run: Seen,
+    window: Seen,
+    /// Raised each time a window begins.
+    generation: u64,
+}
 
 impl LoadWatch {
     pub fn start() -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        let seen = Arc::new(Mutex::new([Seen::default(); 2]));
+        let seen = Arc::new(Mutex::new(Records::default()));
         let (s, w) = (Arc::clone(&stop), Arc::clone(&seen));
         let handle = std::thread::spawn(move || {
             // One sample a second; `stop` unparks the thread, so stopping costs no wait.
@@ -123,12 +130,12 @@ impl LoadWatch {
     /// What the current target's window has seen, with a sample taken now.
     pub fn window(&self) -> Seen {
         record(&self.seen);
-        self.seen.lock().map(|s| s[WINDOW]).unwrap_or_default()
+        self.seen.lock().map(|s| s.window).unwrap_or_default()
     }
 
     /// What has been seen so far in the whole run.
     pub fn seen(&self) -> Seen {
-        self.seen.lock().map(|s| s[RUN]).unwrap_or_default()
+        self.seen.lock().map(|s| s.run).unwrap_or_default()
     }
 
     /// Stops the watch and returns what the whole run saw.
@@ -143,14 +150,19 @@ impl LoadWatch {
 }
 
 /// Clears the window's record and keeps the run's.
-fn forget_window(seen: &Mutex<[Seen; 2]>) {
+fn forget_window(seen: &Mutex<Records>) {
     if let Ok(mut s) = seen.lock() {
-        s[WINDOW] = Seen::default();
+        s.window = Seen::default();
+        s.generation += 1;
     }
 }
 
-/// Takes one sample and adds it to both records.
-fn record(seen: &Mutex<[Seen; 2]>) {
+/// Takes one sample and adds it to the run's record, and to the window's when no new window began
+/// while it was taken.
+fn record(seen: &Mutex<Records>) {
+    let Ok(generation) = seen.lock().map(|s| s.generation) else {
+        return;
+    };
     let cpus = std::thread::available_parallelism().map_or(1.0, |n| n.get() as f64);
     let load = loadavg().map(|l| l / cpus);
     let over = over_full(
@@ -159,14 +171,25 @@ fn record(seen: &Mutex<[Seen; 2]>) {
         pressure("cpu", "some"),
         pressure("memory", "full"),
     );
-    if let Ok(mut s) = seen.lock() {
-        for r in s.iter_mut() {
-            if let Some(l) = load {
-                r.load_max = Some(r.load_max.map_or(l, |m: f64| m.max(l)));
-            }
-            r.over_full |= over;
-        }
+    add(seen, generation, load, over);
+}
+
+/// Adds one sample, begun in window `generation`, to the records.
+fn add(seen: &Mutex<Records>, generation: u64, load: Option<f64>, over: bool) {
+    let Ok(mut s) = seen.lock() else {
+        return;
+    };
+    take(&mut s.run, load, over);
+    if s.generation == generation {
+        take(&mut s.window, load, over);
     }
+}
+
+fn take(r: &mut Seen, load: Option<f64>, over: bool) {
+    if let Some(l) = load {
+        r.load_max = Some(r.load_max.map_or(l, |m: f64| m.max(l)));
+    }
+    r.over_full |= over;
 }
 
 /// Whether one sample says the machine is over-full. A reading that is missing says nothing.
@@ -220,55 +243,4 @@ fn available_memory_share() -> Option<f64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn no_queue_reserves_nothing_and_says_so() {
-        let share = NoQueue
-            .reserve(&Need {
-                threads: 2,
-                connections: 0,
-            })
-            .expect("share");
-        assert_eq!(share.queue(), "none");
-        assert!((1..=2).contains(&share.width()));
-    }
-
-    #[test]
-    fn pressure_reads_avg10_and_any_full_signal_makes_the_machine_over_full() {
-        let text = "some avg10=61.20 avg60=3.00 avg300=1.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
-        assert_eq!(avg10(text, "some"), Some(61.2));
-        assert_eq!(avg10(text, "full"), Some(0.0));
-        assert!(
-            over_full(Some(0.2), Some(0.5), Some(61.2), Some(0.0)),
-            "a CPU burst the load average has not seen"
-        );
-        assert!(over_full(None, None, None, Some(10.0)));
-        assert!(!over_full(Some(0.2), Some(0.5), Some(5.0), Some(0.0)));
-        assert!(
-            !over_full(None, None, None, None),
-            "no reading says nothing"
-        );
-    }
-
-    #[test]
-    fn a_new_window_forgets_the_last_targets_load_and_the_run_keeps_it() {
-        let busy = Seen {
-            load_max: Some(3.0),
-            over_full: true,
-        };
-        let seen = Mutex::new([busy; 2]);
-        forget_window(&seen);
-        let s = seen.lock().expect("lock");
-        assert_eq!(s[WINDOW], Seen::default());
-        assert_eq!(s[RUN], busy);
-    }
-
-    #[test]
-    fn the_watch_reads_the_load() {
-        let w = LoadWatch::start();
-        std::thread::sleep(Duration::from_millis(50));
-        assert!(w.stop().load_max.is_some());
-    }
-}
+mod tests;
