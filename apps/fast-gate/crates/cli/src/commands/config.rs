@@ -81,9 +81,16 @@ pub fn load_args() -> Vec<Arg> {
     args
 }
 
-/// The load options these arguments, the process's environment and fast-gate's home give.
-/// A failure is a list, as a failed load is, so callers join the two with `and_then`.
-pub fn load_options(m: &ArgMatches, home: Option<PathBuf>) -> Result<LoadOptions, Vec<Diagnostic>> {
+/// The `FASTGATE_*` variables the program reads outside the config crate. The frame replaces
+/// this with the union of every command's declared variables.
+const OTHER_VARS: &[&str] = &["FASTGATE_HOME"];
+
+/// The load options these arguments, the process's environment and fast-gate's home give, and
+/// the warnings reading the environment raised. A failure is a list, as a failed load is.
+pub fn load_options(
+    m: &ArgMatches,
+    home: Option<PathBuf>,
+) -> Result<(LoadOptions, Vec<Diagnostic>), Vec<Diagnostic>> {
     let cwd = std::env::current_dir().map_err(|e| {
         vec![Diagnostic::error(
             &codes::cli::INTERNAL,
@@ -99,12 +106,13 @@ pub fn load_options(m: &ArgMatches, home: Option<PathBuf>) -> Result<LoadOptions
             })
         })
         .collect();
-    Ok(LoadOptions::from_process(
+    LoadOptions::from_process(
         cwd,
         m.get_one::<PathBuf>("config").cloned(),
         home,
         flags,
-    ))
+        OTHER_VARS,
+    )
 }
 
 pub fn command() -> Command {
@@ -185,10 +193,15 @@ fn schema(m: &ArgMatches) -> Reply {
 }
 
 fn show(m: &ArgMatches, home: Option<PathBuf>) -> Reply {
-    let loaded = match load_options(m, home).and_then(|o| load(&o)) {
-        Ok(l) => l,
+    let (options, mut warnings) = match load_options(m, home) {
+        Ok(o) => o,
         Err(diags) => return Reply::failed(diags),
     };
+    let loaded = match load(&options) {
+        Ok(l) => l,
+        Err(diags) => return Reply::failed([diags, warnings].concat()),
+    };
+    warnings.extend(loaded.warnings.iter().cloned());
     let is_effective = m.get_flag("effective");
     let rows = if is_effective {
         effective(&loaded)
@@ -220,7 +233,7 @@ fn show(m: &ArgMatches, home: Option<PathBuf>) -> Reply {
     Reply {
         text,
         fields,
-        diagnostics: loaded.warnings,
+        diagnostics: warnings,
         next: vec!["fast-gate config explain <key>".into()],
     }
 }

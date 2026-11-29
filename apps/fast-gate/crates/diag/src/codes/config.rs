@@ -166,6 +166,16 @@ reports a pass, so `check` exits 3 until they do.",
     next: None,
 };
 
+pub const UNKNOWN_VARIABLE: Code = Code {
+    id: "FG2023",
+    exit: ExitClass::Usage,
+    title: "a FASTGATE_ variable fast-gate does not read",
+    explain: "A variable whose name starts with `FASTGATE_` is set, but no command reads it, so it \
+changes nothing. It is most likely a misspelling, such as `FASTGATE_TEIR` for `FASTGATE_TIER`. \
+`fast-gate config explain <key>` names the variable of each option. This is a warning.",
+    next: None,
+};
+
 pub const UNKNOWN_OPTION: Code = Code {
     id: "FG2030",
     exit: ExitClass::Usage,
@@ -193,5 +203,6 @@ pub const ALL: &[&Code] = &[
     &BAD_NAME,
     &EMPTY_INCLUDE,
     &NOT_VALIDATED,
+    &UNKNOWN_VARIABLE,
     &UNKNOWN_OPTION,
 ];

@@ -195,3 +195,57 @@ fn config_schema_prints_the_committed_schema() {
             .expect("committed schema");
     assert_eq!(doc, committed);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_variable_that_is_not_utf8_is_an_error_only_when_fast_gate_reads_it() {
+    use std::os::unix::ffi::OsStrExt;
+    let p = Project::new(&[("fast-gate.toml", TARGET)]);
+    let bad = std::ffi::OsStr::from_bytes(b"\xff");
+    let run = |name: &str| {
+        Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+            .args(["config", "show"])
+            .current_dir(p.dir.path())
+            .env_clear()
+            .env("HOME", p.home.path())
+            .env(name, bad)
+            .output()
+            .expect("the binary runs")
+    };
+    let out = run("SOME_OTHER_VAR");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let out = run("FASTGATE_TIER");
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(stderr(&out).contains("FASTGATE_TIER"), "{}", stderr(&out));
+}
+
+#[test]
+fn an_unknown_fastgate_variable_is_a_warning() {
+    let p = Project::new(&[("fast-gate.toml", TARGET)]);
+    let out = p.run(&["config", "show"], &[("FASTGATE_TEIR", "heavy")]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stderr(&out).contains("warning[FG2023]"), "{}", stderr(&out));
+}
+
+#[test]
+fn the_config_flag_wins_over_its_variable() {
+    let p = Project::new(&[
+        ("fast-gate.toml", TARGET),
+        (
+            "other/fast-gate.toml",
+            "[defaults]\ntier = \"heavy\"\n[target.o]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+        ),
+    ]);
+    let env = [("FASTGATE_CONFIG", "other/fast-gate.toml")];
+    let by_var = p.run(&["--json", "config", "show"], &env);
+    assert!(String::from_utf8_lossy(&by_var.stdout).contains("target.o.runner"));
+    let by_flag = p.run(
+        &["--json", "config", "show", "--config", "fast-gate.toml"],
+        &env,
+    );
+    let text = String::from_utf8_lossy(&by_flag.stdout);
+    assert!(
+        text.contains("target.t.") && !text.contains("target.o."),
+        "{text}"
+    );
+}

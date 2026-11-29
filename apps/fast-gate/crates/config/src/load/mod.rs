@@ -4,13 +4,14 @@
 //! into one tree, and the typed config is read from that.
 
 mod include;
+pub mod process;
 
 use crate::build::check;
 use crate::build::read::read_project;
 use crate::build::resolve::{Config, resolve};
 use crate::de::{Sink, read};
 use crate::keys::global::{GLOBAL_FILE, SHARED_SECTIONS};
-use crate::keys::options::{CONFIG_ENV, FlagValue, env_layer, flag_layer};
+use crate::keys::options::{FlagValue, env_layer, flag_layer};
 use crate::keys::project::{ProjectFile, ProjectSection};
 use crate::tree::merge::{Policy, merge};
 use crate::tree::source::Source;
@@ -55,29 +56,6 @@ impl LoadOptions {
             home: None,
             env: BTreeMap::new(),
             flags: Vec::new(),
-        }
-    }
-
-    /// Options from this process: `config` is `--config` when given, else `FASTGATE_CONFIG`,
-    /// else a walk up from `cwd`. `home` is fast-gate's home, which the home crate locates.
-    pub fn from_process(
-        cwd: PathBuf,
-        config: Option<PathBuf>,
-        home: Option<PathBuf>,
-        flags: Vec<FlagValue>,
-    ) -> Self {
-        let env: BTreeMap<String, String> = std::env::vars()
-            .filter(|(k, _)| k.starts_with("FASTGATE_"))
-            .collect();
-        let find = match config.or_else(|| env.get(CONFIG_ENV).map(PathBuf::from)) {
-            Some(file) => Find::File(file),
-            None => Find::Upward(cwd),
-        };
-        Self {
-            find,
-            home,
-            env,
-            flags,
         }
     }
 }
