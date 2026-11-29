@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The envelope every fast-gate --json document shares",
+  "description": "Fields are only ever added; readers ignore fields and enum values they do not know. A removed or renamed field raises schema_version.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "command",
+    "ok",
+    "exit_code",
+    "diagnostics",
+    "next"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "command": {
+      "type": "string",
+      "description": "The command path, such as `config show`; empty when the command line named none."
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "True only when exit_code is 0."
+    },
+    "exit_code": {
+      "type": "integer",
+      "enum": [
+        0,
+        1,
+        2,
+        3,
+        70
+      ]
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "severity",
+          "exit_class",
+          "title",
+          "cause",
+          "location",
+          "next",
+          "notes",
+          "rendered"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^FG[0-9]{4}$"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning"
+            ]
+          },
+          "exit_class": {
+            "enum": [
+              "failed",
+              "usage",
+              "could-not-run"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "location": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "file",
+                  "line",
+                  "column",
+                  "key"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "column": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "next": {
+            "type": "string",
+            "minLength": 1
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rendered": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "next": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Commands that usually follow."
+    }
+  },
+  "if": {
+    "properties": {
+      "ok": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "exit_code": {
+        "const": 0
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "exit_code": {
+        "not": {
+          "const": 0
+        }
+      }
+    }
+  }
+}

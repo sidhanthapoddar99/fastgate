@@ -1,0 +1,94 @@
+//! Runs the built binary in a sample project: a git repository on `main` with a small
+//! fast-gate.toml, and its own empty HOME and FASTGATE_HOME, so no real config or variable leaks in.
+
+#![allow(dead_code)]
+
+use serde_json::Value;
+use std::path::Path;
+use std::process::{Command, Output};
+
+const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+
+pub struct Sample {
+    pub dir: tempfile::TempDir,
+    pub home: tempfile::TempDir,
+}
+
+impl Sample {
+    pub fn new() -> Self {
+        let s = Self {
+            dir: tempfile::tempdir().expect("temp"),
+            home: tempfile::tempdir().expect("temp"),
+        };
+        std::fs::write(s.dir.path().join("fast-gate.toml"), CONFIG).expect("write config");
+        git(s.dir.path(), &["init", "-q", "-b", "main"]);
+        git(s.dir.path(), &["add", "-A"]);
+        git(s.dir.path(), &["commit", "-q", "-m", "sample"]);
+        s
+    }
+
+    pub fn run(&self, args: &[&str]) -> Output {
+        self.run_env(args, &[])
+    }
+
+    pub fn run_env(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+            .args(args)
+            .current_dir(self.dir.path())
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", self.home.path())
+            .env("FASTGATE_HOME", self.home.path().join("fastgate"))
+            .envs(env.iter().copied())
+            .output()
+            .expect("the binary runs")
+    }
+
+    /// Runs with `--json` added and parses stdout as one document.
+    pub fn json(&self, args: &[&str]) -> (Value, Output) {
+        let mut all: Vec<&str> = args.to_vec();
+        all.push("--json");
+        let out = self.run(&all);
+        let doc = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "{all:?} printed no JSON document ({e}): {}",
+                String::from_utf8_lossy(&out.stdout)
+            )
+        });
+        (doc, out)
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let ok = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .status()
+        .expect("git runs")
+        .success();
+    assert!(ok, "git {args:?} failed");
+}
+
+pub fn stdout(out: &Output) -> String {
+    String::from_utf8(out.stdout.clone()).expect("utf-8 stdout")
+}
+
+pub fn stderr(out: &Output) -> String {
+    String::from_utf8(out.stderr.clone()).expect("utf-8 stderr")
+}
+
+pub fn code(out: &Output) -> i32 {
+    out.status.code().expect("an exit code, not a signal")
+}
+
+/// The catalog `fast-gate help --json` prints.
+pub fn catalog() -> Value {
+    let (doc, out) = Sample::new().json(&["help"]);
+    assert_eq!(code(&out), 0);
+    doc["catalog"].clone()
+}

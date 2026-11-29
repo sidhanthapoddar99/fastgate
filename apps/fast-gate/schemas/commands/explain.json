@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate explain --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "object",
+          "required": [
+            "code",
+            "exit_class",
+            "exit_code",
+            "title",
+            "explain",
+            "next"
+          ],
+          "properties": {
+            "code": {
+              "type": "string",
+              "pattern": "^FG[0-9]{4}$"
+            },
+            "exit_class": {
+              "enum": [
+                "failed",
+                "usage",
+                "could-not-run"
+              ]
+            },
+            "exit_code": {
+              "enum": [
+                1,
+                2,
+                3
+              ]
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1
+            },
+            "explain": {
+              "type": "string",
+              "minLength": 1
+            },
+            "next": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "codes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "exit_class",
+              "exit_code",
+              "title",
+              "explain",
+              "next"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "pattern": "^FG[0-9]{4}$"
+              },
+              "exit_class": {
+                "enum": [
+                  "failed",
+                  "usage",
+                  "could-not-run"
+                ]
+              },
+              "exit_code": {
+                "enum": [
+                  1,
+                  2,
+                  3
+                ]
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "explain": {
+                "type": "string",
+                "minLength": 1
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "minItems": 1
+        }
+      },
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "required": [
+              "code"
+            ]
+          },
+          {
+            "required": [
+              "codes"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

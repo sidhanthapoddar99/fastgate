@@ -1,9 +1,15 @@
-//! Owns the `~/.fastgate` home folder: its layout, its `VERSION`, atomic writes and the SQLite store.
+//! Owns the `~/.fastgate` home folder: where it is, its layout, its `VERSION`, atomic writes and the
+//! SQLite store.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn package_name_is_wired() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "fast-gate-home");
-    }
-}
+mod layout;
+mod locate;
+mod status;
+mod version;
+
+pub use layout::{Area, Kind, VERSION_FILE};
+pub use locate::{DEFAULT_DIR, HOME_ENV, Located, Source, locate, locate_from};
+pub use status::{Entry, Status, status};
+pub use version::STATE_FORMAT;
+
+/// The home's results. A diagnostic is large, so it travels boxed.
+pub type Result<T> = std::result::Result<T, Box<fast_gate_diag::Diagnostic>>;

@@ -1,0 +1,104 @@
+//! `fast-gate home status`: where the home is, its state format, and each entry with its owner.
+
+use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use clap::{ArgMatches, Command};
+use fast_gate_diag::{Diagnostic, codes::cli as cli_code, codes::home as code};
+use fast_gate_home::Status;
+use std::fmt::Write;
+
+pub const SPEC: Spec = Spec {
+    name: "home",
+    group: Group::Setup,
+    command,
+    run,
+    docs: &[
+        Doc {
+            path: "home",
+            examples: &[
+                Example {
+                    run: "fast-gate home status",
+                    does: "Show where the home is and what each entry holds",
+                },
+                Example {
+                    run: "fast-gate home --help",
+                    does: "List the home's subcommands",
+                },
+            ],
+            related: &["help home"],
+            ..Doc::EMPTY
+        },
+        Doc {
+            path: "home status",
+            examples: &[
+                Example {
+                    run: "fast-gate home status",
+                    does: "Show the home's path, state format and entries",
+                },
+                Example {
+                    run: "fast-gate home status --json",
+                    does: "The same as one JSON document",
+                },
+            ],
+            related: &["help home"],
+            schema: Some(include_str!("../../../../schemas/commands/home-status.json")),
+            ..Doc::EMPTY
+        },
+    ],
+};
+
+fn command() -> Command {
+    Command::new("home")
+        .about("The home folder every fast-gate process shares")
+        .subcommand_required(true)
+        .subcommand(
+            Command::new("status")
+                .about("Show where the home is, its state format and what each entry holds")
+                .long_about(
+                    "Show where the home is and what chose it (FASTGATE_HOME or ~/.fastgate), its \
+                     state format, and each entry with the crate that owns it and whether it exists \
+                     yet. Reads only: nothing is created or changed.",
+                ),
+        )
+}
+
+fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    match m.subcommand() {
+        Some(("status", _)) => status(),
+        _ => Err(Diagnostic::error(&cli_code::MISSING_COMMAND, "`fast-gate home` needs a subcommand").into()),
+    }
+}
+
+fn status() -> Result<Outcome, Failure> {
+    let located = fast_gate_home::locate()?;
+    let s = fast_gate_home::status(&located)?;
+    let mut outcome = Outcome::new().text(text(&s));
+    if let Some(v) = s.version.filter(|v| *v > s.known_version) {
+        outcome = outcome.diagnostic(Diagnostic::warning(
+            &code::NEWER_HOME,
+            format!(
+                "{} is in state format {v}; this fast-gate knows formats up to {}",
+                s.path.display(),
+                s.known_version
+            ),
+        ));
+    }
+    Ok(outcome.field("home", &s))
+}
+
+fn text(s: &Status) -> String {
+    let source = match s.source {
+        fast_gate_home::Source::Variable => "FASTGATE_HOME",
+        fast_gate_home::Source::Default => "the default, ~/.fastgate",
+    };
+    let state = match (s.exists, s.version) {
+        (false, _) => "not created yet; the first command that writes state creates it".to_owned(),
+        (true, None) => "no VERSION file yet".to_owned(),
+        (true, Some(v)) => format!("state format {v}"),
+    };
+    let mut out = format!("home: {} (from {source})\nstate: {state}\n\n", s.path.display());
+    for e in &s.entries {
+        let mark = if e.present { "present" } else { "absent" };
+        let _ = writeln!(out, "  {:<13} {:<8} {:<17} {}", e.name, mark, e.owner, e.holds);
+    }
+    out
+}

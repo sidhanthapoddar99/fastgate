@@ -5,6 +5,7 @@
 //! so a code means the same thing everywhere and can be looked up.
 
 pub mod codes;
+pub mod render;
 
 use serde::Serialize;
 use std::fmt;

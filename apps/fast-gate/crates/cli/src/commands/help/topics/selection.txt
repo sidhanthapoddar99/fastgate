@@ -1,0 +1,20 @@
+Selection: which targets a change reaches
+
+fast-gate takes the paths a change touched since a base (committed, staged, unstaged and untracked),
+and picks the targets they reach:
+
+  1. A target whose `reads` match a path is selected directly, even when the path is ignored.
+  2. Each other path takes the first [[rule]] that matches it, like a shell `case`. An `ignore` rule
+     says no check reads the path.
+  3. An owner that is a group with `selects` selects those targets; any other owner is followed
+     along `reaches` until nothing new is added. `@default` means every default target.
+  4. A path no rule matches runs every default target, because fast-gate cannot tell what reads it.
+  5. A target `covered-by` a selected target is not run twice; the plan records it as covered.
+
+Every selected target carries its reasons: the path, the rule and its line, and each `reaches` step.
+If paths changed and all were ignored, nothing runs and that is a pass. If no path changed, nothing
+was checked, and a run exits 3.
+
+Related:
+  fast-gate plan --changed main    what a run would do and why
+  fast-gate check                  rules that match nothing or never win

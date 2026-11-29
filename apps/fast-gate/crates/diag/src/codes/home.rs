@@ -1,5 +1,106 @@
 //! Codes for the home area: `FG5000` to `FG5999`. Add each new code to `ALL`.
 
-use crate::Code;
+use crate::{Code, ExitClass};
 
-pub const ALL: &[&Code] = &[];
+pub const RELATIVE_HOME: Code = Code {
+    id: "FG5001",
+    exit: ExitClass::Usage,
+    title: "FASTGATE_HOME is not an absolute path",
+    explain: "`FASTGATE_HOME` moves the home, the folder every fast-gate process on the machine shares. \
+A relative path would name a different folder from each working folder, so two runs would not share \
+one home. Set it to an absolute path, such as `FASTGATE_HOME=/var/tmp/fastgate`, or unset it to use \
+`~/.fastgate`.",
+    next: Some("fast-gate help home"),
+};
+
+pub const NO_HOME: Code = Code {
+    id: "FG5002",
+    exit: ExitClass::Usage,
+    title: "no home folder could be found",
+    explain: "fast-gate keeps its home in `$FASTGATE_HOME`, else in `$HOME/.fastgate`. Neither variable \
+is set to a usable absolute path, so there is no place to keep shared state. Set `FASTGATE_HOME` to an \
+absolute path.",
+    next: Some("fast-gate help home"),
+};
+
+pub const NEWER_HOME: Code = Code {
+    id: "FG5003",
+    exit: ExitClass::CouldNotRun,
+    title: "the home was written by a newer fast-gate",
+    explain: "The home's `VERSION` file names a state format newer than this fast-gate knows. Formats \
+only move forward, so this version cannot read it safely, and it writes nothing there. Use the newer \
+fast-gate, or point `FASTGATE_HOME` at another folder for this one.",
+    next: Some("fast-gate --version"),
+};
+
+pub const BAD_VERSION_FILE: Code = Code {
+    id: "FG5004",
+    exit: ExitClass::CouldNotRun,
+    title: "the home's VERSION file is not valid",
+    explain: "`VERSION` holds one whole number, the state format, and a newline. This one holds \
+something else, so fast-gate cannot tell which format the home is in and writes nothing there. If \
+nothing else wrote it, delete the file; the next run writes it again.",
+    next: Some("fast-gate home status"),
+};
+
+pub const HOME_IO: Code = Code {
+    id: "FG5005",
+    exit: ExitClass::CouldNotRun,
+    title: "the home could not be read or written",
+    explain: "A file or folder in the home could not be created, read or replaced. The message names \
+the path and the operating system's reason, such as a full disk or a missing permission. Whatever \
+needed that file did not run.",
+    next: Some("fast-gate home status"),
+};
+
+pub const BAD_PROJECT_ID: Code = Code {
+    id: "FG5006",
+    exit: ExitClass::Usage,
+    title: "a project ID is not valid",
+    explain: "A project ID names the project's folders in the home, `cache/<id>/` and `runs/<id>/`. It \
+is 1 to 64 ASCII letters, digits, `-`, `_` and `.`, starts with a letter or a digit, and is not `.` or \
+`..`, so it is one folder name on every system.",
+    next: Some("fast-gate help home"),
+};
+
+pub const STORE_OPEN: Code = Code {
+    id: "FG5010",
+    exit: ExitClass::CouldNotRun,
+    title: "the store could not be opened",
+    explain: "`store.sqlite` in the home could not be opened or set up, for example because the disk \
+is full, the file is not an SQLite database, or another process held its lock past the wait. Nothing \
+was read from it or written to it.",
+    next: Some("fast-gate home status"),
+};
+
+pub const NEWER_STORE: Code = Code {
+    id: "FG5011",
+    exit: ExitClass::CouldNotRun,
+    title: "the store was written by a newer fast-gate",
+    explain: "The store's schema version is newer than this fast-gate knows. The schema only moves \
+forward, so this version cannot use it safely and writes nothing to it. Use the newer fast-gate, or \
+point `FASTGATE_HOME` at another folder for this one.",
+    next: Some("fast-gate --version"),
+};
+
+pub const STORE_WRITE: Code = Code {
+    id: "FG5012",
+    exit: ExitClass::CouldNotRun,
+    title: "a write to the store failed",
+    explain: "A batch of writes to `store.sqlite` failed and was rolled back whole, so the store holds \
+none of it. The message names SQLite's reason. A lock held past the wait means many processes wrote \
+at once; run the command again.",
+    next: None,
+};
+
+pub const ALL: &[&Code] = &[
+    &RELATIVE_HOME,
+    &NO_HOME,
+    &NEWER_HOME,
+    &BAD_VERSION_FILE,
+    &HOME_IO,
+    &BAD_PROJECT_ID,
+    &STORE_OPEN,
+    &NEWER_STORE,
+    &STORE_WRITE,
+];

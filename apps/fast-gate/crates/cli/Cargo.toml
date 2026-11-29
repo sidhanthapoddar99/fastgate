@@ -12,6 +12,16 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+fast-gate-diag.workspace = true
+fast-gate-home.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+strsim.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
