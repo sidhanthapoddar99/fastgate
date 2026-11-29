@@ -101,7 +101,13 @@ fn assert_pipe_grace(close_after: Duration, late: bool) {
     let (tx, rx) = mpsc::channel();
     tx.send(Msg::Out("already buffered".into())).expect("line");
     tx.send(Msg::Closed).expect("EOF");
+    tx.send(Msg::Closed).expect("second EOF");
     let started = Instant::now() - Duration::from_secs(2);
+    let mut pipes = Pipes::open(2);
+    // The second EOF observed by the clock can acquire the readers' shared lock first.
+    pipes.close(started + close_after);
+    assert!(!pipes.closed_by(started + close_after));
+    pipes.close(started);
     let slot = Arc::new(Mutex::new(Some(Exit {
         code: Ok(Some(0)),
         at: started,
@@ -110,11 +116,8 @@ fn assert_pipe_grace(close_after: Duration, late: bool) {
     let mut loop_ = Loop {
         rx,
         slot,
-        open: 1,
-        pipes: Arc::new(Mutex::new(Pipes {
-            open: 0,
-            latest_close: Some(started + close_after),
-        })),
+        open: 2,
+        pipes: Arc::new(Mutex::new(pipes)),
         started,
         exited: None,
         deadline: Some(started + Duration::from_secs(1)),
