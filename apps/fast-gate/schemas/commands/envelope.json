@@ -138,30 +138,19 @@
       "description": "Commands that usually follow."
     }
   },
-  "if": {
-    "properties": {
-      "ok": {
-        "const": true
-      }
-    }
-  },
-  "then": {
-    "properties": {
-      "exit_code": {
-        "const": 0
-      }
-    }
-  },
-  "else": {
-    "properties": {
-      "exit_code": {
-        "not": {
-          "const": 0
-        }
-      }
-    }
-  },
   "$defs": {
+    "tmpfs": {
+      "type": ["object", "null"],
+      "description": "Sampled peaks and per-folder caps of a run's RAM-backed files, in bytes. Cgroup shmem also includes unlinked pages and other shared memory.",
+      "required": ["tmpdir_peak_bytes", "scratch_peak_bytes", "shmem_peak_bytes", "tmpdir_limit_bytes", "scratch_limit_bytes"],
+      "properties": {
+        "tmpdir_peak_bytes": {"type": "integer", "minimum": 0},
+        "scratch_peak_bytes": {"type": "integer", "minimum": 0},
+        "shmem_peak_bytes": {"type": ["integer", "null"], "minimum": 0},
+        "tmpdir_limit_bytes": {"type": "integer", "minimum": 1},
+        "scratch_limit_bytes": {"type": "integer", "minimum": 1}
+      }
+    },
     "source": {
       "description": "Where a value came from.",
       "oneOf": [
@@ -236,6 +225,29 @@
           "additionalProperties": false
         }
       ]
+    }
+  },
+  "if": {
+    "properties": {
+      "ok": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "exit_code": {
+        "const": 0
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "exit_code": {
+        "not": {
+          "const": 0
+        }
+      }
     }
   }
 }

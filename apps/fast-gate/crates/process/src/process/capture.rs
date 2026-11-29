@@ -260,16 +260,18 @@ impl Drop for Session {
 }
 
 fn open_slice(id: &str, scratch: &Scratch) -> Result<scope::RunSlice, Failed> {
-    let slice = scope::RunSlice::start(id, |name| scratch.record_slice(name).map_err(|d| d.cause))
-        .map_err(|failure| match failure {
-            scope::StartFailure::Unsubmitted(why) | scope::StartFailure::Retired(why) => {
-                Failed::Start(why)
-            }
-            scope::StartFailure::Uncertain(why) => {
-                scratch.retain_for_recovery();
-                Failed::Start(why)
-            }
-        })?;
+    let slice = scope::RunSlice::start(id, None, |name| {
+        scratch.record_slice(name).map_err(|d| d.cause)
+    })
+    .map_err(|failure| match failure {
+        scope::StartFailure::Unsubmitted(why) | scope::StartFailure::Retired(why) => {
+            Failed::Start(why)
+        }
+        scope::StartFailure::Uncertain(why) => {
+            scratch.retain_for_recovery();
+            Failed::Start(why)
+        }
+    })?;
     lock(&SLICES).insert(slice.name.clone(), slice.dir.clone());
     Ok(slice)
 }

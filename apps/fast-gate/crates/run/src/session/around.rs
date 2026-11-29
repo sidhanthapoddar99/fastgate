@@ -128,6 +128,7 @@ fn stopped(
         neighbourhood: Vec::new(),
         not_run,
         untouched_targets: Vec::new(),
+        untouched_parts: Vec::new(),
     }
 }
 

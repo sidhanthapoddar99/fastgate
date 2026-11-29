@@ -6,6 +6,16 @@ use serde::Serialize;
 use std::fmt;
 use std::time::Duration;
 
+/// The shared Rust test-program ID from the package name and Cargo target.
+pub(crate) fn rust_binary_id(krate: &str, name: &str, kind: &str) -> String {
+    match kind {
+        "lib" | "proc-macro" | "rlib" | "dylib" | "cdylib" | "staticlib" => krate.to_owned(),
+        "test" => format!("{krate}::{name}"),
+        "bin" | "example" | "bench" => format!("{krate}::{kind}/{name}"),
+        _ => String::new(),
+    }
+}
+
 /// A case's stable ID within its target, such as `agent-gateway::manager tests::lease_expires`
 /// for nextest: the test program, a space, and the test's name.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]

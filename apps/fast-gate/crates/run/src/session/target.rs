@@ -2,10 +2,11 @@
 //! ended. A tree that had to be killed, or that could not be seen to end, is a fault in the
 //! target's evidence, so the target does not pass.
 
-use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted};
+use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
+use crate::cargo_test::CargoTestRunner;
 use crate::command::CommandRunner;
-use crate::contract::{Filter, RunCtx};
+use crate::contract::{Filter, Listing, RunCtx};
 use crate::driver::{self, Driven, Event};
 use crate::folder::Folder;
 use crate::judge::evidence::{Evidence, Pressure};
@@ -14,18 +15,59 @@ use crate::machine::LoadWatch;
 use crate::nextest::{NextestRunner, Schedule};
 use crate::process::{Launcher, Retire};
 use crate::verdict;
+use crate::verdict::TargetStatus;
 use fast_gate_config::Run;
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use std::path::Path;
 use std::time::Instant;
 
 /// One target as the run hands it over.
+#[derive(Clone, Copy)]
 pub struct In<'a> {
     pub name: &'a str,
     pub run: &'a Run,
     pub index: usize,
-    pub width: u32,
+    pub share: &'a dyn crate::machine::Share,
     pub slice: Option<&'a OwnedSlice>,
+    pub dir: &'a Folder,
+    pub filter: Option<&'a Filter>,
+    pub part: Option<(&'a str, usize)>,
+}
+
+pub(super) struct Leaf {
+    pub report: TargetReport,
+    pub outcome: Outcome,
+}
+
+pub(super) enum Outcome {
+    Passed,
+    Filtered,
+    Failed(StopReason),
+}
+
+enum Build {
+    Judged,
+    Failed,
+}
+
+impl Leaf {
+    pub fn blocked(report: TargetReport) -> Self {
+        Self {
+            report,
+            outcome: Outcome::Failed(StopReason::CouldNotRun),
+        }
+    }
+}
+
+fn outcome(pass: &Pass) -> Outcome {
+    match &pass.verdict {
+        v if v.filter_missed => Outcome::Filtered,
+        v if v.status == TargetStatus::Passed => Outcome::Passed,
+        v if v.status == TargetStatus::Failed => Outcome::Failed(match pass.build {
+            Build::Judged => StopReason::CaseFailure,
+            Build::Failed => StopReason::BuildFailure,
+        }),
+        _ => Outcome::Failed(StopReason::CouldNotRun),
+    }
 }
 
 /// Runs one target. Every fault becomes part of the target's evidence, judged once its tree has
@@ -36,11 +78,12 @@ pub(super) fn run(
     watch: &LoadWatch,
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
-) -> TargetReport {
-    let log = req.dir.join(format!("{}.log", t.name));
-    let (folder, launcher) = match launcher(req, t, &log) {
+) -> Leaf {
+    let log_name = format!("{}.log", t.name);
+    let log = t.dir.path().join(&log_name);
+    let (folder, launcher) = match launcher(req, t, &log_name) {
         Ok(made) => made,
-        Err(d) => return faulted(t.name, log, *d),
+        Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
     let none = Vec::new();
     let ctx = RunCtx {
@@ -49,7 +92,7 @@ pub(super) fn run(
         run: t.run,
         folder: &folder,
         scratch: req.scratch,
-        width: t.width,
+        width: t.share.width(),
         priorities: req.priorities.get(t.name).unwrap_or(&none),
         launcher: &launcher,
     };
@@ -60,14 +103,19 @@ pub(super) fn run(
     } else {
         Schedule::Full
     };
-    let mut pass = judged(&ctx, watch, req.filter, schedule, phase, progress);
+    let mut pass = judged(&ctx, watch, t.filter, schedule, phase, progress);
     if req.fail_fast {
-        around::after(&ctx, watch, req.filter, &mut pass, phase, progress);
+        around::after(&ctx, watch, t.filter, &mut pass, phase, progress);
         around::mask(phase, &ctx);
     }
-    let verdict = mask::shown(pass.verdict, &|s| launcher.redact(s), req.case_key);
+    let key = |raw: &str| match t.part {
+        Some((part, _)) => (req.case_key)(&super::parts::case_name(part, raw)),
+        None => (req.case_key)(raw),
+    };
+    let outcome = outcome(&pass);
+    let verdict = mask::shown(pass.verdict, &|s| launcher.redact(s), &key);
     let peak_bytes = pass.peak_bytes;
-    TargetReport {
+    let report = TargetReport {
         name: t.name.to_owned(),
         status: verdict.status,
         cases: verdict.cases,
@@ -84,7 +132,9 @@ pub(super) fn run(
         },
         peak_bytes,
         log,
-    }
+        parts: Vec::new(),
+    };
+    Leaf { report, outcome }
 }
 
 pub(super) struct Pass {
@@ -93,6 +143,7 @@ pub(super) struct Pass {
     tool: Option<String>,
     filterable: bool,
     pub peak_bytes: Option<u64>,
+    build: Build,
 }
 
 /// Judges one pass after its producers drained, while the target still owns its guard.
@@ -127,6 +178,10 @@ pub(super) fn judged(
         tool: driven.tool,
         filterable: driven.filterable,
         peak_bytes: finished.peak_bytes,
+        build: match evidence.selection {
+            Listing::Unbuilt(_) => Build::Failed,
+            _ => Build::Judged,
+        },
     }
 }
 
@@ -135,14 +190,28 @@ pub(super) fn judged(
 fn launcher(
     req: &Request<'_>,
     t: &In<'_>,
-    log: &Path,
+    log_name: &str,
 ) -> fast_gate_diag::Result<(Folder, Launcher)> {
-    let folder = Folder::claim(&req.dir.join(t.name))
+    let folder = t
+        .dir
+        .claim_child(t.name)
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
-    let slice = t.slice.map(|s| s.target(t.index));
+    let slice = t.slice.map(|s| match t.part {
+        Some((_, part)) => s.part(t.index, part),
+        None => s.target(t.index),
+    });
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-    let launcher = Launcher::new(cwd, &t.run.wrap, &t.run.env, log, slice)?
-        .with_redactor(super::run_redactor(req.config, req.filter));
+    let launcher = Launcher::new(
+        cwd,
+        &t.run.wrap,
+        &super::run_env(req, &t.run.env),
+        t.dir,
+        log_name,
+        slice,
+    )?
+    .with_redactor(super::run_redactor(req.config, req.filter))
+    .with_work_check(t.share.work_check())
+    .with_unit_evidence(t.share.hold_unit());
     Ok((folder, launcher))
 }
 
@@ -155,6 +224,8 @@ fn drive(
 ) -> Driven {
     if let Some(r) = NextestRunner::of(&ctx.run.kind) {
         driver::drive(&r.scheduled(schedule), ctx, filter, phase, progress)
+    } else if let Some(r) = CargoTestRunner::of(&ctx.run.kind) {
+        driver::drive(&r, ctx, filter, phase, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
         driver::drive(&r, ctx, filter, phase, progress)
     } else {
@@ -193,5 +264,5 @@ pub fn unknown(req: &Request<'_>, name: &str) -> TargetReport {
         &fast_gate_diag::codes::cli::INTERNAL,
         format!("target `{name}` was asked for, but the config has no run for it"),
     );
-    faulted(name, req.dir.join(format!("{name}.log")), d)
+    faulted(name, req.dir.path().join(format!("{name}.log")), d)
 }

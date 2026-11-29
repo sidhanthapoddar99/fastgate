@@ -37,12 +37,24 @@ impl Exit {
 #[derive(Debug, Default)]
 pub struct Outcome {
     exit: Exit,
-    text: String,
+    output: Output,
     fields: Map<String, Value>,
     /// Fields JSON cannot hold. They count only when a JSON document is printed.
     field_errors: Vec<Diagnostic>,
     diagnostics: Vec<Diagnostic>,
     next: Vec<String>,
+}
+
+#[derive(Debug)]
+enum Output {
+    Text(String),
+    Supervised(super::emit::Printed),
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
 }
 
 /// Keys the frame writes in every document, so a command field may not take them.
@@ -62,8 +74,26 @@ impl Outcome {
 
     /// The text a person reads on stdout.
     pub fn text(mut self, text: impl Into<String>) -> Self {
-        self.text = text.into();
+        self.output = Output::Text(text.into());
         self
+    }
+
+    /// A worker's final frame, kept private until its lease confirmed how it ended.
+    pub fn supervised(printed: super::emit::Printed) -> Self {
+        Self {
+            output: Output::Supervised(printed),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn into_output(
+        self,
+        render: impl FnOnce(&Self) -> super::emit::Printed,
+    ) -> super::emit::Printed {
+        match self.output {
+            Output::Supervised(printed) => printed,
+            Output::Text(_) => render(&self),
+        }
     }
 
     /// One field of the JSON document. A value that cannot be serialized, or a key the envelope
@@ -135,7 +165,11 @@ impl Outcome {
     }
 
     pub fn parts(&self) -> (&str, &Map<String, Value>, &[String]) {
-        (&self.text, &self.fields, &self.next)
+        let text = match &self.output {
+            Output::Text(text) => text,
+            Output::Supervised(_) => "",
+        };
+        (text, &self.fields, &self.next)
     }
 }
 

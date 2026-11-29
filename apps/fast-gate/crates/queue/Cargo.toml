@@ -8,6 +8,7 @@ publish.workspace = true
 
 [features]
 test-queue = []
+test-machine = []
 
 [dependencies]
 fast-gate-config.workspace = true

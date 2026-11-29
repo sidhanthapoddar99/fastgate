@@ -34,7 +34,7 @@ impl<'a> CommandRunner<'a> {
                 argv,
                 junit: *junit,
             }),
-            RunKind::Nextest(_) => None,
+            RunKind::Nextest(_) | RunKind::CargoTest(_) | RunKind::Parts(_) => None,
         }
     }
 
@@ -133,6 +133,7 @@ impl CommandRunner<'_> {
                 REPORT,
                 ctx.folder,
                 "report.json",
+                junit::CaseNames::NumberDuplicates,
                 &|xml| ctx.launcher.redact(xml),
             )
         });

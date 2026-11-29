@@ -8,10 +8,16 @@ use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::time::{Duration, Instant};
+
+const AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(5);
+const RECEIPT_POLL: Duration = Duration::from_millis(10);
 
 /// How the command's start went, the acknowledgement's first line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Start {
+    /// No payload yet. The launcher is waiting within the command's memory deadline.
+    WaitingForMemory,
     /// The command started, as process `pid` with start time `start`.
     Started(u32, u64),
     Cancelled,
@@ -24,6 +30,7 @@ pub(super) enum Start {
 pub(super) struct Ack {
     pub start: Start,
     pub retired: Option<String>,
+    pub temp: Option<super::TempUsage>,
     pub interrupted: bool,
     pub trouble: Option<String>,
     pub left: usize,
@@ -91,29 +98,21 @@ impl AckFile {
 
     /// Publish startup permission only after the starter has a child handle.
     pub(super) fn authorize(path: &Path, seq: u64) -> std::io::Result<()> {
-        let mut file = Self::open_reserved(path, seq, StartupPhase::Reserved)?
-            .ok_or_else(|| std::io::Error::other("the startup receipt is not reserved"))?;
+        let mut file = Self::wait_reserved(path, seq, StartupPhase::Reserved)?;
         file.line("authorized")
     }
 
     pub(super) fn claim(path: &Path, seq: u64) -> std::io::Result<Self> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
+        let mut file = Self::wait_reserved(path, seq, StartupPhase::Authorized)?;
+        file.line("ready")?;
+        Ok(file)
+    }
+
+    fn wait_reserved(path: &Path, seq: u64, phase: StartupPhase) -> std::io::Result<Self> {
+        poll_receipt(Instant::now() + AUTHORIZATION_TIMEOUT, || {
             let owned = path.to_path_buf();
-            if let Some(mut file) = crate::bounded_io::with_deadline(move || {
-                Self::open_reserved(&owned, seq, StartupPhase::Authorized)
-            })? {
-                file.line("ready")?;
-                return Ok(file);
-            }
-            if std::time::Instant::now() >= deadline {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "launcher authorization deadline elapsed",
-                ));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+            crate::bounded_io::with_deadline(move || Self::open_reserved(&owned, seq, phase))
+        })
     }
 
     fn open_reserved(path: &Path, seq: u64, phase: StartupPhase) -> std::io::Result<Option<Self>> {
@@ -129,9 +128,7 @@ impl AckFile {
         }
         match file.try_lock() {
             Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) if phase == StartupPhase::Authorized => {
-                return Ok(None);
-            }
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
             Err(e) => return Err(std::io::Error::other(e)),
         }
         let owner = owner(path, seq).map_err(|d| std::io::Error::other(d.cause))?;
@@ -160,6 +157,24 @@ impl AckFile {
     }
 }
 
+fn poll_receipt(
+    deadline: Instant,
+    mut open: impl FnMut() -> std::io::Result<Option<AckFile>>,
+) -> std::io::Result<AckFile> {
+    while Instant::now() < deadline {
+        if let Some(file) = open()?
+            && Instant::now() < deadline
+        {
+            return Ok(file);
+        }
+        std::thread::sleep(RECEIPT_POLL.min(deadline.saturating_duration_since(Instant::now())));
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::TimedOut,
+        "launcher authorization deadline elapsed",
+    ))
+}
+
 /// What the launcher at `path` wrote: `None` when it wrote nothing yet. One that cannot be read,
 /// or holds a line this fast-gate does not know, is an error.
 pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
@@ -185,11 +200,14 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         None => return Ok(None),
         _ => return Err(format!("{} was not claimed by a launcher", path.display())),
     }
-    let Some(first) = lines.next() else {
-        return Ok(None);
+    let first = match lines.next() {
+        Some("waiting-memory") => lines.next().unwrap_or("waiting-memory"),
+        Some(first) => first,
+        None => return Ok(None),
     };
     let odd = |line: &str| format!("{} holds `{line}`", path.display());
     let start = match first.split_once(' ') {
+        None if first == "waiting-memory" => Start::WaitingForMemory,
         None if first == "cancelled" => Start::Cancelled,
         None if first == "unknown" => Start::Uncertain,
         Some(("failed", why)) => Start::Failed(why.to_owned()),
@@ -203,6 +221,7 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
     let mut ack = Ack {
         start,
         retired: None,
+        temp: None,
         interrupted: false,
         trouble: None,
         left: 0,
@@ -212,6 +231,9 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         match line.split_once(' ') {
             None if line == "interrupted" => ack.interrupted = true,
             Some(("retired", why)) => ack.retired = Some(why.to_owned()),
+            Some(("tmpfs", rest)) if ack.temp.is_none() => {
+                ack.temp = Some(super::TempUsage::from_line(rest).ok_or_else(|| odd(line))?);
+            }
             Some(("trouble", why)) => ack.trouble = Some(why.to_owned()),
             Some(("left", n)) => ack.left = n.parse().map_err(|_| odd(line))?,
             Some(("end", raw))
@@ -248,11 +270,42 @@ mod tests {
         let mut claimed = AckFile::claim(&a, reg.seq).expect("first claim");
         claimed.line("started 7 12").expect("started");
         claimed.line("end 0").expect("end");
+        claimed.0.unlock().expect("release the claimed receipt");
         drop(claimed);
         assert!(AckFile::claim(&a, reg.seq).is_err());
         assert!(AckFile::claim(&b, reg.seq + 1).is_err());
         assert_eq!(read_ack(&b, reg.seq), Ok(None));
         assert_ne!(read_ack(&a, reg.seq), Ok(None));
+    }
+
+    #[test]
+    fn authorization_retries_a_contended_receipt_until_the_lock_is_released() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("queue");
+        let reg = Registration {
+            run: crate::model::RunId::new("contended").expect("id"),
+            seq: 20,
+        };
+        let path = reserve_ack(&store, &reg).expect("reserve");
+        let held = std::fs::File::open(&path).expect("open receipt");
+        held.lock().expect("hold receipt");
+        let mut held = Some(held);
+        let mut author = poll_receipt(Instant::now() + AUTHORIZATION_TIMEOUT, || {
+            let read = AckFile::open_reserved(&path, reg.seq, StartupPhase::Reserved);
+            if let Some(held) = held.take() {
+                assert!(
+                    matches!(read, Ok(None)),
+                    "the first poll must see contention"
+                );
+                held.unlock().expect("release the held receipt");
+            }
+            read
+        })
+        .expect("authorize before the deadline");
+        author.line("authorized").expect("authorizes");
+        author.0.unlock().expect("release the authorized receipt");
+        drop(author);
+        assert!(AckFile::claim(&path, reg.seq).is_ok());
     }
 
     #[test]

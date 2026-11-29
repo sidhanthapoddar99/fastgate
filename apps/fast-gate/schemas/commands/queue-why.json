@@ -45,6 +45,9 @@
                   }
                 ]
               },
+              "memory_start_block": {
+                "type": "string"
+              },
               "running": {
                 "oneOf": [
                   {

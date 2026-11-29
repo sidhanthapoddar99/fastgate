@@ -221,3 +221,21 @@ ignore = true
     assert_eq!(code(&output), 0, "{plan}");
     assert_eq!(names(&plan), ["rust"]);
 }
+
+#[test]
+fn an_external_input_of_a_part_selects_the_target_that_runs_it() {
+    let s = Sample::new();
+    let outside = tempfile::tempdir().expect("external tree");
+    let root = s.dir.path();
+    let config = format!(
+        "[target.joined]\nrunner = \"parts\"\nparts = [\"part\"]\n\
+         [target.part]\nrunner = \"command\"\nselection = \"opt-in\"\ncommand = [\"true\"]\n\
+         [external.tree]\nroot = {:?}\ntargets = [\"part\"]\n",
+        outside.path().to_str().unwrap()
+    );
+    std::fs::write(root.join("fast-gate.toml"), config).expect("project");
+    git(root, &["commit", "-qam", "configured part input"]);
+    let (plan, output) = s.json(&["plan", "--changed", "HEAD"]);
+    assert_eq!(code(&output), 0, "{plan}");
+    assert_eq!(names(&plan), ["joined"]);
+}

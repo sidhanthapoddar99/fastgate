@@ -15,6 +15,7 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::history::Measured;
+use fast_gate_queue::launch::StartWait;
 use fast_gate_queue::{Ask, Class, Ended, Finished, Launch, Priority, Request, RunId, Wait, bytes};
 use serde::Serialize;
 use std::ffi::OsString;
@@ -71,6 +72,7 @@ struct Report {
     signal: Option<i32>,
     /// What the run's scope measured, shown only; `None` when it was not measured.
     measured: Option<Measured>,
+    tmpfs: Option<fast_gate_queue::launch::TempUsage>,
     /// Processes left in the run's slice after the command exited, which were stopped.
     left: usize,
     /// Under `--json`, the file that holds the command's output.
@@ -99,6 +101,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         &mut lease,
         &argv,
         output.as_deref(),
+        if wait == Wait::No { StartWait::No } else { StartWait::Unlimited },
         std::os::unix::net::UnixStream::try_clone,
     )?;
     // The log is kept for a week from now, when its run is known to have ended.
@@ -135,6 +138,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         exit_code: status.and_then(|s| s.code()),
         signal: status.and_then(|s| s.signal()),
         left: finished.as_ref().map_or(0, |f| f.left),
+        tmpfs: finished.as_ref().and_then(|f| f.temp),
         measured: finished.and_then(|f| f.measured),
         output,
     };
@@ -147,6 +151,7 @@ fn launch(
     lease: &mut fast_gate_queue::Lease,
     argv: &[OsString],
     output: Option<&std::path::Path>,
+    memory_wait: StartWait,
     duplicate: impl FnOnce(
         &std::os::unix::net::UnixStream,
     ) -> std::io::Result<std::os::unix::net::UnixStream>,
@@ -175,7 +180,7 @@ fn launch(
         }
         None => (Vec::new(), None),
     };
-    let launched = lease.launch(argv, |cmd| {
+    let launched = lease.launch_with_memory_wait(argv, memory_wait, |cmd| {
         if let Some((out, err)) = streams {
             cmd.stdout(out).stderr(err).env(capture::INHERITED, "1");
         }
@@ -335,7 +340,7 @@ fn outcome(
         (_, None, Some(s)) => format!("was ended by signal {s}"),
         _ => "ended".to_owned(),
     };
-    let text = format!(
+    let mut text = format!(
         "run {} ran `{shown}` with {} threads and {} after waiting {}: {how} in {}{peak}\n",
         r.run,
         r.threads,
@@ -343,6 +348,10 @@ fn outcome(
         duration(r.waited_ms),
         duration(r.wall_ms)
     );
+    if let Some(usage) = r.tmpfs {
+        text.push_str(&usage.summary());
+        text.push('\n');
+    }
     let failure = match (ended, r.exit_code) {
         (Ended::Exited(_), Some(0)) => None,
         (Ended::Cancelled(_), _) => Some(Diagnostic::error(
@@ -425,7 +434,7 @@ mod tests {
             .expect("admitted");
         let marker = dir.path().join("ran");
         let argv = ["touch".into(), marker.clone().into_os_string()];
-        let d = launch(&mut lease, &argv, Some(&dir.path().join("out")), |_| {
+        let d = launch(&mut lease, &argv, Some(&dir.path().join("out")), StartWait::No, |_| {
             Err(std::io::Error::other("duplicate descriptor failed"))
         })
         .expect_err("log duplication must fail before spawn");

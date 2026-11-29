@@ -34,6 +34,7 @@ mod files;
 mod identity;
 mod launch;
 mod marks;
+mod memory;
 mod open;
 
 pub(crate) use open::read_small;

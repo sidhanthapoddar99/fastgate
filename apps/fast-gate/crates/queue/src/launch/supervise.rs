@@ -2,8 +2,8 @@
 //! A supervision failure takes precedence over any later direct-child status.
 
 use super::ack::AckFile;
-use super::launcher::{Call, Tree};
-use super::{GRACE, POLL, Watch};
+use super::launcher::{Call, Resources, Tree};
+use super::{GRACE, POLL};
 use crate::machine::{group, group::GroupWitness, members, procs};
 use crate::store::Store;
 use rustix::process::{Pid, Signal};
@@ -18,6 +18,7 @@ pub(super) fn run(
     child: &mut Child,
     ack: &mut AckFile,
     asked: &AtomicBool,
+    resources: Resources,
     unknown: bool,
 ) -> i32 {
     let mut supervisor = Supervisor {
@@ -26,6 +27,7 @@ pub(super) fn run(
         child,
         ack,
         asked,
+        resources,
         troubled: false,
         witness: GroupWitness::new(&call.ack),
     };
@@ -43,6 +45,7 @@ struct Supervisor<'a> {
     child: &'a mut Child,
     ack: &'a mut AckFile,
     asked: &'a AtomicBool,
+    resources: Resources,
     troubled: bool,
     witness: GroupWitness,
 }
@@ -56,7 +59,7 @@ impl Supervisor<'_> {
             Ok(fd) => Some(fd),
             Err(why) => {
                 self.trouble(&why);
-                self.end_now(&mut ending);
+                self.end_now(&mut ending, Signal::TERM);
                 None
             }
         };
@@ -68,16 +71,11 @@ impl Supervisor<'_> {
             }
             if ending.is_none() {
                 match self.why_end() {
-                    Ok(Some(stop)) => {
-                        if let Some(why) = stop {
-                            self.note(&format!("retired {why}"));
-                        }
-                        self.end_now(&mut ending);
-                    }
+                    Ok(Some(signal)) => self.end_now(&mut ending, signal),
                     Ok(None) => {}
                     Err(why) => {
                         self.trouble(&why);
-                        self.end_now(&mut ending);
+                        self.end_now(&mut ending, Signal::TERM);
                     }
                 }
             }
@@ -86,13 +84,13 @@ impl Supervisor<'_> {
                     Ok(0) => return self.finish(),
                     Ok(n) if ending.is_none() && at.elapsed() > GRACE => {
                         self.note(&format!("left {n}"));
-                        self.end_now(&mut ending);
+                        self.end_now(&mut ending, Signal::TERM);
                     }
                     Ok(_) => {}
                     Err(why) => {
                         self.trouble(&why);
                         if ending.is_none() {
-                            self.end_now(&mut ending);
+                            self.end_now(&mut ending, Signal::TERM);
                         }
                     }
                 }
@@ -119,7 +117,7 @@ impl Supervisor<'_> {
         {
             self.trouble(&why);
             if ending.is_none() {
-                self.end_now(ending);
+                self.end_now(ending, Signal::TERM);
             }
         }
     }
@@ -157,25 +155,40 @@ impl Supervisor<'_> {
         }
     }
 
-    fn end_now(&mut self, ending: &mut Option<(Instant, bool)>) {
-        self.signal(Signal::TERM);
-        *ending = Some((Instant::now(), false));
+    fn end_now(&mut self, ending: &mut Option<(Instant, bool)>, signal: Signal) {
+        self.signal(signal);
+        *ending = Some((Instant::now(), signal == Signal::KILL));
     }
 
-    /// Why the run must end now: `Some(None)` for a cancel or a signal, `Some(Some(why))` when the
-    /// floor broke, `None` to go on.
-    fn why_end(&self) -> Result<Option<Option<String>>, String> {
-        if self.asked.load(Ordering::Relaxed) {
-            return Ok(Some(None));
-        }
-        if self
-            .store
-            .cancelled(&self.call.registration)
-            .map_err(|d| d.cause)?
+    /// Memory retirement takes priority over a regular, graceful cancellation.
+    fn why_end(&mut self) -> Result<Option<Signal>, String> {
+        if let Some(watch) = &self.call.watch
+            && self
+                .store
+                .memory_stop(&self.call.registration, watch)
+                .map_err(|d| d.cause)?
+                .is_some()
         {
-            return Ok(Some(None));
+            return Ok(Some(Signal::KILL));
         }
-        Ok(self.call.watch.as_ref().and_then(Watch::breached).map(Some))
+        if let Some(temp) = &mut self.resources.temp {
+            let over = temp
+                .sample()
+                .map_err(|e| format!("tmpfs use could not be measured: {e}"))?;
+            if let Some(why) = over {
+                self.note(&format!("retired {why}"));
+                return Ok(Some(Signal::KILL));
+            }
+        }
+        if self.asked.load(Ordering::Relaxed)
+            || self
+                .store
+                .cancelled(&self.call.registration)
+                .map_err(|d| d.cause)?
+        {
+            return Ok(Some(Signal::TERM));
+        }
+        Ok(None)
     }
 
     /// How many live processes of the run are left besides the launcher and its exited command.
@@ -215,6 +228,23 @@ impl Supervisor<'_> {
                 return 3;
             }
         };
+        if let Some(temp) = self.resources.temp.take() {
+            match temp.finish() {
+                Ok(usage) => self.note(&usage.line()),
+                Err(e) => self.trouble(&format!(
+                    "private RAM temporary space could not be cleaned: {e}"
+                )),
+            }
+        }
+        if let Some(units) = self.resources.units.take() {
+            for unit in units {
+                match unit.killed() {
+                    Ok(true) => self.note("retired systemd recorded an OOM kill in the run"),
+                    Ok(false) => {}
+                    Err(why) => self.trouble(&why),
+                }
+            }
+        }
         let _admission = match self.store.admission() {
             Ok(a) => a,
             Err(d) => {
@@ -222,6 +252,13 @@ impl Supervisor<'_> {
                 return 3;
             }
         };
+        // The election and this acknowledgement share the lock. A command that returned
+        // successfully after election still could not run to an accepted end.
+        match self.store.retirement_for(&self.call.registration) {
+            Ok(Some(why)) => self.note(&format!("retired {why}")),
+            Ok(None) => {}
+            Err(d) => self.trouble(&d.cause),
+        }
         match self.store.cancelled(&self.call.registration) {
             Ok(cancelled) if cancelled || self.asked.load(Ordering::Relaxed) => {
                 self.note("interrupted")

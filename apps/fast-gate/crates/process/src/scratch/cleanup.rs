@@ -60,6 +60,31 @@ pub(super) fn clear_producers(path: &Path, open_run: OpenRun) -> io::Result<()> 
     result
 }
 
+/// Removes the verified directory without following links or crossing a mount.
+pub(super) fn remove_run(path: &Path, open_run: OpenRun) -> io::Result<()> {
+    let root = path
+        .parent()
+        .ok_or_else(|| io::Error::other("scratch has no root"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("scratch has no run ID"))?;
+    let root = open(root, DIRECTORY, Mode::empty())?;
+    let directory = match open_run(&root, name) {
+        Err(Errno::NOENT) => return Ok(()),
+        other => other?,
+    };
+    clear_tree(&directory)?;
+    let held = fstat(&directory)?;
+    let named = statat(&root, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    if (held.st_dev, held.st_ino) != (named.st_dev, named.st_ino) {
+        return Err(Errno::STALE.into());
+    }
+    match unlinkat(&root, name, AtFlags::REMOVEDIR) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
+        Err(why) => Err(why.into()),
+    }
+}
+
 fn remove_entry(parent: &impl AsFd, entry: &DirEntry, producer: bool) -> io::Result<()> {
     let name = entry.file_name();
     let flags = match entry.file_type() {

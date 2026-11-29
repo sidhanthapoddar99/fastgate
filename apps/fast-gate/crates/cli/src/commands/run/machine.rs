@@ -1,0 +1,370 @@
+//! Start the runner inside the same owned tree as the lease. Only the starter can publish its
+//! final output, once the queue has confirmed the runner and all of its children have ended.
+
+use super::super::queue::project;
+use crate::frame::emit::{self, Printed};
+use crate::frame::spec::{Ctx, Failure, Outcome};
+use crate::runview::Picked;
+use fast_gate_config::Loaded;
+use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_home::{Home, ProjectId};
+use fast_gate_queue::launch::StartWait;
+use fast_gate_queue::{Ask, Class, Ended, Launch, Lease, Priority, Queue, Request, RunId, Wait};
+use fast_gate_run::contract::Filter;
+use fast_gate_run::machine::{Machine, Need, Share};
+use std::fs::File;
+use std::io::{Read, Seek};
+use std::path::{Path, PathBuf};
+
+const FIRST_MEMORY: u64 = 4 << 30;
+
+pub(super) fn verify_scope(
+    queue: &Queue,
+    lease: &Lease,
+    loaded: &Loaded,
+    id: &ProjectId,
+) -> Result<(), Failure> {
+    let (cap, checkout_cap) = project::caps(queue, loaded, &mut Vec::new())?;
+    let checkout = project::checkout_root(loaded)?;
+    Ok(lease.verify_share(id.as_str(), &checkout, cap, checkout_cap)?)
+}
+
+pub(super) fn unleased() -> Failure {
+    fault("the runner could not verify its enclosing lease")
+}
+
+pub(super) struct Reserved {
+    lease: Lease,
+    slice: Option<PathBuf>,
+}
+
+impl Reserved {
+    pub(super) fn new(lease: Lease, guard: fast_gate_run::guard::Guard) -> Result<Self, Failure> {
+        let slice = lease.enclosing_slice()?;
+        if guard == fast_gate_run::guard::Guard::Required && slice.is_none() {
+            return Err(fast_gate_run::guard::unavailable(
+                "the machine queue has no user systemd slice",
+            )
+            .into());
+        }
+        Ok(Self { lease, slice })
+    }
+
+    pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {
+        Ok(self.lease.register_scratch(path)?)
+    }
+}
+
+struct ShareOf {
+    width: u32,
+    slice: Option<PathBuf>,
+    work_check: fast_gate_run::machine::WorkCheck,
+}
+
+impl Machine for Reserved {
+    fn reserve(&self, need: &Need) -> fast_gate_diag::Result<Box<dyn Share>> {
+        Ok(Box::new(ShareOf {
+            width: self.lease.threads().min(need.threads),
+            slice: self.slice.clone(),
+            work_check: std::rc::Rc::new(self.lease.work_check()),
+        }))
+    }
+}
+
+impl Share for ShareOf {
+    fn width(&self) -> u32 {
+        self.width
+    }
+
+    fn queue(&self) -> &str {
+        "machine"
+    }
+
+    fn work_check(&self) -> Option<fast_gate_run::machine::WorkCheck> {
+        Some(self.work_check.clone())
+    }
+
+    fn hold_unit(&self) -> Option<fast_gate_run::machine::HoldUnit> {
+        self.slice.as_ref()?;
+        Some(|dir| {
+            let unit = fast_gate_queue::scope::HeldUnit::hold(dir)?;
+            let name = dir.display().to_string();
+            Ok(Box::new(move || {
+                if unit.killed()? {
+                    return Err(format!("systemd recorded an OOM kill in {name}"));
+                }
+                Ok(())
+            }))
+        })
+    }
+
+    fn slice(&self) -> Option<&Path> {
+        self.slice.as_deref()
+    }
+}
+
+pub(super) struct Work<'a> {
+    pub loaded: &'a Loaded,
+    pub project: &'a ProjectId,
+    pub picked: &'a Picked,
+    pub filter: Option<&'a Filter>,
+    pub run_id: &'a str,
+}
+
+pub(super) fn launch(
+    ctx: &Ctx<'_>,
+    home: &Home,
+    queue: &Queue,
+    mut warnings: Vec<Diagnostic>,
+    work: Work<'_>,
+) -> Result<Outcome, Failure> {
+    if ctx.run_worker.is_some() {
+        return Err(unleased());
+    }
+    let mut request = request(queue, &work, &mut warnings)?;
+    warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
+    let (project, target, class) = (
+        request.project.clone(),
+        request.target.clone(),
+        request.class,
+    );
+    let mut lease = queue
+        .admit(request, Wait::yes(), &mut |_| {})
+        .map_err(queue_fault)?;
+    let output = rustix::fs::memfd_create(c"fast-gate-report", rustix::fs::MemfdFlags::CLOEXEC)
+        .map(File::from)
+        .map_err(output_fault)?;
+    let mut peaks = vec![None; work.picked.targets.len()];
+    let finished = supervised(ctx, &mut lease, &output, &work, &mut peaks)?;
+    if matches!(finished.0.ended, Ended::Exited(_))
+        && let Some(measured) = finished.0.measured
+        && let Err(d) = queue.store.record_run(&project, &target, class, measured)
+    {
+        warnings.push(Diagnostic {
+            severity: fast_gate_diag::Severity::Warning,
+            ..*d
+        });
+    }
+    if matches!(finished.0.ended, Ended::Retired(_)) {
+        fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
+    }
+    finish(
+        ctx,
+        output,
+        finished,
+        warnings,
+        work.picked.targets.iter().zip(peaks),
+    )
+}
+
+fn request(
+    queue: &Queue,
+    work: &Work<'_>,
+    warnings: &mut Vec<Diagnostic>,
+) -> Result<Request, Failure> {
+    let project = work.project.as_str().to_owned();
+    let (cap, checkout_cap) = project::caps(queue, work.loaded, warnings).map_err(|failure| {
+        if let Some(diag) = failure.0.iter().find(|d| d.code.id == code::NO_BUDGET.id) {
+            fault(&diag.cause)
+        } else {
+            failure
+        }
+    })?;
+    let class = if work.filter.is_some() {
+        Class::Edit
+    } else {
+        Class::Suite
+    };
+    let target = match work.picked.targets.as_slice() {
+        [one] => format!("run:target:{one}"),
+        _ => "run:targets".to_owned(),
+    };
+    let budget = queue
+        .limits
+        .budget(&queue.machine()?)
+        .map_err(queue_fault)?;
+    let limit = cap.strictest(checkout_cap).resolved(&budget);
+    let memory = queue
+        .store
+        .estimate(&project, &target, class)?
+        .map_or(FIRST_MEMORY, |e| e.memory.max(256 << 20))
+        .min(limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX));
+    Ok(Request {
+        run: RunId::new(work.run_id)?,
+        project,
+        target,
+        worktree: project::checkout_root(work.loaded)?,
+        class,
+        priority: Priority::Normal,
+        ask: Ask {
+            threads_min: 1,
+            threads_max: u32::MAX,
+            memory,
+            slots: Default::default(),
+            locks: Default::default(),
+            alone: false,
+        },
+        cap,
+        checkout_cap,
+    })
+}
+
+fn supervised(
+    ctx: &Ctx<'_>,
+    lease: &mut Lease,
+    output: &File,
+    work: &Work<'_>,
+    peaks: &mut [Option<u64>],
+) -> Result<(fast_gate_queue::Finished, bool), Failure> {
+    let exe = std::env::current_exe().map_err(output_fault)?;
+    let selected = serde_json::to_string(&work.picked.targets).map_err(output_fault)?;
+    let args: Vec<_> = std::iter::once(exe.into_os_string())
+        .chain(["__run".into(), selected.into()])
+        .chain(std::env::args_os().skip(1))
+        .collect();
+    let out = output.try_clone().map_err(output_fault)?;
+    let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
+    let timeout = work
+        .picked
+        .targets
+        .first()
+        .and_then(|name| work.loaded.config.runs.get(name))
+        .map_or(fast_gate_config::DEFAULT_TIMEOUT, |run| run.timeout);
+    let Launch::Started(started) =
+        lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
+            cmd.stdout(out);
+            if ctx.json {
+                cmd.stderr(std::process::Stdio::null());
+            }
+        })?
+    else {
+        return Err(
+            Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
+        );
+    };
+    let finished = started.wait_observed(&interrupt, |slice| sample_peaks(slice, work, peaks))?;
+    Ok((finished, interrupt.requested()))
+}
+
+fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
+    for (index, (name, peak)) in work.picked.targets.iter().zip(peaks).enumerate() {
+        use fast_gate_config::RunKind;
+        let parts = match work.loaded.config.runs.get(name).map(|run| &run.kind) {
+            Some(RunKind::Parts(parts)) => parts.len(),
+            _ => 0,
+        };
+        let reading =
+            fast_gate_run::process::scope::leased_target_peak(slice, work.run_id, index, parts);
+        *peak = (*peak).max(reading);
+    }
+}
+
+fn finish<'a>(
+    ctx: &Ctx<'_>,
+    mut file: File,
+    (finished, interrupted): (fast_gate_queue::Finished, bool),
+    warnings: Vec<Diagnostic>,
+    peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
+) -> Result<Outcome, Failure> {
+    let exit = match finished.ended {
+        Ended::Retired(why) => {
+            let mut d = Diagnostic::error(&code::FLOOR_BROKEN, why);
+            for (target, peak) in peaks {
+                let peak = peak.map_or_else(|| "unmeasured".to_owned(), fast_gate_queue::bytes);
+                d.notes.push(format!("target {target} peak {peak}"));
+            }
+            if let Some(usage) = finished.temp {
+                d.notes.push(usage.summary());
+            }
+            return Ok(Outcome::new()
+                .field("tmpfs", finished.temp)
+                .diagnostics(warnings)
+                .diagnostic(d));
+        }
+        Ended::NotRun(why) => return Err(fault(why)),
+        Ended::Cancelled(_) if interrupted => 130,
+        Ended::Cancelled(_) => {
+            return Err(Diagnostic::error(&code::CANCELLED, "the run was cancelled").into());
+        }
+        Ended::Exited(status) if finished.left == 0 => status
+            .code()
+            .and_then(|c| u8::try_from(c).ok())
+            .ok_or_else(|| fault(format!("the runner was stopped by {status}")))?,
+        Ended::Exited(_) => return Err(fault("the runner left processes that had to be stopped")),
+    };
+    if exit == 130 || interrupted {
+        return Ok(Outcome::supervised(emit::failed(ctx.json, "run", &[], 130)));
+    }
+    let mut stdout = String::new();
+    file.rewind()
+        .and_then(|()| file.read_to_string(&mut stdout))
+        .map_err(output_fault)?;
+    if stdout.is_empty() && (ctx.json || exit == 0) {
+        return Err(fault("the runner supplied no final report"));
+    }
+    let printed = Printed {
+        stdout,
+        stderr: String::new(),
+        exit,
+    };
+    relay(ctx.json, printed, warnings, finished.temp).map(Outcome::supervised)
+}
+
+fn relay(
+    json: bool,
+    mut printed: Printed,
+    warnings: Vec<Diagnostic>,
+    temp: Option<fast_gate_queue::launch::TempUsage>,
+) -> Result<Printed, Failure> {
+    if !json {
+        if let Some(usage) = temp {
+            printed.stdout.push_str(&usage.summary());
+            printed.stdout.push('\n');
+        }
+        printed.stderr = warnings.iter().map(fast_gate_diag::render::text).collect();
+        return Ok(printed);
+    }
+    let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(output_fault)?;
+    if doc["exit_code"] != printed.exit
+        || doc["ok"] != (printed.exit == 0)
+        || doc["command"] != "run"
+    {
+        return Err(fault("the runner's final report contradicts its exit"));
+    }
+    if !warnings.is_empty() {
+        let entries = doc["diagnostics"]
+            .as_array_mut()
+            .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
+        for warning in &warnings {
+            entries.push(
+                serde_json::to_value(fast_gate_diag::render::json(warning))
+                    .map_err(output_fault)?,
+            );
+        }
+    }
+    if let Some(usage) = temp {
+        doc["tmpfs"] = serde_json::to_value(usage).map_err(output_fault)?;
+    }
+    if temp.is_some() || !warnings.is_empty() {
+        printed.stdout = serde_json::to_string_pretty(&doc).map_err(output_fault)? + "\n";
+    }
+    Ok(printed)
+}
+
+fn queue_fault(d: Box<Diagnostic>) -> Failure {
+    if d.exit_code() == 3 {
+        d.into()
+    } else {
+        fault(&d.cause)
+    }
+}
+
+fn fault(why: impl Into<String>) -> Failure {
+    Diagnostic::error(&code::COMMAND_NOT_RUN, why).into()
+}
+
+fn output_fault(why: impl std::fmt::Display) -> Failure {
+    fault(format!(
+        "the runner's final report could not be relayed: {why}"
+    ))
+}

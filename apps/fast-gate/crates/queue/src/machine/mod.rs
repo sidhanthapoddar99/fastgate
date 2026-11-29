@@ -51,6 +51,7 @@ impl Machine {
 /// Where the kernel reports memory.
 pub const MEMINFO: &str = "/proc/meminfo";
 const LOADAVG: &str = "/proc/loadavg";
+pub(crate) const MEMORY_PSI: &str = "/proc/pressure/memory";
 
 /// Reads the machine's state now.
 pub fn probe() -> fast_gate_diag::Result<Machine> {
@@ -67,7 +68,7 @@ pub fn probe() -> fast_gate_diag::Result<Machine> {
         load1: parse::load1(&loadavg)
             .ok_or_else(|| unreadable(Path::new(LOADAVG), "no load average"))?,
         busy_threads: 0.0,
-        memory_full10: pressure(Path::new("/proc/pressure/memory"), "full")?,
+        memory_full10: memory_pressure()?,
     })
 }
 
@@ -97,9 +98,13 @@ pub fn cpu_ticks() -> fast_gate_diag::Result<CpuTicks> {
     parse::cpu_stat(&text).ok_or_else(|| unreadable(Path::new(STAT), "no `cpu` line with 8 fields"))
 }
 
+pub(crate) fn memory_pressure() -> fast_gate_diag::Result<Option<f64>> {
+    pressure(Path::new(MEMORY_PSI), "full")
+}
+
 /// A pressure reading, or `None` on a kernel built without pressure accounting. A file that is
 /// there but cannot be read or understood is an error: the pressure stop would be off unseen.
-fn pressure(file: &Path, line: &str) -> fast_gate_diag::Result<Option<f64>> {
+pub(crate) fn pressure(file: &Path, line: &str) -> fast_gate_diag::Result<Option<f64>> {
     let text = match crate::bounded_io::text(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),

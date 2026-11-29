@@ -41,7 +41,17 @@ pub fn project(
     warnings.extend(loaded.warnings.iter().cloned());
     let id = crate::runview::project_id(&loaded)?;
     let (cap, checkout_cap) = caps(queue, &loaded, warnings)?;
-    let root = match fast_gate_git::Repo::open(&loaded.root) {
+    let root = checkout_root(&loaded)?;
+    Ok(Project {
+        id: id.as_str().to_owned(),
+        cap,
+        checkout_cap,
+        root,
+    })
+}
+
+pub(crate) fn checkout_root(loaded: &Loaded) -> Result<PathBuf, Failure> {
+    Ok(match fast_gate_git::Repo::open(&loaded.root) {
         Ok(repo) => repo.top,
         Err(error) if error.code.id == fast_gate_diag::codes::git::NOT_A_REPO.id => {
             loaded.root.canonicalize().map_err(|error| {
@@ -52,12 +62,6 @@ pub fn project(
             })?
         }
         Err(error) => return Err(Failure::from(error)),
-    };
-    Ok(Project {
-        id: id.as_str().to_owned(),
-        cap,
-        checkout_cap,
-        root,
     })
 }
 
@@ -83,7 +87,7 @@ fn bare(cwd: &std::path::Path) -> Result<Project, Failure> {
     })
 }
 
-fn caps(
+pub(crate) fn caps(
     queue: &Queue,
     loaded: &Loaded,
     warnings: &mut Vec<Diagnostic>,

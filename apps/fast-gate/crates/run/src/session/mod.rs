@@ -8,16 +8,19 @@
 
 mod around;
 mod fail_fast;
+mod parts;
 mod steps;
 mod target;
 mod watchers;
 
 pub(crate) use fail_fast::Move;
 pub use fail_fast::{CaseOutcome, NativeStop, Phase, Stopped, TargetCompletion};
+pub use parts::{PartReport, StopReason};
 
 use crate::case::CaseId;
 use crate::contract::Filter;
 use crate::driver::Event;
+use crate::folder::Folder;
 use crate::guard::{self, Guard};
 use crate::machine::{LoadWatch, Machine, Need, Seen, Share};
 use crate::process::{owned, scope, tree};
@@ -35,7 +38,7 @@ pub struct Request<'a> {
     /// The targets to run, in order.
     pub targets: &'a [String],
     /// The run's own folder: logs, reports and tool configs.
-    pub dir: &'a Path,
+    pub dir: &'a Folder,
     pub run_id: &'a str,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
@@ -71,6 +74,7 @@ pub struct TargetReport {
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
     pub log: PathBuf,
+    pub parts: Vec<PartReport>,
 }
 
 impl TargetReport {
@@ -162,7 +166,7 @@ pub fn run(
     })?;
     let mut diagnostics: Vec<Diagnostic> = no_queue(share.as_ref()).into_iter().collect();
     let watch = watchers::start(owned::install, LoadWatch::start)?;
-    let slice = match guarded(req, &mut diagnostics) {
+    let slice = match guarded(req, share.as_ref(), &mut diagnostics) {
         Ok(slice) => slice,
         Err(d) => {
             watch.stop();
@@ -172,7 +176,7 @@ pub fn run(
     let mut done = steps::Done::default();
     let (mut targets, stopped) = each_target(
         req,
-        share.width(),
+        share.as_ref(),
         slice.as_ref(),
         &watch,
         &mut done,
@@ -209,22 +213,27 @@ pub fn run(
 }
 
 fn uses_shared_paths(req: &Request<'_>) -> bool {
-    let uses_external_tree = req.config.external.iter().any(|external| {
-        req.targets
-            .iter()
-            .any(|target| external.targets.contains(target))
-    });
-    uses_external_tree
-        || req
-            .targets
-            .iter()
-            .filter_map(|name| req.config.runs.get(name))
-            .flat_map(|run| &run.needs)
-            .filter_map(|name| req.config.steps.get(name))
-            .flat_map(|step| step.inputs.iter().chain(&step.outputs))
-            .any(|output| {
-                Path::new(&output.glob).is_absolute() || output.glob.contains(['*', '?', '[', '{'])
-            })
+    req.targets
+        .iter()
+        .flat_map(|target| req.config.execution_names(target))
+        .any(|name| {
+            req.config
+                .external
+                .iter()
+                .any(|external| external.targets.contains(name))
+                || req
+                    .config
+                    .runs
+                    .get(name)
+                    .into_iter()
+                    .flat_map(|run| &run.needs)
+                    .filter_map(|step| req.config.steps.get(step))
+                    .flat_map(|step| step.inputs.iter().chain(&step.outputs))
+                    .any(|path| {
+                        Path::new(&path.glob).is_absolute()
+                            || path.glob.contains(['*', '?', '[', '{'])
+                    })
+        })
 }
 
 /// The secrets known to the run, including credentials in its targets, steps and filter.
@@ -239,6 +248,7 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
         let argv = match &run.kind {
             fast_gate_config::RunKind::Command { argv, .. } => argv.as_slice(),
             fast_gate_config::RunKind::Nextest(nextest) => nextest.filter.as_slice(),
+            fast_gate_config::RunKind::CargoTest(_) | fast_gate_config::RunKind::Parts(_) => &[],
         };
         run.wrap.iter().chain(argv)
     });
@@ -262,6 +272,16 @@ fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
     )
 }
 
+/// A step and every part can exchange inputs through private scratch.
+fn run_env(req: &Request<'_>, env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut env = env.clone();
+    env.insert(
+        "FASTGATE_RUN_DIR".to_owned(),
+        req.scratch.staging().to_string_lossy().into_owned(),
+    );
+    env
+}
+
 /// The warning of a run with no machine queue, whose width comes from this machine alone.
 fn no_queue(share: &dyn Share) -> Option<Diagnostic> {
     (share.queue() == "none").then(|| {
@@ -279,12 +299,13 @@ fn no_queue(share: &dyn Share) -> Option<Diagnostic> {
 /// its children's trees. Either way the run's processes are recorded for a signal to stop.
 fn guarded(
     req: &Request<'_>,
+    share: &dyn Share,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> fast_gate_diag::Result<Option<OwnedSlice>> {
     match req.guard {
         Guard::Required => {
             let slice = owned::prepare_slice(|| {
-                scope::RunSlice::start(req.run_id, |name| {
+                scope::RunSlice::start(req.run_id, share.slice(), |name| {
                     req.scratch.record_slice(name).map_err(|d| d.cause)
                 })
                 .map_err(|failure| match failure {
@@ -298,7 +319,18 @@ fn guarded(
                     }
                 })
             })?;
-            Ok(Some(OwnedSlice(Some(slice))))
+            let evidence = match share.hold_unit().map(|hold| hold(&slice.dir)).transpose() {
+                Ok(evidence) => evidence,
+                Err(why) => {
+                    if slice.stop().is_ok() {
+                        owned::release();
+                    } else {
+                        req.scratch.retain_for_recovery();
+                    }
+                    return Err(guard::unavailable(&why));
+                }
+            };
+            Ok(Some(OwnedSlice(Some(slice), evidence)))
         }
         Guard::Off => {
             let verified = guard::verify_no_swap()?;
@@ -311,15 +343,16 @@ fn guarded(
 }
 
 /// The run's slice, stopped when the run ends on any path.
-pub(crate) struct OwnedSlice(Option<scope::RunSlice>);
+pub(crate) struct OwnedSlice(Option<scope::RunSlice>, Option<crate::machine::UnitCheck>);
 
 impl OwnedSlice {
     fn close(mut self) -> Result<(), String> {
+        let evidence = self.1.take().map_or(Ok(()), |check| check());
         let out = self.0.take().expect("owned slice").stop();
         if out.is_ok() {
             owned::release();
         }
-        out
+        out.and(evidence)
     }
 }
 
@@ -344,7 +377,7 @@ impl Drop for OwnedSlice {
 /// target's report. A failing case can stop admission to later targets.
 fn each_target(
     req: &Request<'_>,
-    width: u32,
+    share: &dyn Share,
     slice: Option<&OwnedSlice>,
     watch: &LoadWatch,
     done: &mut steps::Done,
@@ -361,12 +394,20 @@ fn each_target(
             name,
             run,
             index,
-            width,
+            share,
             slice,
+            dir: req.dir,
+            filter: req.filter,
+            part: None,
         };
-        targets.push(match steps::run_needed(req, run, done, slice) {
+        targets.push(match steps::run_needed(req, run, done, slice, share) {
             Some((step, why)) => steps::blocked(req, name, &step, why.as_deref()),
-            None => target::run(req, &t, watch, progress, &mut phase),
+            None => match &run.kind {
+                fast_gate_config::RunKind::Parts(names) => {
+                    parts::run(req, &t, names, watch, done, progress, &mut phase)
+                }
+                _ => target::run(req, &t, watch, progress, &mut phase).report,
+            },
         });
         if !matches!(phase, Phase::Running) {
             phase.advance(Move::Finished(req.targets[index + 1..].to_vec()));
@@ -390,12 +431,19 @@ fn spare_filter_misses(targets: &mut [TargetReport]) {
     if targets.iter().all(|t| t.filter_missed) {
         return;
     }
-    for t in targets.iter_mut().filter(|t| t.filter_missed) {
-        t.status = TargetStatus::NoTests;
-        for d in &mut t.diagnostics {
-            if d.code.id == code::FILTER_MATCHES_NOTHING.id {
-                d.severity = fast_gate_diag::Severity::Warning;
-            }
+    for t in targets {
+        spare_filter_miss(t);
+    }
+}
+
+fn spare_filter_miss(t: &mut TargetReport) {
+    if !t.filter_missed {
+        return;
+    }
+    t.status = TargetStatus::NoTests;
+    for d in &mut t.diagnostics {
+        if d.code.id == code::FILTER_MATCHES_NOTHING.id {
+            d.severity = fast_gate_diag::Severity::Warning;
         }
     }
 }
@@ -416,6 +464,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         peak_bytes: None,
         peak_scope: "none",
         log,
+        parts: Vec::new(),
     }
 }
 

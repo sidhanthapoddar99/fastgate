@@ -7,6 +7,7 @@ pub mod redact;
 pub use fast_gate_process::process::{Retire, guard, owned, scope, tree};
 use fast_gate_process::process::{drain, retire};
 
+use crate::folder::Folder;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use redact::Redactor;
 use scope::{SLICE_ENV, Slice};
@@ -43,6 +44,9 @@ pub struct Launcher {
     /// What went wrong while the target's children ran that their ends do not show, such as a
     /// child not seen inside its guard or a log line that could not be written.
     faults: Mutex<Vec<Diagnostic>>,
+    work_check: Option<crate::machine::WorkCheck>,
+    hold_unit: Option<crate::machine::HoldUnit>,
+    unit_checks: Mutex<Vec<crate::machine::UnitCheck>>,
     /// A log write failed, so the log the output points at is not whole.
     log_failed: AtomicBool,
     /// The children that exited, not yet reaped.
@@ -82,21 +86,37 @@ impl Launcher {
         root: &Path,
         wrap: &[String],
         env: &BTreeMap<String, String>,
-        log_path: &Path,
+        folder: &Folder,
+        name: &str,
         slice: Option<Slice>,
     ) -> fast_gate_diag::Result<Self> {
-        let log = File::create(log_path).map_err(|e| {
-            Diagnostic::error(
-                &code::CANNOT_START,
-                format!("the log {} could not be created: {e}", log_path.display()),
-            )
-        })?;
-        Ok(Self {
+        let log = folder
+            .new_file(name)
+            .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
+        Ok(Self::with_log(
+            root,
+            wrap,
+            env,
+            folder.path().join(name),
+            log,
+            slice,
+        ))
+    }
+
+    fn with_log(
+        root: &Path,
+        wrap: &[String],
+        env: &BTreeMap<String, String>,
+        log_path: PathBuf,
+        log: File,
+        slice: Option<Slice>,
+    ) -> Self {
+        Self {
             root: root.to_owned(),
             wrap: wrap.to_vec(),
             env: env.clone(),
             log: Arc::new(Mutex::new(log)),
-            log_path: log_path.to_owned(),
+            log_path,
             redactor: Redactor::from_process(env).with_arguments(wrap),
             slice: Mutex::new(slice),
             grace: GRACE,
@@ -104,13 +124,26 @@ impl Launcher {
             starts: AtomicU32::new(0),
             launched: AtomicBool::new(false),
             faults: Mutex::new(Vec::new()),
+            work_check: None,
+            hold_unit: None,
+            unit_checks: Mutex::new(Vec::new()),
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
-        })
+        }
     }
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
         self.redactor = redactor;
+        self
+    }
+
+    pub fn with_work_check(mut self, check: Option<crate::machine::WorkCheck>) -> Self {
+        self.work_check = check;
+        self
+    }
+
+    pub fn with_unit_evidence(mut self, hold: Option<crate::machine::HoldUnit>) -> Self {
+        self.hold_unit = hold;
         self
     }
 
@@ -189,7 +222,8 @@ impl Launcher {
             .check()
             .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
         let started = Instant::now();
-        let child = self.spawn(&full, &env)?;
+        let deadline = cap.and_then(|cap| started.checked_add(cap));
+        let child = self.spawn(&full, &env, deadline)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
         let drained = drain::wait(
@@ -301,6 +335,11 @@ impl Launcher {
         if let Some(why) = fault {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
         }
+        for check in std::mem::take(&mut *lock(&self.unit_checks)) {
+            if let Err(why) = check() {
+                self.fault(Diagnostic::error(&code::INTERRUPTED, why));
+            }
+        }
         if retired == Retire::Unknown {
             owned::block_launches();
         }
@@ -370,6 +409,9 @@ impl Launcher {
         if let Some(slice) = lock(&self.slice).as_ref() {
             env.push((SLICE_ENV.to_owned(), slice.name.clone()));
         }
+        if self.work_check.is_some() && std::env::var_os("FG_TEMP_CONTROL").is_some() {
+            env.retain(|(name, _)| !matches!(name.as_str(), "TMPDIR" | "FG_TEMP_CONTROL"));
+        }
         env
     }
 
@@ -403,7 +445,12 @@ impl Launcher {
         Ok((full, marker, env))
     }
 
-    fn spawn(&self, full: &[String], env: &[(String, String)]) -> fast_gate_diag::Result<Child> {
+    fn spawn(
+        &self,
+        full: &[String],
+        env: &[(String, String)],
+        deadline: Option<Instant>,
+    ) -> fast_gate_diag::Result<Child> {
         let mut cmd = Command::new(&full[0]);
         cmd.args(&full[1..]);
         cmd.current_dir(&self.root)
@@ -412,7 +459,24 @@ impl Launcher {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
-        owned::launch(|| cmd.spawn()).map_err(|e| start_error(&full[0], &e))
+        if let Some(check) = &self.work_check {
+            check(deadline)?;
+        }
+        owned::launch(|| cmd.spawn(), |pid| self.hold_producer(pid))
+            .map_err(|e| start_error(&full[0], &e))
+    }
+
+    fn hold_producer(&self, pid: u32) -> std::io::Result<()> {
+        let slice = lock(&self.slice);
+        if let (Some(hold), Some(slice)) = (self.hold_unit, slice.as_ref()) {
+            let scope = slice.producer_scope(pid).map_err(std::io::Error::other)?;
+            let parent = scope.parent().expect("verified producer slice");
+            let units = [hold(parent), hold(&scope)];
+            for unit in units {
+                lock(&self.unit_checks).push(unit.map_err(std::io::Error::other)?);
+            }
+        }
+        Ok(())
     }
 
     /// Kills the tree of the child `pid`: every process in the slice, or with no slice the
@@ -455,14 +519,17 @@ mod log_tests {
 
     #[test]
     fn a_log_that_cannot_be_written_is_a_fault_named_once() {
-        let launcher = Launcher::new(
+        let launcher = Launcher::with_log(
             Path::new("/"),
             &[],
             &BTreeMap::new(),
-            Path::new("/dev/full"),
+            PathBuf::from("/dev/full"),
+            File::options()
+                .write(true)
+                .open("/dev/full")
+                .expect("the device opens"),
             None,
-        )
-        .expect("the device opens");
+        );
         launcher.note("one");
         launcher.note("two");
         let faults = launcher.finish().faults;

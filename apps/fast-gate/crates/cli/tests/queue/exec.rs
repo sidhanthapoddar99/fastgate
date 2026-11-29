@@ -241,6 +241,7 @@ fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
             .env("FASTGATE_HOME", s.home.path().join("fastgate"))
             .env("XDG_RUNTIME_DIR", s.runtime())
             .env("FASTGATE_PRIVATE_QUEUE", "1")
+            .env("FG_TEST_LIVE_MACHINE", "1")
             .output()
             .expect("taskset runs")
     };
@@ -564,4 +565,114 @@ fn an_inner_exec_cannot_spend_an_enclosing_lease_in_another_checkout() {
     assert_eq!(doc["exec"]["exit_code"], 2, "{doc:#}\n{log}");
     assert!(log.contains("checkout boundary"), "{log}");
     assert!(!root.join("ran").exists());
+}
+
+#[test]
+fn a_run_gets_a_private_tmpdir_that_is_measured_and_removed() {
+    let s = super::sample();
+    let out = s.run(&[
+        "queue", "exec", "--edit", "--memory", "64MiB", "--json", "--", "sh", "-c",
+        r#"printf '%s\n' "$TMPDIR" > temp-location; dd if=/dev/zero of="$TMPDIR/work" bs=1M count=2 status=none"#,
+    ]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    let result: serde_json::Value = serde_json::from_str(&text).expect("report");
+    assert_eq!(
+        result["exec"]["tmpfs"]["tmpdir_peak_bytes"],
+        2 << 20,
+        "{result}"
+    );
+    let path = std::fs::read_to_string(s.dir.path().join("temp-location")).expect("directory used");
+    let path = std::path::Path::new(path.trim());
+    assert!(path.starts_with("/tmp"));
+    assert!(!path.exists(), "{path:?} survived retirement");
+}
+
+#[test]
+fn a_tmpdir_over_its_cap_cannot_pass_even_if_the_command_exits_zero() {
+    let s = super::sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--memory",
+        "16MiB",
+        "--json",
+        "--",
+        "sh",
+        "-c",
+        r#"dd if=/dev/zero of="$TMPDIR/work" bs=1M count=5 status=none"#,
+    ]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(3), "{text}");
+    let result: serde_json::Value = serde_json::from_str(&text).expect("report");
+    assert_eq!(result["exec"]["ended"], "retired");
+    assert!(text.contains("TMPDIR memory cap exceeded"), "{text}");
+    let tmpfs = &result["exec"]["tmpfs"];
+    assert!(
+        tmpfs["tmpdir_peak_bytes"].as_u64().expect("sample")
+            > tmpfs["tmpdir_limit_bytes"].as_u64().expect("cap"),
+        "{result}"
+    );
+}
+
+#[test]
+fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let s = sample();
+    let mut outer = s.command()
+        .args(["queue", "exec", "--edit", "--run", "parent-reserve", "--memory", "64MiB", "--",
+            "sh", "-c", r#"echo ready; read go || exit 4; exec "$1" queue exec --no-wait --memory 64MiB -- touch nested-started"#,
+            "fixture", env!("CARGO_BIN_EXE_fast-gate")])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().expect("outer run");
+    let mut stdout_pipe = BufReader::new(outer.stdout.take().expect("stdout"));
+    let mut ready = String::new();
+    stdout_pipe.read_line(&mut ready).expect("ready");
+    assert_eq!(ready, "ready\n");
+
+    // Only this private fixture changes. The enclosing run can stay active while no new
+    // command can fit its reserve. Its copy of the hard floor stays below available memory.
+    let root = s.runtime().join("fastgate/queue/v1");
+    let store = fast_gate_queue::Store::at(root.parent().expect("queue")).expect("store");
+    let a = store.admission().expect("admission lock");
+    let path = root.join("leases/parent-reserve.json");
+    let mut doc: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("lease")).expect("JSON");
+    doc["kept"]["memory"] = Value::from(u64::MAX);
+    std::fs::write(path, serde_json::to_vec(&doc).expect("encoded lease")).expect("change reserve");
+    a.release().expect("release admission");
+    let (why, out) = s.json(&["queue", "why", "parent-reserve"]);
+    assert_eq!(code(&out), 0, "{why}");
+    assert!(
+        why["why"][0]["memory_start_block"]
+            .as_str()
+            .is_some_and(|why| why.contains("below the reserve")),
+        "{why}"
+    );
+    writeln!(outer.stdin.take().expect("stdin"), "go").expect("release the nested command");
+    let out = outer.wait_with_output().expect("wait");
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("below the reserve"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!s.dir.path().join("nested-started").exists());
+}
+
+#[test]
+fn a_successful_run_needs_the_scope_policy_at_start_and_can_finish_with_a_plain_slice() {
+    let s = sample();
+    let script = r#"
+d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+case "$d" in */*fastgate_*.scope) ;; *) exit 5;; esac
+test "$(cat "$d/memory.oom.group")" = 1
+test "$(cat "${d%/*}/memory.oom.group")" = 0
+"#;
+    let out = s.run(&[
+        "queue", "exec", "--edit", "--memory", "64MiB", "--", "sh", "-ec", script,
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
 }

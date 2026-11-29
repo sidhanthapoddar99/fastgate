@@ -23,28 +23,7 @@ impl Queue {
         if req.ask.threads_min > outer.threads() || req.ask.memory > outer.memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
-        let enclosing = &outer.record().ticket;
-        if req.project != enclosing.who.project || req.worktree != enclosing.who.worktree {
-            return Err(Box::new(Diagnostic::error(
-                &code::ASKS_MORE,
-                format!(
-                    "run {} cannot inherit run {}'s share across a project or checkout boundary",
-                    req.run,
-                    outer.run()
-                ),
-            )));
-        }
-        if enclosing.cap.strictest(req.cap) != enclosing.cap
-            || enclosing.checkout_cap.strictest(req.checkout_cap) != enclosing.checkout_cap
-        {
-            return Err(Box::new(Diagnostic::error(
-                &code::ASKS_MORE,
-                format!(
-                    "run {} cannot inherit a lease that omits its configured share",
-                    req.run
-                ),
-            )));
-        }
+        outer.verify_share(&req.project, &req.worktree, req.cap, req.checkout_cap)?;
         if req.ask.alone && !outer.record().ticket.ask.alone {
             return Err(asks_more(&req, &outer, "the machine to itself"));
         }
@@ -78,6 +57,29 @@ impl Queue {
         let scan = self.store.scan()?;
         enclosing(&scan, parent)?;
         Ok(parent_claims(&scan, parent).cloned().collect())
+    }
+}
+
+impl Lease {
+    /// Inheritance can use only the project and checkout scopes already charged by the queue.
+    pub fn verify_share(
+        &self,
+        project: &str,
+        checkout: &std::path::Path,
+        cap: Cap,
+        checkout_cap: Cap,
+    ) -> fast_gate_diag::Result<()> {
+        let enclosing = &self.record().ticket;
+        let reason = if project != enclosing.who.project || checkout != enclosing.who.worktree {
+            "a run cannot inherit a share across a project or checkout boundary"
+        } else if enclosing.cap.strictest(cap) != enclosing.cap
+            || enclosing.checkout_cap.strictest(checkout_cap) != enclosing.checkout_cap
+        {
+            "a run cannot inherit a lease that omits its configured share"
+        } else {
+            return Ok(());
+        };
+        Err(Diagnostic::error(&code::ASKS_MORE, format!("{reason} (lease {})", self.run())).into())
     }
 }
 

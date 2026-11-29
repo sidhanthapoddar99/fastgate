@@ -90,6 +90,22 @@ wrap = ["scripts/common/memory-scope.sh", "--"]
 env = { BUILD_JOBS = "8" }
 description = "stages the engine registry the service tests read"
 
+[target.cargo]
+runner = "cargo-test"
+lib = true
+bins = true
+tests = true
+test = ["integration"]
+doc = false
+profile = "verification-native"
+threads = 4
+selection = "opt-in"
+
+[target.mixed]
+runner = "parts"
+parts = ["cargo", "gateway-crates"]
+selection = "opt-in"
+
 [share]
 cpu = "50%"
 memory = "32GiB"

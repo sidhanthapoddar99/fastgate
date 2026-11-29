@@ -13,15 +13,19 @@
 
 use super::ack::AckFile;
 use super::handoff::{ExecProof, Handoff};
-use super::{Watch, ack_name};
+use super::temp::{self, Owner, TempRun};
+use super::{StartWait, Watch, ack_name};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
-use crate::store::{Stage, Store};
+use crate::scope::{HeldUnit, Slice};
+use crate::store::{Admission, LaunchRecord, Stage, Store};
+use fast_gate_diag::{Diagnostic, codes::queue as code};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// Where the run's processes are, which decides what the launcher signals.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +97,7 @@ pub(super) fn args(
     slice: Option<&Path>,
     own_group: bool,
     seq: u64,
+    wait: StartWait,
 ) -> Vec<OsString> {
     let tree = match (slice, own_group) {
         (Some(dir), _) => Tree::Slice(dir.to_path_buf()),
@@ -106,6 +111,11 @@ pub(super) fn args(
         watch.map_or_else(|| "-".into(), |w| w.meminfo.clone().into_os_string()),
         tree.arg(),
         seq.to_string().into(),
+        match wait {
+            StartWait::No => "-".into(),
+            StartWait::For(cap) => format!("{}:{}", cap.as_secs(), cap.subsec_nanos()).into(),
+            StartWait::Unlimited => "+".into(),
+        },
     ]
 }
 
@@ -116,13 +126,25 @@ pub(super) struct Call {
     pub(super) registration: Registration,
     pub(super) watch: Option<Watch>,
     pub(super) tree: Tree,
+    wait: StartWait,
     executable: Vec<OsString>,
     command: Vec<OsString>,
 }
 
 impl Call {
     fn parse(args: &[OsString]) -> Option<Self> {
-        let [ack, cancel, floor, meminfo, tree, seq, width, rest @ ..] = args else {
+        let [
+            ack,
+            cancel,
+            floor,
+            meminfo,
+            tree,
+            seq,
+            wait,
+            width,
+            rest @ ..,
+        ] = args
+        else {
             return None;
         };
         let width: usize = width.to_str()?.parse().ok()?;
@@ -144,15 +166,31 @@ impl Call {
             ack,
             cancel: cancel.into(),
             registration,
-            watch: (floor > 0).then(|| Watch {
+            watch: (meminfo != "-").then(|| Watch {
                 floor,
                 meminfo: meminfo.into(),
             }),
             tree: Tree::parse(tree)?,
+            wait: start_wait(wait.to_str()?)?,
             executable: executable.to_vec(),
             command: command.to_vec(),
         })
     }
+}
+
+fn start_wait(arg: &str) -> Option<StartWait> {
+    Some(match arg {
+        "-" => StartWait::No,
+        "+" => StartWait::Unlimited,
+        cap => {
+            let (seconds, nanos) = cap.split_once(':')?;
+            let nanos = nanos.parse().ok()?;
+            if nanos >= 1_000_000_000 {
+                return None;
+            }
+            StartWait::For(Duration::new(seconds.parse().ok()?, nanos))
+        }
+    })
 }
 
 /// `fast-gate __launch …`: runs the command under watch and returns the launcher's exit: the
@@ -192,7 +230,24 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     };
-    let Attached { mut child, proof } = match call.start(&store, &asked) {
+    let temp_root = if call.tree == Tree::Child {
+        None
+    } else {
+        match TempRun::root().and_then(|p| temp::sweep(&p).map(|()| p)) {
+            Ok(root) => Some(root),
+            Err(e) => {
+                let _ = ack.line(&format!(
+                    "failed private RAM temporary space is unavailable: {e}"
+                ));
+                return 3;
+            }
+        }
+    };
+    let Attached {
+        mut child,
+        proof,
+        resources,
+    } = match call.start(&store, &asked, temp_root.as_deref(), &mut ack) {
         Ok(Some(attached)) => attached,
         Ok(None) => {
             let _ = ack.line("cancelled");
@@ -231,6 +286,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         &mut child,
         &mut ack,
         &asked,
+        resources,
         troubled || !written,
     )
 }
@@ -238,35 +294,112 @@ pub fn launcher(args: &[OsString]) -> i32 {
 struct Attached {
     child: Child,
     proof: ExecProof,
+    resources: Resources,
+}
+
+pub(super) struct Resources {
+    pub(super) temp: Option<TempRun>,
+    pub(super) units: Option<[HeldUnit; 2]>,
 }
 
 impl Call {
-    /// The final launch decision, including spawn, shares the lock with cancel.
-    /// An unattached launcher has no right to start after its starter's lease lock drops.
-    fn start(&self, store: &Store, asked: &AtomicBool) -> Result<Option<Attached>, String> {
-        let a = store.admission().map_err(|d| d.cause)?;
-        store.check_pinned().map_err(|d| d.cause)?;
-        let run = &self.registration.run;
-        if store.cancel_path(run) != self.cancel {
-            return Err("the cancel path does not belong to this registration".into());
-        }
-        let record = store
-            .registered_launch(&self.registration)
-            .map_err(|d| d.cause)?;
-        if store.cancelled(&self.registration).map_err(|d| d.cause)?
-            || asked.load(Ordering::Relaxed)
-        {
+    /// Recheck cancellation, ownership and RAM under one lock on each poll. Keep that
+    /// transaction through spawn only once memory allows the command to start.
+    fn start(
+        &self,
+        store: &Store,
+        asked: &AtomicBool,
+        temp_root: Option<&Path>,
+        ack: &mut AckFile,
+    ) -> Result<Option<Attached>, String> {
+        let check = self.wait.check(
+            || self.check_start(store, asked),
+            || {
+                ack.line("waiting-memory")
+                    .map_err(|e| crate::store::io(&self.ack, "marked as waiting for memory", &e))
+            },
+        );
+        let Some((a, record)) = check.map_err(|d| d.cause)? else {
             return Ok(None);
-        }
-        self.tree.confirm()?;
-        if self.tree == Tree::Child {
-            Self::confirm_inherited(&record)?;
-        } else {
-            self.attach(store, &a, record)?;
-        }
-        let attached = self.spawn_payload()?;
+        };
+        let temp = match (&self.tree, temp_root) {
+            (Tree::Child, None) => None,
+            (tree, Some(root)) => {
+                let owner = match tree {
+                    Tree::Slice(dir) => Owner::Slice(dir.clone()),
+                    Tree::Group => {
+                        let (pid, birth) = procs::this_process().map_err(|d| d.cause)?;
+                        Owner::Group(pid, birth)
+                    }
+                    Tree::Child => return Err("an inherited launch has its own temp root".into()),
+                };
+                let budget = self.attach(store, &a, record)?;
+                Some(
+                    TempRun::start(root, self.registration.clone(), owner, budget).map_err(
+                        |e| format!("private RAM temporary space could not be claimed: {e}"),
+                    )?,
+                )
+            }
+            _ => return Err("private RAM temporary space was not prepared".into()),
+        };
+        let units = match &self.tree {
+            Tree::Slice(dir) => Some(
+                Slice::from_dir(dir)
+                    .ok_or("invalid launch slice")?
+                    .hold_launcher_units()?,
+            ),
+            _ => None,
+        };
+        let attached = self.spawn_payload(Resources { temp, units })?;
         drop(a);
         Ok(Some(attached))
+    }
+
+    fn check_start(
+        &self,
+        store: &Store,
+        asked: &AtomicBool,
+    ) -> fast_gate_diag::Result<Option<(Admission, LaunchRecord)>> {
+        let a = store.admission()?;
+        store.check_pinned()?;
+        let run = &self.registration.run;
+        let fault = |why: String| Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why));
+        if store.cancel_path(run) != self.cancel {
+            return Err(fault(
+                "the cancel path does not belong to this registration".into(),
+            ));
+        }
+        let record = store.registered_launch(&self.registration)?;
+        if store.cancelled(&self.registration)? || asked.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        self.tree.confirm().map_err(fault)?;
+        let inherited_watch = self.inherited_watch(store, &record).map_err(fault)?;
+        if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref())
+            && let Err(fault) = store.memory_allows_start(&self.registration, watch)
+        {
+            a.release()
+                .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
+            return Err(fault);
+        }
+        Ok(Some((a, record)))
+    }
+
+    fn inherited_watch(
+        &self,
+        store: &Store,
+        record: &LaunchRecord,
+    ) -> Result<Option<Watch>, String> {
+        if self.tree != Tree::Child {
+            return Ok(None);
+        }
+        Self::confirm_inherited(record)?;
+        let parent = store
+            .read_lease(&store.lease_path(&self.registration.run))
+            .map_err(|d| d.cause)?
+            .filter(|lease| lease.ticket.registration() == self.registration)
+            .ok_or("the enclosing lease disappeared")?;
+        Ok(Some(Watch::for_lease(&parent)))
     }
 
     fn attach(
@@ -274,7 +407,7 @@ impl Call {
         store: &Store,
         a: &crate::store::Admission,
         mut record: crate::store::LaunchRecord,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let run = &self.registration.run;
         if record.stage != Stage::Launching || record.ack.as_deref() != Some(ack_name(&self.ack)) {
             return Err("the registration does not own this launch".into());
@@ -297,24 +430,22 @@ impl Call {
             .ok_or_else(|| "the launch lease disappeared".to_owned())?;
         crate::machine::cgroup::verify_grant(&lease.ticket.bounds, lease.grant.memory)
             .map_err(|d| d.cause)?;
-        if let Tree::Slice(dir) = &self.tree
-            && lease
-                .ticket
-                .bounds
-                .first()
-                .is_some_and(|caller| !dir.starts_with(caller))
-        {
+        if let Tree::Slice(dir) = &self.tree {
             crate::scope::verify_memory_cap(dir, lease.grant.memory)?;
         }
         // Publish the attached tree before forking the command. If this process dies
         // between the write and spawn, recovery will observe an empty tree.
         record.stage = Stage::Running;
-        store.write_launch(a, run, &record).map_err(|d| d.cause)
+        store.write_launch(a, run, &record).map_err(|d| d.cause)?;
+        Ok(lease.grant.memory)
     }
 
-    fn spawn_payload(&self) -> Result<Attached, String> {
+    fn spawn_payload(&self, resources: Resources) -> Result<Attached, String> {
         let handoff = Handoff::prepare(&self.ack).map_err(|e| e.to_string())?;
-        let cmd = handoff.command(&self.executable, &self.command);
+        let mut cmd = handoff.command(&self.executable, &self.command);
+        if let Some(temp) = &resources.temp {
+            temp.env(&mut cmd);
+        }
         if self.tree == Tree::Group {
             let path = crate::machine::group::witness_dir(&self.ack);
             std::fs::create_dir(&path).map_err(|e| format!("group witness folder: {e}"))?;
@@ -331,7 +462,11 @@ impl Call {
                 return Err(e.to_string());
             }
         };
-        Ok(Attached { child, proof })
+        Ok(Attached {
+            child,
+            proof,
+            resources,
+        })
     }
 
     fn confirm_inherited(record: &crate::store::LaunchRecord) -> Result<(), String> {
@@ -375,6 +510,7 @@ mod tests {
             Some(Path::new("/sys/x")),
             true,
             1,
+            StartWait::No,
         );
         v.extend(["1", "/bin/true", "--", "true"].map(Into::into));
         let call = Call::parse(&v).expect("parses");

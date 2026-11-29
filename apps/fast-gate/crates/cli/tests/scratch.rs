@@ -58,7 +58,7 @@ fn recover(guard: &str) {
         .stderr(std::fs::File::create(&stderr).expect("capture stderr"))
         .spawn()
         .expect("run");
-    let started = Instant::now();
+    let started = s.await_admission(&mut child);
     let marker = loop {
         if let Ok(mark) = std::fs::read_to_string(&marker)
             && mark.lines().count() == 2
@@ -86,8 +86,31 @@ fn recover(guard: &str) {
     let run = raw.ancestors().nth(3).expect("scratch run");
     let stable = common::scratch_runtime(s.home.path()).join("fastgate/scratch");
     let active = raw.exists() && run.parent() == Some(stable.as_path());
-    child.kill().expect("SIGKILL");
-    child.wait().expect("reap run");
+    let lease = run
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("run ID");
+    let launcher_files = s.runtime().join("fastgate/queue/v1/launch");
+    let (worker, birth) = std::fs::read_dir(launcher_files)
+        .expect("launch acknowledgements")
+        .flatten()
+        .find_map(|entry| {
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&format!("{lease}+"))
+            {
+                return None;
+            }
+            let text = std::fs::read_to_string(entry.path()).ok()?;
+            text.lines().find_map(|line| {
+                let (pid, start) = line.strip_prefix("started ")?.split_once(' ')?;
+                Some((pid.parse().ok()?, start.parse().ok()?))
+            })
+        })
+        .expect("the runner's acknowledged identity");
+    kill_worker(worker, birth).expect("signal the pinned, acknowledged runner");
+    assert!(!child.wait().expect("reap starter").success());
     assert!(
         raw.is_file(),
         "the process died before it could clean its output"
@@ -116,6 +139,37 @@ fn recover(guard: &str) {
     assert!(active, "{raw:?} did not use stable scratch");
     assert!(!still_alive, "the first producer survived the sweep");
     assert!(!run.exists(), "the next run left {run:?} behind");
+}
+
+fn kill_worker(pid: u32, birth: u64) -> Result<(), String> {
+    use fast_gate_queue::machine::procs;
+    let pinned = procs::pin(pid)?;
+    if !procs::same_process(pid, birth) {
+        return Err(format!("process {pid} has a different start time"));
+    }
+    rustix::process::pidfd_send_signal(&pinned, rustix::process::Signal::KILL)
+        .map_err(|e| format!("could not signal the pinned worker: {e}"))
+}
+
+#[test]
+fn the_recovery_fixture_refuses_to_kill_a_pid_with_a_different_start_time() {
+    use fast_gate_queue::machine::procs;
+    let mut child = Command::new("sleep")
+        .arg("15")
+        .spawn()
+        .expect("owned fixture");
+    let pid = child.id();
+    let birth = procs::start_of(pid).expect("start time");
+    let result = kill_worker(pid, birth + 1);
+    let survived = child.try_wait().expect("observe child").is_none();
+    let _ = child.kill();
+    child.wait().expect("reap fixture");
+    assert!(
+        result
+            .expect_err("wrong birth")
+            .contains("different start time")
+    );
+    assert!(survived);
 }
 
 #[test]
@@ -371,7 +425,7 @@ fn clear_locked_output(mode: u32) {
         mode,
         "the first sweep changed a locked run"
     );
-    drop(lock);
+    lock.unlock().expect("release the run lock");
 
     let second = sweep();
     let outside_mode = fs::metadata(&outside)
@@ -391,4 +445,47 @@ fn clear_locked_output(mode: u32) {
     assert!(group.is_file(), "the second sweep lost the record");
     assert!(outside.join("keep").is_file());
     assert_eq!(outside_mode & 0o777, 0o555);
+}
+
+#[test]
+fn a_disk_backed_private_runtime_refuses_the_run_before_producers() {
+    let sample = Sample::new();
+    use std::os::unix::fs::PermissionsExt;
+
+    let unavailable = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/var/tmp")
+        .expect("private runtime on disk");
+    assert_ne!(
+        rustix::fs::statfs(unavailable.path())
+            .expect("fixture filesystem")
+            .f_type,
+        0x0102_1994,
+        "the fixture needs a non-tmpfs filesystem"
+    );
+    let expected = sample.dir.path().join("producer-was-started");
+    std::fs::write(
+        sample.dir.path().join("fast-gate.toml"),
+        r#"[target.t]
+runner = "command"
+command = ["touch", "producer-was-started"]
+"#,
+    )
+    .expect("config");
+    let out = sample.run_env(
+        &["run", "--json"],
+        &[
+            ("FASTGATE_GUARD", "off"),
+            (
+                "FG_TEST_RUNTIME",
+                unavailable.path().to_str().expect("path"),
+            ),
+        ],
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("report");
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("is not RAM-backed tmpfs"), "{doc}");
+    assert!(!unavailable.path().join("fastgate").exists());
+    assert!(!expected.exists());
+    assert!(!sample.home.path().join("fastgate/scratch").exists());
 }

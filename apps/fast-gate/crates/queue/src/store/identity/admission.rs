@@ -26,10 +26,7 @@ impl Store {
             return Err(io(&self.root, "locked", &std::io::Error::other(why)));
         }
         lock_until(&dir, &self.root, end)?;
-        Ok(Admission {
-            _file: file,
-            _dir: dir,
-        })
+        Ok(Admission { file, dir })
     }
 
     /// The lock file, locked: the file that has the lock's name once it is held, so a waiter that
@@ -89,11 +86,19 @@ pub(in crate::store) fn lock_until(
 use rustix::fs::OFlags;
 use std::os::unix::fs::OpenOptionsExt;
 
-/// Proof that the admission lock is held. Dropping it releases the lock.
+/// Proof that the caller holds both admission locks.
 #[derive(Debug)]
 pub struct Admission {
-    _file: File,
-    _dir: rustix::fd::OwnedFd,
+    file: File,
+    dir: rustix::fd::OwnedFd,
+}
+
+impl Admission {
+    /// End the transaction, even if a child still holds an inherited descriptor before exec.
+    pub fn release(self) -> std::io::Result<()> {
+        rustix::fs::flock(&self.dir, rustix::fs::FlockOperation::Unlock)?;
+        self.file.unlock()
+    }
 }
 
 #[cfg(test)]
@@ -105,6 +110,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let store = Store::at(&dir.path().join("queue")).expect("store");
         let first = store.admission().expect("lock");
+        let _inherited_directory = first.dir.try_clone().expect("duplicate lock descriptor");
         std::fs::remove_file(&store.lock).expect("remove");
         let (tx, rx) = std::sync::mpsc::channel();
         let other = store.clone();
@@ -115,7 +121,7 @@ mod tests {
         });
         let early = rx.recv_timeout(std::time::Duration::from_millis(300));
         assert!(early.is_err(), "the second admission waits for the first");
-        drop(first);
+        first.release().expect("release the first admission");
         rx.recv_timeout(std::time::Duration::from_secs(5))
             .expect("then it is let in");
         waiter.join().expect("the waiter");

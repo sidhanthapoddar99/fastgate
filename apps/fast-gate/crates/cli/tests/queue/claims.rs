@@ -103,9 +103,17 @@ fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run(
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut holding = Bg::start_env(&s, &args, &[("FGQ_CLAIM", "stay")]);
     settles(&s, 2, 0);
+    let runtime = s.runtime();
+    let claimant = [
+        ("FGQ_CLAIM", "once"),
+        (
+            "XDG_RUNTIME_DIR",
+            runtime.to_str().expect("fixture runtime"),
+        ),
+    ];
     let args = exec("b");
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = s.run_env(&args, &[("FGQ_CLAIM", "once")]);
+    let out = s.run_env(&args, &claimant);
     assert_eq!(
         code(&out),
         3,
@@ -119,7 +127,7 @@ fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run(
     settles(&s, 0, 0);
     let args = exec("c");
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = s.run_env(&args, &[("FGQ_CLAIM", "once")]);
+    let out = s.run_env(&args, &claimant);
     assert_eq!(
         code(&out),
         0,

@@ -207,6 +207,10 @@ pub fn run_helper() {
     if let Some(at) = args.iter().position(|a| a == "fgq-launch") {
         std::process::exit(fast_gate_queue::launch::launcher(&args[at + 1..]));
     }
+    if let Some(at) = args.iter().position(|a| a == "fgq-allocate") {
+        allocate(Path::new(&args[at + 1]));
+        return;
+    }
     let Ok(mode) = std::env::var("FGQ_MODE") else {
         return;
     };
@@ -339,4 +343,22 @@ fn claim(q: &Queue, req: Request, root: &Path, run: &str) {
     };
     std::fs::write(root.join(format!("claim-{run}")), code.to_string()).expect("signal");
     std::process::exit(code);
+}
+
+// Touch at most 8 MiB. The fixture's reading crosses the floor after 4 MiB independently
+// of the host's available memory. If the floor fails, the payload still exits at its cap.
+fn allocate(meminfo: &Path) {
+    let mut chunks = Vec::new();
+    for i in 0..8 {
+        chunks.push(vec![1u8; 1 << 20]);
+        std::hint::black_box(&chunks);
+        if i == 3 {
+            let next = meminfo.with_extension("new");
+            std::fs::write(&next, "MemAvailable: 524288 kB\n").expect("low fixture reading");
+            std::fs::rename(next, meminfo).expect("publish fixture reading");
+        }
+    }
+    std::hint::black_box(&chunks);
+    std::thread::park_timeout(Duration::from_secs(5));
+    std::hint::black_box(&chunks);
 }

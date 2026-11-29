@@ -45,18 +45,21 @@ impl Drop for TicketFile {
     }
 }
 
-/// A running run's lease, locked while this value lives. Its descriptor is closed to new programs,
-/// so no child of the holder ever holds it: once the holder is gone, the run's slice or group keeps
-/// the lease while anything of the run is left.
+/// A running run's lease. Its lock descriptor closes on exec. After the starter releases it,
+/// the run's slice or group keeps the lease while anything of the run is left.
 #[derive(Debug)]
 pub struct LeaseFile {
     path: PathBuf,
-    _file: File,
+    file: File,
 }
 
 impl LeaseFile {
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(crate) fn release(self) -> std::io::Result<()> {
+        self.file.unlock()
     }
 }
 
@@ -101,7 +104,7 @@ impl Store {
             let _ = std::fs::remove_file(self.launch_path(lease.run()));
         }
         let (path, file) = placed?;
-        Ok(LeaseFile { path, _file: file })
+        Ok(LeaseFile { path, file })
     }
 
     fn entry_dir(&self, name: &str) -> fast_gate_diag::Result<File> {

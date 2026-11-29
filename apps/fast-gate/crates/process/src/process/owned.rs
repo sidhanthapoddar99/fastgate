@@ -121,9 +121,12 @@ static CHILDREN: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
 /// Starts a child with `start`, unless a stop has begun: then the thread waits here for the signal's
 /// thread to end the process, and starts nothing. The child is known from the moment it starts,
 /// so a stop that follows kills its group.
-pub fn launch(start: impl FnOnce() -> io::Result<Child>) -> io::Result<Child> {
+pub fn launch(
+    start: impl FnOnce() -> io::Result<Child>,
+    before_work: impl FnOnce(u32) -> io::Result<()>,
+) -> io::Result<Child> {
     let scratch = super::lock(&SCRATCH).clone();
-    let mut child = launch_in(start, scratch.as_deref())?;
+    let mut child = launch_checked(start, scratch.as_deref(), before_work)?;
     child.stdin.take();
     Ok(child)
 }
@@ -132,13 +135,21 @@ pub(super) fn launch_in(
     start: impl FnOnce() -> io::Result<Child>,
     scratch: Option<&std::path::Path>,
 ) -> io::Result<Child> {
+    launch_checked(start, scratch, |_| Ok(()))
+}
+
+fn launch_checked(
+    start: impl FnOnce() -> io::Result<Child>,
+    scratch: Option<&std::path::Path>,
+    before_work: impl FnOnce(u32) -> io::Result<()>,
+) -> io::Result<Child> {
     launching(|| {
         if launches_blocked() {
             return Err(io::Error::other(
                 "an earlier producer's retirement could not be confirmed",
             ));
         }
-        acknowledge(start()?, scratch)
+        acknowledge(start()?, scratch, before_work)
     })
 }
 
@@ -151,13 +162,19 @@ pub(super) fn launching<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
-fn acknowledge(mut child: Child, scratch: Option<&std::path::Path>) -> io::Result<Child> {
+fn acknowledge(
+    mut child: Child,
+    scratch: Option<&std::path::Path>,
+    before_work: impl FnOnce(u32) -> io::Result<()>,
+) -> io::Result<Child> {
     let pid = child.id() as i32;
     with_children(|c| {
         c.insert(pid);
     });
     if let Some(pipe) = child.stdin.as_mut()
-        && let Err(why) = record_group(pid, scratch).and_then(|()| pipe.write_all(b"start\n"))
+        && let Err(why) = record_group(pid, scratch)
+            .and_then(|()| before_work(pid as u32))
+            .and_then(|()| pipe.write_all(b"start\n"))
     {
         drop(child.stdin.take());
         if let Err(cleanup) = reap(child) {

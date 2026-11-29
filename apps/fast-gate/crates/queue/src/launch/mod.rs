@@ -18,12 +18,15 @@ mod handoff;
 pub(crate) use handoff::spawn as spawn_bounded;
 mod launcher;
 mod supervise;
+pub(crate) mod temp;
+pub use temp::TempUsage;
 mod wait;
 mod watch;
 
 use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use launcher::launcher;
-pub use watch::Watch;
+pub(crate) use watch::start_block;
+pub use watch::{StartWait, Watch};
 
 use crate::history::Measured;
 use crate::lease::Lease;
@@ -39,6 +42,42 @@ use std::time::{Duration, Instant};
 
 /// Why a fallback run is unmeasured and what its process group cannot retain on launcher loss.
 pub const FALLBACK_WARNING: &str = "process-group containment is in use without systemd. A detached process can outlive a killed launcher";
+
+/// A caller that needs to wait for its command to retire after a terminal signal.
+pub struct Interrupt {
+    asked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    signals: Vec<signal_hook::SigId>,
+}
+
+impl Interrupt {
+    pub fn catch() -> std::io::Result<Self> {
+        let mut flag = Self {
+            asked: Default::default(),
+            signals: Vec::new(),
+        };
+        for signal in [
+            signal_hook::consts::SIGTERM,
+            signal_hook::consts::SIGINT,
+            signal_hook::consts::SIGHUP,
+        ] {
+            let id = signal_hook::flag::register(signal, flag.asked.clone())?;
+            flag.signals.push(id);
+        }
+        Ok(flag)
+    }
+
+    pub fn requested(&self) -> bool {
+        self.asked.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl Drop for Interrupt {
+    fn drop(&mut self) {
+        for id in self.signals.drain(..) {
+            signal_hook::low_level::unregister(id);
+        }
+    }
+}
 
 /// The hidden command that starts a run's command.
 pub const LAUNCHER: &str = "__launch";
@@ -97,6 +136,8 @@ pub struct Finished {
     pub left: usize,
     /// What the starter could not do and the run went on without.
     pub warnings: Vec<String>,
+    /// Sampled tmpfs use of the owned lease, when there was one.
+    pub temp: Option<TempUsage>,
     /// Why `measured` is `None`, when that is known.
     pub unmeasured: Option<String>,
 }
@@ -109,11 +150,21 @@ impl Lease {
         argv: &[OsString],
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<Launch> {
+        self.launch_with_memory_wait(argv, StartWait::No, setup)
+    }
+
+    /// Starts the command while allowing a temporary memory block to clear within `wait`.
+    pub fn launch_with_memory_wait(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        setup: impl FnOnce(&mut Command),
+    ) -> fast_gate_diag::Result<Launch> {
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
         let cap = match &slice {
-            Some(s) => self.cap_outside(s)?,
+            Some(_) => Some(self.slice_cap()?),
             None => None,
         };
         let ack = reserve_ack(&store, &registration)?;
@@ -122,7 +173,7 @@ impl Lease {
             let _ = std::fs::remove_file(&ack);
             return Ok(Launch::Cancelled);
         }
-        let starter = self.start_launcher(slice.as_ref(), cap, &ack, argv, setup);
+        let starter = self.start_launcher(slice.as_ref(), cap, &ack, argv, wait, setup);
         let (child, warnings) = match starter {
             Ok(launched) => launched,
             Err(d) => {
@@ -153,6 +204,7 @@ impl Lease {
         cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
+        wait: StartWait,
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<(Child, Vec<String>)> {
         let mut warnings = Vec::new();
@@ -169,7 +221,7 @@ impl Lease {
                     .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why))?;
             }
         }
-        let mut cmd = self.command(slice, cap, ack, argv)?;
+        let mut cmd = self.command(slice, cap, ack, argv, wait)?;
         setup(&mut cmd);
         let program = cmd.get_program().to_owned();
         let mut child =
@@ -189,6 +241,7 @@ impl Lease {
         cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
+        wait: StartWait,
     ) -> fast_gate_diag::Result<Command> {
         let cancel = std::path::absolute(self.store.cancel_path(self.run()))
             .map_err(|e| crate::store::io(self.store.root(), "resolved", &e))?;
@@ -202,6 +255,7 @@ impl Lease {
             dir.as_deref(),
             owns,
             self.record().ticket.seq,
+            wait,
         );
         let launcher = launcher_argv(self.launcher.as_deref(), tail, argv)?;
         let mut cmd = match slice {
@@ -212,12 +266,10 @@ impl Lease {
         Ok(cmd)
     }
 
-    /// Cap the whole destination if it can escape any of the caller's ancestors. That
-    /// includes ancestors whose limits are raised or lowered during launch.
-    fn cap_outside(&self, slice: &Slice) -> fast_gate_diag::Result<Option<u64>> {
+    /// Cap the whole run at the amount the queue charged for it.
+    fn slice_cap(&self) -> fast_gate_diag::Result<u64> {
         crate::machine::cgroup::verify_grant(&self.record().ticket.bounds, self.memory())?;
-        let own = crate::machine::cgroup::own()?;
-        Ok((!slice.dir().starts_with(own)).then_some(self.memory()))
+        Ok(self.memory())
     }
 
     /// Moves the run to `Launching` under the admission lock, with where its command will run.

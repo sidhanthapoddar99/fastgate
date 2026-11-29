@@ -1,9 +1,8 @@
 //! The run's cgroups: one transient systemd user slice for the whole run, with swap off, and inside
 //! it one slice per target, each child of the target in a scope of its own. The run's slice makes
 //! swap off hold for everything below it, because cgroup v2 applies an ancestor's `memory.swap.max`
-//! to every descendant: a wrapper that starts its own scope in `FASTGATE_SLICE` is covered too. RAM
-//! stays uncapped, so a tree that outgrows memory fails fast instead of pushing the machine into
-//! swap.
+//! to every descendant. A wrapper that starts its own scope in `FASTGATE_SLICE` is covered too.
+//! Under a queue lease, these slices inherit the owning run's memory limits.
 //!
 //! A target's slice gives the peak memory of its whole process tree, tells when the tree has
 //! retired, and kills it. Stopping the run's slice stops every slice below it.
@@ -40,10 +39,12 @@ impl RunSlice {
     /// Checks the manager, records ownership, and submits one guarded slice.
     pub fn start(
         run_id: &str,
+        parent: Option<&Path>,
         record: impl FnOnce(&str) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
         let slice = Self::prepared(
             run_id,
+            parent,
             || {
                 manager::available()?;
                 manager::manager_dir()
@@ -62,16 +63,29 @@ impl RunSlice {
 
     fn prepared(
         run_id: &str,
+        parent: Option<&Path>,
         manager: impl FnOnce() -> Result<PathBuf, String>,
         record: impl FnOnce(&str) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
         let manager = manager().map_err(StartFailure::Unsubmitted)?;
-        let name = run_slice_name(run_id);
+        let unit = run_slice_name(run_id);
+        let (name, dir) = match parent {
+            Some(parent) => {
+                let stem = parent
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_suffix(".slice"))
+                    .filter(|_| parent.starts_with(&manager))
+                    .ok_or_else(|| {
+                        StartFailure::Unsubmitted("the queue slice is invalid".into())
+                    })?;
+                let name = format!("{stem}-{unit}");
+                (name.clone(), parent.join(name))
+            }
+            None => (unit.clone(), manager.join(unit)),
+        };
         record(&name).map_err(StartFailure::Unsubmitted)?;
-        Ok(Self {
-            dir: manager.join(&name),
-            name,
-        })
+        Ok(Self { dir, name })
     }
 
     /// The slice exists and its `memory.swap.max` reads 0.
@@ -93,7 +107,16 @@ impl RunSlice {
 
     /// The slice of the run's `index`th target or step, inside this one.
     pub fn target(&self, index: usize) -> Slice {
-        let name = format!("{}-{index}.slice", self.name.trim_end_matches(".slice"));
+        self.child(&index.to_string())
+    }
+
+    /// One part of a target, with a separate memory peak and scope names.
+    pub fn part(&self, target: usize, part: usize) -> Slice {
+        self.child(&format!("{target}p{part}"))
+    }
+
+    fn child(&self, suffix: &str) -> Slice {
+        let name = format!("{}-{suffix}.slice", self.name.trim_end_matches(".slice"));
         Slice {
             dir: self.dir.join(&name),
             name,
@@ -188,7 +211,7 @@ pub(super) fn start_prefix_with(
 ) -> Result<Vec<String>, String> {
     let environment = Environment { isolated, removed };
     match slice {
-        Some(slice) => slice.prefix_with(marker, names, environment),
+        Some(slice) => slice.prefix_with(marker, names, environment, true),
         None => Ok(vec![
             "/bin/bash".into(),
             "-p".into(),
@@ -217,7 +240,7 @@ impl Slice {
     /// check runs or reads; the check then sets each of `names` to the value [`guard_env`] gave
     /// it, last, just before the command.
     pub fn prefix(&self, marker: &Path, names: &[&str]) -> Result<Vec<String>, String> {
-        self.prefix_with(marker, names, Environment::default())
+        self.prefix_with(marker, names, Environment::default(), false)
     }
 
     fn prefix_with(
@@ -225,6 +248,7 @@ impl Slice {
         marker: &Path,
         names: &[&str],
         environment: Environment<'_>,
+        collect: bool,
     ) -> Result<Vec<String>, String> {
         let n = self.scopes.fetch_add(1, Ordering::Relaxed);
         let unit = self.name.trim_end_matches(".slice").replace('-', "_");
@@ -232,12 +256,13 @@ impl Slice {
             |_| self.dir.to_string_lossy().into_owned(),
             |p| format!("/{}", p.to_string_lossy()),
         );
-        Ok(vec![
+        let mut args = vec![
             "systemd-run".into(),
             "--user".into(),
             "--scope".into(),
             "--quiet".into(),
-            "--collect".into(),
+            "-p".into(),
+            "OOMPolicy=kill".into(),
             "--expand-environment=no".into(),
             format!("--unit={unit}_{n}"),
             format!("--slice={}", self.name),
@@ -250,7 +275,34 @@ impl Slice {
             marker.to_string_lossy().into_owned(),
             CGROUP_ROOT.into(),
             want,
-        ])
+        ];
+        if collect {
+            args.insert(4, "--collect".into());
+        }
+        Ok(args)
+    }
+
+    /// The startup shell is still gated while the parent pins its direct scope and slice.
+    pub fn producer_scope(&self, pid: u32) -> Result<PathBuf, String> {
+        let proc = format!("/proc/{pid}/cgroup");
+        let read = || {
+            let text = std::fs::read_to_string(&proc).ok()?;
+            let rel = text.lines().find_map(|line| line.strip_prefix("0::"))?;
+            let dir = Path::new(CGROUP_ROOT).join(rel.trim_start_matches('/'));
+            (dir.parent() == Some(&self.dir) && dir.extension().is_some_and(|ext| ext == "scope"))
+                .then_some(dir)
+        };
+        let mut placed = None;
+        wait_every(APPEAR, Duration::from_millis(2), || {
+            placed = read();
+            placed.is_some()
+        });
+        placed.ok_or_else(|| {
+            format!(
+                "producer {pid} did not enter a scope under {}",
+                self.dir.display()
+            )
+        })
     }
 
     /// The slice's cgroup folder, once a child has made it.
@@ -284,12 +336,44 @@ pub fn run_slice_name(run: &str) -> String {
     format!("fastgate_{}.slice", clean(run))
 }
 
+/// Reads a target's kernel peak while its slice still belongs to this leased run.
+pub fn leased_target_peak(lease: &Path, run_id: &str, index: usize, parts: usize) -> Option<u64> {
+    let parent = lease.file_name()?.to_str()?.strip_suffix(".slice")?;
+    let run = run_slice_name(run_id);
+    let name = format!("{parent}-{}", run.strip_suffix(".slice")?);
+    let root = lease.join(format!("{name}.slice"));
+    // Parts run one at a time in sibling slices. The highest part peak is the target's peak.
+    std::iter::once(index.to_string())
+        .chain((0..parts).map(|part| format!("{index}p{part}")))
+        .filter_map(|suffix| read_number(&root.join(format!("{name}-{suffix}.slice/memory.peak"))))
+        .max()
+}
+
 pub(crate) fn recover(run: &str, name: &str) -> Result<(), String> {
-    if name != run_slice_name(run) {
-        return Err("scratch contains an invalid scope name".into());
+    let own = run_slice_name(run);
+    let manager = manager::manager_dir()?;
+    if name == own {
+        return stop_named(name, &manager.join(name));
     }
-    let dir = manager::manager_dir()?.join(name);
-    stop_named(name, &dir)
+    let parent = name
+        .strip_suffix(&format!("-{own}"))
+        .filter(|stem| {
+            stem.split('-').all(|part| {
+                !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            }) && stem
+                .rsplit('-')
+                .next()
+                .is_some_and(|p| p.starts_with("fastgate_"))
+        })
+        .ok_or("scratch contains an invalid scope name")?;
+    let mut dir = manager;
+    for (index, byte) in parent.bytes().enumerate() {
+        if byte == b'-' {
+            dir.push(format!("{}.slice", &parent[..index]));
+        }
+    }
+    dir.push(format!("{parent}.slice"));
+    stop_named(name, &dir.join(name))
 }
 
 fn systemctl(args: &[&str], name: &str) -> Result<(), String> {

@@ -9,7 +9,8 @@ pub mod fixture;
 use serde_json::Value;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
@@ -22,7 +23,7 @@ impl Sample {
     pub fn new() -> Self {
         let s = Self {
             dir: tempfile::tempdir().expect("temp"),
-            home: tempfile::tempdir().expect("temp"),
+            home: tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture home"),
         };
         std::fs::create_dir(s.runtime()).expect("a runtime folder");
         std::fs::write(s.dir.path().join("fast-gate.toml"), CONFIG).expect("write config");
@@ -77,24 +78,49 @@ impl Sample {
         cmd
     }
 
+    /// Observe the fixture's private lease before starting a producer deadline.
+    pub fn await_admission(&self, child: &mut Child) -> Instant {
+        let leases = self.runtime().join("fastgate/queue/v1/leases");
+        let suffix = format!("-{}.json", child.id());
+        loop {
+            if std::fs::read_dir(&leases)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().ends_with(&suffix))
+            {
+                return Instant::now();
+            }
+            if let Some(status) = child.try_wait().expect("fixture status") {
+                panic!("fixture exited with {status} before admission");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    pub fn timed_run(&self, args: &[&str], env: &[(&str, &str)]) -> (Output, Duration) {
+        let mut child = self
+            .command()
+            .args(args)
+            .envs(env.iter().copied())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("fixture starts");
+        let admitted = self.await_admission(&mut child);
+        (
+            child.wait_with_output().expect("fixture ends"),
+            admitted.elapsed(),
+        )
+    }
+
     /// Runs in `dir`, which may be a folder below the project, with this sample's homes.
     pub fn run_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         let fastgate = self.home.path().join("fastgate");
-        let runtime = self.runtime();
         let mut all = vec![(
             "FASTGATE_HOME",
             fastgate.to_str().expect("a UTF-8 temp path"),
         )];
-        // Queue commands use a private ledger. Runner commands need the session's systemd bus.
-        if args.first() == Some(&"queue") {
-            all.extend([
-                (
-                    "XDG_RUNTIME_DIR",
-                    runtime.to_str().expect("a UTF-8 temp path"),
-                ),
-                ("FASTGATE_PRIVATE_QUEUE", "1"),
-            ]);
-        }
         all.extend(env.iter().copied());
         fast_gate(dir, self.home.path(), args, &all)
     }
@@ -126,7 +152,10 @@ pub fn fast_gate(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -
 
 fn command(home: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fast-gate"));
+    let runtime = home.join("run");
+    std::fs::create_dir_all(&runtime).expect("fixture queue runtime");
     cmd.env_clear()
+        .env("FASTGATE_PRIVATE_QUEUE", runtime)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
         .env("FG_TEST_RUNTIME", scratch_runtime(home))

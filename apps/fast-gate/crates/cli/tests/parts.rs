@@ -1,0 +1,249 @@
+//! Ordered targets use independent runners, steps and logs under one admission decision.
+
+mod common;
+
+use common::{Sample, code};
+use serde_json::Value;
+use std::fs;
+
+const PARTS: &str = r#"
+[target.mix]
+runner = "parts"
+parts = ["first", "second", "third"]
+
+[target.first]
+selection = "opt-in"
+runner = "command"
+command = ["sh", "-c", "printf first >> order; exit 1"]
+
+[target.second]
+selection = "opt-in"
+runner = "command"
+command = ["sh", "-c", "test -f \"$FASTGATE_RUN_DIR/fixture\" && printf second >> order"]
+needs = ["prepare"]
+
+[target.third]
+selection = "opt-in"
+runner = "command"
+command = ["sh", "-c", "printf third >> order"]
+needs = ["prepare"]
+
+[step.prepare]
+command = ["sh", "-c", "touch \"$FASTGATE_RUN_DIR/fixture\" && printf step >> order"]
+"#;
+
+fn config(sample: &Sample, text: &str) {
+    fs::write(sample.dir.path().join("fast-gate.toml"), text).expect("target config");
+}
+
+fn order(sample: &Sample) -> String {
+    fs::read_to_string(sample.dir.path().join("order")).expect("parts recorded their order")
+}
+
+#[test]
+fn a_red_part_stops_by_default_and_both_opt_outs_preserve_order_and_shared_steps() {
+    for mode in ["default", "--no-fail-fast", "config"] {
+        let sample = Sample::new();
+        let text = if mode == "config" {
+            format!("[defaults]\nfail_fast = false\n{PARTS}")
+        } else {
+            PARTS.to_owned()
+        };
+        config(&sample, &text);
+        let mut args = vec!["run", "mix"];
+        if mode.starts_with("--") {
+            args.push(mode);
+        }
+        let (doc, out) = sample.json(&args);
+        assert_eq!(code(&out), 1, "{doc}");
+        if mode == "default" {
+            assert_stop(&doc);
+            assert_eq!(order(&sample), "first");
+        } else {
+            assert!(doc["stopped"].is_null(), "{doc}");
+            assert_eq!(order(&sample), "firststepsecondthird");
+            let parts = doc["targets"][0]["parts"].as_array().expect("part reports");
+            assert_eq!(parts[1]["cases"]["passed"], 1, "{doc}");
+            assert_eq!(parts[2]["cases"]["passed"], 1, "{doc}");
+            assert_eq!(doc["steps"].as_array().unwrap().len(), 1);
+        }
+    }
+}
+
+fn assert_stop(doc: &Value) {
+    let stop = &doc["stopped"];
+    assert_eq!(stop["target"], "mix", "{doc}");
+    assert_eq!(stop["first_case"], "first::first", "{doc}");
+    assert_eq!(
+        stop["untouched_parts"],
+        serde_json::json!(["second", "third"])
+    );
+    let parts = doc["targets"][0]["parts"].as_array().expect("part reports");
+    assert_eq!(parts[1]["status"], "not_run");
+    assert_eq!(parts[1]["reason"], "case_failure");
+    assert!(parts[1]["cases"].is_null());
+    assert_eq!(doc["failures"][0]["log"], parts[0]["log"]);
+}
+
+#[test]
+fn a_could_not_run_part_blocks_later_parts_even_with_the_opt_out() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        &PARTS.replace(
+            "command = [\"sh\", \"-c\", \"printf first >> order; exit 1\"]",
+            "command = [\"/no-such-fast-gate-test-command\"]",
+        ),
+    );
+    let (doc, out) = sample.json(&["run", "mix", "--no-fail-fast"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][1]["status"], "not_run", "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][1]["reason"], "could_not_run");
+    assert!(!sample.dir.path().join("order").exists());
+}
+
+#[test]
+fn a_cargo_build_failure_blocks_later_parts_even_with_the_opt_out() {
+    let sample = Sample::new();
+    let dir = sample.dir.path();
+    fs::create_dir(dir.join("src")).expect("source directory");
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname='bad-part'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/lib.rs"), "invalid Rust code").unwrap();
+    fs::write(
+        dir.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = 'bad-part'\nversion = '0.1.0'\n",
+    )
+    .unwrap();
+    config(
+        &sample,
+        &PARTS.replace(
+            "runner = \"command\"\ncommand = [\"sh\", \"-c\", \"printf first >> order; exit 1\"]",
+            "runner = \"cargo-test\"",
+        ),
+    );
+    let out = common::fixture::run(
+        dir,
+        &sample.home.path().join("fastgate"),
+        &["run", "mix", "--no-fail-fast", "--json"],
+        &[],
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("report");
+    assert_eq!(code(&out), 1, "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][1]["status"], "not_run", "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][1]["reason"], "build_failure");
+    assert!(!dir.join("order").exists());
+}
+
+#[test]
+fn an_exact_case_matches_only_the_named_part_and_retains_its_scoped_id() {
+    let sample = Sample::new();
+    config(&sample, PARTS);
+    let (doc, out) = sample.json(&["run", "mix", "--case", "second::second"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(order(&sample), "stepsecond");
+    assert_eq!(doc["targets"][0]["parts"][0]["status"], "filtered", "{doc}");
+    let (history, _) = sample.json(&["times", "mix"]);
+    assert_eq!(
+        history["cases"][0]["case_id"], "second::second",
+        "{history}"
+    );
+}
+
+#[test]
+fn a_failed_exact_case_keeps_unselected_parts_filtered() {
+    let sample = Sample::new();
+    config(&sample, PARTS);
+    let (doc, out) = sample.json(&["run", "mix", "--case", "first::first"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][1]["status"], "filtered", "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][2]["status"], "filtered", "{doc}");
+    assert!(doc["stopped"]["untouched_parts"].is_null(), "{doc}");
+    assert_eq!(order(&sample), "first");
+}
+
+#[test]
+fn a_preexisting_link_at_the_parent_log_cannot_truncate_a_project_file() {
+    let sample = Sample::new();
+    let keep = sample.dir.path().join("keep");
+    fs::write(&keep, "keep").expect("project fixture");
+    let config_text = PARTS.replace("[target.mix]", "[target.mix]\nneeds = ['plant']")
+        + r#"
+[step.plant]
+command = ["sh", "-c", 'set -- "$FASTGATE_HOME"/runs/*/*; test "$#" = 1 && ln -s "$PWD/keep" "$1/mix.log"']
+"#;
+    config(&sample, &config_text);
+    let (doc, out) = sample.json(&["run", "mix"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("the log"));
+    assert_eq!(fs::read_to_string(keep).unwrap(), "keep");
+    assert!(!sample.dir.path().join("order").exists());
+}
+
+#[test]
+fn shared_stage_is_private_and_removed_after_success_or_failure() {
+    // Cleanup has to restore write access, while the memory watcher can still count the files.
+    let config_text = r#"
+[target.mix]
+runner = "parts"
+parts = ["use-stage"]
+needs = ["stage"]
+
+[step.stage]
+command = ["sh", "-c", 'printf %s "$FASTGATE_RUN_DIR" > stage-path; printf "fixture input" > "$FASTGATE_RUN_DIR/raw"']
+
+[target.use-stage]
+runner = "command"
+selection = "opt-in"
+command = ["sh", "-c", 'test "$(cat "$FASTGATE_RUN_DIR/raw")" = "fixture input" || exit 2; chmod 500 "$FASTGATE_RUN_DIR"; exit "$FIXTURE_EXIT"']
+"#;
+    for expected in ["0", "1"] {
+        let sample = Sample::new();
+        config(&sample, config_text);
+        let out = sample.run_env(&["run", "mix", "--json"], &[("FIXTURE_EXIT", expected)]);
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(code(&out).to_string(), expected, "{doc}");
+        let stage = fs::read_to_string(sample.dir.path().join("stage-path")).unwrap();
+        let path = std::path::Path::new(&stage);
+        let evidence = doc["run_dir"].as_str().unwrap();
+        assert!(!path.starts_with(evidence), "{path:?} inside {evidence}");
+        assert!(!path.exists(), "{path:?} survived the run");
+        assert!(!std::path::Path::new(evidence).join("raw").exists());
+    }
+}
+
+#[test]
+fn the_same_case_name_in_two_parts_keeps_two_histories() {
+    let sample = Sample::new();
+    let report = "printf '%s' \"<testsuite name='suite'><testcase classname='suite' name='same' time='0.01'/></testsuite>\" > \"$FASTGATE_JUNIT\"";
+    let mut text = "[target.mix]\nrunner = 'parts'\nparts = ['a', 'b']\n".to_owned();
+    for part in ["a", "b"] {
+        use std::fmt::Write;
+        writeln!(
+            text,
+            "[target.{part}]\nrunner = 'command'\nselection = 'opt-in'\njunit = true\ncommand = {}",
+            serde_json::json!(["sh", "-c", report])
+        )
+        .unwrap();
+    }
+    config(&sample, &text);
+    let (doc, out) = sample.json(&["run", "mix"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    let (history, _) = sample.json(&["times", "mix"]);
+    let cases = history["cases"].as_array().expect("case histories");
+    assert_eq!(cases.len(), 2, "{history}");
+    for part in ["a::", "b::"] {
+        assert!(
+            cases.iter().any(|case| {
+                case["case_id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with(part))
+            }),
+            "{history}"
+        );
+    }
+}

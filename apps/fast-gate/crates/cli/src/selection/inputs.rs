@@ -11,10 +11,16 @@ pub(super) type Inputs = BTreeMap<String, BTreeSet<String>>;
 pub(crate) fn unverified(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec<UnverifiedInput> {
     let mut inputs = Inputs::new();
     for external in &loaded.config.external {
+        let consumers = loaded.config.model.targets.keys().filter(|name| {
+            loaded
+                .config
+                .execution_names(name)
+                .any(|part| external.targets.contains(part))
+        });
         inputs
             .entry(external.root.display().to_string())
             .or_default()
-            .extend(external.targets.iter().cloned());
+            .extend(consumers.cloned());
     }
     let tracked = repo.tracked().ok();
     runners(loaded, tracked.as_deref(), changes, &mut inputs);
@@ -28,9 +34,8 @@ pub(crate) fn unverified(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec
                     .model()
                     .targets
                     .iter()
-                    .filter_map(|(name, target)| {
-                        (target.selection != SelectionKind::OptIn).then(|| name.clone())
-                    }),
+                    .filter(|(_, target)| target.selection != SelectionKind::OptIn)
+                    .map(|(name, _)| name.clone()),
             );
     }
     inputs
@@ -97,29 +102,60 @@ fn runners(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes, input
         .root
         .canonicalize()
         .unwrap_or_else(|_| loaded.root.clone());
-    for (name, run) in &loaded.config.runs {
-        if let Some(cwd) = &run.cwd {
-            external(cwd, &root, name, inputs);
-        }
-        if let RunKind::Nextest(settings) = &run.kind {
-            let path = Path::new(&settings.manifest);
-            if !accounted_for(path, &settings.manifest_declared, &root, tracked, changes) {
-                add(inputs, name, path);
-            }
-            if let Some(target_dir) = &settings.target_dir {
-                external(Path::new(target_dir), &root, name, inputs);
-            }
-        }
-        for step in run
-            .needs
-            .iter()
-            .filter_map(|step| loaded.config.steps.get(step))
+    for name in loaded.config.runs.keys() {
+        for run in loaded
+            .config
+            .execution_names(name)
+            .filter_map(|part| loaded.config.runs.get(part))
         {
-            for pattern in &step.inputs {
-                let path = Path::new(&pattern.glob);
-                if !accounted_for(path, &pattern.declared, &root, tracked, changes) {
-                    add(inputs, name, path);
-                }
+            runner(loaded, run, &root, name, tracked, changes, inputs);
+        }
+    }
+}
+
+fn runner(
+    loaded: &Loaded,
+    run: &fast_gate_config::Run,
+    root: &Path,
+    name: &str,
+    tracked: Option<&[String]>,
+    changes: &Changes,
+    inputs: &mut Inputs,
+) {
+    if let Some(cwd) = &run.cwd {
+        external(cwd, root, name, inputs);
+    }
+    let rust = match &run.kind {
+        RunKind::Nextest(settings) => Some((
+            &settings.manifest,
+            &settings.manifest_declared,
+            &settings.target_dir,
+        )),
+        RunKind::CargoTest(settings) => Some((
+            &settings.manifest,
+            &settings.manifest_declared,
+            &settings.target_dir,
+        )),
+        RunKind::Command { .. } | RunKind::Parts(_) => None,
+    };
+    if let Some((manifest, declared, target_dir)) = rust {
+        let path = Path::new(manifest);
+        if !accounted_for(path, declared, root, tracked, changes) {
+            add(inputs, name, path);
+        }
+        if let Some(target_dir) = target_dir {
+            external(Path::new(target_dir), root, name, inputs);
+        }
+    }
+    for step in run
+        .needs
+        .iter()
+        .filter_map(|step| loaded.config.steps.get(step))
+    {
+        for pattern in &step.inputs {
+            let path = Path::new(&pattern.glob);
+            if !accounted_for(path, &pattern.declared, root, tracked, changes) {
+                add(inputs, name, path);
             }
         }
     }

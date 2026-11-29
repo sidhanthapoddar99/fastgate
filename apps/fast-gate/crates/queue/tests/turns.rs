@@ -55,7 +55,7 @@ fn after_a_real_grant_and_exit_the_other_project_goes_first() {
     let first = q
         .admit(request("a1", "a"), Wait::No, &mut |_| {})
         .expect("a's first run");
-    drop(first);
+    first.release().expect("release the first lease");
     let blocker = q
         .admit(request("x", "x"), Wait::No, &mut |_| {})
         .expect("the blocker");
@@ -73,11 +73,11 @@ fn after_a_real_grant_and_exit_the_other_project_goes_first() {
                 .expect("granted");
             tx.send(run).expect("sent");
             std::thread::sleep(Duration::from_millis(50));
-            drop(lease);
+            lease.release().expect("release the waiter lease");
         }));
         std::thread::sleep(Duration::from_millis(200));
     }
-    drop(blocker);
+    blocker.release().expect("release the blocker");
     let order: Vec<&str> = (0..2)
         .map(|_| rx.recv_timeout(Duration::from_secs(10)).expect("a grant"))
         .collect();

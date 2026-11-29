@@ -5,21 +5,27 @@ mod common;
 
 use common::{Sample, code, stdout};
 use serde_json::Value;
+use std::time::Duration;
 
 /// Runs one command target whose shell script is `script`, and returns the run's document.
 fn run(s: &Sample, script: &str) -> (Value, i32) {
-    run_with(s, script, "")
+    let (doc, exit, _) = run_with(s, script, "");
+    (doc, exit)
 }
 
-fn run_with(s: &Sample, script: &str, keys: &str) -> (Value, i32) {
+fn run_with(s: &Sample, script: &str, keys: &str) -> (Value, i32, Duration) {
     let path = s.dir.path().join("junit.toml");
     let text = format!(
         "[target.j]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{}\"]\njunit = true\nbudget = \"30s\"\n{keys}",
         script.replace('\\', "\\\\").replace('"', "\\\"")
     );
     std::fs::write(&path, text).expect("write");
-    let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
-    (doc, code(&out))
+    let (out, took) = s.timed_run(
+        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
+        &[],
+    );
+    let doc = serde_json::from_slice(&out.stdout).expect("run document");
+    (doc, code(&out), took)
 }
 
 fn report(cases: &str) -> String {
@@ -91,6 +97,46 @@ fn a_skipped_case_is_counted_as_skipped_not_as_not_run() {
 }
 
 #[test]
+fn repeated_junit_names_keep_distinct_case_positions_and_histories() {
+    let s = Sample::new();
+    let first = r#"<testcase classname="file" name="route" time="0.01"/>"#;
+    let literal = r#"<testcase classname="file" name="route [#1]" time="0.03"/>"#;
+    let pass = r#"<testcase classname="file" name="route" time="0.02"/>"#;
+    let fail = r#"<testcase classname="file" name="route" time="0.02"><failure>bad route</failure></testcase>"#;
+
+    let (green, exit) = run(&s, &report(&format!("{first}{pass}{literal}")));
+    assert_eq!(exit, 0, "{green}");
+    assert_eq!(green["cases"]["selected"], 3, "{green}");
+    assert_eq!(green["cases"]["passed"], 3, "{green}");
+
+    let script = format!("{}; exit 1", report(&format!("{literal}{first}{fail}")));
+    let (red, exit) = run(&s, &script);
+    assert_eq!(exit, 1, "{red}");
+    assert_eq!(red["cases"]["selected"], 3, "{red}");
+    assert_eq!(red["cases"]["passed"], 2, "{red}");
+    assert_eq!(red["cases"]["failed"], 1, "{red}");
+    assert_eq!(red["failures"][0]["case"], "file route [#2]");
+
+    let config = s.dir.path().join("junit.toml");
+    let (history, out) = s.json(&["times", "j", "--config", config.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 0, "{history}");
+    let cases = history["cases"].as_array().expect("case histories");
+    assert_eq!(cases.len(), 3, "{history}");
+    for (id, passes, status) in [
+        ("file route [#1]#", 2, "passed"),
+        ("file route [#2]", 1, "failed"),
+        ("file route [#1]", 2, "passed"),
+    ] {
+        assert!(
+            cases.iter().any(|case| {
+                case["case_id"] == id && case["runs"] == passes && case["last_status"] == status
+            }),
+            "{id}: {history}"
+        );
+    }
+}
+
+#[test]
 fn a_passing_case_with_no_time_cannot_be_judged_against_its_budget() {
     let s = Sample::new();
     let (doc, exit) = run(&s, &report("<testcase classname=\"s\" name=\"a\"/>"));
@@ -116,16 +162,15 @@ fn a_report_case_can_never_be_taken_for_the_whole_command() {
 #[test]
 fn a_command_stopped_at_its_timeout_is_never_green_whatever_its_report_says() {
     let s = Sample::new();
-    let started = std::time::Instant::now();
     let script = format!(
         "{}; sleep 30",
         report("<testcase name=\"a\" time=\"0.01\"/>")
     );
-    let (doc, exit) = run_with(&s, &script, "timeout = \"500ms\"\n");
+    let (doc, exit, took) = run_with(&s, &script, "timeout = \"500ms\"\n");
     assert_eq!(exit, 3, "{doc}");
     assert_ne!(doc["targets"][0]["status"], "passed");
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(20),
+        took < Duration::from_secs(20),
         "the timeout did not stop it"
     );
 }

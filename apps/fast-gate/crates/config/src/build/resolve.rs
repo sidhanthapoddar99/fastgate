@@ -6,7 +6,7 @@
 use super::names::check_name;
 use super::paths::{ExternalInput, Paths};
 use super::rules::{explicit_rule, owns_rule, patterns};
-use super::runs::{Run, Step, check_needs, run_of, step_of};
+use super::runs::{Run, RunKind, Step, check_needs, run_of, step_of};
 use crate::build::duration;
 use crate::de::Sourced;
 use crate::keys::project::{self, ProjectFile, TargetDef};
@@ -38,6 +38,15 @@ pub struct Config {
 }
 
 impl Config {
+    /// The chosen target and the leaves it executes.
+    pub fn execution_names<'a>(&'a self, target: &'a str) -> impl Iterator<Item = &'a str> {
+        let parts = match self.runs.get(target).map(|run| &run.kind) {
+            Some(RunKind::Parts(parts)) => parts.as_slice(),
+            _ => &[],
+        };
+        std::iter::once(target).chain(parts.iter().map(String::as_str))
+    }
+
     /// Refuse any step input or output whose path started leading to a different location.
     pub fn verify_step_paths(&self, root: &Path, step: &Step) -> fast_gate_diag::Result<()> {
         if step.inputs.is_empty() && step.outputs.is_empty() {
@@ -83,6 +92,7 @@ pub fn resolve(
         );
         model.targets.insert(name.clone(), t);
     }
+    super::runs::check_parts(&file.target, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
     if !faults.is_empty() {
         return Err(faults);

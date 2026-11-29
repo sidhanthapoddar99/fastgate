@@ -71,6 +71,7 @@ fn lease() -> Lease {
             threads: 6,
             memory: 4 << 30,
             at_ms: 2_000,
+            order: None,
         },
         kept: Some(Kept {
             threads: 8,

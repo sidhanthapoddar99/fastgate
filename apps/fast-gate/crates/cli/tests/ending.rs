@@ -30,13 +30,12 @@ fn run(s: &Sample, script: &str, guard: &str) -> (Value, i32, Duration) {
         script.replace('\\', "\\\\").replace('"', "\\\"")
     );
     std::fs::write(&path, text).expect("write");
-    let started = Instant::now();
-    let out = s.run_env(
+    let (out, took) = s.timed_run(
         &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
         &[("FASTGATE_GUARD", guard)],
     );
     let doc = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
-    (doc, code(&out), started.elapsed())
+    (doc, code(&out), took)
 }
 
 fn read_pid(path: &std::path::Path) -> i32 {
@@ -130,18 +129,20 @@ fn a_signal_stops_every_process_of_the_run_and_exits_130() {
             .stderr(Stdio::null())
             .spawn()
             .expect("starts");
-        let started = Instant::now();
+        let started = s.await_admission(&mut child);
         let written = || std::fs::read_to_string(&pid_file).is_ok_and(|t| t.ends_with('\n'));
         while !written() && started.elapsed() < Duration::from_secs(30) {
             std::thread::sleep(Duration::from_millis(20));
         }
-        let pid = read_pid(&pid_file);
+        let ready = written();
         Command::new("kill")
             .args(["-INT", &child.id().to_string()])
             .status()
             .expect("kill runs");
         let status = child.wait().expect("waits");
         assert_eq!(status.code(), Some(130), "guard {guard}");
+        assert!(ready, "guard {guard}: no producer PID after admission");
+        let pid = read_pid(&pid_file);
         let gone = Instant::now();
         while alive(pid) && gone.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(20));
@@ -231,16 +232,21 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
             .stderr(Stdio::null())
             .spawn()
             .expect("starts");
-        let started = Instant::now();
+        let started = s.await_admission(&mut child);
         let enough = || std::fs::read_to_string(&pid_file).is_ok_and(|t| t.lines().count() > 200);
         while !enough() && started.elapsed() < Duration::from_secs(30) {
             std::thread::sleep(Duration::from_millis(20));
         }
+        let ready = enough();
         Command::new("kill")
             .args(["-INT", &child.id().to_string()])
             .status()
             .expect("kill runs");
         let status = child.wait().expect("waits");
+        assert!(
+            ready,
+            "guard {guard}: insufficient producer PIDs after admission"
+        );
         std::thread::sleep(Duration::from_millis(300));
         let pids: Vec<i32> = std::fs::read_to_string(&pid_file)
             .expect("pids")
@@ -269,12 +275,10 @@ fn a_child_that_prints_without_a_pause_is_still_stopped_at_its_cap() {
         "[target.e]\nrunner = \"command\"\ncommand = [\"timeout\", \"20\", \"sh\", \"-c\", \"while :; do echo x; done\"]\nbudget = \"1s\"\n",
     )
     .expect("write");
-    let started = Instant::now();
-    let out = s.run_env(
+    let (out, took) = s.timed_run(
         &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
         &[],
     );
-    let took = started.elapsed();
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     assert!(took < Duration::from_secs(15), "took {took:?}");
     assert_ne!(code(&out), 0, "{doc}");
@@ -289,12 +293,10 @@ fn a_whole_command_with_no_budget_is_stopped_at_the_targets_timeout() {
         "[target.e]\nrunner = \"command\"\ncommand = [\"sleep\", \"30\"]\ntimeout = \"2s\"\n",
     )
     .expect("write");
-    let started = Instant::now();
-    let out = s.run_env(
+    let (out, took) = s.timed_run(
         &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
         &[],
     );
-    let took = started.elapsed();
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     assert!(took < Duration::from_secs(20), "took {took:?}");
     assert_ne!(code(&out), 0, "{doc}");

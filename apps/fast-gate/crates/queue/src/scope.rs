@@ -28,6 +28,11 @@ pub fn weight(class: crate::model::Class) -> u32 {
 
 /// The start of every unit name fast-gate makes.
 const PREFIX: &str = "fastgate_";
+/// Start monitoring a test's own descendants before the default global 60% threshold.
+const OOMD_PRESSURE: &str = "40%";
+mod oom;
+pub use oom::HeldUnit;
+pub(crate) use oom::{memory_kills, scope_killed};
 
 /// A run's slice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,11 +95,18 @@ impl Slice {
     /// scope's memory limit.
     pub fn command(&self, launcher: &[OsString], memory_max: Option<u64>) -> Command {
         let mut cmd = user_command("systemd-run");
-        cmd.args(["--user", "--scope", "--quiet", "--collect"])
+        cmd.args(["--user", "--scope", "--quiet"])
             .arg("--expand-environment=no")
             .arg(format!("--slice={}", self.name))
             .arg(format!("--unit={}", self.scope))
-            .args(["-p", "MemorySwapMax=0", "-p", "TimeoutStopSec=10s"]);
+            .args([
+                "-p",
+                "MemorySwapMax=0",
+                "-p",
+                "TimeoutStopSec=10s",
+                "-p",
+                "OOMPolicy=kill",
+            ]);
         if let Some(bytes) = memory_max {
             cmd.arg("-p").arg(format!("MemoryMax={bytes}"));
         }
@@ -119,24 +131,44 @@ impl Slice {
         )
     }
 
-    /// Enforce a capped caller's grant on the whole run slice before any work starts.
+    /// Enforce the grant and start reclaim a little below it, before any work starts.
     pub(crate) fn cap(&self, bytes: u64) -> Result<(), String> {
         let dir = self.dir();
         let property = format!("MemoryMax={bytes}");
+        let high = format!("MemoryHigh={}", high_for(bytes));
+        let pressure = format!("ManagedOOMMemoryPressureLimit={OOMD_PRESSURE}");
         if !quiet(user_command("systemctl").args([
             "--user",
             "set-property",
             "--runtime",
             &self.name,
             &property,
+            &high,
             "MemorySwapMax=0",
+            "MemoryAccounting=yes",
+            "TasksAccounting=yes",
+            "ManagedOOMMemoryPressure=kill",
+            &pressure,
         ])) {
             return Err(format!(
-                "systemd did not cap {} at {bytes} bytes",
+                "systemd did not configure the memory and oomd policy for {} at {bytes} bytes",
                 self.name
             ));
         }
         verify_memory_cap(&dir, bytes)
+    }
+
+    /// Verify the manager's policy once, with the launcher in the direct child scope.
+    pub(crate) fn hold_launcher_units(&self) -> Result<[HeldUnit; 2], String> {
+        let scope = self.dir.join(&self.scope);
+        if machine::cgroup::own().map_err(|d| d.cause)? != scope {
+            return Err(format!(
+                "the launcher is not in its direct scope {}",
+                scope.display()
+            ));
+        }
+        oom::verify_monitor(&self.name)?;
+        Ok([HeldUnit::hold(&self.dir)?, HeldUnit::hold(&scope)?])
     }
 
     /// Stops the slice, waiting for it, removes its cgroup, and drops the weight given to it. Read
@@ -163,23 +195,38 @@ impl Slice {
     }
 
     fn revert(&self) {
-        // Slice names are unique. Remove this slice's overrides without reloading every
-        // unit in the shared user manager while other runs are starting or stopping.
+        // Slice names are unique. Removing one unit's overrides needs no manager reload.
         quiet(user_command("systemctl").args(["--user", "--no-reload", "revert", &self.name]));
     }
 }
 
-/// Check the live slice's kernel cap after the launcher is placed there.
+/// Throttle after nine tenths of the grant. Round down without overflowing.
+fn high_for(bytes: u64) -> u64 {
+    bytes.saturating_sub(bytes.div_ceil(10))
+}
+
+/// Check the live kernel limits after the launcher is placed there.
 pub(crate) fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<(), String> {
-    let property = format!("MemoryMax={bytes}");
-    let path = dir.join("memory.max");
-    let text = crate::bounded_io::text(&path)
-        .map_err(|e| format!("{} could not be read: {e}", path.display()))?;
-    let actual = text.trim().parse::<u64>().ok();
-    if actual.is_some_and(|n| n <= bytes && n > 0) {
+    let max = read_memory_limit(dir, "memory.max")?;
+    let high = read_memory_limit(dir, "memory.high")?;
+    let swap = read_memory_limit(dir, "memory.swap.max")?;
+    if 0 < high && high < max && high <= high_for(bytes) && max <= bytes && swap == 0 {
         return Ok(());
     }
-    Err(format!("{} does not enforce {property}", dir.display()))
+    Err(format!(
+        "{} does not enforce MemoryMax={bytes}, MemoryHigh={}, and MemorySwapMax=0 (max {max}, high {high}, swap {swap})",
+        dir.display(),
+        high_for(bytes)
+    ))
+}
+
+fn read_memory_limit(dir: &Path, field: &str) -> Result<u64, String> {
+    let path = dir.join(field);
+    let text = crate::bounded_io::text(&path)
+        .map_err(|e| format!("{} could not be read: {e}", path.display()))?;
+    text.trim()
+        .parse()
+        .map_err(|_| format!("{} has no numeric limit", path.display()))
 }
 
 fn missing(path: &Path) -> bool {
@@ -373,6 +420,90 @@ mod tests {
         assert_eq!(place("0::/system.slice/foo.service", "fastgate_r"), top);
         let nested = Path::new("/sys/fs/cgroup/x/app.slice/app-fastgate_r_1_2.slice");
         assert!(Slice::from_dir(nested).is_some());
+    }
+
+    fn occupied_slice() -> (Slice, std::process::Child) {
+        let slice = Slice::for_run(&RunId::generate());
+        let mut child = slice
+            .command(&["sleep".into(), "15".into()], None)
+            .spawn()
+            .expect("start an owned fixture scope");
+        let dir = slice.dir();
+        let start = Instant::now();
+        while crate::store::populated(&dir) != Ok(true) {
+            if child.try_wait().expect("fixture status").is_some()
+                || start.elapsed() >= Duration::from_secs(5)
+            {
+                slice.stop();
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("fixture never populated {}", dir.display());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        (slice, child)
+    }
+
+    #[test]
+    fn the_slice_throttles_below_its_hard_memory_cap() {
+        assert!(
+            available(),
+            "a user manager is needed to inspect the live slice"
+        );
+        let (slice, mut child) = occupied_slice();
+        let cap = 64 << 20;
+        let configured = slice.cap(cap);
+        let dir = slice.dir();
+        let high = read_memory_limit(&dir, "memory.high");
+        let max = read_memory_limit(&dir, "memory.max");
+        let swap = read_memory_limit(&dir, "memory.swap.max");
+        slice.stop();
+        child.wait().expect("reap the fixture");
+        configured.expect("systemd takes the memory limits");
+        assert_eq!(max.expect("kernel hard cap"), cap);
+        let high = high.expect("kernel throttle limit");
+        assert!((cap * 89 / 100..cap).contains(&high), "{high}");
+        assert_eq!(swap.expect("kernel swap cap"), 0);
+    }
+
+    #[test]
+    fn oomd_monitors_the_owned_slice_at_the_configured_threshold() {
+        assert!(available(), "the test needs the user manager");
+        let (slice, mut child) = occupied_slice();
+        let configured = slice.cap(64 << 20);
+        let group = read_memory_limit(&slice.dir().join(&slice.scope), "memory.oom.group");
+        let output = user_command("systemctl")
+            .args([
+                "--user",
+                "show",
+                "-p",
+                "ManagedOOMMemoryPressure",
+                "-p",
+                "ManagedOOMMemoryPressureLimit",
+                &slice.name,
+            ])
+            .output();
+        slice.stop();
+        child.wait().expect("reap the fixture");
+        configured.expect("the pressure policy was installed");
+        assert_eq!(group.expect("kernel's launcher group"), 1);
+        let output = output.expect("query the unit");
+        assert!(output.status.success(), "{output:?}");
+        let output = String::from_utf8(output.stdout).expect("properties");
+        assert!(
+            output
+                .lines()
+                .any(|line| line == "ManagedOOMMemoryPressure=kill"),
+            "{output}"
+        );
+        let limit: u32 = output
+            .lines()
+            .find_map(|line| line.strip_prefix("ManagedOOMMemoryPressureLimit="))
+            .expect("pressure limit")
+            .parse()
+            .expect("scaled limit");
+        let scale = u64::from(u32::MAX);
+        assert_eq!((u64::from(limit) * 10_000 + scale / 2) / scale, 4_000);
     }
 
     #[test]

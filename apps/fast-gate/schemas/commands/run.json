@@ -41,6 +41,7 @@
           "type": "string",
           "description": "The queue that granted the run's share of the machine, or `none` when nothing was reserved."
         },
+        "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
         "width": {
           "type": "integer",
           "minimum": 0,
@@ -190,6 +191,11 @@
           "items": { "type": "string" },
           "description": "Selected targets never started. Their case counts are unknown."
         },
+        "untouched_parts": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Selected parts of the stopping target that never started. Their case counts are unknown."
+        },
         "rerun": { "type": ["string", "null"] }
       }
     },
@@ -289,7 +295,30 @@
         },
         "cases": {
           "$ref": "#/$defs/counts"
+        },
+        "parts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/part" }
         }
+      }
+    },
+    "part": {
+      "type": "object",
+      "required": ["name", "status", "cases"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "status": { "enum": ["passed", "failed", "not_run", "no_tests", "filtered"] },
+        "reason": { "enum": ["case_failure", "build_failure", "could_not_run"] },
+        "cases": {
+          "oneOf": [
+            { "$ref": "#/$defs/counts" },
+            { "type": "null" }
+          ]
+        },
+        "tool": { "type": ["string", "null"] },
+        "log": { "type": "string" },
+        "wall_ms": { "type": "number", "minimum": 0 }
       }
     },
     "failure": {

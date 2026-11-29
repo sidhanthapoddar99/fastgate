@@ -73,6 +73,14 @@ impl Lease {
         }
     }
 
+    /// Explicitly releases the starter's locks. A live command tree still holds its lease.
+    pub fn release(self) -> std::io::Result<()> {
+        self.file
+            .into_iter()
+            .chain(self.claim_files)
+            .try_for_each(LeaseFile::release)
+    }
+
     pub fn run(&self) -> &RunId {
         self.record.run()
     }
@@ -93,6 +101,46 @@ impl Lease {
     /// Whether this is the lease of an enclosing run, taken over rather than granted.
     pub fn is_inherited(&self) -> bool {
         self.file.is_none()
+    }
+
+    /// The slice of the verified enclosing registration, when it has one.
+    pub fn enclosing_slice(&self) -> fast_gate_diag::Result<Option<std::path::PathBuf>> {
+        if !self.is_inherited() {
+            return Ok(None);
+        }
+        let record = self
+            .store
+            .registered_launch(&self.record.ticket.registration())?;
+        Ok(record.slice_dir)
+    }
+
+    /// A reusable check for starting another producer under this verified lease.
+    pub fn work_check(
+        &self,
+    ) -> impl Fn(Option<std::time::Instant>) -> fast_gate_diag::Result<()> + use<> {
+        let store = self.store.clone();
+        let registration = self.record.ticket.registration();
+        let watch = crate::launch::Watch::for_lease(&self.record);
+        move |deadline| {
+            crate::launch::StartWait::until(deadline).check(
+                || {
+                    let admission = store.admission()?;
+                    store.registered_launch(&registration)?;
+                    let check = store.memory_allows_start(&registration, &watch);
+                    admission
+                        .release()
+                        .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
+                    check
+                },
+                || Ok(()),
+            )
+        }
+    }
+
+    /// Registers a runner's already-claimed scratch directory for its enclosing temp budget.
+    pub fn register_scratch(&self, path: &std::path::Path) -> fast_gate_diag::Result<()> {
+        crate::launch::temp::register_scratch(&self.record.ticket.registration(), path)
+            .map_err(|e| crate::store::io(path, "registered for RAM accounting", &e))
     }
 
     pub fn record(&self) -> &model::Lease {

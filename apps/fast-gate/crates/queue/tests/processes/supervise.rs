@@ -4,7 +4,7 @@
 
 use super::{helper, id, serial};
 use fast_gate_queue::machine::procs;
-use fast_gate_queue::{Class, Launch, TreeState, Wait};
+use fast_gate_queue::{Class, Ended, Launch, TreeState, Wait};
 use helper::{Mode, await_file, spawn_env};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -123,7 +123,7 @@ fn a_launcher_cannot_start_the_command_after_its_registration_has_been_reclaimed
         panic!("unexpected cancellation");
     };
     await_file(root, "attaching");
-    drop(old);
+    old.release().expect("release the first lease lock");
     let successor = q.admit(req(), Wait::No, &mut |_| {});
     std::fs::write(root.join("resume"), "").expect("let the launcher finish");
     let answer = pending.wait();
@@ -139,6 +139,87 @@ fn a_launcher_cannot_start_the_command_after_its_registration_has_been_reclaimed
         .expect("record")
         .expect("successor");
     assert_eq!(record.stage, fast_gate_queue::store::Stage::Admitted);
+}
+
+fn blocked_launch(
+    root: &std::path::Path,
+    cap: Duration,
+) -> (
+    fast_gate_queue::Lease,
+    fast_gate_queue::Started,
+    std::path::PathBuf,
+) {
+    use fast_gate_queue::launch::StartWait;
+
+    let mut queue = helper::queue(root);
+    queue.scopes = false;
+    queue.meminfo = root.join("meminfo");
+    std::fs::write(&queue.meminfo, "MemAvailable: 524288 kB\n").expect("below the floor");
+    let request = helper::request("memory-gate", "p", Class::Suite, 1);
+    let mut lease = queue.admit(request, Wait::No, &mut |_| {}).expect("lease");
+    let Launch::Started(launch) = lease
+        .launch_with_memory_wait(
+            &["touch".into(), "started".into()],
+            StartWait::For(cap),
+            |cmd| {
+                cmd.current_dir(root);
+            },
+        )
+        .expect("launch the supervisor")
+    else {
+        panic!("unexpected cancellation");
+    };
+    let record = queue
+        .store
+        .launch_record(lease.run())
+        .expect("read")
+        .expect("record");
+    let receipt = queue
+        .store
+        .root()
+        .join("launch")
+        .join(record.ack.expect("receipt"));
+    (lease, *launch, receipt)
+}
+
+#[test]
+fn an_admitted_launch_waits_for_memory_and_starts_once_room_returns() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let (_lease, launch, receipt) = blocked_launch(root, Duration::from_secs(10));
+    let limit = std::time::Instant::now() + Duration::from_secs(5);
+    while !std::fs::read_to_string(&receipt).is_ok_and(|s| s.lines().any(|l| l == "waiting-memory"))
+    {
+        assert!(
+            std::time::Instant::now() < limit,
+            "the launcher did not report the memory wait"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!root.join("started").exists());
+    let recovered = root.join("recovered");
+    std::fs::write(&recovered, "MemAvailable: 67108864 kB\n").expect("healthy reading");
+    std::fs::rename(recovered, root.join("meminfo")).expect("publish the reading");
+    let finished = launch.wait().expect("finished");
+    assert!(matches!(finished.ended, Ended::Exited(s) if s.success()));
+    assert!(root.join("started").is_file());
+}
+
+#[test]
+fn an_admitted_launch_still_below_its_reserve_at_the_deadline_never_starts() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let (_lease, launch, _) = blocked_launch(dir.path(), Duration::from_millis(200));
+    let finished = launch.wait().expect("finished");
+    let Ended::NotRun(why) = finished.ended else {
+        panic!("an expired memory wait cannot run");
+    };
+    assert!(
+        why.contains("deadline expired") && why.contains("below the reserve"),
+        "{why}"
+    );
+    assert!(!dir.path().join("started").exists());
 }
 
 #[test]
@@ -298,7 +379,7 @@ fn a_legacy_ended_group_with_live_members_can_still_be_cancelled() {
         .expect("exists");
     record.stage = fast_gate_queue::store::Stage::Ended;
     std::fs::write(&path, serde_json::to_vec(&record).expect("JSON")).expect("legacy sidecar");
-    drop(a);
+    a.release().expect("release admission");
     let cancellation = q.cancel(lease.run());
     let ended = started.wait().expect("ends");
     assert!(matches!(
@@ -686,7 +767,7 @@ fn a_populated_group_without_an_anchor_stays_charged_until_empty() {
     record.stage = fast_gate_queue::store::Stage::Running;
     record.group = Some((leader_id, start));
     std::fs::write(path, serde_json::to_vec(&record).expect("serialize")).expect("record");
-    drop(a);
+    a.release().expect("release admission");
     leader.0.kill().expect("leader exits");
     leader.0.wait().expect("leader reaped");
     let cancel = q
@@ -703,7 +784,7 @@ fn a_populated_group_without_an_anchor_stays_charged_until_empty() {
     );
     assert!(cancel.cause.contains("no recorded member"), "{cancel:?}");
     assert!(view.running[0].group_uncertainty.is_some());
-    drop(lease);
+    lease.release().expect("release the empty group lease lock");
     q.admit(req(), Wait::No, &mut |_| {})
         .expect("an empty group frees the grant");
 }

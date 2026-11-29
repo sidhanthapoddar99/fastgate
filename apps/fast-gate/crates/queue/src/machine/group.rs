@@ -60,6 +60,14 @@ pub(crate) fn members(direct: u32) -> Result<BTreeMap<u32, u64>, String> {
     Ok(out)
 }
 
+/// Zombies cannot keep working or consuming memory. The group still holds its lease while
+/// they exist, but a group containing only zombies can finish a memory retirement.
+pub(crate) fn has_live_members(group: u32) -> Result<bool, String> {
+    Ok(processes()?
+        .values()
+        .any(|task| task.group == group as i32 && !task.zombie))
+}
+
 fn descends_from(task: &Task, root: u32, tasks: &BTreeMap<u32, Task>) -> bool {
     let mut task = *task;
     for _ in 0..tasks.len() {

@@ -16,10 +16,10 @@ use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_home::{Area, Home, ProjectId};
 use fast_gate_run::contract::Filter;
+use fast_gate_run::folder::Folder;
 use fast_gate_run::guard::{GUARD_ENV, Guard};
-use fast_gate_run::machine::NoQueue;
+mod machine;
 use fast_gate_run::session::{self, Report, Request};
-use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SPEC: Spec = Spec {
@@ -159,22 +159,64 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let guard = Guard::from_env()?;
     let loaded = selection::load(m)?;
     let picked = runview::pick(&loaded, m)?;
+    if ctx
+        .run_worker
+        .as_ref()
+        .is_some_and(|targets| *targets != picked.targets)
+    {
+        return Err(Diagnostic::error(
+            &code::CANNOT_START,
+            "selected targets changed while the run waited",
+        )
+        .into());
+    }
     let filter = filter_of(m);
     let quiet = m.get_flag("quiet");
     let (home, project) = runview::home_and_project(&loaded)?;
-    let run_id = new_run_id();
+    let nothing = runview::nothing_to_run(&picked);
+    let mut run_id = new_run_id();
+    let machine = if nothing.is_none() {
+        let (queue, warnings) = super::queue::open_for(&home)?;
+        match queue.enclosing()? {
+            Some(lease) => {
+                machine::verify_scope(&queue, &lease, &loaded, &project)?;
+                if ctx.run_worker.is_some() {
+                    run_id = lease.run().to_string();
+                }
+                Some(machine::Reserved::new(lease, guard)?)
+            }
+            None => {
+                return machine::launch(
+                    ctx,
+                    &home,
+                    &queue,
+                    warnings,
+                    machine::Work {
+                        loaded: &loaded,
+                        project: &project,
+                        picked: &picked,
+                        filter: filter.as_ref(),
+                        run_id: &run_id,
+                    },
+                );
+            }
+        }
+    } else {
+        None
+    };
     let run_dir = run_dir(&home, &project, &run_id)?;
     let mut diags = loaded.warnings.clone();
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
     use fast_gate_run::folder::Scratch;
-    let report = match runview::nothing_to_run(&picked) {
-        Some(why) => {
+    let report = match (nothing, machine.as_ref()) {
+        (Some(why), _) => {
             Scratch::sweep_only(home.root(), &mut scratch_warnings);
             runview::early(&picked, why, &mut diags)
         }
-        None => {
+        (None, Some(machine)) => {
             let scratch = Scratch::start(home.root(), &run_id, &mut scratch_warnings)?;
+            machine.register_scratch(scratch.path())?;
             let run = Started {
                 loaded: &loaded,
                 home: &home,
@@ -182,6 +224,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
                 run_id: &run_id,
                 run_dir: &run_dir,
                 scratch: &scratch,
+                machine,
                 fail_fast: !m.get_flag("no-fail-fast") && loaded.config.fail_fast,
             };
             let mut progress = Progress::new(ctx.json, quiet);
@@ -194,6 +237,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
                 &mut diags,
             )?
         }
+        (None, None) => return Err(machine::unleased()),
     };
     if !scratch_warnings.is_empty() {
         mask_scratch_warnings(&mut scratch_warnings, &loaded, filter.as_ref());
@@ -210,7 +254,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         picked: &picked,
         report: &report,
         run_id: &run_id,
-        run_dir: &run_dir,
+        run_dir: run_dir.path(),
         max_output: m.get_one::<usize>("max-output").copied().unwrap_or(30),
         quiet,
         rerun: &rerun_of(m),
@@ -250,8 +294,9 @@ struct Started<'a> {
     home: &'a Home,
     project: &'a ProjectId,
     run_id: &'a str,
-    run_dir: &'a Path,
+    run_dir: &'a Folder,
     scratch: &'a fast_gate_run::folder::Scratch,
+    machine: &'a machine::Reserved,
     fail_fast: bool,
 }
 
@@ -284,7 +329,7 @@ fn targets(
         run_id: run.run_id,
         filter,
         priorities: &priorities,
-        machine: &NoQueue,
+        machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
         threads: u32::MAX,
@@ -332,19 +377,10 @@ fn rerun_of(m: &ArgMatches) -> String {
 
 /// The run's own folder in the home, made by this run alone: a folder already at its name is an
 /// error, because a run's files are evidence and no other run may have written any of them.
-fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<PathBuf, Failure> {
+fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<Folder, Failure> {
     let (runs, _) = home.project_dir(Area::Runs, project)?;
-    let dir = runs.join(run_id);
-    std::fs::create_dir(&dir).map_err(|e| {
-        Diagnostic::error(
-            &code::CANNOT_START,
-            format!(
-                "the run's folder {} could not be made its own: {e}",
-                dir.display()
-            ),
-        )
-    })?;
-    Ok(dir)
+    Folder::claim(&runs.join(run_id))
+        .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())
 }
 
 /// A run ID no other run takes: the start time in milliseconds and this process's ID.

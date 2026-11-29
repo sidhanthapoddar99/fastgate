@@ -304,6 +304,10 @@ pub struct Grant {
     pub threads: u32,
     pub memory: u64,
     pub at_ms: u64,
+    /// The boot-independent order of grants, taken under admission. Older launchers
+    /// lack this order and keep their own floor, since they cannot read a retirement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<u64>,
 }
 
 /// A running run's lease, `leases/<run>.json`: its ticket and what it was granted. Where its

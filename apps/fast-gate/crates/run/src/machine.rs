@@ -2,8 +2,8 @@
 //!
 //! A run asks [`Machine::reserve`] for its share before any prepare step, and holds the [`Share`]
 //! until every target's process tree has retired, not only until its top process exits. The
-//! machine queue implements [`Machine`]; until it is wired in, [`NoQueue`] reserves nothing and
-//! says so, never silently.
+//! CLI supplies a machine-queue implementation of [`Machine`]. Library callers using
+//! [`NoQueue`] get an explicit warning when no resources were reserved.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,13 +23,31 @@ pub trait Machine {
     fn reserve(&self, need: &Need) -> fast_gate_diag::Result<Box<dyn Share>>;
 }
 
-/// A held share. Dropping it gives the share back, so the run drops it only after its process
-/// trees retired.
+/// Checks whether the queue can still start work for a held share.
+pub type WorkCheck = std::rc::Rc<dyn Fn(Option<std::time::Instant>) -> fast_gate_diag::Result<()>>;
+
+/// Pin a unit before allowing work, then read its kill evidence after retirement.
+pub type UnitCheck = Box<dyn FnOnce() -> Result<(), String>>;
+pub type HoldUnit = fn(&std::path::Path) -> Result<UnitCheck, String>;
+
+/// A held share. The run drops it only after its process trees retire.
 pub trait Share {
     /// How many test processes the run may start at once.
     fn width(&self) -> u32;
     /// The queue that granted the share, or `none`.
     fn queue(&self) -> &str;
+    /// The memory check to make before each producer or prepare command is started.
+    fn work_check(&self) -> Option<WorkCheck> {
+        None
+    }
+    /// The evidence collector for the run's own systemd units.
+    fn hold_unit(&self) -> Option<HoldUnit> {
+        None
+    }
+    /// The cgroup the queue owns around the runner and all of its producer slices.
+    fn slice(&self) -> Option<&std::path::Path> {
+        None
+    }
 }
 
 /// No queue: nothing is reserved, and the width is the machine's thread count, capped by the need.

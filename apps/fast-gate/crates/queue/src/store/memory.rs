@@ -1,0 +1,415 @@
+//! Serialize memory retirements under admission. Work that survived the last retirement only gets
+//! another decision after retirement finishes or loses ownership proof, and memory is sampled again.
+
+use super::open::read_small;
+use super::{LaunchRecord, Presence, Stage, Store, io};
+use crate::launch::Watch;
+use crate::machine::{group, members, procs};
+use crate::model::{Lease, Registration};
+use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
+use rustix::process::Signal;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+const FILE: &str = "memory-retirement.json";
+const LOW: &str = "machine memory low";
+const PSI_SEEN: &str = "memory-psi-boot";
+
+enum PressureAvailability {
+    Optional,
+    Required,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+enum Retirement {
+    Watching,
+    Stopping {
+        boot: String,
+        victim: Registration,
+        why: String,
+    },
+    Recovering {
+        boot: String,
+        victim: Registration,
+        why: String,
+    },
+}
+
+enum Orphan {
+    Gone,
+    Retiring,
+    UnverifiedGroup,
+}
+
+impl Retirement {
+    fn victim(&self) -> Option<(&str, &Registration, &str)> {
+        match self {
+            Self::Watching => None,
+            Self::Stopping { boot, victim, why } | Self::Recovering { boot, victim, why } => {
+                Some((boot, victim, why))
+            }
+        }
+    }
+}
+
+impl Store {
+    pub(crate) fn memory_stop(
+        &self,
+        caller: &Registration,
+        watch: &Watch,
+    ) -> Result<Option<String>> {
+        let state = self.memory_state()?;
+        if let Some(why) = reason(&state, caller) {
+            return Ok(Some(why));
+        }
+        let reading = watch.sample();
+        if let Ok(reading) = &reading
+            && reading.full10.is_some()
+        {
+            // A watcher can be the first reader if PSI was unavailable when its work started.
+            // Failure to record it cannot justify stopping unrelated running work.
+            let _ = self.observe_pressure(reading.full10);
+        }
+        if matches!(state, Retirement::Watching)
+            && reading.is_ok_and(|reading| reading.breach(watch.floor).is_none())
+        {
+            return Ok(None);
+        }
+        // An early observation only wakes the controller. The one that authorizes a retirement
+        // is read under the same lock as the selection and after the last victim has retired.
+        let _admission = self.admission()?;
+        self.check_pinned()?;
+        self.step_memory(caller, watch)
+    }
+
+    fn step_memory(&self, caller: &Registration, watch: &Watch) -> Result<Option<String>> {
+        self.step_retirement(Some((caller, watch)))
+    }
+
+    fn step_retirement(&self, poll: Option<(&Registration, &Watch)>) -> Result<Option<String>> {
+        let current = self.memory_state()?;
+        let caller = poll.map(|(caller, _)| caller);
+        if let Some(why) = caller.and_then(|r| reason(&current, r)) {
+            return Ok(Some(why));
+        }
+        if let Some((boot, victim, why)) = current.victim() {
+            match self.takeover(victim) {
+                Ok(Some(record)) => {
+                    if matches!(current, Retirement::Stopping { .. }) {
+                        self.write_memory_state(&Retirement::Recovering {
+                            boot: boot.to_owned(),
+                            victim: victim.clone(),
+                            why: why.to_owned(),
+                        })?;
+                    }
+                    match self.retire_orphan(victim, &record) {
+                        Ok(Orphan::Gone) => {}
+                        Ok(Orphan::UnverifiedGroup) => {
+                            // Group presence keeps the lease charged. Release only the
+                            // retirement decision so the next poll takes a fresh sample.
+                            self.write_memory_state(&Retirement::Watching)?;
+                            return Ok(None);
+                        }
+                        // A failed probe keeps the retirement pending. Never make another
+                        // launcher stop its own run because recovery failed.
+                        Ok(Orphan::Retiring) | Err(_) => return Ok(None),
+                    }
+                }
+                Ok(None) => {}
+                Err(()) => return Ok(None),
+            }
+        }
+        let next = match poll {
+            Some((_, watch)) => self.elect(watch)?,
+            None => Retirement::Watching,
+        };
+        if !matches!(
+            (&current, &next),
+            (Retirement::Watching, Retirement::Watching)
+        ) {
+            self.write_memory_state(&next)?;
+        }
+        Ok(caller.and_then(|r| reason(&next, r)))
+    }
+
+    fn elect(&self, watch: &Watch) -> Result<Retirement> {
+        let scan = self.scan()?;
+        let floor = scan
+            .leases
+            .iter()
+            .filter_map(|l| l.lease.kept)
+            .map(|k| k.floor)
+            .max()
+            .unwrap_or(0)
+            .max(watch.floor);
+        let why = match watch.sample() {
+            Ok(reading) => reading.breach(floor),
+            Err(why) => Some(why),
+        };
+        match why {
+            Some(why) => self.choose_retirement(scan.leases.iter().map(|l| &l.lease), why),
+            None => Ok(Retirement::Watching),
+        }
+    }
+
+    fn choose_retirement<'a>(
+        &self,
+        leases: impl Iterator<Item = &'a Lease>,
+        why: String,
+    ) -> Result<Retirement> {
+        let mut eligible: Vec<_> = leases
+            .filter(|l| l.ticket.parent.is_none() && l.grant.order.is_some())
+            .collect();
+        eligible.sort_unstable_by_key(|l| std::cmp::Reverse(l.grant.order));
+        for lease in eligible {
+            let victim = lease.ticket.registration();
+            let launch = self.registered_launch(&victim)?;
+            if launch.stage != Stage::Running || launch.presence() == Presence::Absent {
+                continue;
+            }
+            let Some(ack) = launch.ack.as_deref() else {
+                continue;
+            };
+            if crate::launch::acknowledged_end(self, &victim.run, victim.seq, ack) {
+                continue;
+            }
+            if launch.slice_dir.is_none() && !self.can_retire_group(&victim, &launch) {
+                continue;
+            }
+            return Ok(Retirement::Stopping {
+                boot: super::boot_id()?.to_owned(),
+                victim,
+                why: format!("{LOW}: {why}"),
+            });
+        }
+        Ok(Retirement::Watching)
+    }
+
+    /// A committed retirement applies through the final acknowledgement even if the child exited
+    /// normally before the launcher could send the first signal.
+    pub(crate) fn retirement_for(&self, registration: &Registration) -> Result<Option<String>> {
+        Ok(reason(&self.memory_state()?, registration))
+    }
+
+    /// Drive an orphaned retirement even if there are no other live launchers. The caller
+    /// already holds admission. Only step_memory can elect another run.
+    pub(crate) fn recover_memory(&self, _: &super::Admission) -> Result<()> {
+        self.check_pinned()?;
+        self.step_retirement(None)?;
+        Ok(())
+    }
+
+    /// Only a dead, positively identified supervisor permits takeover. An unreadable observation
+    /// holds the existing decision until it can be resolved.
+    fn takeover(&self, victim: &Registration) -> std::result::Result<Option<LaunchRecord>, ()> {
+        let Some(record) = self.retirement_record(victim).map_err(|_| ())? else {
+            return Ok(None);
+        };
+        match supervisor_running(&record) {
+            Ok(false) => Ok(Some(record)),
+            Ok(true) | Err(_) => Err(()),
+        }
+    }
+
+    fn retirement_record(&self, victim: &Registration) -> Result<Option<LaunchRecord>> {
+        let Some(lease) = self.read_lease(&self.lease_path(&victim.run))? else {
+            return Ok(None);
+        };
+        if lease.ticket.seq != victim.seq {
+            return Ok(None);
+        }
+        let record = self.registered_launch(victim)?;
+        if record.presence() == Presence::Absent
+            && (record.slice_dir.is_some() || record.stage == Stage::Ended)
+        {
+            return Ok(None);
+        }
+        Ok(Some(record))
+    }
+
+    fn can_retire_group(&self, victim: &Registration, record: &LaunchRecord) -> bool {
+        let Some((leader, _)) = record.group else {
+            return false;
+        };
+        match supervisor_running(record) {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(_) => return false,
+        }
+        self.recorded_members(victim, record).is_ok_and(|known| {
+            known
+                .into_iter()
+                .any(|anchor| group::anchor_alive(leader, anchor) == Ok(true))
+        })
+    }
+
+    fn recorded_members(
+        &self,
+        victim: &Registration,
+        record: &LaunchRecord,
+    ) -> std::result::Result<BTreeMap<u32, u64>, String> {
+        let ack = record
+            .ack
+            .as_deref()
+            .ok_or("the launch has no acknowledgement")?;
+        let child = crate::launch::acknowledged_process(self, victim, ack)?;
+        let mut known = group::anchors(&self.dir("launch").join(ack))?;
+        known.extend(child);
+        Ok(known)
+    }
+
+    fn retire_orphan(
+        &self,
+        victim: &Registration,
+        record: &LaunchRecord,
+    ) -> std::result::Result<Orphan, String> {
+        match (&record.slice_dir, &record.slice, record.group) {
+            (Some(dir), Some(name), _)
+                if crate::scope::Slice::from_dir(dir).is_some_and(|s| s.name == *name) =>
+            {
+                members::signal(dir, Signal::KILL, None)?;
+                Ok(match record.presence() {
+                    Presence::Absent => Orphan::Gone,
+                    Presence::Present | Presence::Unknown(_) => Orphan::Retiring,
+                })
+            }
+            (None, _, Some((leader, _))) => {
+                let known = self.recorded_members(victim, record)?;
+                let mut reached = false;
+                for (&pid, &born) in &known {
+                    if group::stop_anchored(leader, (pid, born))? {
+                        reached = true;
+                        break;
+                    }
+                }
+                // A fallback descendant may have left the group before its subreaper died.
+                for (pid, born) in known {
+                    reached |= procs::signal_identity(pid, born, Signal::KILL)?;
+                }
+                Ok(match record.presence() {
+                    Presence::Absent if !reached => Orphan::Gone,
+                    Presence::Present if !reached => {
+                        if group::has_live_members(leader)? {
+                            Orphan::UnverifiedGroup
+                        } else {
+                            Orphan::Gone
+                        }
+                    }
+                    _ => Orphan::Retiring,
+                })
+            }
+            _ => Err("the elected run has no verified tree".into()),
+        }
+    }
+
+    /// An admitted command makes one last read immediately before forking. The same rule is used
+    /// before fast-gate starts another producer inside that lease.
+    pub(crate) fn memory_allows_start(
+        &self,
+        registration: &Registration,
+        watch: &Watch,
+    ) -> Result<()> {
+        if let Some(why) = self.retirement_for(registration)? {
+            return Err(Box::new(Diagnostic::error(&code::FLOOR_BROKEN, why)));
+        }
+        if self.cancelled(registration)? {
+            return Err(Box::new(Diagnostic::error(
+                &code::CANCELLED,
+                "the run was cancelled",
+            )));
+        }
+        let scan = self.scan()?;
+        let kept = scan.leases.iter().filter_map(|l| l.lease.kept);
+        let reserve = kept
+            .map(|k| k.floor.max(k.memory))
+            .max()
+            .unwrap_or(0)
+            .max(watch.floor);
+        let (available, pressure) = match watch.fixed_reading() {
+            Some(reading) => (reading.available, reading.full10),
+            None => (
+                watch.available().map_err(memory_wait)?,
+                self.start_pressure(std::path::Path::new(crate::machine::MEMORY_PSI))?,
+            ),
+        };
+        crate::launch::start_block(available, reserve, pressure)
+            .map_or(Ok(()), |why| Err(memory_wait(why)))
+    }
+
+    fn start_pressure(&self, file: &std::path::Path) -> Result<Option<f64>> {
+        let observed = crate::machine::pressure(file, "full").map_err(|d| memory_wait(d.cause))?;
+        self.observe_pressure_from(file, observed)?;
+        Ok(observed)
+    }
+
+    /// Publish a reading during admission or an active watch as well as at launch. This makes
+    /// the requirement available to fresh processes on this boot.
+    pub(crate) fn observe_pressure(&self, observed: Option<f64>) -> Result<()> {
+        self.observe_pressure_from(std::path::Path::new(crate::machine::MEMORY_PSI), observed)
+    }
+
+    fn observe_pressure_from(&self, file: &std::path::Path, observed: Option<f64>) -> Result<()> {
+        let marker = self.root.join(PSI_SEEN);
+        let boot = super::boot_id()?.as_bytes();
+        let current = match read_small(&marker)? {
+            Some(stamp) if stamp == boot => PressureAvailability::Required,
+            _ => PressureAvailability::Optional,
+        };
+        match (current, observed) {
+            (PressureAvailability::Optional, Some(_)) => {
+                let _ = fast_gate_home::atomic::write(&marker, boot)?;
+                Ok(())
+            }
+            (PressureAvailability::Required, None) => Err(memory_wait(format!(
+                "{} disappeared after providing a memory pressure reading",
+                file.display()
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    fn memory_state(&self) -> Result<Retirement> {
+        let path = self.root.join(FILE);
+        let Some(raw) = read_small(&path)? else {
+            return Ok(Retirement::Watching);
+        };
+        let value: Retirement =
+            serde_json::from_slice(&raw).map_err(|e| io(&path, "read", &e.into()))?;
+        if let Some((boot, _, _)) = value.victim()
+            && boot != super::boot_id()?
+        {
+            return Ok(Retirement::Watching);
+        }
+        Ok(value)
+    }
+
+    fn write_memory_state(&self, state: &Retirement) -> Result<()> {
+        let path = self.root.join(FILE);
+        let text = serde_json::to_vec(state).map_err(|e| io(&path, "written", &e.into()))?;
+        let _ = fast_gate_home::atomic::write(&path, &text)?;
+        Ok(())
+    }
+}
+
+fn supervisor_running(record: &LaunchRecord) -> std::result::Result<bool, String> {
+    let (pid, born) = record
+        .supervisor
+        .ok_or("the launch has no supervisor identity")?;
+    procs::running(pid, born)
+}
+
+fn reason(state: &Retirement, registration: &Registration) -> Option<String> {
+    let (_, victim, why) = state.victim()?;
+    (victim == registration).then(|| why.to_owned())
+}
+
+fn memory_wait(why: String) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::WOULD_WAIT,
+        format!("{LOW}: new work did not start because {why}"),
+    ))
+}
+
+#[cfg(test)]
+mod tests;

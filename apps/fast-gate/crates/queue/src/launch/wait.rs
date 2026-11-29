@@ -30,8 +30,25 @@ impl Started {
     /// Waits for the run to end, sampling its memory, then confirms that its slice is empty and
     /// reads what the slice measured. A run whose end cannot be told, or whose slice still holds a
     /// process, is FG8011, exit 3: its lease stays for as long as that is so.
-    pub fn wait(mut self) -> fast_gate_diag::Result<Finished> {
-        let (status, peak) = match self.poll() {
+    pub fn wait(self) -> fast_gate_diag::Result<Finished> {
+        self.wait_with(|| false, |_| {})
+    }
+
+    /// Waits through a caller's terminal interrupt, asking the launcher to retire its tree.
+    pub fn wait_observed(
+        self,
+        interrupt: &super::Interrupt,
+        observe: impl FnMut(&std::path::Path),
+    ) -> fast_gate_diag::Result<Finished> {
+        self.wait_with(|| interrupt.requested(), observe)
+    }
+
+    fn wait_with(
+        mut self,
+        interrupted: impl Fn() -> bool,
+        observe: impl FnMut(&std::path::Path),
+    ) -> fast_gate_diag::Result<Finished> {
+        let (status, peak) = match self.poll(interrupted, observe) {
             Ok(ended) => ended,
             Err(d) => {
                 let _ = std::thread::Builder::new().spawn(move || self.child.wait());
@@ -39,11 +56,18 @@ impl Started {
             }
         };
         let wall_ms = self.began.elapsed().as_millis() as u64;
-        let used = self.settle()?;
+        let (used, kills, scope_oom) = self.settle()?;
         let ack = read_ack(&self.ack, self.registration.seq).map_err(|why| self.unknown(&why))?;
         let a = self.store.admission()?;
         let _registration = self.store.registered_launch(&self.registration)?;
-        let ended = ended(ack.as_ref(), status, |why| self.unknown(why))?;
+        let result = ended(ack.as_ref(), status, |why| self.unknown(why));
+        let ended = if scope_oom {
+            Ended::Retired("systemd recorded an OOM kill in the launcher scope".into())
+        } else if kills != 0 && result.is_err() {
+            memory_outcome(Ended::Exited(status), kills)
+        } else {
+            memory_outcome(result?, kills)
+        };
         if self.owns {
             self.store
                 .end_launch(&a, &self.registration, ack_name(&self.ack))?;
@@ -55,7 +79,7 @@ impl Started {
             let _ = std::fs::remove_dir_all(machine::group::witness_dir(&self.ack));
         }
         let measured = used
-            .filter(|_| matches!(ended, Ended::Exited(_)))
+            .filter(|_| matches!(ended, Ended::Exited(_) | Ended::Retired(_)))
             .and_then(|u| Some((u, peak_of(peak)?)))
             .map(|(u, peak)| Measured {
                 at_ms: now_ms(),
@@ -67,7 +91,8 @@ impl Started {
             ended,
             wall_ms,
             measured,
-            left: ack.map_or(0, |a| a.left),
+            left: ack.as_ref().map_or(0, |a| a.left),
+            temp: ack.and_then(|a| a.temp),
             unmeasured: match &self.slice {
                 None => Some(super::FALLBACK_WARNING.to_owned()),
                 Some(_) => Some("its memory was not sampled while it ran".to_owned()),
@@ -79,14 +104,28 @@ impl Started {
 
     /// Waits for the launcher to exit, sampling the slice's memory. A launcher that has not
     /// acknowledged its command by the startup deadline cannot keep the caller waiting.
-    fn poll(&mut self) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>)> {
+    fn poll(
+        &mut self,
+        interrupted: impl Fn() -> bool,
+        mut observe: impl FnMut(&std::path::Path),
+    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>)> {
         const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
         let mut peak: Option<u64> = None;
         let mut acknowledged = false;
         loop {
-            if let Some(used) = self.slice.as_ref().and_then(|s| machine::usage(&s.dir())) {
-                peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
+            if interrupted() && self.owns && !self.store.cancelled(&self.registration)? {
+                let _admission = self.store.admission()?;
+                self.store.registered_launch(&self.registration)?;
+                self.store
+                    .mark_cancel(&self.registration.run, Some(self.registration.seq))?;
+            }
+            if let Some(slice) = &self.slice {
+                let dir = slice.dir();
+                observe(&dir);
+                if let Some(used) = machine::usage(&dir) {
+                    peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
+                }
             }
             if machine::procs::exited_within(&pidfd, POLL).map_err(|why| self.unknown(&why))? {
                 let status = self
@@ -123,7 +162,7 @@ impl Started {
 
     /// Confirms the run's slice empty, giving it [`GRACE`] and then systemd's stop, and reads its
     /// usage first. A slice that still holds a process, or cannot be read, is an error.
-    fn settle(&self) -> fast_gate_diag::Result<Option<machine::Usage>> {
+    fn settle(&self) -> fast_gate_diag::Result<(Option<machine::Usage>, u64, bool)> {
         let Some(slice) = &self.slice else {
             if self.owns {
                 let a = self.store.admission()?;
@@ -136,7 +175,7 @@ impl Started {
                     Presence::Unknown(why) => return Err(self.unknown(&why)),
                 }
             }
-            return Ok(None);
+            return Ok((None, 0, false));
         };
         let dir = slice.dir();
         let end = Instant::now() + GRACE;
@@ -155,12 +194,18 @@ impl Started {
             std::thread::sleep(POLL);
         }
         let used = machine::usage(&dir);
+        let kills = crate::scope::memory_kills(&dir);
+        let scope_oom = crate::scope::scope_killed(&slice.scope);
         slice.stop();
         if let Some(why) = observation_error {
             return Err(self.unknown(&why));
         }
         match crate::store::populated(&dir) {
-            Ok(false) => Ok(used),
+            Ok(false) => Ok((
+                used,
+                kills.map_err(|why| self.unknown(&why))?,
+                scope_oom.map_err(|why| self.unknown(&why))?,
+            )),
             Ok(true) => Err(self.unknown("its slice still holds a process after it was stopped")),
             Err(why) => Err(self.unknown(&why)),
         }
@@ -207,6 +252,15 @@ fn ended(
     })
 }
 
+fn memory_outcome(ended: Ended, kills: u64) -> Ended {
+    if kills == 0 || matches!(ended, Ended::Retired(_)) {
+        return ended;
+    }
+    Ended::Retired(format!(
+        "run memory limit exceeded: the kernel recorded {kills} OOM kill(s)"
+    ))
+}
+
 /// The run's peak from its samples: only ever the sampled use less the cache the kernel can drop,
 /// the measure every ask is made in, never the kernel's own peak, which counts that cache. With
 /// no sample above zero the run is not measured.
@@ -225,6 +279,7 @@ mod tests {
         let mut ack = Ack {
             start: Start::Started(7, 19),
             retired: None,
+            temp: None,
             interrupted: false,
             trouble: Some("tree unavailable".to_owned()),
             left: 0,
@@ -244,6 +299,15 @@ mod tests {
                 unknown
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_successful_wrapper_does_not_hide_an_oom_kill() {
+        let clean = Ended::Exited(std::os::unix::process::ExitStatusExt::from_raw(0));
+        assert_eq!(memory_outcome(clean.clone(), 0), clean);
+        assert!(
+            matches!(memory_outcome(clean, 1), Ended::Retired(why) if why.contains("OOM kill"))
         );
     }
 
