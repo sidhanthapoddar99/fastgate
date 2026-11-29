@@ -336,3 +336,24 @@ fn a_follower_cycle_needs_a_reachable_anchor() {
     let got = for_rung(&anchored, plan(&anchored, &["src/a"]), Rung::Lint).expect("anchored plan");
     assert_eq!(names(&got), ["style", "types"]);
 }
+
+#[test]
+fn an_owned_change_cannot_pass_a_rung_whose_trigger_excluded_it() {
+    let c = M::new()
+        .owner_except(&["src/**"], &["src/**"], "web")
+        .owner(&["src/**", "misc/**"], "fallback")
+        .target("web")
+        .target("fallback")
+        .unit(
+            "style",
+            Rung::Lint,
+            SelectionKind::Affected,
+            &["types", "web"],
+        )
+        .unit("types", Rung::Lint, SelectionKind::Affected, &["style"])
+        .compile();
+    let fault = for_rung(&c, plan(&c, &["src/a"]), Rung::Lint).expect_err("a trigger was excluded");
+    assert_eq!(fault.code.id, "FG4021");
+    let unrelated = for_rung(&c, plan(&c, &["misc/a"]), Rung::Lint).expect("unrelated");
+    assert_eq!(unrelated.outcome, Outcome::AllIgnored);
+}

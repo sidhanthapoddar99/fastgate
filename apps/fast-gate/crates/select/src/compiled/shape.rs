@@ -50,13 +50,7 @@ fn anchor_names(model: &Model) -> BTreeMap<String, BTreeSet<()>> {
         })
         .collect::<BTreeSet<_>>();
     for owner in owners {
-        let reached = crate::reach::reach(model, owner);
-        for name in reached
-            .followed
-            .into_keys()
-            .chain(reached.direct.into_keys())
-            .chain(reached.named)
-        {
+        for name in crate::reach::reach(model, owner).names() {
             mark(name);
         }
     }

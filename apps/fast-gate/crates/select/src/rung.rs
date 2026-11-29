@@ -10,8 +10,8 @@
 //! - `covered-by` applies between the units of the rung, as between tests.
 
 use crate::compiled::Compiled;
-use crate::model::{Rung, SelectionKind};
-use crate::plan::{Outcome, Plan, Reason, Why};
+use crate::model::{RuleAction, Rung, SelectionKind};
+use crate::plan::{Fate, Outcome, Plan, Reason, Why};
 use crate::select::split_covered;
 use fast_gate_diag::{Diagnostic, codes};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -58,12 +58,54 @@ pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_di
         Outcome::AllIgnored if !run.is_empty() => Outcome::Selected,
         o => o,
     };
+    if outcome == Outcome::AllIgnored {
+        require_no_excluded_trigger(compiled, &plan, rung)?;
+    }
     Ok(Plan {
         outcome,
         run,
         covered,
         ..plan
     })
+}
+
+// Check the concrete paths. An exception can match just part of an owner rule's glob, and a
+// later rule can still give an excluded path a test owner. Neither proves the check rung ran.
+fn require_no_excluded_trigger(
+    compiled: &Compiled,
+    plan: &Plan,
+    rung: Rung,
+) -> fast_gate_diag::Result<()> {
+    let model = compiled.model();
+    let mut triggers = BTreeMap::<String, BTreeSet<String>>::new();
+    for trace in &plan.paths {
+        let Fate::Owned { rule, .. } = &trace.fate else {
+            continue;
+        };
+        for excluded in compiled.rules().excluded_before(&trace.path, rule.index) {
+            if let RuleAction::Owner(owner) = &model.rules[excluded].action {
+                for name in crate::reach::reach(model, owner).names() {
+                    triggers.entry(name).or_default().insert(trace.path.clone());
+                }
+            }
+        }
+    }
+    if triggers.is_empty() {
+        return Ok(());
+    }
+    propagate(model, &mut triggers);
+    for (name, unit) in &model.targets {
+        if unit.rung == rung
+            && unit.selection != SelectionKind::OptIn
+            && let Some(path) = triggers.get(name).and_then(|paths| paths.first())
+        {
+            return Err(Box::new(Diagnostic::error(
+                &codes::select::EXCLUDED_CHECK_TRIGGER,
+                format!("`{path}` matched an excluded owner rule that would select `{name}`"),
+            )));
+        }
+    }
+    Ok(())
 }
 
 // Rebuild the check readers from the compiled model when the input is already a test

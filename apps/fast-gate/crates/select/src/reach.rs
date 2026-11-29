@@ -19,6 +19,13 @@ pub struct Reach {
 }
 
 impl Reach {
+    pub(crate) fn names(self) -> impl Iterator<Item = String> {
+        self.followed
+            .into_keys()
+            .chain(self.direct.into_keys())
+            .chain(self.named)
+    }
+
     /// The steps from the owner to a followed name, ending with the name.
     pub fn chain(&self, name: &str) -> Vec<String> {
         let mut steps = Vec::new();
