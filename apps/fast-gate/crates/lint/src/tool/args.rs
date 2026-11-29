@@ -265,6 +265,7 @@ mod tests {
                 "check",
                 "--output-format",
                 "json",
+                "--verbose",
                 "--line-length",
                 "90",
                 "--no-fix",
@@ -286,6 +287,7 @@ mod tests {
                 "false",
                 "--noCheck",
                 "false",
+                "--listFiles",
                 "--checkers",
                 "2"
             ])
