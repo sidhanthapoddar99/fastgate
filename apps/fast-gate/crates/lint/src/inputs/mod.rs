@@ -8,13 +8,15 @@
 
 mod chains;
 pub mod configs;
+mod listed;
 pub mod snapshot;
 pub mod writes;
 
-use crate::tool::{Discovery, Tool};
+use crate::tool::Discovery;
 use crate::unit::Unit;
 use fast_gate_findings::input;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+pub use listed::listed;
 use std::path::{Component, Path};
 
 /// A unit's paths, resolved against the project's files.
@@ -106,6 +108,9 @@ pub fn working_dir(unit: &Unit, root: &Path) -> Result<(), String> {
 }
 
 fn present(root: &Path, path: &str) -> Result<bool, String> {
+    if path.contains(['\n', '\r']) {
+        return Err("a newline in a selected filename cannot be passed to this tool safely".into());
+    }
     input::regular(root, Path::new(path)).map_err(|e| format!("`{path}`: {e}"))
 }
 
@@ -249,44 +254,10 @@ fn glob(pattern: &str) -> Result<GlobSet, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The files a tool's own listing printed, as project-root paths, sorted: each line one path,
-/// relative to the folder it ran in or absolute, inside the project.
-pub fn listed(
-    tool: Tool,
-    stdout: &str,
-    place: crate::finding::Place<'_>,
-) -> Result<Vec<String>, String> {
-    let mut files = Vec::new();
-    for line in stdout.lines().filter(|l| !l.is_empty()) {
-        let full = place.cwd.join(line);
-        let path = super::finding::lexical(&full);
-        let relative = path
-            .strip_prefix(place.root)
-            .map_err(|_| format!("{} listed a path outside the project", tool.name()))?;
-        if relative.as_os_str().is_empty() {
-            return Err(format!(
-                "{} listed the project directory as a file",
-                tool.name()
-            ));
-        }
-        // Name non-regular files seen on disk. A missing line could be arbitrary tool text.
-        let file = super::finding::slashed(relative);
-        if !present(place.root, &file)? {
-            return Err(format!(
-                "{} listed a path with no regular file on disk",
-                tool.name()
-            ));
-        }
-        files.push(file);
-    }
-    files.sort();
-    files.dedup();
-    Ok(files)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tool::Tool;
 
     fn unit(tool: Tool, root: &str, paths: &[&str]) -> Unit {
         Unit {

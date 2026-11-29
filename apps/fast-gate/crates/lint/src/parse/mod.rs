@@ -6,6 +6,7 @@
 //! run.
 
 mod mypy;
+mod mypy_sources;
 mod oxfmt;
 mod oxlint;
 mod ruff;
@@ -29,6 +30,7 @@ pub struct Report {
     pub findings: Vec<Finding>,
     /// The files the tool says it checked, when its report counts them.
     pub checked: Option<usize>,
+    pub sources: Vec<String>,
 }
 
 /// How warnings count, from the project's own arguments: oxlint's `--deny-warnings` and
@@ -44,17 +46,20 @@ impl Warnings {
             return Self::default();
         }
         let mut limit = None;
+        let mut deny = false;
         let mut words = args.iter();
         while let Some(a) = words.next() {
             if a == "--deny-warnings" {
-                limit = Some(0);
+                deny = true;
             } else if let Some(n) = a.strip_prefix("--max-warnings=") {
                 limit = n.parse().ok();
             } else if a == "--max-warnings" {
                 limit = words.next().and_then(|n| n.parse().ok());
             }
         }
-        Self { limit }
+        Self {
+            limit: if deny { Some(0) } else { limit },
+        }
     }
 
     /// A run-wide error when `findings` hold more warnings than the limit allows, as the tool
@@ -97,14 +102,22 @@ pub fn read_with(
             "it exited {code}, which it does not use for findings"
         ));
     }
-    if tool != Tool::Oxfmt && !out.stderr.is_empty() {
+    if !matches!(tool, Tool::Oxfmt | Tool::Mypy) && !out.stderr.is_empty() {
         return Err(format!(
             "it wrote unexpected output on stderr and exited {code}"
         ));
     }
     let mut report = match tool {
         Tool::Ruff => ruff::read(&out.stdout, place).map(Report::of),
-        Tool::Mypy => mypy::read(&out.stdout, place).map(Report::of),
+        Tool::Mypy => {
+            let findings = mypy::read(&out.stdout, place)?;
+            let sources = mypy_sources::read(&out.stderr)?;
+            Ok(Report {
+                findings,
+                sources,
+                ..Report::default()
+            })
+        }
         Tool::Oxlint => oxlint::read(&out.stdout, place),
         Tool::Oxfmt => oxfmt::read(mode, exit, code, out, place),
         Tool::Tsc => tsc::read(&out.stdout, place).map(Report::of),
@@ -122,7 +135,7 @@ impl Report {
     fn of(findings: Vec<Finding>) -> Self {
         Self {
             findings,
-            checked: None,
+            ..Self::default()
         }
     }
 }

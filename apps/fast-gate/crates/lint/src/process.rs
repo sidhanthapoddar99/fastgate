@@ -46,10 +46,7 @@ pub fn run(
     })?;
     let mut running = Running::start(argv, env, cwd, cores)?;
     let captured = running.capture(deadline, limit);
-    if captured.is_err() {
-        running.group.shutdown(GRACE).map_err(incomplete)?;
-    }
-    let code = running.finish()?;
+    let code = running.finish(captured.is_err())?;
     captured.map(|out| Output { code, ..out })
 }
 
@@ -72,9 +69,7 @@ impl Running {
                 stderr,
             }),
             (Err(e), _) | (_, Err(e)) => {
-                group.shutdown(GRACE).map_err(incomplete)?;
-                drop(group);
-                child.wait().map_err(incomplete)?;
+                group::finish(group, child, true).map_err(incomplete)?;
                 Err(incomplete(e))
             }
         }
@@ -93,6 +88,9 @@ impl Running {
                     && self.stderr.closed()
                     && !self.group.active().map_err(incomplete)?
                 {
+                    if Instant::now() >= deadline {
+                        return Err(Failed::Timeout(limit));
+                    }
                     return Ok(Output {
                         code: None, // Read when reaping the leader.
                         stdout: self.stdout.text()?,
@@ -113,13 +111,9 @@ impl Running {
         }
     }
 
-    fn finish(self) -> Result<Option<i32>, Failed> {
-        let Self {
-            group, mut child, ..
-        } = self;
-        // Only unregister while the leader still holds the ID.
-        drop(group);
-        child.wait().map(|status| status.code()).map_err(incomplete)
+    fn finish(self, stopped: bool) -> Result<Option<i32>, Failed> {
+        let Self { group, child, .. } = self;
+        group::finish(group, child, stopped).map_err(incomplete)
     }
 }
 

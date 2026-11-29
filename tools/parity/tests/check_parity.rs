@@ -20,7 +20,7 @@ use fast_gate_parity::oracle::{run_cases, run_checks};
 use fast_gate_parity::side::load;
 use fast_gate_parity::studio::Studio;
 use fast_gate_select::{
-    Changes, Compiled, Fate, Name, Pattern, Plan, Rung, SelectionKind, Target, for_rung, full,
+    Changes, Compiled, Fate, Name, Pattern, Plan, Rung, SelectionKind, Target, Why, for_rung, full,
     reach::reach, select,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -155,6 +155,7 @@ struct Answered {
     units: BTreeSet<String>,
     tests: BTreeSet<String>,
     plan: Plan,
+    checks: Plan,
 }
 
 fn fast_gate(compiled: &Compiled, rung: Rung, case: &[String]) -> Answered {
@@ -171,11 +172,14 @@ fn fast_gate(compiled: &Compiled, rung: Rung, case: &[String]) -> Answered {
         .expect("a plan")
     };
     let tests = plan.run_names().map(String::from).collect();
-    let units = for_rung(compiled.model(), plan.clone(), rung)
-        .run_names()
-        .map(String::from)
-        .collect();
-    Answered { units, tests, plan }
+    let checks = for_rung(compiled.model(), plan.clone(), rung);
+    let units = checks.run_names().map(String::from).collect();
+    Answered {
+        units,
+        tests,
+        plan,
+        checks,
+    }
 }
 
 /// Studio's own answer is web-only for Jacquard: some of its `js` units and none of its `rs` units.
@@ -225,24 +229,24 @@ fn explained(
     got: &Answered,
     extra_tests: &BTreeSet<String>,
 ) -> bool {
-    if unit.starts_with("jacquard ") && unit.contains(" rs") && jacquard_web_only(want) {
-        return true;
-    }
-    let follows = &compiled.model().targets[unit].follows;
-    let brought: Vec<&str> = follows
-        .iter()
-        .map(|n| n.name.as_str())
-        .filter(|n| {
-            got.tests.contains(*n)
-                || got.plan.reached.contains_key(*n) && compiled.model().groups.contains_key(*n)
-        })
-        .collect();
-    let extra = |n: &&str| {
-        extra_tests.contains(*n)
-            || (compiled.model().groups.contains_key(*n)
-                && only_through(compiled, &got.plan, n, extra_tests))
+    let Some(selected) = got.checks.run.iter().find(|p| p.name == unit) else {
+        return false;
     };
-    !brought.is_empty() && brought.iter().all(extra)
+    let jacquard = unit.starts_with("jacquard ") && unit.contains(" rs") && jacquard_web_only(want);
+    !selected.reasons.is_empty()
+        && selected.reasons.iter().all(|reason| {
+            let Why::Follows { name } = &reason.why else {
+                return false;
+            };
+            if jacquard
+                && check_target(name, &BTreeSet::from(["jacquard"])).as_deref() == Some("jacquard")
+            {
+                return true;
+            }
+            extra_tests.contains(name)
+                || (compiled.model().groups.contains_key(name)
+                    && only_through(compiled, &got.plan, name, extra_tests))
+        })
 }
 
 /// Each case where the two sides differ beyond the explained extras, with both answers.
@@ -305,8 +309,7 @@ fn a_wrong_mapping_is_seen() {
     );
 }
 
-#[test]
-fn a_wrong_mapping_on_a_direct_test_is_not_excused() {
+fn direct_model(with_reads: bool) -> Compiled {
     use fast_gate_select::model::Group;
     use fast_gate_select::{GroupEdges, Model, Rule, RuleAction, RuleOrigin};
 
@@ -335,7 +338,13 @@ fn a_wrong_mapping_on_a_direct_test_is_not_excused() {
         check_target,
     )
     .expect("web");
-    let wrong = web.clone();
+    let mut wrong = web.clone();
+    if with_reads {
+        wrong.reads.push(Pattern {
+            glob: "web/**".into(),
+            source: Location::file("fast-gate.toml"),
+        });
+    }
     web.rung = Rung::Test;
     web.follows.clear();
     let model = Model {
@@ -344,7 +353,12 @@ fn a_wrong_mapping_on_a_direct_test_is_not_excused() {
         targets: [("web".into(), web), ("wrong lint".into(), wrong)].into(),
         ..Model::default()
     };
-    let compiled = Compiled::new(model).expect("valid model");
+    Compiled::new(model).expect("valid model")
+}
+
+#[test]
+fn a_wrong_mapping_on_a_direct_test_is_not_excused() {
+    let compiled = direct_model(false);
     let got = fast_gate(&compiled, Rung::Lint, &["web/main.ts".into()]);
     assert_eq!(got.tests, ["web".to_owned()].into());
     assert!(got.units.contains("wrong lint"));
@@ -354,5 +368,19 @@ fn a_wrong_mapping_on_a_direct_test_is_not_excused() {
         &BTreeSet::new(),
         &got,
         &BTreeSet::new()
+    ));
+}
+
+#[test]
+fn an_actual_reads_trigger_cannot_hide_behind_an_extra_follower() {
+    let compiled = direct_model(true);
+    let got = fast_gate(&compiled, Rung::Lint, &["web/main.ts".into()]);
+    assert!(got.units.contains("wrong lint"));
+    assert!(!explained(
+        "wrong lint",
+        &compiled,
+        &BTreeSet::new(),
+        &got,
+        &["web".into()].into()
     ));
 }

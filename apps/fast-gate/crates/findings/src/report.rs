@@ -170,7 +170,7 @@ mod tests {
         let mut ruff = Evidence::new(&files, Requirement::Files);
         ruff.record(
             &files,
-            4,
+            &files,
             vec![
                 finding("b.py", 9, Level::Error, "late"),
                 finding("a.py", 2, Level::Warning, "soft"),
@@ -180,8 +180,12 @@ mod tests {
         let ruff = ruff.finish(UnitResult::new("api-ruff", "ruff"));
         let files = ["b.py".into()];
         let mut mypy = Evidence::new(&files, Requirement::Files);
-        mypy.record(&files, 1, vec![finding("b.py", 1, Level::Error, "early")])
-            .expect("mypy report");
+        mypy.record(
+            &files,
+            &files,
+            vec![finding("b.py", 1, Level::Error, "early")],
+        )
+        .expect("mypy report");
         let mypy = mypy.finish(UnitResult::new("api-mypy", "mypy"));
         let tsc = UnitResult::new("web-tsc", "tsc")
             .not_run(Diagnostic::error(&code::TOOL_MISSING, "no tsc"));

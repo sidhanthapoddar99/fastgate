@@ -14,11 +14,9 @@ pub(super) fn spawn(command: &mut Command, cores: usize) -> io::Result<Child> {
     let child = command.spawn();
     if let Err(e) = sched_setaffinity(None, &old) {
         // Never leave a started process running if the launch could not be finished.
-        if let Ok(mut child) = child {
+        if let Ok(child) = child {
             let group = super::group::Group::new(&child);
-            let _ = group.shutdown(super::GRACE);
-            drop(group);
-            let _ = child.wait();
+            super::group::finish(group, child, true)?;
         }
         return Err(e.into());
     }

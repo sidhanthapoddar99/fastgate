@@ -33,6 +33,9 @@ impl Project {
         };
         fs::create_dir_all(p.root().join("app")).expect("app");
         fs::write(p.root().join("app/fake.sh"), fake(tool)).expect("fake");
+        for log in ["calls.log", "cores.log", "helper.pid"] {
+            p.set(log, "");
+        }
         let mut p = p;
         for (path, text) in files {
             p.put(path, text);
@@ -65,7 +68,7 @@ impl Project {
     }
 
     pub fn clear_calls(&self) {
-        let _ = fs::remove_file(self.root().join("app/calls.log"));
+        self.set("calls.log", "");
     }
 
     pub fn unit(&self, tool: Tool, paths: &[&str], args: &[&str]) -> Unit {

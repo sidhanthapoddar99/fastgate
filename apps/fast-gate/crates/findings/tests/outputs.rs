@@ -27,7 +27,7 @@ fn sarif_locations_are_encoded_uris() {
     f.file = Some("dir/a b#c%.py".into());
     let files = ["dir/a b#c%.py".into()];
     let mut evidence = Evidence::new(&files, Requirement::Files);
-    evidence.record(&files, 1, vec![f]).expect("coverage");
+    evidence.record(&files, &files, vec![f]).expect("coverage");
     let log = sarif::log(&[evidence.finish(r)]);
     let uri = &log["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]
         ["uri"];
@@ -48,7 +48,7 @@ fn a_sarif_log_meets_the_sarif_schema() {
     f.rule = Some("F401".into());
     let files = ["/outside/a b.py".into()];
     let mut evidence = Evidence::new(&files, Requirement::Files);
-    evidence.record(&files, 1, vec![f]).expect("coverage");
+    evidence.record(&files, &files, vec![f]).expect("coverage");
     let ran = evidence.finish(ran);
     let stopped = UnitResult::new("web-tsc", "tsc").not_run(fast_gate_diag::Diagnostic::error(
         &fast_gate_diag::codes::lint::TOOL_MISSING,

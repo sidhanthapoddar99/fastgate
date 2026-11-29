@@ -118,7 +118,11 @@ mod tests {
         let files = ["apps/api/a.py".into()];
         let mut evidence = Evidence::new(&files, Requirement::Files);
         evidence
-            .record(&files, 1, vec![f, Finding::new(Level::Warning, "run-wide")])
+            .record(
+                &files,
+                &files,
+                vec![f, Finding::new(Level::Warning, "run-wide")],
+            )
             .expect("coverage");
         let log = log(&[evidence.finish(ran), UnitResult::new("web-tsc", "tsc")]);
         let runs = log["runs"].as_array().expect("runs");

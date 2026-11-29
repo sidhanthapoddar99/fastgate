@@ -58,6 +58,12 @@ pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Vec<Finding>, Strin
 }
 
 fn finding(i: Item, place: Place<'_>) -> Result<Finding, String> {
+    if i.location
+        .as_ref()
+        .is_some_and(|s| s.row == 0 || s.column == 0)
+    {
+        return Err("a Ruff location is not one-based".into());
+    }
     let level = match i.severity.as_deref() {
         Some("error") | None => Level::Error,
         Some("warning") => Level::Warning,

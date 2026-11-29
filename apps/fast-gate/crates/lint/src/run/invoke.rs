@@ -63,7 +63,14 @@ pub fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -> Resul
         root: ctx.root,
         cwd: &cwd,
     };
-    let warnings = Warnings::of(unit.tool, &unit.args);
+    let args = unit
+        .launcher
+        .iter()
+        .skip(1)
+        .chain(&unit.args)
+        .cloned()
+        .collect::<Vec<_>>();
+    let warnings = Warnings::of(unit.tool, &args);
     parse::read_with(unit.tool, ctx.mode, &out, place, warnings)
         .map_err(|why| unreadable(unit, &why))
 }

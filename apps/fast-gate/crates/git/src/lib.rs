@@ -197,7 +197,14 @@ impl Repo {
         for path in paths {
             match std::fs::symlink_metadata(root.join(&path)) {
                 Ok(_) => present.push(path),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    confirm_missing(&root, &path).map_err(|e| {
+                        fail(
+                            &codes::git::GIT_FAILED,
+                            format!("`{path}` could not be inspected: {e}"),
+                        )
+                    })?;
+                }
                 Err(e) => {
                     return Err(fail(
                         &codes::git::GIT_FAILED,
@@ -258,6 +265,27 @@ impl Repo {
 /// folder with no `.git` at or above it is outside git (FG3001); anything else is a checkout git
 /// could not read, such as one owned by another user (FG3004). A git directory with no work tree is
 /// FG3001.
+/// A missing leaf is only a deletion if no ancestor redirected the lookup.
+fn confirm_missing(root: &std::path::Path, relative: &str) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    let mut path = root.to_path_buf();
+    let leaf = std::path::Path::new(relative);
+    let mut parts = leaf.components().peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            break;
+        }
+        path.push(part);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(Error::other("an ancestor is not a plain directory")),
+            Err(e) if e.kind() == ErrorKind::NotFound => break,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 fn in_a_work_tree(root: &Path) -> fast_gate_diag::Result<()> {
     let inside = git(root, &["rev-parse", "--is-inside-work-tree"], &[128])?;
     if inside.code != Some(0) {

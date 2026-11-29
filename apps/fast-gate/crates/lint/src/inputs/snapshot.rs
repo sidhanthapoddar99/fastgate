@@ -1,35 +1,12 @@
 //! Records file contents before and after a check to catch edits during the run.
 
+use fast_gate_findings::input::{Identity, directories};
 use fast_gate_home::regular;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::Metadata;
 use std::io::{self, Read};
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Identity {
-    device: u64,
-    inode: u64,
-    size: u64,
-    modified: (i64, i64),
-    changed: (i64, i64),
-    mode: u32,
-}
-
-impl From<&Metadata> for Identity {
-    fn from(meta: &Metadata) -> Self {
-        Self {
-            device: meta.dev(),
-            inode: meta.ino(),
-            size: meta.size(),
-            modified: (meta.mtime(), meta.mtime_nsec()),
-            changed: (meta.ctime(), meta.ctime_nsec()),
-            mode: meta.mode(),
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Stamp {
@@ -39,22 +16,28 @@ struct Stamp {
 
 /// Each known path, with absence recorded for optional config files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Snapshot(BTreeMap<String, Option<Stamp>>);
+pub struct Snapshot {
+    files: BTreeMap<String, Option<Stamp>>,
+    dirs: BTreeMap<String, Option<Identity>>,
+}
 
 impl Snapshot {
     pub fn take<'a>(
         root: &Path,
         paths: impl IntoIterator<Item = &'a String>,
     ) -> Result<Self, String> {
-        paths
+        let paths: Vec<_> = paths.into_iter().collect();
+        let dirs = directories(root, paths.iter().copied())
+            .map_err(|e| format!("project directories could not be recorded: {e}"))?;
+        let files = paths
             .into_iter()
             .map(|path| {
                 stamp(root, Path::new(path))
                     .map(|stamp| (path.clone(), stamp))
                     .map_err(|e| format!("`{path}` could not be read: {e}"))
             })
-            .collect::<Result<_, _>>()
-            .map(Self)
+            .collect::<Result<_, _>>()?;
+        Ok(Self { files, dirs })
     }
 
     /// Adds newly discovered files without resetting the observation of any earlier input.
@@ -65,22 +48,36 @@ impl Snapshot {
     ) -> Result<(), String> {
         let added: Vec<_> = paths
             .into_iter()
-            .filter(|path| !self.0.contains_key(path))
+            .filter(|path| !self.files.contains_key(path))
             .collect();
-        self.0.extend(Self::take(root, &added)?.0);
+        let next = Self::take(root, &added)?;
+        self.files.extend(next.files);
+        for (dir, stamp) in next.dirs {
+            self.dirs.entry(dir).or_insert(stamp);
+        }
         Ok(())
     }
 
     pub fn paths(&self) -> impl Iterator<Item = &String> {
-        self.0.keys()
+        self.files.keys()
     }
 
     pub fn changed_since(&self, earlier: &Snapshot) -> Vec<&str> {
-        self.0
+        let mut changed: Vec<_> = self
+            .files
             .iter()
-            .filter(|(p, d)| earlier.0.get(*p) != Some(d))
+            .filter(|(p, d)| earlier.files.get(*p) != Some(d))
             .map(|(p, _)| p.as_str())
-            .collect()
+            .collect();
+        if changed.is_empty() {
+            changed.extend(
+                self.dirs
+                    .iter()
+                    .filter(|(p, d)| earlier.dirs.get(*p) != Some(d))
+                    .map(|(p, _)| p.as_str()),
+            );
+        }
+        changed
     }
 }
 

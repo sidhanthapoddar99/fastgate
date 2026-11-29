@@ -9,7 +9,13 @@ use std::path::{Path, PathBuf};
 /// The config files each tool looks for in a folder.
 fn names(tool: Tool) -> &'static [&'static str] {
     match tool {
-        Tool::Ruff => &["pyproject.toml", "ruff.toml", ".ruff.toml"],
+        Tool::Ruff => &[
+            "pyproject.toml",
+            "ruff.toml",
+            ".ruff.toml",
+            ".gitignore",
+            ".ignore",
+        ],
         Tool::Mypy => &["mypy.ini", ".mypy.ini", "pyproject.toml", "setup.cfg"],
         Tool::Oxlint => &[
             ".oxlintrc.json",
@@ -36,9 +42,10 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> BTreeSet<String> {
     let defaults = folders(root, &unit.cwd(root), files)
         .into_iter()
         .flat_map(|dir| names(unit.tool).iter().map(move |name| dir.join(name)));
-    let candidates = defaults
-        .chain(user_configs(unit.tool))
-        .chain(named_files(&unit.cwd(root), &unit.args));
+    let candidates = defaults.chain(user_configs(unit.tool)).chain(named_files(
+        &unit.cwd(root),
+        unit.launcher.iter().skip(1).chain(&unit.args),
+    ));
     for path in candidates {
         watched.insert(shown(root, &path));
         // The native tool diagnoses malformed configs. Valid known extends also get watched.
@@ -91,9 +98,8 @@ fn user_configs(tool: Tool) -> Vec<PathBuf> {
 }
 
 /// Each file an argument names, as a word or after `=`, that exists from `cwd`.
-fn named_files(cwd: &Path, args: &[String]) -> Vec<PathBuf> {
-    args.iter()
-        .flat_map(|a| [a.as_str(), a.split_once('=').map_or("", |(_, v)| v)])
+fn named_files<'a>(cwd: &Path, args: impl Iterator<Item = &'a String>) -> Vec<PathBuf> {
+    args.flat_map(|a| [a.as_str(), a.split_once('=').map_or("", |(_, v)| v)])
         .filter(|w| !w.is_empty() && !w.starts_with('-'))
         .map(|w| cwd.join(w))
         .filter(|p| p.is_file())

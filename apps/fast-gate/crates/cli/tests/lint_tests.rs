@@ -105,3 +105,24 @@ fn a_metadata_error_is_not_treated_as_a_deleted_test() {
         "{doc:#}"
     );
 }
+
+#[test]
+fn a_deleted_looking_test_with_a_linked_parent_is_refused() {
+    let s = sample();
+    let tests = s.dir.path().join("tests");
+    fs::remove_dir_all(&tests).expect("replace the temporary tests directory");
+    std::os::unix::fs::symlink("missing-folder", tests).expect("broken link");
+    let (doc, out) = s.json(&["lint-tests"]);
+    assert_eq!(code(&out), 3, "{doc:#}");
+    assert!(doc.to_string().contains("not a plain directory"), "{doc:#}");
+}
+
+#[test]
+fn sarif_cannot_replace_the_loaded_project_configuration() {
+    let s = sample();
+    let config = s.dir.path().join("fast-gate.toml");
+    let before = fs::read(&config).expect("existing config");
+    let out = s.run(&["lint-tests", "--sarif", "fast-gate.toml"]);
+    assert_eq!(code(&out), 3);
+    assert_eq!(fs::read(config).expect("the config survives"), before);
+}

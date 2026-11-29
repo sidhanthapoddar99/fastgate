@@ -11,7 +11,9 @@ const MAX_CHAIN: usize = 32;
 
 /// The chain from `config`, which may not exist. `Err` when a config in it cannot be read.
 pub fn extended(tool: Tool, config: &Path) -> Result<Vec<PathBuf>, String> {
-    if !(tool == Tool::Ruff || tool == Tool::Oxlint && is_json(config)) {
+    if !((tool == Tool::Ruff && config.extension().is_some_and(|e| e == "toml"))
+        || (matches!(tool, Tool::Oxlint | Tool::Tsc) && is_json(config)))
+    {
         return Ok(Vec::new());
     }
     let mut chain = Vec::new();
@@ -24,6 +26,7 @@ pub fn extended(tool: Tool, config: &Path) -> Result<Vec<PathBuf>, String> {
         let next = match tool {
             Tool::Ruff => ruff(&path, &text)?,
             Tool::Oxlint if is_json(&path) => oxlint(&path, &text)?,
+            Tool::Tsc if is_json(&path) => tsc(&path, &text)?,
             _ => Vec::new(),
         };
         for p in next {
@@ -87,6 +90,32 @@ fn oxlint(path: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
         .collect())
 }
 
+fn tsc(path: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
+    use jsonc_parser::JsonValue;
+    let doc = jsonc_parser::parse_to_value(text, &Default::default())
+        .map_err(|_| "invalid TypeScript config")?;
+    let Some(JsonValue::Object(doc)) = doc else {
+        return Err("invalid TypeScript config".into());
+    };
+    let out = match doc.get("extends") {
+        Some(JsonValue::String(s)) => vec![s.to_string()],
+        Some(JsonValue::Array(values)) => strings(values),
+        _ => Vec::new(),
+    };
+    Ok(out
+        .iter()
+        .filter(|name| name.starts_with(['.', '/']))
+        .map(|name| beside(path, name))
+        .map(|p| {
+            if p.extension().is_none() {
+                p.with_extension("json")
+            } else {
+                p
+            }
+        })
+        .collect())
+}
+
 fn strings(a: &jsonc_parser::JsonArray<'_>) -> Vec<String> {
     a.iter()
         .filter_map(|v| match v {
@@ -101,7 +130,16 @@ fn beside(config: &Path, to: &str) -> PathBuf {
     if let (Some(rest), Some(home)) = (to.strip_prefix("~/"), std::env::var_os("HOME")) {
         return PathBuf::from(home).join(rest);
     }
-    config.parent().unwrap_or(Path::new("/")).join(to)
+    let path = config.parent().unwrap_or(Path::new("/")).join(to);
+    if path
+        .components()
+        .any(|p| p == std::path::Component::ParentDir)
+    {
+        return path
+            .canonicalize()
+            .unwrap_or_else(|_| crate::finding::lexical(&path));
+    }
+    path
 }
 
 #[cfg(test)]

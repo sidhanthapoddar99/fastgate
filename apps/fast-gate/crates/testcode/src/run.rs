@@ -4,6 +4,7 @@ use crate::check::check_file;
 use crate::lang::Lang;
 use crate::policy::{Policy, Settings};
 use fast_gate_diag::{Diagnostic, codes::lint as code};
+use fast_gate_findings::input::{self, Identity};
 use fast_gate_findings::result::{Evidence, Requirement};
 use fast_gate_findings::{Finding, UnitResult, pool};
 use std::path::Path;
@@ -55,21 +56,69 @@ pub fn check(ctx: &Ctx<'_>) -> UnitResult {
         .collect();
     candidates.sort_unstable_by_key(|(path, _)| *path);
     candidates.dedup();
-    let outcomes = pool::each(&candidates, ctx.threads, |(path, lang)| {
-        one(path, *lang, ctx)
-    });
     let files: Vec<_> = candidates
         .iter()
         .map(|(path, _)| (*path).to_owned())
         .collect();
+    let identities = inventory(ctx.root, &files);
+    let dirs = input::directories(ctx.root, &files);
+    let work: Vec<_> = candidates.into_iter().zip(&identities).collect();
+    let outcomes = pool::each(&work, ctx.threads, |((path, lang), stamp)| match stamp {
+        Ok(Some(stamp)) => one(path, *lang, ctx, stamp),
+        Ok(None) => Outcome::Passed,
+        Err(e) => unread(
+            path,
+            format!("`{path}` is not a readable project file: {e}"),
+        ),
+    });
     let mut evidence = Evidence::new(&files, Requirement::Scan);
-    for (path, outcome) in files.into_iter().zip(outcomes) {
+    for (path, outcome) in files.iter().cloned().zip(outcomes) {
         record(&mut evidence, path, outcome);
     }
+    check_stability(ctx.root, &files, &identities, dirs, &mut evidence);
     let mut result = UnitResult::new(UNIT, TOOL);
     result.version = Some(env!("CARGO_PKG_VERSION").to_owned());
     result.millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     evidence.finish(result)
+}
+
+fn inventory(root: &Path, files: &[String]) -> Vec<std::io::Result<Option<Identity>>> {
+    files
+        .iter()
+        .map(|path| input::identity(root, Path::new(path)))
+        .collect()
+}
+
+type Directories = std::io::Result<std::collections::BTreeMap<String, Option<Identity>>>;
+
+fn check_stability(
+    root: &Path,
+    files: &[String],
+    previous: &[std::io::Result<Option<Identity>>],
+    dirs: Directories,
+    evidence: &mut Evidence,
+) {
+    for ((path, before), after) in files.iter().zip(previous).zip(inventory(root, files)) {
+        if let Ok(before) = before {
+            if after.as_ref().ok() != Some(before) {
+                evidence.problem(Diagnostic::error(
+                    &code::INPUT_CHANGED,
+                    format!("`{path}` changed while scanning test code"),
+                ));
+                return;
+            }
+        }
+    }
+    let after = input::directories(root, files);
+    if let Ok(before) = dirs {
+        if after.as_ref().ok() == Some(&before) {
+            return;
+        }
+    }
+    evidence.problem(Diagnostic::error(
+        &code::INPUT_CHANGED,
+        "test input directories changed or could not be inspected",
+    ));
 }
 
 fn record(evidence: &mut Evidence, path: String, outcome: Outcome) {
@@ -86,28 +135,17 @@ fn record(evidence: &mut Evidence, path: String, outcome: Outcome) {
             return;
         }
     };
-    if let Err(why) = evidence.record(&[path], checked, found) {
+    let files = [path];
+    if let Err(why) = evidence.record(&files, &files[..checked], found) {
         evidence.problem(Diagnostic::error(&code::TOOL_OUTPUT, why));
     }
 }
 
-fn one(path: &str, lang: Lang, ctx: &Ctx<'_>) -> Outcome {
+fn one(path: &str, lang: Lang, ctx: &Ctx<'_>, expected: &Identity) -> Outcome {
     let policy = ctx.settings.for_path(path);
-    match fast_gate_findings::input::regular(ctx.root, Path::new(path)) {
-        Ok(false) => return Outcome::Passed, // A confirmed deletion is not a current input.
-        Ok(true) => {}
-        Err(e) => {
-            return unread(
-                path,
-                format!("`{path}` is not a readable project file: {e}"),
-            );
-        }
-    }
-
-    let bytes = match fast_gate_home::regular::read(&ctx.root.join(path), MAX_FILE) {
-        Ok(Some(b)) => b,
-        Ok(None) => return unread(path, format!("{path} is gone")),
-        Err(e) => return unread(path, format!("{path} could not be read: {e:?}")),
+    let bytes = match read(ctx.root, path, expected) {
+        Ok(bytes) => bytes,
+        Err(why) => return unread(path, why),
     };
     let Ok(text) = std::str::from_utf8(&bytes) else {
         return unread(path, format!("{path} is not UTF-8 text"));
@@ -117,6 +155,29 @@ fn one(path: &str, lang: Lang, ctx: &Ctx<'_>) -> Outcome {
         return Outcome::Passed;
     }
     checked(path, lang, text, &policy)
+}
+
+fn read(root: &Path, path: &str, expected: &Identity) -> Result<Vec<u8>, String> {
+    use fast_gate_home::regular;
+    let full = root.join(path);
+    let why = || format!("`{path}` changed while being read");
+    let mut file = regular::open(&full)
+        .map_err(|e| format!("`{path}` could not be read: {e:?}"))?
+        .ok_or_else(why)?;
+    let stamp = |file: &std::fs::File| {
+        file.metadata()
+            .map(|m| Identity::from(&m))
+            .map_err(|_| why())
+    };
+    if stamp(&file)? != *expected {
+        return Err(why());
+    }
+    let bytes = regular::read_from(&mut file, MAX_FILE)
+        .map_err(|e| format!("`{path}` could not be read: {e:?}"))?;
+    if stamp(&file)? != *expected {
+        return Err(why());
+    }
+    Ok(bytes)
 }
 
 /// The longest test file read; a longer one is not test code a person wrote.

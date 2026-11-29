@@ -49,23 +49,10 @@ fn normalized(unit: &Unit, root: &Path) -> Result<Unit, String> {
 
 fn run_timed(unit: &Unit, ctx: &Ctx<'_>) -> UnitResult {
     let mut result = UnitResult::new(&unit.name, unit.tool.name());
-    let Some(argv) = Argv::new(unit.tool, ctx.mode, ctx.threads) else {
-        let why = format!(
-            "{}: {} has nothing to do in {:?} mode",
-            unit.name,
-            unit.tool.name(),
-            ctx.mode
-        );
-        return result.not_run(Diagnostic::error(&code::BAD_UNIT, why));
+    let argv = match checked_args(unit, ctx) {
+        Ok(argv) => argv,
+        Err(d) => return result.not_run(*d),
     };
-    let launcher_args = unit.launcher.get(1..).unwrap_or_default();
-    if let Some(why) = refused(unit.tool, &unit.args).or_else(|| refused(unit.tool, launcher_args))
-    {
-        return result.not_run(Diagnostic::error(
-            &code::BAD_UNIT,
-            format!("{}: {why}", unit.name),
-        ));
-    }
     let paths = match inputs::paths(unit, ctx.root, ctx.project_files) {
         Ok(p) => p,
         Err(why) => {
@@ -90,6 +77,29 @@ fn run_timed(unit: &Unit, ctx: &Ctx<'_>) -> UnitResult {
         whole::run(unit, ctx, &argv, &paths, &mut watched, result)
     };
     watched.verify(unit, ctx, result)
+}
+
+fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
+    let argv = Argv::new(unit.tool, ctx.mode, ctx.threads).ok_or_else(|| {
+        invoke::error(
+            &code::BAD_UNIT,
+            format!(
+                "{}: {} has nothing to do in {:?} mode",
+                unit.name,
+                unit.tool.name(),
+                ctx.mode
+            ),
+        )
+    })?;
+    let launcher_args = unit.launcher.get(1..).unwrap_or_default();
+    if let Some(why) = refused(unit.tool, &unit.args).or_else(|| refused(unit.tool, launcher_args))
+    {
+        return Err(invoke::error(
+            &code::BAD_UNIT,
+            format!("{}: {why}", unit.name),
+        ));
+    }
+    Ok(argv)
 }
 
 struct Watch(Snapshot);

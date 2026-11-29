@@ -62,6 +62,7 @@ pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Report, String> {
     Ok(Report {
         findings,
         checked: Some(json.number_of_files),
+        ..Report::default()
     })
 }
 

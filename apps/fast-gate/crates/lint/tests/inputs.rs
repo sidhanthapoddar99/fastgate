@@ -218,3 +218,31 @@ fn a_supported_file_does_not_hide_another_entries_unsupported_inputs() {
     assert_eq!(codes(&r), ["FG9007"]);
     assert!(r.problems()[0].cause.contains("`image`"));
 }
+
+#[test]
+fn mypy_cannot_claim_coverage_from_git_when_it_discovered_no_source() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "pass\n")]);
+    p.set(
+        "fake.sh",
+        "if [ \"$1\" = --version ]; then echo 'mypy 2.4.1 (compiled: yes)'; fi\n",
+    );
+    let r = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(r.status(), Status::NotRun);
+    assert_eq!(codes(&r), ["FG9007"]);
+}
+
+#[test]
+fn tsc_checks_the_files_its_project_selects_instead_of_the_git_candidates() {
+    let p = Project::new(
+        Tool::Tsc,
+        &[
+            ("app/a.ts", "const a = 1;\n"),
+            ("app/b.ts", "const b = 1;\n"),
+            ("app/tsconfig.json", "{}\n"),
+        ],
+    );
+    let r = p.run(&p.unit(Tool::Tsc, &[], &[]));
+    assert_eq!(r.status(), Status::Passed, "{:?}", r.problems());
+    assert_eq!(r.checked(), 1);
+    assert!(p.calls().contains("--listFilesOnly"));
+}

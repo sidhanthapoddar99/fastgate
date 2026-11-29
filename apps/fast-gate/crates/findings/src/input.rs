@@ -42,3 +42,81 @@ pub fn regular(root: &Path, relative: &Path) -> io::Result<bool> {
         None => Ok(false),
     }
 }
+
+/// Linux file identity and change times. A restored timestamp leaves ctime evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identity {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+    mode: u32,
+}
+
+impl From<&Metadata> for Identity {
+    fn from(meta: &Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            size: meta.size(),
+            modified: (meta.mtime(), meta.mtime_nsec()),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+            mode: meta.mode(),
+        }
+    }
+}
+
+pub fn identity(root: &Path, relative: &Path) -> io::Result<Option<Identity>> {
+    match metadata(root, relative)? {
+        Some(entry) if entry.is_file() => Ok(Some(Identity::from(&entry))),
+        Some(_) => Err(io::Error::other(
+            "expected a regular file without symbolic links",
+        )),
+        None => Ok(None),
+    }
+}
+
+/// Record project directories too, so replacing a containing tree cannot preserve every stamp.
+pub fn directories<'a>(
+    root: &Path,
+    paths: impl IntoIterator<Item = &'a String>,
+) -> io::Result<std::collections::BTreeMap<String, Option<Identity>>> {
+    let mut dirs = std::collections::BTreeSet::new();
+    for path in paths {
+        let full = root.join(path);
+        for dir in full
+            .ancestors()
+            .skip(1)
+            .take_while(|dir| dir.starts_with(root))
+        {
+            if !dirs.insert(dir.to_path_buf()) {
+                break;
+            }
+        }
+    }
+    dirs.into_iter()
+        .map(|dir| {
+            let stamp = match symlink_metadata(&dir) {
+                Ok(meta) if meta.is_dir() => Some(Identity::from(&meta)),
+                Ok(_) => {
+                    return Err(io::Error::other(
+                        "a project input directory is not a plain directory",
+                    ));
+                }
+                Err(e) if e.kind() == ErrorKind::NotFound => None,
+                Err(e) => return Err(e),
+            };
+            let path = dir.strip_prefix(root).unwrap_or(&dir).display().to_string();
+            Ok((
+                if path.is_empty() {
+                    ".".to_owned()
+                } else {
+                    path
+                },
+                stamp,
+            ))
+        })
+        .collect()
+}

@@ -356,3 +356,59 @@ fn a_mypy_report_in_the_project_config_is_refused() {
     assert_eq!(codes(&r), ["FG9008"]);
     assert!(p.calls().is_empty());
 }
+
+#[test]
+fn a_formatter_split_cannot_erase_the_parents_finding() {
+    let p = Project::new(
+        Tool::Oxfmt,
+        &[
+            ("app/src/a.ts", "const a = 1;\n"),
+            ("app/src/b.py", "pass\n"),
+        ],
+    );
+    p.set("fake.sh", r#"
+if [ "$1" = --version ]; then echo 'Version: 0.80.0'; exit 0; fi
+printf 'Checking formatting...\n\n'
+case "$*" in
+  *a.ts*b.py*)
+    printf 'src/a.ts (0ms)\nFormat issues found in above 1 files. Run without `--check` to fix.\nFinished in 1ms on 1 files using 1 threads.\n'
+    exit 1 ;;
+  *a.ts*) printf 'All matched files use the correct format.\nFinished in 1ms on 1 files using 1 threads.\n' ;;
+  *) echo 'Expected at least one target file. All matched files may have been excluded by ignore rules.' >&2; exit 2 ;;
+esac
+"#);
+    let result = p.run(&p.unit(Tool::Oxfmt, &["src"], &[]));
+    assert_eq!(result.status(), Status::NotRun);
+    assert_eq!(codes(&result), ["FG9004"]);
+}
+
+#[test]
+fn an_unsupported_entry_is_detected_before_the_formatter_writes() {
+    let p = Project::new(
+        Tool::Oxfmt,
+        &[("app/src/a.ts", "ugly\n"), ("app/image/a.png", "image\n")],
+    );
+    let unit = p.unit(Tool::Oxfmt, &["src", "image"], &[]);
+    let result = p.run_with(&unit, Mode::Fix, 4);
+    assert_eq!(result.status(), Status::NotRun);
+    assert_eq!(codes(&result), ["FG9007"]);
+    assert!(!p.calls().contains("--write"));
+}
+
+#[test]
+fn a_changed_directory_cannot_be_hidden_by_restoring_it() {
+    let p = ruff_project();
+    p.set(
+        "fake.sh",
+        r#"
+if [ "$1" = --version ]; then echo 'ruff 0.17.6'; exit 0; fi
+case "$*" in
+  *--show-files*) echo pkg/a.py ;;
+  *) mv pkg old; mkdir pkg; rmdir pkg; mv old pkg; echo '[]' ;;
+esac
+"#,
+    );
+    let result = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    assert_eq!(result.status(), Status::NotRun);
+    assert_eq!(codes(&result), ["FG9013"]);
+}

@@ -1,6 +1,7 @@
 //! Run the formatter in chunks small enough for one command line.
 
 use super::{Ctx, invoke};
+use crate::finding::Finding;
 use crate::inputs::Paths;
 use crate::result::{Evidence, Requirement, UnitResult, findings_fit};
 use crate::tool::{Argv, Mode};
@@ -23,60 +24,128 @@ pub fn run(
 }
 
 fn checked(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Result<Evidence> {
-    let mut evidence = Evidence::new(&paths.tree, Requirement::Files);
-    let mut selected = Vec::new();
+    let check = Ctx {
+        mode: Mode::Check,
+        ..*ctx
+    };
+    let check_argv = Argv::new(unit.tool, Mode::Check, ctx.threads)
+        .ok_or_else(|| invoke::unreadable(unit, "formatter cannot check its inputs"))?;
+    let mut observed = Observation::default();
     for chunk in chunks(&paths.tree) {
-        check_chunk(unit, ctx, argv, chunk, &mut (&mut evidence, &mut selected))?;
+        observed.append(observe(unit, &check, &check_argv, chunk)?);
     }
-    if ctx.mode == Mode::Check {
-        paths
-            .ensure_covered(unit, &selected)
-            .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
+    paths
+        .ensure_covered(unit, &observed.files)
+        .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
+    if ctx.mode != Mode::Check {
+        observed.findings = write(unit, ctx, argv, &observed.files)?;
     }
+    let mut evidence = Evidence::new(&paths.tree, Requirement::Files);
+    evidence
+        .record(&paths.tree, &observed.files, observed.findings)
+        .map_err(|why| invoke::unreadable(unit, why))?;
     Ok(evidence)
 }
 
-/// Use the formatter's own counts to separate checked files from unsupported and ignored inputs.
-fn check_chunk(
+#[derive(Default)]
+struct Observation {
+    files: Vec<String>,
+    findings: Vec<Finding>,
+}
+
+impl Observation {
+    fn append(&mut self, mut other: Self) {
+        self.files.append(&mut other.files);
+        self.findings.append(&mut other.findings);
+    }
+}
+
+/// Identify the eligible files by subdividing only a partially checked batch.
+fn observe(
     unit: &Unit,
     ctx: &Ctx<'_>,
     argv: &Argv,
     chunk: &[String],
-    (evidence, selected): &mut (&mut Evidence, &mut Vec<String>),
+) -> invoke::Result<Observation> {
+    let report = invoke::check(unit, ctx, argv, &words(unit, chunk))?;
+    let count = report.checked.unwrap_or_else(|| {
+        report
+            .findings
+            .iter()
+            .filter_map(|f| f.file.as_deref())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    });
+    findings_fit(chunk, count, &report.findings).map_err(|why| invoke::unreadable(unit, why))?;
+    if count == 0 || count == chunk.len() {
+        let files = if count == 0 {
+            Vec::new()
+        } else {
+            chunk.to_vec()
+        };
+        return Ok(Observation {
+            files,
+            findings: report.findings,
+        });
+    }
+    let (left, right) = chunk.split_at(chunk.len() / 2);
+    let mut split = observe(unit, ctx, argv, left)?;
+    split.append(observe(unit, ctx, argv, right)?);
+    consistent(unit, report, &split)?;
+    Ok(split)
+}
+
+fn consistent(
+    unit: &Unit,
+    report: crate::parse::Report,
+    split: &Observation,
 ) -> invoke::Result<()> {
-    let given: Vec<String> = chunk
+    let mut original = report.findings;
+    original.sort();
+    let mut replayed = split.findings.clone();
+    replayed.sort();
+    if report
+        .checked
+        .is_some_and(|count| count != split.files.len())
+        || original != replayed
+    {
+        return Err(invoke::unreadable(
+            unit,
+            "formatter reports disagree when checking the same files",
+        ));
+    }
+    Ok(())
+}
+
+fn write(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    files: &[String],
+) -> invoke::Result<Vec<Finding>> {
+    let mut found = Vec::new();
+    for chunk in chunks(files) {
+        let report = invoke::check(unit, ctx, argv, &words(unit, chunk))?;
+        let count = report.checked.unwrap_or(chunk.len());
+        findings_fit(chunk, count, &report.findings)
+            .map_err(|why| invoke::unreadable(unit, why))?;
+        if count != chunk.len() {
+            return Err(invoke::unreadable(
+                unit,
+                "formatter count differs from the read-only preflight",
+            ));
+        }
+        found.extend(report.findings);
+    }
+    Ok(found)
+}
+
+fn words(unit: &Unit, chunk: &[String]) -> Vec<String> {
+    chunk
         .iter()
         .filter_map(|f| unit.from_root(f))
         .map(crate::inputs::word)
-        .collect();
-    let report = invoke::check(unit, ctx, argv, &given)?;
-    let distinct = report
-        .findings
-        .iter()
-        .filter_map(|f| f.file.as_deref())
-        .collect::<std::collections::BTreeSet<_>>()
-        .len();
-    let count = report.checked.unwrap_or(distinct);
-    findings_fit(chunk, count, &report.findings).map_err(|why| invoke::unreadable(unit, why))?;
-    if ctx.mode == Mode::Check && count > 0 && count < chunk.len() {
-        let before = selected.len();
-        let (left, right) = chunk.split_at(chunk.len() / 2);
-        check_chunk(unit, ctx, argv, left, &mut (evidence, selected))?;
-        check_chunk(unit, ctx, argv, right, &mut (evidence, selected))?;
-        if report.checked.is_some() && selected.len() - before != count {
-            return Err(invoke::unreadable(
-                unit,
-                "formatter counts disagree when checking the same files",
-            ));
-        }
-        return Ok(());
-    }
-    if count == chunk.len() {
-        selected.extend_from_slice(chunk);
-    }
-    evidence
-        .record(chunk, count, report.findings)
-        .map_err(|why| invoke::unreadable(unit, why))
+        .collect()
 }
 
 /// The files in runs short enough for one command line.

@@ -104,23 +104,28 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         None => (repo.files()?, None),
     };
     let sarif = m.get_one::<PathBuf>("sarif");
+    let config = loaded
+        .layers
+        .iter()
+        .filter_map(|layer| layer.file.as_deref())
+        .collect::<Vec<_>>();
     if let Some(output) = sarif {
-        refuse_input_destination(output, &loaded.root, &files)?;
+        refuse_input_destination(output, &loaded.root, &files, &config)?;
     }
     let threads = m.get_one::<u16>("threads").map_or_else(
         || std::thread::available_parallelism().map_or(1, usize::from),
         |n| usize::from(*n),
     );
-    Ok(check_and_report(
-        &loaded.root,
-        &files,
-        &Settings::default(),
-        threads,
-        sarif.map(PathBuf::as_path),
-    )?
-    .field("root", &loaded.root)
-    .field("base", base)
-    .diagnostics(loaded.warnings.clone()))
+    let checked = check_and_report(&loaded.root, &files, &Settings::default(), threads)?;
+    if let Some(output) = sarif {
+        refuse_input_destination(output, &loaded.root, &files, &config)?;
+        write_sarif(output, &checked.1)?;
+    }
+    Ok(checked
+        .0
+        .field("root", &loaded.root)
+        .field("base", base)
+        .diagnostics(loaded.warnings.clone()))
 }
 
 /// Runs the check and maps its evidence to the command's outcome in both output modes.
@@ -129,8 +134,7 @@ fn check_and_report(
     files: &[String],
     settings: &Settings,
     threads: usize,
-    output: Option<&Path>,
-) -> Result<Outcome, Failure> {
+) -> Result<(Outcome, [fast_gate_findings::UnitResult; 1]), Failure> {
     let result = run::check(&run::Ctx {
         root,
         files,
@@ -138,10 +142,8 @@ fn check_and_report(
         threads,
     });
     let results = [result];
-    if let Some(file) = output {
-        write_sarif(file, &results)?;
-    }
-    Ok(outcome(&results).diagnostics(report::problems(&results)))
+    let doc = outcome(&results).diagnostics(report::problems(&results));
+    Ok((doc, results))
 }
 
 /// The run's text, summary and exit: failed on an error finding, could not run on a stopping
@@ -168,7 +170,12 @@ fn outcome(results: &[fast_gate_findings::UnitResult]) -> Outcome {
 }
 
 /// The report may replace an existing report, but never a source file selected for this run.
-fn refuse_input_destination(file: &Path, root: &Path, files: &[String]) -> Result<(), Failure> {
+fn refuse_input_destination(
+    file: &Path,
+    root: &Path,
+    files: &[String],
+    config: &[&Path],
+) -> Result<(), Failure> {
     let failed = |why: &str| {
         Failure::from(Diagnostic::error(
             &cli_code::OUTPUT,
@@ -177,7 +184,16 @@ fn refuse_input_destination(file: &Path, root: &Path, files: &[String]) -> Resul
     };
     let full = match file.canonicalize() {
         Ok(path) => path,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let parent = file
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let parent = parent
+                .canonicalize()
+                .map_err(|_| failed("has an unverified parent directory"))?;
+            parent.join(file.file_name().ok_or_else(|| failed("has no filename"))?)
+        }
         Err(_) => return Err(failed("could not be inspected")),
     };
     let root = root
@@ -191,7 +207,11 @@ fn refuse_input_destination(file: &Path, root: &Path, files: &[String]) -> Resul
         .any(|path| {
             root.join(path) == full || root.join(path).canonicalize().ok().as_ref() == Some(&full)
         });
-    if input {
+    if input
+        || config
+            .iter()
+            .any(|path| **path == full || path.canonicalize().ok().as_ref() == Some(&full))
+    {
         return Err(failed("names a check input"));
     }
     Ok(())
@@ -229,8 +249,8 @@ mod tests {
             ..Policy::default()
         })
         .expect("policy");
-        let outcome = check_and_report(project.path(), &[path.into()], &settings, 1, None)
-            .expect("command ran");
+        let (outcome, _) =
+            check_and_report(project.path(), &[path.into()], &settings, 1).expect("command ran");
         for json in [false, true] {
             assert_eq!(outcome.exit_code(json), 1);
             assert_eq!(outcome.all_diagnostics(json)[0].code.id, "FG9012");

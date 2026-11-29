@@ -17,6 +17,9 @@ pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Vec<Finding>, Strin
             continue;
         }
         if line.starts_with(' ') {
+            if finding(line.trim_start(), place).is_some() {
+                return Err("an indented diagnostic cannot be continuation text".into());
+            }
             let last = found
                 .last_mut()
                 .ok_or("an indented line with no finding above it")?;
@@ -59,8 +62,8 @@ fn finding(line: &str, place: Place<'_>) -> Option<Finding> {
         let (path, numbers) = at.rsplit_once('(')?;
         let (l, c) = numbers.split_once(',')?;
         f.file = Some(place.file(path));
-        f.line = Some(l.parse().ok()?);
-        f.column = Some(c.parse().ok()?);
+        f.line = Some(l.parse().ok().filter(|&n| n > 0)?);
+        f.column = Some(c.parse().ok().filter(|&n| n > 0)?);
     }
     Some(f)
 }

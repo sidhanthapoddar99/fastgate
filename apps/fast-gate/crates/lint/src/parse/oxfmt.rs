@@ -72,7 +72,11 @@ pub(super) fn read(
 }
 
 fn report(findings: Vec<Finding>, checked: Option<usize>) -> Report {
-    Report { findings, checked }
+    Report {
+        findings,
+        checked,
+        ..Report::default()
+    }
 }
 
 fn finished(mode: Mode, exit: Exit, lines: &[&str], place: Place<'_>) -> Result<Report, String> {
@@ -116,6 +120,7 @@ fn finished_count(line: &str) -> Option<usize> {
 }
 
 fn changed(lines: &[&str], place: Place<'_>) -> Result<Vec<Finding>, String> {
+    let mut seen = std::collections::BTreeSet::new();
     lines
         .iter()
         .map(|line| {
@@ -126,7 +131,12 @@ fn changed(lines: &[&str], place: Place<'_>) -> Result<Vec<Finding>, String> {
             if path.is_empty() || ms.parse::<u64>().is_err() {
                 return Err("invalid formatting finding".into());
             }
-            Ok(unformatted(path, place))
+
+            let found = unformatted(path, place);
+            if !seen.insert(found.file.clone()) {
+                return Err("the formatter listed a file more than once".into());
+            }
+            Ok(found)
         })
         .collect()
 }

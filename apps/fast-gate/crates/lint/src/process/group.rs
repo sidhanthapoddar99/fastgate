@@ -3,7 +3,8 @@
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use std::io::{self, ErrorKind};
-use std::sync::{Mutex, MutexGuard};
+use std::process::Child;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 static LIVE: Mutex<Vec<Pid>> = Mutex::new(Vec::new());
@@ -93,6 +94,45 @@ fn kill(pid: Pid) -> io::Result<()> {
     }
 }
 
+/// Hold the leader's ID even when cleanup needs longer than the synchronous grace period.
+pub(super) fn finish(group: Group, child: Child, stopped: bool) -> io::Result<Option<i32>> {
+    if stopped {
+        if let Err(e) = group.shutdown(super::GRACE) {
+            defer(group, child);
+            return Err(e);
+        }
+    }
+    reap(group, child)
+}
+
+fn reap(group: Group, mut child: Child) -> io::Result<Option<i32>> {
+    // The group is idle and the leader still holds the ID during deregistration.
+    drop(group);
+    child.wait().map(|status| status.code())
+}
+
+fn defer(group: Group, child: Child) {
+    let work = Arc::new(Mutex::new(Some((group, child))));
+    let worker = Arc::clone(&work);
+    let started = std::thread::Builder::new()
+        .name("tool-group-cleanup".into())
+        .spawn(move || reap_when_idle(worker));
+    if started.is_err() {
+        // If the machine cannot start the reaper, retain ownership on this thread.
+        reap_when_idle(work);
+    }
+}
+
+fn reap_when_idle(work: Arc<Mutex<Option<(Group, Child)>>>) {
+    let owned = work.lock().unwrap_or_else(|p| p.into_inner()).take();
+    if let Some((group, child)) = owned {
+        while group.shutdown(super::GRACE).is_err() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = reap(group, child);
+    }
+}
+
 fn active_member(stat: &[u8], group: i32) -> io::Result<bool> {
     // The comm field can include spaces, closing parentheses and non-UTF-8 bytes.
     let end = stat
@@ -108,7 +148,19 @@ fn active_member(stat: &[u8], group: i32) -> io::Result<bool> {
         .and_then(|field| std::str::from_utf8(field).ok())
         .and_then(|field| field.parse::<i32>().ok())
         .ok_or_else(invalid_stat)?;
-    Ok(group_id == group && state != b"Z" && state != b"X")
+    if group_id != group {
+        return Ok(false);
+    }
+    if state != b"Z" && state != b"X" {
+        return Ok(true);
+    }
+    // /proc lists thread-group leaders. A leader can be a zombie while siblings still run.
+    let threads = fields
+        .nth(14)
+        .and_then(|field| std::str::from_utf8(field).ok())
+        .and_then(|field| field.parse::<usize>().ok())
+        .ok_or_else(invalid_stat)?;
+    Ok(threads > 1)
 }
 
 fn invalid_stat() -> io::Error {

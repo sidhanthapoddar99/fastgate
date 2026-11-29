@@ -118,20 +118,23 @@ impl Evidence {
     pub fn record(
         &mut self,
         files: &[String],
-        checked: usize,
+        checked: &[String],
         findings: Vec<Finding>,
     ) -> Result<(), &'static str> {
         let batch: BTreeSet<_> = files.iter().map(String::as_str).collect();
+        let observed: BTreeSet<_> = checked.iter().map(String::as_str).collect();
         if batch.len() != files.len()
             || !batch
                 .iter()
                 .all(|f| self.expected.contains(*f) && !self.answered.contains(*f))
+            || observed.len() != checked.len()
+            || !observed.is_subset(&batch)
         {
             return Err("a batch contains an unexpected or repeated input");
         }
-        findings_fit(files, checked, &findings)?;
+        findings_fit(checked, checked.len(), &findings)?;
         self.answered.extend(files.iter().cloned());
-        self.checked += checked;
+        self.checked += observed.len();
         self.findings.extend(findings);
         Ok(())
     }

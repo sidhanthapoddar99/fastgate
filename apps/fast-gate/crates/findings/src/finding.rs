@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Component, Path};
 
 /// One problem a tool reported.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Finding {
     /// The file, relative to the project root with `/` between folders, or the tool's own path when
     /// it is outside the root. `None` for a finding about the whole run, such as a bad option.
@@ -42,7 +42,7 @@ impl Level {
 }
 
 /// Whether the tool can fix a finding itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Fix {
     /// A fix that keeps the program's meaning; `fast-gate fix` applies it.

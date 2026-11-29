@@ -85,7 +85,7 @@ fn command(tool: Tool, mode: Mode) -> (&'static [&'static str], &'static [&'stat
             ],
         ),
         (Tool::Mypy, _) => (
-            &["-O", "json"],
+            &["-O", "json", "-v"],
             &["--no-incremental", "--cache-dir=/dev/null", "--junit-xml="],
         ),
         (Tool::Oxlint, Mode::Check) => (&["-f", "json"], &[]),
@@ -132,6 +132,7 @@ const MYPY_LONG: &[&str] = &[
     "--cache-dir",
     "--shadow-file",
     "--find-occurrences",
+    "--verbose",
     "--scripts-are-modules",
     "--command",
     "--module",
@@ -150,7 +151,7 @@ const MYPY_REPORTS: &[&str] = &[
     "--txt-report",
     "--lineprecision-report",
 ];
-const MYPY_SHORT: &[char] = &['O', 'c', 'm', 'p'];
+const MYPY_SHORT: &[char] = &['O', 'c', 'm', 'p', 'v'];
 const OXLINT_LONG: &[&str] = &[
     "--fix",
     "--fix-suggestions",

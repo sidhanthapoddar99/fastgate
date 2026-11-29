@@ -29,8 +29,11 @@ fn checked(
     paths: &Paths,
     watch: &mut Watch,
 ) -> invoke::Result<Evidence> {
+    if unit.tool == Tool::Mypy {
+        return mypy(unit, ctx, argv, paths);
+    }
     let files = checked_files(unit, ctx, argv, paths)?;
-    if matches!(unit.tool.discovery(), Discovery::Lists(_)) {
+    if unit.tool.discovery() != Discovery::Walks {
         watch.extend(unit, ctx, &files)?;
     }
     let given = match unit.tool.discovery() {
@@ -42,8 +45,39 @@ fn checked(
         _ => paths.given.clone(),
     };
     let report = invoke::check(unit, ctx, argv, &given)?;
-    let counted = report.checked.unwrap_or(files.len());
-    if counted != files.len() {
+    verified(unit, files, report)
+}
+
+fn mypy(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Result<Evidence> {
+    let report = invoke::check(unit, ctx, argv, &paths.given)?;
+    let cwd = unit.cwd(ctx.root);
+    let place = Place {
+        root: ctx.root,
+        cwd: &cwd,
+    };
+    let files = inputs::listed(unit.tool, &report.sources.join("\n"), place)
+        .map_err(|why| invoke::unreadable(unit, &why))?;
+    paths
+        .ensure_covered(unit, &files)
+        .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
+    if files
+        .iter()
+        .any(|file| paths.tree.binary_search(file).is_err())
+    {
+        return Err(invoke::unreadable(
+            unit,
+            "reported a source outside the observed inputs",
+        ));
+    }
+    verified(unit, files, report)
+}
+
+fn verified(
+    unit: &Unit,
+    files: Vec<String>,
+    report: crate::parse::Report,
+) -> invoke::Result<Evidence> {
+    if let Some(counted) = report.checked.filter(|&count| count != files.len()) {
         return Err(invoke::unreadable(
             unit,
             &format!("checked {counted} files of the {} it listed", files.len()),
@@ -51,7 +85,7 @@ fn checked(
     }
     let mut evidence = Evidence::new(&files, Requirement::Files);
     evidence
-        .record(&files, counted, report.findings)
+        .record(&files, &files, report.findings)
         .map_err(|why| invoke::unreadable(unit, why))?;
     Ok(evidence)
 }
@@ -81,14 +115,16 @@ fn listed_files(
     grant: &Argv,
     paths: &Paths,
 ) -> invoke::Result<Vec<String>> {
-    let Discovery::Lists(words) = unit.tool.discovery() else {
-        return Ok(paths.tree.clone());
+    let args = match unit.tool.discovery() {
+        Discovery::Lists(words) => discovery_args(words, unit, grant, paths),
+        Discovery::ProjectFile => {
+            let mut args = grant.words(&unit.args, &[]);
+            args.push("--listFilesOnly".into());
+            args
+        }
+        _ => return Ok(paths.tree.clone()),
     };
-    let mut argv: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
-    argv.extend(unit.args.iter().cloned());
-    argv.extend(grant.threads.iter().cloned());
-    argv.extend(paths.given.iter().cloned());
-    let out = invoke::call(unit, ctx, &argv, &grant.env)?;
+    let out = invoke::call(unit, ctx, &args, &grant.env)?;
     if out.code != Some(0) {
         return Err(invoke::unreadable(
             unit,
@@ -111,14 +147,21 @@ fn listed_files(
     };
     let listed = inputs::listed(unit.tool, &out.stdout, place)
         .map_err(|why| invoke::unreadable(unit, &why))?;
-    if listed
-        .iter()
-        .any(|file| unit.from_root(file).is_none() || !paths.includes(unit, file))
-    {
+    if listed.iter().any(|file| !paths.includes(unit, file)) {
         return Err(invoke::unreadable(
             unit,
             "listed a file outside the supplied paths",
         ));
     }
     Ok(listed)
+}
+
+fn discovery_args(words: &[&str], unit: &Unit, grant: &Argv, paths: &Paths) -> Vec<String> {
+    words
+        .iter()
+        .map(|w| (*w).to_owned())
+        .chain(unit.args.iter().cloned())
+        .chain(grant.threads.iter().cloned())
+        .chain(paths.given.iter().cloned())
+        .collect()
 }
