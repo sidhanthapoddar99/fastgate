@@ -22,7 +22,9 @@ pub fn run(m: &ArgMatches) -> Outcome {
     let kib = m.get_one::<u32>("kib").copied().unwrap_or(1024);
     let line = format!("{}\n", "x".repeat(63));
     let lines: Vec<String> = (0..kib * 16).map(|i| format!("{i:08} {line}")).collect();
+    // Both forms carry every line, so each is larger than a pipe buffer.
     Outcome::new()
         .text(lines.concat())
-        .field("lines", lines.len())
+        .field("count", lines.len())
+        .field("lines", &lines)
 }

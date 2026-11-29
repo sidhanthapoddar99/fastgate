@@ -233,13 +233,64 @@ fn every_command_line_in_a_topic_runs_and_no_topic_hides_a_command() {
             let command = line.split("  ").next().unwrap_or(line).trim_end();
             s.assert_runs(&format!("fast-gate {command}"), &format!("topic {name}"));
         }
-        // A command line in prose sits in backticks.
+        // A command line in prose sits in backticks, and each one runs.
         for span in body.split('`').skip(1).step_by(2) {
             if span.starts_with("fast-gate ") {
                 s.assert_runs(span, &format!("topic {name}, in prose"));
             }
         }
+        let bare = bare_command_lines(&body, &top_level(&catalog));
+        assert!(
+            bare.is_empty(),
+            "topic {name} names commands outside backticks: {bare:?}"
+        );
     }
+}
+
+/// The top-level command names.
+fn top_level(catalog: &serde_json::Value) -> Vec<String> {
+    catalog["commands"]
+        .as_array()
+        .expect("commands")
+        .iter()
+        .filter_map(|c| c["path"].as_str())
+        .filter(|p| !p.contains(' '))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Every `fast-gate <command>` or `fast-gate -<flag>` in prose outside backticks. Indented lines
+/// are example lines, which the test runs as they are.
+fn bare_command_lines(body: &str, commands: &[String]) -> Vec<String> {
+    let prose: String = body
+        .lines()
+        .filter(|l| !l.starts_with("  "))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let outside: Vec<&str> = prose.split('`').step_by(2).collect();
+    let joined = outside.join(" ");
+    let words: Vec<&str> = joined
+        .split_whitespace()
+        .map(|w| w.trim_end_matches(['.', ',', ';', ':']))
+        .collect();
+    words
+        .windows(2)
+        .filter(|w| {
+            w[0] == "fast-gate" && (w[1].starts_with('-') || commands.iter().any(|c| c == w[1]))
+        })
+        .map(|w| w.join(" "))
+        .collect()
+}
+
+#[test]
+fn a_bare_command_line_in_prose_is_found() {
+    let commands = vec!["home".to_owned()];
+    let found = bare_command_lines(
+        "Run fast-gate home status. `fast-gate home` is fine.\n  fast-gate home  example",
+        &commands,
+    );
+    assert_eq!(found, ["fast-gate home"]);
+    assert!(bare_command_lines("every fast-gate process", &commands).is_empty());
 }
 
 #[test]

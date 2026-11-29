@@ -232,6 +232,12 @@ fn help_is_for_where_the_parser_stopped() {
     );
     let (doc, _) = s.json(&["home", "--help", "status"]);
     assert_eq!(doc["entry"]["path"], "home");
+    let (doc, out) = s.json(&["-hV", "explain"]);
+    assert_eq!(code(&out), 0);
+    assert!(
+        doc.get("catalog").is_some(),
+        "clap acts on -h first: {doc:#}"
+    );
 }
 
 #[test]
@@ -282,6 +288,12 @@ fn a_reader_that_stops_after_one_line_ends_fast_gate_quietly() {
         if json {
             args.push("--json");
         }
+        let whole = s.run(&args);
+        assert!(
+            whole.stdout.len() >= 1024 * 1024,
+            "{args:?} printed only {} bytes, which a pipe may hold whole",
+            whole.stdout.len()
+        );
         let mut child = Command::new(env!("CARGO_BIN_EXE_fast-gate"))
             .args(&args)
             .current_dir(s.dir.path())

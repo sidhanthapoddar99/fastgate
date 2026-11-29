@@ -5,8 +5,10 @@ absolute path: an empty value, a relative one and one starting with an unexpande
 because each would split the shared state. It is created on first use, readable by its owner only.
 
 VERSION holds two numbers: the format the home was written in, and the oldest format that can still
-use it. A newer fast-gate that only adds raises the first, so older ones keep working; one that
-breaks raises the second, and older ones then refuse the home rather than misread it.
+use it. A newer fast-gate raises the first when it opens the home. The second stays 1: a breaking
+change never alters an existing file or folder, but uses new names beside the old, such as
+store-v2.sqlite, so every older fast-gate keeps working with what it knows. A fast-gate refuses only
+a home whose second number is newer than it.
 
 {HOME_LAYOUT}
 Each entry has one owner crate, named in parentheses, and only it writes there. Files are written to a
@@ -14,7 +16,7 @@ temporary name, flushed, then renamed, so a reader never sees half a file. A pro
 `project.id`, else one derived from the repository's git common folder, so every worktree of a repo
 shares it. Build folders stay beside each project, because the build tools expect them there.
 
-Repairs. fast-gate never deletes state and never advises it. fast-gate home status lists what is
+Repairs. fast-gate never deletes state and never advises it. `fast-gate home status` lists what is
 wrong as warnings and still describes the rest. To keep working while you look into a problem, point
 FASTGATE_HOME at a fresh folder. A lost or broken VERSION is repaired by restoring the two numbers
 the home was written in. An entry of the wrong kind, or a link below the home, is moved aside. A

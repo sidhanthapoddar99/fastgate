@@ -15,7 +15,7 @@ pub fn path_in_args(root: &Command, args: &[String]) -> Vec<String> {
         if word == "--" {
             break;
         }
-        if ["-h", "--help", "-V", "--version"].contains(&word.as_str()) {
+        if acts_at_once(cmd, word) {
             break;
         }
         if word.starts_with('-') {
@@ -33,6 +33,31 @@ pub fn path_in_args(root: &Command, args: &[String]) -> Vec<String> {
         }
     }
     path
+}
+
+/// Whether clap acts on help or version at `word` and stops: `-h`, `--help`, `-V`, `--version`, or
+/// a cluster of short flags such as `-hV` or `-qh` that reaches `h` or `V` before a letter that
+/// takes the rest of the cluster as its value.
+fn acts_at_once(cmd: &Command, word: &str) -> bool {
+    if word == "--help" || word == "--version" {
+        return true;
+    }
+    let Some(cluster) = word.strip_prefix('-').filter(|c| !c.starts_with('-')) else {
+        return false;
+    };
+    for c in cluster.chars() {
+        if c == 'h' || c == 'V' {
+            return true;
+        }
+        let takes_value = cmd
+            .get_arguments()
+            .find(|a| a.get_short() == Some(c))
+            .is_some_and(|a| a.get_action().takes_values());
+        if takes_value {
+            return false;
+        }
+    }
+    false
 }
 
 /// Whether `word`, a flag of `cmd`, takes its value as the next word: `--name value` or `-n value`,
@@ -75,5 +100,12 @@ mod tests {
         assert_eq!(at("fg -- home"), Vec::<String>::new());
         assert_eq!(at("fg --help home status"), Vec::<String>::new());
         assert_eq!(at("fg home -h status"), ["home"]);
+        assert_eq!(at("fg -hV home status"), Vec::<String>::new());
+        assert_eq!(at("fg home -Vh status"), ["home"]);
+        assert_eq!(
+            at("fg -ch home"),
+            ["home"],
+            "h is the value of -c, not help"
+        );
     }
 }
