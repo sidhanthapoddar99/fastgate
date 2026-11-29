@@ -442,11 +442,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_xfs_backed_9p_mount_cannot_hold_the_queue() {
+    fn the_queue_refuses_a_9p_mount_by_its_own_mount_id() {
         let table = b"10 1 0:5 / /backing rw - xfs /dev/part1 rw\n\
                       11 1 0:6 / /queue rw - 9p export rw\n";
         let error = require_local_mount(Path::new("/queue"), 11, &table[..])
-            .expect_err("9p is refused even when it reports XFS magic");
+            .expect_err("the queue mount ID points to 9p");
         assert_eq!(error.code.id, "FG8022");
         assert!(error.cause.contains("9p"), "{error}");
         require_local_mount(Path::new("/backing"), 10, &table[..]).expect("XFS mount");
@@ -496,6 +496,12 @@ mod tests {
     fn the_queue_refuses_a_real_mount_of_an_unlisted_kind() {
         let error = local(Path::new("/proc")).expect_err("procfs cannot hold the ledger");
         assert_eq!(error.code.id, "FG8022");
+        assert!(
+            error
+                .cause
+                .contains("filesystem type proc is not proven local"),
+            "{error}"
+        );
     }
 
     #[test]

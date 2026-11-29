@@ -1,4 +1,5 @@
 //! Stream captured output through a filter before any of its bytes reach the retained file.
+#[path = "capture/credentials.rs"]
 mod credentials;
 
 use credentials::secrets;

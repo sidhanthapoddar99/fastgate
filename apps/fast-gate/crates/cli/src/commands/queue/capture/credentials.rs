@@ -138,24 +138,26 @@ pub(super) fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
         .collect();
     let mut value_next = false;
     for arg in argv.iter().skip(1).map(|arg| arg.as_encoded_bytes()) {
+        let direct_header = header(arg);
         let joined = assignment(arg);
-        if let Some((key, value)) =
-            header(arg).or_else(|| joined.and_then(|(_, value)| header(value)))
-        {
-            header_values(&mut secrets, key, value);
-            value_next = false;
-            continue;
-        }
         if value_next {
             secrets.push(credential(arg).to_vec());
         }
         value_next = false;
-        if let Some((label, value)) = joined {
-            if sensitive(label) {
-                secrets.push(credential(value).to_vec());
+        // A direct header is an argument by itself. A labelled value can also be a header.
+        if direct_header.is_none() {
+            if let Some((label, value)) = joined {
+                if sensitive(label) {
+                    secrets.push(credential(value).to_vec());
+                }
+            } else if arg.starts_with(b"-") && sensitive(arg) {
+                value_next = true;
             }
-        } else if arg.starts_with(b"-") && sensitive(arg) {
-            value_next = true;
+        }
+        if let Some((key, value)) =
+            direct_header.or_else(|| joined.and_then(|(_, value)| header(value)))
+        {
+            header_values(&mut secrets, key, value);
         }
     }
     secrets.retain(|value| !value.is_empty());

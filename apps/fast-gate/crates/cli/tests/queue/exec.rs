@@ -330,6 +330,38 @@ fn queue_exec_keeps_command_arguments_and_printed_credentials_out_of_retained_lo
 }
 
 #[test]
+fn passwords_shaped_like_credential_headers_are_masked_in_the_retained_log() {
+    let s = sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--",
+        "sh",
+        "-c",
+        r#"printf 'joined: %s\nseparate: %s\nlabel: %s\nheader: %s\nprogress=%s\n' "${1#*=}" "$3" "${4#*=}" "${5#*: }" "$6""#,
+        "echo-passwords",
+        "--password=token:",
+        "--password",
+        "secret:",
+        "--db:password=synthetic-colon-label",
+        "--token: synthetic-dashed-header",
+        "complete",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["exec"]["output"].as_str().expect("log path");
+    let text = std::fs::read_to_string(log).expect("output");
+    assert_eq!(
+        text,
+        "joined: [redacted]\nseparate: [redacted]\nlabel: [redacted]\nheader: [redacted]\nprogress=complete\n"
+    );
+}
+
+#[test]
 fn a_nested_plain_exec_filters_a_credential_only_it_knows() {
     let s = sample();
     let bin = env!("CARGO_BIN_EXE_fast-gate");
