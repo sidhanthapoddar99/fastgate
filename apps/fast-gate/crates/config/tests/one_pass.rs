@@ -105,3 +105,59 @@ fn an_out_of_range_value_is_reported_once_and_not_as_missing() {
         "{err:?}"
     );
 }
+
+#[test]
+fn a_broken_project_file_does_not_stop_the_extra_json_being_checked() {
+    let s = Setup::new(
+        &[
+            ("fast-gate.toml", "[target.t\n"),
+            (
+                "fast-gate.extra.json",
+                "{\"defaults\": {\"tier\": \"warm\"}}",
+            ),
+        ],
+        &[],
+    );
+    let got = faults(&s);
+    assert_eq!(
+        got,
+        [
+            ("FG2003", "fast-gate.toml".into()),
+            ("FG2013", "fast-gate.extra.json".into())
+        ],
+        "{got:?}"
+    );
+}
+
+#[test]
+fn a_bad_schema_line_keeps_the_rest_of_its_part() {
+    let s = Setup::new(
+        &[
+            ("fast-gate.toml", TARGET),
+            (
+                "fast-gate.extra.json",
+                "{\"$schema\": 1, \"defaults\": {\"tier\": \"warm\"}}",
+            ),
+        ],
+        &[],
+    );
+    let got = faults(&s);
+    assert_eq!(
+        got,
+        [
+            ("FG2011", "fast-gate.extra.json".into()),
+            ("FG2013", "fast-gate.extra.json".into())
+        ],
+        "{got:?}"
+    );
+    let err = s.load(&[], &[]).expect_err("faults");
+    let keys: Vec<_> = err
+        .iter()
+        .map(|d| d.location.as_ref().and_then(|l| l.key.clone()))
+        .collect();
+    assert_eq!(
+        keys,
+        [Some("$schema".into()), Some("defaults.tier".into())],
+        "{err:?}"
+    );
+}

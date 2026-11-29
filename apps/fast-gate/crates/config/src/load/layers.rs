@@ -44,8 +44,23 @@ pub(super) fn global_layer(file: &Path, found: &mut Found) -> Option<Layer> {
 }
 
 /// The project file, its includes in merge order, and the extra JSON when there is one. A file
-/// that cannot be read is left out, and its faults are recorded.
+/// that cannot be read is left out, and its faults are recorded. The extra JSON's place does
+/// not depend on the project file, so it is read and checked even when that file is not.
 pub(super) fn project_layers(root: &Path, file: &Path, found: &mut Found) -> Vec<Layer> {
+    let mut layers = main_and_includes(root, file, found);
+    let extra = file.with_file_name(EXTRA_FILE);
+    if found.keep(present(&extra).map_err(|d| vec![*d])) == Some(true)
+        && let Some(tree) = read_json(root, &extra, found)
+    {
+        let tree = refuse_key(tree, "the extra JSON", &mut found.faults);
+        layers.push(file_layer(LayerKind::Extra, &extra, tree));
+    }
+    layers
+}
+
+/// The project file and its includes. The include globs are in the project file, so when it
+/// cannot be read there is no include to read either.
+fn main_and_includes(root: &Path, file: &Path, found: &mut Found) -> Vec<Layer> {
     let Some(main) = read_toml(root, file, found) else {
         return Vec::new();
     };
@@ -59,26 +74,20 @@ pub(super) fn project_layers(root: &Path, file: &Path, found: &mut Found) -> Vec
     found.add(diags);
     let mut layers = vec![file_layer(LayerKind::Project, file, main)];
     for inc in includes {
-        let part = read_toml(root, &inc, found).map(part_root);
-        if let Some(tree) = part.and_then(|p| found.keep(p.map_err(|d| vec![*d]))) {
+        let part = read_toml(root, &inc, found).and_then(|t| part_root(t, &mut found.faults));
+        if let Some(tree) = part {
             let tree = refuse_key(tree, "an included file", &mut found.faults);
             layers.push(file_layer(LayerKind::Include, &inc, tree));
         }
     }
-    let extra = file.with_file_name(EXTRA_FILE);
-    if found.keep(present(&extra).map_err(|d| vec![*d])) == Some(true)
-        && let Some(tree) = found.keep(read_json(root, &extra))
-    {
-        let tree = refuse_key(tree, "the extra JSON", &mut found.faults);
-        layers.push(file_layer(LayerKind::Extra, &extra, tree));
-    }
     layers
 }
 
-fn read_json(root: &Path, file: &Path) -> Result<Node, Vec<Diagnostic>> {
-    let text = std::fs::read_to_string(file).map_err(|e| vec![unreadable(file, &e)])?;
-    let tree = json_doc::parse(&text, &shown(root, file)).map_err(|d| vec![*d])?;
-    part_root(tree).map_err(|d| vec![*d])
+fn read_json(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
+    let text = std::fs::read_to_string(file).map_err(|e| vec![unreadable(file, &e)]);
+    let text = found.keep(text)?;
+    let tree = found.keep(json_doc::parse(&text, &shown(root, file)).map_err(|d| vec![*d]))?;
+    part_root(tree, &mut found.faults)
 }
 
 fn file_layer(kind: LayerKind, file: &Path, tree: Node) -> Layer {
@@ -90,9 +99,10 @@ fn file_layer(kind: LayerKind, file: &Path, tree: Node) -> Layer {
 }
 
 /// A part's top value, an include's or the extra JSON's, must be a table, checked before any
-/// merge, because anything else would replace the whole config. A top-level `$schema` string,
-/// for editors, is dropped.
-fn part_root(mut tree: Node) -> fast_gate_diag::Result<Node> {
+/// merge, because anything else would replace the whole config; such a part is left out. A
+/// top-level `$schema`, for editors, is dropped; one that is not a string is a fault, and the
+/// rest of the part still merges.
+fn part_root(mut tree: Node, faults: &mut Vec<Diagnostic>) -> Option<Node> {
     let Value::Table(table) = &mut tree.value else {
         let diag = Diagnostic::error(
             &codes::config::WRONG_TYPE,
@@ -101,7 +111,8 @@ fn part_root(mut tree: Node) -> fast_gate_diag::Result<Node> {
                 tree.value.kind()
             ),
         );
-        return Err(tree.source.place(diag, "").into());
+        faults.push(tree.source.place(diag, ""));
+        return None;
     };
     if let Some(entry) = table.entries.remove("$schema")
         && !matches!(entry.node.value, Value::String(_))
@@ -110,9 +121,9 @@ fn part_root(mut tree: Node) -> fast_gate_diag::Result<Node> {
             &codes::config::WRONG_TYPE,
             "`$schema`: expected a string, the schema's URL or path",
         );
-        return Err(entry.node.source.place(diag, "$schema").into());
+        faults.push(entry.node.source.place(diag, "$schema"));
     }
-    Ok(tree)
+    Some(tree)
 }
 
 /// Records `project` in a part as a fault, and leaves it out, so the rest of the part still
