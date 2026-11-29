@@ -5,10 +5,11 @@
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use crate::selection;
-use clap::{Arg, ArgMatches, Command};
+use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, ExitClass, codes::cli as cli_code, codes::lint as code};
 use fast_gate_findings::{Summary, report, sarif};
 use fast_gate_git::Repo;
+use fast_gate_home::{Home, ProjectId};
 use fast_gate_testcode::{Settings, run};
 use std::path::{Path, PathBuf};
 
@@ -25,7 +26,7 @@ pub const SPEC: Spec = Spec {
                 does: "Every test in the project against the rules: length, logic, real waits and shared state",
             },
             Example {
-                run: "fast-gate lint-tests --changed main --threads 2 --sarif tests.sarif --config fast-gate.toml --tier heavy --budget 1m",
+                run: "fast-gate lint-tests --changed main --threads 2 --sarif --config fast-gate.toml --tier heavy --budget 1m",
                 does: "Only the test files changed since the merge base with main, on two threads, with a SARIF log, from a named project file",
             },
         ],
@@ -36,10 +37,7 @@ pub const SPEC: Spec = Spec {
         related: &["check"],
         exit_codes: &[
             (0, "the scan finished; findings warn"),
-            (
-                2,
-                "a config error, an unknown ref, no merge base, or a refused SARIF destination",
-            ),
+            (2, "a config error, an unknown ref, or no merge base"),
             (
                 3,
                 "git failed, a test file could not be read, or the SARIF log could not be written",
@@ -86,9 +84,8 @@ fn command() -> Command {
         .arg(
             Arg::new("sarif")
                 .long("sarif")
-                .value_name("FILE")
-                .value_parser(clap::value_parser!(PathBuf))
-                .help("Also write the findings to FILE as SARIF 2.1.0, for code scanning"),
+                .action(ArgAction::SetTrue)
+                .help("Write a SARIF 2.1.0 report in this run's folder and print its path"),
         )
         .args(load_args())
 }
@@ -103,67 +100,40 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         }
         None => (repo.files()?, None),
     };
-    let sarif = m.get_one::<PathBuf>("sarif");
-    let config = loaded
-        .layers
-        .iter()
-        .filter_map(|layer| layer.file.as_deref())
-        .collect::<Vec<_>>();
-    if let Some(output) = sarif {
-        let destination = refuse_input_destination(
-            output,
-            &loaded.root,
-            &repo,
-            base.as_deref(),
-            &files,
-            &config,
-        )?;
-        existing_report(&destination)?;
-    }
     let threads = m.get_one::<u16>("threads").map_or_else(
         || std::thread::available_parallelism().map_or(1, usize::from),
         |n| usize::from(*n),
     );
-    let checked = check_and_report(&loaded.root, &files, &Settings::default(), threads)?;
-    if let Some(output) = sarif {
-        let destination = refuse_input_destination(
-            output,
-            &loaded.root,
-            &repo,
-            base.as_deref(),
-            &files,
-            &config,
-        )?;
-        write_sarif(&destination, &checked.1)?;
-    }
-    Ok(checked
-        .0
+    let results = [run::check(&run::Ctx {
+        root: &loaded.root,
+        files: &files,
+        settings: &Settings::default(),
+        threads,
+    })];
+    let (sarif_path, warnings) = if m.get_flag("sarif") {
+        let home = Home::open(&fast_gate_home::locate()?)?;
+        let project = match &loaded.config.project_id {
+            Some(id) => ProjectId::explicit(id)?,
+            None => ProjectId::from_git_common_dir(&repo.common_dir()?),
+        };
+        (
+            Some(write_sarif(&home, &project, &results)?),
+            home.warnings().to_vec(),
+        )
+    } else {
+        (None, Vec::new())
+    };
+    Ok(outcome(&results, sarif_path.as_deref())
         .field("root", &loaded.root)
         .field("base", base)
-        .diagnostics(loaded.warnings.clone()))
-}
-
-/// Runs the check and maps its evidence to the command's outcome in both output modes.
-fn check_and_report(
-    root: &Path,
-    files: &[String],
-    settings: &Settings,
-    threads: usize,
-) -> Result<(Outcome, [fast_gate_findings::UnitResult; 1]), Failure> {
-    let result = run::check(&run::Ctx {
-        root,
-        files,
-        settings,
-        threads,
-    });
-    let results = [result];
-    let doc = outcome(&results).diagnostics(report::problems(&results));
-    Ok((doc, results))
+        .diagnostics(report::problems(&results))
+        .diagnostics(loaded.warnings)
+        .diagnostics(warnings))
 }
 
 /// The run's text, summary and exit: failed on an error finding, could not run on a stopping
 /// problem.
-fn outcome(results: &[fast_gate_findings::UnitResult]) -> Outcome {
+fn outcome(results: &[fast_gate_findings::UnitResult], sarif: Option<&Path>) -> Outcome {
     let summary = Summary::of(results);
     let exit = match summary.exit() {
         None => Exit::Passed,
@@ -176,111 +146,45 @@ fn outcome(results: &[fast_gate_findings::UnitResult]) -> Outcome {
             format!("{} finding(s) of a rule set to fail", summary.errors),
         )
     });
-    Outcome::new()
-        .text(report::text(results, "lint-tests"))
+    let mut text = report::text(results, "lint-tests");
+    if let Some(path) = sarif {
+        text.push_str(&format!("SARIF report: {}\n", path.display()));
+    }
+    let outcome = Outcome::new()
+        .text(text)
         .field("summary", summary)
         .field("units", results)
         .exit(exit)
-        .diagnostics(failed)
+        .diagnostics(failed);
+    match sarif {
+        Some(path) => outcome.field("sarif", path),
+        None => outcome,
+    }
 }
 
-/// Resolve the output parent and refuse project source names before publication.
-fn refuse_input_destination(
-    file: &Path,
-    root: &Path,
-    repo: &Repo,
-    base: Option<&str>,
-    files: &[String],
-    config: &[&Path],
+/// Publish once into the fresh run folder and keep it for the caller.
+fn write_sarif(
+    home: &Home,
+    project: &ProjectId,
+    results: &[fast_gate_findings::UnitResult],
 ) -> Result<PathBuf, Failure> {
-    let failed = |why: &str| refused_destination(file, why);
-    let parent = file
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-        .canonicalize()
-        .map_err(|_| failed("has an unverified parent directory"))?;
-    let full = parent.join(file.file_name().ok_or_else(|| failed("has no filename"))?);
-    if repo.is_administration_path(&full)? {
-        return Err(failed("names a Git administration path"));
-    }
-    let root = root
-        .canonicalize()
-        .map_err(|_| failed("could not be compared to the project root"))?;
-    if let Ok(relative) = full.strip_prefix(&root) {
-        let relative = relative
-            .to_str()
-            .ok_or_else(|| failed("has an unverifiable project name"))?;
-        if repo
-            .protected_paths(base)?
-            .binary_search_by(|p| p.as_str().cmp(relative))
-            .is_ok()
-        {
-            return Err(failed("names a check input or tracked project path"));
-        }
-    }
-    let input = files
-        .iter()
-        .filter(|path| {
-            fast_gate_testcode::Lang::of(path).is_some_and(|lang| lang.is_test_code(path))
-        })
-        .any(|path| {
-            root.join(path) == full || root.join(path).canonicalize().ok().as_ref() == Some(&full)
-        });
-    if input
-        || config
-            .iter()
-            .any(|path| **path == full || path.canonicalize().ok().as_ref() == Some(&full))
-    {
-        return Err(failed("names a check input"));
-    }
-    Ok(full)
-}
-
-fn refused_destination(file: &Path, why: &str) -> Failure {
-    Failure::from(Diagnostic::error(
-        &cli_code::SARIF_DESTINATION,
-        format!("--sarif {} {why}", file.display()),
-    ))
-}
-
-fn existing_report(file: &Path) -> Result<bool, Failure> {
-    let refusal = || {
-        refused_destination(
-            file,
-            "must be absent or a regular fast-gate test-code SARIF report",
-        )
+    let dir = home.run_dir(project)?;
+    let path = dir.path().join("lint-tests.sarif");
+    let failed = |why| {
+        Failure::from(Diagnostic::error(
+            &cli_code::OUTPUT,
+            format!("the SARIF report could not be written: {why}"),
+        ))
     };
-    if !fast_gate_home::regular::absent_or_regular(file).map_err(|_| refusal())? {
-        return Ok(false);
+    if path.to_str().is_none() {
+        return Err(failed("the run path is not UTF-8".into()));
     }
-    match fast_gate_home::regular::open(file) {
-        Ok(None) => Ok(false),
-        Ok(Some(report))
-            if sarif::is_log_for(std::io::BufReader::new(&report), run::UNIT, run::TOOL) =>
-        {
-            Ok(true)
-        }
-        _ => Err(refusal()),
-    }
-}
-
-/// Writes the log whole or not at all, so a reader never takes part of one for the run.
-fn write_sarif(file: &Path, results: &[fast_gate_findings::UnitResult]) -> Result<(), Failure> {
-    let failed = |why: String| {
-        let cause = format!("--sarif {} could not be written: {why}", file.display());
-        Failure::from(Diagnostic::error(&cli_code::OUTPUT, cause))
-    };
     let text =
         serde_json::to_vec_pretty(&sarif::log(results)).map_err(|e| failed(e.to_string()))?;
-    if existing_report(file)? {
-        let _ = fast_gate_home::atomic::write(file, &text).map_err(|d| failed(d.cause.clone()))?;
-    } else {
-        let (created, _) =
-            fast_gate_home::atomic::create_new(file, &text).map_err(|d| failed(d.cause.clone()))?;
-        if !created {
-            return Err(refused_destination(file, "appeared before publication"));
-        }
+    let (created, _) = fast_gate_home::atomic::create_new(&path, &text)?;
+    if !created {
+        return Err(failed("the report already exists".into()));
     }
-    Ok(())
+    let _ = dir.keep();
+    Ok(path)
 }

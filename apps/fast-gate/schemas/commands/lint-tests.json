@@ -25,6 +25,10 @@
           ],
           "description": "The merge base the changes were counted from, with --changed."
         },
+        "sarif": {
+          "type": "string",
+          "description": "The report path in this run's folder, when --sarif was requested."
+        },
         "summary": {
           "$ref": "#/$defs/summary"
         },

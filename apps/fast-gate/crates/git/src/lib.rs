@@ -167,54 +167,19 @@ impl Repo {
         Ok(paths)
     }
 
-    /// Project paths in the index, HEAD or the comparison base, including deletions.
-    pub fn protected_paths(&self, base: Option<&str>) -> fast_gate_diag::Result<Vec<String>> {
-        let mut paths = self.tracked()?;
-        let head = self.git(&["rev-parse", "--verify", "--quiet", "HEAD"], &[1])?;
-        let head = (head.code == Some(0)).then(|| line(&head.stdout));
-        for id in head
-            .as_deref()
-            .into_iter()
-            .chain(base.filter(|base| Some(*base) != head.as_deref()))
-        {
-            let tree = self.git(&["ls-tree", "-r", "--name-only", "-z", id, "--"], &[])?;
-            paths.extend(
-                nul_paths(&tree.stdout)?
-                    .iter()
-                    .filter_map(|p| self.relative(p).map(String::from)),
-            );
-        }
-        paths.sort();
-        paths.dedup();
-        Ok(paths)
-    }
-
-    /// Tests a destination whose parent has already been made absolute and canonical.
-    pub fn is_administration_path(&self, destination: &Path) -> fast_gate_diag::Result<bool> {
-        if destination
-            .components()
-            .any(|component| component.as_os_str() == ".git")
-            || self.index.as_deref() == Some(destination)
-        {
-            return Ok(true);
-        }
+    /// The canonical Git directory shared by linked worktrees.
+    pub fn common_dir(&self) -> fast_gate_diag::Result<PathBuf> {
         let common = self.git(
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
             &[],
         )?;
-        let common = PathBuf::from(value(common.stdout, "the common git directory's path")?);
-        for path in [&self.git_dir, &common] {
-            let path = path.canonicalize().map_err(|e| {
-                fail(
-                    &codes::git::GIT_FAILED,
-                    format!("could not verify a git administration directory: {e}"),
-                )
-            })?;
-            if destination.starts_with(path) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let path = PathBuf::from(value(common.stdout, "the common git directory's path")?);
+        path.canonicalize().map_err(|e| {
+            fail(
+                &codes::git::GIT_FAILED,
+                format!("could not verify the common git directory: {e}"),
+            )
+        })
     }
 
     /// Every file under the project root that git tracks or would add, the untracked files its
