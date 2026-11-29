@@ -14,6 +14,19 @@ const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
+/// Checks the same directory open the cleanup walk needs before anything can write raw output.
+pub(super) fn probe(root: &Path) -> io::Result<()> {
+    let root = open(root, DIRECTORY, Mode::empty())?;
+    let directory = open_subdir(&root, c".")?;
+    let stat = fstat(&directory)?;
+    descriptor_reference(&directory, &stat).map_err(|why| {
+        io::Error::other(format!(
+            "cannot verify /proc/self/fd for owner access repair: {why}"
+        ))
+    })?;
+    Ok(())
+}
+
 /// Clears only producer directories. The caller has the run lock and has verified the claim.
 pub(super) fn clear_producers(path: &Path) -> io::Result<()> {
     let root = path

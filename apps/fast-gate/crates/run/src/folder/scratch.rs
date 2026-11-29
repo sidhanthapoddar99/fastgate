@@ -31,6 +31,15 @@ impl Scratch {
         run: &str,
         warnings: &mut Vec<Diagnostic>,
     ) -> fast_gate_diag::Result<Self> {
+        Self::start_with_probe(home, run, warnings, cleanup::probe)
+    }
+
+    fn start_with_probe(
+        home: &Path,
+        run: &str,
+        warnings: &mut Vec<Diagnostic>,
+        probe: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> fast_gate_diag::Result<Self> {
         let runtime = runtime_dir();
         let fallback = home.join("scratch");
         let (root, other) = match runtime_root(&runtime) {
@@ -48,6 +57,11 @@ impl Scratch {
         try_sweep(&other, warnings);
         let _serial = lock(&root.join(ROOT_LOCK), FlockArg::LockExclusive).map_err(cannot)?;
         sweep(&root, warnings).map_err(cannot)?;
+        probe(&root).map_err(|why| {
+            cannot(io::Error::other(format!(
+                "openat2 cleanup probe failed: {why}"
+            )))
+        })?;
         let path = root.join(run);
         std::fs::DirBuilder::new()
             .mode(0o700)
@@ -291,6 +305,33 @@ fn cannot(why: io::Error) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_openat2_refuses_the_run_before_it_has_scratch() {
+        let home = tempfile::tempdir().expect("home");
+        let fallback = private(&home.path().join("scratch")).expect("fallback scratch");
+        let stale = private(&fallback.join("previous-claim")).expect("previous run");
+        std::fs::write(stale.join(CLAIM), "").expect("previous claim");
+        let run = format!("no-openat2-{}", std::process::id());
+        let mut warnings = Vec::new();
+        let mut scratch = None;
+        let result = Scratch::start_with_probe(home.path(), &run, &mut warnings, |root| {
+            assert!(!stale.exists(), "recovery must precede admission");
+            scratch = Some(root.join(&run));
+            Err(rustix::io::Errno::NOSYS.into())
+        });
+        let Err(fault) = result else {
+            panic!("scratch was admitted without openat2");
+        };
+        assert_eq!(fault.exit_code(), 3);
+        assert!(fault.cause.contains("openat2 cleanup probe failed"));
+        assert!(
+            fault
+                .cause
+                .contains(&std::io::Error::from(rustix::io::Errno::NOSYS).to_string())
+        );
+        assert!(!scratch.expect("probe ran").exists());
+    }
 
     #[test]
     fn a_sweep_cannot_enter_while_the_owner_has_unlinked_the_run_lock() {
