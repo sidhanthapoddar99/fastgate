@@ -279,32 +279,56 @@ esac
 }
 
 #[test]
-fn launch_failure_and_timeout_are_not_run() {
-    let timeout = std::time::Duration::from_millis(500);
-    for (launchable, code) in [(false, "FG9002"), (true, "FG9005")] {
-        let p = ruff_project();
-        p.set(
-            "fake.sh",
-            r#"
+fn runner_failures_stop_the_whole_unit() {
+    let rows: [(&str, &str, fn() -> fast_gate_lint::UnitResult); 3] = [
+        ("missing launcher", "FG9002", || launch_result(false)),
+        ("timeout", "FG9005", || launch_result(true)),
+        ("late formatter chunk", "FG9004", late_formatter_result),
+    ];
+    let actual: Vec<_> = rows
+        .into_iter()
+        .map(|(case, code, run)| {
+            let result = run();
+            (
+                case,
+                code,
+                result.status(),
+                codes(&result)
+                    .iter()
+                    .map(|c| (*c).to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    for (case, expected, status, codes) in actual {
+        assert_eq!(
+            (status, codes),
+            (Status::NotRun, vec![expected.to_owned()]),
+            "{case}"
+        );
+    }
+}
+
+fn launch_result(launchable: bool) -> fast_gate_lint::UnitResult {
+    let p = ruff_project();
+    p.set(
+        "fake.sh",
+        r#"
 if [ "$1" = --version ]; then echo 'ruff 0.17.6'; exit 0; fi
 case "$*" in
   *--show-files*) echo pkg/a.py ;;
   *) exec sleep 30 ;;
 esac
 "#,
-        );
-        let mut unit = p.unit(Tool::Ruff, &["pkg"], &[]);
-        if !launchable {
-            unit.launcher = vec!["./absent-launcher".into()];
-        }
-        let result = p.run_limit(&unit, timeout);
-        assert_eq!(result.status(), Status::NotRun);
-        assert_eq!(codes(&result), [code]);
+    );
+    let mut unit = p.unit(Tool::Ruff, &["pkg"], &[]);
+    if !launchable {
+        unit.launcher = vec!["./absent-launcher".into()];
     }
+    p.run_limit(&unit, std::time::Duration::from_millis(500))
 }
 
-#[test]
-fn a_failure_in_a_late_formatter_chunk_stops_the_whole_unit() {
+fn late_formatter_result() -> fast_gate_lint::UnitResult {
     let mut p = Project::new(Tool::Oxfmt, &[]);
     for i in 0..500 {
         p.put(
@@ -325,8 +349,7 @@ printf 'Checking formatting...\n\nAll matched files use the correct format.\nFin
 "#);
     let result = p.run(&p.unit(Tool::Oxfmt, &["src"], &[]));
     assert!(p.calls().contains("answered "), "an early chunk ran");
-    assert_eq!(result.status(), Status::NotRun);
-    assert_eq!(codes(&result), ["FG9004"]);
+    result
 }
 
 #[test]
