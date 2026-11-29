@@ -86,6 +86,7 @@ pub(super) fn plan_for(
     let waiters: Vec<Waiter> = tickets
         .into_iter()
         .map(|ticket| {
+            let ticket = super::within::project_claim(ticket, scan)?;
             let held = if scan.holds.runs.contains(&ticket.run) {
                 Some(HoldBy::Run)
             } else if scan.holds.projects.contains(&ticket.who.project) {
@@ -99,14 +100,14 @@ pub(super) fn plan_for(
                 .filter_map(|d| bounds.get(d).cloned().flatten())
                 .collect();
             let served_ms = served.get(&ticket.who.project).copied().unwrap_or(0);
-            Waiter {
+            Ok(Waiter {
                 ticket,
                 held,
                 bounds,
                 served_ms,
-            }
+            })
         })
-        .collect();
+        .collect::<fast_gate_diag::Result<_>>()?;
     Ok(schedule::plan(
         &budget,
         machine,

@@ -229,13 +229,14 @@ pub fn plan(
         now_ms,
         budget.starve_after_ms,
     );
-    let mut room = Room::new(budget, machine, leases);
-    room.set_edit_waiting(
+    let room = Room::new(budget, machine, leases);
+    let mut kept: Vec<_> = leases.iter().filter_map(|l| l.lease.kept).collect();
+    let edits = || {
         waiters
             .iter()
             .filter(|w| w.held.is_none() && w.ticket.who.class == Class::Edit)
-            .map(|w| &w.ticket),
-    );
+            .map(|w| &w.ticket)
+    };
     let mut walk = Walk {
         room,
         ahead: None,
@@ -252,8 +253,21 @@ pub fn plan(
             continue;
         }
         place += 1;
-        let starved = order::starved(&w.ticket, now_ms, budget.starve_after_ms);
-        entries.push((w.ticket.run.clone(), walk.decide(w, starved, place)));
+        let policy = w.ticket.policy;
+        let candidate = policy
+            .map_or(*budget, |p| p.budget(machine))
+            .strictest(&kept);
+        walk.room.set_budget(candidate);
+        walk.room.set_edit_waiting(edits());
+        let starved = order::starved(&w.ticket, now_ms, candidate.starve_after_ms);
+        let verdict = walk.decide(w, starved, place);
+        if matches!(verdict, Verdict::Granted { .. })
+            && !w.ticket.ask.claims_only()
+            && let Some(p) = policy
+        {
+            kept.push(p.kept);
+        }
+        entries.push((w.ticket.run.clone(), verdict));
     }
     entries.append(&mut held);
     Plan { entries }

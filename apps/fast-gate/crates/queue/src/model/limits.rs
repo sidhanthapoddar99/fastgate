@@ -5,7 +5,7 @@ use crate::machine::Machine;
 use fast_gate_config::amount::{self, Amount, Unit};
 use fast_gate_config::global::Reserve;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// `[reserve]`, parsed. The config loader has already checked every form, so a parse failure
@@ -97,6 +97,32 @@ fn bad(key: &str, text: &str, why: &str) -> Box<Diagnostic> {
         &code::BAD_AMOUNT,
         format!("`{key}`: `{text}` is not valid: {why}"),
     ))
+}
+
+/// The resolved local reserve and lane of a waiting caller. Older tickets used the observer's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingPolicy {
+    pub kept: Kept,
+    pub edit_lane: u8,
+    pub starve_after_ms: u64,
+}
+
+impl WaitingPolicy {
+    pub fn budget(&self, machine: &Machine) -> Budget {
+        let threads = machine.threads.saturating_sub(self.kept.threads);
+        let memory = machine.memory_total.saturating_sub(self.kept.memory);
+        let lane = Amount::Percent(self.edit_lane.min(99));
+        Budget {
+            threads,
+            memory,
+            reserve_threads: self.kept.threads,
+            reserve_memory: self.kept.memory,
+            floor: self.kept.floor,
+            lane_threads: (lane.of(u64::from(threads)) as u32).min(threads.saturating_sub(1)),
+            lane_memory: lane.of(memory),
+            starve_after_ms: self.starve_after_ms,
+        }
+    }
 }
 
 /// What fast-gate may use on this machine: everything but the reserve.

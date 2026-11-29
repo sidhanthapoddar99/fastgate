@@ -41,7 +41,8 @@ pub fn order(
         .enumerate()
         .map(|(i, w)| {
             let t = &w.ticket;
-            let starved = starved(t, now_ms, starve_after_ms);
+            let age_limit = t.policy.map_or(starve_after_ms, |p| p.starve_after_ms);
+            let starved = starved(t, now_ms, age_limit);
             let key = Key {
                 fresh: !starved,
                 starved_at: if starved { t.asked_at_ms } else { 0 },

@@ -206,6 +206,12 @@ pub struct Ticket {
     /// asked in one millisecond go in the order they arrived. `0` from a writer that did not count.
     #[serde(default)]
     pub seq: u64,
+    /// The budget this waiter is allowed to accept, even when a different caller is planning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<super::WaitingPolicy>,
+    /// A zero-width claim belongs to this enclosing registration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Registration>,
     /// The features its readers must know to plan with it, from [`KNOWN_NEEDS`] for this version.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,

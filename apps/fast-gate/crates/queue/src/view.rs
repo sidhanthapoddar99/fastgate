@@ -90,7 +90,7 @@ impl Queue {
         drop(admission);
         let budget = crate::admit::budget(&self.limits, &machine, &scan.leases)?;
         let mut plan = plan(&self.limits, &machine, &scan, scan.tickets.clone(), &served)?;
-        if let Some(d) = scan.damaged.iter().find(|d| d.lease) {
+        if let Some(d) = scan.damaged.iter().find(|d| d.blocks_plan()) {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });
         }
         let now = now_ms();

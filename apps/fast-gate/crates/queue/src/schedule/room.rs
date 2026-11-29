@@ -9,7 +9,7 @@
 
 use super::{Live, Reason};
 use crate::machine::Machine;
-use crate::model::{Budget, Class, LockMode, Ticket};
+use crate::model::{Budget, Class, LockMode, Registration, Ticket};
 use std::collections::BTreeMap;
 
 /// Memory pressure, as `full avg10`, at or above which nothing new starts: a tenth of the time,
@@ -18,6 +18,9 @@ pub const PRESSURE_STOP: f64 = 10.0;
 
 #[derive(Debug, Clone)]
 pub struct Room {
+    budget: Budget,
+    other_threads: i64,
+    available: u64,
     /// Threads left after fast-gate's leases and the load outside it past the reserve.
     threads: i64,
     /// Threads left after fast-gate's leases alone.
@@ -35,7 +38,7 @@ pub struct Room {
     edit_narrow: usize,
     lane_memory: i64,
     /// A run that runs alone and holds a lease, granted in this plan or before.
-    alone: Option<crate::model::RunId>,
+    alone: Option<Registration>,
     /// Whether any run holds a lease, granted in this plan or before.
     busy: bool,
     /// The whole budget and its lane, with nothing held: the most room a run could ever find.
@@ -60,6 +63,9 @@ impl Room {
         let others_threads = others_threads(machine, leases);
         let over_threads = (others_threads - i64::from(budget.reserve_threads)).max(0);
         let mut room = Self {
+            budget: *budget,
+            other_threads: others_threads,
+            available: machine.memory_available,
             threads: i64::from(budget.threads) - held_threads - over_threads,
             ledger_threads: i64::from(budget.threads) - held_threads,
             memory: as_i64(budget.memory) - held_memory,
@@ -89,6 +95,36 @@ impl Room {
         room
     }
 
+    /// A different waiter may have a tighter budget. Keep all existing debits and rebase the
+    /// remaining resources onto its own policy plus every committed or projected grant's reserve.
+    pub fn set_budget(&mut self, next: Budget) {
+        let previous = self.budget;
+        let change = |old: u64, new: u64| as_i64(new) - as_i64(old);
+        let delta = change(u64::from(previous.threads), u64::from(next.threads));
+        let excess = |b: Budget| (self.other_threads - i64::from(b.reserve_threads)).max(0);
+        self.threads += delta + excess(previous) - excess(next);
+        self.ledger_threads += delta;
+        self.memory = self
+            .memory
+            .saturating_add(change(previous.memory, next.memory));
+        self.floor = as_i64(next.floor.max(next.reserve_memory));
+        self.lane_threads += change(
+            u64::from(previous.lane_threads),
+            u64::from(next.lane_threads),
+        );
+        self.lane_memory = self
+            .lane_memory
+            .saturating_add(change(previous.lane_memory, next.lane_memory));
+        self.lane_total = i64::from(next.lane_threads);
+        self.whole = (
+            i64::from(next.threads),
+            as_i64(next.memory),
+            i64::from(next.lane_threads),
+            as_i64(next.lane_memory),
+        );
+        self.budget = next;
+    }
+
     /// Sets the edit runs that wait in this plan, held ones left out.
     pub fn set_edit_waiting<'a>(&mut self, edits: impl Iterator<Item = &'a Ticket>) {
         let half = self.half_lane();
@@ -108,8 +144,12 @@ impl Room {
     /// The threads `t` gets, or why it waits. The floor is checked first, because below it
     /// nothing starts whatever the ledger says.
     pub fn fits(&self, t: &Ticket) -> Result<u32, Reason> {
-        if let Some(run) = &self.alone {
-            return Err(Reason::BehindAlone { run: run.clone() });
+        if let Some(alone) = &self.alone
+            && t.parent.as_ref() != Some(alone)
+        {
+            return Err(Reason::BehindAlone {
+                run: alone.run.clone(),
+            });
         }
         if t.ask.claims_only() {
             return self.claims_fit(t).map(|()| 0);
@@ -159,6 +199,7 @@ impl Room {
         let min = i64::from(t.ask.threads_min);
         threads >= min
             && memory >= as_i64(t.ask.memory)
+            && self.available.saturating_sub(self.floor as u64) >= t.ask.memory
             && self.share_fits(t).is_ok_and(|n| n >= min)
             && self
                 .slot_threads(t, i64::from(t.ask.threads_max))
@@ -268,9 +309,9 @@ impl Room {
     /// Takes a grant out of the room. Existing grants were already charged against both ledgers
     /// when this room was made.
     pub fn take(&mut self, t: &Ticket, threads: u32, memory: u64, new: bool) {
-        self.busy = true;
+        self.busy |= !t.ask.claims_only();
         if t.ask.alone {
-            self.alone = Some(t.run.clone());
+            self.alone = Some(t.registration());
         }
         let (threads, memory) = (i64::from(threads), as_i64(memory));
         if new {

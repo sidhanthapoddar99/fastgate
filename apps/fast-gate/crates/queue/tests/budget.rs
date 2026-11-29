@@ -127,6 +127,31 @@ fn a_live_lease_that_needs_what_this_version_does_not_know_holds_every_waiter() 
 }
 
 #[test]
+fn a_live_waiter_that_needs_an_unknown_rule_blocks_admission() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path(), 0);
+    let source = q
+        .admit(request("source", Class::Suite, GIB), Wait::No, &mut |_| {})
+        .expect("source ticket");
+    let mut future = source.record().ticket.clone();
+    future.run = RunId::new("future").expect("id");
+    future.needs = vec!["a-future-ordering-rule".into()];
+    let a = q.store.admission().expect("lock");
+    let _ticket = q.store.write_ticket(&a, &future).expect("waiter");
+    drop(a);
+    drop(source);
+    let d = q
+        .admit(
+            request("today", Class::Suite, GIB),
+            Wait::yes(),
+            &mut |_| panic!("unsupported ticket must return an error"),
+        )
+        .expect_err("planner cannot ignore the future ticket");
+    assert_eq!(d.code.id, fast_gate_diag::codes::queue::UNREADABLE_ENTRY.id);
+    assert!(d.cause.contains("a-future-ordering-rule"));
+}
+
+#[test]
 fn a_run_alone_lease_names_the_need_its_readers_must_know() {
     let dir = tempfile::tempdir().expect("temp");
     let q = queue(dir.path(), 0);

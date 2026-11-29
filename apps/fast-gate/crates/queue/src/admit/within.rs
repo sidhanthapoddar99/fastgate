@@ -7,9 +7,9 @@
 
 use super::{Queue, Request, Wait};
 use crate::lease::Lease;
-use crate::model::{Ask, Cap, LockMode, RunId, Slot};
+use crate::model::{self, Ask, Cap, LockMode, Registration, RunId, Slot, Ticket};
 use crate::schedule::Verdict;
-use crate::store::{LaunchRecord, Stage};
+use crate::store::Scan;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 
 impl Queue {
@@ -23,58 +23,97 @@ impl Queue {
         if req.ask.threads_min > outer.threads() || req.ask.memory > outer.memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
-        let held = outer.held_asks();
-        let claim = uncovered(&held, &req.ask, outer.threads())
+        let parent = outer.record().ticket.registration();
+        let seen = self.held_claims(&parent)?;
+        let held: Vec<_> = std::iter::once(&outer.record().ticket.ask)
+            .chain(&seen)
+            .collect();
+        let missing = uncovered(&held, &req.ask, outer.threads())
             .map_err(|lock| asks_more(&req, &outer, &format!("the lock `{lock}` exclusively")))?;
-        if claim.slots.is_empty() && claim.locks.is_empty() {
+        if missing.slots.is_empty() && missing.locks.is_empty() {
+            outer.set_covered_claims(seen);
             return Ok(outer);
         }
-        let (record, file) = self.claim(&outer, req.target, claim, wait, waiting)?;
-        outer.add_claim(record, file);
+        // Keep the full request in its ticket. Every planner subtracts the enclosing run's
+        // latest claims under the same lock that publishes a new one.
+        let wanted = uncovered(&[], &req.ask, outer.threads())
+            .map_err(|lock| asks_more(&req, &outer, &lock))?;
+        let request = claim_request(&outer, req.target, wanted);
+        let lease = self.take(request, Some(parent.clone()), wait, waiting)?;
+        let (_, file) = lease
+            .into_parts()
+            .ok_or_else(|| super::internal("a claim's lease came back without its file"))?;
+        outer.set_covered_claims(self.held_claims(&parent)?);
+        outer.hold_claim(file);
         Ok(outer)
+    }
+
+    fn held_claims(&self, parent: &Registration) -> fast_gate_diag::Result<Vec<Ask>> {
+        let _a = self.store.admission()?;
+        let scan = self.store.scan()?;
+        enclosing(&scan, parent)?;
+        Ok(parent_claims(&scan, parent).cloned().collect())
     }
 }
 
-impl Queue {
-    /// Takes `claim` as a lease of its own for the run `outer`, whose launch record follows the
-    /// enclosing run's slice, so the claim lives as long as the run.
-    fn claim(
-        &self,
-        outer: &Lease,
-        target: String,
-        claim: Ask,
-        wait: Wait,
-        waiting: &mut dyn FnMut(&Verdict),
-    ) -> fast_gate_diag::Result<(crate::model::Lease, crate::store::LeaseFile)> {
-        let who = &outer.record().ticket.who;
-        let request = Request {
-            run: RunId::generate(),
-            project: who.project.clone(),
-            worktree: who.worktree.clone(),
-            target,
-            class: who.class,
-            priority: who.priority,
-            ask: claim,
-            cap: Cap::default(),
-        };
-        let lease = self.take(request, wait, waiting)?;
-        let (record, file) = lease.into_parts().ok_or_else(|| {
-            Box::new(Diagnostic::error(
-                &fast_gate_diag::codes::cli::INTERNAL,
-                "a claim's lease came back without its file",
-            ))
-        })?;
-        let mut launch = LaunchRecord::admitted();
-        launch.stage = Stage::Running;
-        if let Some(enclosing) = self.store.launch_record(outer.run())? {
-            launch.slice = enclosing.slice;
-            launch.slice_dir = enclosing.slice_dir;
-            launch.group = enclosing.group;
-        }
-        let a = self.store.admission()?;
-        self.store.write_launch(&a, record.run(), &launch)?;
-        Ok((record, file))
+fn claim_request(outer: &Lease, target: String, ask: Ask) -> Request {
+    let who = &outer.record().ticket.who;
+    Request {
+        run: RunId::generate(),
+        project: who.project.clone(),
+        worktree: who.worktree.clone(),
+        target,
+        class: who.class,
+        priority: who.priority,
+        ask,
+        cap: Cap::default(),
     }
+}
+
+fn enclosing<'a>(
+    scan: &'a Scan,
+    parent: &Registration,
+) -> fast_gate_diag::Result<&'a model::Lease> {
+    scan.leases
+        .iter()
+        .map(|l| &l.lease)
+        .find(|l| l.run() == &parent.run && l.ticket.seq == parent.seq)
+        .ok_or_else(|| {
+            Box::new(Diagnostic::error(
+                &code::UNREADABLE_ENTRY,
+                format!(
+                    "enclosing run {} registration {} is not live",
+                    parent.run, parent.seq
+                ),
+            ))
+        })
+}
+
+fn parent_claims<'a>(scan: &'a Scan, parent: &'a Registration) -> impl Iterator<Item = &'a Ask> {
+    scan.leases
+        .iter()
+        .filter(move |l| l.lease.ticket.parent.as_ref() == Some(parent))
+        .map(|l| &l.lease.ticket.ask)
+}
+
+pub(super) fn project_claim(mut ticket: Ticket, scan: &Scan) -> fast_gate_diag::Result<Ticket> {
+    let Some(parent) = &ticket.parent else {
+        return Ok(ticket);
+    };
+    let outer = enclosing(scan, parent)?;
+    let held: Vec<_> = std::iter::once(&outer.ticket.ask)
+        .chain(parent_claims(scan, parent))
+        .collect();
+    ticket.ask = uncovered(&held, &ticket.ask, outer.grant.threads).map_err(|lock| {
+        Diagnostic::error(
+            &code::ASKS_MORE,
+            format!(
+                "run {} cannot upgrade enclosing run {}'s lock `{lock}`",
+                ticket.run, parent.run
+            ),
+        )
+    })?;
+    Ok(ticket)
 }
 
 /// The slots and locks `inner` asks for that the enclosing run's `held` asks, its own and the
@@ -97,7 +136,7 @@ fn uncovered(held: &[&Ask], inner: &Ask, threads: u32) -> Result<Ask, String> {
             .iter()
             .filter_map(|a| a.slots.get(name))
             .map(|s| s.taken(threads))
-            .sum();
+            .fold(0, u32::saturating_add);
         if need > have {
             let fixed = Slot {
                 count: need - have,

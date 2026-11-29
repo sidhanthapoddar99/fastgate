@@ -25,6 +25,26 @@ fn behind_starved(run: &str) -> Reason {
 }
 
 #[test]
+fn a_waiters_own_floor_does_not_spend_the_other_waiters_only_thread() {
+    use crate::model::{Kept, WaitingPolicy};
+    let m = Machine::fixed(2, 64 * GIB, 61 * GIB);
+    let mut strict = ticket("strict", "p", Class::Suite, (1, 1), 3, 0);
+    strict.policy = Some(WaitingPolicy {
+        kept: Kept {
+            threads: 1,
+            memory: 0,
+            floor: 60 * GIB,
+        },
+        edit_lane: 0,
+        starve_after_ms: 100,
+    });
+    let lax = ticket("lax", "q", Class::Suite, (1, 1), 3, 1_100);
+    let p = plan_now(&m, &[], vec![waiter(strict, 0), waiter(lax, 0)], 1_100);
+    assert!(matches!(reason(&p, "strict"), Reason::Floor { .. }));
+    assert_eq!(granted(&p), vec![("lax".into(), 1)], "{p:?}");
+}
+
+#[test]
 fn a_project_whose_run_just_ended_does_not_win_its_turn_again() {
     // 8 threads: the reserve leaves 6, the lane 1, so one suite of 4 fits at a time.
     let m = Machine::fixed(8, 128 * GIB, 128 * GIB);

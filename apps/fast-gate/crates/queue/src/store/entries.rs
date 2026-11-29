@@ -53,6 +53,16 @@ pub struct Damaged {
     pub run: String,
     pub lease: bool,
     pub why: String,
+    #[serde(skip)]
+    unknown_need: bool,
+}
+
+impl Damaged {
+    /// An unreadable lease hides capacity. A ticket whose feature is unknown hides how
+    /// it participates in the plan.
+    pub(crate) fn blocks_plan(&self) -> bool {
+        self.lease || self.unknown_need
+    }
 }
 
 /// Everything in the queue now.
@@ -91,7 +101,9 @@ impl Store {
     /// The lease at `path`, read through one descriptor, or `None` when it is gone.
     pub(crate) fn read_lease(&self, path: &Path) -> fast_gate_diag::Result<Option<Lease>> {
         match open(path)? {
-            Some(opened) => read_entry(&opened, path).map(Some),
+            Some(opened) => read_entry(&opened, path)
+                .map(Some)
+                .map_err(EntryError::diagnostic),
             None => Ok(None),
         }
     }
@@ -169,7 +181,12 @@ impl Store {
                 _ if is_new(&path) => {}
                 _ => match read_entry::<T>(&opened, &path) {
                     Ok(record) => out.push((path, record, opened.modified)),
-                    Err(d) => scan.damaged.push(damaged(&path, leases, &d.cause)),
+                    Err(e) => {
+                        let unknown_need = matches!(e, EntryError::Need(_));
+                        let mut fault = damaged(&path, leases, &e.diagnostic().cause);
+                        fault.unknown_need = unknown_need;
+                        scan.damaged.push(fault);
+                    }
                 },
             }
         }
@@ -186,6 +203,7 @@ fn damaged(path: &Path, lease: bool, why: &str) -> Damaged {
         run,
         lease,
         why: why.to_owned(),
+        unknown_need: false,
     }
 }
 
@@ -232,38 +250,55 @@ impl Named for Lease {
     }
 }
 
+enum EntryError {
+    Invalid(Box<Diagnostic>),
+    Need(Box<Diagnostic>),
+}
+
+impl EntryError {
+    fn diagnostic(self) -> Box<Diagnostic> {
+        match self {
+            Self::Invalid(d) | Self::Need(d) => d,
+        }
+    }
+}
+
 /// One live record, read through the descriptor its liveness was probed on. A record in another
 /// format, one that does not parse, or one that names another run than its file is FG8003.
-pub(crate) fn read_entry<T: DeserializeOwned + Format + Named>(
+fn read_entry<T: DeserializeOwned + Format + Named>(
     opened: &Opened,
     path: &Path,
-) -> fast_gate_diag::Result<T> {
-    let text = read(opened, path)?;
+) -> Result<T, EntryError> {
+    let text = read(opened, path).map_err(EntryError::Invalid)?;
     let unreadable = |why: String| {
         Box::new(Diagnostic::error(
             &code::UNREADABLE_ENTRY,
             format!("{} is alive but cannot be read: {why}", path.display()),
         ))
     };
-    let record: T = serde_json::from_slice(&text).map_err(|e| unreadable(e.to_string()))?;
+    let record: T = serde_json::from_slice(&text)
+        .map_err(|e| EntryError::Invalid(unreadable(e.to_string())))?;
     if record.format() != FORMAT {
-        return Err(unreadable(format!(
+        return Err(EntryError::Invalid(unreadable(format!(
             "it is in format {}, and this fast-gate reads format {FORMAT}",
             record.format()
-        )));
+        ))));
     }
     let known = crate::model::KNOWN_NEEDS;
     if let Some(need) = record.needs().iter().find(|n| !known.contains(&n.as_str())) {
-        return Err(unreadable(format!(
+        return Err(EntryError::Need(unreadable(format!(
             "it needs `{need}`, which this fast-gate does not know, so it cannot plan with it"
-        )));
+        ))));
     }
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or_default();
     if record.run().as_str() != stem {
-        return Err(unreadable(format!("it names run {}", record.run())));
+        return Err(EntryError::Invalid(unreadable(format!(
+            "it names run {}",
+            record.run()
+        ))));
     }
     Ok(record)
 }
@@ -335,6 +370,8 @@ mod tests {
                 bounds: Vec::new(),
                 asked_at_ms: 0,
                 seq: 0,
+                policy: None,
+                parent: None,
                 needs: Vec::new(),
             },
             grant: Grant {

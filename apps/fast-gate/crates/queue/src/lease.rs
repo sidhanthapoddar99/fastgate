@@ -40,7 +40,9 @@ pub struct Lease {
     pub(crate) file: Option<LeaseFile>,
     /// Slots and locks this process claimed under an enclosing run that did not hold them. Each is
     /// a lease of no threads and no memory, released with the run.
-    claims: Vec<(model::Lease, LeaseFile)>,
+    claim_files: Vec<LeaseFile>,
+    /// Claims of this registration already charged to the enclosing run.
+    covered_claims: Vec<model::Ask>,
     waited: Duration,
     /// The floor its command keeps while it runs; `None` for an enclosing run's lease.
     pub(crate) watch: Option<crate::launch::Watch>,
@@ -64,7 +66,8 @@ impl Lease {
             scopes: queue.scopes,
             record,
             file: Some(file),
-            claims: Vec::new(),
+            claim_files: Vec::new(),
+            covered_claims: Vec::new(),
             waited,
             watch: Some(watch),
         }
@@ -101,17 +104,16 @@ impl Lease {
         Some((self.record, self.file?))
     }
 
-    /// Adds a claim taken under this enclosing run.
-    /// What the run holds: its own ask, and each claim made for it in this process.
-    pub(crate) fn held_asks(&self) -> Vec<&model::Ask> {
-        std::iter::once(&self.record)
-            .chain(self.claims.iter().map(|(r, _)| r))
-            .map(|r| &r.ticket.ask)
-            .collect()
+    pub(crate) fn set_covered_claims(&mut self, claims: Vec<model::Ask>) {
+        self.covered_claims = claims;
     }
 
-    pub(crate) fn add_claim(&mut self, record: model::Lease, file: LeaseFile) {
-        self.claims.push((record, file));
+    pub(crate) fn hold_claim(&mut self, file: LeaseFile) {
+        self.claim_files.push(file);
+    }
+
+    fn held_asks(&self) -> impl Iterator<Item = &model::Ask> {
+        std::iter::once(&self.record.ticket.ask).chain(&self.covered_claims)
     }
 
     /// The variables a run's tools read their width from, and the lease's own name.
@@ -124,11 +126,14 @@ impl Lease {
         ];
         env.extend(WIDTH_ENV.iter().map(|v| ((*v).to_owned(), n.clone())));
         let threads = self.threads();
-        let slots: Vec<String> = self
-            .held_asks()
+        let mut slots = std::collections::BTreeMap::<&str, u32>::new();
+        for (name, slot) in self.held_asks().flat_map(|a| &a.slots) {
+            let count = slots.entry(name).or_default();
+            *count = count.saturating_add(slot.taken(threads));
+        }
+        let slots: Vec<_> = slots
             .into_iter()
-            .flat_map(|a| a.slots.iter())
-            .map(|(name, s)| format!("{name}={}", s.taken(threads)))
+            .map(|(name, n)| format!("{name}={n}"))
             .collect();
         if !slots.is_empty() {
             env.push((SLOTS_ENV.to_owned(), slots.join(",")));
@@ -186,7 +191,8 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
         scopes: queue.scopes,
         record,
         file: None,
-        claims: Vec::new(),
+        claim_files: Vec::new(),
+        covered_claims: Vec::new(),
         waited: Duration::ZERO,
         watch: None,
     }))

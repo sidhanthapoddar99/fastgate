@@ -3,16 +3,18 @@
 
 mod estimate;
 mod plan;
+mod validate;
 mod within;
 
 use plan::above_bound;
 pub(crate) use plan::budget;
 pub use plan::plan;
+use validate::{check_ask, never_starts};
 
 use crate::lease::{self, Lease};
 use crate::machine::{self, Machine};
 use crate::model::{self, Ask, Cap, Class, Grant, Limits, Priority, RunId, Ticket, Who, now_ms};
-use crate::schedule::{self, Bound, HoldBy, Plan, Verdict, Waiter};
+use crate::schedule::{Bound, HoldBy, Plan, Verdict, Waiter};
 use crate::store::{Admission, Scan, Store, TicketFile};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use std::path::PathBuf;
@@ -149,19 +151,24 @@ impl Queue {
         check_ask(&req.ask)?;
         match lease::inherited(self)? {
             Some(outer) => self.within(outer, req, wait, waiting),
-            None => self.take(req, wait, waiting),
+            None => self.take(req, None, wait, waiting),
         }
     }
 
     /// Waits in the queue for `req`'s own lease.
-    pub(crate) fn take(
+    fn take(
         &self,
         req: Request,
+        parent: Option<model::Registration>,
         wait: Wait,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<Lease> {
         let started = Instant::now();
         let mut own = self.ticket(req)?;
+        own.parent = parent;
+        if own.parent.is_some() {
+            own.bounds.clear();
+        }
         let mut file: Option<TicketFile> = None;
         let admission = self.store.admission()?;
         self.register(&admission, &own.run)?;
@@ -228,6 +235,7 @@ impl Queue {
                 let t = ticket
                     .take()
                     .ok_or_else(|| internal("a ticket was granted twice"))?;
+                let t = within::project_claim(t, &scan)?;
                 let floors = scan.leases.iter().filter_map(|l| l.lease.kept);
                 let floor = floors.map(|k| k.floor).max().unwrap_or(0);
                 let lease = self.grant(a, (t, threads, memory), floor, started, file.take())?;
@@ -287,6 +295,12 @@ impl Queue {
             bounds: self.bounds()?,
             asked_at_ms: now_ms(),
             seq: 0,
+            policy: Some(model::WaitingPolicy {
+                kept: budget.kept(),
+                edit_lane: self.limits.edit_lane,
+                starve_after_ms: budget.starve_after_ms,
+            }),
+            parent: None,
             needs: Vec::new(),
         };
         match never_starts(too_wide, &budget, &machine, &ticket)? {
@@ -326,7 +340,7 @@ impl Queue {
         tickets.push(own.clone());
         let machine = self.measured(a, &mut scan)?;
         let served = self.store.served(a)?;
-        if let Some(d) = scan.damaged.iter().find(|d| d.lease) {
+        if let Some(d) = scan.damaged.iter().find(|d| d.blocks_plan()) {
             return Err(Box::new(Diagnostic::error(
                 &code::UNREADABLE_ENTRY,
                 format!("run {} cannot be read: {}", d.run, d.why),
@@ -354,6 +368,7 @@ impl Queue {
         file: Option<TicketFile>,
     ) -> fast_gate_diag::Result<Lease> {
         let kept = self.limits.budget(&self.machine()?)?.kept();
+        let ticket_kept = ticket.parent.is_none().then_some(kept);
         let record = model::Lease {
             ticket,
             grant: Grant {
@@ -361,29 +376,23 @@ impl Queue {
                 memory,
                 at_ms: now_ms(),
             },
-            kept: Some(kept),
+            kept: ticket_kept,
         };
-        let held = self.store.write_lease(admission, &record)?;
+        let held = if let Some(parent) = &record.ticket.parent {
+            let mut launch = self.store.registered_launch(parent)?;
+            launch.registered = Some(record.ticket.seq);
+            launch.ack = None;
+            self.store
+                .write_lease_with_launch(admission, &record, &launch)?
+        } else {
+            self.store.write_lease(admission, &record)?
+        };
         if !record.ticket.ask.claims_only() {
             self.store.serve(admission, &record.ticket.who.project)?;
         }
         drop(file);
         let floor = floor.max(kept.floor);
         Ok(Lease::held(self, record, held, started.elapsed(), floor))
-    }
-}
-
-/// Why `t` could never start: wider than its caller may run, past the whole budget, or above a
-/// cgroup's limit; `None` when it can.
-fn never_starts(
-    too_wide: Option<String>,
-    budget: &model::Budget,
-    machine: &Machine,
-    t: &Ticket,
-) -> fast_gate_diag::Result<Option<String>> {
-    match too_wide.or_else(|| schedule::never_fits(budget, machine, t)) {
-        Some(why) => Ok(Some(why)),
-        None => above_bound(t),
     }
 }
 
@@ -410,38 +419,6 @@ fn would_wait(run: &RunId, v: &Verdict) -> Box<Diagnostic> {
         )
         .note(format!("place {place}")),
     )
-}
-
-/// Checks an ask before it reaches the queue: a library caller gets the same checks as the command
-/// line.
-fn check_ask(ask: &Ask) -> fast_gate_diag::Result<()> {
-    let why = if ask.threads_min == 0 {
-        Some("it asks for no threads at least; ask for one or more".to_owned())
-    } else if ask.threads_max < ask.threads_min {
-        Some(format!(
-            "it asks for {} to {} threads; the most must not be below the least",
-            ask.threads_min, ask.threads_max
-        ))
-    } else if ask.memory == 0 {
-        Some("it asks for no memory".to_owned())
-    } else {
-        ask.slots
-            .iter()
-            .find(|(_, slot)| slot.taken(ask.threads_min) > slot.capacity)
-            .map(|(name, slot)| {
-                format!(
-                    "it asks for {} of the slot `{name}` at {} threads, which holds {}: it \
-                     could never start",
-                    slot.taken(ask.threads_min),
-                    ask.threads_min,
-                    slot.capacity
-                )
-            })
-    };
-    match why {
-        Some(why) => Err(Box::new(Diagnostic::error(&code::BAD_ASK, why))),
-        None => Ok(()),
-    }
 }
 
 fn cancelled(run: &RunId) -> Box<Diagnostic> {
