@@ -659,16 +659,22 @@ fn a_populated_group_without_an_anchor_stays_charged_until_empty() {
     let q = helper::queue(dir.path());
     let req = || helper::request("ambiguous", "p", Class::Suite, 6);
     let lease = q.admit(req(), Wait::No, &mut |_| {}).expect("lease");
-    let mut leader = std::process::Command::new("sh")
-        .args(["-c", "sleep 60 & echo $! > member; read unused"])
-        .stdin(std::process::Stdio::piped())
+    let mut leader = std::process::Command::new("sleep")
+        .arg("60")
         .process_group(0)
-        .current_dir(dir.path())
         .spawn()
         .map(helper::Kid)
         .expect("leader");
-    let member = procs::pin(await_line(&dir.path().join("member"))).expect("member");
     let leader_id = leader.0.id();
+    // Reap both children ourselves. An exited orphan may still hold the group until
+    // its adopter reaps it, even after its pidfd says it exited.
+    let mut member = std::process::Command::new("sleep")
+        .arg("60")
+        .process_group(i32::try_from(leader_id).expect("group ID"))
+        .spawn()
+        .map(helper::Kid)
+        .expect("member");
+    let member_fd = procs::pin(member.0.id()).expect("member identity");
     let start = procs::start_of(leader_id).expect("identity");
     let path = q.store.lease_path(lease.run()).with_extension("run");
     let a = q.store.admission().expect("lock");
@@ -687,12 +693,9 @@ fn a_populated_group_without_an_anchor_stays_charged_until_empty() {
         .cancel(lease.run())
         .expect_err("the group has no verifiable member");
     let view = q.snapshot().expect("status");
-    let alive = procs::exited_within(&member, Duration::ZERO);
-    rustix::process::pidfd_send_signal(&member, rustix::process::Signal::KILL).expect("cleanup");
-    assert_eq!(
-        procs::exited_within(&member, Duration::from_secs(4)),
-        Ok(true)
-    );
+    let alive = procs::exited_within(&member_fd, Duration::ZERO);
+    member.0.kill().expect("member exits");
+    member.0.wait().expect("member reaped");
     assert_eq!(
         alive,
         Ok(false),
