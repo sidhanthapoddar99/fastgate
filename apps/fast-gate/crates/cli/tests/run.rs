@@ -405,3 +405,42 @@ command = ["sh", "-c", "echo 'https://public.example/some/path' 'https://user:fi
     assert!(kept.contains("https://user:[redacted]@a.example"));
     assert!(kept.contains("https://user:[redacted]@b.example"));
 }
+
+#[test]
+fn a_url_before_a_shell_separator_and_urls_discovered_in_output_are_masked() {
+    let sample = Sample::new();
+    let settings = r#"
+[target.t]
+runner = "command"
+command = ["sh", "-c", "echo https://user:configuredPass71@configured.invalid;EMAIL=reader@example.invalid; echo ${UPSTREAM:-https://user:defaultPass82@fallback.invalid}; cat producer-urls.txt"]
+"#;
+    std::fs::write(sample.dir.path().join("fast-gate.toml"), settings).expect("config");
+    std::fs::write(
+        sample.dir.path().join("producer-urls.txt"),
+        "configuredPass71\ndefaultPass82\nfrom the tool: https://user:produced;raw'Pass@produced.invalid\n\
+         https://build.example:8443;notify=ops@example.test\n",
+    )
+    .expect("producer data");
+    let (doc, out) = sample.json(&["run"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let log = doc["targets"][0]["log"].as_str().expect("log");
+    let kept = std::fs::read_to_string(log).expect("read");
+    assert!(
+        !kept.contains("configuredPass71"),
+        "configured password retained"
+    );
+    assert!(
+        !kept.contains("produced;raw'Pass"),
+        "producer password retained"
+    );
+    assert!(kept.lines().any(|line| line == "[redacted]"));
+    assert!(kept.contains("https://user:[redacted]@configured.invalid"));
+    assert!(
+        !kept.contains("defaultPass82"),
+        "shell default password retained"
+    );
+    assert!(kept.contains("https://user:[redacted]@fallback.invalid"));
+    // A bare endpoint and email assignment can also be a valid userinfo password.
+    assert!(kept.contains("https://build.example:[redacted]@example.test"));
+    assert!(kept.contains("https://user:[redacted]@produced.invalid"));
+}

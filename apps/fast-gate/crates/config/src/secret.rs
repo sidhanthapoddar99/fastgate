@@ -1,6 +1,8 @@
 //! Which variables hold secrets, one rule for every place that shows a value: the logs and the
 //! terminal of a run, and the config views. People without that access read all of them.
 
+use std::ops::Range;
+
 /// Words in a variable's name that mark its value as a secret.
 const SECRET_WORDS: [&str; 9] = [
     "TOKEN",
@@ -30,45 +32,60 @@ pub fn url_password(value: &str) -> Option<&str> {
 
 /// The userinfo password in every URL within an environment value, filter or argument.
 pub fn url_passwords(value: &str) -> impl Iterator<Item = &str> {
-    value.match_indices("://").filter_map(|(at, _)| {
-        let before_scheme = value[..at]
+    url_password_ranges(value).map(|span| &value[span])
+}
+
+fn url_password_ranges(text: &str) -> impl Iterator<Item = Range<usize>> {
+    text.match_indices("://").filter_map(|(scheme_end, _)| {
+        let before_scheme = text[..scheme_end]
             .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-        let authority = value[at + 3..]
+        let scheme = text[before_scheme.len()..scheme_end]
+            .trim_start_matches(|c: char| !c.is_ascii_alphabetic());
+        if scheme.is_empty() {
+            return None;
+        }
+        // Shell expansions can put a modifier such as `:-` straight before the scheme.
+        let before_scheme = &text[..scheme_end - scheme.len()];
+        let start = scheme_end + 3;
+        let authority = text[start..]
             .split(|c: char| {
-                c.is_whitespace() || matches!(c, '/' | '?' | '#' | '<' | '>' | '"' | '`')
+                c.is_whitespace() || matches!(c, '/' | '?' | '#' | '<' | '>' | '"' | '`' | '|')
             })
             .next()?;
-        // An apostrophe inside userinfo is legal. Once the userinfo has ended,
-        // the closing shell quote bounds the URL before any adjacent assignment.
-        let authority = if before_scheme.ends_with('\'')
-            && let Some((userinfo, host)) = authority.split_once('@')
-            && let Some(end) = host.find('\'')
-        {
-            &authority[..userinfo.len() + 1 + end]
-        } else {
-            authority
-        };
-        authority_password(authority)
+        // A shell separator after the userinfo ends this URL before any adjacent assignment.
+        // Inside userinfo, semicolons, ampersands and apostrophes can belong to the password.
+        let (first_userinfo, host_and_tail) = authority.split_once('@')?;
+        let quoted = before_scheme.ends_with(['\'', '"']);
+        let host_end = host_and_tail.find(|c| {
+            c == '='
+                || (!quoted && matches!(c, ';' | '&' | '(' | ')'))
+                || (before_scheme.ends_with('\'') && c == '\'')
+        });
+        let authority = host_end.map_or(authority, |end| {
+            &authority[..first_userinfo.len() + 1 + end]
+        });
+        let (userinfo, _) = authority.rsplit_once('@')?;
+        let (user, password) = userinfo.split_once(':')?;
+        let password_start = start + user.len() + 1;
+        (!password.is_empty()).then_some(password_start..password_start + password.len())
     })
 }
 
-fn authority_password(authority: &str) -> Option<&str> {
-    let (user, _) = authority.rsplit_once('@')?;
-    let (_, password) = user.split_once(':')?;
-    (!password.is_empty()).then_some(password)
-}
-
-/// Masks every original occurrence of the nonempty values, ordered longest first.
+/// Masks URL passwords and each occurrence of the nonempty values, ordered longest first.
 /// Preserves existing markers and covers overlapping secrets in one pass.
 pub fn mask_values(text: &str, values: &[impl AsRef<str>]) -> String {
-    if values.is_empty() {
+    let mut passwords = url_password_ranges(text).peekable();
+    if values.is_empty() && passwords.peek().is_none() {
         return text.to_owned();
     }
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
-    let mut span: Option<std::ops::Range<usize>> = None;
+    let mut span: Option<Range<usize>> = None;
     for (at, _) in text.char_indices() {
-        let len = masked_len(&text[at..], values);
+        let url_len = passwords
+            .next_if(|password| password.start == at)
+            .map_or(0, |password| password.len());
+        let len = masked_len(&text[at..], values).max(url_len);
         if len == 0 {
             continue;
         }
