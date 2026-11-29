@@ -218,3 +218,70 @@ fn disappeared_psi_refuses_new_starts_even_from_a_fresh_store_handle() {
     std::fs::write(&file, "full avg10=1.25 avg60=0.00 avg300=0.00 total=8\n").expect("resumed");
     assert_eq!(allowed(&fresh).expect("can start again"), Some(1.25));
 }
+
+#[test]
+fn a_live_group_without_an_anchor_stays_charged_without_blocking_the_floor() {
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+
+    let dir = tempfile::tempdir().expect("fixture");
+    let (queue, watch) = queue(dir.path());
+    let (_older, older, _) = running(&queue, dir.path(), "older");
+    let (newer_lease, newer, _) = running(&queue, dir.path(), "orphan");
+    let store = &queue.store;
+    let mut supervisor = Command::new("sleep")
+        .arg("15")
+        .process_group(0)
+        .spawn()
+        .expect("owned supervisor");
+    let leader = supervisor.id();
+    let mut member = Command::new("sleep")
+        .arg("15")
+        .process_group(leader as i32)
+        .spawn()
+        .expect("owned member");
+    let born = procs::start_of(leader).expect("supervisor start time");
+    let a = store.admission().expect("admission");
+    let mut record = store.registered_launch(&newer).expect("launch");
+    record.slice_dir = None;
+    record.supervisor = Some((leader, born));
+    record.group = record.supervisor;
+    // Neither the launcher acknowledgement nor the witness records the surviving member.
+    store
+        .write_launch(&a, &newer.run, &record)
+        .expect("fallback launch");
+    drop(a);
+
+    memory(&watch, 512 << 10);
+    assert_eq!(store.memory_stop(&older, &watch).expect("elect"), None);
+    assert!(matches!(store.memory_state().expect("decision"),
+        Retirement::Stopping { victim, .. } if victim == newer));
+    supervisor.kill().expect("kill owned supervisor");
+    supervisor.wait().expect("reap");
+    drop(newer_lease);
+
+    assert_eq!(store.memory_stop(&older, &watch).expect("recover"), None);
+    let unverified = store.memory_state().expect("decision");
+    // When memory recovered, no other work should be stopped.
+    memory(&watch, 100 << 20);
+    let warm = store.memory_stop(&older, &watch).expect("re-read memory");
+    memory(&watch, 512 << 10);
+    let next = store
+        .memory_stop(&older, &watch)
+        .expect("elect a verified victim");
+    let charged = store
+        .scan()
+        .expect("live leases")
+        .leases
+        .iter()
+        .any(|entry| entry.lease.ticket.registration() == newer);
+    let survived = member.try_wait().expect("observe member").is_none();
+    let _ = member.kill();
+    member.wait().expect("reap fixture");
+
+    assert!(matches!(unverified, Retirement::Watching));
+    assert_eq!(warm, None);
+    assert!(next.is_some_and(|why| why.contains("machine memory low")));
+    assert!(charged, "the orphan still holds its lease");
+    assert!(survived, "recovery signalled a member it could not verify");
+}

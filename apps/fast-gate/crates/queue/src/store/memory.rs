@@ -1,12 +1,15 @@
 //! Serialize memory retirements under admission. Work that survived the last retirement only gets
-//! another decision after that run's tree is gone and the machine has been sampled again.
+//! another decision after retirement finishes or loses ownership proof, and memory is sampled again.
 
 use super::open::read_small;
 use super::{LaunchRecord, Presence, Stage, Store, io};
 use crate::launch::Watch;
+use crate::machine::{group, members, procs};
 use crate::model::{Lease, Registration};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
+use rustix::process::Signal;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 const FILE: &str = "memory-retirement.json";
 const LOW: &str = "machine memory low";
@@ -33,13 +36,19 @@ enum Retirement {
     },
 }
 
+enum Orphan {
+    Gone,
+    Retiring,
+    UnverifiedGroup,
+}
+
 impl Retirement {
     fn victim(&self) -> Option<(&str, &Registration, &str)> {
         match self {
             Self::Watching => None,
-            Self::Stopping { boot, victim, why } | Self::Recovering { boot, victim, why } => {
-                Some((boot, victim, why))
-            }
+            Self::Stopping { boot, victim, why }
+            | Self::Recovering { boot, victim, why }
+            | Self::UnverifiedGroup { boot, victim, why } => Some((boot, victim, why)),
         }
     }
 }
@@ -94,10 +103,17 @@ impl Store {
                             why: why.to_owned(),
                         })?;
                     }
-                    // A failed probe or unverified tree keeps the same retirement pending.
-                    // Never make another launcher stop its own work because recovery failed.
-                    if self.retire_orphan(victim, &record).unwrap_or(true) {
-                        return Ok(None);
+                    match self.retire_orphan(victim, &record) {
+                        Ok(Orphan::Gone) => {}
+                        Ok(Orphan::UnverifiedGroup) => {
+                            // Group presence keeps the lease charged. Release only the
+                            // retirement decision so the next poll takes a fresh sample.
+                            self.write_memory_state(&Retirement::Watching)?;
+                            return Ok(None);
+                        }
+                        // A failed probe keeps the retirement pending. Never make another
+                        // launcher stop its own run because recovery failed.
+                        Ok(Orphan::Retiring) | Err(_) => return Ok(None),
                     }
                 }
                 Ok(None) => {}
@@ -158,6 +174,9 @@ impl Store {
             if crate::launch::acknowledged_end(self, &victim.run, victim.seq, ack) {
                 continue;
             }
+            if launch.slice_dir.is_none() && !self.can_retire_group(&victim, &launch) {
+                continue;
+            }
             return Ok(Retirement::Stopping {
                 boot: super::boot_id()?.to_owned(),
                 victim,
@@ -187,8 +206,7 @@ impl Store {
         let Some(record) = self.retirement_record(victim).map_err(|_| ())? else {
             return Ok(None);
         };
-        let (pid, born) = record.supervisor.ok_or(())?;
-        match crate::machine::procs::running(pid, born) {
+        match supervisor_running(&record) {
             Ok(false) => Ok(Some(record)),
             Ok(true) | Err(_) => Err(()),
         }
@@ -210,29 +228,54 @@ impl Store {
         Ok(Some(record))
     }
 
+    fn can_retire_group(&self, victim: &Registration, record: &LaunchRecord) -> bool {
+        let Some((leader, _)) = record.group else {
+            return false;
+        };
+        match supervisor_running(record) {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(_) => return false,
+        }
+        self.recorded_members(victim, record).is_ok_and(|known| {
+            known
+                .into_iter()
+                .any(|anchor| group::anchor_alive(leader, anchor) == Ok(true))
+        })
+    }
+
+    fn recorded_members(
+        &self,
+        victim: &Registration,
+        record: &LaunchRecord,
+    ) -> std::result::Result<BTreeMap<u32, u64>, String> {
+        let ack = record
+            .ack
+            .as_deref()
+            .ok_or("the launch has no acknowledgement")?;
+        let child = crate::launch::acknowledged_process(self, victim, ack)?;
+        let mut known = group::anchors(&self.dir("launch").join(ack))?;
+        known.extend(child);
+        Ok(known)
+    }
+
     fn retire_orphan(
         &self,
         victim: &Registration,
         record: &LaunchRecord,
-    ) -> std::result::Result<bool, String> {
-        use crate::machine::{group, members, procs};
-        use rustix::process::Signal;
-
+    ) -> std::result::Result<Orphan, String> {
         match (&record.slice_dir, &record.slice, record.group) {
             (Some(dir), Some(name), _)
                 if crate::scope::Slice::from_dir(dir).is_some_and(|s| s.name == *name) =>
             {
                 members::signal(dir, Signal::KILL, None)?;
-                Ok(record.presence() != Presence::Absent)
+                Ok(match record.presence() {
+                    Presence::Absent => Orphan::Gone,
+                    Presence::Present | Presence::Unknown(_) => Orphan::Retiring,
+                })
             }
             (None, _, Some((leader, _))) => {
-                let ack = record
-                    .ack
-                    .as_deref()
-                    .ok_or("the launch has no acknowledgement")?;
-                let child = crate::launch::acknowledged_process(self, victim, ack)?;
-                let mut known = group::anchors(&self.dir("launch").join(ack))?;
-                known.extend(child);
+                let known = self.recorded_members(victim, record)?;
                 let mut reached = false;
                 for (&pid, &born) in &known {
                     if group::stop_anchored(leader, (pid, born))? {
@@ -244,11 +287,17 @@ impl Store {
                 for (pid, born) in known {
                     reached |= procs::signal_identity(pid, born, Signal::KILL)?;
                 }
-                match record.presence() {
-                    Presence::Absent => Ok(reached),
-                    Presence::Present if !reached => group::has_live_members(leader),
-                    Presence::Present | Presence::Unknown(_) => Ok(true),
-                }
+                Ok(match record.presence() {
+                    Presence::Absent if !reached => Orphan::Gone,
+                    Presence::Present if !reached => {
+                        if group::has_live_members(leader)? {
+                            Orphan::UnverifiedGroup
+                        } else {
+                            Orphan::Gone
+                        }
+                    }
+                    _ => Orphan::Retiring,
+                })
             }
             _ => Err("the elected run has no verified tree".into()),
         }
@@ -344,6 +393,13 @@ impl Store {
         let _ = fast_gate_home::atomic::write(&path, &text)?;
         Ok(())
     }
+}
+
+fn supervisor_running(record: &LaunchRecord) -> std::result::Result<bool, String> {
+    let (pid, born) = record
+        .supervisor
+        .ok_or("the launch has no supervisor identity")?;
+    procs::running(pid, born)
 }
 
 fn reason(state: &Retirement, registration: &Registration) -> Option<String> {
