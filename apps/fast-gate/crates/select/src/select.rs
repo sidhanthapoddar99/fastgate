@@ -48,7 +48,7 @@ pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagno
     }
     let unowned = fallback_reasons(&traces);
     if !unowned.is_empty() {
-        return Ok(everything(model, Outcome::Unowned, unowned, traces));
+        return everything(model, Outcome::Unowned, unowned, traces).map_err(|d| vec![*d]);
     }
     let picked = pick(model, &traces);
     if picked.is_empty() {
@@ -58,11 +58,8 @@ pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagno
         if all_ignored {
             return Ok(empty(Outcome::AllIgnored, traces));
         }
-        let why = vec![Reason {
-            path: None,
-            why: Why::NoTargetReached,
-        }];
-        return Ok(everything(model, Outcome::NoTargetReached, why, traces));
+        let why = traces.iter().filter_map(reached_nothing).collect();
+        return everything(model, Outcome::NoTargetReached, why, traces).map_err(|d| vec![*d]);
     }
     let (run, covered) = split_covered(model, picked);
     Ok(Plan {
@@ -73,8 +70,9 @@ pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagno
     })
 }
 
-/// The full run: every default target, with no change set.
-pub fn full(compiled: &Compiled) -> Plan {
+/// The full run: every default target, with no change set. A config with no default target is
+/// FG4020, because that run would check nothing.
+pub fn full(compiled: &Compiled) -> fast_gate_diag::Result<Plan> {
     let why = vec![Reason {
         path: None,
         why: Why::FullRun,
@@ -169,6 +167,21 @@ fn empty(outcome: Outcome, paths: Vec<PathTrace>) -> Plan {
     }
 }
 
+/// The reason a path counts toward a fallback when the changes reach no target: the rule it took
+/// and its owner. An ignored path counts only when a target reads it, as only then was it meant
+/// to select something.
+fn reached_nothing(t: &PathTrace) -> Option<Reason> {
+    let (rule, owner) = match &t.fate {
+        Fate::Owned { rule, owner } => (rule.clone(), Some(owner.clone())),
+        Fate::Ignored { rule } if !t.readers.is_empty() => (rule.clone(), None),
+        _ => return None,
+    };
+    Some(Reason {
+        path: Some(t.path.clone()),
+        why: Why::NoTargetReached { rule, owner },
+    })
+}
+
 /// One reason per path that no rule can place, for a fallback to every default target.
 fn fallback_reasons(traces: &[PathTrace]) -> Vec<Reason> {
     traces
@@ -187,17 +200,43 @@ fn fallback_reasons(traces: &[PathTrace]) -> Vec<Reason> {
         .collect()
 }
 
-/// Every default target, each with the same reasons, then covering applied.
-fn everything(model: &Model, outcome: Outcome, why: Vec<Reason>, paths: Vec<PathTrace>) -> Plan {
-    let picked = default_targets(model)
+/// Every default target, each with the same reasons, then covering applied. With no default
+/// target the run would check nothing, which is FG4020.
+fn everything(
+    model: &Model,
+    outcome: Outcome,
+    why: Vec<Reason>,
+    paths: Vec<PathTrace>,
+) -> fast_gate_diag::Result<Plan> {
+    let picked: BTreeMap<String, Vec<Reason>> = default_targets(model)
         .map(|name| (name.to_string(), why.clone()))
         .collect();
+    if picked.is_empty() {
+        return Err(Box::new(Diagnostic::error(
+            &codes::select::NO_DEFAULT_TARGETS,
+            format!(
+                "{}, so the plan is every default target, and the config has none",
+                fallback_cause(outcome, &why)
+            ),
+        )));
+    }
     let (run, covered) = split_covered(model, picked);
-    Plan {
+    Ok(Plan {
         outcome,
         run,
         covered,
         paths,
+    })
+}
+
+/// Why a plan falls back to every default target, in words.
+fn fallback_cause(outcome: Outcome, why: &[Reason]) -> String {
+    let path = why.iter().find_map(|r| r.path.as_deref());
+    match (outcome, path) {
+        (Outcome::FullRun, _) => "no change set was given".to_string(),
+        (Outcome::Unowned, Some(p)) => format!("`{p}` matches no rule or is outside the project"),
+        (_, Some(p)) => format!("the rules reach no target from `{p}`"),
+        (_, None) => "the rules reach no target from the changes".to_string(),
     }
 }
 

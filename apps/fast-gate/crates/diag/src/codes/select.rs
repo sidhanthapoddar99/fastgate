@@ -1,7 +1,8 @@
 //! Codes for the select area: `FG4000` to `FG4999`. Add each new code to `ALL`.
 //!
-//! Errors exit 2, because each is fixed by an edit to the selection rules. The `FG401x` codes are the
-//! warnings `fast-gate check` gives when the rules are measured against the tracked files.
+//! Config errors exit 2, because each is fixed by an edit to the selection rules. The `FG401x` codes
+//! are the warnings `fast-gate check` gives when the rules are measured against the tracked files.
+//! `FG4020` and up are plans that cannot be checked, which exit 3.
 
 use crate::{Code, ExitClass};
 
@@ -87,6 +88,17 @@ worse than a full run. Give the file an owner, or an `ignore = true` rule when n
     next: Some("fast-gate help selection"),
 };
 
+pub const NO_DEFAULT_TARGETS: Code = Code {
+    id: "FG4020",
+    exit: ExitClass::CouldNotRun,
+    title: "the plan must run every default target, and there is none",
+    explain: "A full run, a path no rule places, a path outside the project root, and a change the \
+rules reach no target from all run every default target, because a guess would be worse than a full \
+run. The config marks no target `selection = \"default\"`, so that run would check nothing, and a check \
+that could not run never passes. Mark the targets a full run needs as default.",
+    next: Some("fast-gate help selection"),
+};
+
 pub const ALL: &[&Code] = &[
     &BAD_GLOB,
     &UNKNOWN_NAME,
@@ -96,4 +108,5 @@ pub const ALL: &[&Code] = &[
     &RULE_MATCHES_NOTHING,
     &RULE_NEVER_WINS,
     &FILE_UNOWNED,
+    &NO_DEFAULT_TARGETS,
 ];

@@ -46,9 +46,13 @@ pub enum Why {
     Unowned,
     /// The path is outside the project root, so every default target runs.
     OutsideRoot,
-    /// Paths changed, but the rules reach no target from them, so the rules are wrong and every
-    /// default target runs.
-    NoTargetReached,
+    /// The path changed, but the rules reach no selectable target from it, so the rules are wrong
+    /// and every default target runs. `rule` is the rule the path took, and `owner` its owner, or
+    /// `None` for an ignored path whose only readers are opt-in.
+    NoTargetReached {
+        rule: RuleRef,
+        owner: Option<String>,
+    },
     /// No change set was given: the full run is every default target.
     FullRun,
 }

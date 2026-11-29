@@ -213,7 +213,12 @@ fn rules_that_reach_no_target_run_every_default_target() {
     let p = plan(&c, &["x/1"]);
     assert_eq!(p.outcome, Outcome::NoTargetReached);
     assert_eq!(run(&p), ["a", "b"]);
-    assert_eq!(p.run[0].reasons[0].why, Why::NoTargetReached);
+    let reason = &p.run[0].reasons[0];
+    assert_eq!(reason.path.as_deref(), Some("x/1"));
+    assert!(
+        matches!(&reason.why, Why::NoTargetReached { owner: Some(o), rule } if o == "nothing" && rule.index == 0),
+        "{reason:?}"
+    );
 }
 
 #[test]
@@ -227,7 +232,7 @@ fn no_change_is_an_empty_plan_that_says_so() {
 #[test]
 fn the_full_run_is_every_default_target() {
     let c = studio_like().compile();
-    let p = full(&c);
+    let p = full(&c).unwrap();
     assert_eq!(p.outcome, Outcome::FullRun);
     assert_eq!(run(&p), ["api", "ctl", "service", "service-db", "web"]);
 }
@@ -296,4 +301,23 @@ fn an_explicit_rule_settles_an_owns_overlap() {
         .target("b")
         .compile();
     assert_eq!(run(&plan(&c, &["src/b/x.rs"])), ["b"]);
+}
+
+#[test]
+fn a_fallback_or_full_run_with_no_default_target_cannot_be_checked() {
+    let c = M::new()
+        .owner(&["web/**"], "web")
+        .owner(&["x/**"], "nothing")
+        .reaches("nothing", &[])
+        .target_with("web", SelectionKind::Affected, &[], &[], &[])
+        .compile();
+    for paths in [&["mystery.txt"][..], &["x/a"][..]] {
+        let faults = select(&c, &changes(paths)).unwrap_err();
+        assert_eq!(faults[0].code.id, "FG4020", "{paths:?}");
+        assert_eq!(faults[0].exit_code(), 3);
+        assert!(faults[0].cause.contains(paths[0]), "{}", faults[0].cause);
+    }
+    assert_eq!(full(&c).unwrap_err().code.id, "FG4020");
+    // A change that reaches the affected target still plans it.
+    assert_eq!(run(&plan(&c, &["web/a.ts"])), ["web"]);
 }
