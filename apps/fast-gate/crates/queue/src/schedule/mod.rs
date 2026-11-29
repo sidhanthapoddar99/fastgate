@@ -219,6 +219,21 @@ fn nested_claim(ticket: &Ticket) -> bool {
     ticket.parent.is_some() && ticket.ask.claims_only()
 }
 
+/// A conflict that would remain after every live grant drains. Held or stalled tickets do not
+/// publish a cap into the runnable plan.
+pub(crate) fn pending_share_conflict(
+    ticket: &Ticket,
+    budget: &Budget,
+    machine: &Machine,
+    waiters: &[Waiter],
+) -> Option<Reason> {
+    let mut room = Room::new(budget, machine, &[]);
+    for waiter in waiters.iter().filter(|waiter| waiter.held.is_none()) {
+        room.note_share(&waiter.ticket);
+    }
+    room.share_fits(ticket).err()
+}
+
 /// The plan for these waiters on this machine now.
 pub fn plan(
     budget: &Budget,

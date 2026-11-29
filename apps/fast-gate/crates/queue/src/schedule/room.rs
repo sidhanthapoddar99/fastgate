@@ -271,7 +271,7 @@ impl Room {
 
     /// The threads `t`'s project's share leaves it, unbounded without a cap, or why the share
     /// stops it.
-    fn share_fits(&self, t: &Ticket) -> Result<i64, Reason> {
+    pub(super) fn share_fits(&self, t: &Ticket) -> Result<i64, Reason> {
         let project = self.projects.get(&t.who.project);
         let checkout = project.and_then(|p| p.checkouts.get(&t.who.worktree));
         let (project_threads, project_memory) =
