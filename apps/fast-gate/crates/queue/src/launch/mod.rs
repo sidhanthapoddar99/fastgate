@@ -14,12 +14,13 @@
 //! run is left.
 
 mod ack;
+mod handoff;
 mod launcher;
 mod supervise;
 mod wait;
 mod watch;
 
-use ack::{Ack, Start, read_ack, reserve_ack};
+use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use launcher::launcher;
 pub use watch::Watch;
 
@@ -109,12 +110,7 @@ impl Lease {
     ) -> fast_gate_diag::Result<Launch> {
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
-        let slice = if owns && self.scopes && scope::available() {
-            let own = crate::machine::cgroup::own()?;
-            Some(Slice::for_run_at(self.run(), Some(&own)))
-        } else {
-            None
-        };
+        let slice = self.slice.clone();
         let cap = match &slice {
             Some(s) => self.cap_outside(s)?,
             None => None,
@@ -174,9 +170,13 @@ impl Lease {
         }
         let mut cmd = self.command(slice, cap, ack, argv)?;
         setup(&mut cmd);
-        let child = cmd
-            .spawn()
-            .map_err(|e| not_started(cmd.get_program(), &e))?;
+        let program = cmd.get_program().to_owned();
+        let mut child = handoff::spawn(cmd).map_err(|e| not_started(&program, &e))?;
+        if let Err(e) = AckFile::authorize(ack, self.record().ticket.seq) {
+            let _ = child.kill();
+            let _ = std::thread::Builder::new().spawn(move || child.wait());
+            return Err(crate::store::io(ack, "authorized", &e));
+        }
         Ok((child, warnings))
     }
 
@@ -200,6 +200,7 @@ impl Lease {
             dir.as_deref(),
             owns,
             self.record().ticket.seq,
+            self.store.recovery_path(),
         );
         let launcher = launcher_argv(self.launcher.as_deref(), tail, argv)?;
         let mut cmd = match slice {
@@ -210,18 +211,12 @@ impl Lease {
         Ok(cmd)
     }
 
-    /// The memory limit `slice`'s scope carries: the run's own grant, when a cgroup above this
-    /// process that the slice sits outside limits memory or CPU, so the run cannot escape that
-    /// limit by more than the ledger charged against it; none otherwise. A copy of the caller's
-    /// room on each scope would let the caller and its runs use it several times over. Two gaps
-    /// stay: the caller growing after a run was admitted, which the floor watch covers for the
-    /// machine, and a CPU quota of the caller's, which the run does not carry. A limit that cannot
-    /// be read is an error.
+    /// Cap the whole destination if it can escape any of the caller's ancestors. That
+    /// includes ancestors whose limits are raised or lowered during launch.
     fn cap_outside(&self, slice: &Slice) -> fast_gate_diag::Result<Option<u64>> {
         crate::machine::cgroup::verify_grant(&self.record().ticket.bounds, self.memory())?;
         let own = crate::machine::cgroup::own()?;
-        let limited = crate::machine::cgroup::limit_outside(&own, &slice.dir())?;
-        Ok(limited.map(|_| self.memory()))
+        Ok((!slice.dir().starts_with(own)).then_some(self.memory()))
     }
 
     /// Moves the run to `Launching` under the admission lock, with where its command will run.
@@ -275,6 +270,14 @@ pub(crate) fn acknowledged_process(
             _ => None,
         },
     )
+}
+
+pub(crate) fn acknowledged_end(store: &Store, run: &RunId, seq: u64, name: &str) -> bool {
+    if !name.starts_with(&format!("{run}+")) || ack_name(Path::new(name)) != name {
+        return false;
+    }
+    read_ack(&store.dir("launch").join(name), seq)
+        .is_ok_and(|ack| ack.is_some_and(|a| a.trouble.is_none() && a.end.is_some()))
 }
 
 fn ack_name(path: &Path) -> &str {

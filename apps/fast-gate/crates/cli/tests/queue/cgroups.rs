@@ -149,3 +149,41 @@ fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
     assert!(!status.success());
     assert!(err.contains("FG8006"), "{err}");
 }
+
+#[test]
+fn a_run_cap_is_installed_even_if_the_caller_first_gets_a_limit_during_startup() {
+    systemd();
+    let s = sample();
+    let cap = Capped::new();
+    let line = "sleep 1; d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); cat $(dirname \"$d\")/memory.max";
+    let args = [
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--run",
+        "late-limit",
+        "--memory",
+        "256MiB",
+        "--",
+        "sh",
+        "-c",
+        line,
+    ];
+    let child = cap
+        .command(&s, "infinity", &args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("runs");
+    launched(&s, "late-limit");
+    cap.set("2G");
+    let out = child.wait_with_output().expect("finished");
+    assert!(out.status.success(), "{}", stderr(&out));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["exec"]["output"].as_str().expect("log");
+    assert_eq!(
+        std::fs::read_to_string(log).expect("cap").trim(),
+        "268435456"
+    );
+}

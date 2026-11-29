@@ -65,6 +65,12 @@ fn owner(path: &Path, seq: u64) -> String {
     format!("owner {seq} {}", ack_name(path))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartupPhase {
+    Reserved,
+    Authorized,
+}
+
 /// A reserved acknowledgement is claimed once and then receives complete event lines.
 pub(super) struct AckFile(std::fs::File);
 
@@ -79,12 +85,34 @@ impl AckFile {
             .map(Self)
     }
 
-    pub(super) fn claim(path: &Path, seq: u64) -> std::io::Result<Self> {
-        let owned = path.to_path_buf();
-        crate::bounded_io::with_deadline(move || Self::claim_now(&owned, seq))
+    /// Publish startup permission only after the starter has a child handle.
+    pub(super) fn authorize(path: &Path, seq: u64) -> std::io::Result<()> {
+        let mut file = Self::open_reserved(path, seq, StartupPhase::Reserved)?
+            .ok_or_else(|| std::io::Error::other("the startup receipt is not reserved"))?;
+        file.line("authorized")
     }
 
-    fn claim_now(path: &Path, seq: u64) -> std::io::Result<Self> {
+    pub(super) fn claim(path: &Path, seq: u64) -> std::io::Result<Self> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let owned = path.to_path_buf();
+            if let Some(mut file) = crate::bounded_io::with_deadline(move || {
+                Self::open_reserved(&owned, seq, StartupPhase::Authorized)
+            })? {
+                file.line("ready")?;
+                return Ok(file);
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "launcher authorization deadline elapsed",
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    fn open_reserved(path: &Path, seq: u64, phase: StartupPhase) -> std::io::Result<Option<Self>> {
         use std::os::unix::fs::OpenOptionsExt;
         let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
         let file = std::fs::OpenOptions::new()
@@ -92,26 +120,33 @@ impl AckFile {
             .append(true)
             .custom_flags(flags.bits() as i32)
             .open(path)?;
-        if !file.metadata()?.is_file() || file.try_lock().is_err() {
-            return Err(std::io::Error::other(
-                "the acknowledgement is busy or invalid",
-            ));
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::other("the acknowledgement is invalid"));
         }
-        let reserved = format!(
-            "{}
-",
-            owner(path, seq)
-        );
-        let bytes =
-            crate::bounded_io::bytes(&file, reserved.len(), crate::bounded_io::READ_TIMEOUT)?;
-        if bytes != reserved.as_bytes() {
-            return Err(std::io::Error::other(
-                "the acknowledgement has another owner",
-            ));
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) if phase == StartupPhase::Authorized => {
+                return Ok(None);
+            }
+            Err(e) => return Err(std::io::Error::other(e)),
         }
-        let mut file = Self(file);
-        file.line("ready")?;
-        Ok(file)
+        let pending = format!("{}\n", owner(path, seq));
+        let ready = format!("{pending}authorized\n");
+        let bytes = crate::bounded_io::bytes(&file, ready.len(), crate::bounded_io::READ_TIMEOUT)?;
+        if phase == StartupPhase::Authorized && bytes == pending.as_bytes() {
+            return Ok(None);
+        }
+        let expected = match phase {
+            StartupPhase::Authorized => ready,
+            StartupPhase::Reserved => pending,
+        };
+        if bytes == expected.as_bytes() {
+            Ok(Some(Self(file)))
+        } else {
+            Err(std::io::Error::other(
+                "the acknowledgement has another owner or has already moved",
+            ))
+        }
     }
 
     pub(super) fn line(&mut self, text: &str) -> std::io::Result<()> {
@@ -135,7 +170,11 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
             path.display()
         ));
     }
-    match lines.next() {
+    let phase = match lines.next() {
+        Some("authorized") => lines.next(),
+        old => old,
+    };
+    match phase {
         Some("ready") => {}
         None => return Ok(None),
         _ => return Err(format!("{} was not claimed by a launcher", path.display())),
@@ -196,6 +235,10 @@ mod tests {
         let a = reserve_ack(&store, &reg).expect("first");
         let b = reserve_ack(&store, &reg).expect("second");
         assert_ne!(a, b);
+        assert_eq!(read_ack(&a, reg.seq), Ok(None));
+        AckFile::authorize(&a, reg.seq).expect("authorize");
+        assert_eq!(read_ack(&a, reg.seq), Ok(None));
+        assert!(AckFile::authorize(&a, reg.seq).is_err());
         let mut claimed = AckFile::claim(&a, reg.seq).expect("first claim");
         claimed.line("started 7 12").expect("started");
         claimed.line("end 0").expect("end");

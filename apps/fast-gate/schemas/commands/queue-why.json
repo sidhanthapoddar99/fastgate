@@ -172,6 +172,9 @@
           "type": "integer",
           "minimum": 0
         },
+        "group_uncertainty": {
+          "type": "string"
+        },
         "holder_alive": {
           "type": "boolean"
         }

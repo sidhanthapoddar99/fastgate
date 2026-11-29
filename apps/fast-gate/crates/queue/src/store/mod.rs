@@ -39,6 +39,7 @@ mod open;
 
 pub(crate) use open::read_small;
 mod reclaim;
+mod recovery;
 mod turns;
 
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
@@ -74,6 +75,7 @@ pub struct Store {
     root: PathBuf,
     lock: PathBuf,
     kept: PathBuf,
+    recovery: Option<PathBuf>,
     /// The device and inode of the format's folder and of every live folder in it, in the order of
     /// [`LIVE`], when the queue was opened. A scan checks them again, so a folder moved or replaced
     /// since is an error, never an empty queue, and a prune works only in the folders pinned.
@@ -85,7 +87,9 @@ pub struct Store {
 impl Store {
     /// The user's queue, keeping what its runs leave in `home`, its folders created.
     pub fn open(home: &Home) -> fast_gate_diag::Result<Self> {
-        Self::open_split(&runtime_queue()?, &home.path(Area::Queue), !private_queue())
+        let live = runtime_queue()?;
+        let recovery = recovery::production_path()?;
+        Self::open_split(&live, &home.path(Area::Queue), recovery)
     }
 
     /// The user's queue for a command that only reads, or `None` when it has none yet; `kept` is
@@ -97,16 +101,25 @@ impl Store {
         for dir in [&queue, &root] {
             match std::fs::symlink_metadata(dir) {
                 Ok(_) => check_dir(dir)?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    if let Some(recovery) = recovery::production_path()? {
+                        recovery::observe_existing(&recovery, &root)?;
+                        check_for_surviving_scopes(&root)?;
+                    }
+                    return Ok(None);
+                }
                 Err(e) => return Err(io(dir, "read", &e)),
             }
         }
         local(&queue)?;
         layout(&root)?;
+        let recovery = recovery::production_path()?;
+        let _recovery_lock = recovery.as_deref().map(recovery::prepare).transpose()?;
         Ok(Some(Self {
             lock: queue.join(LOCK),
             pinned: pin(&root)?,
             kept_pin: None,
+            recovery,
             root,
             kept: kept.join(GENERATION),
         }))
@@ -114,7 +127,10 @@ impl Store {
 
     /// Attach a launcher to existing live state. An old launcher may never recreate a queue
     /// that disappeared before it could attach.
-    pub(crate) fn for_launcher(root: &Path) -> fast_gate_diag::Result<Self> {
+    pub(crate) fn for_launcher(
+        root: &Path,
+        recovery: Option<PathBuf>,
+    ) -> fast_gate_diag::Result<Self> {
         let queue = root
             .parent()
             .filter(|_| root.file_name().is_some_and(|n| n == GENERATION))
@@ -129,6 +145,7 @@ impl Store {
             root: root.to_path_buf(),
             kept: root.to_path_buf(),
             kept_pin: None,
+            recovery,
         })
     }
 
@@ -141,14 +158,19 @@ impl Store {
     /// Every folder must be a real folder of this user, never a link, so no write or removal in
     /// the queue can land elsewhere.
     pub fn split(live: &Path, kept: &Path) -> fast_gate_diag::Result<Self> {
-        Self::open_split(live, kept, false)
+        Self::open_split(live, kept, None)
     }
 
-    fn open_split(live: &Path, kept: &Path, production: bool) -> fast_gate_diag::Result<Self> {
+    fn open_split(
+        live: &Path,
+        kept: &Path,
+        recovery: Option<PathBuf>,
+    ) -> fast_gate_diag::Result<Self> {
         let root = live.join(GENERATION);
         make_dir(live)?;
         local(live)?;
-        make_format(live, production)?;
+        let _recovery_lock = recovery.as_deref().map(recovery::prepare).transpose()?;
+        make_format(live, recovery.as_deref())?;
         let kept = kept.join(GENERATION);
         for dir in [kept.parent().unwrap_or(&kept).to_path_buf(), kept.clone()]
             .into_iter()
@@ -160,6 +182,7 @@ impl Store {
             lock: live.join(LOCK),
             pinned: pin(&root)?,
             kept_pin: Some(identity(&kept)?),
+            recovery,
             root,
             kept,
         })
@@ -203,6 +226,10 @@ impl Store {
         } else {
             self.root.join(name)
         }
+    }
+
+    pub(crate) fn recovery_path(&self) -> Option<&Path> {
+        self.recovery.as_deref()
     }
 
     /// Where `run`'s lease is, whether or not it exists.
@@ -256,14 +283,15 @@ pub(crate) fn make_dir(dir: &Path) -> fast_gate_diag::Result<()> {
 /// a hidden name and renamed into place, so no reader ever sees a format folder with a live folder
 /// missing. One that is there must hold every live folder; a missing one is an error, never made
 /// again, because the live entries it held may still be held where it went.
-fn make_format(live: &Path, production: bool) -> fast_gate_diag::Result<()> {
+fn make_format(live: &Path, recovery: Option<&Path>) -> fast_gate_diag::Result<()> {
     let root = live.join(GENERATION);
     match std::fs::symlink_metadata(&root) {
         Ok(_) => return layout(&root),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(io(&root, "read", &e)),
     }
-    if production {
+    if let Some(recovery) = recovery {
+        recovery::observe(recovery, &root, true)?;
         check_for_surviving_scopes(&root)?;
     }
     let tmp = live.join(format!(

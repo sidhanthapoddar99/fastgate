@@ -211,11 +211,14 @@ fn fallback_cleans_detached_descendants_and_spares_commands_from_scope_shared() 
     let detached = await_line(&root.join("detached-pid"));
     let shared_fd = procs::pin(shared).expect("pin the shared test process");
     let detached_fd = procs::pin(detached).expect("pin the detached test process");
+    let escaped_shared = await_line(&root.join("shared-detached-pid"));
+    let escaped_fd = procs::pin(escaped_shared).expect("pin the daemonizing shared process");
     let result = started.wait();
     let shared_still_alive = procs::exited_within(&shared_fd, Duration::ZERO) == Ok(false);
     let detached_gone = procs::exited_within(&detached_fd, Duration::from_secs(1)) == Ok(true);
     // These pidfds refer only to the two disposable commands created by this test.
-    for fd in [shared_fd, detached_fd] {
+    let escaped_gone = procs::exited_within(&escaped_fd, Duration::from_secs(1)) == Ok(true);
+    for fd in [shared_fd, detached_fd, escaped_fd] {
         let _ = rustix::process::pidfd_send_signal(&fd, rustix::process::Signal::KILL);
     }
     let finished = result.expect("the fallback completes");
@@ -224,7 +227,14 @@ fn fallback_cleans_detached_descendants_and_spares_commands_from_scope_shared() 
         detached_gone,
         "the subreaper found and reaped the separate session"
     );
-    assert!(finished.left >= 1, "the non-shared descendant was observed");
+    assert!(
+        escaped_gone,
+        "a shared command that daemonizes leaves the marked group"
+    );
+    assert!(
+        finished.left >= 2,
+        "both detached descendants were observed"
+    );
 }
 
 #[test]
@@ -452,4 +462,176 @@ fn a_cancel_reaches_every_process_in_the_runs_slice() {
     let slice = record.slice_dir.expect("a slice");
     let _ = std::fs::remove_dir(slice.join("extra"));
     let _ = std::fs::remove_dir(&slice);
+}
+
+fn cancel_at_handoff(by_project: bool) {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let mut q = helper::queue(root);
+    q.scopes = false;
+    let launcher = q.launcher.take().expect("test launcher");
+    let mut delayed: Vec<std::ffi::OsString> = [
+        "sh",
+        "-c",
+        r#"echo ready > attaching; while [ ! -f resume ]; do sleep 0.01; done; exec "$@""#,
+        "delayed-launcher",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    delayed.extend(launcher);
+    q.launcher = Some(delayed);
+    let mut lease = q
+        .admit(
+            helper::request("racing", "race-project", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let command = ["touch".into(), root.join("ran").into_os_string()];
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.current_dir(root);
+        })
+        .expect("starts the launcher")
+    else {
+        panic!("unexpected cancellation")
+    };
+    await_file(root, "attaching");
+    let reached = if by_project {
+        q.cancel_project("race-project")
+            .expect("cancel project")
+            .remove(0)
+            .reached
+    } else {
+        q.cancel(lease.run()).expect("cancel run").reached
+    };
+    std::fs::write(root.join("resume"), "").expect("release handoff");
+    assert_eq!(reached, fast_gate_queue::Reached::BeforeLaunch);
+    assert!(matches!(
+        started.wait().expect("result").ended,
+        fast_gate_queue::Ended::Cancelled(None)
+    ));
+    assert!(!root.join("ran").exists());
+}
+
+#[test]
+fn a_run_cancel_that_wins_the_final_handoff_prevents_the_payload() {
+    cancel_at_handoff(false);
+}
+
+#[test]
+fn a_project_cancel_that_wins_the_final_handoff_reports_before_launch() {
+    cancel_at_handoff(true);
+}
+
+#[test]
+fn a_cancel_during_leftover_cleanup_cannot_report_success() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let mut q = helper::queue(dir.path());
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("left", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let command = [
+        "sh".into(),
+        "-c".into(),
+        r#"sh -c 'trap "echo cleaning > cleaning" TERM; while :; do sleep 0.1; done' & exit 0"#
+            .into(),
+    ];
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.current_dir(dir.path());
+        })
+        .expect("launch")
+    else {
+        panic!("unexpected cancel")
+    };
+    await_file(dir.path(), "cleaning");
+    assert!(matches!(
+        q.cancel(lease.run()).expect("reached").reached,
+        fast_gate_queue::Reached::Group { .. }
+    ));
+    let result = started.wait().expect("result");
+    assert!(
+        matches!(result.ended, fast_gate_queue::Ended::Cancelled(Some(status)) if status.success())
+    );
+}
+
+#[test]
+fn a_populated_group_without_an_anchor_stays_charged_until_empty() {
+    use std::os::unix::process::CommandExt;
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = helper::queue(dir.path());
+    let req = || helper::request("ambiguous", "p", Class::Suite, 6);
+    let lease = q.admit(req(), Wait::No, &mut |_| {}).expect("lease");
+    let mut leader = std::process::Command::new("sh")
+        .args(["-c", "sleep 60 & echo $! > member; read unused"])
+        .stdin(std::process::Stdio::piped())
+        .process_group(0)
+        .current_dir(dir.path())
+        .spawn()
+        .map(helper::Kid)
+        .expect("leader");
+    let member = procs::pin(await_line(&dir.path().join("member"))).expect("member");
+    let leader_id = leader.0.id();
+    let start = procs::start_of(leader_id).expect("identity");
+    let path = q.store.lease_path(lease.run()).with_extension("run");
+    let a = q.store.admission().expect("lock");
+    let mut record = q
+        .store
+        .launch_record(lease.run())
+        .expect("read")
+        .expect("lease");
+    record.stage = fast_gate_queue::store::Stage::Running;
+    record.group = Some((leader_id, start));
+    std::fs::write(path, serde_json::to_vec(&record).expect("serialize")).expect("record");
+    drop(a);
+    leader.0.kill().expect("leader exits");
+    leader.0.wait().expect("leader reaped");
+    let cancel = q
+        .cancel(lease.run())
+        .expect_err("the group has no verifiable member");
+    let view = q.snapshot().expect("status");
+    let alive = procs::exited_within(&member, Duration::ZERO);
+    rustix::process::pidfd_send_signal(&member, rustix::process::Signal::KILL).expect("cleanup");
+    assert_eq!(
+        procs::exited_within(&member, Duration::from_secs(4)),
+        Ok(true)
+    );
+    assert_eq!(
+        alive,
+        Ok(false),
+        "cancel must leave an ambiguous group alone"
+    );
+    assert!(cancel.cause.contains("no recorded member"), "{cancel:?}");
+    assert!(view.running[0].group_uncertainty.is_some());
+    drop(lease);
+    q.admit(req(), Wait::No, &mut |_| {})
+        .expect("an empty group frees the grant");
+}
+
+#[test]
+fn a_newly_available_manager_cannot_change_an_admitted_destination() {
+    let _one = serial();
+    let d = tempfile::tempdir().expect("temp");
+    std::os::unix::fs::symlink("/bin/sleep", d.path().join("sleep")).expect("timer runs");
+    let path = d.path().to_str().expect("path");
+    let mut helper = spawn_env(
+        d.path(),
+        Mode::ManagerAppears,
+        "fixed",
+        "p",
+        Class::Suite,
+        1,
+        &[("PATH", path)],
+    );
+    assert_eq!(helper.code(), Some(0));
 }

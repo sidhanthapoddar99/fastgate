@@ -132,14 +132,15 @@ impl Queue {
     }
 
     /// The cgroups above this process, every one; a test's own on a fixed machine.
-    fn bounds(&self) -> fast_gate_diag::Result<Vec<PathBuf>> {
+    fn bounds(&self, slice: Option<&crate::scope::Slice>) -> fast_gate_diag::Result<Vec<PathBuf>> {
         match &self.probe {
             Probe::Live => {
                 let own = machine::cgroup::own()?;
                 let mut bounds = machine::cgroup::ancestors(&own);
-                if self.scopes && crate::scope::available() {
-                    let parent = crate::scope::planned_parent(&own);
-                    for dir in machine::cgroup::ancestors(&parent) {
+                if let Some(slice) = slice
+                    && let Some(parent) = slice.dir().parent()
+                {
+                    for dir in machine::cgroup::ancestors(parent) {
                         if !bounds.contains(&dir) {
                             bounds.push(dir);
                         }
@@ -148,6 +149,15 @@ impl Queue {
                 Ok(bounds)
             }
             Probe::Fixed(_) => Ok(self.cgroups.clone()),
+        }
+    }
+
+    fn choose_slice(&self, run: &RunId) -> fast_gate_diag::Result<Option<crate::scope::Slice>> {
+        if self.scopes && crate::scope::available() {
+            let own = machine::cgroup::own()?;
+            Ok(Some(crate::scope::Slice::for_run_at(run, Some(&own))))
+        } else {
+            Ok(None)
         }
     }
 
@@ -177,7 +187,11 @@ impl Queue {
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<Lease> {
         let started = Instant::now();
-        let mut own = self.ticket(req)?;
+        let planned = match parent {
+            Some(_) => None,
+            None => self.choose_slice(&req.run)?,
+        };
+        let mut own = self.ticket(req, planned.as_ref())?;
         own.parent = parent;
         if own.parent.is_some() {
             own.bounds.clear();
@@ -203,7 +217,8 @@ impl Queue {
             match step {
                 // The grant goes back at once; what dead runs left is set aside beside it, and a
                 // process that exits first leaves the rest to the next sweep.
-                Step::Granted(lease) => {
+                Step::Granted(mut lease) => {
+                    lease.slice = planned;
                     let store = self.store.clone();
                     let _ = std::thread::Builder::new().spawn(move || store.cleanup());
                     return Ok(*lease);
@@ -281,7 +296,11 @@ impl Queue {
 
     /// The ticket for `req`, checked against the whole budget once: an ask that can never fit
     /// fails now rather than wait forever.
-    fn ticket(&self, req: Request) -> fast_gate_diag::Result<Ticket> {
+    fn ticket(
+        &self,
+        req: Request,
+        slice: Option<&crate::scope::Slice>,
+    ) -> fast_gate_diag::Result<Ticket> {
         let machine = self.machine()?;
         let budget = self.limits.budget(&machine)?;
         let (pid, pid_start) = machine::procs::this_process()?;
@@ -306,7 +325,7 @@ impl Queue {
             },
             ask,
             cap: req.cap,
-            bounds: self.bounds()?,
+            bounds: self.bounds(slice)?,
             asked_at_ms: now_ms(),
             seq: 0,
             registered_tick: None,

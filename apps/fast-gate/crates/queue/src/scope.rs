@@ -139,14 +139,7 @@ impl Slice {
                 self.name
             ));
         }
-        let path = dir.join("memory.max");
-        let text = crate::bounded_io::text(&path)
-            .map_err(|e| format!("{} could not be read: {e}", path.display()))?;
-        let actual = text.trim().parse::<u64>().ok();
-        if actual.is_some_and(|n| n <= bytes && n > 0) {
-            return Ok(());
-        }
-        Err(format!("{} does not enforce {property}", self.name))
+        verify_memory_cap(&dir, bytes)
     }
 
     /// Stops the slice, waiting for it, removes its cgroup, and drops the weight given to it. Read
@@ -171,6 +164,19 @@ impl Slice {
         let _ = std::fs::remove_dir(&self.dir);
         missing(&self.dir)
     }
+}
+
+/// Check the live slice's kernel cap after the launcher is placed there.
+pub(crate) fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<(), String> {
+    let property = format!("MemoryMax={bytes}");
+    let path = dir.join("memory.max");
+    let text = crate::bounded_io::text(&path)
+        .map_err(|e| format!("{} could not be read: {e}", path.display()))?;
+    let actual = text.trim().parse::<u64>().ok();
+    if actual.is_some_and(|n| n <= bytes && n > 0) {
+        return Ok(());
+    }
+    Err(format!("{} does not enforce {property}", dir.display()))
 }
 
 fn missing(path: &Path) -> bool {
@@ -219,14 +225,6 @@ pub(crate) fn queue_slices(root: &Path) -> Result<Vec<PathBuf>, String> {
         Ok(found)
     })
     .map_err(|e| format!("prior fast-gate scopes could not be observed: {e}"))
-}
-
-/// The ancestor the run will join. Include its bounds at admission even when the
-/// caller lives in a sibling session scope outside the user manager.
-pub(crate) fn planned_parent(own: &Path) -> PathBuf {
-    let (_, rel) = run_placement(Some(own), "fastgate");
-    let folder = machine::cgroup_dir(&format!("{}/{rel}", manager_root()));
-    folder.parent().unwrap_or(&folder).to_path_buf()
 }
 
 fn run_placement(own: Option<&Path>, unit: &str) -> (String, String) {

@@ -96,6 +96,7 @@ pub enum Mode {
     Claim,
     /// Start one explicit shared command and one ordinary detached descendant.
     Shared,
+    ManagerAppears,
 }
 
 /// A helper child, killed when the test lets go of it, so a failed test leaves no process behind.
@@ -226,8 +227,34 @@ pub fn run_helper() {
             write(&format!("ready-{run}"), "");
             std::thread::sleep(Duration::from_secs(600));
         }
+        "ManagerAppears" => {
+            use std::os::unix::fs::PermissionsExt;
+            let mut lease = q.admit(req, Wait::No, &mut |_| {}).expect("admitted");
+            let fake = root.join("systemd-run");
+            std::fs::write(&fake, "#!/bin/sh\nexit 99\n").expect("manager client restored");
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700))
+                .expect("client");
+            let fast_gate_queue::Launch::Started(started) = lease
+                .launch(&["/bin/true".into()], |_| {})
+                .expect("planned fallback starts")
+            else {
+                panic!("unexpected cancel")
+            };
+            assert!(matches!(started.wait().expect("settled").ended,
+                fast_gate_queue::Ended::Exited(s) if s.success()));
+        }
         "Shared" => {
             let (shared, detached) = start_shared_pair();
+            let cmd = [
+                "sh".into(),
+                "-c".into(),
+                "setsid sh -c 'echo $$ > shared-detached-pid; exec sleep 60' &".into(),
+            ];
+            let status = fast_gate_queue::scope::shared(&cmd)
+                .current_dir(&root)
+                .status()
+                .expect("shared command forks");
+            assert!(status.success());
             write("shared-pid", &format!("{shared}\n"));
             write("detached-pid", &format!("{detached}\n"));
         }

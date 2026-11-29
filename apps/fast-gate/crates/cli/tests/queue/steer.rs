@@ -123,3 +123,23 @@ fn listing_the_queue_creates_nothing() {
         );
     }
 }
+
+#[test]
+fn project_cancel_and_why_report_an_unreadable_published_ticket() {
+    let s = sample();
+    let _full = fill(&s);
+    let _waiter = wait_one(&s, "damaged");
+    let q = settles(&s, 1, 1);
+    let project = q["running"][0]["project"].as_str().expect("project");
+    let ticket = s.runtime().join("fastgate/queue/v1/tickets/damaged.json");
+    std::fs::write(ticket, "{partial").expect("damaged ticket");
+    let why = s.run(&["queue", "why"]);
+    assert_eq!(code(&why), 3);
+    assert!(stderr(&why).contains("FG8003"));
+    assert!(!stdout(&why).contains("nothing waits"));
+    let cancel = s.run(&["queue", "cancel", "--project", project]);
+    assert_eq!(code(&cancel), 3, "{}", stderr(&cancel));
+    assert!(stderr(&cancel).contains("FG8003"), "{}", stderr(&cancel));
+    let mark = s.runtime().join("fastgate/queue/v1/cancel/full.json");
+    assert!(mark.is_file(), "the verified match was marked");
+}

@@ -84,8 +84,12 @@ fn running_line(r: &Running) -> String {
     } else {
         ", its starter gone"
     };
+    let uncertainty = r
+        .group_uncertainty
+        .as_ref()
+        .map_or(String::new(), |why| format!(", {why}"));
     format!(
-        "  {}  {}  {}  {} ({})  {} threads, {}{used}  for {}{orphan}\n",
+        "  {}  {}  {}  {} ({})  {} threads, {}{used}  for {}{orphan}{uncertainty}\n",
         r.run,
         r.project,
         folder(&r.worktree),
@@ -157,11 +161,18 @@ struct Why<'a> {
 }
 
 pub fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (snap, warnings) = snapshot()?;
+    let (snap, mut warnings) = snapshot()?;
     let wanted = match m.get_one::<String>("run") {
         Some(r) => Some(RunId::new(r)?),
         None => None,
     };
+    if wanted.is_none() {
+        warnings.extend(
+            snap.damaged
+                .iter()
+                .map(|entry| damaged(&entry.run, &entry.why)),
+        );
+    }
     let whys: Vec<Why> = match &wanted {
         Some(run) => vec![one(&snap, run)?],
         None => snap
@@ -174,7 +185,7 @@ pub fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
     for w in &whys {
         text.push_str(&why_text(w));
     }
-    if whys.is_empty() {
+    if whys.is_empty() && snap.damaged.is_empty() {
         text.push_str("nothing waits in the queue\n");
     }
     Ok(Outcome::new()

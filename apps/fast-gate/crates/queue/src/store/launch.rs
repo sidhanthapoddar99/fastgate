@@ -180,6 +180,13 @@ impl Store {
         run: &RunId,
         record: &LaunchRecord,
     ) -> fast_gate_diag::Result<()> {
+        if let Some(path) = self.recovery_path()
+            && record.stage == Stage::Running
+            && let Some((pid, _)) = record.supervisor
+            && pid == std::process::id()
+        {
+            super::recovery::publish(path, run, record)?;
+        }
         let path = self.launch_path(run);
         let tmp = self.dir("leases").join(format!(".launch-{run}"));
         let bytes = serde_json::to_vec(record).map_err(|e| io(&path, "written", &e.into()))?;
@@ -229,6 +236,12 @@ impl Store {
             )));
         }
         record.stage = Stage::Ended;
-        self.write_launch(a, &registration.run, &record)
+        self.write_launch(a, &registration.run, &record)?;
+        if let Some(path) = self.recovery_path()
+            && record.presence() == Presence::Absent
+        {
+            super::recovery::forget(path, &record)?;
+        }
+        Ok(())
     }
 }

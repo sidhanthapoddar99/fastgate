@@ -58,6 +58,8 @@ pub struct Running {
     pub pid: u32,
     /// False once the process that took the lease has exited and only its children hold it.
     pub holder_alive: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_uncertainty: Option<String>,
 }
 
 /// A run that waits.
@@ -114,7 +116,11 @@ impl Queue {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });
         }
         let now = now_ms();
-        let running: Vec<Running> = scan.leases.iter().map(|l| running(l, now)).collect();
+        let running: Vec<Running> = scan
+            .leases
+            .iter()
+            .map(|l| running(&self.store, l, now))
+            .collect();
         let mut waiting: Vec<Waiting> = Vec::new();
         for (run, verdict) in &plan.entries {
             if let Some(t) = scan.tickets.iter().find(|t| &t.run == run) {
@@ -158,7 +164,7 @@ impl Queue {
     }
 }
 
-fn running(l: &Live, now: u64) -> Running {
+fn running(store: &crate::Store, l: &Live, now: u64) -> Running {
     let t = &l.lease.ticket;
     Running {
         run: t.run.clone(),
@@ -174,7 +180,37 @@ fn running(l: &Live, now: u64) -> Running {
         running_ms: now.saturating_sub(l.lease.grant.at_ms),
         pid: t.who.pid,
         holder_alive: procs::same_process(t.who.pid, t.who.pid_start),
+        group_uncertainty: group_uncertainty(store, t)
+            .unwrap_or_else(|why| Some(format!("its process group cannot be verified: {why}"))),
     }
+}
+
+fn group_uncertainty(
+    store: &crate::Store,
+    ticket: &crate::model::Ticket,
+) -> Result<Option<String>, String> {
+    use crate::machine::group;
+    let Some(record) = store.launch_record(&ticket.run).map_err(|d| d.cause)? else {
+        return Ok(None);
+    };
+    let Some((leader, start)) = record.group else {
+        return Ok(None);
+    };
+    if procs::running(leader, start)? || record.presence() != crate::store::Presence::Present {
+        return Ok(None);
+    }
+    if let Some(name) = record.ack {
+        let command = crate::launch::acknowledged_process(store, &ticket.registration(), &name)?;
+        let members = group::anchors(&store.dir("launch").join(&name))?;
+        for anchor in command.into_iter().chain(members) {
+            if group::anchor_alive(leader, anchor)? {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(
+        "its process group is populated but no recorded member still identifies it".into(),
+    ))
 }
 
 fn waiting_row(t: &crate::model::Ticket, verdict: &Verdict, now: u64) -> Waiting {

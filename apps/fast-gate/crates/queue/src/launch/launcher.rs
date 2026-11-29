@@ -12,13 +12,14 @@
 //! last `end <wait status>`. A missing `end` means the command's end is not known.
 
 use super::ack::AckFile;
+use super::handoff::Handoff;
 use super::{Watch, ack_name};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
 use crate::store::{Stage, Store};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -92,6 +93,7 @@ pub(super) fn args(
     slice: Option<&Path>,
     own_group: bool,
     seq: u64,
+    recovery: Option<&Path>,
 ) -> Vec<OsString> {
     let tree = match (slice, own_group) {
         (Some(dir), _) => Tree::Slice(dir.to_path_buf()),
@@ -105,6 +107,7 @@ pub(super) fn args(
         watch.map_or_else(|| "-".into(), |w| w.meminfo.clone().into_os_string()),
         tree.arg(),
         seq.to_string().into(),
+        recovery.map_or_else(|| "-".into(), |p| p.as_os_str().to_owned()),
         "--".into(),
     ]
 }
@@ -116,12 +119,24 @@ pub(super) struct Call {
     pub(super) registration: Registration,
     pub(super) watch: Option<Watch>,
     pub(super) tree: Tree,
+    recovery: Option<PathBuf>,
     command: Vec<OsString>,
 }
 
 impl Call {
     fn parse(args: &[OsString]) -> Option<Self> {
-        let [ack, cancel, floor, meminfo, tree, seq, sep, command @ ..] = args else {
+        let [
+            ack,
+            cancel,
+            floor,
+            meminfo,
+            tree,
+            seq,
+            recovery,
+            sep,
+            command @ ..,
+        ] = args
+        else {
             return None;
         };
         if sep != "--" || command.is_empty() {
@@ -143,6 +158,7 @@ impl Call {
                 meminfo: meminfo.into(),
             }),
             tree: Tree::parse(tree)?,
+            recovery: (recovery != "-").then(|| PathBuf::from(recovery)),
             command: command.to_vec(),
         })
     }
@@ -173,7 +189,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
     let Some(root) = call.ack.parent().and_then(Path::parent) else {
         return 3;
     };
-    let store = match Store::for_launcher(root) {
+    let store = match Store::for_launcher(root, call.recovery.clone()) {
         Ok(store) => store,
         Err(d) => {
             let _ = ack.line(&format!("failed {}", d.cause));
@@ -183,6 +199,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
     let Attached {
         mut child,
         _markers,
+        handoff,
     } = match call.start(&store, &asked) {
         Ok(Some(attached)) => attached,
         Ok(None) => {
@@ -206,6 +223,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         &mut child,
         &mut ack,
         &asked,
+        &handoff,
         troubled || !written,
     )
 }
@@ -213,6 +231,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
 struct Attached {
     child: Child,
     _markers: Option<std::fs::File>,
+    handoff: Handoff,
 }
 
 impl Call {
@@ -225,7 +244,7 @@ impl Call {
         if store.cancel_path(run) != self.cancel {
             return Err("the cancel path does not belong to this registration".into());
         }
-        let mut record = store
+        let record = store
             .registered_launch(&self.registration)
             .map_err(|d| d.cause)?;
         if store.cancelled(&self.registration).map_err(|d| d.cause)?
@@ -235,38 +254,61 @@ impl Call {
         }
         self.tree.confirm()?;
         if self.tree == Tree::Child {
-            self.confirm_inherited(&record)?;
+            self.confirm_inherited(store, &record)?;
         } else {
-            if record.stage != Stage::Launching
-                || record.ack.as_deref() != Some(ack_name(&self.ack))
-            {
-                return Err("the registration does not own this launch".into());
-            }
-            if crate::store::liveness(&store.lease_path(run)) != crate::store::Liveness::Alive {
-                return Err("the starter no longer holds the lease".into());
-            }
-            let supervisor = procs::this_process().map_err(|d| d.cause)?;
-            record.supervisor = Some(supervisor);
-            match &self.tree {
-                Tree::Slice(dir) if record.slice_dir.as_ref() == Some(dir) => {}
-                Tree::Group if record.slice_dir.is_none() => {
-                    record.group = Some(supervisor);
-                }
-                _ => return Err("the launch record names another tree".into()),
-            }
-            let lease = store
-                .read_lease(&store.lease_path(run))
-                .map_err(|d| d.cause)?
-                .ok_or_else(|| "the launch lease disappeared".to_owned())?;
-            crate::machine::cgroup::verify_grant(&lease.ticket.bounds, lease.grant.memory)
-                .map_err(|d| d.cause)?;
-            // Publish the attached tree before forking the command. If this process dies
-            // between the write and spawn, recovery will observe an empty tree.
-            record.stage = Stage::Running;
-            store.write_launch(&a, run, &record).map_err(|d| d.cause)?;
+            self.attach(store, &a, record)?;
         }
-        let mut cmd = Command::new(&self.command[0]);
-        cmd.args(&self.command[1..]);
+        let attached = self.spawn_payload()?;
+        drop(a);
+        Ok(Some(attached))
+    }
+
+    fn attach(
+        &self,
+        store: &Store,
+        a: &crate::store::Admission,
+        mut record: crate::store::LaunchRecord,
+    ) -> Result<(), String> {
+        let run = &self.registration.run;
+        if record.stage != Stage::Launching || record.ack.as_deref() != Some(ack_name(&self.ack)) {
+            return Err("the registration does not own this launch".into());
+        }
+        if crate::store::liveness(&store.lease_path(run)) != crate::store::Liveness::Alive {
+            return Err("the starter no longer holds the lease".into());
+        }
+        let supervisor = procs::this_process().map_err(|d| d.cause)?;
+        record.supervisor = Some(supervisor);
+        match &self.tree {
+            Tree::Slice(dir) if record.slice_dir.as_ref() == Some(dir) => {}
+            Tree::Group if record.slice_dir.is_none() => {
+                record.group = Some(supervisor);
+            }
+            _ => return Err("the launch record names another tree".into()),
+        }
+        let lease = store
+            .read_lease(&store.lease_path(run))
+            .map_err(|d| d.cause)?
+            .ok_or_else(|| "the launch lease disappeared".to_owned())?;
+        crate::machine::cgroup::verify_grant(&lease.ticket.bounds, lease.grant.memory)
+            .map_err(|d| d.cause)?;
+        if let Tree::Slice(dir) = &self.tree
+            && lease
+                .ticket
+                .bounds
+                .first()
+                .is_some_and(|caller| !dir.starts_with(caller))
+        {
+            crate::scope::verify_memory_cap(dir, lease.grant.memory)?;
+        }
+        // Publish the attached tree before forking the command. If this process dies
+        // between the write and spawn, recovery will observe an empty tree.
+        record.stage = Stage::Running;
+        store.write_launch(a, run, &record).map_err(|d| d.cause)
+    }
+
+    fn spawn_payload(&self) -> Result<Attached, String> {
+        let mut handoff = Handoff::prepare(&self.ack).map_err(|e| e.to_string())?;
+        let mut cmd = handoff.command(&self.command);
         let markers = if self.tree == Tree::Group {
             let path = crate::machine::group::markers(&self.ack);
             std::fs::create_dir(&path).map_err(|e| format!("shared marker folder: {e}"))?;
@@ -280,19 +322,28 @@ impl Call {
         } else {
             None
         };
-        let child = cmd.spawn().map_err(|e| e.to_string())?;
-        Ok(Some(Attached {
+        let mut child = super::handoff::spawn(cmd).map_err(|e| e.to_string())?;
+        if let Err(e) = handoff.allow() {
+            let _ = child.kill();
+            let _ = std::thread::Builder::new().spawn(move || child.wait());
+            return Err(e.to_string());
+        }
+        Ok(Attached {
             child,
             _markers: markers,
-        }))
+            handoff,
+        })
     }
 
-    fn confirm_inherited(&self, record: &crate::store::LaunchRecord) -> Result<(), String> {
+    fn confirm_inherited(
+        &self,
+        store: &Store,
+        record: &crate::store::LaunchRecord,
+    ) -> Result<(), String> {
         if let Some(dir) = &record.slice_dir {
             return Tree::Slice(dir.clone()).confirm();
         }
-        let group = rustix::process::getpgrp().as_raw_nonzero().get() as u32;
-        if record.group.is_some_and(|(leader, _)| leader == group) {
+        if crate::machine::group::within(store, record)? {
             return Ok(());
         }
         Err("the launcher is outside its enclosing run".into())
@@ -329,6 +380,7 @@ mod tests {
             Some(Path::new("/sys/x")),
             true,
             1,
+            None,
         );
         v.push("true".into());
         let call = Call::parse(&v).expect("parses");

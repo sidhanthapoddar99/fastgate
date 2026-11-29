@@ -15,13 +15,26 @@ impl Queue {
         let machine = self.machine()?;
         let budget = self.limits.budget(&machine)?;
         let (_, mut most) = schedule::most(&budget, &machine, req.class, req.cap);
-        for dir in self.bounds()? {
+        let mut room = most;
+        let slice = self.choose_slice(&req.run)?;
+        for dir in self.bounds(slice.as_ref())? {
             if let Some(m) = machine::cgroup::memory(&dir)? {
                 most = most.min(m.max);
+                room = room.min(m.room());
             }
         }
         if req.ask.memory <= most {
             return Ok(None);
+        }
+        let most = most.min(room);
+        if most == 0 {
+            return Err(Box::new(Diagnostic::error(
+                &code::WOULD_WAIT,
+                format!(
+                    "run {} has no room for a memory grant in its current bounds",
+                    req.run
+                ),
+            )));
         }
         let warning = Diagnostic::warning(
             &code::ESTIMATE_ABOVE,
@@ -56,6 +69,12 @@ mod tests {
         let limits = Limits::from_config(&Default::default()).expect("defaults");
         let mut q = Queue::new(store, limits);
         q.probe = Probe::Fixed(Machine::fixed(4, 16 * GIB, 16 * GIB));
+        let bound = dir.path().join("cgroup");
+        std::fs::create_dir(&bound).expect("bound");
+        std::fs::write(bound.join("memory.max"), (4 * GIB).to_string()).expect("limit");
+        std::fs::write(bound.join("memory.current"), GIB.to_string()).expect("usage");
+        std::fs::write(bound.join("memory.stat"), "inactive_file 0").expect("stats");
+        q.cgroups.push(bound);
         let mut req = Request {
             run: RunId::new("big").expect("id"),
             project: "p".into(),
@@ -78,7 +97,7 @@ mod tests {
         assert_eq!(refused.code.id, code::NEVER_FITS.id);
         let warning = q.fit_estimate(&mut req).expect("reads").expect("lowered");
         assert_eq!(warning.code.id, code::ESTIMATE_ABOVE.id);
-        assert!(req.ask.memory < 16 * GIB, "{}", req.ask.memory);
+        assert_eq!(req.ask.memory, 3 * GIB, "the caller already uses one GiB");
         let lease = q
             .admit(req.clone(), Wait::No, &mut |_| {})
             .expect("starts alone");

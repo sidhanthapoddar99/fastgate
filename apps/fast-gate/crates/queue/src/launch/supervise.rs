@@ -2,9 +2,10 @@
 //! A supervision failure takes precedence over any later direct-child status.
 
 use super::ack::AckFile;
+use super::handoff::Handoff;
 use super::launcher::{Call, Tree};
 use super::{GRACE, POLL, Watch};
-use crate::machine::{group, members, procs};
+use crate::machine::{group, group::GroupWitness, members, procs};
 use crate::store::Store;
 use rustix::process::{Pid, Signal};
 use std::os::unix::process::ExitStatusExt;
@@ -18,6 +19,7 @@ pub(super) fn run(
     child: &mut Child,
     ack: &mut AckFile,
     asked: &AtomicBool,
+    handoff: &Handoff,
     unknown: bool,
 ) -> i32 {
     let mut supervisor = Supervisor {
@@ -26,7 +28,9 @@ pub(super) fn run(
         child,
         ack,
         asked,
+        handoff,
         troubled: false,
+        witness: GroupWitness::new(&call.ack),
     };
     if unknown {
         supervisor.trouble("the spawned command's identity could not be recorded");
@@ -42,7 +46,9 @@ struct Supervisor<'a> {
     child: &'a mut Child,
     ack: &'a mut AckFile,
     asked: &'a AtomicBool,
+    handoff: &'a Handoff,
     troubled: bool,
+    witness: GroupWitness,
 }
 
 impl Supervisor<'_> {
@@ -67,11 +73,9 @@ impl Supervisor<'_> {
             if ending.is_none() {
                 match self.why_end() {
                     Ok(Some(stop)) => {
-                        let event = match stop {
-                            Some(why) => format!("retired {why}"),
-                            None => "interrupted".to_owned(),
-                        };
-                        self.note(&event);
+                        if let Some(why) = stop {
+                            self.note(&format!("retired {why}"));
+                        }
                         self.end_now(&mut ending);
                     }
                     Ok(None) => {}
@@ -95,6 +99,14 @@ impl Supervisor<'_> {
                             self.end_now(&mut ending);
                         }
                     }
+                }
+            }
+            if self.call.tree == Tree::Group
+                && let Err(why) = self.witness.refresh(self.child.id())
+            {
+                self.trouble(&why);
+                if ending.is_none() {
+                    self.end_now(&mut ending);
                 }
             }
             match ending {
@@ -205,6 +217,25 @@ impl Supervisor<'_> {
                 return 3;
             }
         };
+        match self.handoff.exec_failed() {
+            Ok(false) => {}
+            Ok(true) => self.trouble("the payload executable could not be started"),
+            Err(e) => self.trouble(&format!("the payload handoff could not be read: {e}")),
+        }
+        let _admission = match self.store.admission() {
+            Ok(a) => a,
+            Err(d) => {
+                self.trouble(&d.cause);
+                return 3;
+            }
+        };
+        match self.store.cancelled(&self.call.registration) {
+            Ok(cancelled) if cancelled || self.asked.load(Ordering::Relaxed) => {
+                self.note("interrupted")
+            }
+            Ok(_) => {}
+            Err(d) => self.trouble(&d.cause),
+        }
         if self
             .ack
             .line(&format!("end {}", status.into_raw()))

@@ -16,6 +16,10 @@ impl Store {
     }
 
     pub(super) fn admission_until(&self, end: Instant) -> fast_gate_diag::Result<Admission> {
+        let recovery = self
+            .recovery_path()
+            .map(|path| super::super::recovery::lock(path, end))
+            .transpose()?;
         let file = self.lock_file(end)?;
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let dir = rustix::fs::open(&self.root, flags, rustix::fs::Mode::empty())
@@ -29,6 +33,7 @@ impl Store {
         Ok(Admission {
             _file: file,
             _dir: dir,
+            _recovery: recovery,
         })
     }
 
@@ -63,7 +68,11 @@ impl Store {
     }
 }
 
-fn lock_until(fd: impl rustix::fd::AsFd, path: &Path, end: Instant) -> fast_gate_diag::Result<()> {
+pub(in crate::store) fn lock_until(
+    fd: impl rustix::fd::AsFd,
+    path: &Path,
+    end: Instant,
+) -> fast_gate_diag::Result<()> {
     use rustix::fs::FlockOperation::NonBlockingLockExclusive;
     use rustix::io::Errno;
     while Instant::now() < end {
@@ -90,6 +99,7 @@ use std::os::unix::fs::OpenOptionsExt;
 pub struct Admission {
     _file: File,
     _dir: rustix::fd::OwnedFd,
+    _recovery: Option<File>,
 }
 
 #[cfg(test)]

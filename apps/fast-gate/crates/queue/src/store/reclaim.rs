@@ -52,6 +52,11 @@ impl Store {
             let record = self.launch_record(&run)?.ok_or_else(|| {
                 super::unknown(&run, "the launch record disappeared before cleanup")
             })?;
+            if let Some(recovery) = self.recovery_path()
+                && record.presence() == super::Presence::Absent
+            {
+                super::recovery::forget(recovery, &record)?;
+            }
             if let (Some(slice), Some(dir)) = (record.slice, record.slice_dir) {
                 self.pend(&Pending { slice, dir })?;
             }

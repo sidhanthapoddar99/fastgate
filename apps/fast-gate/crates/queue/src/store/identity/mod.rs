@@ -1,5 +1,5 @@
 //! The production runtime location and its machine-wide admission transaction.
-mod admission;
+pub(super) mod admission;
 mod runtime;
 
 pub use admission::Admission;

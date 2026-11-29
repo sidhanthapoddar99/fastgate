@@ -9,9 +9,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 mod shared;
+mod witness;
 pub(crate) use shared::{
     SHARED_ARGV0, SHARED_MARKERS, live_supervisor, shared_markers, tag_supervisor,
 };
+pub(crate) use witness::{GroupWitness, anchors};
 
 pub(crate) fn markers(ack: &Path) -> PathBuf {
     ack.with_extension("shared")
@@ -19,6 +21,32 @@ pub(crate) fn markers(ack: &Path) -> PathBuf {
 
 pub(crate) fn leader_running(pid: u32, start: u64) -> Result<bool, String> {
     task_of(pid).map(|task| task.is_some_and(|t| !t.zombie && (start == 0 || t.started == start)))
+}
+
+/// Identifies a descendant by its live ancestor, even when it has a different group.
+pub(crate) fn within(
+    store: &crate::store::Store,
+    record: &crate::store::LaunchRecord,
+) -> Result<bool, String> {
+    let Some((leader, started)) = record.group else {
+        return Ok(false);
+    };
+    let markers = record
+        .ack
+        .as_ref()
+        .ok_or("the fallback run has no acknowledgement")?;
+    let root = self::markers(&store.dir("launch").join(markers));
+    let mut pid = std::process::id();
+    while let Some(task) = task_of(pid)? {
+        if pid == leader {
+            return Ok(!task.zombie && task.started == started);
+        }
+        if task.parent < 2 || shared(pid, &task, &root, &BTreeMap::new())? {
+            break;
+        }
+        pid = task.parent;
+    }
+    Ok(false)
 }
 
 pub(crate) fn members_of(group: Pid) -> Result<Vec<u32>, String> {
@@ -77,17 +105,24 @@ pub(crate) fn signal(markers: &Path, direct: u32, sig: Signal) -> Result<(), Str
 
 /// A live acknowledged command can still anchor its group after its launcher dies. If the
 /// anchor is lost, do not signal a numeric group ID that may have been reused.
+pub(crate) fn anchor_alive(group: u32, anchor: (u32, u64)) -> Result<bool, String> {
+    let (pid, start) = anchor;
+    task_of(pid)
+        .map(|t| t.is_some_and(|t| !t.zombie && t.group == group as i32 && t.started == start))
+}
+
 pub(crate) fn stop_anchored(group: u32, anchor: (u32, u64)) -> Result<bool, String> {
-    let (anchor, started) = anchor;
-    let anchor_fd = super::procs::pin(anchor)?;
-    let still_owned = || {
-        task_of(anchor).map(|t| {
-            t.is_some_and(|t| !t.zombie && t.group == group as i32 && t.started == started)
-        })
-    };
+    let still_owned = || anchor_alive(group, anchor);
+    let (anchor, _) = anchor;
     if !still_owned()? {
         return Ok(false);
     }
+    let anchor_pid = Pid::from_raw(anchor as i32).ok_or("no group anchor PID")?;
+    let anchor_fd = match pidfd_open(anchor_pid, PidfdFlags::empty()) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::SRCH) => return Ok(false),
+        Err(e) => return Err(format!("group anchor {anchor} cannot be pinned: {e}")),
+    };
     for (pid, task) in processes()? {
         if pid == anchor || task.zombie || task.group != group as i32 {
             continue;

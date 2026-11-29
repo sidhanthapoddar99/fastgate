@@ -90,13 +90,13 @@ pub fn exited_within(
 /// Sends SIGTERM to the process `pid` that started at `start`, through a pidfd, so a process ID
 /// reused since the record was written is never signalled. `Ok(false)` when it is gone.
 pub fn signal_pinned(pid: u32, start: u64) -> Result<bool, String> {
-    let pinned = match pin(pid) {
+    let p = rustix::process::Pid::from_raw(pid as i32).ok_or(format!("{pid} is no process ID"))?;
+    let pinned = match rustix::process::pidfd_open(p, rustix::process::PidfdFlags::empty()) {
         Ok(fd) => fd,
-        Err(_) if start_of(pid).is_none() => return Ok(false),
-        Err(why) => return Err(why),
+        Err(rustix::io::Errno::SRCH) => return Ok(false),
+        Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
     };
-    // Read through the pin: while the pidfd's process lives, the ID is its own.
-    if !same_process(pid, start) {
+    if !super::group::leader_running(pid, start)? || start == 0 {
         return Ok(false);
     }
     match rustix::process::pidfd_send_signal(&pinned, rustix::process::Signal::TERM) {

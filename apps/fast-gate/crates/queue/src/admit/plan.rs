@@ -207,7 +207,9 @@ mod tests {
         std::fs::write(bound.join("memory.current"), "0").expect("usage");
         let stat = bound.join("memory.stat");
         std::fs::write(&stat, "inactive_file 0").expect("cache");
-        let mut ticket: Ticket = q.ticket(request("r", 1, dir.path())).expect("registered");
+        let mut ticket: Ticket = q
+            .ticket(request("r", 1, dir.path()), None)
+            .expect("registered");
         ticket.bounds.push(bound);
         assert!(super::above_bound(&ticket).expect("first read").is_none());
         std::fs::remove_file(stat).expect("the second read fails");

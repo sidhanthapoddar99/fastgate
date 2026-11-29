@@ -98,3 +98,36 @@ fn an_enclosing_lease_that_names_another_run_is_never_taken_on_trust() {
     let code = inside_a_damaged_lease(|doc| doc["run"] = "someone-else".into());
     assert_eq!(code, 3);
 }
+
+#[test]
+fn a_nested_fallback_command_keeps_its_lease_after_starting_a_new_session() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let mut q = queue(root);
+    q.scopes = false;
+    let mut outer = q
+        .admit(
+            request("outer", "p", Class::Suite, 6),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("outer holds all suite threads");
+    let (argv, vars) = helper::helper_command(root, Mode::NoWait, "inner", "p", Class::Suite, 1);
+    let argv: Vec<_> = ["setsid".into(), "--wait".into()]
+        .into_iter()
+        .chain(argv)
+        .collect();
+    let fast_gate_queue::Launch::Started(started) = outer
+        .launch(&argv, |cmd| {
+            cmd.envs(vars);
+        })
+        .expect("launch")
+    else {
+        panic!("unexpected cancel")
+    };
+    assert_eq!(
+        started.wait().expect("ends").ended,
+        fast_gate_queue::Ended::Exited(exit_status(11))
+    );
+}

@@ -33,8 +33,8 @@ const WIDTH_ENV: [&str; 5] = [
 pub struct Lease {
     pub(crate) store: Store,
     pub(crate) launcher: Option<Vec<std::ffi::OsString>>,
-    /// Whether its command may run in a systemd scope.
-    pub(crate) scopes: bool,
+    /// The destination whose ancestors were charged at admission.
+    pub(crate) slice: Option<crate::scope::Slice>,
     record: model::Lease,
     /// `None` for the lease of an enclosing run, taken over rather than granted.
     pub(crate) file: Option<LeaseFile>,
@@ -63,7 +63,7 @@ impl Lease {
         Self {
             store: queue.store.clone(),
             launcher: queue.launcher.clone(),
-            scopes: queue.scopes,
+            slice: None,
             record,
             file: Some(file),
             claim_files: Vec::new(),
@@ -178,10 +178,9 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
         Some(dir) => crate::machine::cgroup::own()?.starts_with(dir),
         None => false,
     };
-    // Without systemd, the run's launcher leads a process group of its own, and the run's
-    // processes are in it.
-    let own_group = rustix::process::getpgrp().as_raw_nonzero().get() as u32;
-    let in_group = launch.group.is_some_and(|(leader, _)| leader == own_group);
+    let in_group = crate::machine::group::within(store, &launch).map_err(|why| {
+        fast_gate_diag::Diagnostic::error(&fast_gate_diag::codes::queue::UNREADABLE_ENTRY, why)
+    })?;
     if !in_slice && !in_group {
         return Ok(None);
     }
@@ -191,7 +190,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
     Ok(Some(Lease {
         store: store.clone(),
         launcher: queue.launcher.clone(),
-        scopes: queue.scopes,
+        slice: None,
         record,
         file: None,
         claim_files: Vec::new(),

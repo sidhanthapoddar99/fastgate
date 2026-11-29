@@ -111,7 +111,7 @@ impl Queue {
     pub fn cancel_project(&self, project: &str) -> fast_gate_diag::Result<Vec<Cancelled>> {
         let a = self.store.admission()?;
         let scan = self.store.scan()?;
-        let unknown = scan.damaged.iter().find(|d| d.blocks_plan()).map(|d| {
+        let mut first = scan.damaged.first().map(|d| {
             Box::new(Diagnostic::error(
                 &code::UNREADABLE_ENTRY,
                 format!(
@@ -138,14 +138,19 @@ impl Queue {
                 .collect();
             let mut marked = Vec::new();
             for run in runs {
-                if let Some(state) = self.store.state(&run)? {
-                    marked.push(self.mark(&a, &run, state)?);
+                match self
+                    .store
+                    .state(&run)
+                    .and_then(|state| state.map(|state| self.mark(&a, &run, state)).transpose())
+                {
+                    Ok(Some(m)) => marked.push(m),
+                    Ok(None) => {}
+                    Err(d) => drop(first.get_or_insert(d)),
                 }
             }
             marked
         };
         let mut done = Vec::new();
-        let mut first = unknown;
         for m in marked {
             match reach(m) {
                 Ok(c) => done.push(c),
@@ -223,6 +228,11 @@ impl Queue {
             if let Err(d) = self.store.registered_launch(&registration) {
                 return Some(Target::Unknown(d.cause));
             }
+        }
+        if let Some((seq, ack)) = record.registered.zip(record.ack.as_deref())
+            && crate::launch::acknowledged_end(&self.store, run, seq, ack)
+        {
+            return Some(Target::Ended);
         }
         let starting = record.stage == Stage::Launching;
         Some(match record.stage {
@@ -344,13 +354,19 @@ fn reach_group(
         Presence::Unknown(why) => return Err(why),
         Presence::Present => {}
     }
-    if let Some((registration, name, store)) = registration
-        && let Some(command) = crate::launch::acknowledged_process(&store, &registration, &name)?
-        && crate::machine::group::stop_anchored(leader, command)?
-    {
-        return Ok(Reached::Group { leader });
+    if let Some((registration, name, store)) = registration {
+        let ack = crate::launch::acknowledged_process(&store, &registration, &name)?;
+        let path = store.dir("launch").join(&name);
+        for anchor in ack
+            .into_iter()
+            .chain(crate::machine::group::anchors(&path)?)
+        {
+            if crate::machine::group::stop_anchored(leader, anchor)? {
+                return Ok(Reached::Group { leader });
+            }
+        }
     }
-    Err("its launcher is gone, and no acknowledged command still identifies the group".into())
+    Err("its process group is populated but no recorded member still identifies it".into())
 }
 
 fn no_such_run(run: &RunId) -> Box<Diagnostic> {
