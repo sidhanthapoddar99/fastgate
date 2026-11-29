@@ -31,6 +31,7 @@ pub struct Report {
     /// The files the tool says it checked, when its report counts them.
     pub checked: Option<usize>,
     pub sources: Vec<String>,
+    pub dependencies: Vec<String>,
 }
 
 /// How warnings count, from the project's own arguments: oxlint's `--deny-warnings` and
@@ -111,10 +112,11 @@ pub fn read_with(
         Tool::Ruff => ruff::read(&out.stdout, place).map(Report::of),
         Tool::Mypy => {
             let findings = mypy::read(&out.stdout, place)?;
-            let sources = mypy_sources::read(&out.stderr, findings.len())?;
+            let inventory = mypy_sources::read(&out.stderr, findings.len(), code)?;
             Ok(Report {
                 findings,
-                sources,
+                sources: inventory.sources,
+                dependencies: inventory.imports,
                 ..Report::default()
             })
         }

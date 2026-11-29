@@ -160,3 +160,23 @@ fn oxlint_rejects_zero_coordinates_before_they_reach_sarif() {
         assert!(why.contains("invalid oxlint location"));
     }
 }
+
+#[test]
+fn mypy_cannot_finish_clean_with_fewer_modules_than_sources() {
+    let source = "LOG:  Found source: BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\n";
+    for progress in [
+        "LOG:  Build finished in 0.001 seconds with 0 modules, and 0 errors\n",
+        "LOG:  Loaded graph with arbitrary text\nLOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\n",
+        "LOG:  Parsing arbitrary text\nLOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\n",
+    ] {
+        assert!(
+            read(
+                Tool::Mypy,
+                Mode::Check,
+                &out(0, "", &format!("{source}{progress}")),
+                place()
+            )
+            .is_err()
+        );
+    }
+}
