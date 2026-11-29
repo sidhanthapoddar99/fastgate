@@ -146,10 +146,10 @@ pub fn run(
     req: &Request<'_>,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fast_gate_diag::Result<Report> {
-    let _shared_outputs = if uses_shared_outputs(req) {
+    let _shared_outputs = if uses_shared_paths(req) {
         if matches!(req.guard, Guard::Off) {
             return Err(guard::unavailable(
-                "shared step outputs need a recoverable run slice",
+                "shared step paths need a recoverable run slice",
             ));
         }
         Some(req.scratch.lock_shared_outputs()?)
@@ -208,16 +208,23 @@ pub fn run(
     })
 }
 
-fn uses_shared_outputs(req: &Request<'_>) -> bool {
-    req.targets
-        .iter()
-        .filter_map(|name| req.config.runs.get(name))
-        .flat_map(|run| &run.needs)
-        .filter_map(|name| req.config.steps.get(name))
-        .flat_map(|step| &step.outputs)
-        .any(|output| {
-            Path::new(&output.glob).is_absolute() || output.glob.contains(['*', '?', '[', '{'])
-        })
+fn uses_shared_paths(req: &Request<'_>) -> bool {
+    let uses_external_tree = req.config.external.iter().any(|external| {
+        req.targets
+            .iter()
+            .any(|target| external.targets.contains(target))
+    });
+    uses_external_tree
+        || req
+            .targets
+            .iter()
+            .filter_map(|name| req.config.runs.get(name))
+            .flat_map(|run| &run.needs)
+            .filter_map(|name| req.config.steps.get(name))
+            .flat_map(|step| step.inputs.iter().chain(&step.outputs))
+            .any(|output| {
+                Path::new(&output.glob).is_absolute() || output.glob.contains(['*', '?', '[', '{'])
+            })
 }
 
 /// The secrets known to the run, including credentials in its targets, steps and filter.

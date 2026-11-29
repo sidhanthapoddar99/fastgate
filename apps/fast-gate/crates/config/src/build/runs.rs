@@ -78,6 +78,7 @@ pub struct Step {
 pub struct StepPath {
     pub glob: String,
     pub declared: PathBuf,
+    pub(crate) spelling: String,
     pub source: fast_gate_diag::Location,
 }
 
@@ -266,8 +267,9 @@ fn step_paths(
         .iter()
         .filter_map(|value| {
             Some(StepPath {
-                glob: resolved(value, paths.glob(value), faults)?,
+                glob: resolved(value, paths.glob(&value.value), faults)?,
                 declared: resolved(value, paths.written(value), faults)?,
+                spelling: value.value.clone(),
                 source: location(value, faults),
             })
         })

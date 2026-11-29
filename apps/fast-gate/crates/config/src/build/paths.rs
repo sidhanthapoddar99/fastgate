@@ -79,9 +79,9 @@ impl<'a> Paths<'a> {
             .ok_or_else(|| "this runner needs a nonempty UTF-8 path".into())
     }
 
-    pub fn glob(&self, key: &Sourced<String>) -> Result<String, String> {
-        expand(&self.root, self.home, &key.value)?;
-        let parts: Vec<_> = key.value.split('/').collect();
+    pub fn glob(&self, spelling: &str) -> Result<String, String> {
+        expand(&self.root, self.home, spelling)?;
+        let parts: Vec<_> = spelling.split('/').collect();
         let first_pattern = parts.iter().position(|part| is_glob(part));
         let (base, suffix) = match first_pattern {
             Some(index) => {
@@ -90,7 +90,7 @@ impl<'a> Paths<'a> {
                 }
                 let start = parts[..index].join("/");
                 let base = if start.is_empty() {
-                    if key.value.starts_with('/') { "/" } else { "." }
+                    if spelling.starts_with('/') { "/" } else { "." }
                 } else {
                     &start
                 };
@@ -99,7 +99,10 @@ impl<'a> Paths<'a> {
                     parts[index..].join("/"),
                 )
             }
-            None => (self.literal(key)?, String::new()),
+            None => (
+                self.checked_path(&expand(&self.root, self.home, spelling)?)?,
+                String::new(),
+            ),
         };
         if !suffix.is_empty() {
             self.check_glob_links(&base, &suffix)?;
@@ -131,6 +134,46 @@ impl<'a> Paths<'a> {
             Err("a link leads outside the project and its declared external roots".into())
         }
     }
+}
+
+/// Re-resolve a step path at the moment of use. A generated directory can appear, but
+/// another canonical destination means the checked declaration no longer owns that path.
+pub(super) fn verify_step(
+    root: &Path,
+    external: &[ExternalInput],
+    step: &super::runs::Step,
+) -> fast_gate_diag::Result<()> {
+    let home = std::env::home_dir();
+    let paths = Paths {
+        root: root.canonicalize().map_err(|error| {
+            Diagnostic::error(
+                &codes::config::UNREADABLE,
+                format!("the project root could not be verified: {error}"),
+            )
+        })?,
+        home: home.as_deref(),
+        external: external.to_vec(),
+    };
+    for configured in step.inputs.iter().chain(&step.outputs) {
+        let fault = |why: String| {
+            Diagnostic::error(
+                &codes::config::BAD_VALUE,
+                format!(
+                    "step path `{}` could not be verified: {why}",
+                    configured.spelling,
+                ),
+            )
+            .at(configured.source.clone())
+        };
+        let now = paths.glob(&configured.spelling).map_err(fault)?;
+        if now != configured.glob {
+            return Err(fault(
+                "it resolves to a different location than when the run was planned".into(),
+            )
+            .into());
+        }
+    }
+    Ok(())
 }
 
 fn external(

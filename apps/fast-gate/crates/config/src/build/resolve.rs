@@ -37,6 +37,16 @@ pub struct Config {
     pub external: Vec<ExternalInput>,
 }
 
+impl Config {
+    /// Refuse any step input or output whose path started leading to a different location.
+    pub fn verify_step_paths(&self, root: &Path, step: &Step) -> fast_gate_diag::Result<()> {
+        if step.inputs.is_empty() && step.outputs.is_empty() {
+            return Ok(());
+        }
+        super::paths::verify_step(root, &self.external, step)
+    }
+}
+
 /// Builds the config, or every fault found on the way.
 pub fn resolve(
     file: &ProjectFile,

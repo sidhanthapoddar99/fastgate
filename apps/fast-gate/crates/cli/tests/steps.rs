@@ -210,9 +210,6 @@ fn a_failed_prerequisite_blocks_only_its_dependents() {
 
 #[test]
 fn a_shared_step_output_requires_the_accounts_output_lock() {
-    use std::fs::OpenOptions;
-    use std::os::unix::fs::OpenOptionsExt;
-
     let s = Sample::new();
     let outside = tempfile::tempdir().expect("external root");
     let output = outside.path().join("built");
@@ -227,21 +224,7 @@ fn a_shared_step_output_requires_the_accounts_output_lock() {
     );
     std::fs::write(s.dir.path().join("fast-gate.toml"), config).expect("config");
     // A different run owns the account lock. Nothing in the external tree may run before it.
-    let scratch = common::scratch_runtime(s.home.path()).join("fastgate/scratch");
-    for dir in [scratch.parent().unwrap(), &scratch] {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(dir)
-            .expect("private runtime");
-    }
-    let lock = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(scratch.join(".shared-outputs.lock"))
-        .expect("lock");
-    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).expect("hold output lock");
+    let lock = hold_shared_lock(&s);
     let (blocked, out) = s.json(&["run", "t"]);
     assert_eq!(code(&out), 3, "{blocked}");
     assert!(!output.exists());
@@ -266,4 +249,75 @@ fn a_command_runs_from_its_configured_working_directory() {
     let (doc, out) = s.json(&["run", "t"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert!(s.dir.path().join("src/proof").is_file());
+}
+
+fn hold_shared_lock(s: &Sample) -> std::fs::File {
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let scratch = common::scratch_runtime(s.home.path()).join("fastgate/scratch");
+    for dir in [scratch.parent().unwrap(), &scratch] {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(dir)
+            .expect("private runtime");
+    }
+    let lock = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(scratch.join(".shared-outputs.lock"))
+        .expect("lock");
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).expect("hold output lock");
+    lock
+}
+
+#[test]
+fn a_declared_shared_input_waits_for_existing_output_ownership() {
+    let s = Sample::new();
+    let external = tempfile::tempdir().expect("shared tree");
+    let input = external.path().join("built");
+    std::fs::write(&input, "data").expect("shared input");
+    let config = format!(
+        "[target.t]\nrunner = \"command\"\ncommand = [\"touch\", \"ran\"]\nneeds = [\"read\"]\n\
+         [step.read]\ncommand = [\"cat\", {:?}]\ninputs = [{:?}]\n",
+        input.to_str().unwrap(),
+        input.to_str().unwrap(),
+    );
+    std::fs::write(s.dir.path().join("fast-gate.toml"), config).expect("config");
+    let lock = hold_shared_lock(&s);
+    let (blocked, out) = s.json(&["run", "t"]);
+    assert_eq!(code(&out), 3, "{blocked}");
+    assert!(!s.dir.path().join("ran").exists());
+    if !common::guard_off() {
+        assert!(
+            blocked.to_string().contains("could not be locked"),
+            "{blocked}"
+        );
+        drop(lock);
+        let (passed, out) = s.json(&["run", "t"]);
+        assert_eq!(code(&out), 0, "{passed}");
+        assert!(s.dir.path().join("ran").is_file());
+    }
+}
+
+#[test]
+fn a_later_step_cannot_write_through_a_link_created_by_an_earlier_step() {
+    let s = Sample::new();
+    let outside = tempfile::tempdir().expect("outside project");
+    let config = format!(
+        "[target.t]\nrunner = \"command\"\ncommand = [\"touch\", \"ran\"]\nneeds = [\"link\", \"write\"]\n\
+         [step.link]\ncommand = [\"ln\", \"-s\", {:?}, \"generated\"]\n\
+         [step.write]\ncommand = [\"touch\", \"generated/proof\"]\noutputs = [\"generated/proof\"]\n",
+        outside.path().to_str().unwrap(),
+    );
+    let root = s.dir.path();
+    std::fs::write(root.join("fast-gate.toml"), config).expect("config");
+    let (blocked, out) = s.json(&["run", "t"]);
+    assert_eq!(code(&out), 3, "{blocked}");
+    assert!(root.join("generated").is_symlink(), "the first step ran");
+    assert!(blocked.to_string().contains("step path"), "{blocked}");
+    assert!(!outside.path().join("proof").exists());
+    assert!(!root.join("ran").exists());
 }
