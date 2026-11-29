@@ -2,9 +2,13 @@
 //! in a systemd user slice of its own, swap off, its memory read from the slice's cgroup.
 //!
 //! The guard is required by default, so a build never runs unguarded by accident. A machine with
-//! no user systemd, such as a CI container, turns it off by name and gets a warning in the output.
+//! no user systemd, such as a CI container, turns it off by name, and fast-gate then accepts `off`
+//! only when it verifies that nothing it starts can swap: the machine has no swap, or its own
+//! cgroup or one above it holds `memory.swap.max` at 0. Otherwise the run stops before any
+//! target, exit 3, so an unguarded run on a normal machine is never silent.
 
 use fast_gate_diag::{Diagnostic, codes::run as code};
+use std::path::{Path, PathBuf};
 
 /// The variable that sets the guard: `required`, the default, or `off`.
 pub const GUARD_ENV: &str = "FASTGATE_GUARD";
@@ -42,14 +46,82 @@ pub fn unavailable(why: &str) -> Box<Diagnostic> {
     ))
 }
 
-/// The warning a run with the guard off carries.
-pub fn off_warning() -> Diagnostic {
+/// The warning a run with the guard off carries, naming how no swap was verified.
+pub fn off_warning(verified: &str) -> Diagnostic {
     Diagnostic::warning(
         &code::NO_GUARD,
         format!(
-            "{GUARD_ENV}=off: children run with no memory guard, and no peak memory is measured"
+            "{GUARD_ENV}=off: children run with no memory guard, and no peak memory is measured; no swap: {verified}"
         ),
     )
+}
+
+/// How this machine shows that nothing fast-gate starts can swap, or the error of a run with the
+/// guard off where that cannot be shown.
+pub fn verify_no_swap() -> fast_gate_diag::Result<String> {
+    let read = |p: &Path| std::fs::read_to_string(p).ok();
+    no_swap(
+        read(Path::new("/proc/meminfo")).as_deref(),
+        read(Path::new("/proc/self/cgroup")).as_deref(),
+        &read,
+    )
+    .map_err(|found| {
+        Box::new(
+            Diagnostic::error(
+                &code::NO_GUARD,
+                format!(
+                    "{GUARD_ENV}=off is refused: fast-gate checks that the machine has no swap, or that `memory.swap.max` reads 0 for its own cgroup or one above it, and found {found}; no target ran"
+                ),
+            )
+            .next(format!(
+                "systemd-run --user --scope -p MemorySwapMax=0 -- env {GUARD_ENV}=off fast-gate run"
+            )),
+        )
+    })
+}
+
+/// The check behind [`verify_no_swap`], on the text of `/proc/meminfo` and `/proc/self/cgroup`,
+/// with `read` for the cgroup files: how no swap was shown, or what was found instead.
+fn no_swap(
+    meminfo: Option<&str>,
+    own: Option<&str>,
+    read: &dyn Fn(&Path) -> Option<String>,
+) -> Result<String, String> {
+    let total = meminfo.and_then(|m| {
+        m.lines()
+            .find_map(|l| l.strip_prefix("SwapTotal:"))
+            .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+    });
+    if total == Some(0) {
+        return Ok("the machine has no swap (SwapTotal 0 kB)".into());
+    }
+    let path = own
+        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("0::")))
+        .ok_or_else(|| {
+            "no cgroup v2 path in /proc/self/cgroup, and the machine's swap is not 0".to_owned()
+        })?;
+    let mut dir = PathBuf::from("/sys/fs/cgroup");
+    let mut dirs = vec![dir.clone()];
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        dir.push(part);
+        dirs.push(dir.clone());
+    }
+    for d in dirs.iter().rev() {
+        let file = d.join("memory.swap.max");
+        if read(&file).is_some_and(|v| v.trim() == "0") {
+            return Ok(format!("{} reads 0", file.display()));
+        }
+    }
+    Err(match total {
+        Some(kb) => format!(
+            "{kb} kB of swap, and no `memory.swap.max` from {} up reads 0",
+            dir.display()
+        ),
+        None => format!(
+            "no readable SwapTotal, and no `memory.swap.max` from {} up reads 0",
+            dir.display()
+        ),
+    })
 }
 
 #[cfg(test)]
@@ -63,5 +135,50 @@ mod tests {
         assert_eq!(Guard::parse(Some("off")).ok(), Some(Guard::Off));
         let bad = Guard::parse(Some("no")).expect_err("an error");
         assert_eq!(bad.code.id, "FG6032");
+    }
+
+    fn files(set: &[(&str, &str)]) -> impl Fn(&Path) -> Option<String> {
+        let set: Vec<(PathBuf, String)> = set
+            .iter()
+            .map(|(p, v)| (PathBuf::from(p), (*v).to_owned()))
+            .collect();
+        move |p: &Path| set.iter().find(|(q, _)| q == p).map(|(_, v)| v.clone())
+    }
+
+    const OWN: &str = "0::/user.slice/u.service\n";
+
+    #[test]
+    fn guard_off_is_accepted_with_no_swap_on_the_machine_or_above_fast_gate() {
+        let none = files(&[]);
+        let shown = no_swap(Some("SwapTotal:       0 kB\n"), Some(OWN), &none);
+        assert!(shown.expect("no swap").contains("SwapTotal 0"));
+        let above = files(&[
+            (
+                "/sys/fs/cgroup/user.slice/u.service/memory.swap.max",
+                "max\n",
+            ),
+            ("/sys/fs/cgroup/user.slice/memory.swap.max", "0\n"),
+        ]);
+        let shown = no_swap(Some("SwapTotal: 8 kB\n"), Some(OWN), &above);
+        assert!(
+            shown
+                .expect("a limit above")
+                .contains("user.slice/memory.swap.max")
+        );
+    }
+
+    #[test]
+    fn guard_off_on_a_machine_that_can_swap_is_refused_naming_the_check() {
+        let open = files(&[(
+            "/sys/fs/cgroup/user.slice/u.service/memory.swap.max",
+            "max\n",
+        )]);
+        let found = no_swap(Some("SwapTotal: 8 kB\n"), Some(OWN), &open).expect_err("refused");
+        assert!(found.contains("8 kB of swap"), "{found}");
+        assert!(
+            no_swap(None, None, &open).is_err(),
+            "nothing readable is never a pass"
+        );
+        assert!(no_swap(Some("SwapTotal: 8 kB\n"), Some("1:name=x:/\n"), &open).is_err());
     }
 }

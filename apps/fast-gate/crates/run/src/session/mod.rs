@@ -152,9 +152,10 @@ fn guarded(
             Ok(Some(OwnedSlice(slice)))
         }
         Guard::Off => {
+            let verified = guard::verify_no_swap()?;
             tree::become_subreaper().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
             owned::own(None);
-            diagnostics.push(guard::off_warning());
+            diagnostics.push(guard::off_warning(&verified));
             Ok(None)
         }
     }
