@@ -6,7 +6,9 @@
 //! The processes are this test binary run again with `child_process` selected, so no extra binary
 //! is needed.
 
-use fast_gate_home::{Area, Home, Located, ProjectId, Source, Store, atomic, store::MIGRATIONS};
+use fast_gate_home::{
+    Area, Home, Located, ProjectId, Reader, Source, Store, atomic, store::MIGRATIONS,
+};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -186,10 +188,14 @@ fn read_all(root: &Path, stop: &AtomicBool, seen: &Mutex<Seen>) {
             }
         }
         let mut stores = 0;
-        if let Ok(store) = Store::open_read_only(&store_path, MIGRATIONS) {
+        if let Ok(store) = Reader::open(&store_path, MIGRATIONS) {
             let conn = store.connection();
-            if store.schema_version().unwrap_or(0) >= 1 {
-                match conn.query_row("SELECT count(*) FROM meta", [], |r| r.get::<_, u32>(0)) {
+            if store.schema().map_or(0, |s| s.written) >= 1 {
+                match conn.query_row(
+                    "SELECT count(*) FROM meta WHERE key <> 'oldest_usable_schema'",
+                    [],
+                    |r| r.get::<_, u32>(0),
+                ) {
                     Ok(n) if n % ROWS != 0 => faults.push(format!("{n} rows: half a batch")),
                     Ok(n) if n < last_count => faults.push(format!("{n} rows after {last_count}")),
                     Ok(n) => {
@@ -274,14 +280,19 @@ fn fifteen_writers_and_one_killed_mid_write() {
         "the killed write must leave the first version whole"
     );
 
-    let store = Store::open(&home).expect("the store opens after the kill");
+    let store =
+        Reader::open(&home.path(Area::Store), MIGRATIONS).expect("the store reads after the kill");
     let conn = store.connection();
     let ok: String = conn
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))
         .expect("integrity check");
     assert_eq!(ok, "ok");
     let rows: u32 = conn
-        .query_row("SELECT count(*) FROM meta", [], |r| r.get(0))
+        .query_row(
+            "SELECT count(*) FROM meta WHERE key <> 'oldest_usable_schema'",
+            [],
+            |r| r.get(0),
+        )
         .expect("count");
     assert_eq!(rows, WRITERS * ROUNDS * ROWS);
     let victim_rows: u32 = conn

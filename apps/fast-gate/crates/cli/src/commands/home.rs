@@ -109,7 +109,10 @@ fn text(s: &Status) -> String {
         ),
     };
     let store = match s.store_schema {
-        Some(v) => format!("schema version {v}"),
+        Some(v) => format!(
+            "schema {}, usable by schema {} and newer",
+            v.written, v.oldest
+        ),
         None => "not created yet".to_owned(),
     };
     let mut out = format!(

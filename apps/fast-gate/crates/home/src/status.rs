@@ -4,7 +4,7 @@
 
 use crate::layout::{Area, Kind};
 use crate::locate::{Located, Source};
-use crate::store::{MIGRATIONS, Store};
+use crate::store::{MIGRATIONS, Reader, Schema};
 use crate::version::{self, Version};
 use fast_gate_diag::{Diagnostic, Location, Result, codes::home as code};
 use serde::Serialize;
@@ -20,8 +20,8 @@ pub struct Status {
     pub version: Option<Version>,
     /// What this build writes.
     pub this_build: Version,
-    /// The store's schema version, or `None` before the store exists.
-    pub store_schema: Option<u32>,
+    /// The store's two numbers, or `None` before the store exists.
+    pub store_schema: Option<Schema>,
     pub entries: Vec<Entry>,
 }
 
@@ -113,7 +113,7 @@ pub fn status(located: &Located) -> Result<Status> {
         .iter()
         .any(|e| e.name == Area::Store.name() && e.state == State::Present);
     let store_schema = if store_present {
-        Some(Store::open_read_only(&Area::Store.path(root), MIGRATIONS)?.schema_version()?)
+        Some(Reader::open(&Area::Store.path(root), MIGRATIONS)?.schema()?)
     } else {
         None
     };
@@ -199,7 +199,7 @@ mod tests {
         let s = status(&l).expect("status");
         assert_eq!(s.version, Some(Version::OURS));
         assert_eq!(state_of(&s, "cache").state, State::Present);
-        assert_eq!(state_of(&s, "store.sqlite").state, State::Absent);
+        assert_eq!(state_of(&s, Area::Store.name()).state, State::Absent);
         let after: Vec<_> = std::fs::read_dir(&l.path)
             .expect("list")
             .map(|e| e.expect("e").file_name())

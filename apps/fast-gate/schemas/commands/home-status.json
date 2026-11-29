@@ -98,11 +98,28 @@
               "minItems": 1
             },
             "store_schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "minimum": 1
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "written",
+                    "oldest"
+                  ],
+                  "properties": {
+                    "written": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "oldest": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "this_build": {
               "type": "object",
