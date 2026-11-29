@@ -1,6 +1,7 @@
 //! The faults of a nextest target that stopped before its cases were judged, and writing its
 //! files.
 
+use super::script::Files;
 use crate::contract::RunCtx;
 use crate::process::Ended;
 use fast_gate_diag::{Diagnostic, codes::run as code};
@@ -32,15 +33,18 @@ pub(super) fn failed(ctx: &RunCtx<'_>, what: &str, exit: Option<i32>) -> Box<Dia
     ))
 }
 
-pub(super) fn write(path: &std::path::Path, text: &str) -> fast_gate_diag::Result<()> {
-    std::fs::write(path, text).map_err(|e| write_error(path, &e))
+/// Writes one of the target's files, or the fault that it could not be.
+pub(super) fn write(
+    files: &Files<'_>,
+    path: &std::path::Path,
+    text: &str,
+) -> fast_gate_diag::Result<()> {
+    files.write(path, text).map_err(|why| cannot(&why))
 }
 
-pub(super) fn write_error(path: &std::path::Path, e: &std::io::Error) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::CANNOT_START,
-        format!("{} could not be written: {e}", path.display()),
-    ))
+/// A file of the target's folder that could not be written, read or removed.
+pub(super) fn cannot(why: &str) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(&code::CANNOT_START, why.to_owned()))
 }
 
 pub(super) fn no_report(ctx: &RunCtx<'_>, what: &str) -> Box<Diagnostic> {

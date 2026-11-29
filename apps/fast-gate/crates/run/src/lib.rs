@@ -8,6 +8,7 @@
 pub mod case;
 pub mod command;
 pub mod contract;
+pub mod folder;
 pub mod judge;
 pub mod machine;
 pub mod nextest;

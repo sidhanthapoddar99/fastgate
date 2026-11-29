@@ -48,8 +48,8 @@ pub struct RunCtx<'a> {
     pub root: &'a Path,
     pub target: &'a str,
     pub run: &'a Run,
-    /// This target's folder for this run: its log, its report and any tool config.
-    pub dir: &'a Path,
+    /// This target's folder for this run, made by this run alone: its report and any tool config.
+    pub folder: &'a crate::folder::Folder,
     /// How many test processes may run at once, from the run's share of the machine.
     pub width: u32,
     /// Cases to start first, highest priority first, from the timing history.

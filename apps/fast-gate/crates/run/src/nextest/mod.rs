@@ -31,6 +31,7 @@ use events::{Line, Stream};
 use fast_gate_config::{Nextest, RunKind};
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use script::Files;
+use std::time::SystemTime;
 
 pub use list::Listed as NextestList;
 
@@ -65,15 +66,18 @@ impl Runner for NextestRunner<'_> {
         filter: Option<&Filter>,
         sink: &mut dyn ResultSink,
     ) -> Executed {
-        let files = Files::in_dir(ctx.dir);
-        files.clear_results();
+        let files = Files::in_folder(ctx.folder);
         // The project's config is checked before anything starts, because a config that lifts
         // the hard cap would let a hung case run on.
         let project = match check::for_run(ctx.root, &self.settings.manifest, ctx.run) {
             Ok(p) => p,
             Err(d) => return Executed::stopped(*d),
         };
-        if let Err(d) = fault::write(&files.project_config, project.as_deref().unwrap_or("")) {
+        if let Err(d) = fault::write(
+            &files,
+            &files.project_config,
+            project.as_deref().unwrap_or(""),
+        ) {
             return Executed::stopped(*d);
         }
         let configs = args::Configs {
@@ -86,17 +90,17 @@ impl Runner for NextestRunner<'_> {
             files: &files,
             configs: &configs,
         };
-        let (ended, stream) = match self.in_order(&pass, filter, sink, &mut warnings) {
+        let (ended, stream, since) = match self.in_order(&pass, filter, sink, &mut warnings) {
             Ok(run) => run,
             Err(d) => return Executed::stopped(*d),
         };
         let mut faults = Vec::new();
-        if files.version_failed() != Some(false) {
+        if files.version_failed(since) != Some(false) {
             faults.push(*fault::no_tool(ctx, ended.exit));
         }
         faults.extend(stream.doubts(ctx.target));
         let inventory = self.cases(&pass, &ended, &stream);
-        let report = report(ctx, &files);
+        let report = report(ctx, &files, since);
         // A failure the stream never showed, such as a case stopped at its cap, is known only from
         // the report, so its details go to the log the failure view points at.
         for r in report.rows().unwrap_or_default() {
@@ -120,7 +124,7 @@ impl Runner for NextestRunner<'_> {
                 no_cases: no_cases && !ended.killed,
             }),
             faults,
-            tool: files.version(),
+            tool: files.version(since),
             warnings,
         }
     }
@@ -138,7 +142,7 @@ const BUILD_FAILED: i32 = 101;
 /// What every step of one target's run shares.
 struct Pass<'a> {
     ctx: &'a RunCtx<'a>,
-    files: &'a Files,
+    files: &'a Files<'a>,
     configs: &'a args::Configs<'a>,
 }
 
@@ -151,10 +155,10 @@ impl NextestRunner<'_> {
         filter: Option<&Filter>,
         sink: &mut dyn ResultSink,
         warnings: &mut Vec<Diagnostic>,
-    ) -> fast_gate_diag::Result<(Ended, Stream)> {
-        let (ended, stream) = self.streamed(p, filter, p.ctx.priorities, sink)?;
+    ) -> fast_gate_diag::Result<(Ended, Stream, SystemTime)> {
+        let (ended, stream, since) = self.streamed(p, filter, p.ctx.priorities, sink)?;
         if ended.exit != Some(SETUP_ERROR) || stream.started() || p.ctx.priorities.is_empty() {
-            return Ok((ended, stream));
+            return Ok((ended, stream, since));
         }
         warnings.push(Diagnostic::warning(
             &code::PRIORITIES_REJECTED,
@@ -185,49 +189,55 @@ impl NextestRunner<'_> {
     }
 
     /// Runs the run script, each case result to the sink as it ends, and returns how it ended
-    /// with the stream it printed.
+    /// with the stream it printed and when it started.
     fn streamed(
         &self,
         p: &Pass<'_>,
         filter: Option<&Filter>,
         priorities: &[(CaseId, i32)],
         sink: &mut dyn ResultSink,
-    ) -> fast_gate_diag::Result<(Ended, Stream)> {
+    ) -> fast_gate_diag::Result<(Ended, Stream, SystemTime)> {
         let (ctx, files) = (p.ctx, p.files);
-        for old in [&files.version, &files.version_status, &files.junit] {
-            let _ = std::fs::remove_file(old);
-        }
+        files
+            .clear(&[&files.version, &files.version_status, &files.junit])
+            .map_err(|why| fault::cannot(&why))?;
         let config = args::tool_config(ctx.run.budget, ctx.run.timeout, &files.junit, priorities);
-        fault::write(&files.tool_config, &config)?;
+        fault::write(files, &files.tool_config, &config)?;
         let run = args::run_command(self.settings, p.configs, ctx.width, filter);
-        fault::write(&files.run_script, &script::run_script(files, &run))?;
+        fault::write(files, &files.run_script, &script::run_script(files, &run))?;
         let env = [(args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned())];
         let mut stream = Stream::default();
+        let since = SystemTime::now();
         let ended = ctx.launcher.run(
             &sh(&files.run_script),
             &env,
             ctx.target_cap(),
             &mut |line| take_line(ctx, &mut stream, sink, line),
         );
-        if let Err(d) = keep_masked(ctx, &[&files.run_script, &files.tool_config]) {
+        if let Err(d) = keep_masked(ctx, files, &[&files.run_script, &files.tool_config]) {
             ctx.launcher.fault(*d);
         }
-        Ok((ended?, stream))
+        Ok((ended?, stream, since))
     }
 
     /// The cases the target selects, from `cargo nextest list` in a child of its own.
     fn listed(&self, p: &Pass<'_>) -> Listing {
         let (ctx, files) = (p.ctx, p.files);
         let list = args::list_command(self.settings, p.configs);
-        if let Err(d) = fault::write(&files.list_script, &script::list_script(files, &list)) {
+        if let Err(d) = fault::write(
+            files,
+            &files.list_script,
+            &script::list_script(files, &list),
+        ) {
             return Listing::Unknown(*d);
         }
+        let since = SystemTime::now();
         let ended = ctx
             .launcher
             .run(&sh(&files.list_script), &[], ctx.target_cap(), &mut |_| {
                 true
             });
-        if let Err(d) = keep_masked(ctx, &[&files.list_script]) {
+        if let Err(d) = keep_masked(ctx, files, &[&files.list_script]) {
             ctx.launcher.fault(*d);
         }
         let ended = match ended {
@@ -247,7 +257,7 @@ impl NextestRunner<'_> {
             }
             _ => return Listing::Unknown(*fault::unlisted(ctx, &ended)),
         }
-        match read_list(files, &|t| ctx.launcher.redact(t)) {
+        match read_list(files, since, &|t| ctx.launcher.redact(t)) {
             Ok(listed) => Listing::Cases(listed.selected),
             Err(e) => Listing::Unknown(*fault::no_report(ctx, &format!("the list: {e}"))),
         }
@@ -277,12 +287,14 @@ fn take_line(ctx: &RunCtx<'_>, stream: &mut Stream, sink: &mut dyn ResultSink, l
 
 /// Rewrites files the run has used through the target's mask, once nothing reads them any more:
 /// the scripts hold the filter and the tool config the case names, as the user wrote them.
-fn keep_masked(ctx: &RunCtx<'_>, paths: &[&std::path::Path]) -> fast_gate_diag::Result<()> {
+fn keep_masked(
+    ctx: &RunCtx<'_>,
+    files: &Files<'_>,
+    paths: &[&std::path::Path],
+) -> fast_gate_diag::Result<()> {
     for path in paths {
-        match std::fs::read_to_string(path) {
-            Ok(text) => fault::write(path, &ctx.launcher.redact(&text))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(fault::write_error(path, &e)),
+        if let Some(text) = files.read(path, None).map_err(|why| fault::cannot(&why))? {
+            fault::write(files, path, &ctx.launcher.redact(&text))?;
         }
     }
     Ok(())
@@ -292,20 +304,29 @@ fn sh(script: &std::path::Path) -> [String; 2] {
     ["sh".to_owned(), script.to_string_lossy().into_owned()]
 }
 
-/// The list nextest wrote, read raw, then kept in the run's folder through `mask`, because it names
-/// every case and a case's name can hold a secret.
-fn read_list(files: &Files, mask: &dyn Fn(&str) -> String) -> Result<list::Listed, String> {
-    let text = std::fs::read_to_string(&files.list)
-        .map_err(|e| format!("{}: {e}", files.list.display()))?;
+/// The list the list script started at `since` wrote, read raw, then kept in the run's folder
+/// through `mask`, because it names every case and a case's name can hold a secret.
+fn read_list(
+    files: &Files<'_>,
+    since: SystemTime,
+    mask: &dyn Fn(&str) -> String,
+) -> Result<list::Listed, String> {
+    let text = files
+        .read(&files.list, Some(since))?
+        .ok_or_else(|| format!("{} was not written", files.list.display()))?;
     let listed = list::parse(&text);
-    std::fs::write(&files.list, mask(&text))
+    files
+        .write(&files.list, &mask(&text))
         .map_err(|e| format!("{} could not be kept masked: {e}", files.list.display()))?;
     listed
 }
 
-/// The JUnit report the run wrote.
-fn report(ctx: &RunCtx<'_>, files: &Files) -> Report {
-    match junit::read_kept(&files.junit, &|xml| ctx.launcher.redact_xml(xml)) {
+/// The JUnit report the run started at `since` wrote.
+fn report(ctx: &RunCtx<'_>, files: &Files<'_>, since: SystemTime) -> Report {
+    let name = "junit.xml";
+    match junit::read_kept(files.folder, name, since, &|xml| {
+        ctx.launcher.redact_xml(xml)
+    }) {
         Ok(Some(rows)) => Report::Read(rows),
         Ok(None) => Report::Missing,
         Err(e) => Report::Unreadable(format!("the JUnit report {}: {e}", files.junit.display())),

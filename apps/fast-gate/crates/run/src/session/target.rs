@@ -6,6 +6,7 @@ use super::{OwnedSlice, Request, TargetReport, faulted};
 use crate::command::CommandRunner;
 use crate::contract::RunCtx;
 use crate::driver::{self, Driven, Event};
+use crate::folder::Folder;
 use crate::judge::evidence::Evidence;
 use crate::judge::mask;
 use crate::machine::LoadWatch;
@@ -35,9 +36,8 @@ pub fn run(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> TargetReport {
     let log = req.dir.join(format!("{}.log", t.name));
-    let dir = req.dir.join(t.name);
-    let launcher = match launcher(req, t, &log, &dir) {
-        Ok(l) => l,
+    let (folder, launcher) = match launcher(req, t, &log) {
+        Ok(made) => made,
         Err(d) => return faulted(t.name, log, *d),
     };
     let none = Vec::new();
@@ -45,7 +45,7 @@ pub fn run(
         root: req.root,
         target: t.name,
         run: t.run,
-        dir: &dir,
+        folder: &folder,
         width: t.width,
         priorities: req.priorities.get(t.name).unwrap_or(&none),
         launcher: &launcher,
@@ -85,21 +85,18 @@ pub fn run(
     }
 }
 
-/// The target's folder, made, and the launcher that starts its children in its own slice.
+/// The target's folder, made by this run alone, and the launcher that starts its children in its
+/// own slice.
 fn launcher(
     req: &Request<'_>,
     t: &In<'_>,
     log: &Path,
-    dir: &Path,
-) -> fast_gate_diag::Result<Launcher> {
-    std::fs::create_dir_all(dir).map_err(|e| {
-        Box::new(Diagnostic::error(
-            &code::CANNOT_START,
-            format!("{} could not be created: {e}", dir.display()),
-        ))
-    })?;
+) -> fast_gate_diag::Result<(Folder, Launcher)> {
+    let folder = Folder::claim(&req.dir.join(t.name))
+        .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
     let slice = t.slice.map(|s| s.target(t.index));
-    Launcher::new(req.root, &t.run.wrap, &t.run.env, log, slice)
+    let launcher = Launcher::new(req.root, &t.run.wrap, &t.run.env, log, slice)?;
+    Ok((folder, launcher))
 }
 
 fn drive(req: &Request<'_>, ctx: &RunCtx<'_>, progress: &mut dyn FnMut(Event<'_>)) -> Driven {

@@ -191,3 +191,35 @@ fn a_failure_told_only_in_the_report_is_in_the_log_the_output_names() {
     let text = std::fs::read_to_string(log).expect("the log");
     assert!(text.contains("the-deep-detail"), "{text}");
 }
+
+#[test]
+fn a_report_left_by_earlier_work_is_never_taken_for_this_runs() {
+    let s = Sample::new();
+    let old = s.dir.path().join("old.xml");
+    std::fs::write(
+        &old,
+        "<testsuites tests=\"1\"><testsuite name=\"s\"><testcase name=\"a\" time=\"0.01\"/></testsuite></testsuites>",
+    )
+    .expect("write");
+    let day = std::time::Duration::from_secs(86_400);
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .and_then(|f| f.set_modified(std::time::SystemTime::now() - day))
+        .expect("stamp");
+    let old = old.to_str().expect("UTF-8");
+    for (how, script) in [
+        (
+            "a second name of it",
+            format!("ln '{old}' \"$FASTGATE_JUNIT\""),
+        ),
+        (
+            "a copy that keeps its time",
+            format!("cp -p '{old}' \"$FASTGATE_JUNIT\""),
+        ),
+    ] {
+        let (doc, exit) = run(&s, &script);
+        assert_eq!(exit, 3, "{how}: {doc}");
+        assert_eq!(doc["targets"][0]["status"], "not_run", "{how}: {doc}");
+    }
+}

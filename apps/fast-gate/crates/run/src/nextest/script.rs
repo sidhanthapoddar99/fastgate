@@ -7,10 +7,14 @@
 //! they read to files, where a wrapper that merges standard error into standard output cannot cut
 //! into it; the run's standard output stays a stream, for progress.
 
+use crate::folder::Folder;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
-/// The files of one target's steps, in its folder for this run.
-pub struct Files {
+/// The files of one target's steps, in its folder for this run. Every one is read and written
+/// through the folder, so a link a child leaves in it is never followed.
+pub struct Files<'f> {
+    pub folder: &'f Folder,
     pub run_script: PathBuf,
     pub list_script: PathBuf,
     pub version: PathBuf,
@@ -23,9 +27,11 @@ pub struct Files {
     pub junit: PathBuf,
 }
 
-impl Files {
-    pub fn in_dir(dir: &Path) -> Self {
+impl<'f> Files<'f> {
+    pub fn in_folder(folder: &'f Folder) -> Self {
+        let dir = folder.path();
         Self {
+            folder,
             run_script: dir.join("nextest-run.sh"),
             list_script: dir.join("nextest-list.sh"),
             version: dir.join("version.txt"),
@@ -37,28 +43,47 @@ impl Files {
         }
     }
 
-    /// Removes what an earlier run of the target left, so nothing old is read as this run's.
-    pub fn clear_results(&self) {
-        for old in [&self.list, &self.version, &self.version_status, &self.junit] {
-            let _ = std::fs::remove_file(old);
-        }
+    /// Removes what an earlier pass of the target left, so nothing old is read as this pass's.
+    pub fn clear(&self, which: &[&Path]) -> Result<(), String> {
+        which.iter().try_for_each(|p| self.folder.remove(name(p)))
     }
 
-    /// The first line of `cargo nextest --version`.
-    pub fn version(&self) -> Option<String> {
-        std::fs::read_to_string(&self.version)
-            .ok()?
+    /// Writes `text` at `path`, one of these files, as a new file.
+    pub fn write(&self, path: &Path, text: &str) -> Result<(), String> {
+        self.folder.replace(name(path), text.as_bytes())
+    }
+
+    /// The text of `path`, one of these files, `None` when there is none; with `since`, only a
+    /// file a child started then wrote.
+    pub fn read(&self, path: &Path, since: Option<SystemTime>) -> Result<Option<String>, String> {
+        Ok(self
+            .folder
+            .read(name(path), since)?
+            .map(|b| String::from_utf8_lossy(&b).into_owned()))
+    }
+
+    /// The first line of `cargo nextest --version`, from the run script started at `since`.
+    pub fn version(&self, since: SystemTime) -> Option<String> {
+        self.read(&self.version, Some(since))
+            .ok()??
             .lines()
             .next()
             .map(str::to_owned)
     }
 
     /// Whether `cargo nextest --version` ran and failed: the tool is missing or broken. `None`
-    /// when the script never got to write its status.
-    pub fn version_failed(&self) -> Option<bool> {
-        let text = std::fs::read_to_string(&self.version_status).ok()?;
+    /// when the run script started at `since` never wrote its status, or it cannot be read.
+    pub fn version_failed(&self, since: SystemTime) -> Option<bool> {
+        let text = self.read(&self.version_status, Some(since)).ok()??;
         Some(text.trim() != "0")
     }
+}
+
+/// A file's name in its folder.
+fn name(path: &Path) -> &str {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
 }
 
 /// The run script: the version in the background, the run, then the run's exit status.
@@ -110,10 +135,16 @@ mod tests {
         a.iter().map(|s| (*s).to_owned()).collect()
     }
 
+    fn folder(dir: &tempfile::TempDir) -> Folder {
+        Folder::claim(&dir.path().join("t")).expect("claim")
+    }
+
     #[test]
     fn the_run_streams_and_the_version_lands_beside_it() {
         let dir = tempfile::tempdir().expect("temp");
-        let files = Files::in_dir(dir.path());
+        let folder = folder(&dir);
+        let files = Files::in_folder(&folder);
+        let since = SystemTime::now();
         let text = run_script(&files, &own(&["sh", "-c", "echo ran; exit 7"]))
             .replace("'cargo' 'nextest' '--version'", "echo 'cargo-nextest 0.9'");
         let out = sh(&files.run_script, &text);
@@ -124,23 +155,26 @@ mod tests {
             version, "cargo-nextest 0.9\n",
             "the version is whole when the script ends"
         );
-        assert_eq!(files.version_failed(), Some(false));
+        assert_eq!(files.version_failed(since), Some(false));
     }
 
     #[test]
     fn a_missing_tool_shows_in_the_version_status() {
         let dir = tempfile::tempdir().expect("temp");
-        let files = Files::in_dir(dir.path());
+        let folder = folder(&dir);
+        let files = Files::in_folder(&folder);
+        let since = SystemTime::now();
         let text =
             run_script(&files, &own(&["true"])).replace("'cargo' 'nextest' '--version'", "false");
         sh(&files.run_script, &text);
-        assert_eq!(files.version_failed(), Some(true));
+        assert_eq!(files.version_failed(since), Some(true));
     }
 
     #[test]
     fn the_list_goes_to_its_file_without_standard_error() {
         let dir = tempfile::tempdir().expect("temp");
-        let files = Files::in_dir(dir.path());
+        let folder = folder(&dir);
+        let files = Files::in_folder(&folder);
         let list = own(&["sh", "-c", "echo noise >&2; echo \"{'a'}\""]);
         let out = sh(&files.list_script, &list_script(&files, &list));
         assert!(out.status.success());

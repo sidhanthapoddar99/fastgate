@@ -16,6 +16,8 @@ use fast_gate_diag::{Diagnostic, codes::run as code};
 pub const JUNIT_ENV: &str = "FASTGATE_JUNIT";
 /// The argument text a command's report path replaces.
 pub const JUNIT_PLACEHOLDER: &str = "{junit}";
+/// The report's name in the target's folder.
+const REPORT: &str = "junit.xml";
 
 /// The command runner for one target.
 pub struct CommandRunner<'a> {
@@ -109,7 +111,7 @@ impl CommandRunner<'_> {
         }
         // A fresh path in the target's own folder: no other run reads or writes it, and fast-gate
         // never removes a file it did not name.
-        let path = ctx.dir.join("junit.xml");
+        let path = ctx.folder.path().join(REPORT);
         let shown = path.to_string_lossy().into_owned();
         let argv: Vec<String> = self
             .argv
@@ -117,10 +119,14 @@ impl CommandRunner<'_> {
             .map(|a| a.replace(JUNIT_PLACEHOLDER, &shown))
             .collect();
         let env = [(JUNIT_ENV.to_owned(), shown.clone())];
+        let since = std::time::SystemTime::now();
         let ended = ctx
             .launcher
             .run(&argv, &env, ctx.target_cap(), &mut |_| true)?;
-        let report = match junit::read_kept(&path, &|xml| ctx.launcher.redact_xml(xml)) {
+        let kept = junit::read_kept(ctx.folder, REPORT, since, &|xml| {
+            ctx.launcher.redact_xml(xml)
+        });
+        let report = match kept {
             Ok(Some(rows)) => Report::Read(rows),
             Ok(None) => Report::Missing,
             Err(why) => {
