@@ -197,7 +197,7 @@ own=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
 case "${own##*/}" in *fastgate_oomd_proof_*.scope) ;; *) exit 5;; esac
 group=${own%/*}
 status=0
-systemd-run --user --scope --quiet --collect --slice="${group##*/}" -- sh -ec '
+systemd-run --user --scope --quiet --collect --expand-environment=no --slice="${group##*/}" -- sh -ec '
     own=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
     test "${own%/*}" = "$2"
     case "${own##*/}" in *.scope) ;; *) exit 5;; esac
