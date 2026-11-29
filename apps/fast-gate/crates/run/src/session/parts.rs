@@ -6,7 +6,6 @@ use super::{
 use crate::CaseId;
 use crate::contract::Filter;
 use crate::driver::Event;
-use crate::folder::Folder;
 use crate::machine::LoadWatch;
 use crate::process::Launcher;
 use crate::verdict::TargetStatus;
@@ -55,8 +54,9 @@ pub(super) fn run(
     phase: &mut Phase,
 ) -> TargetReport {
     let started = Instant::now();
-    let log = req.dir.join(format!("{}.log", parent.name));
-    let folder = match Folder::claim(&req.dir.join(parent.name)) {
+    let log_name = format!("{}.log", parent.name);
+    let log = req.dir.path().join(&log_name);
+    let folder = match req.dir.claim_child(parent.name) {
         Ok(folder) => folder,
         Err(why) => {
             return faulted(
@@ -66,12 +66,12 @@ pub(super) fn run(
             );
         }
     };
-    let logger = match Launcher::new(req.root, &[], &BTreeMap::new(), &log, None) {
+    let logger = match Launcher::new(req.root, &[], &BTreeMap::new(), req.dir, &log_name, None) {
         Ok(logger) => logger,
         Err(d) => return faulted(parent.name, log, *d),
     };
     let input = target::In {
-        dir: folder.path(),
+        dir: &folder,
         ..*parent
     };
     let collected = collect(req, &input, names, watch, done, progress, phase);

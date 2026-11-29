@@ -11,8 +11,10 @@ pub use fast_gate_process::scratch::Scratch;
 pub use producer::Producer;
 
 use nix::fcntl::{OFlag, openat, renameat};
-use nix::sys::stat::{FileStat, Mode, fstat};
+use nix::sys::stat::{FileStat, Mode, fstat, mkdirat};
 use nix::unistd::{UnlinkatFlags, unlinkat};
+use std::ffi::OsStr;
+use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
@@ -27,6 +29,11 @@ pub struct Folder {
 }
 
 impl Folder {
+    const DIRECTORY: OFlag = OFlag::O_RDONLY
+        .union(OFlag::O_DIRECTORY)
+        .union(OFlag::O_NOFOLLOW)
+        .union(OFlag::O_CLOEXEC);
+
     /// Makes the folder at `path`, which must not exist yet, readable by its user alone.
     pub fn claim(path: &Path) -> Result<Self, String> {
         use std::os::unix::fs::DirBuilderExt;
@@ -34,15 +41,44 @@ impl Folder {
             .mode(0o700)
             .create(path)
             .map_err(|e| format!("{} could not be made this run's own: {e}", path.display()))?;
-        let mut f = Self {
-            path: path.to_owned(),
-            dev: 0,
-            ino: 0,
-            uid: 0,
-        };
-        let st = stat_of(&f.open_raw()?, path)?;
-        (f.dev, f.ino, f.uid) = (st.st_dev, st.st_ino, st.st_uid);
-        Ok(f)
+        let fd = Self::open_path(path)?;
+        Self::claimed(path.to_owned(), &fd)
+    }
+
+    fn claimed(path: PathBuf, fd: &OwnedFd) -> Result<Self, String> {
+        let st = stat_of(fd, &path)?;
+        Ok(Self {
+            path,
+            dev: st.st_dev,
+            ino: st.st_ino,
+            uid: st.st_uid,
+        })
+    }
+
+    /// Claims a directory beneath this run's verified folder.
+    pub(crate) fn claim_child(&self, name: &str) -> Result<Self, String> {
+        file_name(name)?;
+        let dir = self.open()?;
+        let path = self.path.join(name);
+        let failed = |e| format!("{} could not be made this run's own: {e}", path.display());
+        mkdirat(&dir, name, Mode::S_IRWXU).map_err(failed)?;
+        let fd = openat(&dir, name, Self::DIRECTORY, Mode::empty()).map_err(failed)?;
+        Self::claimed(path, &fd)
+    }
+
+    /// Opens a private log as a new file. An existing entry is always a fault.
+    pub(crate) fn new_file(&self, name: &str) -> Result<File, String> {
+        file_name(name)?;
+        let flags =
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+        openat(&self.open()?, name, flags, Mode::S_IRUSR | Mode::S_IWUSR)
+            .map(File::from)
+            .map_err(|e| {
+                format!(
+                    "the log {} could not be created: {e}",
+                    self.path.join(name).display()
+                )
+            })
     }
 
     pub fn path(&self) -> &Path {
@@ -115,7 +151,7 @@ impl Folder {
 
     /// The folder, opened without following a link, and checked to be the one this run made.
     fn open(&self) -> Result<OwnedFd, String> {
-        let fd = self.open_raw()?;
+        let fd = Self::open_path(&self.path)?;
         let st = stat_of(&fd, &self.path)?;
         if (st.st_dev, st.st_ino) != (self.dev, self.ino) {
             return Err(format!(
@@ -126,10 +162,9 @@ impl Folder {
         Ok(fd)
     }
 
-    fn open_raw(&self) -> Result<OwnedFd, String> {
-        let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        nix::fcntl::open(&self.path, flags, Mode::empty())
-            .map_err(|e| format!("{} could not be opened: {e}", self.path.display()))
+    fn open_path(path: &Path) -> Result<OwnedFd, String> {
+        nix::fcntl::open(path, Self::DIRECTORY, Mode::empty())
+            .map_err(|e| format!("{} could not be opened: {e}", path.display()))
     }
 
     /// Whether the file `st` is one a child of this run wrote: a regular file of the folder's owner
@@ -147,6 +182,13 @@ impl Folder {
         }
         Ok(())
     }
+}
+
+fn file_name(name: &str) -> Result<(), String> {
+    if Path::new(name).file_name() != Some(OsStr::new(name)) {
+        return Err("a run artifact needs a single file name".to_owned());
+    }
+    Ok(())
 }
 
 fn stat_of(fd: &OwnedFd, shown: &Path) -> Result<FileStat, String> {

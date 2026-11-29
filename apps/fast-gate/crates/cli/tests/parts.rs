@@ -151,6 +151,24 @@ fn an_exact_case_matches_only_the_named_part_and_retains_its_scoped_id() {
 }
 
 #[test]
+fn a_preexisting_link_at_the_parent_log_cannot_truncate_a_project_file() {
+    let sample = Sample::new();
+    let keep = sample.dir.path().join("keep");
+    fs::write(&keep, "keep").expect("project fixture");
+    let config_text = PARTS.replace("[target.mix]", "[target.mix]\nneeds = ['plant']")
+        + r#"
+[step.plant]
+command = ["sh", "-c", 'set -- "$FASTGATE_HOME"/runs/*/*; test "$#" = 1 && ln -s "$PWD/keep" "$1/mix.log"']
+"#;
+    config(&sample, &config_text);
+    let (doc, out) = sample.json(&["run", "mix"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("the log"));
+    assert_eq!(fs::read_to_string(keep).unwrap(), "keep");
+    assert!(!sample.dir.path().join("order").exists());
+}
+
+#[test]
 fn the_same_case_name_in_two_parts_keeps_two_histories() {
     let sample = Sample::new();
     let report = "printf '%s' \"<testsuite name='suite'><testcase classname='suite' name='same' time='0.01'/></testsuite>\" > \"$FASTGATE_JUNIT\"";

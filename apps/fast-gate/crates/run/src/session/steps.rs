@@ -24,8 +24,8 @@ pub struct Done {
 }
 
 /// A step's log. A target name holds no `.`, so no target's log or folder can take this name.
-fn log_of(req: &Request<'_>, step: &str) -> PathBuf {
-    req.dir.join(format!("step.{step}.log"))
+fn log_name(step: &str) -> String {
+    format!("step.{step}.log")
 }
 
 /// Runs each step `run` needs that has not run yet. The name of a step that failed, now or
@@ -57,7 +57,8 @@ pub fn run_needed(
 /// Runs one step, judged as a whole command by the same judge as every target: it passes only
 /// when it exits 0 inside its limit, its tree ends by itself and no fault was met.
 fn one(req: &Request<'_>, name: &str, slice: Option<crate::process::scope::Slice>) -> StepReport {
-    let log = log_of(req, name);
+    let log_name = log_name(name);
+    let log = req.dir.path().join(&log_name);
     let failed = |log: PathBuf, why: String| StepReport {
         name: name.to_owned(),
         passed: false,
@@ -72,7 +73,8 @@ fn one(req: &Request<'_>, name: &str, slice: Option<crate::process::scope::Slice
         req.root,
         &step.wrap,
         &super::run_env(req, &step.env),
-        &log,
+        req.dir,
+        &log_name,
         slice,
     ) {
         Ok(l) => l.with_redactor(super::run_redactor(req.config, req.filter)),
@@ -114,7 +116,7 @@ fn whole(id: &str, ended: &Ended) -> Evidence {
 
 /// The result of a target whose step failed.
 pub fn blocked(req: &Request<'_>, name: &str, step: &str, why: Option<&str>) -> TargetReport {
-    let log = log_of(req, step);
+    let log = req.dir.path().join(log_name(step));
     let told = why.map_or_else(|| format!("see {}", log.display()), str::to_owned);
     let d = Diagnostic::error(
         &code::STEP_FAILED,

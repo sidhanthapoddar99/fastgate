@@ -20,6 +20,7 @@ pub use parts::PartReport;
 use crate::case::CaseId;
 use crate::contract::Filter;
 use crate::driver::Event;
+use crate::folder::Folder;
 use crate::guard::{self, Guard};
 use crate::machine::{LoadWatch, Machine, Need, Seen, Share};
 use crate::process::{owned, scope, tree};
@@ -37,7 +38,7 @@ pub struct Request<'a> {
     /// The targets to run, in order.
     pub targets: &'a [String],
     /// The run's own folder: logs, reports and tool configs.
-    pub dir: &'a Path,
+    pub dir: &'a Folder,
     pub run_id: &'a str,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
@@ -242,7 +243,7 @@ fn run_env(req: &Request<'_>, env: &BTreeMap<String, String>) -> BTreeMap<String
     let mut env = env.clone();
     env.insert(
         "FASTGATE_RUN_DIR".to_owned(),
-        req.dir.to_string_lossy().into_owned(),
+        req.dir.path().to_string_lossy().into_owned(),
     );
     env
 }

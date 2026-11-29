@@ -17,7 +17,6 @@ use crate::process::{Launcher, Retire};
 use crate::verdict;
 use fast_gate_config::Run;
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use std::path::Path;
 use std::time::Instant;
 
 /// One target as the run hands it over.
@@ -28,7 +27,7 @@ pub struct In<'a> {
     pub index: usize,
     pub width: u32,
     pub slice: Option<&'a OwnedSlice>,
-    pub dir: &'a Path,
+    pub dir: &'a Folder,
     pub filter: Option<&'a Filter>,
     pub part: Option<(&'a str, usize)>,
 }
@@ -42,8 +41,9 @@ pub(super) fn run(
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
 ) -> TargetReport {
-    let log = t.dir.join(format!("{}.log", t.name));
-    let (folder, launcher) = match launcher(req, t, &log) {
+    let log_name = format!("{}.log", t.name);
+    let log = t.dir.path().join(&log_name);
+    let (folder, launcher) = match launcher(req, t, &log_name) {
         Ok(made) => made,
         Err(d) => return faulted(t.name, log, *d),
     };
@@ -145,9 +145,11 @@ pub(super) fn judged(
 fn launcher(
     req: &Request<'_>,
     t: &In<'_>,
-    log: &Path,
+    log_name: &str,
 ) -> fast_gate_diag::Result<(Folder, Launcher)> {
-    let folder = Folder::claim(&t.dir.join(t.name))
+    let folder = t
+        .dir
+        .claim_child(t.name)
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
     let slice = t.slice.map(|s| match t.part {
         Some((_, part)) => s.part(t.index, part),
@@ -157,7 +159,8 @@ fn launcher(
         req.root,
         &t.run.wrap,
         &super::run_env(req, &t.run.env),
-        log,
+        t.dir,
+        log_name,
         slice,
     )?
     .with_redactor(super::run_redactor(req.config, req.filter));
@@ -213,5 +216,5 @@ pub fn unknown(req: &Request<'_>, name: &str) -> TargetReport {
         &fast_gate_diag::codes::cli::INTERNAL,
         format!("target `{name}` was asked for, but the config has no run for it"),
     );
-    faulted(name, req.dir.join(format!("{name}.log")), d)
+    faulted(name, req.dir.path().join(format!("{name}.log")), d)
 }
