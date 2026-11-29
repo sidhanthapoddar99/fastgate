@@ -135,7 +135,17 @@ fn a_valid_claim_does_not_authorize_removing_a_replacement_directory() {
     )
     .expect("bound claim");
     let claimed = temp.path.clone();
-    let marker = root.join(claim::sidecar(temp.claim.name()));
+    let marker_name = claim::sidecar(temp.claim.name());
+    let marker = root.join(&marker_name);
+    let handle = tree::open_dir(root).expect("root handle");
+    // Model a previous-boot claim so this inode proof does not depend on a live owner probe.
+    let sweep_claim = || {
+        claim::sweep_one(
+            &handle,
+            &marker_name,
+            "00000000-0000-0000-0000-000000000000",
+        )
+    };
     let original = root.join("displaced");
     // Keep the old inode allocated, so the replacement must have a different inode.
     std::fs::rename(&claimed, &original).expect("move the original directory");
@@ -143,7 +153,11 @@ fn a_valid_claim_does_not_authorize_removing_a_replacement_directory() {
     let keep = claimed.join("unowned");
     std::fs::write(&keep, "keep").expect("replacement data");
     drop(temp);
-    sweep(root).expect("sweep");
+    let refused = sweep_claim().expect_err("the replacement inode must be refused");
+    assert_eq!(
+        refused.raw_os_error(),
+        Some(rustix::io::Errno::STALE.raw_os_error())
+    );
     assert!(marker.is_file(), "the inode mismatch preserves the claim");
     assert_eq!(
         std::fs::read_to_string(keep).expect("replacement data"),
@@ -151,6 +165,6 @@ fn a_valid_claim_does_not_authorize_removing_a_replacement_directory() {
     );
     std::fs::rename(&claimed, root.join("replacement")).expect("move the replacement aside");
     std::fs::rename(original, &claimed).expect("restore the original inode");
-    sweep(root).expect("retry with the verified inode");
+    sweep_claim().expect("retry with the verified inode");
     assert!(!claimed.exists() && !marker.exists());
 }
