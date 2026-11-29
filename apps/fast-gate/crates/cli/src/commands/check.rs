@@ -5,7 +5,6 @@ use super::config::{load_args, load_options};
 use super::{Example, Reply, examples_help};
 use clap::{ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes};
-use serde_json::json;
 use std::path::PathBuf;
 
 pub const EXAMPLES: &[(&str, &[Example])] = &[(
@@ -46,12 +45,12 @@ pub fn reply(m: &ArgMatches, home: Option<PathBuf>) -> Reply {
         }
     };
     let model = &loaded.config.model;
-    let summary = json!({
-        "file": loaded.file,
-        "targets": model.targets.len(),
-        "groups": model.groups.len(),
-        "rules": model.rules.len(),
-    });
+    let summary = Summary {
+        file: &loaded.file,
+        targets: model.targets.len(),
+        groups: model.groups.len(),
+        rules: model.rules.len(),
+    };
     let mut diagnostics = env_warnings;
     diagnostics.extend(loaded.warnings);
     // The select crate's model validation is not on `main` yet. Until `check` calls it, the
@@ -72,6 +71,14 @@ pub fn reply(m: &ArgMatches, home: Option<PathBuf>) -> Reply {
         next: vec!["fast-gate config show".into()],
         ..Reply::default()
     };
-    r.fields.insert("summary".into(), summary);
+    r.field("summary", &summary);
     r
+}
+
+#[derive(serde::Serialize)]
+struct Summary<'a> {
+    file: &'a std::path::Path,
+    targets: usize,
+    groups: usize,
+    rules: usize,
 }

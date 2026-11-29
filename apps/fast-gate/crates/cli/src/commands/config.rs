@@ -7,7 +7,7 @@ use fast_gate_config::explain::{Explanation, explain};
 use fast_gate_config::show::{Row, effective, set_values};
 use fast_gate_config::{FlagValue, LayerKind, LoadOptions, OPTIONS, load};
 use fast_gate_diag::{Diagnostic, codes};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::path::PathBuf;
 
 pub const EXAMPLES: &[(&str, &[Example])] = &[
@@ -219,23 +219,27 @@ fn show(m: &ArgMatches, home: Option<PathBuf>) -> Reply {
     }
     text.push('\n');
     rows.iter().for_each(|row| text.push_str(&row_text(row)));
-    let mut fields = Map::new();
-    fields.insert("root".into(), json!(loaded.root));
-    fields.insert(
-        "files".into(),
-        files
-            .iter()
-            .map(|(layer, file)| json!({"layer": layer, "file": file}))
-            .collect(),
-    );
-    fields.insert("effective".into(), json!(is_effective));
-    fields.insert("values".into(), json!(rows));
-    Reply {
+    let mut r = Reply {
         text,
-        fields,
         diagnostics: warnings,
         next: vec!["fast-gate config explain <key>".into()],
-    }
+        ..Reply::default()
+    };
+    let files: Vec<_> = files
+        .iter()
+        .map(|(layer, file)| FileRow { layer, file })
+        .collect();
+    r.field("root", &loaded.root);
+    r.field("files", &files);
+    r.field("effective", &is_effective);
+    r.field("values", &rows);
+    r
+}
+
+#[derive(serde::Serialize)]
+struct FileRow<'a> {
+    layer: &'a str,
+    file: &'a std::path::Path,
 }
 
 fn row_text(row: &Row) -> String {

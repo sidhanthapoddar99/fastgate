@@ -53,7 +53,15 @@ fn main() -> ExitCode {
 }
 
 /// `{schema_version, command, ok, exit_code, diagnostics, next, ...fields}`.
-fn document(name: &str, code: u8, reply: Reply) -> String {
+fn document(name: &str, code: u8, mut reply: Reply) -> String {
+    // A diagnostic's path renders lossily, so the error still reaches the reader.
+    for d in &mut reply.diagnostics {
+        if let Some(loc) = &mut d.location
+            && loc.file.to_str().is_none()
+        {
+            loc.file = loc.file.to_string_lossy().into_owned().into();
+        }
+    }
     let mut doc = json!({
         "schema_version": 1,
         "command": name,

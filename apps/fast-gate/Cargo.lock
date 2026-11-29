@@ -145,6 +145,7 @@ dependencies = [
  "clap",
  "fast-gate-config",
  "fast-gate-diag",
+ "serde",
  "serde_json",
  "tempfile",
 ]

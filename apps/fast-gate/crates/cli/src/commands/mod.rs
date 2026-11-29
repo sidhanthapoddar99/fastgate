@@ -26,6 +26,21 @@ impl Reply {
         }
     }
 
+    /// Puts one field in the JSON document. A value JSON cannot hold, such as a path that is not
+    /// UTF-8, becomes an error instead, because a field that is wrong or missing is worse than a
+    /// failed command.
+    pub fn field(&mut self, name: &str, value: &impl serde::Serialize) {
+        match serde_json::to_value(value) {
+            Ok(v) => {
+                self.fields.insert(name.to_owned(), v);
+            }
+            Err(e) => self.diagnostics.push(Diagnostic::error(
+                &fast_gate_diag::codes::config::NOT_JSON,
+                format!("`{name}` cannot be written as JSON: {e}"),
+            )),
+        }
+    }
+
     /// The exit code: the worst diagnostic's, or 0.
     pub fn exit_code(&self) -> u8 {
         fast_gate_diag::exit_code(&self.diagnostics)

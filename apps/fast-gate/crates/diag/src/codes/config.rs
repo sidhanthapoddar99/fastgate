@@ -176,6 +176,17 @@ changes nothing. It is most likely a misspelling, such as `FASTGATE_TEIR` for `F
     next: None,
 };
 
+pub const NOT_JSON: Code = Code {
+    id: "FG2024",
+    exit: ExitClass::CouldNotRun,
+    title: "a value JSON cannot hold",
+    explain: "A command's result must hold every field exactly, and this value cannot be written \
+as JSON, most often a path that is not valid UTF-8. The field is left out and the command fails, \
+because a field that is wrong or missing would look like a real answer. Rename the folder or \
+file to a UTF-8 name.",
+    next: None,
+};
+
 pub const UNKNOWN_OPTION: Code = Code {
     id: "FG2030",
     exit: ExitClass::Usage,
@@ -204,5 +215,6 @@ pub const ALL: &[&Code] = &[
     &EMPTY_INCLUDE,
     &NOT_VALIDATED,
     &UNKNOWN_VARIABLE,
+    &NOT_JSON,
     &UNKNOWN_OPTION,
 ];

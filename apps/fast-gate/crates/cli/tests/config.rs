@@ -249,3 +249,31 @@ fn the_config_flag_wins_over_its_variable() {
         "{text}"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_json_cannot_hold_is_an_error_not_a_panic() {
+    use std::os::unix::ffi::OsStrExt;
+    let p = Project::new(&[]);
+    let dir = p.dir.path().join(std::ffi::OsStr::from_bytes(b"bad\xff"));
+    std::fs::create_dir(&dir).expect("mkdir");
+    std::fs::write(dir.join("fast-gate.toml"), TARGET).expect("write");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+            .args(args)
+            .current_dir(&dir)
+            .env_clear()
+            .env("HOME", p.home.path())
+            .output()
+            .expect("the binary runs")
+    };
+    // The diagnostic still reaches the reader, in text and in JSON.
+    let text = run(&["config", "show"]);
+    assert_eq!(text.status.code(), Some(3), "{}", stderr(&text));
+    assert!(stderr(&text).contains("error[FG2024]"), "{}", stderr(&text));
+    let json = run(&["--json", "config", "show"]);
+    assert_eq!(json.status.code(), Some(3), "{}", stderr(&json));
+    let doc: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON");
+    assert_eq!(doc["diagnostics"][0]["code"]["id"], "FG2024");
+    assert!(doc.get("root").is_none());
+}
