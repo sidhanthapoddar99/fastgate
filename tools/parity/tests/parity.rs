@@ -37,24 +37,42 @@ fn check_1_every_tracked_file_alone() {
 }
 
 #[test]
-fn check_2_a_nested_path_per_crossing_arm() {
+fn check_2_a_path_per_crossing_arm_that_only_that_arm_decides() {
     let studio = Studio::locate();
     let compiled = side::load(&studio.root);
     let sh = fs::read_to_string(studio.root.join("scripts/common/targets.sh")).expect("targets.sh");
-    let patterns = arms::star_patterns(&sh);
-    assert!(
-        patterns.len() > 40,
-        "found {} arms with a star",
-        patterns.len()
+    let arms = arms::star_arms(&sh);
+    assert!(arms.len() > 40, "found {} arms with a star", arms.len());
+    let paths: Vec<String> = arms.iter().map(|a| arms::arm_path(&a.pattern)).collect();
+    // Each path must get another answer from Studio once its arm is gone, or it proves nothing
+    // about the port of that arm.
+    let with_arm = oracle::run_cases(
+        &studio.root,
+        &paths.iter().map(|p| vec![p.clone()]).collect::<Vec<_>>(),
     );
-    let cases: Vec<Case> = patterns
+    let tmp = tempfile::tempdir().expect("a temporary folder");
+    let mut unproven = Vec::new();
+    for ((arm, path), before) in arms.iter().zip(&paths).zip(&with_arm) {
+        let file = tmp.path().join("targets.sh");
+        fs::write(&file, arms::without(&sh, arm)).expect("the changed copy");
+        let after = &oracle::run_cases_with(&studio.root, Some(&file), &[vec![path.clone()]])[0];
+        if after == before {
+            unproven.push(arm.pattern.as_str());
+        }
+    }
+    // An arm outside UNOBSERVABLE needs a path of its own in arms::CHOSEN_PATHS; a listed arm that
+    // a path can now prove leaves the list.
+    assert_eq!(
+        unproven,
+        arms::UNOBSERVABLE,
+        "the arms whose path Studio answers alike without them"
+    );
+    let cases: Vec<Case> = arms
         .iter()
-        .map(|p| {
-            let path = arms::nested_path(p);
-            case(format!("`{path}` for arm `{p}`"), vec![path])
-        })
+        .zip(paths)
+        .map(|(a, path)| case(format!("`{path}` for arm `{}`", a.pattern), vec![path]))
         .collect();
-    compare("2-nested-path-per-arm", &studio.root, &compiled, &cases).assert_passes();
+    compare("2-path-per-arm", &studio.root, &compiled, &cases).assert_passes();
 }
 
 #[test]
@@ -351,6 +369,38 @@ fn a_star_ported_as_one_folder_is_caught_by_a_nested_path() {
     // check sees the status change, and the extras have no accepted explanation.
     assert_eq!(report.status_differences.len(), 1);
     assert!(report.unexplained().next().is_some());
+}
+
+#[test]
+fn dropping_the_nested_native_glob_or_the_vendor_read_fails_its_own_case() {
+    let studio = Studio::locate();
+    let chosen = |pattern: &str| arms::arm_path(pattern);
+    let mutations = [
+        (
+            "\n  \"apps/packages/documents/jacquard-design/web/**/*.native.test.*/**\",",
+            "",
+            chosen("apps/packages/documents/jacquard-design/web/*.native.test.*"),
+        ),
+        (
+            ", \"apps/packages/documents/**/vendor/**\"",
+            "",
+            chosen("apps/packages/documents/*/vendor/*"),
+        ),
+    ];
+    for (from, to, path) in mutations {
+        let wrong = mutated(&studio, from, to);
+        let right = side::load(&studio.root);
+        let cases = [case(path.clone(), vec![path.clone()])];
+        assert!(
+            compare("mutation-arm", &studio.root, &right, &cases).passes(),
+            "`{path}` passes with the port as it is"
+        );
+        assert!(
+            !compare("mutation-arm", &studio.root, &wrong, &cases).passes(),
+            "`{path}` must fail once `{}` is gone",
+            from.trim()
+        );
+    }
 }
 
 #[test]

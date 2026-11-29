@@ -102,6 +102,13 @@ impl Report {
         self.extras.iter().filter(|e| e.explanation.is_none())
     }
 
+    /// No missing target, no unexplained extra and no status difference.
+    pub fn passes(&self) -> bool {
+        self.missing.is_empty()
+            && self.unexplained().next().is_none()
+            && self.status_differences.is_empty()
+    }
+
     /// The counts, as the terminal shows them.
     pub fn summary(&self) -> String {
         let mut out = format!("# Parity: {}\n\n", self.name);
@@ -179,9 +186,7 @@ impl Report {
         let file = self.write();
         println!("{}report: {}", self.summary(), file.display());
         assert!(
-            self.missing.is_empty()
-                && self.unexplained().next().is_none()
-                && self.status_differences.is_empty(),
+            self.passes(),
             "{} missing, {} unexplained extra, {} status differences; see {}",
             self.missing.len(),
             self.unexplained().count(),

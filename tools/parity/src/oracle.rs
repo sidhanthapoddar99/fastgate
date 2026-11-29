@@ -64,6 +64,11 @@ fn oracle(args: &[&std::ffi::OsStr]) -> String {
 /// Studio's answer for each case, in order. A path holding a tab or a newline cannot be passed to
 /// the oracle, so it fails the check instead of being split.
 pub fn run_cases(studio: &Path, cases: &[Vec<String>]) -> Vec<Answer> {
+    run_cases_with(studio, None, cases)
+}
+
+/// As [`run_cases`], sourcing `targets` instead of the checkout's own targets.sh when one is given.
+pub fn run_cases_with(studio: &Path, targets: Option<&Path>, cases: &[Vec<String>]) -> Vec<Answer> {
     let dir = tempfile::tempdir().expect("a temporary folder");
     let file = dir.path().join("cases.txt");
     let mut text = String::new();
@@ -78,7 +83,12 @@ pub fn run_cases(studio: &Path, cases: &[Vec<String>]) -> Vec<Answer> {
         text.push('\n');
     }
     std::fs::write(&file, text).expect("the cases file is written");
-    let out = oracle(&[studio.as_os_str(), file.as_os_str()]);
+    let mut args: Vec<&std::ffi::OsStr> = Vec::new();
+    if let Some(t) = targets {
+        args.extend(["--targets".as_ref(), t.as_os_str()]);
+    }
+    args.extend([studio.as_os_str(), file.as_os_str()]);
+    let out = oracle(&args);
     let answers: Vec<Answer> = out.lines().map(parse).collect();
     assert_eq!(answers.len(), cases.len(), "the oracle answered every case");
     answers

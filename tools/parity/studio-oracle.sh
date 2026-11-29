@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# studio-oracle.sh <studio checkout> <cases file>
+# studio-oracle.sh [--targets <file>] <studio checkout> <cases file>
 # studio-oracle.sh --repo <studio checkout> <git repo> <ref>
 # Studio's own test selection, as the oracle the parity harness compares fast-gate against.
 #
-# It sources the checkout's real scripts/common/targets.sh, so the answers are Studio's own code. It
+# It sources the checkout's real scripts/common/targets.sh, so the answers are Studio's own code, or
+# with --targets a changed copy of it, which proves a case depends on the arm the copy lacks. It
 # does not source scripts/common/_lib.sh, because that reads .env. The stubs replace what _lib.sh
 # would give: say, warn, step and die, and a changed_paths that reads the current case instead of
 # git. git itself is shadowed by a function, because the only git call left in the selection prints
@@ -23,8 +24,9 @@
 #   error      the selection failed in another way; the line holds its message
 set -euo pipefail
 
-usage='usage: studio-oracle.sh <studio checkout> <cases file> | --repo <studio checkout> <git repo> <ref>'
-mode=cases
+usage='usage: studio-oracle.sh [--targets <file>] <studio checkout> <cases file> | --repo <studio checkout> <git repo> <ref>'
+mode=cases targets=""
+if [[ ${1:-} == --targets ]]; then targets=${2:?$usage}; shift 2; fi
 if [[ ${1:-} == --repo ]]; then mode=repo; shift; fi
 studio=${1:?$usage}
 CTL_ROOT=$(cd -- "$studio" && pwd -P)
@@ -37,7 +39,7 @@ err() { printf 'err\t%s\n' "$*" >&2; }
 die() { printf 'die\t%s\n' "$*" >&2; exit 1; }
 
 # shellcheck source=/dev/null
-source "$CTL_ROOT/scripts/common/targets.sh"
+source "${targets:-$CTL_ROOT/scripts/common/targets.sh}"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
