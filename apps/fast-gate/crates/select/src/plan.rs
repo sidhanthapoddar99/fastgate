@@ -2,6 +2,7 @@
 //! changed path, and the reason behind every choice.
 
 use crate::model::Pattern;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The changed paths selection reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -183,6 +184,10 @@ pub struct Plan {
     pub covered: Vec<Covered>,
     /// Every changed path, in the order given, with its fate.
     pub paths: Vec<PathTrace>,
+    /// Every target and group a changed path reached, with the paths that reached it: each owner,
+    /// every name its `reaches` lead to, opt-in ones included, each target a `selects` group picks,
+    /// and each target whose `reads` matched. A check rung's units follow these names.
+    pub reached: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Plan {

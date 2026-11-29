@@ -7,7 +7,7 @@ use crate::frame::usage_error::quote;
 use crate::selection::{self, json, text};
 use clap::{Arg, ArgMatches, Command};
 use fast_gate_config::Loaded;
-use fast_gate_diag::{Diagnostic, codes::cli as cli_code};
+use fast_gate_diag::{Diagnostic, codes::cli as cli_code, codes::lint as lint_code};
 use fast_gate_select::{
     Changes, Compiled, Fate, PathTrace, Place, Plan, Rung, explain, for_rung, full, select,
 };
@@ -30,8 +30,8 @@ pub const SPEC: Spec = Spec {
                 does: "The targets the changes since the merge base with main reach, and why",
             },
             Example {
-                run: "fast-gate plan --explain src/lib.rs --rung lint --config fast-gate.toml --tier heavy --budget 1m",
-                does: "The lint units one path selects and why, from a named project file with options set over it",
+                run: "fast-gate plan --explain src/lib.rs --rung test --config fast-gate.toml --tier heavy --budget 1m",
+                does: "The test targets one path selects and why, from a named project file with options set over it",
             },
         ],
         failing: &[
@@ -43,12 +43,16 @@ pub const SPEC: Spec = Spec {
                 run: "fast-gate plan --config missing.toml",
                 does: "Exit 2: the project file does not exist",
             },
+            Example {
+                run: "fast-gate plan --rung lint",
+                does: "Exit 3: the project loads no lint unit that follows a target or group, so no plan could be made",
+            },
         ],
         related: &["check", "help selection"],
         exit_codes: &[
             (0, "the plan was made; the text and `run_exit` say what a run would exit"),
             (2, "a config error, an unknown ref, or no merge base"),
-            (3, "git failed, so the changes are unknown; or the plan must run every default target and the config has none (FG4020)"),
+            (3, "git failed, so the changes are unknown; the plan must run every default target and the config has none (FG4020); or a lint, format or typecheck rung has no unit that follows a target or group (FG9014)"),
         ],
         schema: Some(include_str!("../../../../schemas/commands/plan.json")),
         env: None,
@@ -56,15 +60,16 @@ pub const SPEC: Spec = Spec {
     env: CONFIG_VARS,
 };
 
+/// The command's long help.
+const ABOUT: &str = "Show the targets a run would check, each with the reasons that chose it (the changed \
+    path, the rule with its place in the file, the owner and each `reaches` step), its \
+    tier and its last time. Without --changed, the full run: every default target. Reads \
+    only: nothing runs and nothing is written.";
+
 fn command() -> Command {
     Command::new("plan")
         .about("Show what a run would check and why, without running anything")
-        .long_about(
-            "Show the targets a run would check, each with the reasons that chose it (the changed \
-             path, the rule with its place in the file, the owner and each `reaches` step), its \
-             tier and its last time. Without --changed, the full run: every default target. Reads \
-             only: nothing runs and nothing is written.",
-        )
+        .long_about(ABOUT)
         .arg(
             Arg::new("changed")
                 .long("changed")
@@ -108,10 +113,27 @@ fn rung(m: &ArgMatches) -> Rung {
     }
 }
 
+/// `Err` when a check rung has no unit that follows or reads anything: no change could select one,
+/// and the empty plan would read as a pass.
+fn plannable(compiled: &Compiled, rung: Rung, word: &str) -> Result<(), Failure> {
+    let selectable = compiled
+        .model()
+        .targets
+        .values()
+        .any(|t| t.rung == rung && (!t.follows.is_empty() || !t.reads.is_empty()));
+    if rung == Rung::Test || selectable {
+        return Ok(());
+    }
+    let why = format!("the config loads no {word} unit that `follows` a target or group, so no change can select one and the plan could not be made");
+    Err(Failure::from(Diagnostic::error(&lint_code::NO_CHECK_CONFIG, why)))
+}
+
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
     let compiled = &loaded.compiled;
     let warnings = loaded.warnings.clone();
+    let word = m.get_one::<String>("rung").map_or("test", String::as_str);
+    plannable(compiled, rung(m), word)?;
     if let Some(path) = m.get_one::<String>("explain") {
         let place = place(&loaded.root, path, "--explain")?;
         return Ok(explained(compiled, path, &place, rung(m))?
@@ -130,7 +152,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("base", made.base)
         .diagnostics(warnings);
     if let Some(first) = made.plan.paths.first() {
-        o = o.next(follow_up(first, made.depth));
+        o = o.next(follow_up(first, made.depth, word));
     }
     Ok(o)
 }
@@ -168,15 +190,17 @@ fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Fa
 }
 
 /// `--explain` for the first changed path, in the form `--explain` reads: relative to the project
-/// root. A path outside the project is relative to the git top level, so it climbs out first.
-fn follow_up(first: &PathTrace, depth: usize) -> String {
+/// root, on the same rung. A path outside the project is relative to the git top level, so it
+/// climbs out first.
+fn follow_up(first: &PathTrace, depth: usize, rung: &str) -> String {
     let outside = matches!(first.fate, Fate::OutsideRoot);
     let path = if outside {
         format!("{}{}", "../".repeat(depth), first.path)
     } else {
         first.path.clone()
     };
-    format!("fast-gate plan --explain {}", quote(&path))
+    let on = if rung == "test" { String::new() } else { format!(" --rung {rung}") };
+    format!("fast-gate plan --explain {}{on}", quote(&path))
 }
 
 /// A path given by `flag` placed against the project root. An absolute path is made relative to
@@ -273,4 +297,21 @@ fn outcome(compiled: &Compiled, made: &Made) -> Outcome {
         o = o.field(key, value);
     }
     o.field("skipped_untracked", made.skipped_untracked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_follow_up_keeps_the_rung() {
+        let trace = PathTrace {
+            path: "apps/web/a.ts".into(),
+            fate: Fate::Unowned,
+            readers: Vec::new(),
+            shadowed: Vec::new(),
+        };
+        assert_eq!(follow_up(&trace, 0, "lint"), "fast-gate plan --explain apps/web/a.ts --rung lint");
+        assert_eq!(follow_up(&trace, 0, "test"), "fast-gate plan --explain apps/web/a.ts");
+    }
 }

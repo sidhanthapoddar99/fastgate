@@ -297,3 +297,20 @@ fn the_follow_up_for_a_project_below_the_git_root_climbs_out_for_an_outside_path
     let next = doc["next"][0].as_str().expect("a next step");
     assert_eq!(next, "fast-gate plan --explain ../top.txt");
 }
+
+#[test]
+fn a_check_rung_with_no_follows_to_load_could_not_be_planned() {
+    let s = project();
+    for rung in ["lint", "format", "typecheck"] {
+        let out = s.run(&["plan", "--rung", rung]);
+        assert_eq!(code(&out), 3, "{rung}");
+        assert!(
+            common::stderr(&out).contains("follows"),
+            "{}",
+            common::stderr(&out)
+        );
+        let out = s.run(&["plan", "--explain", "lib/a.rs", "--rung", rung]);
+        assert_eq!(code(&out), 3, "{rung} --explain");
+    }
+    assert_eq!(code(&s.run(&["plan", "--rung", "test"])), 0);
+}

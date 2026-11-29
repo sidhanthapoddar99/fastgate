@@ -91,12 +91,14 @@ compile or an empty launcher. The message names the unit and the setting.",
 pub const CHECK_UNIT_SHAPE: Code = Code {
     id: "FG9009",
     exit: ExitClass::Usage,
-    title: "a check unit owns a path, or a test target follows one",
+    title: "a check unit is shaped so selection could take it for a test, or a test target follows one",
     explain: "A lint, format or typecheck unit is selected by `follows`: it runs when the changes \
-select or reach a target or group it names, as Studio maps each selected test target to its check \
-target. A rule that gives a check unit a path would select the unit alone and take the path away from \
-the test plan, so it is refused; name the unit in no rule's `owner` and in no `owns`. A test target is \
-selected by its rules, so it has no `follows`.",
+reach a target or group it names, as Studio maps each selected test target to its check target, or \
+when its own `reads` match a changed path. The test plan is made without check units, so adding one \
+never changes which tests run. A rule that gives a check unit a path, or a `reaches` or `selects` that \
+names one, would put it in the test plan, so each is refused; a default unit with no `follows` and no \
+`reads` could never be selected, so it is refused too. A test target is selected by its rules, so it \
+has no `follows`.",
     next: Some("fast-gate check"),
 };
 
@@ -134,6 +136,29 @@ the cases or behaviours it holds, or, when it must stay whole, put `fast-gate: a
     next: Some("fast-gate lint-tests"),
 };
 
+pub const INPUT_CHANGED: Code = Code {
+    id: "FG9013",
+    exit: ExitClass::CouldNotRun,
+    title: "a file the check read changed while it ran",
+    explain: "fast-gate takes a digest of every file and config a unit's tool reads before the tool \
+runs and again after it. A file changed between the two, by the tool itself or by another process, \
+so the tool's answer is not about the files on disk, and nothing from the run was kept. A check never \
+edits: when the tool changed the file, an argument or a config turned fixing on, and fast-gate's own \
+no-fix flag did not win. Stop whatever edits the files and run the check again.",
+    next: Some("fast-gate config show"),
+};
+
+pub const NO_CHECK_CONFIG: Code = Code {
+    id: "FG9014",
+    exit: ExitClass::CouldNotRun,
+    title: "a check rung has no unit to follow the changes",
+    explain: "A lint, format or typecheck rung is planned from the units that `follows` the targets \
+the changes reach. The project's config loads no unit with `follows` for this rung, so no change could \
+select one, and an empty plan would read as a pass. Give the rung's units `follows`, naming the test \
+targets or groups whose changes they check.",
+    next: Some("fast-gate config show"),
+};
+
 pub const ALL: &[&Code] = &[
     &FINDINGS,
     &TOOL_MISSING,
@@ -147,4 +172,6 @@ pub const ALL: &[&Code] = &[
     &TEST_FILE_UNREAD,
     &TEST_RULE_SETTING,
     &TEST_FINDINGS,
+    &INPUT_CHANGED,
+    &NO_CHECK_CONFIG,
 ];

@@ -1,8 +1,8 @@
 //! What one owner reaches: its `reaches` followed until nothing new is added, and the targets a
 //! `selects` group picks directly, each with the shortest chain of steps that got there.
 
-use crate::model::{DEFAULT_SET, GroupEdges, Model, Name, SelectionKind};
-use std::collections::{BTreeMap, VecDeque};
+use crate::model::{DEFAULT_SET, GroupEdges, Model, Name, Rung, SelectionKind};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The names one owner reaches, each with the one name it was reached from. A chain is every step
 /// after the owner, ending with the name itself, built only when a reason needs it.
@@ -14,6 +14,9 @@ pub struct Reach {
     /// Targets a `selects` group picked, with that group. They are not followed through their own
     /// `reaches`.
     pub direct: BTreeMap<String, String>,
+    /// Groups a `selects` list names. A group runs nothing, so it picks no target, but a check unit
+    /// may follow it, so it is reached.
+    pub named: BTreeSet<String>,
 }
 
 impl Reach {
@@ -41,12 +44,13 @@ impl Reach {
     }
 }
 
-/// The default targets, in name order.
+/// The default test targets, in name order: what `@default` and a fallback stand for. A check unit
+/// is never reached; it follows what the test targets' changes reach.
 pub fn default_targets(model: &Model) -> impl Iterator<Item = &str> {
     model
         .targets
         .iter()
-        .filter(|(_, t)| t.selection == SelectionKind::Default)
+        .filter(|(_, t)| t.selection == SelectionKind::Default && t.rung == Rung::Test)
         .map(|(n, _)| n.as_str())
 }
 
@@ -65,6 +69,8 @@ pub fn reach(model: &Model, owner: &str) -> Reach {
             match &group.edges {
                 GroupEdges::Reaches(names) => follow.extend(names.iter().map(|n| n.name.clone())),
                 GroupEdges::Selects(names) => {
+                    let groups = names.iter().filter(|n| model.groups.contains_key(&n.name));
+                    out.named.extend(groups.map(|n| n.name.clone()));
                     for picked in selected_targets(model, names) {
                         out.direct
                             .entry(picked.to_string())

@@ -12,6 +12,7 @@ pub mod plan;
 pub mod reach;
 pub mod rung;
 pub mod select;
+mod shape;
 pub mod tree;
 
 pub use compiled::{Compiled, validate};
