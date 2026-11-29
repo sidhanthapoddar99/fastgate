@@ -165,11 +165,13 @@ fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
         value_next = false;
         if let Some(value) = header(arg) {
             secrets.push(value.to_vec());
-        } else if let Some(eq) = arg.iter().position(|&b| b == b'=') {
+        }
+        if let Some(eq) = arg.iter().position(|&b| b == b'=') {
             let value = &arg[eq + 1..];
             if let Some(token) = header(value) {
                 secrets.push(token.to_vec());
-            } else if sensitive(&arg[..eq]) {
+            }
+            if sensitive(&arg[..eq]) {
                 secrets.push(credential(value).to_vec());
             }
         } else if arg.starts_with(b"-") && sensitive(arg) {
@@ -238,6 +240,18 @@ fn write_filtered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_authorization_header_with_an_assignment_masks_the_bare_token() {
+        let argv = [
+            "tool".into(),
+            "Authorization: Token token=synthetic-opaque".into(),
+        ];
+        let mut log = Vec::new();
+        let mut pending = b"token alone: synthetic-opaque".to_vec();
+        write_filtered(&mut log, &mut pending, &secrets(&argv), 0).expect("filter");
+        assert_eq!(log, b"token alone: [redacted]");
+    }
 
     #[test]
     fn a_credential_split_between_reads_never_reaches_the_log() {

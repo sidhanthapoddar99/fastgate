@@ -151,13 +151,18 @@ impl Room {
         self.fit(t, false)
     }
 
+    pub(super) fn alone_blocks(&self, t: &Ticket) -> Option<Reason> {
+        self.alone
+            .as_ref()
+            .filter(|owner| t.parent.as_ref() != Some(owner))
+            .map(|owner| Reason::BehindAlone {
+                run: owner.run.clone(),
+            })
+    }
+
     fn fit(&self, t: &Ticket, share_lane: bool) -> Result<u32, Reason> {
-        if let Some(alone) = &self.alone
-            && t.parent.as_ref() != Some(alone)
-        {
-            return Err(Reason::BehindAlone {
-                run: alone.run.clone(),
-            });
+        if let Some(reason) = self.alone_blocks(t) {
+            return Err(reason);
         }
         if t.ask.claims_only() {
             return self.claims_fit(t).map(|()| 0);

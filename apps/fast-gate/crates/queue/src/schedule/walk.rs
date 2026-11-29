@@ -3,6 +3,7 @@
 
 use super::room::Room;
 use super::{Live, Reason, Verdict, Waiter};
+use crate::machine::Machine;
 use crate::model::{Budget, LockMode, Priority, Registration, RunId, Ticket};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +30,91 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
     spent
 }
 
+/// Find reservations that wait on a particular live parent. Relax only that parent's grants
+/// when testing the dependency. A block imposed by a third run does not reorder their claims.
+pub(super) fn parent_blockers(
+    budget: &Budget,
+    machine: &Machine,
+    leases: &[Live],
+    waiters: &[Waiter],
+    live: &Room,
+    spent: &BTreeMap<PathBuf, u64>,
+) -> BTreeMap<Registration, BTreeSet<RunId>> {
+    let parents: BTreeSet<_> = waiters
+        .iter()
+        .filter_map(|w| w.ticket.parent.clone())
+        .collect();
+    if parents.is_empty() {
+        return BTreeMap::new();
+    }
+    let kept: Vec<_> = leases.iter().filter_map(|l| l.lease.kept).collect();
+    let blocked: Vec<_> = waiters
+        .iter()
+        .filter(|w| {
+            w.held.is_none() && (!w.ticket.ask.slots.is_empty() || !w.ticket.ask.locks.is_empty())
+        })
+        .filter_map(|w| {
+            let policy = w.ticket.policy.map_or(*budget, |p| p.budget(machine));
+            live_block(live, spent, w, policy.strictest(&kept)).map(|reason| (w, policy, reason))
+        })
+        .collect();
+    parents
+        .into_iter()
+        .map(|parent| {
+            let waiting = waits_on_parent(&parent, budget, machine, leases, waiters, &blocked);
+            (parent, waiting)
+        })
+        .collect()
+}
+
+fn waits_on_parent(
+    parent: &Registration,
+    budget: &Budget,
+    machine: &Machine,
+    leases: &[Live],
+    waiters: &[Waiter],
+    blocked: &[(&Waiter, Budget, Reason)],
+) -> BTreeSet<RunId> {
+    let mut host = machine.clone();
+    let mut remaining = Vec::new();
+    for live in leases {
+        let ticket = &live.lease.ticket;
+        if &ticket.registration() == parent || ticket.parent.as_ref() == Some(parent) {
+            // This CPU is no longer in the hypothetical ledger, but was never outside work.
+            host.busy_threads -= live.cpu_threads.unwrap_or(0.0);
+        } else {
+            remaining.push(live.clone());
+        }
+    }
+    if remaining.len() == leases.len() {
+        return BTreeSet::new();
+    }
+    let room = Room::new(budget, &host, &remaining);
+    let spent = spent_under(&remaining, waiters);
+    let kept: Vec<_> = remaining.iter().filter_map(|l| l.lease.kept).collect();
+    blocked
+        .iter()
+        .filter(|(w, policy, before)| {
+            w.ticket.parent.as_ref() != Some(parent)
+                && live_block(&room, &spent, w, policy.strictest(&kept)).as_ref() != Some(before)
+        })
+        .map(|(w, ..)| w.ticket.run.clone())
+        .collect()
+}
+
+fn live_block(
+    room: &Room,
+    spent: &BTreeMap<PathBuf, u64>,
+    w: &Waiter,
+    budget: Budget,
+) -> Option<Reason> {
+    let mut room = room.clone();
+    room.set_budget(budget);
+    room.alone_blocks(&w.ticket)
+        .or_else(|| bounds(w, spent).err())
+        .or_else(|| room.fits_before_sharing(&w.ticket).err())
+}
+
 /// The state of one pass over the order.
 pub(super) struct Walk {
     pub room: Room,
@@ -41,8 +127,8 @@ pub(super) struct Walk {
     pub claims: BTreeMap<String, Vec<Claim>>,
     /// Slots promised by this pass to waiters that did not receive a grant.
     pub reserved_slots: Vec<Ticket>,
-    /// Waiters that cannot fit beside the live grants, before this pass promises anything.
-    pub deferred: BTreeSet<RunId>,
+    /// For each parent, the waiters whose first admission blocker is caused by its live grants.
+    pub deferred: BTreeMap<Registration, BTreeSet<RunId>>,
 }
 
 /// The run the lane passes, and the slots and locks it asks for, which no run passing it takes.
@@ -171,7 +257,7 @@ impl Walk {
 
     fn check(&self, w: &Waiter) -> Result<u32, Reason> {
         let t = &w.ticket;
-        self.bounds(w)?;
+        bounds(w, &self.spent)?;
         self.lock_order(t)?;
         let room = self.room_for(t);
         let threads = room.fits(t)?;
@@ -218,7 +304,7 @@ impl Walk {
 
     /// Reserve a lane share only for a peer that can use it under its own limits.
     pub(super) fn eligible_edit(&self, w: &Waiter, budget: Budget) -> bool {
-        if self.bounds(w).is_err() || self.lock_order(&w.ticket).is_err() {
+        if bounds(w, &self.spent).is_err() || self.lock_order(&w.ticket).is_err() {
             return false;
         }
         let t = &w.ticket;
@@ -232,14 +318,7 @@ impl Walk {
             })
     }
 
-    pub(super) fn blocked_by_live(&self, w: &Waiter, budget: Budget) -> bool {
-        let mut live = self.room.clone();
-        live.set_budget(budget);
-        self.bounds(w).is_err() || live.fits_before_sharing(&w.ticket).is_err()
-    }
-
-    /// An already admitted run may progress past outside waiters whose promise cannot turn
-    /// into a grant beside the live runs. Actual and projected grants stay in `room`.
+    /// A parent may pass only a speculative reservation that depends on its own grants.
     fn dependent_reservation(
         &self,
         t: &Ticket,
@@ -247,9 +326,11 @@ impl Walk {
         parent: Option<&Registration>,
     ) -> bool {
         t.ask.claims_only()
-            && t.parent.is_some()
             && t.parent.as_ref() != parent
-            && self.deferred.contains(run)
+            && t.parent
+                .as_ref()
+                .and_then(|p| self.deferred.get(p))
+                .is_some_and(|waiting| waiting.contains(run))
     }
 
     fn room_for(&self, t: &Ticket) -> Cow<'_, Room> {
@@ -261,23 +342,23 @@ impl Walk {
         }
         room
     }
+}
 
-    /// Whether every cgroup above the waiter has room for its ask, after what is spent under it.
-    fn bounds(&self, w: &Waiter) -> Result<(), Reason> {
-        let need = w.ticket.ask.memory;
-        for b in w.bounds.iter().filter(|_| need > 0) {
-            let m = b
-                .read
-                .as_ref()
-                .map_err(|why| Reason::Unprobed { why: why.clone() })?;
-            let spent = self.spent.get(&b.dir).copied().unwrap_or(0);
-            let room = m.room().saturating_sub(spent);
-            if room < need {
-                return Err(Reason::Cgroup { need, room });
-            }
+/// Whether every cgroup above the waiter has room for its ask, after what is spent under it.
+fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, u64>) -> Result<(), Reason> {
+    let need = w.ticket.ask.memory;
+    for b in w.bounds.iter().filter(|_| need > 0) {
+        let m = b
+            .read
+            .as_ref()
+            .map_err(|why| Reason::Unprobed { why: why.clone() })?;
+        let used = spent.get(&b.dir).copied().unwrap_or(0);
+        let room = m.room().saturating_sub(used);
+        if room < need {
+            return Err(Reason::Cgroup { need, room });
         }
-        Ok(())
     }
+    Ok(())
 }
 
 fn can_share_claims(room: &Room, first: &Ticket, second: &Ticket) -> bool {

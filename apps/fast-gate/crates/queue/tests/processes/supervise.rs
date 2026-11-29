@@ -522,9 +522,14 @@ fn cancel_during_payload_authorization(by_project: bool) {
             .chain(launcher)
             .collect(),
     );
+    let run = if by_project {
+        "racing-project"
+    } else {
+        "racing-run"
+    };
     let mut lease = q
         .admit(
-            helper::request("racing", "race-project", Class::Suite, 1),
+            helper::request(run, "race-project", Class::Suite, 1),
             Wait::No,
             &mut |_| {},
         )

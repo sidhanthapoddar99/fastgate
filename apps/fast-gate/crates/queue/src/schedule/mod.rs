@@ -232,24 +232,16 @@ pub fn plan(
     let room = Room::new(budget, machine, leases);
     let mut kept: Vec<_> = leases.iter().filter_map(|l| l.lease.kept).collect();
     let mut claims: BTreeMap<Registration, Vec<Ask>> = BTreeMap::new();
+    let spent = spent_under(leases, waiters);
+    let deferred = walk::parent_blockers(budget, machine, leases, waiters, &room, &spent);
     let mut walk = Walk {
         room,
         ahead: None,
-        spent: spent_under(leases, waiters),
+        spent,
         claims: walk::claims(waiters),
         reserved_slots: Vec::new(),
-        deferred: Default::default(),
+        deferred,
     };
-    if waiters.iter().any(|w| w.ticket.parent.is_some()) {
-        walk.deferred = waiters
-            .iter()
-            .filter(|w| {
-                let policy = w.ticket.policy.map_or(*budget, |p| p.budget(machine));
-                walk.blocked_by_live(w, policy.strictest(&kept))
-            })
-            .map(|w| w.ticket.run.clone())
-            .collect();
-    }
     let (mut entries, mut held) = (Vec::new(), Vec::new());
     let mut place = 0;
     for (position, &i) in order.iter().enumerate() {

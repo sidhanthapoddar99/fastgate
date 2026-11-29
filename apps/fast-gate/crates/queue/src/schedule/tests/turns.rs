@@ -383,3 +383,28 @@ fn a_waiting_outside_claim_cannot_take_the_lock_its_parent_needs() {
     );
     assert!(matches!(reason(&p, "nested"), Reason::Lock { .. }), "{p:?}");
 }
+
+#[test]
+fn a_third_runs_live_lock_preserves_the_order_of_nested_claims() {
+    let m = machine();
+    let mut a = ticket("a", "p", Class::Suite, (1, 1), 1, 0);
+    a.ask.locks.insert("y".into(), LockMode::Exclusive);
+    let b = ticket("b", "q", Class::Suite, (1, 1), 1, 0);
+    let mut holder = ticket("holder", "r", Class::Suite, (1, 1), 1, 0);
+    holder.ask.locks.insert("lane".into(), LockMode::Shared);
+    let mut earlier = ticket("earlier", "p", Class::Suite, (0, 0), 0, 1);
+    earlier.parent = Some(a.registration());
+    earlier.ask.locks.insert("lane".into(), LockMode::Exclusive);
+    let mut later = ticket("later", "q", Class::Suite, (0, 0), 0, 2);
+    later.parent = Some(b.registration());
+    later.ask.locks.insert("lane".into(), LockMode::Shared);
+    let waiting = [waiter(earlier, 0), waiter(later, 0)];
+    let leases = [live(a, 1), live(b, 1), live(holder, 1)];
+    let p = plan(&budget(&m), &m, &leases, &waiting, 3);
+    assert!(
+        matches!(reason(&p, "later"), Reason::BehindLock { .. }),
+        "{p:?}"
+    );
+    let p = plan(&budget(&m), &m, &leases[..2], &waiting, 4);
+    assert_eq!(granted(&p), vec![("earlier".into(), 0)], "{p:?}");
+}
