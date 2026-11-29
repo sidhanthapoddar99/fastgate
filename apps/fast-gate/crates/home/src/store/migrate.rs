@@ -1,11 +1,11 @@
 //! The store's schema: forward-only steps, each applied once, in order, in one write transaction.
 //!
 //! The store carries two numbers: `user_version`, the schema written, and the `meta` row
-//! [`OLDEST_KEY`], the oldest schema that can still use it. An additive step raises only the first,
-//! so an older build keeps reading and writing the store. A breaking step does not happen inside
-//! one file: it starts a new store file with a higher generation (see `STORE_GENERATION`), so each
-//! build keeps its own. A build refuses only a store whose oldest usable schema is newer than the
-//! last step it knows.
+//! [`OLDEST_KEY`], the oldest schema that can still use it, which stays 1. An additive step raises
+//! only the first, so an older build keeps reading and writing the store. A breaking step never
+//! happens inside one file: it starts a new store file with a higher generation (see
+//! `STORE_GENERATION`), so each build keeps its own. A build still refuses a store whose oldest
+//! usable schema is newer than the last step it knows, so a store changed by hand is never guessed.
 
 use super::{open_error, write_error};
 use fast_gate_diag::{Diagnostic, codes::home as code};
@@ -119,17 +119,24 @@ pub fn migrate(
     tx.commit().map_err(|e| write_error(path, &e))
 }
 
-/// The last step's version, or an error when the steps are not numbered 1, 2, 3 and so on, or an
-/// oldest usable schema is out of range.
+/// The last step's version, or an error when the steps are not numbered 1, 2, 3 and so on, or a
+/// step raises the oldest usable schema. A step never does: a breaking change never alters an
+/// existing file in place, but starts a new store file with a higher `STORE_GENERATION`, so every
+/// older build keeps using this one.
 pub fn check_steps(steps: &[Migration]) -> fast_gate_diag::Result<u32> {
     for (i, step) in steps.iter().enumerate() {
         let in_order = usize::try_from(step.version).ok() == Some(i + 1);
-        if !in_order || !(1..=step.version).contains(&step.oldest_usable) {
-            return Err(Box::new(Diagnostic::error(
-                &fast_gate_diag::codes::cli::INTERNAL,
-                format!("store migration {} is out of order", step.version),
-            )));
-        }
+        let why = if !in_order {
+            "is out of order"
+        } else if step.oldest_usable != 1 {
+            "raises the oldest usable schema; a breaking step starts a new store file instead"
+        } else {
+            continue;
+        };
+        return Err(Box::new(Diagnostic::error(
+            &fast_gate_diag::codes::cli::INTERNAL,
+            format!("store migration {} {why}", step.version),
+        )));
     }
     Ok(steps.last().map_or(0, |s| s.version))
 }
@@ -201,5 +208,14 @@ mod tests {
             ..STEPS[0]
         }];
         assert!(check_steps(&too_new).is_err());
+        let breaking = [
+            STEPS[0],
+            Migration {
+                oldest_usable: 2,
+                ..STEPS[1]
+            },
+        ];
+        let d = check_steps(&breaking).expect_err("a breaking step in one file");
+        assert!(d.cause.contains("new store file"), "{}", d.cause);
     }
 }

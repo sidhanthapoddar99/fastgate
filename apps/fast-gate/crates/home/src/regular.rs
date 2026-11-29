@@ -1,0 +1,140 @@
+//! Opening a file the home owns, with care, because the home is shared and may hold anything: only a
+//! regular file is opened, never through a link and never blocking on a pipe, and at most a bounded
+//! number of bytes is read.
+
+use std::fs::File;
+use std::io::{self, ErrorKind, Read};
+use std::path::Path;
+
+/// Why a file could not be used.
+#[derive(Debug)]
+pub enum Refused {
+    /// A link, a folder, a pipe, a socket or a device: what it is, in words.
+    NotRegular(&'static str),
+    /// Longer than the caller's limit.
+    TooLong,
+    /// The system refused.
+    Failed(io::Error),
+}
+
+/// Opens `path` when it is a regular file. `None` means nothing is there.
+pub fn open(path: &Path) -> Result<Option<File>, Refused> {
+    let file = match open_no_follow(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) if is_link_error(&e) => return Err(Refused::NotRegular("a symbolic link")),
+        Err(e) => return Err(Refused::Failed(e)),
+    };
+    let meta = file.metadata().map_err(Refused::Failed)?;
+    if meta.is_file() {
+        Ok(Some(file))
+    } else if meta.is_dir() {
+        Err(Refused::NotRegular("a folder"))
+    } else {
+        Err(Refused::NotRegular("a pipe, socket or device"))
+    }
+}
+
+/// The bytes of the regular file at `path`, at most `max` of them; a longer file is
+/// [`Refused::TooLong`]. `None` means nothing is there.
+pub fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>, Refused> {
+    let Some(file) = open(path)? else {
+        return Ok(None);
+    };
+    read_from(file, max).map(Some)
+}
+
+/// At most `max` bytes from `file`; a longer file is [`Refused::TooLong`].
+pub fn read_from(file: impl Read, max: usize) -> Result<Vec<u8>, Refused> {
+    let mut bytes = Vec::new();
+    file.take(max as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(Refused::Failed)?;
+    if bytes.len() > max {
+        return Err(Refused::TooLong);
+    }
+    Ok(bytes)
+}
+
+/// Whether `path` is absent or a regular file, without following a link. Used before handing the
+/// path to a library, such as SQLite, that opens it itself.
+pub fn absent_or_regular(path: &Path) -> Result<bool, Refused> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => Err(Refused::NotRegular("a symbolic link")),
+        Ok(m) if m.is_file() => Ok(true),
+        Ok(m) if m.is_dir() => Err(Refused::NotRegular("a folder")),
+        Ok(_) => Err(Refused::NotRegular("a pipe, socket or device")),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(Refused::Failed(e)),
+    }
+}
+
+#[cfg(unix)]
+fn open_no_follow(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+}
+
+#[cfg(unix)]
+fn is_link_error(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(libc::ELOOP)
+}
+
+#[cfg(not(unix))]
+fn open_no_follow(path: &Path) -> io::Result<File> {
+    if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Err(io::Error::other("a symbolic link"));
+    }
+    File::open(path)
+}
+
+#[cfg(not(unix))]
+fn is_link_error(e: &io::Error) -> bool {
+    e.to_string() == "a symbolic link"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_at_the_limit_reads_and_one_byte_more_is_too_long() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("f");
+        std::fs::write(&path, "abcd").expect("write");
+        assert_eq!(read(&path, 4).expect("read"), Some(b"abcd".to_vec()));
+        assert!(matches!(read(&path, 3), Err(Refused::TooLong)));
+        assert!(read(&dir.path().join("none"), 4).expect("absent").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_folders_and_pipes_are_refused_without_blocking() {
+        let dir = tempfile::tempdir().expect("temp");
+        let real = dir.path().join("real");
+        std::fs::write(&real, "x").expect("write");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("link");
+        let fifo = dir.path().join("fifo");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        for path in [&link, &fifo, &dir.path().to_path_buf()] {
+            assert!(
+                matches!(open(path), Err(Refused::NotRegular(_))),
+                "{}",
+                path.display()
+            );
+            assert!(matches!(
+                absent_or_regular(path),
+                Err(Refused::NotRegular(_))
+            ));
+        }
+        assert!(absent_or_regular(&real).expect("regular"));
+    }
+}

@@ -6,7 +6,8 @@
 //! process ID and a random part, so readers skip it and a later prune can tell whether its owner
 //! still runs.
 
-use fast_gate_diag::{Diagnostic, Location, codes::home as code};
+use crate::fault;
+use fast_gate_diag::Diagnostic;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,19 @@ pub enum Written {
     DurabilityUnknown(io::Error),
 }
 
+impl Written {
+    /// Both writes together: durable only when both are.
+    pub fn and(self, other: Written) -> Written {
+        match self {
+            Written::Durable => other,
+            unknown => unknown,
+        }
+    }
+}
+
+/// A flush of a folder: the real one, or a failing one in a test.
+type Sync = fn(&Path) -> io::Result<()>;
+
 /// Replaces `path` with `bytes`, atomically: a reader sees the old file or the new one, whole.
 pub fn write(path: &Path, bytes: &[u8]) -> fast_gate_diag::Result<Written> {
     write_with(path, |f| f.write_all(bytes))
@@ -40,18 +54,33 @@ pub fn write_with(
     let (dir, temp) = prepare(path, fill)?;
     temp.persist(path)
         .map_err(|e| fail(path, "renamed into place", e.error))?;
-    Ok(flushed(&dir))
+    Ok(flushed(&dir, sync_dir))
 }
 
 /// Writes `bytes` at `path` only if nothing is there yet. Returns whether this call created it;
-/// `false` means another writer was first, and its file stands.
+/// `false` means another writer was first, and its file stands. The loser cannot know whether the
+/// winner has flushed the folder yet, so it reports [`Written::DurabilityUnknown`].
 pub fn create_new(path: &Path, bytes: &[u8]) -> fast_gate_diag::Result<(bool, Written)> {
+    create_new_with(path, bytes, sync_dir)
+}
+
+fn create_new_with(
+    path: &Path,
+    bytes: &[u8],
+    sync: Sync,
+) -> fast_gate_diag::Result<(bool, Written)> {
     let (dir, temp) = prepare(path, |f| f.write_all(bytes))?;
     match temp.persist_noclobber(path) {
-        Ok(_) => Ok((true, flushed(&dir))),
-        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => Ok((false, Written::Durable)),
+        Ok(_) => Ok((true, flushed(&dir, sync))),
+        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
+            Ok((false, Written::DurabilityUnknown(made_by_another())))
+        }
         Err(e) => Err(fail(path, "published", e.error)),
     }
+}
+
+fn made_by_another() -> io::Error {
+    io::Error::other("another process made it and may not have flushed its folder yet")
 }
 
 /// A flushed temporary file beside `path`, holding what `fill` wrote, with `path`'s mode.
@@ -92,21 +121,15 @@ fn prepare(
     Ok((dir, temp))
 }
 
-fn flushed(dir: &Path) -> Written {
-    match sync_dir(dir) {
+fn flushed(dir: &Path, sync: Sync) -> Written {
+    match sync(dir) {
         Ok(()) => Written::Durable,
         Err(e) => Written::DurabilityUnknown(e),
     }
 }
 
 fn fail(path: &Path, what: &str, e: io::Error) -> Box<Diagnostic> {
-    Box::new(
-        Diagnostic::error(
-            &code::HOME_IO,
-            format!("{} could not be {what}: {e}", path.display()),
-        )
-        .at(Location::file(path)),
-    )
+    fault::io(path, what, &e)
 }
 
 fn sync_dir(dir: &Path) -> io::Result<()> {
@@ -114,23 +137,42 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
 }
 
 /// Creates `dir` and each missing folder above it, private to the owner (mode 0700 on Unix), and
-/// flushes each new folder's parent so the folder survives a power cut.
-pub fn create_dir(dir: &Path) -> fast_gate_diag::Result<()> {
+/// flushes each new folder's parent so the folder survives a power cut. A folder is in place once
+/// made, so a failed flush, or a folder another process made meanwhile, is
+/// [`Written::DurabilityUnknown`], never an error.
+pub fn create_dir(dir: &Path) -> fast_gate_diag::Result<Written> {
+    create_dir_with(dir, sync_dir)
+}
+
+fn create_dir_with(dir: &Path, sync: Sync) -> fast_gate_diag::Result<Written> {
     let missing: Vec<&Path> = dir
         .ancestors()
         .take_while(|p| !p.as_os_str().is_empty() && std::fs::symlink_metadata(p).is_err())
         .collect();
-    for d in missing.into_iter().rev() {
+    make_each(missing.into_iter().rev(), sync)
+}
+
+/// Makes each folder, parents first. Each was missing when looked at; one that exists by now was made
+/// by another process.
+fn make_each<'a>(
+    folders: impl Iterator<Item = &'a Path>,
+    sync: Sync,
+) -> fast_gate_diag::Result<Written> {
+    let mut written = Written::Durable;
+    for d in folders {
         match private_dir_builder().create(d) {
             Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && d.is_dir() => continue,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && d.is_dir() => {
+                written = written.and(Written::DurabilityUnknown(made_by_another()));
+                continue;
+            }
             Err(e) => return Err(fail(d, "created", e)),
         }
         if let Some(parent) = d.parent().filter(|p| !p.as_os_str().is_empty()) {
-            sync_dir(parent).map_err(|e| fail(parent, "flushed after a new folder", e))?;
+            written = written.and(flushed(parent, sync));
         }
     }
-    Ok(())
+    Ok(written)
 }
 
 fn private_dir_builder() -> std::fs::DirBuilder {
@@ -144,9 +186,45 @@ fn private_dir_builder() -> std::fs::DirBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fast_gate_diag::codes::home as code;
 
     fn landed(w: fast_gate_diag::Result<Written>) {
         assert!(matches!(w.expect("write"), Written::Durable));
+    }
+
+    fn no_flush(_: &Path) -> io::Result<()> {
+        Err(io::Error::other("this folder cannot be flushed"))
+    }
+
+    #[test]
+    fn a_failed_flush_after_publishing_is_durability_unknown_not_an_error() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("f");
+        let (made, w) = create_new_with(&path, b"x", no_flush).expect("published");
+        assert!(made);
+        assert!(matches!(w, Written::DurabilityUnknown(_)));
+        assert_eq!(std::fs::read(&path).expect("read"), b"x");
+        let deep = dir.path().join("a/b");
+        let w = create_dir_with(&deep, no_flush).expect("made, not failed");
+        assert!(matches!(w, Written::DurabilityUnknown(_)));
+        assert!(deep.is_dir());
+    }
+
+    #[test]
+    fn the_loser_of_a_publish_or_a_folder_race_cannot_vouch_for_the_flush() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("f");
+        let _ = create_new(&path, b"first").expect("first");
+        let (made, w) = create_new(&path, b"second").expect("second");
+        assert!(!made);
+        assert!(matches!(w, Written::DurabilityUnknown(_)));
+        // A folder that another process made between the check and the create.
+        let d = dir.path().join("d");
+        std::fs::create_dir(&d).expect("mkdir");
+        let w = make_each([d.as_path()].into_iter(), sync_dir).expect("exists");
+        assert!(matches!(w, Written::DurabilityUnknown(_)));
+        // A folder that was there before the check is not this call's to vouch for.
+        assert!(matches!(create_dir(&d).expect("exists"), Written::Durable));
     }
 
     #[test]
@@ -224,8 +302,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("temp");
         let deep = dir.path().join("a/b");
-        create_dir(&deep).expect("create");
-        create_dir(&deep).expect("again");
+        let _ = create_dir(&deep).expect("create");
+        let _ = create_dir(&deep).expect("again");
         for d in [dir.path().join("a"), deep] {
             let mode = std::fs::metadata(&d).expect("meta").permissions().mode() & 0o777;
             assert_eq!(mode, 0o700, "{}", d.display());

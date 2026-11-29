@@ -1,10 +1,13 @@
 //! An open home: located, in a format this build knows, with its folders created. Every write to the
 //! home goes through a path this type gives, so each entry's path is spelt once.
 
-use crate::atomic::{self, TEMP_PREFIX};
+use crate::atomic::{self, Written};
+use crate::fault;
+use crate::first_use;
 use crate::layout::{Area, Kind, VERSION_FILE};
 use crate::locate::Located;
-use crate::project::ProjectId;
+use crate::project::{self, ProjectId};
+use crate::regular;
 use crate::version::{self, Version};
 use fast_gate_diag::{Diagnostic, Location, codes::home as code};
 use std::path::{Path, PathBuf};
@@ -13,6 +16,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone)]
 pub struct Home {
     root: PathBuf,
+    warnings: Vec<Diagnostic>,
 }
 
 impl Home {
@@ -25,28 +29,37 @@ impl Home {
     ///
     /// The first `VERSION` is published only if none is there, and the one that is there afterwards
     /// is read and checked before anything else is created, so two builds opening a new home at once
-    /// agree on one format.
+    /// agree on one format. A newer build then raises the format written to its own.
     pub fn open_as(located: &Located, ours: Version) -> fast_gate_diag::Result<Self> {
-        atomic::create_dir(&located.path)?;
-        let root = std::fs::canonicalize(&located.path).map_err(|e| io_error(&located.path, &e))?;
+        let mut written = atomic::create_dir(&located.path)?;
+        let root = std::fs::canonicalize(&located.path)
+            .map_err(|e| fault::io(&located.path, "resolved", &e))?;
         let found = match version::read(&root)? {
             Some(v) => v,
             None => {
-                first_use_allowed(&root)?;
-                let _ = atomic::create_new(&root.join(VERSION_FILE), ours.text().as_bytes())?;
-                version::read(&root)?.ok_or_else(|| {
-                    io_error(
-                        &root,
-                        &std::io::Error::other("VERSION vanished after it was written"),
-                    )
-                })?
+                first_use::allowed(&root)?;
+                let (v, w) = publish_first(&root, ours)?;
+                written = written.and(w);
+                v
             }
         };
         version::check(&root, found, ours)?;
-        for area in Area::ALL.iter().filter(|a| a.created_with_home()) {
-            entry_dir(&area.path(&root))?;
+        if found.written < ours.written
+            && let (_, Some(w)) = version::raise(&root, ours)?
+        {
+            written = written.and(w);
         }
-        Ok(Self { root })
+        for area in Area::ALL.iter().filter(|a| a.created_with_home()) {
+            written = written.and(entry_dir(&area.path(&root))?);
+        }
+        let warnings = not_durable(&root, written).into_iter().collect();
+        Ok(Self { root, warnings })
+    }
+
+    /// Warnings from opening the home, such as a write that may not survive a power cut. A command
+    /// adds them to its output.
+    pub fn warnings(&self) -> &[Diagnostic] {
+        &self.warnings
     }
 
     /// The home's folder, with any link in its path resolved once.
@@ -58,39 +71,86 @@ impl Home {
         area.path(&self.root)
     }
 
-    /// The project's folder in a per-project entry, created when missing. The folder records the
-    /// exact ID in `.project-id`; a folder that records another ID is an error, never shared.
-    pub fn project_dir(&self, area: Area, project: &ProjectId) -> fast_gate_diag::Result<PathBuf> {
+    /// The project's folder in a per-project entry, created when missing, with how durable its
+    /// creation was. The folder records the exact ID in `.project-id`; a folder that records another
+    /// ID is an error, never shared.
+    pub fn project_dir(
+        &self,
+        area: Area,
+        project: &ProjectId,
+    ) -> fast_gate_diag::Result<(PathBuf, Written)> {
         if area.kind() != Kind::PerProject {
             return Err(Box::new(Diagnostic::error(
                 &fast_gate_diag::codes::cli::INTERNAL,
                 format!("`{}` holds no per-project folders", area.name()),
             )));
         }
-        entry_dir(&self.path(area))?;
+        let written = entry_dir(&self.path(area))?;
         let dir = self.path(area).join(project.folder_name());
-        entry_dir(&dir)?;
-        claim(&dir, project)?;
-        Ok(dir)
+        let written = written.and(entry_dir(&dir)?);
+        let written = written.and(claim(&dir, project)?);
+        Ok((dir, written))
+    }
+}
+
+/// Publishes `ours` as the home's first `VERSION` unless another build published first, then reads
+/// whichever is there: the caller checks that one, never its own.
+fn publish_first(root: &Path, ours: Version) -> fast_gate_diag::Result<(Version, Written)> {
+    let (_, written) = atomic::create_new(&root.join(VERSION_FILE), ours.text().as_bytes())?;
+    let found = version::read(root)?.ok_or_else(|| {
+        fault::io(
+            root,
+            "read",
+            &std::io::Error::other("VERSION vanished after it was published"),
+        )
+    })?;
+    Ok((found, written))
+}
+
+/// `FG5017` for a write whose durability is unknown.
+fn not_durable(root: &Path, written: Written) -> Option<Diagnostic> {
+    match written {
+        Written::Durable => None,
+        Written::DurabilityUnknown(e) => Some(
+            Diagnostic::warning(
+                &code::NOT_DURABLE,
+                format!(
+                    "a write in {} may not survive a power cut: {e}",
+                    root.display()
+                ),
+            )
+            .at(Location::file(root)),
+        ),
     }
 }
 
 /// The file in a project folder that names the project that owns it.
 pub const PROJECT_ID_FILE: &str = ".project-id";
 
-/// Records `project` in `dir`, or checks the record another process wrote first.
-fn claim(dir: &Path, project: &ProjectId) -> fast_gate_diag::Result<()> {
+/// Records `project` in `dir`, or checks the record another process wrote first. The record is
+/// read as a bounded regular file, so a link or a pipe put there cannot redirect or block the check.
+fn claim(dir: &Path, project: &ProjectId) -> fast_gate_diag::Result<Written> {
     let file = dir.join(PROJECT_ID_FILE);
     let text = format!("{project}\n");
-    if atomic::create_new(&file, text.as_bytes())?.0 {
-        return Ok(());
+    let (made, written) = atomic::create_new(&file, text.as_bytes())?;
+    if made {
+        return Ok(written);
     }
-    let mut found = String::new();
-    std::fs::File::open(&file)
-        .and_then(|f| std::io::Read::read_to_string(&mut std::io::Read::take(f, 128), &mut found))
-        .map_err(|e| io_error(&file, &e))?;
-    if found == text {
-        return Ok(());
+    let found = match regular::read(&file, project::MAX_LEN + 1) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            return Err(fault::io(
+                &file,
+                "read",
+                &std::io::ErrorKind::NotFound.into(),
+            ));
+        }
+        Err(regular::Refused::NotRegular(what)) => return Err(fault::wrong_kind(&file, what)),
+        Err(regular::Refused::TooLong) => Vec::new(),
+        Err(regular::Refused::Failed(e)) => return Err(fault::io(&file, "read", &e)),
+    };
+    if found == text.as_bytes() {
+        return Ok(written);
     }
     Err(Box::new(
         Diagnostic::error(
@@ -104,64 +164,19 @@ fn claim(dir: &Path, project: &ProjectId) -> fast_gate_diag::Result<()> {
     ))
 }
 
-/// A home with no `VERSION` is new only when it is empty, or holds just `config.toml` and other
-/// processes' temporary files. Anything else is state in an unknown format. A `VERSION` that appears
-/// meanwhile means another process published first, which is fine: the caller reads it next.
-fn first_use_allowed(root: &Path) -> fast_gate_diag::Result<()> {
-    let entries = std::fs::read_dir(root).map_err(|e| io_error(root, &e))?;
-    let mut others = Vec::new();
-    for entry in entries {
-        let name = entry.map_err(|e| io_error(root, &e))?.file_name();
-        let name = name.to_string_lossy();
-        if name != Area::Config.name() && !name.starts_with(TEMP_PREFIX) {
-            others.push(name.into_owned());
-        }
-    }
-    if others.is_empty() || std::fs::symlink_metadata(root.join(VERSION_FILE)).is_ok() {
-        return Ok(());
-    }
-    others.sort();
-    others.truncate(5);
-    Err(Box::new(
-        Diagnostic::error(
-            &code::UNKNOWN_STATE,
-            format!("{} holds state but no VERSION", root.display()),
-        )
-        .note(format!("it holds {}", others.join(", ")))
-        .at(Location::file(root)),
-    ))
-}
-
 /// A folder below the root: created when missing, and refused when it is a link or not a folder,
 /// because a link could point into another owner's folder or out of the home.
-fn entry_dir(dir: &Path) -> fast_gate_diag::Result<()> {
+fn entry_dir(dir: &Path) -> fast_gate_diag::Result<Written> {
     match std::fs::symlink_metadata(dir) {
-        Ok(m) if m.file_type().is_symlink() => Err(wrong_kind(
+        Ok(m) if m.file_type().is_symlink() => Err(fault::wrong_kind(
             dir,
             "a link; entries below the home's root may not be links",
         )),
-        Ok(m) if m.is_dir() => Ok(()),
-        Ok(_) => Err(wrong_kind(dir, "not a folder")),
+        Ok(m) if m.is_dir() => Ok(Written::Durable),
+        Ok(_) => Err(fault::wrong_kind(dir, "not a folder")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => atomic::create_dir(dir),
-        Err(e) => Err(io_error(dir, &e)),
+        Err(e) => Err(fault::io(dir, "read", &e)),
     }
-}
-
-fn wrong_kind(path: &Path, what: &str) -> Box<Diagnostic> {
-    Box::new(
-        Diagnostic::error(&code::WRONG_KIND, format!("{} is {what}", path.display()))
-            .at(Location::file(path)),
-    )
-}
-
-fn io_error(path: &Path, e: &std::io::Error) -> Box<Diagnostic> {
-    Box::new(
-        Diagnostic::error(
-            &code::HOME_IO,
-            format!("{} could not be read: {e}", path.display()),
-        )
-        .at(Location::file(path)),
-    )
 }
 
 #[cfg(test)]
@@ -224,10 +239,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let home = Home::open(&located(dir.path())).expect("open");
         let id = ProjectId::explicit("p").expect("id");
-        let cache = home.project_dir(Area::Cache, &id).expect("cache dir");
+        let (cache, _) = home.project_dir(Area::Cache, &id).expect("cache dir");
         assert_eq!(cache, home.root().join("cache").join(id.folder_name()));
         assert!(cache.is_dir());
-        home.project_dir(Area::Cache, &id)
+        let _ = home
+            .project_dir(Area::Cache, &id)
             .expect("again, the same project");
         assert!(home.project_dir(Area::Queue, &id).is_err());
     }
@@ -236,23 +252,89 @@ mod tests {
         Version { written, oldest }
     }
 
+    fn version_text(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join("home").join(VERSION_FILE)).expect("read")
+    }
+
     #[test]
-    fn whichever_build_publishes_first_wins_and_the_other_checks_it() {
-        // An older build first: a newer build that can still use format 1 opens it as it is.
+    fn a_newer_build_raises_the_format_written_and_an_older_one_never_lowers_it() {
         let dir = tempfile::tempdir().expect("temp");
         Home::open_as(&located(dir.path()), v(1, 1)).expect("older first");
+        assert_eq!(version_text(dir.path()), "1 1\n");
         Home::open_as(&located(dir.path()), v(2, 1)).expect("newer second");
-        let text =
-            std::fs::read_to_string(dir.path().join("home").join(VERSION_FILE)).expect("read");
-        assert_eq!(text, "1 1\n");
-        // A breaking build first: the older build is refused and creates nothing more.
+        assert_eq!(
+            version_text(dir.path()),
+            "2 1\n",
+            "raised to the newer build's format"
+        );
+        Home::open_as(&located(dir.path()), v(1, 1)).expect("older third, still usable");
+        assert_eq!(version_text(dir.path()), "2 1\n", "never lowered");
+    }
+
+    #[test]
+    fn raises_at_once_keep_the_highest() {
+        let dir = tempfile::tempdir().expect("temp");
+        Home::open_as(&located(dir.path()), v(1, 1)).expect("first");
+        let at = located(dir.path());
+        std::thread::scope(|s| {
+            for n in 0..24u32 {
+                let at = &at;
+                s.spawn(move || Home::open_as(at, v(2 + n % 3, 1)).expect("open"));
+            }
+        });
+        assert_eq!(version_text(dir.path()), "4 1\n");
+    }
+
+    /// Two builds both read "missing", then publish in turn: the second must check the first's
+    /// version, never replace it. A replacing write would leave the second's text.
+    #[test]
+    fn two_formats_that_both_found_no_version_agree_on_the_first_published() {
+        for (first, second) in [(v(2, 1), v(1, 1)), (v(1, 1), v(2, 1))] {
+            let dir = tempfile::tempdir().expect("temp");
+            let root = dir.path().join("home");
+            let _ = atomic::create_dir(&root).expect("mkdir");
+            assert!(version::read(&root).expect("read").is_none());
+            let (won, _) = publish_first(&root, first).expect("first");
+            let (seen, written) = publish_first(&root, second).expect("second");
+            assert_eq!(won, first);
+            assert_eq!(seen, first, "the second build checks the first's version");
+            assert!(
+                matches!(written, Written::DurabilityUnknown(_)),
+                "the loser cannot vouch"
+            );
+            assert_eq!(version::read(&root).expect("read"), Some(first));
+        }
+    }
+
+    #[test]
+    fn a_losing_publisher_surfaces_unknown_durability() {
         let dir = tempfile::tempdir().expect("temp");
         let root = dir.path().join("home");
-        std::fs::create_dir_all(&root).expect("mkdir");
-        std::fs::write(root.join(VERSION_FILE), "3 2\n").expect("write");
-        let d = Home::open_as(&located(dir.path()), v(1, 1)).expect_err("older second");
-        assert_eq!(d.code.id, code::NEWER_HOME.id);
-        assert_eq!(std::fs::read_dir(&root).expect("list").count(), 1);
+        let _ = atomic::create_dir(&root).expect("mkdir");
+        let _ = publish_first(&root, Version::OURS).expect("first");
+        let w = publish_first(&root, Version::OURS).expect("second").1;
+        let d = not_durable(&root, w).expect("a warning");
+        assert_eq!(d.code.id, code::NOT_DURABLE.id);
+        assert_eq!(d.severity, fast_gate_diag::Severity::Warning);
+        let home = Home::open(&located(dir.path())).expect("open");
+        assert!(home.warnings().is_empty(), "{:?}", home.warnings());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_as_the_project_record_is_refused_without_blocking() {
+        let dir = tempfile::tempdir().expect("temp");
+        let home = Home::open(&located(dir.path())).expect("open");
+        let id = ProjectId::explicit("p").expect("id");
+        let folder = home.path(Area::Runs).join(id.folder_name());
+        let _ = atomic::create_dir(&folder).expect("mkdir");
+        let made = std::process::Command::new("mkfifo")
+            .arg(folder.join(PROJECT_ID_FILE))
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        let d = home.project_dir(Area::Runs, &id).expect_err("a pipe");
+        assert_eq!(d.code.id, code::WRONG_KIND.id);
     }
 
     #[test]
@@ -313,7 +395,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let home = Home::open(&located(dir.path())).expect("open");
         let id = ProjectId::explicit("p").expect("id");
-        let folder = home.project_dir(Area::Runs, &id).expect("runs");
+        let (folder, _) = home.project_dir(Area::Runs, &id).expect("runs");
         std::fs::write(folder.join(PROJECT_ID_FILE), "other\n").expect("write");
         let d = home.project_dir(Area::Runs, &id).expect_err("clash");
         assert_eq!(d.code.id, code::PROJECT_CLASH.id);

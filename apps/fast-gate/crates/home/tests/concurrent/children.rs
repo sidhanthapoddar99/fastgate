@@ -20,7 +20,7 @@ pub fn home_at(root: &Path) -> Home {
 
 pub fn project_dir(home: &Home, project: &str) -> PathBuf {
     let id = ProjectId::explicit(project).expect("id");
-    home.project_dir(Area::Cache, &id).expect("project dir")
+    home.project_dir(Area::Cache, &id).expect("project dir").0
 }
 
 /// Waits for the parent's `go` file, for at most a minute.

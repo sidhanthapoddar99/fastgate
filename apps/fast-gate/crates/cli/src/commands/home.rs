@@ -3,7 +3,7 @@
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::cli as cli_code};
-use fast_gate_home::{State, Status, StoreState};
+use fast_gate_home::{State, Status, StoreState, VersionState};
 use std::fmt::Write;
 
 pub const SPEC: Spec = Spec {
@@ -92,13 +92,16 @@ fn text(s: &Status) -> String {
         fast_gate_home::Source::Variable => "FASTGATE_HOME",
         fast_gate_home::Source::Default => "the default, ~/.fastgate",
     };
-    let state = match (s.exists, s.version) {
-        (false, _) => "not created yet; the first command that writes state creates it".to_owned(),
-        (true, None) => "no VERSION file yet".to_owned(),
-        (true, Some(v)) => format!(
+    let state = match (s.exists, s.version_state, s.version) {
+        (false, ..) => "not created yet; the first command that writes state creates it".to_owned(),
+        (true, VersionState::Present, Some(v)) => format!(
             "state format {}, usable by format {} and newer; this fast-gate writes {}",
             v.written, v.oldest, s.this_build.written
         ),
+        (true, VersionState::Unreadable, _) => {
+            "VERSION is unreadable; the warning below says why".to_owned()
+        }
+        (true, ..) => "no VERSION file yet".to_owned(),
     };
     let store = match (s.store.state, s.store.schema) {
         (StoreState::Ready, Some(v)) => format!(
@@ -121,7 +124,8 @@ fn text(s: &Status) -> String {
             State::Absent => "absent",
             State::Present => "present",
             State::WrongKind => "WRONG KIND",
-            State::DanglingLink => "BROKEN LINK",
+            State::Link => "LINK",
+            State::Unreadable => "UNREADABLE",
             State::NotChecked => "not checked",
         };
         let _ = writeln!(out, "  {:<13} {:<11} {:<17} {}", e.name, mark, e.owner, e.holds);

@@ -1,22 +1,27 @@
 //! The home's `VERSION` file: two positive whole numbers, the state format the home was written in
 //! and the oldest format that can still use it, separated by one space, with at most one newline.
-//! An additive change raises only the first, so older builds keep working; a build refuses only a
+//! A newer build raises the first when it opens the home; the second stays 1, because a breaking
+//! change uses new names beside the old instead of changing what is there. A build refuses only a
 //! home whose oldest usable format is newer than it.
 //!
 //! The file is read with care, because the home is shared and may hold anything: only a regular file
 //! is opened, never through a link and never blocking on a pipe; at most a few bytes are read; and a
 //! diagnostic never quotes the contents.
 
+use crate::atomic::{self, Written};
+use crate::fault;
 use crate::layout::VERSION_FILE;
+use crate::regular::{self, Refused};
 use fast_gate_diag::{Diagnostic, Location, Result, codes::home as code};
-use std::fs::File;
-use std::io::{self, ErrorKind, Read};
+use std::io::ErrorKind;
 use std::path::Path;
 
 /// The state format this build writes.
 pub const STATE_FORMAT: u32 = 1;
 
-/// The oldest format that can use a home this build writes. It rises only with a breaking change.
+/// The oldest format that can use a home this build writes. It never rises: a breaking change never
+/// alters an existing file or folder in place, but uses new names beside the old, such as
+/// `store-v2.sqlite`, so every older build keeps working with what it knows.
 pub const OLDEST_USABLE: u32 = 1;
 
 /// The most bytes a valid file holds: two ten-digit numbers, a space and a newline.
@@ -49,103 +54,42 @@ impl Version {
     }
 }
 
-/// Why the file could not be opened.
-enum Open {
-    Missing,
-    NotRegular(&'static str),
-    Failed(io::Error),
-}
-
 /// The version of the home at `root`, or `None` when it has no `VERSION` file yet.
 pub fn read(root: &Path) -> Result<Option<Version>> {
     let path = root.join(VERSION_FILE);
-    let file = match open_regular(&path) {
-        Ok(f) => f,
-        Err(Open::Missing) => return Ok(None),
-        Err(Open::NotRegular(what)) => {
-            return Err(error(
+    match regular::read(&path, MAX_BYTES) {
+        Ok(None) => Ok(None),
+        Ok(Some(bytes)) => parse(&bytes).map(Some).ok_or_else(|| malformed(&path)),
+        Err(refused) => Err(refusal(&path, refused)),
+    }
+}
+
+/// The diagnostic for a `VERSION` file that could not be used.
+fn refusal(path: &Path, refused: Refused) -> Box<Diagnostic> {
+    match refused {
+        Refused::NotRegular(what) => Box::new(
+            Diagnostic::error(
                 &code::VERSION_NOT_FILE,
-                &path,
                 format!("{} is {what}, not a regular file", path.display()),
-            ));
-        }
-        Err(Open::Failed(e)) => {
-            return Err(error(
-                &code::HOME_IO,
-                &path,
-                format!("{} could not be read: {e}", path.display()),
-            ));
-        }
-    };
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| {
-            error(
-                &code::HOME_IO,
-                &path,
-                format!("{} could not be read: {e}", path.display()),
             )
-        })?;
-    let parsed = (bytes.len() <= MAX_BYTES).then(|| parse(&bytes)).flatten();
-    parsed.map(Some).ok_or_else(|| {
-        error(
+            .at(Location::file(path)),
+        ),
+        Refused::TooLong => malformed(path),
+        Refused::Failed(e) => fault::io(path, "read", &e),
+    }
+}
+
+fn malformed(path: &Path) -> Box<Diagnostic> {
+    Box::new(
+        Diagnostic::error(
             &code::BAD_VERSION_FILE,
-            &path,
             format!(
                 "{} does not hold two positive whole numbers, the newer first",
                 path.display()
             ),
         )
-    })
-}
-
-fn error(c: &'static fast_gate_diag::Code, path: &Path, cause: String) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(c, cause).at(Location::file(path)))
-}
-
-/// Opens `path` only when it is a regular file, without following a link or blocking on a pipe.
-fn open_regular(path: &Path) -> std::result::Result<File, Open> {
-    let file = open_no_follow(path).map_err(|e| match e.kind() {
-        ErrorKind::NotFound => Open::Missing,
-        _ if is_link_error(&e) => Open::NotRegular("a symbolic link"),
-        _ => Open::Failed(e),
-    })?;
-    let meta = file.metadata().map_err(Open::Failed)?;
-    if meta.is_file() {
-        Ok(file)
-    } else if meta.is_dir() {
-        Err(Open::NotRegular("a folder"))
-    } else {
-        Err(Open::NotRegular("a pipe, socket or device"))
-    }
-}
-
-#[cfg(unix)]
-fn open_no_follow(path: &Path) -> io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-}
-
-#[cfg(unix)]
-fn is_link_error(e: &io::Error) -> bool {
-    e.raw_os_error() == Some(libc::ELOOP)
-}
-
-#[cfg(not(unix))]
-fn open_no_follow(path: &Path) -> io::Result<File> {
-    if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
-        return Err(io::Error::other("a symbolic link"));
-    }
-    File::open(path)
-}
-
-#[cfg(not(unix))]
-fn is_link_error(e: &io::Error) -> bool {
-    e.to_string() == "a symbolic link"
+        .at(Location::file(path)),
+    )
 }
 
 /// The version in a `VERSION` file's bytes: two ASCII numbers, one space, at most one newline, and
@@ -170,6 +114,60 @@ fn number(digits: &[u8]) -> Option<u32> {
         .parse()
         .ok()
         .filter(|v| *v > 0)
+}
+
+/// Raises the home's written format to `ours.written` when it is lower, and returns the version on
+/// disk afterwards, with how durable the write was when this call wrote. The second number is kept.
+///
+/// The file is locked, read again and replaced while the lock is held, so two builds that raise at
+/// once never lower what the other wrote. The lock is on the file, which a replace swaps out, so a
+/// process that waited on the old file sees that the path names a new one and starts again.
+pub fn raise(root: &Path, ours: Version) -> Result<(Version, Option<Written>)> {
+    let path = root.join(VERSION_FILE);
+    for _ in 0..100 {
+        let file = match regular::open(&path) {
+            Ok(Some(f)) => f,
+            Ok(None) => return Err(fault::io(&path, "raised", &ErrorKind::NotFound.into())),
+            Err(refused) => return Err(refusal(&path, refused)),
+        };
+        file.lock().map_err(|e| fault::io(&path, "locked", &e))?;
+        if !still_at(&file, &path).map_err(|e| fault::io(&path, "read", &e))? {
+            continue;
+        }
+        let bytes = regular::read_from(&file, MAX_BYTES).map_err(|r| refusal(&path, r))?;
+        let found = parse(&bytes).ok_or_else(|| malformed(&path))?;
+        if found.written >= ours.written {
+            return Ok((found, None));
+        }
+        let next = Version {
+            written: ours.written,
+            oldest: found.oldest,
+        };
+        let written = atomic::write(&path, next.text().as_bytes())?;
+        return Ok((next, Some(written)));
+    }
+    Err(fault::io(
+        &path,
+        "raised",
+        &std::io::Error::other("other processes kept replacing it"),
+    ))
+}
+
+/// Whether `path` still names the open `file`.
+#[cfg(unix)]
+fn still_at(file: &std::fs::File, path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let open = file.metadata()?;
+    match std::fs::symlink_metadata(path) {
+        Ok(now) => Ok(now.dev() == open.dev() && now.ino() == open.ino()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(unix))]
+fn still_at(_: &std::fs::File, _: &Path) -> std::io::Result<bool> {
+    Ok(true)
 }
 
 /// An error unless a build that writes `ours` can use the home at `root`, in `found`.
@@ -246,19 +244,22 @@ mod tests {
     #[test]
     fn a_read_that_fills_the_buffer_is_malformed_even_when_its_start_parses() {
         let dir = tempfile::tempdir().expect("temp");
-        let mut text = "1 1\n".to_owned();
-        text.push_str(&"\n".repeat(30));
-        std::fs::write(dir.path().join(VERSION_FILE), &text).expect("write");
-        assert_eq!(read_err(dir.path()).code.id, code::BAD_VERSION_FILE.id);
         let full = format!("{:0>10} {:0>10}\n", 1, 1);
-        assert_eq!(full.len(), 22);
+        assert_eq!(full.len(), MAX_BYTES);
         std::fs::write(dir.path().join(VERSION_FILE), &full).expect("write");
-        assert!(
-            read(dir.path()).expect("read").is_some(),
-            "22 bytes is the limit"
+        assert_eq!(
+            read(dir.path()).expect("read"),
+            Some(v(1, 1)),
+            "the limit reads"
         );
-        std::fs::write(dir.path().join(VERSION_FILE), format!("{full}x")).expect("write");
-        assert_eq!(read_err(dir.path()).code.id, code::BAD_VERSION_FILE.id);
+        // 23 bytes that parse as `1 1`: a reader that took 23 bytes and parsed them would accept it.
+        let over = format!("{:0>20} 1\n", 1);
+        assert_eq!(over.len(), MAX_BYTES + 1);
+        assert_eq!(parse(over.as_bytes()), Some(v(1, 1)));
+        for text in [over.clone(), format!("{over}more")] {
+            std::fs::write(dir.path().join(VERSION_FILE), &text).expect("write");
+            assert_eq!(read_err(dir.path()).code.id, code::BAD_VERSION_FILE.id);
+        }
     }
 
     #[test]
@@ -289,6 +290,15 @@ mod tests {
             .success();
         assert!(ok, "mkfifo failed");
         assert_eq!(read_err(dir.path()).code.id, code::VERSION_NOT_FILE.id);
+    }
+
+    #[test]
+    fn the_oldest_usable_format_never_rises() {
+        assert_eq!(
+            OLDEST_USABLE, 1,
+            "a breaking change uses new names beside the old; it never raises the home's oldest \
+             usable format, which would lock out every pinned build"
+        );
     }
 
     #[test]

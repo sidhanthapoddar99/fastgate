@@ -8,8 +8,8 @@ pub const EMPTY_HOME: Code = Code {
     title: "FASTGATE_HOME is set but empty",
     explain: "`FASTGATE_HOME` moves the home, the folder every fast-gate process on the machine shares. \
 It is set to nothing, which is most often a variable a script meant to fill, so fast-gate does not \
-guess between the default and some other folder. Set it to a folder, such as \
-`FASTGATE_HOME=/var/tmp/fastgate`, or unset it to use `~/.fastgate`.",
+guess between the default and some other folder. Set it to a folder only you use, \
+such as `FASTGATE_HOME=$HOME/.fastgate-ci`, or unset it to use `~/.fastgate`.",
     next: Some("fast-gate help home-folder"),
 };
 
@@ -64,9 +64,8 @@ pub const NEWER_HOME: Code = Code {
     title: "the home needs a newer fast-gate",
     explain: "The home's `VERSION` names two formats: the one it was written in and the oldest that can \
 still use it. A newer fast-gate made a change this one cannot follow, so the oldest usable format is \
-newer than this fast-gate, and it writes nothing there. Use the newer fast-gate, or point \
-`FASTGATE_HOME` at another folder for this one. A home written in a newer format that this one can \
-still use is only a warning in `fast-gate home status`.",
+newer than this fast-gate, and it writes nothing there. Use the newer fast-gate. A home written in a \
+newer format that this one can still use opens normally: a newer fast-gate changes only by adding.",
     next: Some("fast-gate --version"),
 };
 
@@ -140,9 +139,10 @@ pub const STORE_OPEN: Code = Code {
     id: "FG5010",
     exit: ExitClass::CouldNotRun,
     title: "the store could not be opened",
-    explain: "`store.sqlite` in the home could not be opened or set up, for example because the disk \
-is full, the file is not an SQLite database, or another process held its lock past the wait. Nothing \
-was read from it or written to it.",
+    explain: "The store, `store-v<N>.sqlite` in the home, could not be opened or set up, for example \
+because the disk is full, the file is not an SQLite database, it is not a regular file, or another \
+process held its lock past the wait. No rows were read or written; a setup step that failed was rolled \
+back whole, and the next open tries it again.",
     next: Some("fast-gate help home-folder"),
 };
 
@@ -150,9 +150,10 @@ pub const NEWER_STORE: Code = Code {
     id: "FG5011",
     exit: ExitClass::CouldNotRun,
     title: "the store was written by a newer fast-gate",
-    explain: "The store's schema version is newer than this fast-gate knows. The schema only moves \
-forward, so this version cannot use it safely and writes nothing to it. Use the newer fast-gate, or \
-point `FASTGATE_HOME` at another folder for this one.",
+    explain: "The store records two schema numbers: the one it was written in and the oldest that can \
+still use it. A newer schema that only added is used as it is. This store's oldest usable schema is \
+newer than this fast-gate, so it writes nothing to it and leaves its files as they were. Use the newer \
+fast-gate.",
     next: Some("fast-gate help home-folder"),
 };
 
@@ -160,10 +161,32 @@ pub const STORE_WRITE: Code = Code {
     id: "FG5012",
     exit: ExitClass::CouldNotRun,
     title: "a write to the store failed",
-    explain: "A batch of writes to `store.sqlite` failed and was rolled back whole, so the store holds \
-none of it. The message names SQLite's reason. A lock held past the wait means many processes wrote \
-at once; run the command again.",
+    explain: "A batch of writes to the store, `store-v<N>.sqlite` in the home, failed and was rolled \
+back whole, so the store holds none of it. The message names SQLite's reason. A lock held past the \
+wait means many processes wrote at once; run the command again. Any other reason is a fault in the \
+store, which `fast-gate home status` describes.",
     next: Some("fast-gate home status"),
+};
+
+pub const STORE_NOT_SET_UP: Code = Code {
+    id: "FG5016",
+    exit: ExitClass::CouldNotRun,
+    title: "the store is not set up yet",
+    explain: "The store file exists but holds no schema yet: a fast-gate is setting it up now, or one \
+was stopped before its first step committed. Nothing was read. The next fast-gate that opens the store \
+to write sets it up.",
+    next: Some("fast-gate home status"),
+};
+
+pub const NOT_DURABLE: Code = Code {
+    id: "FG5017",
+    exit: ExitClass::CouldNotRun,
+    title: "a write may not survive a power cut",
+    explain: "fast-gate wrote a file or made a folder in the home, and every process sees it, but \
+flushing the folder that holds it failed, or another process made it and may not have flushed it yet. \
+If the machine loses power before the system writes it out, the entry may be missing after a restart. \
+Nothing needs doing now; the next run makes it again if it is missing.",
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const ALL: &[&Code] = &[
@@ -182,4 +205,6 @@ pub const ALL: &[&Code] = &[
     &STORE_OPEN,
     &NEWER_STORE,
     &STORE_WRITE,
+    &STORE_NOT_SET_UP,
+    &NOT_DURABLE,
 ];

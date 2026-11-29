@@ -15,6 +15,7 @@
             "source",
             "exists",
             "version",
+            "version_state",
             "this_build",
             "entries",
             "store"
@@ -56,6 +57,14 @@
                 }
               ]
             },
+            "version_state": {
+              "description": "missing: no VERSION file; present: version holds its two numbers; unreadable: VERSION is malformed, not a regular file or could not be read, and a warning says which",
+              "enum": [
+                "missing",
+                "present",
+                "unreadable"
+              ]
+            },
             "entries": {
               "type": "array",
               "items": {
@@ -90,7 +99,8 @@
                       "absent",
                       "present",
                       "wrong-kind",
-                      "dangling-link",
+                      "link",
+                      "unreadable",
                       "not-checked"
                     ]
                   }

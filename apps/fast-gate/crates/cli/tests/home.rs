@@ -63,6 +63,11 @@ fn a_newer_home_is_a_warning_in_status() {
     let s = Sample::new();
     let root = s.home.path().join("fastgate");
     std::fs::create_dir_all(&root).expect("mkdir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    }
     std::fs::write(root.join("VERSION"), "99 99\n").expect("write");
     let (doc, out) = s.json(&["home", "status"]);
     assert_eq!(code(&out), 0);
@@ -146,5 +151,15 @@ fn a_broken_home_is_described_with_findings_and_one_it_cannot_read_exits_3() {
     std::fs::write(&root, "the home is a file").expect("write");
     let (doc, out) = s.json(&["home", "status"]);
     assert_eq!(code(&out), 3, "the home cannot be read at all");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG5008");
+    let codes: Vec<_> = doc["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .map(|d| (d["code"].clone(), d["severity"].clone()))
+        .collect();
+    assert_eq!(
+        codes,
+        [(serde_json::json!("FG5008"), serde_json::json!("error"))],
+        "one error, and no FG1999"
+    );
 }

@@ -13,7 +13,7 @@ use std::path::Path;
 #[serde(transparent)]
 pub struct ProjectId(String);
 
-const MAX_LEN: usize = 64;
+pub const MAX_LEN: usize = 64;
 
 impl ProjectId {
     /// The ID a config names. It must already be a safe folder name.

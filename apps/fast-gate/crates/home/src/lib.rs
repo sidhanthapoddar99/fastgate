@@ -2,10 +2,13 @@
 //! SQLite store.
 
 pub mod atomic;
+mod fault;
+mod first_use;
 mod home;
 mod layout;
 mod locate;
 mod project;
+mod regular;
 mod status;
 pub mod store;
 mod version;
@@ -14,6 +17,6 @@ pub use home::Home;
 pub use layout::{Area, Kind, VERSION_FILE};
 pub use locate::{DEFAULT_DIR, DEFAULT_TEXT, HOME_ENV, Located, Source, locate, locate_from};
 pub use project::ProjectId;
-pub use status::{Entry, State, Status, StoreInfo, StoreState, status};
+pub use status::{Entry, State, Status, StoreInfo, StoreState, VersionState, status};
 pub use store::{Reader, STORE_GENERATION, Schema, Store};
 pub use version::{OLDEST_USABLE, STATE_FORMAT, Version};
