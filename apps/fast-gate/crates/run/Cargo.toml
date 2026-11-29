@@ -9,9 +9,11 @@ publish.workspace = true
 [dependencies]
 fast-gate-config.workspace = true
 fast-gate-diag.workspace = true
+nix.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+signal-hook.workspace = true
 strsim.workspace = true
 toml.workspace = true
 

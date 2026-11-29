@@ -1,21 +1,41 @@
 //! Starting a target's children: under its `wrap` prefix, with its variables, from the project root,
 //! in the target's cgroup slice, with every line of output in the target's log with secrets hidden.
-//! A child that runs past its cap has its whole process tree killed.
+//! A child that runs past its cap has its whole process tree killed, and a tree that outlives its
+//! child is killed after a grace and reported, never taken as finished.
 
+mod drain;
+pub mod owned;
 pub mod redact;
 pub mod scope;
+pub mod tree;
 
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use redact::Redactor;
 use scope::{SLICE_ENV, Slice};
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// How long a target's processes may outlive the child that started them, holding its output or
+/// running in its slice, before they are killed.
+pub const GRACE: Duration = Duration::from_secs(10);
+
+/// How a target's process tree ended, after its last child.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retire {
+    /// Every process ended by itself.
+    Clean,
+    /// Processes were still running past the grace, and were killed.
+    Killed,
+    /// Processes were still running, and could not be killed or could not be seen.
+    Unknown,
+}
 
 /// Starts one target's children.
 pub struct Launcher {
@@ -26,6 +46,10 @@ pub struct Launcher {
     log_path: PathBuf,
     redactor: Redactor,
     slice: Mutex<Option<Slice>>,
+    /// How long a tree may outlive its child.
+    grace: Duration,
+    /// A tree outlived its child and was killed.
+    forced: AtomicBool,
 }
 
 /// How one child ended.
@@ -61,6 +85,8 @@ impl Launcher {
             log_path: log_path.to_owned(),
             redactor: Redactor::from_process(env),
             slice: Mutex::new(slice),
+            grace: GRACE,
+            forced: AtomicBool::new(false),
         })
     }
 
@@ -93,26 +119,33 @@ impl Launcher {
         let full = self.command_line(argv);
         self.note(&format!("$ {}", full.join(" ")));
         let started = Instant::now();
-        let mut child = self.spawn(&full, extra_env)?;
-        let stderr = child.stderr.take().map(|err| self.copy_to_log(err));
-        let stdout = child.stdout.take();
-        let watch = cap.map(|c| self.watchdog(child.id(), c));
-        if let Some(out) = stdout {
-            for line in BufReader::new(out).lines().map_while(Result::ok) {
-                if on_line(&line) {
-                    self.note(&line);
+        let child = self.spawn(&full, extra_env)?;
+        let pid = child.id();
+        let limits = drain::Limits {
+            cap,
+            grace: self.grace,
+        };
+        let drained = drain::wait(
+            child,
+            &limits,
+            &mut |line| {
+                if on_line(line) {
+                    self.note(line);
                 }
-            }
-        }
-        let status = child.wait().map_err(|e| start_error(&full[0], &e))?;
-        let killed = watch.is_some_and(|w| w.finish());
-        if let Some(t) = stderr {
-            let _ = t.join();
+            },
+            &mut |line| self.note(line),
+            &mut || self.kill_tree(pid),
+        );
+        if drained.leftovers || drained.abandoned {
+            self.forced.store(true, Ordering::Relaxed);
+            self.note(
+                "processes the child left behind held its output past the grace, and were killed",
+            );
         }
         self.guard_started()?;
         let ended = Ended {
-            exit: status.code(),
-            killed,
+            exit: drained.status.and_then(|s| s.code()),
+            killed: drained.capped,
             wall: started.elapsed(),
         };
         self.note(&format!(
@@ -123,34 +156,29 @@ impl Launcher {
         Ok(ended)
     }
 
-    /// The slice's peak memory and whether the tree retired, after the target's last child. The
-    /// caller stops the slice, with the run's others, through [`scope::stop_all`].
-    pub fn finish(&self) -> (Option<u64>, bool) {
-        let Ok(mut guard) = self.slice.lock() else {
-            return (None, false);
+    /// The slice's peak memory and how the tree ended, after the target's last child. Processes
+    /// still running get the grace, then are killed.
+    pub fn finish(&self) -> (Option<u64>, Retire) {
+        let forced = self.forced.load(Ordering::Relaxed);
+        let (peak, retire) = match self.slice.lock().as_deref() {
+            Ok(Some(slice)) => (slice.peak_bytes(), retire_slice(slice, self.grace)),
+            Ok(None) => (None, retire_tree(self.grace)),
+            Err(_) => (None, Retire::Unknown),
         };
-        let Some(slice) = guard.as_mut() else {
-            return (None, true);
+        let retire = match retire {
+            Retire::Clean if forced => Retire::Killed,
+            r => r,
         };
-        let retired = slice.wait_retired(Duration::from_secs(10));
-        (slice.peak_bytes(), retired)
-    }
-
-    /// The slice's unit name, when the children run in one.
-    pub fn slice_name(&self) -> Option<String> {
-        self.slice
-            .lock()
-            .ok()
-            .and_then(|s| s.as_ref().map(|s| s.name.clone()))
+        (peak, retire)
     }
 
     /// With a slice, its cgroup must exist once a child has run in it; a missing one means
     /// `systemd-run` did not start the scope, so the child ran in no guard or not at all.
     fn guard_started(&self) -> fast_gate_diag::Result<()> {
-        let Ok(mut guard) = self.slice.lock() else {
+        let Ok(guard) = self.slice.lock() else {
             return Ok(());
         };
-        let Some(slice) = guard.as_mut() else {
+        let Some(slice) = guard.as_ref() else {
             return Ok(());
         };
         if slice.locate().is_some() {
@@ -202,86 +230,46 @@ impl Launcher {
         cmd.spawn().map_err(|e| start_error(&full[0], &e))
     }
 
-    fn copy_to_log(&self, err: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<()> {
-        let log = Arc::clone(&self.log);
-        let redactor = self.redactor.clone();
-        std::thread::spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
-                if let Ok(mut f) = log.lock() {
-                    let _ = writeln!(f, "{}", redactor.apply(&line));
-                }
-            }
-        })
-    }
-
-    /// A thread that kills the child's tree once `cap` has passed: the slice when there is one,
-    /// else the child's process group.
-    fn watchdog(&self, pid: u32, cap: Duration) -> Watchdog {
-        let done = Arc::new(Mutex::new(false));
-        let fired = Arc::new(Mutex::new(false));
-        let slice_name = self
-            .slice
-            .lock()
-            .ok()
-            .and_then(|s| s.as_ref().map(|s| s.name.clone()));
-        let (d, f) = (Arc::clone(&done), Arc::clone(&fired));
-        let handle = std::thread::spawn(move || {
-            // `finish` unparks the thread, so a child that ends early costs no wait.
-            let until = Instant::now() + cap;
-            loop {
-                if d.lock().is_ok_and(|x| *x) {
-                    return;
-                }
-                let left = until.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    break;
-                }
-                std::thread::park_timeout(left);
-            }
-            if let Ok(mut x) = f.lock() {
-                *x = true;
-            }
-            kill_tree(pid, slice_name.as_deref());
-        });
-        Watchdog {
-            done,
-            fired,
-            handle,
-        }
-    }
-}
-
-struct Watchdog {
-    done: Arc<Mutex<bool>>,
-    fired: Arc<Mutex<bool>>,
-    handle: std::thread::JoinHandle<()>,
-}
-
-impl Watchdog {
-    /// Stops the watch; whether it had fired.
-    fn finish(self) -> bool {
-        if let Ok(mut d) = self.done.lock() {
-            *d = true;
-        }
-        self.handle.thread().unpark();
-        let _ = self.handle.join();
-        self.fired.lock().is_ok_and(|f| *f)
-    }
-}
-
-/// Kills a process tree: every process in the slice, or the process group `pid` leads.
-fn kill_tree(pid: u32, slice: Option<&str>) {
-    if let Some(name) = slice {
-        let mut s = Slice::named(name);
-        if s.kill() {
+    /// Kills the tree of the child `pid`: every process in the slice, or with no slice the
+    /// child's group and every other process of the targets' trees.
+    fn kill_tree(&self, pid: u32) {
+        if let Ok(Some(slice)) = self.slice.lock().as_deref()
+            && slice.kill()
+        {
             return;
         }
+        let _ = nix::sys::signal::killpg(
+            nix::unistd::Pid::from_raw(pid as i32),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+        let _ = tree::kill_all();
     }
-    let _ = Command::new("kill")
-        .args(["-KILL", "--", &format!("-{pid}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+}
+
+fn retire_slice(slice: &Slice, grace: Duration) -> Retire {
+    if scope::wait(grace, || slice.retired()) {
+        return Retire::Clean;
+    }
+    slice.kill();
+    if scope::wait(Duration::from_secs(5), || slice.retired()) {
+        Retire::Killed
+    } else {
+        Retire::Unknown
+    }
+}
+
+fn retire_tree(grace: Duration) -> Retire {
+    let clean = scope::wait(grace, || {
+        tree::reap();
+        tree::leftovers().is_empty()
+    });
+    if clean {
+        Retire::Clean
+    } else if tree::kill_all() {
+        Retire::Killed
+    } else {
+        Retire::Unknown
+    }
 }
 
 fn start_error(program: &str, e: &std::io::Error) -> Box<Diagnostic> {

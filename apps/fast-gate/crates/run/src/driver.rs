@@ -138,7 +138,7 @@ fn narrow(target: &str, cases: &[CaseId], text: &str) -> fast_gate_diag::Result<
 
 /// The verdict of a target that stopped before its cases were judged: failed when its build
 /// failed, else not run.
-fn stopped(d: Diagnostic, tool: Option<String>) -> Driven {
+pub(crate) fn stopped(d: Diagnostic, tool: Option<String>) -> Driven {
     let status = match d.code.exit {
         ExitClass::Failed => TargetStatus::Failed,
         _ => TargetStatus::NotRun,

@@ -149,7 +149,7 @@ pub fn judge(i: &Inputs<'_>) -> Verdict {
     let by_id = match one_row_each(i.target, results, i.selected) {
         Ok(map) => map,
         Err(d) => {
-            diags.push(d);
+            diags.push(*d);
             BTreeMap::new()
         }
     };
@@ -174,24 +174,24 @@ fn one_row_each<'r>(
     target: &str,
     results: &'r [CaseResult],
     selected: &[CaseId],
-) -> Result<BTreeMap<&'r CaseId, &'r CaseResult>, Diagnostic> {
+) -> Result<BTreeMap<&'r CaseId, &'r CaseResult>, Box<Diagnostic>> {
     let chosen: std::collections::BTreeSet<&CaseId> = selected.iter().collect();
     let mut map = BTreeMap::new();
     for r in results {
         if map.insert(&r.id, r).is_some() {
-            return Err(Diagnostic::error(
+            return Err(Box::new(Diagnostic::error(
                 &code::REPORT_DISAGREES,
                 format!("target `{target}`: the report holds case `{}` twice", r.id),
-            ));
+            )));
         }
         if r.reported != Reported::Skipped && !chosen.contains(&r.id) {
-            return Err(Diagnostic::error(
+            return Err(Box::new(Diagnostic::error(
                 &code::REPORT_DISAGREES,
                 format!(
                     "target `{target}`: the report holds case `{}`, which was not selected",
                     r.id
                 ),
-            ));
+            )));
         }
     }
     Ok(map)
@@ -270,7 +270,10 @@ fn tail_faults(i: &Inputs<'_>, cases: &[Judged], diags: &mut Vec<Diagnostic>) {
         &code::UNJUDGED,
         "passed with no time in the report, so their budget could not be judged",
     );
-    if i.end.killed {
+    // A kill that stopped a case the report already names as timed out is that case's result. Any
+    // other kill cut work short, so nothing the run reported can stand for a whole result.
+    let timed_out = cases.iter().any(|c| c.why == Some(Why::TimedOut));
+    if i.end.killed && !timed_out {
         diags.push(Diagnostic::error(
             &code::INTERRUPTED,
             format!("target `{t}`: its process tree was killed at its time cap"),

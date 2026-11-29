@@ -164,3 +164,34 @@ fn a_report_row_for_a_case_nobody_selected_is_exit_3() {
     assert!(codes(&v).contains(&"FG6033"), "{:?}", codes(&v));
     assert_eq!(fast_gate_diag::exit_code(&v.diagnostics), 3);
 }
+
+#[test]
+fn a_whole_command_stopped_at_its_cap_on_a_healthy_machine_is_exit_1() {
+    let sel = [id("t")];
+    let e = RunEnd {
+        exit: None,
+        killed: true,
+        report: Some(vec![r("t", Reported::TimedOut, 300)]),
+    };
+    let v = judge(&inputs(&sel, &e, false));
+    assert_eq!(v.status, TargetStatus::Failed);
+    assert_eq!(
+        fast_gate_diag::exit_code(&v.diagnostics),
+        1,
+        "{:?}",
+        codes(&v)
+    );
+}
+
+#[test]
+fn a_kill_with_every_case_passed_is_never_green() {
+    let sel = [id("a")];
+    let e = RunEnd {
+        exit: None,
+        killed: true,
+        report: Some(vec![r("a", Reported::Passed, 5)]),
+    };
+    let v = judge(&inputs(&sel, &e, false));
+    assert_ne!(v.status, TargetStatus::Passed);
+    assert_eq!(fast_gate_diag::exit_code(&v.diagnostics), 3);
+}
