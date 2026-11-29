@@ -1,37 +1,65 @@
 //! Ruff's pinned verbose protocol reports each file it checks and the total it completed.
 
-pub(super) fn read(stderr: &str) -> Result<Vec<String>, String> {
-    let mut sources = Vec::new();
-    let mut count = None;
-    for line in stderr.lines().filter(|line| !line.is_empty()) {
-        let (target, message) = debug(line).ok_or("unexpected Ruff stderr output")?;
-        match (target, message) {
-            ("ruff::diagnostics", message)
-                if message.starts_with("Checking: ") && count.is_none() =>
-            {
-                let path = &message["Checking: ".len()..];
-                if path.is_empty() {
-                    return Err("invalid Ruff check path".into());
-                }
-                sources.push(path.to_owned());
-            }
-            ("ruff::commands::check", message) if count.is_none() => {
-                if let Some(time) = message.strip_prefix("Identified files to lint in: ") {
-                    if !duration(time) {
-                        return Err("invalid Ruff discovery time".into());
-                    }
-                } else {
-                    count = Some(summary(message).ok_or("invalid Ruff check summary")?);
-                }
-            }
-            (target, message) if progress(target, message) => {}
-            _ => return Err("unrecognized Ruff progress record".into()),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Checking,
+    Completed(usize),
+}
+
+#[derive(Clone, Copy)]
+enum Record<'a> {
+    Note,
+    File(&'a str),
+    Summary(usize),
+}
+
+impl Phase {
+    fn advance(self, record: Record<'_>) -> Result<Self, &'static str> {
+        match (self, record) {
+            (Self::Completed(_), _) => Err("unexpected Ruff output after its check summary"),
+            (Self::Checking, Record::Summary(count)) => Ok(Self::Completed(count)),
+            (Self::Checking, _) => Ok(Self::Checking),
         }
     }
-    if count != Some(sources.len()) && !stderr.is_empty() {
+}
+
+pub(super) fn read(stderr: &str) -> Result<Vec<String>, String> {
+    let mut sources = Vec::new();
+    let mut phase = Phase::Checking;
+    for line in stderr.lines().filter(|line| !line.is_empty()) {
+        let row = record(line)?;
+        phase = phase.advance(row)?;
+        if let Record::File(path) = row {
+            sources.push(path.to_owned());
+        }
+    }
+    if !stderr.is_empty() && phase != Phase::Completed(sources.len()) {
         return Err("Ruff's check count disagrees with its file records".into());
     }
     Ok(sources)
+}
+
+fn record(line: &str) -> Result<Record<'_>, &'static str> {
+    let (target, message) = debug(line).ok_or("unexpected Ruff stderr output")?;
+    match target {
+        "ruff::diagnostics" => message
+            .strip_prefix("Checking: ")
+            .filter(|path| !path.is_empty())
+            .map(Record::File)
+            .ok_or("invalid Ruff check record"),
+        "ruff::commands::check" => {
+            if let Some(time) = message.strip_prefix("Identified files to lint in: ") {
+                return duration(time)
+                    .then_some(Record::Note)
+                    .ok_or("invalid Ruff discovery time");
+            }
+            summary(message)
+                .map(Record::Summary)
+                .ok_or("invalid Ruff check summary")
+        }
+        _ if progress(target, message) => Ok(Record::Note),
+        _ => Err("unrecognized Ruff progress record"),
+    }
 }
 
 fn debug(line: &str) -> Option<(&str, &str)> {
@@ -81,4 +109,21 @@ fn progress(target: &str, message: &str) -> bool {
         _ => &[],
     };
     prefixes.iter().any(|prefix| message.starts_with(prefix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Phase, Record};
+
+    #[test]
+    fn a_ruff_check_summary_ends_the_progress_stream() {
+        for record in [Record::Note, Record::File("a.py"), Record::Summary(1)] {
+            let next = match record {
+                Record::Summary(count) => Phase::Completed(count),
+                _ => Phase::Checking,
+            };
+            assert_eq!(Phase::Checking.advance(record), Ok(next));
+            assert!(Phase::Completed(1).advance(record).is_err());
+        }
+    }
 }
