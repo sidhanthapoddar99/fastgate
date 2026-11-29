@@ -187,6 +187,17 @@ file to a UTF-8 name.",
     next: None,
 };
 
+pub const SKIPPED_LINK: Code = Code {
+    id: "FG2025",
+    exit: ExitClass::Usage,
+    title: "an include glob did not enter a linked folder",
+    explain: "An include glob walks real folders only. A symbolic link to a folder is never entered, \
+so a link loop cannot trap the walk and no link leads outside the project, and the files under it \
+are not included. Name the real folder in the glob, or replace the link with the folder. This is a \
+warning.",
+    next: None,
+};
+
 pub const UNKNOWN_OPTION: Code = Code {
     id: "FG2030",
     exit: ExitClass::Usage,
@@ -216,5 +227,6 @@ pub const ALL: &[&Code] = &[
     &NOT_VALIDATED,
     &UNKNOWN_VARIABLE,
     &NOT_JSON,
+    &SKIPPED_LINK,
     &UNKNOWN_OPTION,
 ];

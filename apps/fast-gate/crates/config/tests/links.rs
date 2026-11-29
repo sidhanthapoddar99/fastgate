@@ -38,3 +38,34 @@ fn a_dangling_project_file_stops_the_walk() {
     .expect_err("the parent's file must not be taken");
     assert_eq!(err[0].code.id, "FG2002");
 }
+
+#[test]
+fn an_include_glob_does_not_enter_a_linked_folder_and_says_so() {
+    let s = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                &format!("[project]\ninclude = [\"parts/**/*.toml\"]\n{TARGET}"),
+            ),
+            ("parts/a.toml", "[defaults]\nbudget = \"5s\"\n"),
+            ("shared/b.toml", "[defaults]\ntier = \"heavy\"\n"),
+        ],
+        &[],
+    );
+    symlink("../shared", s.project.path().join("parts/link")).expect("link");
+    let l = s.load(&[], &[]).expect("loads");
+    assert_eq!(
+        l.config.tier,
+        fast_gate_select::Tier::Fast,
+        "shared/b.toml is not merged"
+    );
+    let w: Vec<_> = l
+        .warnings
+        .iter()
+        .filter(|w| w.code.id == "FG2025")
+        .collect();
+    assert_eq!(w.len(), 1, "{:?}", l.warnings);
+    assert!(w[0].cause.contains("parts/link"), "{}", w[0].cause);
+    let loc = w[0].location.as_ref().expect("placed at the glob");
+    assert_eq!(loc.key.as_deref(), Some("project.include[0]"));
+}

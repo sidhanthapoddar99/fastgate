@@ -1,8 +1,10 @@
 //! Finds the files `project.include` names, in the order they merge.
 //!
 //! Globs are globset's, with `/` as a literal separator, the same engine the rules use. Each glob
-//! walks only the folder its literal prefix names. A symlinked folder is not entered, and every
-//! match is resolved and must sit under the resolved project root, so no link reaches outside it.
+//! walks only the folder its literal prefix names. A symlinked folder is never entered, so a link
+//! loop cannot trap the walk; each one skipped is a warning, so no part is dropped silently.
+//! Every match is resolved and must sit under the resolved project root, so no link reaches
+//! outside it.
 
 use crate::de::Sourced;
 use fast_gate_diag::{Diagnostic, Severity, codes};
@@ -24,18 +26,9 @@ pub fn resolve(
     let (mut errors, mut warnings) = (Vec::new(), Vec::new());
     for g in globs {
         match matches(root, g) {
-            Ok(paths) if paths.is_empty() => {
-                let mut w = g.diagnostic(
-                    &codes::config::EMPTY_INCLUDE,
-                    format!("`{}` matches no file", g.value),
-                );
-                w.severity = Severity::Warning;
-                warnings.push(w);
-            }
-            Ok(paths) => {
-                for p in paths {
-                    found.entry(p).or_insert(g);
-                }
+            Ok((paths, links)) => {
+                warnings.extend(links.iter().map(|l| skipped_link(root, g, l)));
+                found_or_warn(paths, g, &mut found, &mut warnings);
             }
             Err(e) => errors.push(e),
         }
@@ -77,6 +70,40 @@ pub fn resolve(
     Ok((files, warnings))
 }
 
+/// Adds a glob's matches, each with the first glob that found it, or warns that it found none.
+fn found_or_warn<'g>(
+    paths: Vec<PathBuf>,
+    g: &'g Sourced<String>,
+    found: &mut BTreeMap<PathBuf, &'g Sourced<String>>,
+    warnings: &mut Vec<Diagnostic>,
+) {
+    if paths.is_empty() {
+        let mut w = g.diagnostic(
+            &codes::config::EMPTY_INCLUDE,
+            format!("`{}` matches no file", g.value),
+        );
+        w.severity = Severity::Warning;
+        warnings.push(w);
+    }
+    for p in paths {
+        found.entry(p).or_insert(g);
+    }
+}
+
+/// The warning for a symlinked folder a glob did not enter.
+fn skipped_link(root: &Path, g: &Sourced<String>, link: &Path) -> Diagnostic {
+    let shown = link.strip_prefix(root).unwrap_or(link).display();
+    let mut w = g.diagnostic(
+        &codes::config::SKIPPED_LINK,
+        format!(
+            "`{shown}` is a link to a folder, which `{}` does not enter",
+            g.value
+        ),
+    );
+    w.severity = Severity::Warning;
+    w
+}
+
 /// A path with every link resolved.
 fn real(path: &Path) -> Result<PathBuf, Diagnostic> {
     std::fs::canonicalize(path).map_err(|e| {
@@ -88,7 +115,8 @@ fn real(path: &Path) -> Result<PathBuf, Diagnostic> {
 }
 
 /// The files one glob matches. A glob with no wildcard must match its file.
-fn matches(root: &Path, g: &Sourced<String>) -> Result<Vec<PathBuf>, Diagnostic> {
+/// The files one glob matches, and the symlinked folders its walk did not enter.
+fn matches(root: &Path, g: &Sourced<String>) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Diagnostic> {
     let bad = |why: String| g.diagnostic(&codes::config::BAD_INCLUDE, why);
     if let Some(why) = outside_root(&g.value) {
         return Err(bad(why));
@@ -103,7 +131,7 @@ fn matches(root: &Path, g: &Sourced<String>) -> Result<Vec<PathBuf>, Diagnostic>
     if literal == parts.len() {
         let path = root.join(&g.value);
         return match std::fs::metadata(&path) {
-            Ok(m) if m.is_file() => Ok(vec![path]),
+            Ok(m) if m.is_file() => Ok((vec![path], Vec::new())),
             Ok(_) => Err(bad(format!("`{}` is not a file", g.value))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 Err(bad(format!("`{}` names no file", g.value)))
@@ -117,11 +145,11 @@ fn matches(root: &Path, g: &Sourced<String>) -> Result<Vec<PathBuf>, Diagnostic>
     } else {
         parts.len() - literal
     };
-    let mut out = Vec::new();
-    walk(&base, depth, &mut out)
+    let (mut out, mut links) = (Vec::new(), Vec::new());
+    walk(&base, depth, &mut out, &mut links)
         .map_err(|(path, e)| bad(format!("{} could not be read: {e}", path.display())))?;
     out.retain(|p| p.strip_prefix(root).is_ok_and(|rel| matcher.is_match(rel)));
-    Ok(out)
+    Ok((out, links))
 }
 
 fn is_glob(part: &str) -> bool {
@@ -130,7 +158,12 @@ fn is_glob(part: &str) -> bool {
 
 /// Every file under `dir`, at most `depth` levels down. A missing base folder has no files; any
 /// other failure to read is an error, because a part that cannot be read changes the config.
-fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> Result<(), (PathBuf, std::io::Error)> {
+fn walk(
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<PathBuf>,
+    links: &mut Vec<PathBuf>,
+) -> Result<(), (PathBuf, std::io::Error)> {
     if depth == 0 {
         return Ok(());
     }
@@ -144,10 +177,11 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> Result<(), (PathBuf
         let path = entry.path();
         let kind = entry.file_type().map_err(|e| (path.clone(), e))?;
         if kind.is_dir() {
-            walk(&path, depth - 1, out)?;
+            walk(&path, depth - 1, out, links)?;
+        } else if kind.is_symlink() && path.is_dir() {
+            links.push(path);
         } else if kind.is_file() || kind.is_symlink() {
-            // A symlink is matched like a file and resolved later; a link to a folder is not
-            // entered, so a link loop cannot trap the walk.
+            // A link to a file, or to nothing, is matched like a file and resolved later.
             out.push(path);
         }
     }
