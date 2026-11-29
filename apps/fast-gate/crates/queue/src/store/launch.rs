@@ -5,6 +5,7 @@
 use super::open::read_small;
 use super::{Admission, Store, io};
 use crate::model::{FORMAT, RunId};
+use fast_gate_diag::{Diagnostic, codes::queue as code};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -55,17 +56,57 @@ impl LaunchRecord {
         }
     }
 
-    /// Whether the run's slice still holds a process.
-    pub fn populated(&self) -> bool {
-        self.slice_dir.as_deref().is_some_and(populated)
+    /// Whether the run's own processes are still there, apart from its lease's lock: its slice
+    /// holds a process, or without systemd its process group still exists.
+    pub fn presence(&self) -> Presence {
+        if let Some(dir) = &self.slice_dir {
+            return match populated(dir) {
+                Ok(true) => Presence::Present,
+                Ok(false) => Presence::Absent,
+                Err(why) => Presence::Unknown(why),
+            };
+        }
+        match self.group {
+            Some((pid, start)) => crate::machine::procs::group_presence(pid, start),
+            // No slice and no group: the command never started, or only the lock holds the run.
+            None => Presence::Absent,
+        }
     }
 }
 
+/// What is known about a run's own processes, apart from its lease's lock. Only `Absent` lets a
+/// lease go; a reading that fails is `Unknown`, which keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Presence {
+    Present,
+    Absent,
+    Unknown(String),
+}
+
 /// Whether the cgroup at `dir` or any cgroup below it holds a process. A cgroup that is gone holds
-/// none.
-pub fn populated(dir: &Path) -> bool {
-    std::fs::read_to_string(dir.join("cgroup.events"))
-        .is_ok_and(|t| t.lines().any(|l| l.trim() == "populated 1"))
+/// none, because the kernel removes only an empty one; a `cgroup.events` that cannot be read or
+/// says nothing about it is an error, never empty.
+pub fn populated(dir: &Path) -> Result<bool, String> {
+    let file = dir.join("cgroup.events");
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return match std::fs::symlink_metadata(dir) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(format!("{} cannot be read: {e}", dir.display())),
+                Ok(_) => Err(format!("{} has no cgroup.events", dir.display())),
+            };
+        }
+        Err(e) => return Err(format!("{} cannot be read: {e}", file.display())),
+    };
+    match text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("populated "))
+    {
+        Some("1") => Ok(true),
+        Some("0") => Ok(false),
+        _ => Err(format!("{} says nothing of `populated`", file.display())),
+    }
 }
 
 impl Store {
@@ -74,17 +115,42 @@ impl Store {
         self.dir("leases").join(format!("{run}.run"))
     }
 
-    /// `run`'s launch record. `None` when there is none, or it cannot be read: then nothing is
-    /// known about where the command runs.
-    pub fn launch_record(&self, run: &RunId) -> Option<LaunchRecord> {
-        let bytes = read_small(&self.launch_path(run)).ok()??;
-        serde_json::from_slice(&bytes).ok()
+    /// `run`'s launch record, or `None` when there is none. One that cannot be read, or is in
+    /// another format, is FG8003: nothing is known about where the command runs.
+    pub fn launch_record(&self, run: &RunId) -> fast_gate_diag::Result<Option<LaunchRecord>> {
+        let path = self.launch_path(run);
+        let Some(bytes) = read_small(&path)? else {
+            return Ok(None);
+        };
+        let unreadable = |why: String| {
+            Box::new(Diagnostic::error(
+                &code::UNREADABLE_ENTRY,
+                format!("{} cannot be read: {why}", path.display()),
+            ))
+        };
+        let record: LaunchRecord =
+            serde_json::from_slice(&bytes).map_err(|e| unreadable(e.to_string()))?;
+        if record.format != FORMAT {
+            return Err(unreadable(format!("it is in format {}", record.format)));
+        }
+        Ok(Some(record))
     }
 
-    /// The launch record of the lease file at `lease`.
-    pub(crate) fn launch_of(&self, lease: &Path) -> Option<LaunchRecord> {
-        let run = RunId::new(lease.file_stem()?.to_str()?).ok()?;
-        self.launch_record(&run)
+    /// Whether the processes of the lease at `lease` are still there, apart from its lock. A lease
+    /// with no launch record has lost it, because the record is written first and retired last.
+    pub(crate) fn presence_of(&self, lease: &Path) -> Presence {
+        let run = lease
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| RunId::new(s).ok());
+        let Some(run) = run else {
+            return Presence::Unknown(format!("{} names no run", lease.display()));
+        };
+        match self.launch_record(&run) {
+            Ok(Some(r)) => r.presence(),
+            Ok(None) => Presence::Unknown(format!("run {run} has a lease but no launch record")),
+            Err(d) => Presence::Unknown(d.cause.clone()),
+        }
     }
 
     /// Writes `run`'s launch record, under the admission lock.
@@ -108,9 +174,12 @@ impl Store {
         run: &RunId,
         stage: Stage,
     ) -> fast_gate_diag::Result<()> {
-        let mut record = self
-            .launch_record(run)
-            .unwrap_or_else(LaunchRecord::admitted);
+        let mut record = self.launch_record(run)?.ok_or_else(|| {
+            Box::new(Diagnostic::error(
+                &code::UNREADABLE_ENTRY,
+                format!("run {run} has no launch record to move to {stage:?}"),
+            ))
+        })?;
         record.stage = stage;
         self.write_launch(a, run, &record)
     }

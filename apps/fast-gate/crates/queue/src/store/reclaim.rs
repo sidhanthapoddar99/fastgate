@@ -6,7 +6,7 @@
 
 use super::entries::{is_json, remove};
 use super::{Admission, Store, io};
-use crate::model::now_ms;
+use crate::model::{RunId, now_ms};
 use crate::scope::Slice;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,16 @@ impl Store {
                 remove(path)?;
                 continue;
             };
-            if let Some(record) = self.launch_of(path)
+            let run = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| RunId::new(s).ok());
+            // A lease is dead only when its launch record read, so one that cannot be read now
+            // stays where it is, for the next admission to look at again.
+            let Some(Ok(record)) = run.map(|r| self.launch_record(&r)) else {
+                continue;
+            };
+            if let Some(record) = record
                 && let (Some(slice), Some(dir)) = (record.slice, record.slice_dir)
             {
                 self.pend(&Pending { slice, dir })?;

@@ -105,7 +105,8 @@ impl Started {
             return (0, None);
         };
         let end = Instant::now() + GRACE;
-        while crate::store::populated(&slice.dir()) && Instant::now() < end {
+        // A `cgroup.events` that cannot be read counts as populated: the grace runs out first.
+        while crate::store::populated(&slice.dir()).unwrap_or(true) && Instant::now() < end {
             std::thread::sleep(POLL);
         }
         let left = scope::processes(&slice.dir());

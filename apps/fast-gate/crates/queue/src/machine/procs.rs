@@ -21,6 +21,25 @@ pub fn same_process(pid: u32, start: u64) -> bool {
     start_of(pid) == Some(start)
 }
 
+/// Whether the process group a run's launcher led, `pid` started at `start`, still has a process.
+/// Linux never hands out a process ID that is still a group's ID, so while the group exists its ID
+/// is the run's; a leader alive under another start time means the group ended and the ID was
+/// reused. A probe that fails is unknown.
+pub fn group_presence(pid: u32, start: u64) -> crate::store::Presence {
+    use crate::store::Presence;
+    let Some(p) = rustix::process::Pid::from_raw(pid as i32) else {
+        return Presence::Unknown(format!("{pid} is no process ID"));
+    };
+    match rustix::process::test_kill_process_group(p) {
+        Err(rustix::io::Errno::SRCH) => Presence::Absent,
+        Err(e) => Presence::Unknown(format!("process group {pid} cannot be probed: {e}")),
+        Ok(()) => match start_of(pid) {
+            Some(s) if s != start => Presence::Absent,
+            _ => Presence::Present,
+        },
+    }
+}
+
 /// Whether process `pid` has `file` open.
 pub fn has_open(pid: u32, file: &Path) -> bool {
     file.canonicalize().is_ok_and(|f| holds(pid, &f))

@@ -109,8 +109,17 @@ fn listing_the_queue_creates_nothing() {
     let made = s.run(&["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"]);
     assert_eq!(code(&made), 0, "{}", stderr(&made));
     assert!(queue.join("v1/leases").is_dir(), "a run makes the queue");
+    // A live folder that went missing is an error, never an empty queue, and is not made again.
     std::fs::remove_dir(queue.join("v1/holds")).expect("an empty folder");
-    let out = s.run(&["queue", "--json"]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
-    assert!(!queue.join("v1/holds").exists(), "listing makes no folder");
+    for args in [
+        &["queue", "--json"][..],
+        &["queue", "exec", "--edit", "--", "true"],
+    ] {
+        let out = s.run(args);
+        assert_eq!(code(&out), 3, "{args:?}: {}", stderr(&out));
+        assert!(
+            !queue.join("v1/holds").exists(),
+            "{args:?} made the folder again"
+        );
+    }
 }

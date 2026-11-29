@@ -66,9 +66,10 @@ impl Queue {
         })?;
         let mut launch = LaunchRecord::admitted();
         launch.stage = Stage::Running;
-        if let Some(enclosing) = self.store.launch_record(outer.run()) {
+        if let Some(enclosing) = self.store.launch_record(outer.run())? {
             launch.slice = enclosing.slice;
             launch.slice_dir = enclosing.slice_dir;
+            launch.group = enclosing.group;
         }
         let a = self.store.admission()?;
         self.store.write_launch(&a, record.run(), &launch)?;

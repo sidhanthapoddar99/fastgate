@@ -145,11 +145,18 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
         return Ok(None);
     };
     let path = store.lease_path(&run);
-    if store.lease_liveness(&path)? != Liveness::Alive {
-        return Ok(None);
+    match store.lease_liveness(&path) {
+        Liveness::Alive => {}
+        Liveness::Unknown(why) => {
+            return Err(Box::new(fast_gate_diag::Diagnostic::error(
+                &fast_gate_diag::codes::queue::UNREADABLE_ENTRY,
+                format!("whether the enclosing run {run} still runs cannot be told: {why}"),
+            )));
+        }
+        Liveness::Dead | Liveness::Gone => return Ok(None),
     }
     let in_slice = store
-        .launch_record(&run)
+        .launch_record(&run)?
         .and_then(|r| r.slice_dir)
         .is_some_and(|dir| crate::machine::own_cgroup().is_some_and(|own| own.starts_with(&dir)));
     if !in_slice && !crate::machine::procs::has_open(std::process::id(), &path) {

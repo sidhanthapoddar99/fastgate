@@ -177,6 +177,10 @@ fn a_live_lease_that_cannot_be_read_holds_every_waiter_and_is_listed() {
     let q = queue(dir.path());
     let path = q.store.root().join("leases/bad.json");
     std::fs::write(&path, "{not json").expect("write");
+    // Its launch record says its command never started, so once no one holds the lock it is
+    // known to be dead.
+    let record = serde_json::to_vec(&fast_gate_queue::store::LaunchRecord::admitted());
+    std::fs::write(path.with_extension("run"), record.expect("JSON")).expect("write");
     let file = std::fs::File::open(&path).expect("open");
     file.lock().expect("lock");
     let d = q
@@ -190,11 +194,56 @@ fn a_live_lease_that_cannot_be_read_holds_every_waiter_and_is_listed() {
     let c = q
         .cancel(&id("bad"))
         .expect("a damaged run can be cancelled");
-    assert_eq!(c.reached, fast_gate_queue::Reached::NotFound);
+    assert_eq!(c.reached, fast_gate_queue::Reached::BeforeLaunch);
     drop(file);
     let lease = q.admit(request("a", "q", Class::Suite, 1), Wait::No, &mut |_| {});
     assert!(lease.is_ok(), "{lease:?}");
     assert!(!path.exists(), "the dead entry is set aside");
+}
+
+#[test]
+fn an_unlocked_lease_whose_processes_cannot_be_told_keeps_its_room() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let lease = q
+        .admit(request("big", "p", Class::Suite, 6), Wait::No, &mut |_| {})
+        .expect("every thread a suite may hold");
+    let path = q.store.lease_path(&id("big"));
+    let kept = dir.path().join("kept.json");
+    std::fs::copy(&path, &kept).expect("a copy");
+    let events = dir.path().join("slice");
+    std::fs::create_dir(&events).expect("a cgroup folder");
+    std::fs::write(events.join("cgroup.events"), "frozen 0\n").expect("no `populated` line");
+    let mut record = fast_gate_queue::store::LaunchRecord::admitted();
+    record.stage = fast_gate_queue::store::Stage::Running;
+    record.slice_dir = Some(events.clone());
+    drop(lease);
+    // The starter is gone and its lock is free; what the slice holds cannot be read.
+    std::fs::copy(&kept, &path).expect("the lease again");
+    std::fs::write(
+        path.with_extension("run"),
+        serde_json::to_vec(&record).expect("JSON"),
+    )
+    .expect("write");
+    for (what, broken) in [
+        ("an unreadable cgroup.events", None),
+        ("a missing launch record", Some(())),
+    ] {
+        if broken.is_some() {
+            std::fs::remove_file(path.with_extension("run")).expect("rm");
+        }
+        let d = q
+            .admit(request("next", "p", Class::Suite, 1), Wait::No, &mut |_| {})
+            .expect_err(what);
+        assert_eq!(d.code.id, code::WOULD_WAIT.id, "{what}: {d:?}");
+        assert!(path.exists(), "{what}: the lease is not set aside");
+        assert_eq!(
+            q.store.tree(&id("big")).expect("an answer"),
+            TreeState::Unknown,
+            "{what}"
+        );
+    }
 }
 
 #[test]
@@ -277,6 +326,7 @@ fn a_cancel_ends_the_command_through_its_scope_and_spares_the_starter() {
     let running = || {
         q.store
             .launch_record(&id("r"))
+            .expect("a readable record")
             .is_some_and(|r| r.stage == fast_gate_queue::store::Stage::Running)
     };
     while !running() {
@@ -356,6 +406,10 @@ fn connections_claimed_inside_a_run_are_held_until_the_run_ends() {
     assert!(matches!(ended.ended, fast_gate_queue::Ended::Cancelled(_)));
     drop(a);
     std::fs::remove_file(root.join("claim-cb")).expect("reset");
+    drop(b);
+    let mut b = q
+        .admit(request("b2", "p", Class::Suite, 2), Wait::No, &mut |_| {})
+        .expect("run b again, as a new run");
     let fits = run_claim(&mut b, vars);
     assert_eq!(
         fits,

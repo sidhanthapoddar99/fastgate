@@ -28,6 +28,7 @@ fn run_then(dir: &Path, change: impl FnOnce(&Path) + Send + 'static) -> (Ended, 
         let end = Instant::now() + Duration::from_secs(10);
         while store
             .launch_record(&id("r"))
+            .expect("a readable record")
             .is_none_or(|r| r.stage != Stage::Running)
         {
             assert!(Instant::now() < end, "the command never started");

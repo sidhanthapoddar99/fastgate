@@ -42,10 +42,10 @@ mod turns;
 
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
-pub use launch::{LaunchRecord, Stage, populated};
+pub use launch::{LaunchRecord, Presence, Stage, populated};
 pub use marks::{Holds, Mark};
 
-use crate::model::RunId;
+use crate::model::{RunId, now_ms};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_home::{Area, Home};
 use std::fs::File;
@@ -72,6 +72,10 @@ pub struct Store {
     root: PathBuf,
     lock: PathBuf,
     kept: PathBuf,
+    /// The device and inode of the format's folder, `leases/` and `tickets/` when the queue was
+    /// opened. A scan checks them again, so a folder moved or replaced since is an error, never an
+    /// empty queue.
+    pinned: [(u64, u64); 3],
 }
 
 impl Store {
@@ -94,8 +98,10 @@ impl Store {
             }
         }
         local(&queue)?;
+        layout(&root)?;
         Ok(Some(Self {
             lock: queue.join(LOCK),
+            pinned: pin(&root)?,
             root,
             kept: kept.join(GENERATION),
         }))
@@ -113,9 +119,7 @@ impl Store {
         let root = live.join(GENERATION);
         make_dir(live)?;
         local(live)?;
-        for dir in std::iter::once(root.clone()).chain(LIVE.iter().map(|d| root.join(d))) {
-            make_dir(&dir)?;
-        }
+        make_format(live)?;
         let kept = kept.join(GENERATION);
         for dir in [kept.parent().unwrap_or(&kept).to_path_buf(), kept.clone()]
             .into_iter()
@@ -125,9 +129,19 @@ impl Store {
         }
         Ok(Self {
             lock: live.join(LOCK),
+            pinned: pin(&root)?,
             root,
             kept,
         })
+    }
+
+    /// Checks that the live folders are the ones the queue opened.
+    pub(crate) fn check_pinned(&self) -> fast_gate_diag::Result<()> {
+        if pin(&self.root)? == self.pinned {
+            return Ok(());
+        }
+        let why = "it was moved or replaced since this fast-gate opened the queue";
+        Err(io(&self.root, "used", &std::io::Error::other(why)))
     }
 
     pub fn root(&self) -> &Path {
@@ -158,12 +172,18 @@ impl Store {
     }
 
     /// Whether `run` waits, runs, or is not in the queue.
+    /// One whose lease or ticket cannot be told alive or dead is FG8003, exit 3.
     pub fn state(&self, run: &RunId) -> fast_gate_diag::Result<Option<RunState>> {
-        if self.lease_liveness(&self.lease_path(run))? == Liveness::Alive {
-            return Ok(Some(RunState::Running));
+        match self.lease_liveness(&self.lease_path(run)) {
+            Liveness::Alive => return Ok(Some(RunState::Running)),
+            Liveness::Unknown(why) => return Err(unknown(run, &why)),
+            Liveness::Dead | Liveness::Gone => {}
         }
-        let ticket = liveness(&self.ticket_path(run))?;
-        Ok((ticket == Liveness::Alive).then_some(RunState::Waiting))
+        match liveness(&self.ticket_path(run)) {
+            Liveness::Alive => Ok(Some(RunState::Waiting)),
+            Liveness::Unknown(why) => Err(unknown(run, &why)),
+            Liveness::Dead | Liveness::Gone => Ok(None),
+        }
     }
 
     /// Takes the machine-wide admission lock, waiting for it. Every change to tickets, leases and
@@ -203,6 +223,78 @@ pub(crate) fn make_dir(dir: &Path) -> fast_gate_diag::Result<()> {
         Err(e) => return Err(io(dir, "created", &e)),
     }
     check_dir(dir)
+}
+
+/// Makes the format's folder under `live` with every live folder in it, at once: it is built under
+/// a hidden name and renamed into place, so no reader ever sees a format folder with a live folder
+/// missing. One that is there must hold every live folder; a missing one is an error, never made
+/// again, because the live entries it held may still be held where it went.
+fn make_format(live: &Path) -> fast_gate_diag::Result<()> {
+    let root = live.join(GENERATION);
+    match std::fs::symlink_metadata(&root) {
+        Ok(_) => return layout(&root),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io(&root, "read", &e)),
+    }
+    let tmp = live.join(format!(
+        ".{GENERATION}-new-{}-{}",
+        std::process::id(),
+        now_ms()
+    ));
+    let built = std::iter::once(tmp.clone())
+        .chain(LIVE.iter().map(|d| tmp.join(d)))
+        .try_for_each(|d| make_dir(&d));
+    let placed = built.and_then(|()| {
+        let flags = rustix::fs::RenameFlags::NOREPLACE;
+        match rustix::fs::renameat_with(rustix::fs::CWD, &tmp, rustix::fs::CWD, &root, flags) {
+            Ok(()) => Ok(()),
+            // Another process made it first.
+            Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => Ok(()),
+            Err(e) => Err(io(&root, "created", &e.into())),
+        }
+    });
+    for d in LIVE
+        .iter()
+        .map(|d| tmp.join(d))
+        .chain(std::iter::once(tmp.clone()))
+    {
+        let _ = std::fs::remove_dir(d);
+    }
+    placed?;
+    layout(&root)
+}
+
+/// Checks that the format's folder at `root` holds every live folder.
+fn layout(root: &Path) -> fast_gate_diag::Result<()> {
+    check_dir(root)?;
+    for dir in LIVE.iter().map(|d| root.join(d)) {
+        match std::fs::symlink_metadata(&dir) {
+            Ok(_) => check_dir(&dir)?,
+            Err(e) => return Err(io(&dir, "found", &e)),
+        }
+    }
+    Ok(())
+}
+
+/// The device and inode of the format's folder, `leases/` and `tickets/`.
+fn pin(root: &Path) -> fast_gate_diag::Result<[(u64, u64); 3]> {
+    let id = |dir: &Path| {
+        let meta = std::fs::symlink_metadata(dir).map_err(|e| io(dir, "read", &e))?;
+        Ok::<_, Box<Diagnostic>>((meta.dev(), meta.ino()))
+    };
+    Ok([
+        id(root)?,
+        id(&root.join("leases"))?,
+        id(&root.join("tickets"))?,
+    ])
+}
+
+/// Whether `run` is still in the queue cannot be told.
+fn unknown(run: &RunId, why: &str) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::UNREADABLE_ENTRY,
+        format!("whether run {run} still runs cannot be told: {why}"),
+    ))
 }
 
 /// `$XDG_RUNTIME_DIR/fastgate/queue`, the user's one queue, with `fastgate/` made. The runtime

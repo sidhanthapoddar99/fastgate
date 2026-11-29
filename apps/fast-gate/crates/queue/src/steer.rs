@@ -138,7 +138,7 @@ impl Queue {
         if state == RunState::Waiting {
             return None;
         }
-        let Some(record) = self.store.launch_record(run) else {
+        let Ok(Some(record)) = self.store.launch_record(run) else {
             return Some(Target::Unknown);
         };
         Some(match record.stage {

@@ -20,7 +20,7 @@ use crate::lease::{LEASE_FD_ENV, Lease};
 use crate::machine::procs;
 use crate::model::{RunId, now_ms};
 use crate::scope::{self, Slice};
-use crate::store::{LaunchRecord, Stage, Store};
+use crate::store::{Stage, Store};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use std::ffi::OsString;
 use std::os::fd::AsRawFd;
@@ -168,10 +168,13 @@ impl Lease {
         if self.is_inherited() {
             return Ok(true);
         }
-        let mut record = self
-            .store
-            .launch_record(self.run())
-            .unwrap_or_else(LaunchRecord::admitted);
+        // A run's command starts once: only from `Admitted`, and a record that cannot be read
+        // starts nothing.
+        let mut record = match self.store.launch_record(self.run())? {
+            Some(r) if r.stage == Stage::Admitted => r,
+            Some(r) => return Err(launched_already(self.run(), r.stage)),
+            None => return Err(launched_already(self.run(), Stage::Unknown)),
+        };
         record.stage = Stage::Launching;
         if let Some(s) = slice {
             record.slice = Some(s.name.clone());
@@ -186,10 +189,11 @@ impl Lease {
     /// when a cancel came between the launch and now: the cancel found no group to end.
     fn record_group(&self, child: &Child) -> fast_gate_diag::Result<()> {
         let a = self.store.admission()?;
-        let mut record = self
-            .store
-            .launch_record(self.run())
-            .unwrap_or_else(LaunchRecord::admitted);
+        let mut record = match self.store.launch_record(self.run())? {
+            Some(r) if r.stage == Stage::Launching => r,
+            Some(r) => return Err(launched_already(self.run(), r.stage)),
+            None => return Err(launched_already(self.run(), Stage::Unknown)),
+        };
         let pid = child.id();
         record.group = Some((pid, procs::start_of(pid).unwrap_or(0)));
         self.store.write_launch(&a, self.run(), &record)?;
@@ -236,6 +240,18 @@ fn plain(launcher: &[OsString], own_group: bool) -> Command {
         cmd.process_group(0);
     }
     cmd
+}
+
+/// A launch asked of a run whose record is not where a launch starts.
+fn launched_already(run: &RunId, stage: Stage) -> Box<Diagnostic> {
+    let why = match stage {
+        Stage::Unknown => "its launch record is missing or from a later version".to_owned(),
+        s => format!("its command is already {s:?}").to_lowercase(),
+    };
+    Box::new(Diagnostic::error(
+        &code::COMMAND_NOT_RUN,
+        format!("run {run} was not launched again: {why}"),
+    ))
 }
 
 fn not_started(program: &std::ffi::OsStr, e: &std::io::Error) -> Box<Diagnostic> {
