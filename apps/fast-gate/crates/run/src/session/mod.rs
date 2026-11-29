@@ -6,9 +6,14 @@
 //! and on a signal. With it off, fast-gate reaps and kills its children's trees through `/proc`. A
 //! fault in one target or step is that target's result: the targets that finished keep theirs.
 
+mod around;
+mod fail_fast;
 mod steps;
 mod target;
 mod watchers;
+
+pub(crate) use fail_fast::Move;
+pub use fail_fast::{CaseOutcome, NativeStop, Phase, Stopped, TargetCompletion};
 
 use crate::case::CaseId;
 use crate::contract::Filter;
@@ -41,6 +46,8 @@ pub struct Request<'a> {
     pub scratch: &'a crate::folder::Scratch,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,
+    /// Stop admitting work after the first failure the runner can verify.
+    pub fail_fast: bool,
     /// The most test processes the run asks for.
     pub threads: u32,
 }
@@ -119,6 +126,7 @@ pub struct Report {
     pub seen: Seen,
     /// Faults of the run itself, such as running with no queue.
     pub diagnostics: Vec<Diagnostic>,
+    pub stopped: Option<Stopped>,
 }
 
 impl Report {
@@ -127,7 +135,9 @@ impl Report {
         if self.targets.is_empty() && self.steps.is_empty() && self.no_work.is_some() {
             return diagnostics;
         }
-        exit_of(&self.targets).max(diagnostics)
+        exit_of(&self.targets)
+            .max(diagnostics)
+            .max(u8::from(self.stopped.is_some()))
     }
 }
 
@@ -150,7 +160,7 @@ pub fn run(
         }
     };
     let mut done = steps::Done::default();
-    let mut targets = each_target(
+    let (mut targets, stopped) = each_target(
         req,
         share.width(),
         slice.as_ref(),
@@ -184,6 +194,7 @@ pub fn run(
         queue,
         seen,
         diagnostics,
+        stopped,
     })
 }
 
@@ -301,7 +312,7 @@ impl Drop for OwnedSlice {
 }
 
 /// Runs each target in order, each after the steps it needs. A fault in one target is that
-/// target's report, so every other target still runs.
+/// target's report. A failing case can stop admission to later targets.
 fn each_target(
     req: &Request<'_>,
     width: u32,
@@ -309,8 +320,9 @@ fn each_target(
     watch: &LoadWatch,
     done: &mut steps::Done,
     progress: &mut dyn FnMut(Event<'_>),
-) -> Vec<TargetReport> {
+) -> (Vec<TargetReport>, Option<Stopped>) {
     let mut targets = Vec::new();
+    let mut phase = Phase::Running;
     for (index, name) in req.targets.iter().enumerate() {
         let Some(run) = req.config.runs.get(name) else {
             targets.push(target::unknown(req, name));
@@ -325,10 +337,20 @@ fn each_target(
         };
         targets.push(match steps::run_needed(req, run, done, slice) {
             Some((step, why)) => steps::blocked(req, name, &step, why.as_deref()),
-            None => target::run(req, &t, watch, progress),
+            None => target::run(req, &t, watch, progress, &mut phase),
         });
+        if !matches!(phase, Phase::Running) {
+            phase.advance(Move::Finished(req.targets[index + 1..].to_vec()));
+            break;
+        }
     }
-    targets
+    if matches!(phase, Phase::Running) {
+        phase.advance(Move::Finished(Vec::new()));
+    }
+    let Phase::Done(stopped) = phase else {
+        unreachable!("the run must finish")
+    };
+    (targets, stopped)
 }
 
 /// With a filter over several targets, the case may live in only some of them: a target the

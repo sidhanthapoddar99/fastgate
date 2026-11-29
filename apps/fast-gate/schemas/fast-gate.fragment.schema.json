@@ -18,7 +18,8 @@
       "description": "Settings every target takes unless it sets its own.",
       "default": {
         "tier": "fast",
-        "budget": "30s"
+        "budget": "30s",
+        "fail_fast": true
       }
     },
     "selection": {
@@ -105,6 +106,11 @@
           "minLength": 1,
           "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
           "default": "30s"
+        },
+        "fail_fast": {
+          "type": "boolean",
+          "description": "Stop the selection after the first failing case, then run its neighbours.",
+          "default": true
         }
       }
     },

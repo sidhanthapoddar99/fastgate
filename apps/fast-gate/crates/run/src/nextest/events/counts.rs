@@ -66,6 +66,7 @@ pub(super) struct Binary {
     expected: Option<u64>,
     pub open: bool,
     pub counts: Counts,
+    filtered_out: u64,
 }
 
 impl Binary {
@@ -86,14 +87,26 @@ impl Binary {
             return Err("a suite closed without a matching start".to_owned());
         }
         self.open = false;
+        if v.get("filtered_out").is_some() {
+            self.filtered_out = self.filtered_out.max(field(v, "filtered_out")?);
+        }
         self.counts.append_segment(Counts::end(v, failed)?)
     }
 
-    pub fn complete(&self) -> Result<(), String> {
+    pub fn consistent(&self, stopped: bool) -> Result<(), String> {
         if self.open {
             return Err("a suite started and never ended".to_owned());
         }
         let total = self.counts.total()?;
+        if stopped
+            && self.expected.is_some_and(|expected| {
+                expected
+                    .checked_sub(total)
+                    .is_some_and(|missing| missing <= self.filtered_out)
+            })
+        {
+            return Ok(());
+        }
         if self.expected != Some(total) {
             return Err(format!(
                 "a suite declared {:?} tests and closed with {total}",

@@ -13,6 +13,8 @@ use fast_gate_diag::{Diagnostic, codes::run as code};
 pub enum Event<'a> {
     /// A target is about to prepare.
     Start(&'a str),
+    /// The first failure's neighbourhood is about to run.
+    Around(&'a str),
     /// A case ended, as shown: with secrets masked.
     Case(&'a str, &'a CaseResult),
 }
@@ -56,6 +58,7 @@ pub fn drive<R: Runner>(
     runner: &R,
     ctx: &RunCtx<'_>,
     filter: Option<&Filter>,
+    phase: &mut crate::session::Phase,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Driven {
     let caps = runner.capabilities();
@@ -65,7 +68,7 @@ pub fn drive<R: Runner>(
         progress,
         launcher: ctx.launcher,
     };
-    let executed = runner.execute(ctx, filter, &mut sink);
+    let executed = runner.execute(ctx, filter, phase, &mut sink);
     let selection = selected(
         ctx.target,
         caps.grain,

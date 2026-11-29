@@ -183,7 +183,7 @@ fn an_unannounced_binary_cannot_supply_a_completion_to_the_fallback_list() {
         .into_iter()
         .map(|id| CaseResult::new(CaseId(id.into()), Reported::Passed, None))
         .collect();
-    assert_eq!(stream.reconcile(&rows, None), Ok(()));
+    assert_eq!(stream.reconcile(&rows, None, false), Ok(()));
     rows.push(CaseResult::new(
         CaseId("foo::foo unannounced".into()),
         Reported::Passed,
@@ -191,8 +191,36 @@ fn an_unannounced_binary_cannot_supply_a_completion_to_the_fallback_list() {
     ));
     assert!(
         stream
-            .reconcile(&rows, None)
+            .reconcile(&rows, None, false)
             .expect_err("missing binary")
             .contains("unannounced")
     );
+}
+
+#[test]
+fn a_short_suite_needs_a_proven_stop_and_an_accounted_for_deficit() {
+    let row = CaseResult::new(CaseId("p tests::b".into()), Reported::Failed, None);
+    for (filtered, valid) in [(0, false), (1, true)] {
+        let mut stream = Stream::default();
+        stream.read(&suite("started", "p", "p", "lib", 2));
+        stream.read(r#"{"type":"test","event":"failed","name":"p::p$tests::b"}"#);
+        stream.read(&format!(
+            r#"{{"type":"suite","event":"failed","passed":0,"failed":1,"ignored":0,"filtered_out":{filtered},"nextest":{{"crate":"p","test_binary":"p","kind":"lib"}}}}"#
+        ));
+        assert!(
+            stream
+                .reconcile(std::slice::from_ref(&row), None, false)
+                .is_err()
+        );
+        assert_eq!(
+            stream
+                .reconcile(std::slice::from_ref(&row), None, true)
+                .is_ok(),
+            valid
+        );
+        assert_eq!(
+            stream.first_failed_case(std::slice::from_ref(&row)),
+            Some(row.id.clone())
+        );
+    }
 }

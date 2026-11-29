@@ -2,15 +2,16 @@
 //! ended. A tree that had to be killed, or that could not be seen to end, is a fault in the
 //! target's evidence, so the target does not pass.
 
-use super::{OwnedSlice, Request, TargetReport, faulted};
+use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted};
+use crate::CaseId;
 use crate::command::CommandRunner;
-use crate::contract::RunCtx;
+use crate::contract::{Filter, RunCtx};
 use crate::driver::{self, Driven, Event};
 use crate::folder::Folder;
 use crate::judge::evidence::{Evidence, Pressure};
 use crate::judge::mask;
 use crate::machine::LoadWatch;
-use crate::nextest::NextestRunner;
+use crate::nextest::{NextestRunner, Schedule};
 use crate::process::{Launcher, Retire};
 use crate::verdict;
 use fast_gate_config::Run;
@@ -29,11 +30,12 @@ pub struct In<'a> {
 
 /// Runs one target. Every fault becomes part of the target's evidence, judged once its tree has
 /// retired.
-pub fn run(
+pub(super) fn run(
     req: &Request<'_>,
     t: &In<'_>,
     watch: &LoadWatch,
     progress: &mut dyn FnMut(Event<'_>),
+    phase: &mut Phase,
 ) -> TargetReport {
     let log = req.dir.join(format!("{}.log", t.name));
     let (folder, launcher) = match launcher(req, t, &log) {
@@ -52,29 +54,19 @@ pub fn run(
         launcher: &launcher,
     };
     progress(Event::Start(t.name));
-    watch.begin_window();
     let started = Instant::now();
-    let driven = drive(req, &ctx, progress);
-    let finished = launcher.finish();
-    let wall = started.elapsed();
-    let mut evidence = driven.evidence;
-    evidence.pressure = match watch.window().pressure() {
-        Ok(over_full) => Pressure::Measured(over_full),
-        Err(why) => Pressure::Unread(Diagnostic::error(
-            &code::NOT_RUN,
-            format!("target `{}`: {why}", t.name),
-        )),
+    let schedule = if req.fail_fast {
+        Schedule::FailFast
+    } else {
+        Schedule::Full
     };
-    evidence.faults.extend(finished.faults);
-    evidence
-        .faults
-        .extend(retire_fault(t.name, finished.retire));
-    let verdict = mask::shown(
-        verdict::decide(&evidence),
-        &|s| launcher.redact(s),
-        req.case_key,
-    );
-    let peak_bytes = finished.peak_bytes;
+    let mut pass = judged(&ctx, watch, req.filter, schedule, phase, progress);
+    if req.fail_fast {
+        around::after(&ctx, watch, req.filter, &mut pass, phase, progress);
+        around::mask(phase, &ctx);
+    }
+    let verdict = mask::shown(pass.verdict, &|s| launcher.redact(s), req.case_key);
+    let peak_bytes = pass.peak_bytes;
     TargetReport {
         name: t.name.to_owned(),
         status: verdict.status,
@@ -82,9 +74,9 @@ pub fn run(
         skipped: verdict.skipped,
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,
-        tool: driven.tool,
-        filterable: driven.filterable,
-        wall,
+        tool: pass.tool,
+        filterable: pass.filterable,
+        wall: started.elapsed(),
         peak_scope: if peak_bytes.is_some() {
             "cgroup slice"
         } else {
@@ -92,6 +84,49 @@ pub fn run(
         },
         peak_bytes,
         log,
+    }
+}
+
+pub(super) struct Pass {
+    pub verdict: verdict::Verdict,
+    pub first_failed: Option<CaseId>,
+    tool: Option<String>,
+    filterable: bool,
+    pub peak_bytes: Option<u64>,
+}
+
+/// Judges one pass after its producers drained, while the target still owns its guard.
+pub(super) fn judged(
+    ctx: &RunCtx<'_>,
+    watch: &LoadWatch,
+    filter: Option<&Filter>,
+    schedule: Schedule<'_>,
+    phase: &mut Phase,
+    progress: &mut dyn FnMut(Event<'_>),
+) -> Pass {
+    watch.begin_window();
+    let driven = drive(ctx, filter, schedule, phase, progress);
+    let finished = ctx.launcher.finish();
+    let mut evidence = driven.evidence;
+    evidence.pressure = match watch.window().pressure() {
+        Ok(over_full) => Pressure::Measured(over_full),
+        Err(why) => Pressure::Unread(Diagnostic::error(
+            &code::NOT_RUN,
+            format!("target `{}`: {why}", ctx.target),
+        )),
+    };
+    evidence.faults.extend(finished.faults);
+    evidence
+        .faults
+        .extend(retire_fault(ctx.target, finished.retire));
+    let verdict = verdict::decide(&evidence);
+    let first_failed = around::first_failed(&evidence, &verdict);
+    Pass {
+        verdict,
+        first_failed,
+        tool: driven.tool,
+        filterable: driven.filterable,
+        peak_bytes: finished.peak_bytes,
     }
 }
 
@@ -110,11 +145,17 @@ fn launcher(
     Ok((folder, launcher))
 }
 
-fn drive(req: &Request<'_>, ctx: &RunCtx<'_>, progress: &mut dyn FnMut(Event<'_>)) -> Driven {
+fn drive(
+    ctx: &RunCtx<'_>,
+    filter: Option<&Filter>,
+    schedule: Schedule<'_>,
+    phase: &mut Phase,
+    progress: &mut dyn FnMut(Event<'_>),
+) -> Driven {
     if let Some(r) = NextestRunner::of(&ctx.run.kind) {
-        driver::drive(&r, ctx, req.filter, progress)
+        driver::drive(&r.scheduled(schedule), ctx, filter, phase, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
-        driver::drive(&r, ctx, req.filter, progress)
+        driver::drive(&r, ctx, filter, phase, progress)
     } else {
         let d = Diagnostic::error(
             &fast_gate_diag::codes::cli::INTERNAL,

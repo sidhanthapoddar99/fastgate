@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-config"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-select",
@@ -228,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-diag"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "serde",
 ]
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-git"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "fast-gate-diag",
  "tempfile",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-select"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "fast-gate-diag",
  "globset",
