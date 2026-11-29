@@ -56,7 +56,7 @@ impl Cache {
         // entry lost in a power cut is only a miss, and a flush per file would make a cold run of
         // thousands of files wait on the disk.
         let mut temp = tempfile::Builder::new()
-            .prefix(fast_gate_home::atomic::TEMP_PREFIX)
+            .prefix(&fast_gate_home::atomic::temp_prefix())
             .tempfile_in(parent)
             .map_err(|e| warning(parent, &e.to_string()))?;
         std::io::Write::write_all(&mut temp, &bytes).map_err(|e| warning(&path, &e.to_string()))?;
