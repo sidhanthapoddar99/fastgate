@@ -1,14 +1,17 @@
 //! TOML text into a [`Node`] tree, with the line and column of every key and value.
 
 use crate::tree::source::LineIndex;
-use crate::tree::{Entry, Node, Table, Value};
+use crate::tree::source::Source;
+use crate::tree::{Entry, Node, Table, Value, join_index, join_key};
 use fast_gate_diag::{Diagnostic, codes};
 use std::path::Path;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-/// Parses one TOML document. `file` is the path every source in the tree names.
-pub fn parse(text: &str, file: &Path) -> Result<Node, Diagnostic> {
+/// Parses one TOML document. `file` is the path every source in the tree names. A syntax error
+/// stops the parse; every value the tree cannot hold, such as an integer out of range, is
+/// reported at its key.
+pub fn parse(text: &str, file: &Path) -> Result<Node, Vec<Diagnostic>> {
     let index = LineIndex::new(text);
     let doc = DeTable::parse(text).map_err(|err| {
         let offset = err.span().map_or(0, |s| s.start);
@@ -17,68 +20,91 @@ pub fn parse(text: &str, file: &Path) -> Result<Node, Diagnostic> {
             &codes::config::TOML_SYNTAX,
             format!("{} is not valid TOML: {message}", file.display()),
         );
-        match index.source(file, offset).location("") {
+        vec![match index.source(file, offset).location("") {
             Some(loc) => diag.at(loc),
             None => diag,
-        }
+        }]
     })?;
     let start = doc.span().start;
-    Ok(Node::new(
-        Value::Table(table(doc.into_inner(), &index, file)),
-        index.source(file, start),
-    ))
-}
-
-fn table(t: DeTable<'_>, index: &LineIndex<'_>, file: &Path) -> Table {
-    let entries = t
-        .into_iter()
-        .map(|(key, value)| {
-            let key_source = index.source(file, key.span().start);
-            let name = key.into_inner().into_owned();
-            (
-                name,
-                Entry {
-                    key_source,
-                    node: node(value, index, file),
-                },
-            )
-        })
-        .collect();
-    Table { entries }
-}
-
-fn node(v: Spanned<DeValue<'_>>, index: &LineIndex<'_>, file: &Path) -> Node {
-    let source = index.source(file, v.span().start);
-    let value = match v.into_inner() {
-        DeValue::String(s) => Value::String(s.into_owned()),
-        DeValue::Integer(i) => match i64::from_str_radix(i.as_str(), i.radix()) {
-            Ok(n) => Value::Integer(n),
-            // Out of range for i64: keep the text, so a type check reports it instead of a wrong number.
-            Err(_) => Value::String(i.to_string()),
-        },
-        DeValue::Float(f) => Value::Float(f.as_str().parse().unwrap_or(f64::NAN)),
-        DeValue::Boolean(b) => Value::Bool(b),
-        DeValue::Datetime(d) => Value::Datetime(d.to_string()),
-        DeValue::Array(items) => Value::Array(
-            items
-                .iter()
-                .cloned()
-                .enumerate()
-                .map(|(i, item)| Node {
-                    local_index: Some(i),
-                    ..node(item, index, file)
-                })
-                .collect(),
-        ),
-        DeValue::Table(t) => Value::Table(table(t, index, file)),
+    let mut reader = Reader {
+        index: &index,
+        file,
+        faults: Vec::new(),
     };
-    Node::new(value, source)
+    let root = reader.table(doc.into_inner(), "");
+    if !reader.faults.is_empty() {
+        return Err(reader.faults);
+    }
+    Ok(Node::new(Value::Table(root), index.source(file, start)))
+}
+
+struct Reader<'a> {
+    index: &'a LineIndex<'a>,
+    file: &'a Path,
+    faults: Vec<Diagnostic>,
+}
+
+impl Reader<'_> {
+    fn table(&mut self, t: DeTable<'_>, at: &str) -> Table {
+        let mut entries = std::collections::BTreeMap::new();
+        for (key, value) in t {
+            let key_source = self.index.source(self.file, key.span().start);
+            let name = key.into_inner().into_owned();
+            let node = self.node(value, &join_key(at, &name));
+            entries.insert(name, Entry { key_source, node });
+        }
+        Table { entries }
+    }
+
+    fn node(&mut self, v: Spanned<DeValue<'_>>, at: &str) -> Node {
+        let source = self.index.source(self.file, v.span().start);
+        let value = match v.into_inner() {
+            DeValue::String(s) => Value::String(s.into_owned()),
+            DeValue::Integer(i) => match i64::from_str_radix(i.as_str(), i.radix()) {
+                Ok(n) => Value::Integer(n),
+                Err(_) => {
+                    self.out_of_range(&i.to_string(), &source, at);
+                    Value::Integer(0)
+                }
+            },
+            DeValue::Float(f) => Value::Float(f.as_str().parse().unwrap_or(f64::NAN)),
+            DeValue::Boolean(b) => Value::Bool(b),
+            DeValue::Datetime(d) => Value::Datetime(d.to_string()),
+            DeValue::Array(items) => Value::Array(
+                items
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .map(|(i, item)| Node {
+                        local_index: Some(i),
+                        ..self.node(item, &join_index(at, i))
+                    })
+                    .collect(),
+            ),
+            DeValue::Table(t) => Value::Table(self.table(t, at)),
+        };
+        Node::new(value, source)
+    }
+
+    /// A number fast-gate cannot hold is an error at its key, never a string or a wrong number.
+    fn out_of_range(&mut self, text: &str, source: &Source, at: &str) {
+        let diag = Diagnostic::error(
+            &codes::config::BAD_VALUE,
+            format!(
+                "`{at}`: {text} is out of range; the largest integer is {}",
+                i64::MAX
+            ),
+        );
+        self.faults.push(match source.location(at) {
+            Some(loc) => diag.at(loc),
+            None => diag,
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::source::Source;
 
     fn at(line: u32, column: u32) -> Source {
         Source::File {
@@ -108,8 +134,25 @@ mod tests {
     #[test]
     fn a_syntax_error_names_file_and_line() {
         let err = parse("a = 1\nb = = 2\n", Path::new("f.toml")).expect_err("bad toml");
-        assert_eq!(err.code.id, "FG2003");
-        let loc = err.location.expect("located");
+        assert_eq!(err[0].code.id, "FG2003");
+        let loc = err[0].location.as_ref().expect("located");
         assert_eq!(loc.line, Some(2));
+    }
+
+    #[test]
+    fn an_integer_out_of_range_is_an_error_at_its_key() {
+        let text = "a = 1\n[t]\nbig = 9223372036854775808\nlist = [1, 0x8000000000000000]\n";
+        let err = parse(text, Path::new("f.toml")).expect_err("out of range");
+        let got: Vec<_> = err
+            .iter()
+            .map(|d| (d.code.id, d.location.as_ref().and_then(|l| l.key.clone())))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("FG2013", Some("t.big".to_owned())),
+                ("FG2013", Some("t.list[1]".to_owned()))
+            ]
+        );
     }
 }

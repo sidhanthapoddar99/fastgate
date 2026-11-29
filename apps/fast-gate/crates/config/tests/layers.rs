@@ -577,3 +577,24 @@ fn a_name_keeps_the_file_that_wrote_it() {
         Some("target.t.reaches[0]")
     );
 }
+
+#[test]
+fn a_number_never_passes_a_string_field() {
+    for budget in ["30", "9223372036854775808"] {
+        let s = Setup::new(
+            &[(
+                "fast-gate.toml",
+                &format!("[defaults]\nbudget = {budget}\n{TARGET}"),
+            )],
+            &[],
+        );
+        let err = s.load(&[], &[]).expect_err(budget);
+        let loc = err[0].location.as_ref().expect("located");
+        assert_eq!(loc.key.as_deref(), Some("defaults.budget"), "{budget}");
+        assert!(
+            ["FG2011", "FG2013"].contains(&err[0].code.id),
+            "{budget}: {}",
+            err[0].code.id
+        );
+    }
+}

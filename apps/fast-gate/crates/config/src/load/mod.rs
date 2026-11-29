@@ -287,7 +287,7 @@ fn global_layer(file: &Path) -> Result<Option<Layer>, Vec<Diagnostic>> {
     if !present(file).map_err(|d| vec![d])? {
         return Ok(None);
     }
-    let tree = read_toml(Path::new(""), file).map_err(|d| vec![d])?;
+    let tree = read_toml(Path::new(""), file)?;
     Ok(Some(Layer {
         kind: LayerKind::Global,
         file: Some(file.to_path_buf()),
@@ -301,7 +301,7 @@ fn project_layers(
     file: &Path,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Vec<Layer>, Vec<Diagnostic>> {
-    let main = read_toml(root, file).map_err(|d| vec![d])?;
+    let main = read_toml(root, file)?;
     let sink = Sink::default();
     let section: ProjectSection = main
         .at(&["project"])
@@ -313,7 +313,7 @@ fn project_layers(
     let mut layers = vec![file_layer(LayerKind::Project, file, main)];
     let mut faults = Vec::new();
     for inc in includes {
-        let tree = read_toml(root, &inc).map_err(|d| vec![d])?;
+        let tree = read_toml(root, &inc)?;
         refuse_key(&tree, &["project"], "an included file", &mut faults);
         layers.push(file_layer(LayerKind::Include, &inc, tree));
     }
@@ -431,8 +431,8 @@ fn fail_if_any(faults: Vec<Diagnostic>, warnings: &[Diagnostic]) -> Result<(), V
 }
 
 /// Reads and parses one TOML file. Sources name it relative to the root when it sits under it.
-pub(crate) fn read_toml(root: &Path, file: &Path) -> Result<Node, Diagnostic> {
-    let text = std::fs::read_to_string(file).map_err(|e| unreadable(file, &e))?;
+pub(crate) fn read_toml(root: &Path, file: &Path) -> Result<Node, Vec<Diagnostic>> {
+    let text = std::fs::read_to_string(file).map_err(|e| vec![unreadable(file, &e)])?;
     toml_doc::parse(&text, &shown(root, file))
 }
 
