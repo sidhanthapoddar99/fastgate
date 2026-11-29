@@ -345,3 +345,44 @@ fn a_nested_plain_exec_filters_a_credential_only_it_knows() {
     assert!(text.contains("inner: [redacted]"), "{text:?}");
     assert!(!text.contains("fixture-nested-only"));
 }
+
+#[test]
+fn a_labelled_authorization_argument_is_redacted_before_retention() {
+    let s = sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--",
+        "sh",
+        "-c",
+        r#"printf '%s\n' "$1"; printf '%s\n' "${1##* }""#,
+        "echo-header",
+        "Authorization: Bearer synthetic-bearer==",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let path = doc["exec"]["output"].as_str().expect("log");
+    let text = std::fs::read_to_string(path).expect("output");
+    assert_eq!(text, "Authorization: Bearer [redacted]\n[redacted]\n");
+}
+
+#[test]
+fn a_nested_secret_stays_redacted_across_stdout_and_stderr() {
+    let s = sample();
+    let bin = env!("CARGO_BIN_EXE_fast-gate");
+    let script = r#"AUTH_TOKEN=fixture-nested-only exec "$1" queue exec --edit --memory 64MiB -- sh -c 'printf "inner: fixture-nested-"; printf "only\n" >&2'"#;
+    let out = s.run(&[
+        "queue", "exec", "--json", "--edit", "--memory", "64MiB", "--", "sh", "-c", script,
+        "nested", bin,
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let path = doc["exec"]["output"].as_str().expect("log");
+    let text = std::fs::read_to_string(path).expect("output");
+    assert!(text.contains("inner: [redacted]"), "{text:?}");
+    assert!(!text.contains("fixture-nested-"));
+}

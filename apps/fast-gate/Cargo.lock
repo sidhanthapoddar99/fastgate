@@ -301,6 +301,7 @@ dependencies = [
  "fast-gate-queue",
  "fast-gate-select",
  "jsonschema",
+ "rustix",
  "serde",
  "serde_json",
  "strsim",

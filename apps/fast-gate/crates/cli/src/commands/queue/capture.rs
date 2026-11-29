@@ -31,6 +31,14 @@ impl Capture {
 
     pub(super) fn forward(argv: &[OsString]) -> io::Result<(Vec<Self>, Stdio, Stdio)> {
         let values = secrets(argv);
+        // A retained stream uses duplicate socket descriptors. Filter their original byte
+        // order together so a credential can span writes to stdout and stderr.
+        if same_capture_sink()? {
+            let (reader, writer) = UnixStream::pair()?;
+            let copy = writer.try_clone()?;
+            let capture = Self::reader(reader, io::stdout(), values)?;
+            return Ok((vec![capture], fd(writer), fd(copy)));
+        }
         let (out, out_writer) = UnixStream::pair()?;
         let (err, err_writer) = UnixStream::pair()?;
         let out = Self::reader(out, io::stdout(), values.clone())?;
@@ -57,6 +65,14 @@ impl Capture {
             .join()
             .map_err(|_| io::Error::other("the output filter stopped unexpectedly"))?
     }
+}
+
+fn same_capture_sink() -> io::Result<bool> {
+    use rustix::fs::{FileType, fstat};
+    let stdout = fstat(io::stdout())?;
+    let stderr = fstat(io::stderr())?;
+    Ok(FileType::from_raw_mode(stdout.st_mode) == FileType::Socket
+        && (stdout.st_dev, stdout.st_ino) == (stderr.st_dev, stderr.st_ino))
 }
 
 fn fd(stream: UnixStream) -> Stdio {
@@ -108,20 +124,53 @@ fn sensitive(key: &[u8]) -> bool {
     .any(|part| normalized.windows(part.len()).any(|key| key == *part))
 }
 
+fn header(arg: &[u8]) -> Option<&[u8]> {
+    let colon = arg.iter().position(|&b| b == b':')?;
+    let key = arg[..colon].trim_ascii();
+    (!key.is_empty()
+        && key
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        && sensitive(key))
+    .then(|| credential(&arg[colon + 1..]))
+}
+
+fn credential(value: &[u8]) -> &[u8] {
+    let value = value.trim_ascii();
+    let separator = value.iter().position(u8::is_ascii_whitespace);
+    if let Some(at) = separator
+        && [b"Bearer".as_slice(), b"Basic"]
+            .iter()
+            .any(|kind| value[..at].eq_ignore_ascii_case(kind))
+    {
+        return value[at..].trim_ascii();
+    }
+    value
+}
+
 fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
     let mut secrets: Vec<_> = std::env::vars_os()
         .filter(|(key, _)| sensitive(key.as_encoded_bytes()))
-        .map(|(_, value)| value.into_encoded_bytes())
+        .flat_map(|(_, value)| {
+            let raw = value.into_encoded_bytes();
+            let token = credential(&raw).to_vec();
+            [raw, token]
+        })
         .collect();
     let mut value_next = false;
     for arg in argv.iter().skip(1).map(|arg| arg.as_encoded_bytes()) {
         if value_next {
-            secrets.push(arg.to_vec());
+            secrets.push(credential(arg).to_vec());
         }
         value_next = false;
-        if let Some(eq) = arg.iter().position(|&b| b == b'=') {
-            if sensitive(&arg[..eq]) {
-                secrets.push(arg[eq + 1..].to_vec());
+        if let Some(value) = header(arg) {
+            secrets.push(value.to_vec());
+        } else if let Some(eq) = arg.iter().position(|&b| b == b'=') {
+            let value = &arg[eq + 1..];
+            if let Some(token) = header(value) {
+                secrets.push(token.to_vec());
+            } else if sensitive(&arg[..eq]) {
+                secrets.push(credential(value).to_vec());
             }
         } else if arg.starts_with(b"-") && sensitive(arg) {
             value_next = true;
@@ -160,7 +209,8 @@ fn filter(
         let keep = secrets.first().map_or(0, |value| value.len() - 1);
         write_filtered(&mut output, &mut pending, secrets, keep)?;
     }
-    write_filtered(&mut output, &mut pending, secrets, 0)
+    write_filtered(&mut output, &mut pending, secrets, 0)?;
+    output.flush()
 }
 
 fn write_filtered(
