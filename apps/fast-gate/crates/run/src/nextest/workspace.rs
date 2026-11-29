@@ -50,15 +50,23 @@ pub fn config_for(root: &Path, manifest: &str) -> Result<Option<PathBuf>, String
     Ok(is_file(&file)?.then_some(file))
 }
 
-/// Whether a file is at `path`: `Ok(false)` only when nothing is there. Something else in its
-/// place, or a path that cannot be looked at, is an error, never taken for absence, because
-/// nextest would then run with settings nobody checked.
+/// Whether a file is at `path`: `Ok(false)` only when no entry of that name is there. Something
+/// else in its place, a link whose target cannot be reached, or a path that cannot be looked at
+/// is an error, never taken for absence, because nextest would then run with settings nobody
+/// checked.
 fn is_file(path: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("{} could not be looked at: {e}", path.display())),
+        Ok(_) => {}
+    }
     match std::fs::metadata(path) {
         Ok(m) if m.is_file() => Ok(true),
         Ok(_) => Err(format!("{} is there but is not a file", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(format!("{} could not be looked at: {e}", path.display())),
+        Err(e) => Err(format!(
+            "{} is there, but what it names could not be reached: {e}",
+            path.display()
+        )),
     }
 }
 
@@ -173,5 +181,16 @@ mod lookup_tests {
             found.is_err(),
             "a folder that cannot be looked into is not absence: {found:?}"
         );
+    }
+
+    #[test]
+    fn a_config_that_is_a_link_to_nothing_is_never_absent() {
+        let d = tempfile::tempdir().expect("temp");
+        std::fs::write(d.path().join("Cargo.toml"), "[workspace]\n").expect("write");
+        std::fs::create_dir_all(d.path().join(".config")).expect("mkdir");
+        let gone = d.path().join("gone.toml");
+        std::os::unix::fs::symlink(&gone, d.path().join(".config/nextest.toml")).expect("link");
+        let found = config_for(d.path(), "Cargo.toml");
+        assert!(found.is_err(), "a dangling link is no absence: {found:?}");
     }
 }
