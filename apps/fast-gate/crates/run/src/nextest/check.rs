@@ -89,14 +89,7 @@ pub fn check(path: &Path, cap: Option<Duration>) -> Vec<Diagnostic> {
 
 /// The config's text when it has no fault, else every fault.
 fn checked(path: &Path, cap: Option<Duration>) -> Result<String, Vec<Diagnostic>> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| vec![observation(path, format!("it could not be read: {e}"))])?;
-    let doc = toml::from_str::<Value>(&text).map_err(|e| {
-        vec![fault(
-            path,
-            format!("it is not valid TOML: {}", e.message()),
-        )]
-    })?;
+    let (text, doc) = workspace::read_toml(path).map_err(|why| vec![discovery_fault(path, why)])?;
     let found = faults(path, &doc, cap);
     if found.is_empty() {
         Ok(text)
@@ -294,6 +287,16 @@ slow-timeout = "10m"
             needs: Vec::new(),
             timeout: fast_gate_config::DEFAULT_TIMEOUT,
         }
+    }
+
+    #[test]
+    fn readable_nextest_configuration_with_invalid_encoding_is_a_config_error() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("nextest.toml");
+        std::fs::write(&path, [0xff]).expect("invalid encoding");
+        assert_eq!(fast_gate_diag::exit_code(&check(&path, None)), 2);
+        std::fs::remove_file(&path).expect("remove fixture config");
+        assert_eq!(fast_gate_diag::exit_code(&check(&path, None)), 3);
     }
 
     #[test]

@@ -97,17 +97,23 @@ fn entry_is(
 }
 
 fn read(path: &Path) -> Result<Value, Discovery> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| Discovery::Unreadable(format!("{}: {e}", path.display())))?;
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|e| Discovery::Invalid(format!("{} is not UTF-8: {e}", path.display())))?;
-    toml::from_str(text).map_err(|e| {
-        Discovery::Invalid(format!(
-            "{} is not valid TOML: {}",
-            path.display(),
-            e.message()
-        ))
+    read_toml(path).map(|(_, doc)| doc).map_err(|mut error| {
+        let why = match &mut error {
+            Discovery::Unreadable(why) | Discovery::Invalid(why) => why,
+        };
+        *why = format!("{}: {why}", path.display());
+        error
     })
+}
+
+pub(super) fn read_toml(path: &Path) -> Result<(String, Value), Discovery> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| Discovery::Unreadable(format!("it could not be read: {e}")))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|e| Discovery::Invalid(format!("it is not UTF-8: {e}")))?;
+    let doc = toml::from_str(&text)
+        .map_err(|e| Discovery::Invalid(format!("it is not valid TOML: {}", e.message())))?;
+    Ok((text, doc))
 }
 
 /// Whether the workspace at `dir` lists `package` under `exclude`.
