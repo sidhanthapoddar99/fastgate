@@ -50,6 +50,7 @@ pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_di
             picked.insert(name.clone(), reasons);
         }
     }
+    require_no_excluded_trigger(compiled, &plan, rung, &picked)?;
     let (run, covered) = split_covered(model, picked);
     let outcome = match plan.outcome {
         // Paths changed, but no unit of this rung follows what they reached: nothing to check, and
@@ -58,9 +59,6 @@ pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_di
         Outcome::AllIgnored if !run.is_empty() => Outcome::Selected,
         o => o,
     };
-    if outcome == Outcome::AllIgnored {
-        require_no_excluded_trigger(compiled, &plan, rung)?;
-    }
     Ok(Plan {
         outcome,
         run,
@@ -75,6 +73,7 @@ fn require_no_excluded_trigger(
     compiled: &Compiled,
     plan: &Plan,
     rung: Rung,
+    picked: &BTreeMap<String, Vec<Reason>>,
 ) -> fast_gate_diag::Result<()> {
     let model = compiled.model();
     let mut triggers = BTreeMap::<String, BTreeSet<String>>::new();
@@ -97,6 +96,7 @@ fn require_no_excluded_trigger(
     for (name, unit) in &model.targets {
         if unit.rung == rung
             && unit.selection != SelectionKind::OptIn
+            && !picked.contains_key(name)
             && let Some(path) = triggers.get(name).and_then(|paths| paths.first())
         {
             return Err(Box::new(Diagnostic::error(

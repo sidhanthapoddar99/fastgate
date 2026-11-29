@@ -357,3 +357,38 @@ fn an_owned_change_cannot_pass_a_rung_whose_trigger_excluded_it() {
     let unrelated = for_rung(&c, plan(&c, &["misc/a"]), Rung::Lint).expect("unrelated");
     assert_eq!(unrelated.outcome, Outcome::AllIgnored);
 }
+
+#[test]
+fn an_unrelated_selected_unit_does_not_hide_an_excluded_check_trigger() {
+    let mut m = M::new()
+        .owner_except(&["src/**"], &["src/skipped/**"], "web")
+        .owner(&["src/skipped/**"], "fallback")
+        .owner(&["misc/**"], "other")
+        .target("web")
+        .target("fallback")
+        .target("other")
+        .unit(
+            "style",
+            Rung::Lint,
+            SelectionKind::Affected,
+            &["types", "web"],
+        )
+        .unit("types", Rung::Lint, SelectionKind::Affected, &["style"])
+        .unit(
+            "other-lint",
+            Rung::Lint,
+            SelectionKind::Affected,
+            &["other"],
+        );
+    m.0.targets.get_mut("types").expect("types").covered_by =
+        common::names("covered-by", &["style"]);
+    let c = m.compile();
+    let skip = "src/skipped/a";
+    let misc = "misc/a";
+    let fault = for_rung(&c, plan(&c, &[skip, misc]), Rung::Lint).expect_err("uncovered trigger");
+    assert_eq!(fault.code.id, "FG4021");
+    let covered = for_rung(&c, plan(&c, &[skip, misc, "src/live/a"]), Rung::Lint)
+        .expect("the affected units are selected or covered");
+    assert_eq!(names(&covered), ["other-lint", "style"]);
+    assert_eq!(covered.covered[0].target.name, "types");
+}

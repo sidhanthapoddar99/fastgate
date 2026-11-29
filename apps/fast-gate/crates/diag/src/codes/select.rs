@@ -135,8 +135,10 @@ that could not run never passes. Mark the targets a full run needs as default.",
 pub const EXCLUDED_CHECK_TRIGGER: Code = Code {
     id: "FG4021",
     exit: ExitClass::CouldNotRun,
-    title: "an owner exception left a check rung empty",
-    explain: "A changed path matched an owner rule that would reach a unit of this rung, but that rule's exception excluded the path. A later rule owns it and the rung would check nothing. Check the exception and the rung's follows list.",
+    title: "an owner exception kept a check unit out of the plan",
+    explain: "A changed path matched an earlier owner rule that would reach a unit of this rung, but \
+the rule's exception excluded the path. That unit is neither selected nor covered. Check the \
+exception and the rung's follows list.",
     next: Some("fast-gate help selection"),
 };
 
