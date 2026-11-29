@@ -15,6 +15,8 @@ pub fn fail(code: &'static fast_gate_diag::Code, cause: impl Into<String>) -> Bo
 pub struct Ran {
     pub code: Option<i32>,
     pub stdout: Vec<u8>,
+    /// git's own message, trimmed.
+    pub stderr: String,
 }
 
 /// The variables that point git at a repository, an index or objects other than the ones it finds
@@ -68,23 +70,37 @@ pub fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> fast_gate_diag::Result
         )
     })?;
     let code = out.status.code();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
     if out.status.success() || code.is_some_and(|c| allowed.contains(&c)) {
         return Ok(Ran {
             code,
             stdout: out.stdout,
+            stderr,
         });
     }
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    let code_class = if stderr.contains("not a git repository") {
-        &codes::git::NOT_A_REPO
-    } else {
-        &codes::git::GIT_FAILED
-    };
     let status = code.map_or("a signal".to_string(), |c| format!("exit {c}"));
     Err(fail(
-        code_class,
+        &codes::git::GIT_FAILED,
         format!("`{shown}` failed ({status}): {stderr}"),
     ))
+}
+
+/// One value git printed on its own line, such as a path, with only git's final newline removed,
+/// because a path may itself hold a newline.
+pub fn value(bytes: Vec<u8>, what: &str) -> fast_gate_diag::Result<String> {
+    let mut bytes = bytes;
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+    }
+    String::from_utf8(bytes).map_err(|e| {
+        fail(
+            &codes::git::PATH_NOT_UTF8,
+            format!(
+                "{what} is not UTF-8: `{}`",
+                String::from_utf8_lossy(e.as_bytes())
+            ),
+        )
+    })
 }
 
 /// NUL-separated paths as UTF-8 strings. A path that is not UTF-8 is an error, because no rule can

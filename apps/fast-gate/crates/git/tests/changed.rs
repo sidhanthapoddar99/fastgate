@@ -251,4 +251,34 @@ child_tests! {
         );
         assert_eq!(std::env::var("GIT_CONFIG_GLOBAL").unwrap(), "/dev/null");
     }
+
+    fn a_newline_in_the_root_or_the_prefix_stays_in_the_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = tmp.path().join("repo\ncopy");
+        fs::create_dir_all(top.join("sub\nproj")).unwrap();
+        git(&top, &["init", "-q"]);
+        let r = Repo::open(&top.join("sub\nproj")).unwrap();
+        assert_eq!(r.top, top.canonicalize().unwrap());
+        assert_eq!(r.prefix, "sub\nproj/");
+    }
+
+    fn a_git_directory_is_not_a_work_tree() {
+        let tmp = repo(&["a.txt"]);
+        let d = Repo::open(&tmp.path().join(".git")).unwrap_err();
+        assert_eq!(d.code.id, "FG3001", "{d}");
+        assert_eq!(d.exit_code(), 2);
+    }
+
+    fn a_ref_lookup_git_cannot_finish_is_a_git_failure_with_its_cause() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = repo(&["a.txt"]);
+        let r = Repo::open(tmp.path()).unwrap();
+        let objects = tmp.path().join(".git/objects");
+        fs::set_permissions(&objects, fs::Permissions::from_mode(0o000)).unwrap();
+        let d = r.merge_base("main").unwrap_err();
+        fs::set_permissions(&objects, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(d.code.id, "FG3004", "{d}");
+        assert_eq!(d.exit_code(), 3);
+        assert!(d.cause.contains("exit 128"), "{d}");
+    }
 }

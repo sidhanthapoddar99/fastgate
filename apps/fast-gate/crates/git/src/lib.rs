@@ -7,7 +7,7 @@
 mod run;
 
 use fast_gate_diag::codes;
-use run::{fail, git, line, nul_paths};
+use run::{fail, git, line, nul_paths, value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -34,46 +34,51 @@ pub struct Changed {
 }
 
 impl Repo {
-    /// The git work tree that holds `root`.
+    /// The git work tree that holds `root`. A folder outside git, or inside a git directory with
+    /// no work tree, is FG3001.
     pub fn open(root: &Path) -> fast_gate_diag::Result<Self> {
-        let out = git(
-            root,
-            &["rev-parse", "--show-toplevel", "--show-prefix"],
-            &[],
-        )?;
-        let text = String::from_utf8(out.stdout).map_err(|_| {
-            fail(
-                &codes::git::PATH_NOT_UTF8,
-                "the work tree's path is not UTF-8",
-            )
-        })?;
-        let mut lines = text.lines();
-        let top = lines.next().filter(|t| !t.is_empty()).ok_or_else(|| {
-            fail(
+        let inside = git(root, &["rev-parse", "--is-inside-work-tree"], &[128])?;
+        if inside.code != Some(0) {
+            return Err(fail(
                 &codes::git::NOT_A_REPO,
-                format!("{} has no work tree", root.display()),
-            )
-        })?;
+                format!(
+                    "{} is not in a git work tree: {}",
+                    root.display(),
+                    inside.stderr
+                ),
+            ));
+        }
+        if line(&inside.stdout) != "true" {
+            return Err(fail(
+                &codes::git::NOT_A_REPO,
+                format!(
+                    "{} is inside a git directory, not a work tree",
+                    root.display()
+                ),
+            ));
+        }
+        // One value per call: a path may hold a newline, so two values on two lines cannot be
+        // told apart.
+        let top = git(root, &["rev-parse", "--show-toplevel"], &[])?;
+        let prefix = git(root, &["rev-parse", "--show-prefix"], &[])?;
         Ok(Self {
-            top: PathBuf::from(top),
-            prefix: lines.next().unwrap_or_default().to_string(),
+            top: PathBuf::from(value(top.stdout, "the work tree's path")?),
+            prefix: value(prefix.stdout, "the project's path in the work tree")?,
         })
     }
 
     /// The merge base of `reference` and HEAD.
     pub fn merge_base(&self, reference: &str) -> fast_gate_diag::Result<String> {
         let spec = format!("{reference}^{{commit}}");
-        let resolved = git(
-            &self.top,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                "--end-of-options",
-                &spec,
-            ],
-            &[1, 128],
-        )?;
+        let args = [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &spec,
+        ];
+        // With `--quiet`, a name that resolves to no commit exits 1; any other failure is git's.
+        let resolved = git(&self.top, &args, &[1])?;
         if resolved.code != Some(0) {
             return Err(fail(
                 &codes::git::UNKNOWN_REF,
