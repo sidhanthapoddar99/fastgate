@@ -598,3 +598,38 @@ fn a_number_never_passes_a_string_field() {
         );
     }
 }
+
+#[test]
+fn a_rule_takes_exactly_one_action_and_owns_needs_a_glob() {
+    for (text, code, key) in [
+        (
+            "[[rule]]\npaths = [\"a\"]\nowner = \"t\"\nignore = false\n",
+            "FG2013",
+            "rule[0].ignore",
+        ),
+        (
+            "[[rule]]\npaths = [\"a\"]\nignore = false\n",
+            "FG2013",
+            "rule[0].ignore",
+        ),
+        (
+            "[[rule]]\npaths = [\"a\"]\nowner = \"t\"\nignore = true\n",
+            "FG2015",
+            "rule[0]",
+        ),
+        (
+            "[target.u]\nrunner = \"command\"\ncommand = [\"u\"]\nowns = []\n",
+            "FG2013",
+            "target.u.owns",
+        ),
+    ] {
+        let s = Setup::new(&[("fast-gate.toml", &format!("{text}{TARGET}"))], &[]);
+        let err = s.load(&[], &[]).expect_err(text);
+        let loc = err[0].location.as_ref().expect("located");
+        assert_eq!(
+            (err[0].code.id, loc.key.as_deref()),
+            (code, Some(key)),
+            "{text}"
+        );
+    }
+}

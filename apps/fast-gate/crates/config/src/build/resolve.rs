@@ -91,6 +91,13 @@ fn owns_rule(
     faults: &mut Vec<Diagnostic>,
 ) -> Option<Rule> {
     let owns = target.value.owns.as_ref()?;
+    if owns.value.is_empty() {
+        faults.push(owns.diagnostic(
+            &codes::config::BAD_VALUE,
+            "is empty; leave `owns` out, or give it at least one glob",
+        ));
+        return None;
+    }
     Some(Rule {
         paths: patterns(&owns.value, faults),
         except: Vec::new(),
@@ -139,6 +146,27 @@ fn patterns(globs: &[Sourced<String>], faults: &mut Vec<Diagnostic>) -> Vec<Patt
         .collect()
 }
 
+/// The one action a rule takes: `owner = "<name>"` or `ignore = true`. `ignore = false` is an
+/// error, not an absent key, because a rule that says what it does not do is a guess.
+fn rule_action(rule: &Sourced<RuleDef>, faults: &mut Vec<Diagnostic>) -> Option<RuleAction> {
+    let def = &rule.value;
+    if let Some(ignore) = def.ignore.as_ref().filter(|i| !i.value) {
+        faults.push(ignore.diagnostic(
+            &codes::config::BAD_VALUE,
+            "can only be `true`; to give the paths an owner, set `owner` and leave `ignore` out",
+        ));
+        return None;
+    }
+    let why = match (&def.owner, &def.ignore) {
+        (Some(owner), None) => return Some(RuleAction::Owner(owner.value.clone())),
+        (None, Some(_)) => return Some(RuleAction::Ignore),
+        (Some(_), Some(_)) => "the rule sets both `owner` and `ignore = true`; keep one",
+        (None, None) => "the rule sets neither `owner` nor `ignore = true`",
+    };
+    faults.push(rule.diagnostic(&codes::config::RULE_ACTION, why));
+    None
+}
+
 fn explicit_rule(rule: &Sourced<RuleDef>, faults: &mut Vec<Diagnostic>) -> Option<Rule> {
     let def = &rule.value;
     if def.paths.is_empty() {
@@ -147,26 +175,7 @@ fn explicit_rule(rule: &Sourced<RuleDef>, faults: &mut Vec<Diagnostic>) -> Optio
             "`paths` is empty; a rule needs at least one glob",
         ));
     }
-    // `ignore = false` says nothing, so it counts as absent.
-    let ignore = def.ignore.as_ref().is_some_and(|i| i.value);
-    let action = match (&def.owner, ignore) {
-        (Some(owner), false) => RuleAction::Owner(owner.value.clone()),
-        (None, true) => RuleAction::Ignore,
-        (Some(_), true) => {
-            faults.push(rule.diagnostic(
-                &codes::config::RULE_ACTION,
-                "the rule sets both `owner` and `ignore = true`; keep one",
-            ));
-            return None;
-        }
-        (None, false) => {
-            faults.push(rule.diagnostic(
-                &codes::config::RULE_ACTION,
-                "the rule sets neither `owner` nor `ignore = true`",
-            ));
-            return None;
-        }
-    };
+    let action = rule_action(rule, faults)?;
     Some(Rule {
         paths: patterns(&def.paths, faults),
         except: patterns(&def.except, faults),
