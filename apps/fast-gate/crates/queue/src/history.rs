@@ -68,6 +68,13 @@ impl Store {
         m: Measured,
     ) -> fast_gate_diag::Result<()> {
         let path = self.peaks_file(project, target, class);
+        if m.peak == 0 {
+            return Err(io(
+                &path,
+                "written",
+                &std::io::Error::other("zero is not a measured peak"),
+            ));
+        }
         let dir = path.parent().unwrap_or(&path).to_path_buf();
         make_dir(&dir)?;
         let _lock = lock(&path.with_extension("lock"))?;
@@ -155,6 +162,9 @@ fn read(path: &Path) -> fast_gate_diag::Result<Option<Peaks>> {
     if peaks.format != FORMAT {
         return Err(bad(format!("it is in format {}", peaks.format)));
     }
+    if peaks.runs.iter().any(|s| s.measured.peak == 0) {
+        return Err(bad("zero is not a measured peak".into()));
+    }
     Ok(Some(peaks))
 }
 
@@ -239,7 +249,7 @@ mod tests {
         let store = Store::at(dir.path()).expect("store");
         for i in 0..(KEEP as u64 + 5) {
             store
-                .record_run("p", "a/b c", Class::Suite, m(i, i))
+                .record_run("p", "a/b c", Class::Suite, m(i + 1, i))
                 .expect("record");
         }
         let e = store
