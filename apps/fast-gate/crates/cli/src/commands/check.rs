@@ -1,7 +1,7 @@
 //! `fast-gate check`: validates the config and reports every diagnostic. Exit 0 when there are
 //! no errors (warnings allowed), 2 on any config error, 3 when a check could not run.
 
-use super::config::{load_args, load_options};
+use super::load_args::{load_args, load_options};
 use super::{Example, Reply, examples_help};
 use clap::{ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes};

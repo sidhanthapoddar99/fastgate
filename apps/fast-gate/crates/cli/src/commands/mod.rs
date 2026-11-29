@@ -3,6 +3,7 @@
 
 pub mod check;
 pub mod config;
+pub mod load_args;
 
 use fast_gate_diag::Diagnostic;
 use serde_json::{Map, Value};

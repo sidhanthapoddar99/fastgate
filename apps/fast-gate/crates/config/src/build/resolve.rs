@@ -3,14 +3,14 @@
 //! checks that need the whole model, such as whether a name in `reaches` exists, belong to the
 //! model's own validation in `fast-gate-select`.
 
+use super::names::check_name;
+use super::rules::{explicit_rule, owns_rule, patterns};
 use crate::build::duration;
 use crate::de::Sourced;
-use crate::keys::project::{self, ProjectFile, RuleDef, TargetDef};
+use crate::keys::project::{self, ProjectFile, TargetDef};
 use fast_gate_diag::{Diagnostic, Location, codes};
-use fast_gate_select::model::{DEFAULT_SET, Group, Name};
-use fast_gate_select::{
-    GroupEdges, Model, Pattern, Rule, RuleAction, RuleOrigin, Rung, SelectionKind, Target, Tier,
-};
+use fast_gate_select::model::{Group, Name};
+use fast_gate_select::{GroupEdges, Model, Rung, SelectionKind, Target, Tier};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -83,35 +83,9 @@ fn budget_of(budget: &Sourced<String>, faults: &mut Vec<Diagnostic>) -> Duration
     })
 }
 
-/// A target's `owns` as a rule. Rules from `owns` come after every explicit rule, in target-name
-/// order, which is the order targets are read in.
-fn owns_rule(
-    name: &str,
-    target: &Sourced<TargetDef>,
-    faults: &mut Vec<Diagnostic>,
-) -> Option<Rule> {
-    let owns = target.value.owns.as_ref()?;
-    if owns.value.is_empty() {
-        faults.push(owns.diagnostic(
-            &codes::config::BAD_VALUE,
-            "is empty; leave `owns` out, or give it at least one glob",
-        ));
-        return None;
-    }
-    Some(Rule {
-        paths: patterns(&owns.value, faults),
-        except: Vec::new(),
-        action: RuleAction::Owner(name.to_owned()),
-        origin: RuleOrigin::Owns {
-            target: name.to_owned(),
-        },
-        source: location(owns, faults),
-    })
-}
-
 /// The model needs a file location for everything it holds. Only options come from variables
 /// or flags, so a model entry without a file means the loader is wrong.
-fn location<T>(at: &Sourced<T>, faults: &mut Vec<Diagnostic>) -> Location {
+pub(super) fn location<T>(at: &Sourced<T>, faults: &mut Vec<Diagnostic>) -> Location {
     match at.source.location(&at.key) {
         Some(loc) => loc,
         None => {
@@ -134,55 +108,6 @@ fn names(list: &[Sourced<String>], faults: &mut Vec<Diagnostic>) -> Vec<Name> {
             source: location(n, faults),
         })
         .collect()
-}
-
-fn patterns(globs: &[Sourced<String>], faults: &mut Vec<Diagnostic>) -> Vec<Pattern> {
-    globs
-        .iter()
-        .map(|g| Pattern {
-            glob: g.value.clone(),
-            source: location(g, faults),
-        })
-        .collect()
-}
-
-/// The one action a rule takes: `owner = "<name>"` or `ignore = true`. `ignore = false` is an
-/// error, not an absent key, because a rule that says what it does not do is a guess.
-fn rule_action(rule: &Sourced<RuleDef>, faults: &mut Vec<Diagnostic>) -> Option<RuleAction> {
-    let def = &rule.value;
-    if let Some(ignore) = def.ignore.as_ref().filter(|i| !i.value) {
-        faults.push(ignore.diagnostic(
-            &codes::config::BAD_VALUE,
-            "can only be `true`; to give the paths an owner, set `owner` and leave `ignore` out",
-        ));
-        return None;
-    }
-    let why = match (&def.owner, &def.ignore) {
-        (Some(owner), None) => return Some(RuleAction::Owner(owner.value.clone())),
-        (None, Some(_)) => return Some(RuleAction::Ignore),
-        (Some(_), Some(_)) => "the rule sets both `owner` and `ignore = true`; keep one",
-        (None, None) => "the rule sets neither `owner` nor `ignore = true`",
-    };
-    faults.push(rule.diagnostic(&codes::config::RULE_ACTION, why));
-    None
-}
-
-fn explicit_rule(rule: &Sourced<RuleDef>, faults: &mut Vec<Diagnostic>) -> Option<Rule> {
-    let def = &rule.value;
-    if def.paths.is_empty() {
-        faults.push(rule.diagnostic(
-            &codes::config::BAD_VALUE,
-            "`paths` is empty; a rule needs at least one glob",
-        ));
-    }
-    let action = rule_action(rule, faults)?;
-    Some(Rule {
-        paths: patterns(&def.paths, faults),
-        except: patterns(&def.except, faults),
-        action,
-        origin: RuleOrigin::Explicit,
-        source: location(rule, faults),
-    })
 }
 
 fn group_of(group: &Sourced<project::GroupDef>, faults: &mut Vec<Diagnostic>) -> Option<Group> {
@@ -266,47 +191,5 @@ fn tier(t: project::Tier) -> Tier {
     match t {
         project::Tier::Fast => Tier::Fast,
         project::Tier::Heavy => Tier::Heavy,
-    }
-}
-
-/// A target or group name: ASCII letters, digits, `-` and `_`, starting with a letter or digit.
-fn check_name<T>(name: &str, at: &Sourced<T>, what: &str, faults: &mut Vec<Diagnostic>) {
-    let first_ok = name
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphanumeric());
-    let rest_ok = name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if first_ok && rest_ok {
-        return;
-    }
-    let why = if name.starts_with('@') {
-        format!("names that start with `@` are reserved, such as `{DEFAULT_SET}`")
-    } else {
-        "use ASCII letters, digits, `-` and `_`, starting with a letter or a digit".to_owned()
-    };
-    faults.push(at.diagnostic(
-        &codes::config::BAD_NAME,
-        format!("`{name}` is not a valid {what} name: {why}"),
-    ));
-}
-
-#[cfg(test)]
-mod name_tests {
-    use super::*;
-    use crate::keys::project::NAME_PATTERN;
-
-    #[test]
-    fn the_name_pattern_and_the_name_check_agree() {
-        let pattern = regex::Regex::new(NAME_PATTERN).expect("pattern");
-        let at = Sourced::default_value(());
-        for name in [
-            "web", "a-b_c", "9x", "", "-a", "@default", "a.b", "a b", "é",
-        ] {
-            let mut faults = Vec::new();
-            check_name(name, &at, "target", &mut faults);
-            assert_eq!(pattern.is_match(name), faults.is_empty(), "{name}");
-        }
     }
 }
