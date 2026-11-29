@@ -119,7 +119,13 @@ impl Walk {
                 locks: t.ask.locks.keys().cloned().collect(),
             });
         }
-        if starved && self.room.attainable(t) && !matches!(reason, Reason::BehindLock { .. }) {
+        if starved
+            && self.room.attainable(t)
+            && !matches!(
+                reason,
+                Reason::BehindLock { .. } | Reason::BehindAlone { .. }
+            )
+        {
             self.room.hold_slots(t);
         }
     }

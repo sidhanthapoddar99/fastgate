@@ -260,6 +260,8 @@ pub fn plan(
             .filter(|edit| {
                 let policy = edit.ticket.policy.map_or(*budget, |p| p.budget(machine));
                 walk.eligible_edit(edit, policy.strictest(&kept))
+                    && (edit.ticket.run == w.ticket.run
+                        || walk.room.slots_can_share(&w.ticket, &edit.ticket))
             })
             .map(|edit| &edit.ticket)
             .collect();

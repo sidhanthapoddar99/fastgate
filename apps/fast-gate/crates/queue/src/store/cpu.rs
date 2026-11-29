@@ -28,8 +28,9 @@ const EVERY_MS: u64 = 250;
 struct Reading {
     boot_ms: u64,
     ticks: CpuTicks,
-    /// Each sampled lease's cgroup CPU time, by registration, in microseconds.
-    runs: BTreeMap<String, u64>,
+    /// Counters on either side of the machine reading, in microseconds by registration.
+    before: BTreeMap<String, u64>,
+    after: BTreeMap<String, u64>,
 }
 
 /// The ring. It is a cache of measurements, not a record of anyone's room, so one that cannot be
@@ -51,7 +52,6 @@ impl Store {
             None => {
                 let first = now;
                 std::thread::sleep(Duration::from_millis(FRESH_MS));
-                self.refresh(leases);
                 now = reading(leases)?;
                 ring.readings.push(first.clone());
                 first
@@ -61,17 +61,6 @@ impl Store {
         keep(&mut ring, now);
         self.write_ring(&ring)?;
         Ok(busy)
-    }
-
-    /// Reads each lease's cgroup CPU time again.
-    fn refresh(&self, leases: &mut [Live]) {
-        for l in leases {
-            l.cpu_usec = l
-                .slice
-                .as_deref()
-                .and_then(machine::usage)
-                .and_then(|u| u.cpu_usec);
-        }
     }
 
     /// The readings kept, read without following a link or blocking, and bounded. A file that cannot
@@ -104,15 +93,26 @@ fn registration_key(l: &Live) -> String {
 }
 
 fn reading(leases: &[Live]) -> fast_gate_diag::Result<Reading> {
-    let runs = leases
-        .iter()
-        .filter_map(|l| Some((registration_key(l), l.cpu_usec?)))
-        .collect();
+    let before = lease_counters(leases);
+    let ticks = machine::cpu_ticks()?;
+    let boot_ms = boot_ms();
+    let after = lease_counters(leases);
     Ok(Reading {
-        boot_ms: boot_ms(),
-        ticks: machine::cpu_ticks()?,
-        runs,
+        boot_ms,
+        ticks,
+        before,
+        after,
     })
+}
+
+fn lease_counters(leases: &[Live]) -> BTreeMap<String, u64> {
+    leases
+        .iter()
+        .filter_map(|l| {
+            let used = machine::cpu_usage(l.slice.as_deref()?)?;
+            Some((registration_key(l), used))
+        })
+        .collect()
 }
 
 /// The newest reading at least a window old, else the oldest at least the shortest window old.
@@ -138,20 +138,27 @@ fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
 fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> f64 {
     let ticks = to.ticks.total.saturating_sub(from.ticks.total);
     let busy = to.ticks.busy.saturating_sub(from.ticks.busy);
-    let window_usec = to.boot_ms.saturating_sub(from.boot_ms) as f64 * 1000.0;
     for l in leases {
-        let start = from.runs.get(&registration_key(l));
-        l.cpu_threads = l.cpu_usec.zip(start).and_then(|(now, then)| {
-            (window_usec > 0.0)
-                .then(|| now.checked_sub(*then).map(|used| used as f64 / window_usec))
-                .flatten()
-        });
+        l.cpu_threads = lease_rate(from, to, &registration_key(l));
     }
     if ticks == 0 {
         // No time between the readings tells nothing of the load, so every CPU counts as busy.
         return f64::from(to.ticks.cpus);
     }
     busy as f64 / ticks as f64 * f64::from(to.ticks.cpus)
+}
+
+fn lease_rate(from: &Reading, to: &Reading, registration: &str) -> Option<f64> {
+    let elapsed = to.boot_ms.checked_sub(from.boot_ms)?;
+    if elapsed == 0 {
+        return None;
+    }
+    // Using the inner interval keeps every credited tick within the machine sample window.
+    let used = to
+        .before
+        .get(registration)?
+        .checked_sub(*from.after.get(registration)?)?;
+    Some(used as f64 / (elapsed as f64 * 1000.0))
 }
 
 /// Adds `now` to the ring when the newest reading is old enough, and drops old ones.
@@ -177,7 +184,8 @@ mod tests {
                 total,
                 cpus: 32,
             },
-            runs: BTreeMap::new(),
+            before: BTreeMap::new(),
+            after: BTreeMap::new(),
         }
     }
 
@@ -194,6 +202,19 @@ mod tests {
     fn busy_threads_are_the_busy_share_of_every_cpu() {
         let busy = rates(&at(0, 1_000, 10_000), &at(1_000, 1_800, 13_200), &mut []);
         assert!((busy - 8.0).abs() < 1e-9, "{busy}");
+    }
+
+    #[test]
+    fn lease_credit_covers_only_the_inner_interval() {
+        let mut from = at(10_000, 1, 2);
+        let mut to = at(10_200, 4, 10);
+        from.before.insert("run".into(), 300_000);
+        from.after.insert("run".into(), 600_000);
+        to.before.insert("run".into(), 650_000);
+        to.after.insert("run".into(), 730_000);
+        assert_eq!(lease_rate(&from, &to, "run"), Some(0.25));
+        to.before.insert("run".into(), 599_999);
+        assert_eq!(lease_rate(&from, &to, "run"), None);
     }
 
     #[test]

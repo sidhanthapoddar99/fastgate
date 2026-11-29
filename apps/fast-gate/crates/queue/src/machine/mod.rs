@@ -143,14 +143,18 @@ pub fn usage(dir: &Path) -> Option<Usage> {
     let peak = crate::bounded_io::text(&dir.join("memory.peak"))
         .ok()
         .and_then(|t| parse::count(&t));
-    let cpu_usec = crate::bounded_io::text(&dir.join("cpu.stat"))
-        .ok()
-        .and_then(|t| parse::cpu_usage_usec(&t));
+    let cpu_usec = cpu_usage(dir);
     Some(Usage {
         memory,
         peak,
         cpu_usec,
     })
+}
+
+pub(crate) fn cpu_usage(dir: &Path) -> Option<u64> {
+    crate::bounded_io::text(&dir.join("cpu.stat"))
+        .ok()
+        .and_then(|t| parse::cpu_usage_usec(&t))
 }
 
 fn read(file: &Path) -> fast_gate_diag::Result<String> {

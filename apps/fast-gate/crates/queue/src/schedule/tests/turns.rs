@@ -239,3 +239,48 @@ fn a_sole_run_can_take_its_claim_past_an_outside_waiter() {
     );
     assert_eq!(granted(&p), vec![("nested".into(), 0)], "{p:?}");
 }
+
+#[test]
+fn a_peer_waiting_on_the_same_exclusive_slot_does_not_reserve_the_lane() {
+    let mut m = Machine::fixed(8, 64 * GIB, 64 * GIB);
+    m.busy_threads = 8.0;
+    let exclusive = Slot {
+        count: 1,
+        capacity: 1,
+        per_thread: false,
+    };
+    let mut wide = ticket("wide", "p", Class::Edit, (2, 2), 1, 0);
+    wide.who.priority = Priority::Landing;
+    wide.ask.slots.insert("db".into(), exclusive);
+    let mut narrow = ticket("narrow", "q", Class::Edit, (1, 1), 1, 1);
+    narrow.ask.slots.insert("db".into(), exclusive);
+    let mut limits = budget(&m);
+    limits.lane_threads = 2;
+    let p = plan(&limits, &m, &[], &[waiter(wide, 0), waiter(narrow, 0)], 1);
+    assert_eq!(granted(&p), vec![("wide".into(), 2)], "{p:?}");
+}
+
+#[test]
+fn a_starved_outside_waiter_cannot_hold_a_slot_the_sole_run_needs() {
+    let m = machine();
+    let mut owner = ticket("owner", "p", Class::Suite, (1, 1), 1, 0);
+    owner.ask.alone = true;
+    owner.seq = 1;
+    let slot = Slot {
+        count: 1,
+        capacity: 1,
+        per_thread: false,
+    };
+    let mut outside = ticket("outside", "q", Class::Suite, (1, 1), 1, 0);
+    outside.ask.slots.insert("db".into(), slot);
+    let mut nested = ticket("nested", "p", Class::Suite, (0, 0), 0, STARVED);
+    nested.parent = Some(owner.registration());
+    nested.ask.slots.insert("db".into(), slot);
+    let p = plan_now(
+        &m,
+        &[live(owner, 1)],
+        vec![waiter(outside, 0), waiter(nested, 0)],
+        STARVED,
+    );
+    assert_eq!(granted(&p), vec![("nested".into(), 0)], "{p:?}");
+}

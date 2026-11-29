@@ -294,6 +294,20 @@ impl Room {
         Ok(threads)
     }
 
+    pub fn slots_can_share(&self, a: &Ticket, b: &Ticket) -> bool {
+        a.ask.slots.iter().all(|(name, first)| {
+            let Some(second) = b.ask.slots.get(name) else {
+                return true;
+            };
+            let required = i64::from(first.taken(a.ask.threads_min))
+                + i64::from(second.taken(b.ask.threads_min));
+            required
+                <= self
+                    .slot_free(name, first)
+                    .min(self.slot_free(name, second))
+        })
+    }
+
     /// What is free of the slot `name`, by the smallest capacity any run declared.
     fn slot_free(&self, name: &str, slot: &crate::model::Slot) -> i64 {
         let (used, cap) = self.slots.get(name).copied().unwrap_or((0, i64::MAX));
