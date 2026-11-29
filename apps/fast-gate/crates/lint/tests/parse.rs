@@ -210,8 +210,9 @@ fn typescript_progress_moves_from_diagnostics_to_inventory_once() {
     assert_eq!(report.findings.len(), 1);
     assert_eq!(report.sources.len(), 2);
     for late in ["/p/a.ts(1,1): error TS2322: bad type\n", "  Late detail.\n"] {
-        let output = out(0, &format!("{inventory}{late}"), "");
-        assert!(read(Tool::Tsc, Mode::Check, &output, place()).is_err());
+        let output = out(1, &format!("{first}{inventory}{late}"), "");
+        let error = read(Tool::Tsc, Mode::Check, &output, place()).expect_err("late diagnostic");
+        assert!(error.contains("a diagnostic follows the TypeScript inventory"));
     }
     assert!(
         read(
