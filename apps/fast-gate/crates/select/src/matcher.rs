@@ -9,7 +9,7 @@ use fast_gate_diag::{Diagnostic, codes};
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 
 /// Compiles one glob, or explains why it cannot match a project path.
-fn compile(pattern: &Pattern) -> Result<Glob, Box<Diagnostic>> {
+fn compile(pattern: &Pattern) -> fast_gate_diag::Result<Glob> {
     let bad = |why: String| {
         Box::new(Diagnostic::error(&codes::select::BAD_GLOB, why).at(pattern.source.clone()))
     };

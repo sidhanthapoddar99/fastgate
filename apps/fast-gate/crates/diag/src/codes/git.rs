@@ -8,7 +8,7 @@ pub const NOT_A_REPO: Code = Code {
     title: "the project is not inside a git work tree",
     explain: "Changed paths and tracked files come from git, so the project root must sit inside a git \
 work tree. Run the command from a checkout, or leave out the flag that needs git, such as `--changed`.",
-    next: None,
+    next: Some("git rev-parse --show-toplevel"),
 };
 
 pub const UNKNOWN_REF: Code = Code {
@@ -17,7 +17,7 @@ pub const UNKNOWN_REF: Code = Code {
     title: "the ref names no commit",
     explain: "`--changed <ref>` compares HEAD with a branch, a tag or a commit. git could not resolve the \
 name to a commit here. Check the spelling, or fetch the branch first.",
-    next: None,
+    next: Some("git branch --all"),
 };
 
 pub const NO_MERGE_BASE: Code = Code {
@@ -28,7 +28,7 @@ pub const NO_MERGE_BASE: Code = Code {
 histories share. These two share none, such as two unrelated histories or a shallow clone that stops \
 before the fork, so the changes cannot be known. Deepen a shallow clone with `git fetch --deepen`, or \
 compare with a ref that shares history with HEAD.",
-    next: None,
+    next: Some("git log --oneline --graph --all"),
 };
 
 pub const GIT_FAILED: Code = Code {
@@ -38,7 +38,7 @@ pub const GIT_FAILED: Code = Code {
     explain: "fast-gate runs git as a child process and reads its output. git was not found, or a git \
 command exited with an error, so the changed paths are unknown and nothing is selected from them. The \
 message names the command and git's own error.",
-    next: None,
+    next: Some("git --version"),
 };
 
 pub const PATH_NOT_UTF8: Code = Code {
@@ -47,7 +47,7 @@ pub const PATH_NOT_UTF8: Code = Code {
     title: "git reported a path that is not UTF-8",
     explain: "Selection rules are UTF-8 text, so a path with bytes that are not UTF-8 cannot be matched \
 against them, and guessing its owner could skip a check. Rename the file to a UTF-8 name.",
-    next: None,
+    next: Some("git -c core.quotePath=true status --short"),
 };
 
 pub const ALL: &[&Code] = &[

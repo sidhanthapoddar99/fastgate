@@ -21,7 +21,7 @@ pub struct Ran {
 /// from its folder, as the installed git lists them (`git rev-parse --local-env-vars`): `GIT_DIR`,
 /// `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the rest. A git hook sets some of them for the repository
 /// that runs the hook.
-fn local_vars() -> Result<&'static [String], Box<Diagnostic>> {
+fn local_vars() -> fast_gate_diag::Result<&'static [String]> {
     static VARS: OnceLock<Result<Vec<String>, String>> = OnceLock::new();
     let vars = VARS.get_or_init(|| {
         let out = Command::new("git")
@@ -48,7 +48,7 @@ fn local_vars() -> Result<&'static [String], Box<Diagnostic>> {
 /// `git -C <dir>` with every repository-local variable removed. The project root is the one source
 /// of the repository: a `GIT_DIR` inherited from a hook in another checkout would otherwise make git
 /// read that repository and its index, and the changed paths would be another tree's.
-pub fn command(dir: &Path) -> Result<Command, Box<Diagnostic>> {
+pub fn command(dir: &Path) -> fast_gate_diag::Result<Command> {
     let mut c = Command::new("git");
     for var in local_vars()? {
         c.env_remove(var);
@@ -59,7 +59,7 @@ pub fn command(dir: &Path) -> Result<Command, Box<Diagnostic>> {
 
 /// `git -C <dir> <args>`. An exit code outside `allowed` (0 is always allowed) is an error naming
 /// the command and git's own message.
-pub fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> Result<Ran, Box<Diagnostic>> {
+pub fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> fast_gate_diag::Result<Ran> {
     let shown = format!("git {}", args.join(" "));
     let out: Output = command(dir)?.args(args).output().map_err(|e| {
         fail(
@@ -89,7 +89,7 @@ pub fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> Result<Ran, Box<Diagno
 
 /// NUL-separated paths as UTF-8 strings. A path that is not UTF-8 is an error, because no rule can
 /// be matched against it with certainty.
-pub fn nul_paths(bytes: &[u8]) -> Result<Vec<String>, Box<Diagnostic>> {
+pub fn nul_paths(bytes: &[u8]) -> fast_gate_diag::Result<Vec<String>> {
     bytes
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())

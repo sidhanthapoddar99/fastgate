@@ -6,7 +6,7 @@
 
 mod run;
 
-use fast_gate_diag::{Diagnostic, codes};
+use fast_gate_diag::codes;
 use run::{fail, git, line, nul_paths};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ pub struct Changed {
 
 impl Repo {
     /// The git work tree that holds `root`.
-    pub fn open(root: &Path) -> Result<Self, Box<Diagnostic>> {
+    pub fn open(root: &Path) -> fast_gate_diag::Result<Self> {
         let out = git(
             root,
             &["rev-parse", "--show-toplevel", "--show-prefix"],
@@ -61,7 +61,7 @@ impl Repo {
     }
 
     /// The merge base of `reference` and HEAD.
-    pub fn merge_base(&self, reference: &str) -> Result<String, Box<Diagnostic>> {
+    pub fn merge_base(&self, reference: &str) -> fast_gate_diag::Result<String> {
         let spec = format!("{reference}^{{commit}}");
         let resolved = git(
             &self.top,
@@ -98,7 +98,7 @@ impl Repo {
         &self,
         reference: &str,
         skip_untracked: impl Fn(&str) -> bool,
-    ) -> Result<Changed, Box<Diagnostic>> {
+    ) -> fast_gate_diag::Result<Changed> {
         let base = self.merge_base(reference)?;
         let diff = [
             "diff",
@@ -142,7 +142,7 @@ impl Repo {
     }
 
     /// Every file git tracks under the project root, relative to it, sorted.
-    pub fn tracked(&self) -> Result<Vec<String>, Box<Diagnostic>> {
+    pub fn tracked(&self) -> fast_gate_diag::Result<Vec<String>> {
         let all = nul_paths(&git(&self.top, &["ls-files", "-z"], &[])?.stdout)?;
         let mut paths: Vec<String> = all
             .iter()

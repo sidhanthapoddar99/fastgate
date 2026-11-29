@@ -1,5 +1,133 @@
 //! Codes for the home area: `FG5000` to `FG5999`. Add each new code to `ALL`.
 
-use crate::Code;
+use crate::{Code, ExitClass};
 
-pub const ALL: &[&Code] = &[];
+pub const EMPTY_HOME: Code = Code {
+    id: "FG5001",
+    exit: ExitClass::Usage,
+    title: "FASTGATE_HOME is set but empty",
+    explain: "`FASTGATE_HOME` moves the home, the folder every fast-gate process on the machine shares. \
+It is set to nothing, which is most often a variable a script meant to fill, so fast-gate does not \
+guess between the default and some other folder. Set it to a folder, such as \
+`FASTGATE_HOME=/var/tmp/fastgate`, or unset it to use `~/.fastgate`. A relative path is taken \
+from the folder fast-gate starts in.",
+    next: Some("fast-gate help home-folder"),
+};
+
+pub const NO_HOME: Code = Code {
+    id: "FG5002",
+    exit: ExitClass::Usage,
+    title: "no home folder could be found",
+    explain: "fast-gate keeps its home in `$FASTGATE_HOME`, else in `$HOME/.fastgate`. `FASTGATE_HOME` \
+is unset and `HOME` is unset or relative, or `FASTGATE_HOME` is relative and the current folder cannot \
+be read, so there is no place to keep shared state. Set `FASTGATE_HOME` to an absolute path.",
+    next: Some("fast-gate help home-folder"),
+};
+
+pub const NEWER_HOME: Code = Code {
+    id: "FG5003",
+    exit: ExitClass::CouldNotRun,
+    title: "the home was written by a newer fast-gate",
+    explain: "The home's `VERSION` file names a state format newer than this fast-gate knows. Formats \
+only move forward, so this version cannot read it safely, and it writes nothing there. Use the newer \
+fast-gate, or point `FASTGATE_HOME` at another folder for this one.",
+    next: Some("fast-gate --version"),
+};
+
+pub const BAD_VERSION_FILE: Code = Code {
+    id: "FG5004",
+    exit: ExitClass::CouldNotRun,
+    title: "the home's VERSION file is not valid",
+    explain: "`VERSION` holds one positive whole number, the state format, and at most one newline. \
+This one holds something else, so fast-gate cannot tell which format the home is in, and it writes \
+nothing there. To keep working while you look into it, point `FASTGATE_HOME` at a fresh folder. To \
+repair the home, restore a `VERSION` that names the format the home was written in; \
+`fast-gate home status` shows the format this fast-gate writes.",
+    next: Some("fast-gate home status"),
+};
+
+pub const VERSION_NOT_FILE: Code = Code {
+    id: "FG5007",
+    exit: ExitClass::CouldNotRun,
+    title: "the home's VERSION is not a regular file",
+    explain: "`VERSION` must be a plain file in the home. It is a link, a folder, a pipe or a device, \
+so fast-gate does not read it: a link could point anywhere, and a pipe could block. It writes nothing \
+to the home. Point `FASTGATE_HOME` at a fresh folder to keep working, and replace the entry with a \
+plain file that names the home's format.",
+    next: Some("fast-gate home status"),
+};
+
+pub const HOME_IO: Code = Code {
+    id: "FG5005",
+    exit: ExitClass::CouldNotRun,
+    title: "the home could not be read or written",
+    explain: "A file or folder in the home could not be created, read or replaced. The message names \
+the path and the operating system's reason, such as a full disk or a missing permission. Whatever \
+needed that file did not run.",
+    next: Some("fast-gate home status"),
+};
+
+pub const BAD_PROJECT_ID: Code = Code {
+    id: "FG5006",
+    exit: ExitClass::Usage,
+    title: "a project ID is not valid",
+    explain: "A project ID names the project's folders in the home, `cache/<id>/` and `runs/<id>/`. It \
+is 1 to 64 ASCII letters, digits, `-`, `_` and `.`, starts with a letter or a digit, and is not `.` or \
+`..`, so it is one folder name on every system.",
+    next: Some("fast-gate help home-folder"),
+};
+
+pub const WRONG_KIND: Code = Code {
+    id: "FG5008",
+    exit: ExitClass::CouldNotRun,
+    title: "a home entry is not what the layout says",
+    explain: "Each entry in the home is a file or a folder, as `fast-gate help home-folder` lists. This one \
+is the other kind, or a link that points nowhere, so its owner cannot use it, and fast-gate does not \
+guess. Point `FASTGATE_HOME` at a fresh folder to keep working, and move the entry aside to repair \
+the home.",
+    next: Some("fast-gate help home-folder"),
+};
+
+pub const STORE_OPEN: Code = Code {
+    id: "FG5010",
+    exit: ExitClass::CouldNotRun,
+    title: "the store could not be opened",
+    explain: "`store.sqlite` in the home could not be opened or set up, for example because the disk \
+is full, the file is not an SQLite database, or another process held its lock past the wait. Nothing \
+was read from it or written to it.",
+    next: Some("fast-gate home status"),
+};
+
+pub const NEWER_STORE: Code = Code {
+    id: "FG5011",
+    exit: ExitClass::CouldNotRun,
+    title: "the store was written by a newer fast-gate",
+    explain: "The store's schema version is newer than this fast-gate knows. The schema only moves \
+forward, so this version cannot use it safely and writes nothing to it. Use the newer fast-gate, or \
+point `FASTGATE_HOME` at another folder for this one.",
+    next: Some("fast-gate --version"),
+};
+
+pub const STORE_WRITE: Code = Code {
+    id: "FG5012",
+    exit: ExitClass::CouldNotRun,
+    title: "a write to the store failed",
+    explain: "A batch of writes to `store.sqlite` failed and was rolled back whole, so the store holds \
+none of it. The message names SQLite's reason. A lock held past the wait means many processes wrote \
+at once; run the command again.",
+    next: Some("fast-gate home status"),
+};
+
+pub const ALL: &[&Code] = &[
+    &EMPTY_HOME,
+    &NO_HOME,
+    &NEWER_HOME,
+    &BAD_VERSION_FILE,
+    &VERSION_NOT_FILE,
+    &HOME_IO,
+    &BAD_PROJECT_ID,
+    &WRONG_KIND,
+    &STORE_OPEN,
+    &NEWER_STORE,
+    &STORE_WRITE,
+];

@@ -1,0 +1,123 @@
+//! The home's layout: each entry, what it holds and the one crate that writes it. A crate writes
+//! only inside the entries it owns, and asks [`Area::path`] for their paths, so a path is spelt once.
+//!
+//! Large build caches stay beside each project, never here, because Cargo and the other build tools
+//! expect them there and a slot's warm build is only valid at its own path.
+
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+/// The file that holds the home's state format.
+pub const VERSION_FILE: &str = "VERSION";
+
+/// What an entry is on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    File,
+    Dir,
+    /// A folder that holds one subfolder per project, named by its project ID.
+    PerProject,
+}
+
+/// One entry in the home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Area {
+    Config,
+    Store,
+    Cache,
+    Queue,
+    Runs,
+    Tools,
+    Db,
+}
+
+impl Area {
+    pub const ALL: [Area; 7] = [
+        Self::Config,
+        Self::Store,
+        Self::Cache,
+        Self::Queue,
+        Self::Runs,
+        Self::Tools,
+        Self::Db,
+    ];
+
+    /// The entry's name inside the home.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Config => "config.toml",
+            Self::Store => "store.sqlite",
+            Self::Cache => "cache",
+            Self::Queue => "queue",
+            Self::Runs => "runs",
+            Self::Tools => "tools",
+            Self::Db => "db",
+        }
+    }
+
+    pub const fn kind(self) -> Kind {
+        match self {
+            Self::Config | Self::Store => Kind::File,
+            Self::Cache | Self::Runs => Kind::PerProject,
+            Self::Queue | Self::Tools | Self::Db => Kind::Dir,
+        }
+    }
+
+    /// The crate that writes this entry. A crate named here that does not exist yet arrives in a
+    /// later stage, and until then nothing writes the entry.
+    pub const fn owner(self) -> &'static str {
+        match self {
+            Self::Config => "fast-gate-config",
+            Self::Store => "fast-gate-home",
+            Self::Cache => "fast-gate-cache",
+            Self::Queue => "fast-gate-sched",
+            Self::Runs => "fast-gate-runner",
+            Self::Tools => "fast-gate-runner",
+            Self::Db => "fast-gate-db",
+        }
+    }
+
+    /// One line about what the entry holds.
+    pub const fn holds(self) -> &'static str {
+        match self {
+            Self::Config => {
+                "machine settings: the reserve, cache and log sizes, default tool versions"
+            }
+            Self::Store => "timings, the cache index and audits, in SQLite (WAL mode)",
+            Self::Cache => "cached result records and logs, one folder per project",
+            Self::Queue => "reserve tokens and queue state",
+            Self::Runs => "run records and logs, one folder per project",
+            Self::Tools => "the runners and linters fast-gate installs",
+            Self::Db => "each test database server's state, one folder per server",
+        }
+    }
+
+    /// Whether the home creates this entry on first use. Files are written by their owners.
+    pub const fn created_with_home(self) -> bool {
+        !matches!(self.kind(), Kind::File)
+    }
+
+    /// The entry's path in the home at `root`.
+    pub fn path(self, root: &Path) -> PathBuf {
+        root.join(self.name())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn every_entry_has_one_unique_name_an_owner_and_a_purpose() {
+        let mut names = BTreeSet::new();
+        for area in Area::ALL {
+            assert!(names.insert(area.name()), "{} twice", area.name());
+            assert!(area.owner().starts_with("fast-gate-"));
+            assert!(!area.holds().is_empty());
+            assert_ne!(area.name(), VERSION_FILE);
+        }
+    }
+}

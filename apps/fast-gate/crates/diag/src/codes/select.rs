@@ -15,7 +15,7 @@ as in `apps/**` or `**/README.md`. A glob is relative to the project root, so it
 `./` or hold a `..` component, because such a glob never matches a changed path. A shell `case` star \
 crosses folders; port `docker/compose*.yaml` as `docker/compose*.yaml` and `docker/compose*/**/*.yaml` \
 when both were meant.",
-    next: Some("fast-gate check"),
+    next: Some("fast-gate help selection"),
 };
 
 pub const UNKNOWN_NAME: Code = Code {
@@ -25,7 +25,7 @@ pub const UNKNOWN_NAME: Code = Code {
     explain: "A name in a rule's `owner`, or in `reaches`, `selects` or `covered-by`, must be a declared \
 `[target.<name>]` or `[group.<name>]`, or `@default`, which stands for every default target. A name that \
 refers to nothing would drop the targets it was meant to reach. The message lists the names declared.",
-    next: Some("fast-gate check"),
+    next: Some("fast-gate help selection"),
 };
 
 pub const NAME_CLASH: Code = Code {
@@ -34,7 +34,7 @@ pub const NAME_CLASH: Code = Code {
     title: "a name is both a target and a group, or is reserved",
     explain: "A target and a group share one namespace, because `owner` and `reaches` name either kind. \
 `@default` is reserved for every default target. Rename one of the two.",
-    next: Some("fast-gate check"),
+    next: Some("fast-gate help selection"),
 };
 
 pub const BAD_COVER: Code = Code {
@@ -44,7 +44,7 @@ pub const BAD_COVER: Code = Code {
     explain: "`covered-by` names other targets whose run does this target's work too. Each name must be \
 a target, not a group or `@default`, and not the target itself. The covering relation cannot loop, \
 because then no target in the loop could be judged covered.",
-    next: Some("fast-gate check"),
+    next: Some("fast-gate help selection"),
 };
 
 pub const OWNS_OVERLAP: Code = Code {
@@ -55,7 +55,7 @@ pub const OWNS_OVERLAP: Code = Code {
 two of those rules match one path, the order between them was never written down, so fast-gate cannot \
 know which owner is meant. Narrow one `owns`, or write an explicit `[[rule]]` for the path, which comes \
 first.",
-    next: Some("fast-gate plan --explain <path>"),
+    next: Some("fast-gate help selection"),
 };
 
 pub const RULE_MATCHES_NOTHING: Code = Code {
@@ -65,7 +65,7 @@ pub const RULE_MATCHES_NOTHING: Code = Code {
     explain: "No file git tracks under the project root matches the rule. The rule may be stale, after a \
 move or a deletion, or its glob may be wrong, such as `*` where `**` was meant. A rule kept for files not \
 yet written is fine; the warning never changes the exit code.",
-    next: Some("fast-gate check"),
+    next: Some("fast-gate help selection"),
 };
 
 pub const RULE_NEVER_WINS: Code = Code {
@@ -75,7 +75,7 @@ pub const RULE_NEVER_WINS: Code = Code {
     explain: "Rules are tried in order and the first match takes a path. Every tracked file this rule \
 matches is taken by an earlier rule, so the rule decides nothing today. Move it above the rule that takes \
 its files, or delete it. The notes name the earlier rule for an example file.",
-    next: Some("fast-gate plan --explain <path>"),
+    next: Some("fast-gate help selection"),
 };
 
 pub const FILE_UNOWNED: Code = Code {
@@ -84,7 +84,7 @@ pub const FILE_UNOWNED: Code = Code {
     title: "a tracked file matches no rule",
     explain: "A change to a path no rule matches runs every default target, because a guess would be \
 worse than a full run. Give the file an owner, or an `ignore = true` rule when no check reads it.",
-    next: Some("fast-gate plan --explain <path>"),
+    next: Some("fast-gate help selection"),
 };
 
 pub const ALL: &[&Code] = &[

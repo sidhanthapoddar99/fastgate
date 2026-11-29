@@ -1,0 +1,27 @@
+JSON output
+
+Every command takes --json. It then prints one JSON document on stdout and nothing else: every
+diagnostic is inside the document, so stdout and stderr merged still parse. Without --json, output
+is text, whether piped or not; fast-gate never switches format on its own.
+
+Every document starts with the same envelope:
+
+  schema_version   the document shape's version, now 1
+  command          the command path, such as "config show"
+  ok               true only when exit_code is 0
+  exit_code        the process exit code
+  diagnostics      each error and warning: code, severity, exit_class, title, cause, location,
+                   next, notes, and `rendered`, the text form
+  next             commands that usually follow
+
+The command's own fields sit beside the envelope. An error is the document itself, with ok: false.
+Fields are only ever added: ignore fields and enum values you do not know. A removed or renamed field
+raises schema_version.
+
+`fast-gate schema explain` prints the JSON Schema of `fast-gate explain --json`, and
+`fast-gate help --json` prints the whole command catalog. `fast-gate --version --json` is a document
+too, with `program` and `version`.
+
+Related:
+  fast-gate schema           the commands that have a schema
+  fast-gate help --json      every command, flag, default and example

@@ -105,7 +105,7 @@ None: the product has no frontend.
 | Config | `.env` from `.env.template` |
 | Dev | mise, jq 1.8.2 |
 
-Additions to the stack list, with the reason: clap, because the binary needs an argument parser from its first line; cargo-nextest, the runner fast-gate itself drives for Rust.
+Additions to the stack list, with the reason: clap, because the binary needs an argument parser from its first line; cargo-nextest, the runner fast-gate itself drives for Rust. Crates added with the command line and the home, each declared once in `[workspace.dependencies]`: serde_json, for every `--json` document; strsim, for the closest name to a typo; rusqlite with bundled SQLite, for the home's store, so no system library version matters; sha2, for derived project IDs; tempfile, for atomic writes in the home's own folders; libc, for opening `VERSION` without following a link or blocking on a pipe; jsonschema, a test-only dependency that checks each document against its schema.
 
 ## Commands
 

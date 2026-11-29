@@ -95,7 +95,7 @@ pub fn explain(compiled: &Compiled, path: &str) -> Result<Plan, Vec<Diagnostic>>
 
 /// One path's fate and readers. Two `owns` rules matching the path is an error, because the order
 /// between them was never written down.
-pub fn trace(compiled: &Compiled, path: &str) -> Result<PathTrace, Box<Diagnostic>> {
+pub fn trace(compiled: &Compiled, path: &str) -> fast_gate_diag::Result<PathTrace> {
     let model = compiled.model();
     let readers = compiled
         .readers(path)

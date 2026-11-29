@@ -1,0 +1,138 @@
+//! The frame every command runs in: it parses the command line, runs the command, prints its
+//! outcome as text or one JSON document, maps it to the exit code, and catches panics.
+
+pub mod catalog;
+mod crash;
+pub mod emit;
+pub mod exits;
+mod panic;
+pub mod spec;
+pub mod suggest;
+pub mod tree;
+pub mod usage_error;
+
+use clap::ArgMatches;
+use clap::error::ErrorKind;
+use emit::Printed;
+use fast_gate_diag::{Diagnostic, codes::cli as code};
+use spec::{Ctx, Failure};
+use std::ffi::OsString;
+
+/// Runs fast-gate with this process's arguments and returns its exit code.
+pub fn main() -> std::process::ExitCode {
+    let args: Vec<OsString> = std::env::args_os().collect();
+    panic::set_json(wants_json(&args));
+    panic::install();
+    let (printed, panics) = panic::guard(|| invoke(&args));
+    let printed = match printed {
+        Some(p) if panics.is_empty() => p,
+        _ => emit::failed(panic::json(), "", &panics, exits::PANIC_EXIT),
+    };
+    crash::late();
+    std::process::ExitCode::from(emit::write(&printed))
+}
+
+/// `--json` before `--`, read from the raw arguments. Only a command line the parser refuses, and a
+/// panic before parsing ends, use it; a parsed command line takes `--json` from the parser.
+fn wants_json(args: &[OsString]) -> bool {
+    args.iter()
+        .skip(1)
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--json")
+}
+
+fn invoke(args: &[OsString]) -> Printed {
+    let root = tree::tree();
+    let words: Vec<String> = args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    match root.clone().try_get_matches_from(args) {
+        Ok(m) => {
+            let json = leaf(&m).get_flag("json");
+            panic::set_json(json);
+            dispatch(&root, &m, json)
+        }
+        Err(e) => {
+            let path = tree::path_in_args(&root, &words);
+            parse_error(&root, &e, &path, &words, panic::json())
+        }
+    }
+}
+
+fn dispatch(root: &clap::Command, m: &ArgMatches, json: bool) -> Printed {
+    let Some((name, sub)) = m.subcommand() else {
+        return bare(root, json);
+    };
+    if name == crash::NAME {
+        return emit::result(json, name, Ok(crash::run(sub)));
+    }
+    let Some(spec) = crate::commands::ALL.iter().find(|s| s.name == name) else {
+        let d = Diagnostic::error(
+            &code::INTERNAL,
+            format!("the parser knows `{name}` but no module runs it"),
+        );
+        return emit::failed(json, name, &[d], 3);
+    };
+    let ctx = Ctx {
+        json,
+        path: leaf_path(name, sub),
+        root,
+    };
+    let command = ctx.path.join(" ");
+    emit::result(json, &command, (spec.run)(&ctx, sub))
+}
+
+/// The matches of the deepest subcommand.
+fn leaf(mut m: &ArgMatches) -> &ArgMatches {
+    while let Some((_, sub)) = m.subcommand() {
+        m = sub;
+    }
+    m
+}
+
+/// The command path the matches reach, such as `["config", "show"]`.
+fn leaf_path(name: &str, mut m: &ArgMatches) -> Vec<String> {
+    let mut path = vec![name.to_owned()];
+    while let Some((sub, sub_m)) = m.subcommand() {
+        path.push(sub.to_owned());
+        m = sub_m;
+    }
+    path
+}
+
+/// `fast-gate` with no command: the short help, and exit 2, because a gate that calls fast-gate with
+/// an empty command must fail, not pass.
+fn bare(root: &clap::Command, json: bool) -> Printed {
+    let d = Diagnostic::error(&code::MISSING_COMMAND, "`fast-gate` needs a command")
+        .next("fast-gate --help");
+    let mut printed = emit::failed(json, "", &[d], 2);
+    if !json {
+        printed.stdout = root.clone().render_help().to_string();
+    }
+    printed
+}
+
+fn parse_error(
+    root: &clap::Command,
+    e: &clap::Error,
+    path: &[String],
+    words: &[String],
+    json: bool,
+) -> Printed {
+    match e.kind() {
+        ErrorKind::DisplayHelp if json => {
+            emit::result(true, "help", crate::commands::help::entry_for(root, path))
+        }
+        ErrorKind::DisplayVersion => emit::version(json),
+        ErrorKind::DisplayHelp => emit::result(
+            false,
+            "",
+            Ok(spec::Outcome::new().text(e.render().to_string())),
+        ),
+        _ => {
+            let d = usage_error::diagnostic(e, path, words);
+            emit::result(json, &path.join(" "), Err(Failure::from(d)))
+        }
+    }
+}
