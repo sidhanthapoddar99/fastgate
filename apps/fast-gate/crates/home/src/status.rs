@@ -5,7 +5,7 @@
 use crate::layout::{Area, Kind};
 use crate::locate::{Located, Source};
 use crate::store::{MIGRATIONS, Store};
-use crate::version::{self, STATE_FORMAT};
+use crate::version::{self, Version};
 use fast_gate_diag::{Diagnostic, Location, Result, codes::home as code};
 use serde::Serialize;
 use std::io::ErrorKind;
@@ -16,10 +16,10 @@ pub struct Status {
     pub path: PathBuf,
     pub source: Source,
     pub exists: bool,
-    /// The format in `VERSION`, or `None` before first use.
-    pub version: Option<u32>,
-    /// The newest format this build knows.
-    pub known_version: u32,
+    /// The two numbers in `VERSION`, or `None` before first use.
+    pub version: Option<Version>,
+    /// What this build writes.
+    pub this_build: Version,
     /// The store's schema version, or `None` before the store exists.
     pub store_schema: Option<u32>,
     pub entries: Vec<Entry>,
@@ -122,7 +122,7 @@ pub fn status(located: &Located) -> Result<Status> {
         source: located.source,
         exists,
         version,
-        known_version: STATE_FORMAT,
+        this_build: Version::OURS,
         store_schema,
         entries,
     })
@@ -197,7 +197,7 @@ mod tests {
             .map(|e| e.expect("e").file_name())
             .collect();
         let s = status(&l).expect("status");
-        assert_eq!(s.version, Some(STATE_FORMAT));
+        assert_eq!(s.version, Some(Version::OURS));
         assert_eq!(state_of(&s, "cache").state, State::Present);
         assert_eq!(state_of(&s, "store.sqlite").state, State::Absent);
         let after: Vec<_> = std::fs::read_dir(&l.path)

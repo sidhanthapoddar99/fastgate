@@ -29,17 +29,33 @@ fn an_empty_fastgate_home_exits_2() {
 }
 
 #[test]
-fn a_relative_fastgate_home_is_taken_from_the_start_folder() {
+fn a_relative_or_tilde_fastgate_home_exits_2() {
     let s = Sample::new();
-    let out = s.run_env(
-        &["home", "status", "--json"],
-        &[("FASTGATE_HOME", "rel/fg")],
-    );
+    for value in ["rel/fg", "~/fg"] {
+        let out = s.run_env(&["home", "status"], &[("FASTGATE_HOME", value)]);
+        assert_eq!(code(&out), 2, "{value}");
+        assert!(
+            stderr(&out).starts_with("error[FG5009]: "),
+            "{}",
+            stderr(&out)
+        );
+    }
+}
+
+#[test]
+fn unset_fastgate_home_uses_home_and_creates_nothing() {
+    let s = Sample::new();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+        .args(["home", "status", "--json"])
+        .current_dir(s.dir.path())
+        .env_clear()
+        .env("HOME", s.home.path())
+        .output()
+        .expect("runs");
     assert_eq!(code(&out), 0);
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    let path = std::path::PathBuf::from(doc["home"]["path"].as_str().expect("path"));
-    assert!(path.is_absolute(), "{}", path.display());
-    assert!(path.ends_with("rel/fg"), "{}", path.display());
+    assert_eq!(doc["home"]["source"], "default");
+    assert!(!s.home.path().join(".fastgate").exists());
 }
 
 #[test]
@@ -47,10 +63,10 @@ fn a_newer_home_is_a_warning_in_status() {
     let s = Sample::new();
     let root = s.home.path().join("fastgate");
     std::fs::create_dir_all(&root).expect("mkdir");
-    std::fs::write(root.join("VERSION"), "99\n").expect("write");
+    std::fs::write(root.join("VERSION"), "99 99\n").expect("write");
     let (doc, out) = s.json(&["home", "status"]);
     assert_eq!(code(&out), 0);
-    assert_eq!(doc["home"]["version"], 99);
+    assert_eq!(doc["home"]["version"]["written"], 99);
     assert_eq!(doc["diagnostics"][0]["code"], "FG5003");
     assert_eq!(doc["diagnostics"][0]["severity"], "warning");
 }

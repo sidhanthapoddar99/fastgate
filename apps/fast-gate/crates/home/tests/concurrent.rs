@@ -79,8 +79,8 @@ fn writer(root: &Path, n: u32) {
     let mut store = Store::open(&home).expect("the store opens");
     for round in 0..ROUNDS {
         let bytes = payload(n, round);
-        atomic::write(&dir.join(format!("writer-{n}.bin")), &bytes).expect("own file");
-        atomic::write(&dir.join("shared.bin"), &bytes).expect("shared file");
+        let _ = atomic::write(&dir.join(format!("writer-{n}.bin")), &bytes).expect("own file");
+        let _ = atomic::write(&dir.join("shared.bin"), &bytes).expect("shared file");
         store
             .batch(|tx| {
                 for row in 0..ROWS {
@@ -100,7 +100,7 @@ fn writer(root: &Path, n: u32) {
 fn victim(root: &Path) {
     let home = home_at(root);
     let path = project_dir(&home).join("victim.bin");
-    atomic::write(&path, &payload(99, 0)).expect("first version");
+    let _ = atomic::write(&path, &payload(99, 0)).expect("first version");
     let mut store = Store::open(&home).expect("the store opens");
     let _never = store.batch(|tx| {
         for row in 0..VICTIM_ROWS {

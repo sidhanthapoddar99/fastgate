@@ -16,4 +16,4 @@ pub use locate::{DEFAULT_DIR, DEFAULT_TEXT, HOME_ENV, Located, Source, locate, l
 pub use project::ProjectId;
 pub use status::{Entry, State, Status, status};
 pub use store::Store;
-pub use version::STATE_FORMAT;
+pub use version::{OLDEST_USABLE, STATE_FORMAT, Version};

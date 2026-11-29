@@ -9,8 +9,7 @@ pub const EMPTY_HOME: Code = Code {
     explain: "`FASTGATE_HOME` moves the home, the folder every fast-gate process on the machine shares. \
 It is set to nothing, which is most often a variable a script meant to fill, so fast-gate does not \
 guess between the default and some other folder. Set it to a folder, such as \
-`FASTGATE_HOME=/var/tmp/fastgate`, or unset it to use `~/.fastgate`. A relative path is taken \
-from the folder fast-gate starts in.",
+`FASTGATE_HOME=/var/tmp/fastgate`, or unset it to use `~/.fastgate`.",
     next: Some("fast-gate help home-folder"),
 };
 
@@ -19,18 +18,55 @@ pub const NO_HOME: Code = Code {
     exit: ExitClass::Usage,
     title: "no home folder could be found",
     explain: "fast-gate keeps its home in `$FASTGATE_HOME`, else in `$HOME/.fastgate`. `FASTGATE_HOME` \
-is unset and `HOME` is unset or relative, or `FASTGATE_HOME` is relative and the current folder cannot \
-be read, so there is no place to keep shared state. Set `FASTGATE_HOME` to an absolute path.",
+is unset, and `HOME` is relative or no home folder is known for this user, so there is no place to \
+keep shared state. Set `FASTGATE_HOME` to an absolute path.",
     next: Some("fast-gate help home-folder"),
+};
+
+pub const RELATIVE_HOME: Code = Code {
+    id: "FG5009",
+    exit: ExitClass::Usage,
+    title: "FASTGATE_HOME is not an absolute path",
+    explain: "Every fast-gate process on the machine must find the same home. A relative \
+`FASTGATE_HOME` would name a different folder from each start folder and split the cache and the \
+reserve between them, so it is refused. A value starting with `~` is refused too: a shell expands \
+`~` only at the start of an unquoted word, so this one reached fast-gate unexpanded. Write the full \
+path, such as `FASTGATE_HOME=$HOME/.fastgate-ci`.",
+    next: Some("fast-gate help home-folder"),
+};
+
+pub const UNKNOWN_STATE: Code = Code {
+    id: "FG5013",
+    exit: ExitClass::CouldNotRun,
+    title: "the home holds state but no VERSION",
+    explain: "A home with no `VERSION` is new only when it is empty or holds just `config.toml`. This \
+one holds other entries, so it was written by something fast-gate cannot identify, or its `VERSION` \
+was lost, and fast-gate does not guess the format. It writes nothing there. To keep working, point \
+`FASTGATE_HOME` at a fresh folder; to repair the home, restore a `VERSION` that names the format it \
+was written in.",
+    next: Some("fast-gate home status"),
+};
+
+pub const OPEN_TO_OTHERS: Code = Code {
+    id: "FG5014",
+    exit: ExitClass::CouldNotRun,
+    title: "other users can read or write the home",
+    explain: "The home holds logs, run records and the store, which can name private paths and \
+output. fast-gate creates it readable by its owner only (mode 0700). This one gives other users \
+access, so they can read it or, worse, change what fast-gate trusts. Run \
+`chmod -R go-rwx` on the home folder.",
+    next: Some("fast-gate home status"),
 };
 
 pub const NEWER_HOME: Code = Code {
     id: "FG5003",
     exit: ExitClass::CouldNotRun,
-    title: "the home was written by a newer fast-gate",
-    explain: "The home's `VERSION` file names a state format newer than this fast-gate knows. Formats \
-only move forward, so this version cannot read it safely, and it writes nothing there. Use the newer \
-fast-gate, or point `FASTGATE_HOME` at another folder for this one.",
+    title: "the home needs a newer fast-gate",
+    explain: "The home's `VERSION` names two formats: the one it was written in and the oldest that can \
+still use it. A newer fast-gate made a change this one cannot follow, so the oldest usable format is \
+newer than this fast-gate, and it writes nothing there. Use the newer fast-gate, or point \
+`FASTGATE_HOME` at another folder for this one. A home written in a newer format that this one can \
+still use is only a warning in `fast-gate home status`.",
     next: Some("fast-gate --version"),
 };
 
@@ -38,8 +74,9 @@ pub const BAD_VERSION_FILE: Code = Code {
     id: "FG5004",
     exit: ExitClass::CouldNotRun,
     title: "the home's VERSION file is not valid",
-    explain: "`VERSION` holds one positive whole number, the state format, and at most one newline. \
-This one holds something else, so fast-gate cannot tell which format the home is in, and it writes \
+    explain: "`VERSION` holds two positive whole numbers separated by one space, the format the home \
+was written in and the oldest format that can still use it, and at most one newline; the second is \
+never larger than the first. This one holds something else, so fast-gate cannot tell which format the home is in, and it writes \
 nothing there. To keep working while you look into it, point `FASTGATE_HOME` at a fresh folder. To \
 repair the home, restore a `VERSION` that names the format the home was written in; \
 `fast-gate home status` shows the format this fast-gate writes.",
@@ -120,6 +157,9 @@ at once; run the command again.",
 
 pub const ALL: &[&Code] = &[
     &EMPTY_HOME,
+    &RELATIVE_HOME,
+    &UNKNOWN_STATE,
+    &OPEN_TO_OTHERS,
     &NO_HOME,
     &NEWER_HOME,
     &BAD_VERSION_FILE,

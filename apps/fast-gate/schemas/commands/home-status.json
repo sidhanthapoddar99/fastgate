@@ -15,7 +15,7 @@
             "source",
             "exists",
             "version",
-            "known_version",
+            "this_build",
             "entries",
             "store_schema"
           ],
@@ -33,15 +33,28 @@
               "type": "boolean"
             },
             "version": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "minimum": 1
-            },
-            "known_version": {
-              "type": "integer",
-              "minimum": 1
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "written",
+                    "oldest"
+                  ],
+                  "properties": {
+                    "written": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "oldest": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "entries": {
               "type": "array",
@@ -90,6 +103,23 @@
                 "null"
               ],
               "minimum": 1
+            },
+            "this_build": {
+              "type": "object",
+              "required": [
+                "written",
+                "oldest"
+              ],
+              "properties": {
+                "written": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "oldest": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
             }
           }
         }

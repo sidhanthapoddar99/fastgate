@@ -50,7 +50,7 @@ pub const SPEC: Spec = Spec {
     ],
     env: &[EnvVar {
         name: fast_gate_home::HOME_ENV,
-        meaning: "the home folder; an empty value is an error, a relative one is taken from the start folder",
+        meaning: "the home folder, an absolute path; an empty, relative or `~` value is an error",
         default: Some(fast_gate_home::DEFAULT_TEXT),
     }],
 };
@@ -81,13 +81,14 @@ fn status() -> Result<Outcome, Failure> {
     let located = fast_gate_home::locate()?;
     let s = fast_gate_home::status(&located)?;
     let mut outcome = Outcome::new().text(text(&s)).diagnostics(s.problems());
-    if let Some(v) = s.version.filter(|v| *v > s.known_version) {
+    if let Some(v) = s.version.filter(|v| !v.usable_by(s.this_build)) {
         outcome = outcome.diagnostic(Diagnostic::warning(
             &code::NEWER_HOME,
             format!(
-                "{} is in state format {v}; this fast-gate knows formats up to {}",
+                "{} needs state format {} or newer; this fast-gate writes format {}",
                 s.path.display(),
-                s.known_version
+                v.oldest,
+                s.this_build.written
             ),
         ));
     }
@@ -102,7 +103,10 @@ fn text(s: &Status) -> String {
     let state = match (s.exists, s.version) {
         (false, _) => "not created yet; the first command that writes state creates it".to_owned(),
         (true, None) => "no VERSION file yet".to_owned(),
-        (true, Some(v)) => format!("state format {v}"),
+        (true, Some(v)) => format!(
+            "state format {}, usable by format {} and newer; this fast-gate writes {}",
+            v.written, v.oldest, s.this_build.written
+        ),
     };
     let store = match s.store_schema {
         Some(v) => format!("schema version {v}"),

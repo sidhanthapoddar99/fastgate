@@ -1,5 +1,7 @@
-//! The home's `VERSION` file: the state format, one positive whole number and at most one newline.
-//! Formats only move forward; a home in a newer format than this build knows is never written to.
+//! The home's `VERSION` file: two positive whole numbers, the state format the home was written in
+//! and the oldest format that can still use it, separated by one space, with at most one newline.
+//! An additive change raises only the first, so older builds keep working; a build refuses only a
+//! home whose oldest usable format is newer than it.
 //!
 //! The file is read with care, because the home is shared and may hold anything: only a regular file
 //! is opened, never through a link and never blocking on a pipe; at most a few bytes are read; and a
@@ -11,11 +13,41 @@ use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::path::Path;
 
-/// The state format this build reads and writes.
+/// The state format this build writes.
 pub const STATE_FORMAT: u32 = 1;
 
-/// The most bytes a valid file holds: ten digits and a newline.
-const MAX_BYTES: u64 = 11;
+/// The oldest format that can use a home this build writes. It rises only with a breaking change.
+pub const OLDEST_USABLE: u32 = 1;
+
+/// The most bytes a valid file holds: two ten-digit numbers, a space and a newline.
+const MAX_BYTES: u64 = 22;
+
+/// The two numbers of a `VERSION` file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Version {
+    /// The format the home was written in.
+    pub written: u32,
+    /// The oldest format that can still use it.
+    pub oldest: u32,
+}
+
+impl Version {
+    /// What this build writes.
+    pub const OURS: Version = Version {
+        written: STATE_FORMAT,
+        oldest: OLDEST_USABLE,
+    };
+
+    /// The file's text.
+    pub fn text(self) -> String {
+        format!("{} {}\n", self.written, self.oldest)
+    }
+
+    /// Whether a build that writes `ours` can use a home in this version.
+    pub fn usable_by(self, ours: Version) -> bool {
+        self.oldest <= ours.written
+    }
+}
 
 /// Why the file could not be opened.
 enum Open {
@@ -24,8 +56,8 @@ enum Open {
     Failed(io::Error),
 }
 
-/// The format in the home at `root`, or `None` when it has no `VERSION` file yet.
-pub fn read(root: &Path) -> Result<Option<u32>> {
+/// The version of the home at `root`, or `None` when it has no `VERSION` file yet.
+pub fn read(root: &Path) -> Result<Option<Version>> {
     let path = root.join(VERSION_FILE);
     let file = match open_regular(&path) {
         Ok(f) => f,
@@ -59,7 +91,10 @@ pub fn read(root: &Path) -> Result<Option<u32>> {
         error(
             &code::BAD_VERSION_FILE,
             &path,
-            format!("{} does not hold one positive whole number", path.display()),
+            format!(
+                "{} does not hold two positive whole numbers, the newer first",
+                path.display()
+            ),
         )
     })
 }
@@ -112,9 +147,20 @@ fn is_link_error(e: &io::Error) -> bool {
     e.to_string() == "a symbolic link"
 }
 
-/// The number in a `VERSION` file's bytes: ASCII digits and at most one trailing newline.
-pub fn parse(bytes: &[u8]) -> Option<u32> {
-    let digits = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+/// The version in a `VERSION` file's bytes: two ASCII numbers, one space, at most one newline, and
+/// the oldest usable format no newer than the format written.
+pub fn parse(bytes: &[u8]) -> Option<Version> {
+    let body = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    let mut parts = body.split(|b| *b == b' ');
+    let written = number(parts.next()?)?;
+    let oldest = number(parts.next()?)?;
+    if parts.next().is_some() || oldest > written {
+        return None;
+    }
+    Some(Version { written, oldest })
+}
+
+fn number(digits: &[u8]) -> Option<u32> {
     if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
         return None;
     }
@@ -125,45 +171,53 @@ pub fn parse(bytes: &[u8]) -> Option<u32> {
         .filter(|v| *v > 0)
 }
 
-/// The file's text for this build's format.
-pub fn text() -> String {
-    format!("{STATE_FORMAT}\n")
-}
-
-/// An error unless this build can use a home in `format`.
-pub fn check(root: &Path, format: u32) -> Result<()> {
-    if format > STATE_FORMAT {
-        return Err(Box::new(Diagnostic::error(
-            &code::NEWER_HOME,
-            format!(
-                "{} is in state format {format}; this fast-gate knows formats up to {STATE_FORMAT}",
-                root.display()
-            ),
-        )));
+/// An error unless a build that writes `ours` can use the home at `root`, in `found`.
+pub fn check(root: &Path, found: Version, ours: Version) -> Result<()> {
+    if found.usable_by(ours) {
+        return Ok(());
     }
-    Ok(())
+    Err(Box::new(Diagnostic::error(
+        &code::NEWER_HOME,
+        format!(
+            "{} needs state format {} or newer; this fast-gate writes format {}",
+            root.display(),
+            found.oldest,
+            ours.written
+        ),
+    )))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn v(written: u32, oldest: u32) -> Version {
+        Version { written, oldest }
+    }
+
     #[test]
-    fn only_a_positive_whole_number_parses() {
-        assert_eq!(parse(b"1\n"), Some(1));
-        assert_eq!(parse(b"12"), Some(12));
-        for bad in [
-            &b""[..],
+    fn only_two_positive_numbers_the_newer_first_parse() {
+        assert_eq!(parse(b"1 1\n"), Some(v(1, 1)));
+        assert_eq!(parse(b"12 3"), Some(v(12, 3)));
+        assert_eq!(parse(Version::OURS.text().as_bytes()), Some(Version::OURS));
+        let bad: [&[u8]; 14] = [
+            b"",
             b"\n",
-            b"1\n\n",
-            b" 1",
-            b"1.0",
-            b"0",
-            b"x",
-            b"99999999999",
-            b"\xff1",
-        ] {
-            assert_eq!(parse(bad), None, "{bad:?}");
+            b"1",
+            b"1\n",
+            b"1 1\n\n",
+            b" 1 1",
+            b"1  1",
+            b"1 2",
+            b"1.0 1",
+            b"0 0",
+            b"x 1",
+            b"99999999999 1",
+            b"\xff1 1",
+            b"1 1 1",
+        ];
+        for bytes in bad {
+            assert_eq!(parse(bytes), None, "{bytes:?}");
         }
     }
 
@@ -184,7 +238,7 @@ mod tests {
     #[test]
     fn a_long_file_is_malformed_after_a_bounded_read() {
         let dir = tempfile::tempdir().expect("temp");
-        std::fs::write(dir.path().join(VERSION_FILE), "1".repeat(1 << 20)).expect("write");
+        std::fs::write(dir.path().join(VERSION_FILE), "1 ".repeat(1 << 20)).expect("write");
         assert_eq!(read_err(dir.path()).code.id, code::BAD_VERSION_FILE.id);
     }
 
@@ -199,7 +253,7 @@ mod tests {
     #[test]
     fn a_link_is_the_wrong_type_even_to_a_good_file() {
         let dir = tempfile::tempdir().expect("temp");
-        std::fs::write(dir.path().join("real"), "1\n").expect("write");
+        std::fs::write(dir.path().join("real"), "1 1\n").expect("write");
         std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join(VERSION_FILE))
             .expect("link");
         assert_eq!(read_err(dir.path()).code.id, code::VERSION_NOT_FILE.id);
@@ -219,9 +273,17 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_format_is_refused() {
-        let d = check(Path::new("/h"), STATE_FORMAT + 1).expect_err("newer");
+    fn only_a_newer_oldest_usable_format_is_refused() {
+        let ours = v(2, 1);
+        assert!(
+            check(Path::new("/h"), v(5, 2), ours).is_ok(),
+            "additive steps are usable"
+        );
+        let d = check(Path::new("/h"), v(5, 3), ours).expect_err("breaking");
         assert_eq!(d.code.id, code::NEWER_HOME.id);
-        assert!(check(Path::new("/h"), STATE_FORMAT).is_ok());
+        assert!(
+            check(Path::new("/h"), v(1, 1), ours).is_ok(),
+            "older homes are usable"
+        );
     }
 }

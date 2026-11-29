@@ -1,8 +1,12 @@
 The home: ~/.fastgate
 
-One folder per machine that every fast-gate process shares. FASTGATE_HOME moves it; a relative
-path is taken from the folder fast-gate starts in, and an empty one is an error. It is created on
-first use.
+One folder per machine that every fast-gate process shares. FASTGATE_HOME moves it, and must be an
+absolute path: an empty value, a relative one and one starting with an unexpanded `~` are errors,
+because each would split the shared state. It is created on first use, readable by its owner only.
+
+VERSION holds two numbers: the format the home was written in, and the oldest format that can still
+use it. A newer fast-gate that only adds raises the first, so older ones keep working; one that
+breaks raises the second, and older ones then refuse the home rather than misread it.
 
 {HOME_LAYOUT}
 Each entry has one owner crate, named in parentheses, and only it writes there. Files are written to a
