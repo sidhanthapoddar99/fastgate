@@ -162,3 +162,16 @@ fn changed_only_sarif_refuses_unchanged_and_staged_deleted_tracked_paths() {
     );
     assert!(!dir.join(removed).exists());
 }
+
+#[test]
+fn changed_only_sarif_refuses_a_path_deleted_since_the_base_commit() {
+    let s = sample();
+    let dir = s.dir.path();
+    let removed = "tests/test_gone.py";
+    git(dir, &["rm", "--quiet", removed]);
+    git(dir, &["commit", "-q", "-m", "delete an old test"]);
+    let out = s.run(&["lint-tests", "--changed", "main", "--sarif", removed]);
+    assert_eq!(code(&out), 3, "{}", common::stderr(&out));
+    assert!(common::stderr(&out).contains("tracked project path"));
+    assert!(!dir.join(removed).exists());
+}

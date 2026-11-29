@@ -288,3 +288,26 @@ fn full_and_fallback_check_plans_require_a_default_unit_in_the_rung() {
         assert_eq!(fault.code.id, "FG4020");
     }
 }
+
+#[test]
+fn a_check_follow_chain_uses_the_path_that_reached_its_first_target() {
+    let c = M::new()
+        .owner(&["src/**"], "web")
+        .target("web")
+        .unit(
+            "style",
+            Rung::Lint,
+            SelectionKind::Affected,
+            &["web", "types"],
+        )
+        .unit(
+            "types",
+            Rung::Typecheck,
+            SelectionKind::Affected,
+            &["style"],
+        )
+        .compile();
+    let plan = for_rung(&c, plan(&c, &["src/a"]), Rung::Typecheck).expect("typecheck plan");
+    assert_eq!(names(&plan), ["types"]);
+    assert_eq!(plan.run[0].reasons[0].path.as_deref(), Some("src/a"));
+}

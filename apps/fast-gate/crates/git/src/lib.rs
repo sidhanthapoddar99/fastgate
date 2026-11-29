@@ -167,22 +167,25 @@ impl Repo {
         Ok(paths)
     }
 
-    /// The index and HEAD both protect project paths from output replacement, including paths
-    /// staged for deletion.
-    pub fn protected_paths(&self) -> fast_gate_diag::Result<Vec<String>> {
+    /// Project paths in the index, HEAD or the comparison base, including deletions.
+    pub fn protected_paths(&self, base: Option<&str>) -> fast_gate_diag::Result<Vec<String>> {
         let mut paths = self.tracked()?;
         let head = self.git(&["rev-parse", "--verify", "--quiet", "HEAD"], &[1])?;
-        if head.code == Some(0) {
-            let id = line(&head.stdout);
-            let tree = self.git(&["ls-tree", "-r", "--name-only", "-z", &id], &[])?;
+        let head = (head.code == Some(0)).then(|| line(&head.stdout));
+        for id in head
+            .as_deref()
+            .into_iter()
+            .chain(base.filter(|base| Some(*base) != head.as_deref()))
+        {
+            let tree = self.git(&["ls-tree", "-r", "--name-only", "-z", id, "--"], &[])?;
             paths.extend(
                 nul_paths(&tree.stdout)?
                     .iter()
                     .filter_map(|p| self.relative(p).map(String::from)),
             );
-            paths.sort();
-            paths.dedup();
         }
+        paths.sort();
+        paths.dedup();
         Ok(paths)
     }
 

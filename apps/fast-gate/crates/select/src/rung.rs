@@ -14,7 +14,7 @@ use crate::model::{Rung, SelectionKind};
 use crate::plan::{Outcome, Plan, Reason, Why};
 use crate::select::split_covered;
 use fast_gate_diag::{Diagnostic, codes};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The plan of `rung` alone.
 pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_diag::Result<Plan> {
@@ -26,7 +26,7 @@ pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_di
         }
         return Ok(plan);
     }
-    let check_reads = check_readers(compiled, &mut plan, rung);
+    let triggers = check_triggers(compiled, &mut plan, rung);
     let wide = fallback(&plan);
     let units = model.targets.iter().filter(|(_, t)| t.rung == rung);
     if !wide.is_empty()
@@ -41,11 +41,7 @@ pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_di
     }
     let mut picked: BTreeMap<String, Vec<Reason>> = BTreeMap::new();
     for (name, t) in units.filter(|(_, t)| t.selection != SelectionKind::OptIn) {
-        let mut reasons = follows(
-            &plan,
-            &check_reads,
-            t.follows.iter().map(|f| f.name.as_str()),
-        );
+        let mut reasons = follows(&triggers, t.follows.iter().map(|f| f.name.as_str()));
         reasons.extend(reads(&plan, name));
         if t.selection == SelectionKind::Default {
             reasons.extend(wide.iter().cloned());
@@ -70,15 +66,15 @@ pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_di
     })
 }
 
-// Check readers come from the compiled model, including when the input plan was already
-// projected to the test rung. Keep their trigger names separate from the test plan.
-fn check_readers(
+// Rebuild the check readers from the compiled model when the input is already a test
+// projection. Keep check trigger paths separate from the selection used by tests.
+fn check_triggers(
     compiled: &Compiled,
     plan: &mut Plan,
     rung: Rung,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let model = compiled.model();
-    let mut check_reads = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut triggers = plan.reached.clone();
     for path in &mut plan.paths {
         path.readers.clear();
         if matches!(path.fate, crate::Fate::OutsideRoot) {
@@ -87,7 +83,7 @@ fn check_readers(
         for (name, pattern) in compiled.readers(&path.path) {
             let reader_rung = model.targets[name].rung;
             if reader_rung != Rung::Test {
-                check_reads
+                triggers
                     .entry(name.to_owned())
                     .or_default()
                     .insert(path.path.clone());
@@ -97,19 +93,45 @@ fn check_readers(
             }
         }
     }
-    check_reads
+    propagate(model, &mut triggers);
+    triggers
+}
+
+fn propagate(model: &crate::Model, triggers: &mut BTreeMap<String, BTreeSet<String>>) {
+    let mut followers = BTreeMap::<&str, Vec<&str>>::new();
+    for (name, target) in model
+        .targets
+        .iter()
+        .filter(|(_, target)| target.rung != Rung::Test)
+    {
+        for follow in &target.follows {
+            followers.entry(&follow.name).or_default().push(name);
+        }
+    }
+    let mut pending = VecDeque::from_iter(triggers.keys().cloned());
+    while let Some(name) = pending.pop_front() {
+        if let Some(next) = followers.get(name.as_str()) {
+            let paths = triggers[&name].clone();
+            for &follower in next {
+                let reached = triggers.entry(follower.to_owned()).or_default();
+                let previous = reached.len();
+                reached.extend(paths.iter().cloned());
+                if reached.len() != previous {
+                    pending.push_back(follower.to_owned());
+                }
+            }
+        }
+    }
 }
 
 /// A reason for each path that reached a name the unit follows.
 fn follows<'a>(
-    plan: &Plan,
-    check_reads: &BTreeMap<String, BTreeSet<String>>,
+    triggers: &BTreeMap<String, BTreeSet<String>>,
     names: impl Iterator<Item = &'a str>,
 ) -> Vec<Reason> {
     let mut out = Vec::new();
     for name in names {
-        let paths = plan.reached.get(name).or_else(|| check_reads.get(name));
-        for path in paths.into_iter().flatten() {
+        for path in triggers.get(name).into_iter().flatten() {
             out.push(Reason {
                 path: Some(path.clone()),
                 why: Why::Follows {

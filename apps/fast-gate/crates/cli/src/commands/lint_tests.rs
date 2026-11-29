@@ -107,7 +107,14 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .filter_map(|layer| layer.file.as_deref())
         .collect::<Vec<_>>();
     if let Some(output) = sarif {
-        refuse_input_destination(output, &loaded.root, &repo, &files, &config)?;
+        refuse_input_destination(
+            output,
+            &loaded.root,
+            &repo,
+            base.as_deref(),
+            &files,
+            &config,
+        )?;
     }
     let threads = m.get_one::<u16>("threads").map_or_else(
         || std::thread::available_parallelism().map_or(1, usize::from),
@@ -115,7 +122,14 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     );
     let checked = check_and_report(&loaded.root, &files, &Settings::default(), threads)?;
     if let Some(output) = sarif {
-        let destination = refuse_input_destination(output, &loaded.root, &repo, &files, &config)?;
+        let destination = refuse_input_destination(
+            output,
+            &loaded.root,
+            &repo,
+            base.as_deref(),
+            &files,
+            &config,
+        )?;
         write_sarif(&destination, &checked.1)?;
     }
     Ok(checked
@@ -171,6 +185,7 @@ fn refuse_input_destination(
     file: &Path,
     root: &Path,
     repo: &Repo,
+    base: Option<&str>,
     files: &[String],
     config: &[&Path],
 ) -> Result<PathBuf, Failure> {
@@ -195,7 +210,7 @@ fn refuse_input_destination(
             .to_str()
             .ok_or_else(|| failed("has an unverifiable project name"))?;
         if repo
-            .protected_paths()?
+            .protected_paths(base)?
             .binary_search_by(|p| p.as_str().cmp(relative))
             .is_ok()
         {
