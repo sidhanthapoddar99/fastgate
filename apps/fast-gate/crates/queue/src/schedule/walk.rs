@@ -48,6 +48,13 @@ pub(super) struct Ahead {
     locks: Vec<String>,
 }
 
+impl Ahead {
+    fn reserves(&self, ticket: &Ticket) -> bool {
+        ticket.ask.slots.keys().any(|n| self.slots.contains(n))
+            || ticket.ask.locks.keys().any(|n| self.locks.contains(n))
+    }
+}
+
 /// One waiter's claim on a lock: its registration order, run ID, and mode.
 pub(super) struct Claim {
     arrival: (u64, u64),
@@ -106,18 +113,8 @@ impl Walk {
     /// starved, and the lane rule when it is starved or a landing gate and shared room stops it.
     /// Its locks it keeps by arriving first, which [`Walk::lock_order`] checks.
     fn waits(&mut self, t: &Ticket, starved: bool, reason: &Reason) {
-        let landing = t.who.priority == Priority::Landing;
-        if (starved || landing)
-            && self.ahead.is_none()
-            && shared(reason)
-            && self.room.could_start_freed(t)
-        {
-            self.ahead = Some(Ahead {
-                run: t.run.clone(),
-                landing: landing && !starved,
-                slots: t.ask.slots.keys().cloned().collect(),
-                locks: t.ask.locks.keys().cloned().collect(),
-            });
+        if let Some(reservation) = self.reservation(t, starved, reason) {
+            self.ahead = Some(reservation);
         }
         if starved
             && self.room.attainable(t)
@@ -127,6 +124,42 @@ impl Walk {
             )
         {
             self.room.hold_slots(t);
+        }
+    }
+
+    fn reservation(&self, t: &Ticket, starved: bool, reason: &Reason) -> Option<Ahead> {
+        let landing = t.who.priority == Priority::Landing;
+        ((starved || landing)
+            && self.ahead.is_none()
+            && shared(reason)
+            && self.room.could_start_freed(t))
+        .then(|| Ahead {
+            run: t.run.clone(),
+            landing: landing && !starved,
+            slots: t.ask.slots.keys().cloned().collect(),
+            locks: t.ask.locks.keys().cloned().collect(),
+        })
+    }
+
+    /// A tentative half-lane wait can reserve resources that prevent a peer from using that
+    /// lane. In that case recompute the split with those peers removed before committing it.
+    pub(super) fn share_edit_lane(&mut self, w: &Waiter, starved: bool, edits: &[&Ticket]) {
+        let t = &w.ticket;
+        let compatible: Vec<_> = edits
+            .iter()
+            .copied()
+            .filter(|peer| peer.run == t.run || can_share_claims(&self.room, t, peer))
+            .collect();
+        self.room.set_edit_waiting(compatible.iter().copied());
+        if t.who.class == crate::model::Class::Edit
+            && let Err(reason) = self.check(w)
+            && let Some(reservation) = self.reservation(t, starved, &reason)
+        {
+            self.room.set_edit_waiting(
+                compatible
+                    .into_iter()
+                    .filter(|peer| peer.run == t.run || !reservation.reserves(peer)),
+            );
         }
     }
 
@@ -149,10 +182,8 @@ impl Walk {
                 run: ahead.run.clone(),
             },
         };
-        let contested = t.ask.slots.keys().any(|n| ahead.slots.contains(n))
-            || t.ask.locks.keys().any(|n| ahead.locks.contains(n));
         match self.room.in_lane(t, threads) {
-            Some(lane) if !contested => Ok(lane),
+            Some(lane) if !ahead.reserves(t) => Ok(lane),
             _ => Err(behind()),
         }
     }
@@ -185,7 +216,13 @@ impl Walk {
         }
         let mut room = self.room.clone();
         room.set_budget(budget);
-        room.fits_before_sharing(&w.ticket)
+        let t = &w.ticket;
+        !t.ask.claims_only()
+            && room.fits_before_sharing(t).is_ok_and(|threads| {
+                self.ahead
+                    .as_ref()
+                    .is_none_or(|ahead| !ahead.reserves(t) && room.in_lane(t, threads).is_some())
+            })
     }
 
     /// Whether every cgroup above the waiter has room for its ask, after what is spent under it.
@@ -204,6 +241,17 @@ impl Walk {
         }
         Ok(())
     }
+}
+
+fn can_share_claims(room: &Room, first: &Ticket, second: &Ticket) -> bool {
+    room.slots_can_share(first, second)
+        && first.ask.locks.iter().all(|(name, mode)| {
+            second
+                .ask
+                .locks
+                .get(name)
+                .is_none_or(|other| *mode == LockMode::Shared && *other == LockMode::Shared)
+        })
 }
 
 /// Whether `reason` is room every run shares, so a starved run waiting on it holds back the

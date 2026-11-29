@@ -253,19 +253,6 @@ pub fn plan(
             .map_or(*budget, |p| p.budget(machine))
             .strictest(&kept);
         walk.room.set_budget(candidate);
-        let edits: Vec<_> = order[position..]
-            .iter()
-            .map(|&index| &waiters[index])
-            .filter(|edit| edit.held.is_none() && edit.ticket.who.class == Class::Edit)
-            .filter(|edit| {
-                let policy = edit.ticket.policy.map_or(*budget, |p| p.budget(machine));
-                walk.eligible_edit(edit, policy.strictest(&kept))
-                    && (edit.ticket.run == w.ticket.run
-                        || walk.room.slots_can_share(&w.ticket, &edit.ticket))
-            })
-            .map(|edit| &edit.ticket)
-            .collect();
-        walk.room.set_edit_waiting(edits.into_iter());
         let mut adjusted;
         let w = match w
             .ticket
@@ -290,6 +277,17 @@ pub fn plan(
             None => w,
         };
         let starved = order::starved(&w.ticket, now_ms, candidate.starve_after_ms);
+        let edits = order[position..]
+            .iter()
+            .map(|&index| &waiters[index])
+            .filter(|edit| edit.held.is_none() && edit.ticket.who.class == Class::Edit)
+            .filter(|edit| {
+                let policy = edit.ticket.policy.map_or(*budget, |p| p.budget(machine));
+                walk.eligible_edit(edit, policy.strictest(&kept))
+            })
+            .map(|edit| &edit.ticket)
+            .collect::<Vec<_>>();
+        walk.share_edit_lane(w, starved, &edits);
         let verdict = walk.decide(w, starved, place);
         if matches!(verdict, Verdict::Granted { .. })
             && !w.ticket.ask.claims_only()

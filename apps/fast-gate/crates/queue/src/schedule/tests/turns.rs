@@ -284,3 +284,35 @@ fn a_starved_outside_waiter_cannot_hold_a_slot_the_sole_run_needs() {
     );
     assert_eq!(granted(&p), vec![("nested".into(), 0)], "{p:?}");
 }
+
+#[test]
+fn a_peers_shared_lock_cannot_leave_both_landing_and_edit_waiting() {
+    let mut m = Machine::fixed(8, 64 * GIB, 64 * GIB);
+    m.busy_threads = 8.0;
+    let mut wide = ticket("wide", "p", Class::Edit, (2, 2), 1, 0);
+    wide.who.priority = Priority::Landing;
+    wide.ask.locks.insert("schema".into(), LockMode::Shared);
+    let mut narrow = ticket("narrow", "q", Class::Edit, (1, 1), 1, 1);
+    narrow.ask.locks.insert("schema".into(), LockMode::Shared);
+    let mut limits = budget(&m);
+    limits.lane_threads = 2;
+    let p = plan(&limits, &m, &[], &[waiter(wide, 0), waiter(narrow, 0)], 1);
+    assert_eq!(granted(&p), vec![("wide".into(), 2)], "{p:?}");
+}
+
+#[test]
+fn a_peer_blocked_by_an_existing_landing_reservation_has_no_lane_share() {
+    let mut m = Machine::fixed(8, 64 * GIB, 64 * GIB);
+    m.busy_threads = 8.0;
+    let mut landing = ticket("landing", "p", Class::Suite, (1, 1), 1, 0);
+    landing.who.priority = Priority::Landing;
+    landing.ask.locks.insert("schema".into(), LockMode::Shared);
+    let wide = ticket("wide", "p", Class::Edit, (2, 2), 1, 1);
+    let mut narrow = ticket("narrow", "q", Class::Edit, (1, 1), 1, 2);
+    narrow.ask.locks.insert("schema".into(), LockMode::Shared);
+    let mut limits = budget(&m);
+    limits.lane_threads = 2;
+    let waiters = [waiter(landing, 0), waiter(wide, 0), waiter(narrow, 0)];
+    let p = plan(&limits, &m, &[], &waiters, 2);
+    assert_eq!(granted(&p), vec![("wide".into(), 2)], "{p:?}");
+}

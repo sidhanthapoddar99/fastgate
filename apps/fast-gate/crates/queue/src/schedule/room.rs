@@ -147,8 +147,8 @@ impl Room {
         self.fit(t, true)
     }
 
-    pub fn fits_before_sharing(&self, t: &Ticket) -> bool {
-        !t.ask.claims_only() && self.fit(t, false).is_ok()
+    pub fn fits_before_sharing(&self, t: &Ticket) -> Result<u32, Reason> {
+        self.fit(t, false)
     }
 
     pub fn exclusive_owner(&self, t: &Ticket) -> bool {
