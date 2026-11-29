@@ -286,7 +286,7 @@ command = ["false"]
 }
 
 #[test]
-fn a_command_failure_stops_later_targets_and_either_opt_out_runs_them() {
+fn a_command_failure_stops_later_targets() {
     let sample = Sample::new();
     let dir = sample.dir.path();
     let targets = r#"
@@ -298,8 +298,7 @@ command = ["false"]
 runner = "command"
 command = ["touch", "later-ran"]
 "#;
-    let config = dir.join("fast-gate.toml");
-    fs::write(&config, targets).expect("default config");
+    fs::write(dir.join("fast-gate.toml"), targets).expect("default config");
     let (stopped, output) = sample.json(&["run", "a", "b"]);
     assert_eq!(code(&output), 1, "{stopped}");
     assert_eq!(
@@ -307,17 +306,37 @@ command = ["touch", "later-ran"]
         serde_json::json!(["b"])
     );
     assert!(!dir.join("later-ran").exists());
+}
 
-    let (full, output) = sample.json(&["run", "--no-fail-fast", "a", "b"]);
-    assert_eq!(code(&output), 1, "{full}");
-    assert!(full["stopped"].is_null(), "{full}");
-    fs::remove_file(dir.join("later-ran")).expect("the flag ran the later target");
-
-    fs::write(config, format!("[defaults]\nfail_fast = false\n{targets}")).expect("config opt-out");
-    let (full, output) = sample.json(&["run", "a", "b"]);
-    assert_eq!(code(&output), 1, "{full}");
-    assert!(full["stopped"].is_null(), "{full}");
-    assert!(dir.join("later-ran").is_file());
+#[test]
+fn both_opt_outs_run_every_case_and_the_later_target_with_real_nextest() {
+    for flag in [Some("--no-fail-fast"), None] {
+        let sample = Sample::new();
+        let dir = sample.dir.path();
+        write_fixture(dir, 1);
+        if flag.is_none() {
+            fs::write(
+                dir.join("fast-gate.toml"),
+                format!("[defaults]\nfail_fast = false\n{NEXT}"),
+            )
+            .expect("config opt-out");
+        }
+        let mut args = vec!["run", "rust", "zz-selected", "--json"];
+        args.extend(flag);
+        let out = fixture::run(dir, &sample.home.path().join("fastgate"), &args, &[]);
+        let full: Value = serde_json::from_slice(&out.stdout).expect("full nextest report");
+        assert_eq!(code(&out), 1, "{flag:?}: {full}");
+        assert!(full["stopped"].is_null(), "{flag:?}: {full}");
+        for marker in [
+            "peer-finished",
+            "neighbour-ran",
+            "nested-ran",
+            "omitted-ran",
+            "later-ran",
+        ] {
+            assert!(dir.join(marker).is_file(), "{flag:?} omitted {marker}");
+        }
+    }
 }
 
 #[test]
