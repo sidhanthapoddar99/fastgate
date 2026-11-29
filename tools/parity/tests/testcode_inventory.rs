@@ -5,7 +5,8 @@
 
 use fast_gate_lint::Finding;
 use fast_gate_parity::studio::Studio;
-use fast_gate_testcode::{Checked, Lang, Measured, Policy, check_file};
+use fast_gate_testcode::wait::show;
+use fast_gate_testcode::{Checked, Lang, Measured, Policy, Rule, Wait, check_file};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -102,7 +103,7 @@ fn read_all(studio: &Studio) -> Vec<File> {
 fn one(studio: &Studio, path: &str, lang: Lang) -> Option<File> {
     let text = std::fs::read_to_string(studio.root.join(path)).ok()?;
     let checked = check_file(path, lang, &text, &Policy::default()).expect("a grammar loads");
-    if checked.tests.is_empty() && checked.broken.is_none() {
+    if checked.tests.is_empty() && checked.waits.is_empty() && checked.broken.is_none() {
         return None;
     }
     Some(File {
@@ -234,4 +235,126 @@ fn studios_tests_through_the_test_code_rules() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/parity");
     std::fs::create_dir_all(&dir).expect("report folder");
     std::fs::write(dir.join("testcode-studio.md"), report).expect("report");
+}
+
+#[derive(Default)]
+struct WaitRow {
+    files: usize,
+    sleeps: usize,
+    real_clock: usize,
+    faked: usize,
+    callback: usize,
+    unknown: usize,
+    millis: f64,
+}
+
+fn wait_rows(files: &[File]) -> BTreeMap<(Origin, &'static str), WaitRow> {
+    let mut rows: BTreeMap<(Origin, &'static str), WaitRow> = BTreeMap::new();
+    for f in files.iter().filter(|f| !f.checked.waits.is_empty()) {
+        let row = rows.entry((f.origin, f.lang.name())).or_default();
+        row.files += 1;
+        for w in &f.checked.waits {
+            let reported = !w.faked;
+            row.sleeps += usize::from(reported && w.rule == Rule::TestSleep);
+            row.real_clock += usize::from(reported && w.rule == Rule::TestRealClock);
+            row.faked += usize::from(w.faked);
+            row.callback += usize::from(reported && w.in_callback);
+            row.unknown += usize::from(reported && w.millis.is_none());
+            row.millis += w.millis.filter(|_| reported).unwrap_or(0.0);
+        }
+    }
+    rows
+}
+
+fn wait_table(files: &[File]) -> String {
+    let mut out = String::from(
+        "| Origin | Language | Files with a wait | `test-sleep` | `test-real-clock` | Free under a fake clock in force | In a callback or task | No literal duration | Literal total |\n|---|---|---|---|---|---|---|---|---|\n",
+    );
+    for ((origin, lang), r) in wait_rows(files) {
+        writeln!(
+            out,
+            "| {origin:?} | {lang} | {} | {} | {} | {} | {} | {} | {} |",
+            r.files,
+            r.sleeps,
+            r.real_clock,
+            r.faked,
+            r.callback,
+            r.unknown,
+            show(r.millis)
+        )
+        .expect("write");
+    }
+    out
+}
+
+fn by_call(files: &[File]) -> String {
+    let mut calls: BTreeMap<(&str, &str), (usize, f64)> = BTreeMap::new();
+    for f in files {
+        for w in f.checked.waits.iter().filter(|w| !w.faked) {
+            let e = calls.entry((f.lang.name(), w.call.as_str())).or_default();
+            e.0 += 1;
+            e.1 += w.millis.unwrap_or(0.0);
+        }
+    }
+    let mut out =
+        String::from("| Language | Call | Reported | Literal total |\n|---|---|---|---|\n");
+    for ((lang, call), (n, ms)) in calls {
+        writeln!(out, "| {lang} | `{call}` | {n} | {} |", show(ms)).expect("write");
+    }
+    out
+}
+
+/// The `n` reported waits with the longest literal durations, inside a callback or not.
+fn costliest(files: &[File], n: usize, callback: bool) -> String {
+    let mut all: Vec<(&File, &Wait, f64)> = files
+        .iter()
+        .flat_map(|f| f.checked.waits.iter().map(move |w| (f, w)))
+        .filter(|(_, w)| !w.faked && w.in_callback == callback)
+        .filter_map(|(f, w)| w.millis.map(|ms| (f, w, ms)))
+        .collect();
+    all.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.path.cmp(&b.0.path)));
+    let mut out = String::from("| Literal | Rule | Call | Test | Where |\n|---|---|---|---|---|\n");
+    for (f, w, ms) in all.into_iter().take(n) {
+        let test = w
+            .test
+            .as_deref()
+            .map_or_else(|| "(helper)".to_owned(), |t| format!("`{t}`"));
+        let (rule, call, path, line) = (w.rule.id(), &w.call, &f.path, w.line);
+        writeln!(
+            out,
+            "| {} | {rule} | `{call}` | {test} | `{path}:{line}` |",
+            show(ms)
+        )
+        .expect("write");
+    }
+    out
+}
+
+#[test]
+fn studios_waits_through_the_test_code_rules() {
+    let studio = Studio::locate();
+    let files = read_all(&studio);
+    let deadline = "the_ordinary_outer_deadline_interrupts_work_before_its_next_segment_check";
+    let found = files.iter().flat_map(|f| &f.checked.waits).any(|w| {
+        w.rule == Rule::TestRealClock
+            && w.test.as_deref() == Some(deadline)
+            && w.millis == Some(84_000.0)
+    });
+    assert!(found, "the 85-second deadline case is not found");
+    let mut report = format!(
+        "# Studio's waits on the real clock\n\n{}. Durations are the literals the code spells, not measured times.\n\n",
+        studio.described()
+    );
+    report.push_str(&wait_table(&files));
+    report.push_str("\n## By call\n\n");
+    report.push_str(&by_call(&files));
+    report.push_str("\n## The ten costliest in a test's own flow, by literal duration\n\n");
+    report.push_str(&costliest(&files, 10, false));
+    report.push_str(
+        "\n## The five longest inside a callback or a task, which cost only as long as a test waits for them\n\n",
+    );
+    report.push_str(&costliest(&files, 5, true));
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/parity");
+    std::fs::create_dir_all(&dir).expect("report folder");
+    std::fs::write(dir.join("testcode-waits-studio.md"), report).expect("report");
 }

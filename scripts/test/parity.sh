@@ -27,6 +27,11 @@ usage() { print_help "parity" "Compare fast-gate's selection and lint findings w
             Studio's recognized test declarations by language, vendored and generated code
             apart, each rule's count, partly parsed files and a sample on either side of the
             length limit, in tools/parity/target/parity/testcode-studio.md
+  studios_waits_through_the_test_code_rules
+            Studio's fixed sleeps and real-clock assertions by language, those a fake clock
+            already makes free, and the costliest by literal duration, in
+            tools/parity/target/parity/testcode-waits-studio.md; fails unless it finds the
+            85-second deadline case
 
 A filter runs the tests whose names contain it, as cargo test does, and lists them first; a
 filter that matches no test fails, because a run of nothing proves nothing.
