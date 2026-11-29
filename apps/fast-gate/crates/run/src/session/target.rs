@@ -5,7 +5,7 @@
 use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted};
 use crate::CaseId;
 use crate::command::CommandRunner;
-use crate::contract::{Filter, Pause, RunCtx};
+use crate::contract::{Filter, RunCtx};
 use crate::driver::{self, Driven, Event};
 use crate::folder::Folder;
 use crate::judge::evidence::{Evidence, Pressure};
@@ -60,13 +60,7 @@ pub(super) fn run(
     } else {
         Schedule::Full
     };
-    let native_stop = req.fail_fast && NextestRunner::of(&t.run.kind).is_some();
-    let mut pass = judged(&ctx, watch, req.filter, schedule, &mut |event| {
-        if native_stop {
-            around::observe_native_failure(phase, &event);
-        }
-        progress(event);
-    });
+    let mut pass = judged(&ctx, watch, req.filter, schedule, phase, progress);
     if req.fail_fast {
         around::after(&ctx, watch, req.filter, &mut pass, phase, progress);
         around::mask(phase, &ctx);
@@ -95,7 +89,6 @@ pub(super) fn run(
 
 pub(super) struct Pass {
     pub verdict: verdict::Verdict,
-    pub paused: Option<Pause>,
     pub first_failed: Option<CaseId>,
     tool: Option<String>,
     filterable: bool,
@@ -108,10 +101,11 @@ pub(super) fn judged(
     watch: &LoadWatch,
     filter: Option<&Filter>,
     schedule: Schedule<'_>,
+    phase: &mut Phase,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Pass {
     watch.begin_window();
-    let driven = drive(ctx, filter, schedule, progress);
+    let driven = drive(ctx, filter, schedule, phase, progress);
     let finished = ctx.launcher.finish();
     let mut evidence = driven.evidence;
     evidence.pressure = match watch.window().pressure() {
@@ -129,7 +123,6 @@ pub(super) fn judged(
     let first_failed = around::first_failed(&evidence, &verdict);
     Pass {
         verdict,
-        paused: driven.paused,
         first_failed,
         tool: driven.tool,
         filterable: driven.filterable,
@@ -156,12 +149,13 @@ fn drive(
     ctx: &RunCtx<'_>,
     filter: Option<&Filter>,
     schedule: Schedule<'_>,
+    phase: &mut Phase,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Driven {
     if let Some(r) = NextestRunner::of(&ctx.run.kind) {
-        driver::drive(&r.scheduled(schedule), ctx, filter, progress)
+        driver::drive(&r.scheduled(schedule), ctx, filter, phase, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
-        driver::drive(&r, ctx, filter, progress)
+        driver::drive(&r, ctx, filter, phase, progress)
     } else {
         let d = Diagnostic::error(
             &fast_gate_diag::codes::cli::INTERNAL,
@@ -171,7 +165,6 @@ fn drive(
             evidence: Evidence::stopped(ctx.target, d),
             tool: None,
             filterable: false,
-            paused: None,
         }
     }
 }

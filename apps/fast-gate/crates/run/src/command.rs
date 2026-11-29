@@ -58,6 +58,7 @@ impl Runner for CommandRunner<'_> {
         &self,
         ctx: &RunCtx<'_>,
         filter: Option<&Filter>,
+        _phase: &mut crate::session::Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed {
         // A command runs whole or not at all, so a filter must name the target.
@@ -94,7 +95,6 @@ impl Runner for CommandRunner<'_> {
             tool: ToolObservation::NotApplicable,
             prior_attempts: Vec::new(),
             warnings: Vec::new(),
-            paused: None,
         }
     }
 }

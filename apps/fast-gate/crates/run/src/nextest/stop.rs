@@ -2,7 +2,8 @@
 
 use super::Attempt;
 use crate::Reported;
-use crate::contract::{Filter, Listing, Pause, RunCtx};
+use crate::contract::{Filter, Listing, RunCtx};
+use crate::session::NativeStop;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use std::collections::BTreeSet;
 
@@ -12,19 +13,19 @@ pub(super) fn observe(
     inventory: Listing,
     filter: Option<&Filter>,
     faults: &mut Vec<Diagnostic>,
-) -> (Listing, Pause) {
+) -> (Listing, NativeStop) {
     let first = attempt
         .report
         .rows()
         .and_then(|rows| attempt.stream.first_failed_case(rows));
-    let mut paused = Pause {
+    let mut stop = NativeStop {
         first,
         remaining: None,
     };
     let Listing::Cases(cases) = inventory else {
-        return (missing_inventory(ctx.target, inventory), paused);
+        return (missing_inventory(ctx.target, inventory), stop);
     };
-    if paused
+    if stop
         .first
         .as_ref()
         .is_none_or(|id| !cases.contains(id) || filter.is_some_and(|filter| !filter.matches(id)))
@@ -38,7 +39,7 @@ pub(super) fn observe(
         ));
     }
     let Some(rows) = attempt.report.rows().filter(|_| faults.is_empty()) else {
-        return (Listing::Cases(cases), paused);
+        return (Listing::Cases(cases), stop);
     };
     let finished: BTreeSet<_> = rows
         .iter()
@@ -46,8 +47,8 @@ pub(super) fn observe(
         .map(|row| &row.id)
         .collect();
     let (ran, remaining) = cases.into_iter().partition(|id| finished.contains(id));
-    paused.remaining = Some(remaining);
-    (Listing::Cases(ran), paused)
+    stop.remaining = Some(remaining);
+    (Listing::Cases(ran), stop)
 }
 
 fn missing_inventory(target: &str, listing: Listing) -> Listing {

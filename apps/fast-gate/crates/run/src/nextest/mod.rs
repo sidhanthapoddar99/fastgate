@@ -28,6 +28,7 @@ use crate::contract::{
 };
 use crate::folder::Producer;
 use crate::process::{Ended, Retire};
+use crate::session::{Move, Phase};
 use events::{Line, Stream};
 use fast_gate_config::{Nextest, RunKind};
 use fast_gate_diag::{Diagnostic, codes::run as code};
@@ -81,6 +82,7 @@ impl Runner for NextestRunner<'_> {
         &self,
         ctx: &RunCtx<'_>,
         filter: Option<&Filter>,
+        phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed {
         let project = match check::for_run(ctx.root, &self.settings.manifest, ctx.run) {
@@ -88,7 +90,7 @@ impl Runner for NextestRunner<'_> {
             Err(d) => return Executed::stopped(*d),
         };
         let pass = Pass { ctx, project };
-        self.judged(&pass, filter, sink)
+        self.judged(&pass, filter, phase, sink)
     }
 }
 
@@ -169,12 +171,18 @@ struct Pass<'a> {
 }
 
 impl NextestRunner<'_> {
-    fn judged(&self, p: &Pass<'_>, filter: Option<&Filter>, sink: &mut dyn ResultSink) -> Executed {
+    fn judged(
+        &self,
+        p: &Pass<'_>,
+        filter: Option<&Filter>,
+        phase: &mut Phase,
+        sink: &mut dyn ResultSink,
+    ) -> Executed {
         let (prefix, retry_prefix) = match self.schedule {
             Schedule::Around(_) => ("around-", "around-retry-"),
             _ => ("", "retry-"),
         };
-        let first = match self.attempt(p, filter, p.ctx.priorities, prefix, sink) {
+        let first = match self.attempt(p, filter, p.ctx.priorities, prefix, phase, sink) {
             Ok(a) => a,
             Err(d) => return Executed::stopped(*d),
         };
@@ -192,7 +200,7 @@ impl NextestRunner<'_> {
                 end: first.run_end(),
             });
             warnings.push(priority_warning(p.ctx));
-            match self.attempt(p, filter, &[], retry_prefix, sink) {
+            match self.attempt(p, filter, &[], retry_prefix, phase, sink) {
                 Ok(a) => a,
                 Err(d) => {
                     let mut stopped = Executed::stopped(*d);
@@ -204,35 +212,49 @@ impl NextestRunner<'_> {
         } else {
             first
         };
-        let stopped = matches!(self.schedule, Schedule::FailFast)
-            && !last.ended.killed
-            && last.ended.exit == Some(TEST_RUN_FAILED)
-            && last.stream.saw_failure();
-        let inventory = match &last.frozen {
-            Ok(_) if stopped => self.listed(p),
-            Ok(_) => match self.schedule {
-                Schedule::Around(cases) => Listing::Cases(cases.to_vec()),
-                _ => self.cases(p, &last),
-            },
-            Err(d) => Listing::Unknown(d.clone()),
-        };
-        let tool = last.tool.clone();
-        let mut faults = last.faults(p.ctx, stopped);
-        let (inventory, paused) = if stopped {
-            let (ran, paused) = stop::observe(p.ctx, &last, inventory, filter, &mut faults);
-            (ran, Some(paused))
-        } else {
-            (inventory, None)
-        };
+        let (inventory, faults) = self.inventory_and_faults(p, filter, phase, &last);
         Executed {
             inventory,
-            tool,
+            tool: last.tool.clone(),
             end: Some(last.run_end()),
             faults,
             warnings,
             prior_attempts,
-            paused,
         }
+    }
+
+    fn inventory_and_faults(
+        &self,
+        p: &Pass<'_>,
+        filter: Option<&Filter>,
+        phase: &mut Phase,
+        last: &Attempt,
+    ) -> (Listing, Vec<Diagnostic>) {
+        if matches!(phase, Phase::Stopping)
+            && !last.ended.killed
+            && last.ended.exit == Some(TEST_RUN_FAILED)
+            && last.stream.saw_failure()
+            && last.frozen.is_ok()
+        {
+            phase.advance(Move::Drained);
+        }
+        let inventory = match &last.frozen {
+            Ok(_) if matches!(phase, Phase::Drained) => self.listed(p),
+            Ok(_) => match self.schedule {
+                Schedule::Around(cases) => Listing::Cases(cases.to_vec()),
+                _ => self.cases(p, last),
+            },
+            Err(d) => Listing::Unknown(d.clone()),
+        };
+        let mut faults = last.faults(p.ctx, matches!(phase, Phase::Drained));
+        let inventory = if matches!(phase, Phase::Drained) {
+            let (ran, stop) = stop::observe(p.ctx, last, inventory, filter, &mut faults);
+            phase.advance(Move::Reconciled(stop));
+            ran
+        } else {
+            inventory
+        };
+        (inventory, faults)
     }
 
     fn cases(&self, p: &Pass<'_>, attempt: &Attempt) -> Listing {
@@ -260,6 +282,7 @@ impl NextestRunner<'_> {
         filter: Option<&Filter>,
         priorities: &[(CaseId, i32)],
         prefix: &str,
+        phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<Attempt> {
         let ctx = p.ctx;
@@ -290,7 +313,14 @@ impl NextestRunner<'_> {
             &env,
             ctx.target_cap(),
             &mut |line| {
-                let ordinary = take_line(ctx, &mut stream, sink, line);
+                let ordinary = take_line(ctx, &mut stream, sink, line, |reported| {
+                    if matches!(self.schedule, Schedule::FailFast)
+                        && matches!(reported, Reported::Failed | Reported::TimedOut)
+                        && matches!(phase, Phase::Running)
+                    {
+                        phase.advance(Move::Failure);
+                    }
+                });
                 if ordinary {
                     observe_refusal(line);
                 }
@@ -464,13 +494,20 @@ fn log_report(ctx: &RunCtx<'_>, stream: &Stream, report: &Report) {
 /// gets its whole output in the log, because the failure view shows only its first lines and
 /// points there. Event lines stay out of the log, so the log is readable. Whether the line is
 /// logged.
-fn take_line(ctx: &RunCtx<'_>, stream: &mut Stream, sink: &mut dyn ResultSink, line: &str) -> bool {
+fn take_line(
+    ctx: &RunCtx<'_>,
+    stream: &mut Stream,
+    sink: &mut dyn ResultSink,
+    line: &str,
+    observe: impl FnOnce(Reported),
+) -> bool {
     let line = line.trim_start();
     if !line.starts_with('{') {
         return true;
     }
     match stream.read(line) {
         Line::Case(r) => {
+            observe(r.reported);
             if !matches!(r.reported, Reported::Passed | Reported::Skipped) {
                 let block = r.log_block();
                 ctx.launcher.note(&block);

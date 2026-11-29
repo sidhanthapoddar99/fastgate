@@ -1,14 +1,14 @@
 //! Retain the primary verdict and run only the first failure's unrun neighbours.
 
 use super::target::{Pass, judged};
+use crate::CaseId;
 use crate::contract::{Filter, Listing, RunCtx};
 use crate::driver::Event;
 use crate::judge::evidence::Evidence;
 use crate::machine::LoadWatch;
 use crate::nextest::{NextestRunner, Schedule};
-use crate::session::fail_fast::{CaseOutcome, Move, Phase, Stopped, neighbours};
+use crate::session::fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, neighbours};
 use crate::verdict::{CaseStatus, TargetStatus, Verdict};
-use crate::{CaseId, Reported};
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,15 +37,6 @@ pub(super) fn first_failed(evidence: &Evidence, verdict: &Verdict) -> Option<Cas
         .cloned()
 }
 
-pub(super) fn observe_native_failure(phase: &mut Phase, event: &Event<'_>) {
-    if let Event::Case(target, case) = event
-        && matches!(case.reported, Reported::Failed | Reported::TimedOut)
-        && matches!(phase, Phase::Running)
-    {
-        phase.advance(Move::Failure(Stopped::pending(target)));
-    }
-}
-
 pub(super) fn after(
     ctx: &RunCtx<'_>,
     watch: &LoadWatch,
@@ -54,53 +45,51 @@ pub(super) fn after(
     phase: &mut Phase,
     progress: &mut dyn FnMut(Event<'_>),
 ) {
-    if primary.paused.is_none() && primary.first_failed.is_none() && matches!(phase, Phase::Running)
-    {
+    if matches!(phase, Phase::Running) && primary.first_failed.is_none() {
         return;
     }
-    let first = primary
-        .paused
-        .as_ref()
-        .and_then(|pause| pause.first.clone())
-        .or_else(|| primary.first_failed.clone());
-    if let Some(i) = primary
-        .verdict
-        .cases
-        .iter()
-        .position(|case| Some(&case.result.id) == first.as_ref())
-    {
-        primary.verdict.cases[..=i].rotate_right(1);
-    }
-    let stop = stopped(ctx, filter, primary, first.as_ref());
-    if let Phase::Stopping(pending) = phase {
-        *pending = stop;
-    } else {
-        phase.advance(Move::Failure(stop));
-    }
-    let Some(first) = first else {
-        return;
+    let native = match phase {
+        Phase::Reconciled(evidence) => Some(&*evidence),
+        _ => None,
     };
-    if !can_investigate(primary) || (primary.paused.is_none() && filter.is_none()) {
-        return;
-    }
-    let cases = plan(ctx, primary, &first);
-    if cases.is_empty() {
-        return;
-    }
-    phase.advance(Move::Drained);
-    progress(Event::Around(ctx.target));
-    let around = judged(ctx, watch, None, Schedule::Around(&cases), progress);
-    if let Phase::Around(stop) = phase {
+    let first = native
+        .and_then(|stop| stop.first.clone())
+        .or_else(|| primary.first_failed.clone());
+    move_first(primary, first.as_ref());
+    let stop = stopped(ctx, filter, primary, native, first.as_ref());
+    let cases = match first {
+        Some(first)
+            if can_investigate(primary, native) && (native.is_some() || filter.is_some()) =>
+        {
+            plan(ctx, primary, native, &first)
+        }
+        _ => Vec::new(),
+    };
+    phase.advance(Move::Investigate(stop));
+    if !cases.is_empty() {
+        progress(Event::Around(ctx.target));
+        let around = judged(ctx, watch, None, Schedule::Around(&cases), phase, progress);
+        let Phase::Around(stop) = phase else {
+            unreachable!("the neighbourhood runs without stopping");
+        };
         merge(ctx, primary, around, &cases, stop);
     }
 }
 
-fn can_investigate(primary: &Pass) -> bool {
+fn move_first(primary: &mut Pass, first: Option<&CaseId>) {
+    if let Some(i) = primary
+        .verdict
+        .cases
+        .iter()
+        .position(|case| Some(&case.result.id) == first)
+    {
+        primary.verdict.cases[..=i].rotate_right(1);
+    }
+}
+
+fn can_investigate(primary: &Pass, native: Option<&NativeStop>) -> bool {
     primary.verdict.status == TargetStatus::Failed
-        || (primary
-            .paused
-            .as_ref()
-            .is_some_and(|pause| pause.remaining.is_some())
+        || (native.is_some_and(|stop| stop.remaining.is_some())
             && primary.verdict.diagnostics.iter().all(|d| {
                 d.severity != fast_gate_diag::Severity::Error || d.code.id == code::UNJUDGED.id
             }))
@@ -110,10 +99,11 @@ fn stopped(
     ctx: &RunCtx<'_>,
     filter: Option<&Filter>,
     primary: &Pass,
+    native: Option<&NativeStop>,
     first: Option<&CaseId>,
 ) -> Stopped {
-    let not_run = match &primary.paused {
-        Some(pause) => pause.remaining.as_ref().map(|cases| {
+    let not_run = match native {
+        Some(stop) => stop.remaining.as_ref().map(|cases| {
             cases
                 .iter()
                 .filter(|id| filter.is_none_or(|f| f.matches(id)))
@@ -132,12 +122,17 @@ fn stopped(
     }
 }
 
-fn plan(ctx: &RunCtx<'_>, primary: &mut Pass, first: &CaseId) -> Vec<CaseId> {
+fn plan(
+    ctx: &RunCtx<'_>,
+    primary: &mut Pass,
+    native: Option<&NativeStop>,
+    first: &CaseId,
+) -> Vec<CaseId> {
     let Some(nextest) = NextestRunner::of(&ctx.run.kind) else {
         return Vec::new();
     };
-    if let Some(pause) = &primary.paused {
-        return neighbours(first, pause.remaining.iter().flatten());
+    if let Some(stop) = native {
+        return neighbours(first, stop.remaining.iter().flatten());
     }
     match nextest.inventory(ctx) {
         Listing::Cases(cases) => {
@@ -189,7 +184,7 @@ fn merge(
 }
 
 pub(super) fn mask(phase: &mut Phase, ctx: &RunCtx<'_>) {
-    if let Phase::Stopping(stop) | Phase::Around(stop) = phase {
+    if let Phase::Around(stop) = phase {
         for id in stop
             .first_case
             .iter_mut()

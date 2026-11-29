@@ -16,18 +16,6 @@ pub struct Stopped {
     pub untouched_targets: Vec<String>,
 }
 
-impl Stopped {
-    pub(super) fn pending(target: &str) -> Self {
-        Self {
-            target: target.to_owned(),
-            first_case: None,
-            neighbourhood: Vec::new(),
-            not_run: None,
-            untouched_targets: Vec::new(),
-        }
-    }
-}
-
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct CaseOutcome {
     pub case: CaseId,
@@ -35,26 +23,41 @@ pub struct CaseOutcome {
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) enum Phase {
+pub enum Phase {
     #[default]
     Running,
-    Stopping(Stopped),
+    Stopping,
+    Drained,
+    Reconciled(NativeStop),
     Around(Stopped),
     Done(Option<Stopped>),
 }
 
-pub(super) enum Move {
-    Failure(Stopped),
+/// What the native scheduler can identify after its stopped run drained.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NativeStop {
+    pub(crate) first: Option<CaseId>,
+    pub(crate) remaining: Option<Vec<CaseId>>,
+}
+
+pub(crate) enum Move {
+    Failure,
     Drained,
+    Reconciled(NativeStop),
+    Investigate(Stopped),
     Finished(Vec<String>),
 }
 
 impl Phase {
-    pub fn advance(&mut self, event: Move) {
+    pub(crate) fn advance(&mut self, event: Move) {
         *self = match (std::mem::take(self), event) {
-            (Self::Running, Move::Failure(stop)) => Self::Stopping(stop),
-            (Self::Stopping(stop), Move::Drained) => Self::Around(stop),
-            (Self::Stopping(mut stop) | Self::Around(mut stop), Move::Finished(untouched)) => {
+            (Self::Running, Move::Failure) => Self::Stopping,
+            (Self::Stopping, Move::Drained) => Self::Drained,
+            (Self::Drained, Move::Reconciled(stop)) => Self::Reconciled(stop),
+            (Self::Running | Self::Stopping | Self::Reconciled(_), Move::Investigate(stop)) => {
+                Self::Around(stop)
+            }
+            (Self::Around(mut stop), Move::Finished(untouched)) => {
                 stop.untouched_targets = untouched;
                 Self::Done(Some(stop))
             }
@@ -93,12 +96,68 @@ mod tests {
     }
 
     #[test]
-    fn a_run_moves_from_running_to_stopping_to_around_to_done() {
+    fn native_failure_stops_admission() {
         let mut phase = Phase::Running;
-        phase.advance(Move::Failure(stopped()));
-        assert_eq!(phase, Phase::Stopping(stopped()));
+        phase.advance(Move::Failure);
+        assert_eq!(phase, Phase::Stopping);
+    }
+
+    #[test]
+    fn the_producer_drains_after_stopping() {
+        let mut phase = Phase::Stopping;
         phase.advance(Move::Drained);
+        assert_eq!(phase, Phase::Drained);
+    }
+
+    #[test]
+    fn reconcile_carries_native_stop_evidence_after_drain() {
+        let mut phase = Phase::Drained;
+        phase.advance(Move::Reconciled(native()));
+        assert_eq!(phase, Phase::Reconciled(native()));
+    }
+
+    fn native() -> NativeStop {
+        NativeStop {
+            first: stopped().first_case,
+            remaining: Some(Vec::new()),
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid fail-fast phase transition")]
+    fn a_native_stop_cannot_reconcile_before_draining() {
+        Phase::Stopping.advance(Move::Reconciled(native()));
+    }
+
+    #[test]
+    fn investigation_starts_from_reconciled_evidence() {
+        let mut phase = Phase::Reconciled(native());
+        phase.advance(Move::Investigate(stopped()));
         assert_eq!(phase, Phase::Around(stopped()));
+    }
+
+    #[test]
+    fn a_failure_judged_after_the_target_finishes_goes_to_investigation() {
+        let mut phase = Phase::Running;
+        phase.advance(Move::Investigate(stopped()));
+        assert_eq!(phase, Phase::Around(stopped()));
+    }
+
+    #[test]
+    fn an_unverified_native_stop_keeps_its_incomplete_evidence() {
+        let mut phase = Phase::Stopping;
+        let mut incomplete = stopped();
+        incomplete.not_run = None;
+        phase.advance(Move::Investigate(Stopped {
+            not_run: None,
+            ..stopped()
+        }));
+        assert_eq!(phase, Phase::Around(incomplete));
+    }
+
+    #[test]
+    fn investigation_finishes_with_the_untouched_targets() {
+        let mut phase = Phase::Around(stopped());
         phase.advance(Move::Finished(vec!["other".into()]));
         let Phase::Done(Some(stop)) = phase else {
             panic!("finish the neighbourhood")
@@ -108,14 +167,10 @@ mod tests {
     }
 
     #[test]
-    fn a_run_can_finish_without_a_stop_or_without_any_neighbours_to_run() {
+    fn running_can_finish_without_a_stop() {
         let mut phase = Phase::Running;
         phase.advance(Move::Finished(Vec::new()));
         assert_eq!(phase, Phase::Done(None));
-        let mut phase = Phase::Running;
-        phase.advance(Move::Failure(stopped()));
-        phase.advance(Move::Finished(Vec::new()));
-        assert_eq!(phase, Phase::Done(Some(stopped())));
     }
 
     #[test]

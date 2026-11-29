@@ -4,7 +4,7 @@
 //! counts. Generic over the runner, so every language takes the same path.
 
 use crate::case::{CaseId, CaseResult};
-use crate::contract::{Filter, Grain, Listing, Pause, ResultSink, RunCtx, RunEnd, Runner};
+use crate::contract::{Filter, Grain, Listing, ResultSink, RunCtx, RunEnd, Runner};
 use crate::judge::evidence::{Evidence, Pressure};
 use crate::process::Launcher;
 use fast_gate_diag::{Diagnostic, codes::run as code};
@@ -25,7 +25,6 @@ pub struct Driven {
     pub tool: Option<String>,
     /// The runner can run a chosen case.
     pub filterable: bool,
-    pub paused: Option<Pause>,
 }
 
 /// The sink that keeps streamed results as the runner gave them, for the judge, and passes each
@@ -59,6 +58,7 @@ pub fn drive<R: Runner>(
     runner: &R,
     ctx: &RunCtx<'_>,
     filter: Option<&Filter>,
+    phase: &mut crate::session::Phase,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Driven {
     let caps = runner.capabilities();
@@ -68,7 +68,7 @@ pub fn drive<R: Runner>(
         progress,
         launcher: ctx.launcher,
     };
-    let executed = runner.execute(ctx, filter, &mut sink);
+    let executed = runner.execute(ctx, filter, phase, &mut sink);
     let selection = selected(
         ctx.target,
         caps.grain,
@@ -93,7 +93,6 @@ pub fn drive<R: Runner>(
         },
         tool,
         filterable: caps.filter,
-        paused: executed.paused,
     }
 }
 

@@ -12,8 +12,8 @@ mod steps;
 mod target;
 mod watchers;
 
-pub use fail_fast::{CaseOutcome, Stopped};
-use fail_fast::{Move, Phase};
+pub(crate) use fail_fast::Move;
+pub use fail_fast::{CaseOutcome, NativeStop, Phase, Stopped};
 
 use crate::case::CaseId;
 use crate::contract::Filter;
