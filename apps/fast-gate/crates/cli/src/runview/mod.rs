@@ -27,9 +27,7 @@ pub struct Picked {
     pub targets: Vec<String>,
     pub header: String,
     pub left_out: Vec<(String, String)>,
-    /// The exit a run takes with no target to run: 0 when every changed path was ignored, 3 when
-    /// nothing changed.
-    pub early_exit: Option<u8>,
+    pub selection: Option<fast_gate_select::Outcome>,
     pub base: Option<String>,
 }
 
@@ -60,7 +58,7 @@ pub fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure> {
         header: format!("{} named target(s)", targets.len()),
         targets,
         left_out,
-        early_exit: None,
+        selection: None,
         base: None,
     })
 }
@@ -90,7 +88,7 @@ pub fn from_plan(loaded: &Loaded, plan: &Plan, header: String, base: Option<Stri
         targets,
         header,
         left_out,
-        early_exit: plan.outcome.run_exit(),
+        selection: Some(plan.outcome),
         base,
     }
 }
@@ -211,29 +209,40 @@ pub fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
     ))
 }
 
-/// Why a run has no target to run, when it has none: `Some(None)` when every changed path is
-/// ignored, which passes, `Some(Some(why))` otherwise. A run that selects nothing has checked
-/// nothing, so it never passes on any other ground.
-pub fn nothing_to_run(picked: &Picked) -> Option<Option<String>> {
-    match picked.early_exit {
-        Some(0) => Some(None),
-        Some(_) => Some(Some(
-            "no path changed, so no target was selected".to_owned(),
-        )),
-        None if picked.targets.is_empty() => Some(Some(format!(
-            "no target was selected; {} left out, each named in left_out",
-            picked.left_out.len()
-        ))),
-        None => None,
-    }
+#[derive(Debug, PartialEq, Eq)]
+pub enum EmptyPlan {
+    IgnoredChanges,
+    NothingChanged,
+    NoTargets,
 }
 
-/// The report of a run with no target to run: a pass when every changed path is ignored, and
-/// could-not-run, for the reason `why`, otherwise.
-pub fn early(picked: &Picked, why: Option<String>, diags: &mut Vec<Diagnostic>) -> Report {
-    let no_work = why
-        .is_none()
-        .then_some(fast_gate_run::session::NoWork::EveryChangeIgnored);
+pub fn nothing_to_run(picked: &Picked) -> Option<EmptyPlan> {
+    if !picked.targets.is_empty() {
+        return None;
+    }
+    Some(match picked.selection {
+        Some(fast_gate_select::Outcome::AllIgnored) => EmptyPlan::IgnoredChanges,
+        Some(fast_gate_select::Outcome::NothingChanged) => EmptyPlan::NothingChanged,
+        _ => EmptyPlan::NoTargets,
+    })
+}
+
+pub fn early(picked: &Picked, empty: EmptyPlan, diags: &mut Vec<Diagnostic>) -> Report {
+    use fast_gate_run::session::NoWork;
+    let (no_work, why) = match empty {
+        EmptyPlan::IgnoredChanges => (Some(NoWork::EveryChangeIgnored), None),
+        EmptyPlan::NothingChanged => (
+            None,
+            Some("no path changed, so no target was selected".into()),
+        ),
+        EmptyPlan::NoTargets => (
+            None,
+            Some(format!(
+                "no target was selected; {} left out, each named in left_out",
+                picked.left_out.len()
+            )),
+        ),
+    };
     if let Some(why) = why {
         diags.push(Diagnostic::error(
             &code::NOTHING_TO_CHECK,
@@ -258,22 +267,29 @@ mod tests {
 
     #[test]
     fn a_plan_with_no_target_never_passes_unless_every_path_was_ignored() {
-        let picked = |targets: Vec<String>, early_exit| Picked {
+        use fast_gate_select::Outcome;
+        let picked = |targets: Vec<String>, selection| Picked {
             targets,
             header: "h".into(),
             left_out: Vec::new(),
-            early_exit,
+            selection,
             base: None,
         };
-        assert_eq!(nothing_to_run(&picked(Vec::new(), Some(0))), Some(None));
-        assert!(matches!(
-            nothing_to_run(&picked(Vec::new(), Some(3))),
-            Some(Some(_))
-        ));
-        assert!(matches!(
+        assert_eq!(
+            nothing_to_run(&picked(Vec::new(), Some(Outcome::AllIgnored))),
+            Some(EmptyPlan::IgnoredChanges)
+        );
+        assert_eq!(
+            nothing_to_run(&picked(Vec::new(), Some(Outcome::NothingChanged))),
+            Some(EmptyPlan::NothingChanged)
+        );
+        assert_eq!(
             nothing_to_run(&picked(Vec::new(), None)),
-            Some(Some(_))
-        ));
-        assert_eq!(nothing_to_run(&picked(vec!["t".into()], None)), None);
+            Some(EmptyPlan::NoTargets)
+        );
+        assert_eq!(
+            nothing_to_run(&picked(vec!["t".into()], Some(Outcome::AllIgnored))),
+            None
+        );
     }
 }

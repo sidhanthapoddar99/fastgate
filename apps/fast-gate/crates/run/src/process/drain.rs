@@ -240,7 +240,10 @@ impl Loop {
                     self.d.unread.get_or_insert(why);
                 }
                 Ok(Msg::Exited) => {
-                    self.take_exit(grace, None);
+                    let initial_deadline = self
+                        .deadline
+                        .filter(|_| self.killed_at.is_none() && self.exited.is_none());
+                    self.take_exit(grace, initial_deadline);
                 }
                 // The deadline is acted on at the top of the loop.
                 Err(RecvTimeoutError::Timeout) => {}

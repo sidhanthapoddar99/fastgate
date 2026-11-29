@@ -6,6 +6,7 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const LOCK: &str = ".lock";
 const ROOT_LOCK: &str = ".sweep-lock";
@@ -13,6 +14,7 @@ const ROOT_LOCK: &str = ".sweep-lock";
 pub struct Scratch {
     path: PathBuf,
     _lock: Flock<File>,
+    retain: AtomicBool,
 }
 
 impl Scratch {
@@ -48,7 +50,29 @@ impl Scratch {
             .map_err(cannot)?;
         let lock = lock(&path.join(LOCK), FlockArg::LockExclusive).map_err(cannot)?;
         super::super::process::owned::own_scratch(&path);
-        Ok(Self { path, _lock: lock })
+        Ok(Self {
+            path,
+            _lock: lock,
+            retain: AtomicBool::new(false),
+        })
+    }
+
+    /// An empty run can clean stale scratch without claiming a new producer directory.
+    pub fn sweep_only(home: &Path, warnings: &mut Vec<Diagnostic>) {
+        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
+            && runtime.is_absolute()
+        {
+            sweep_fallback(&runtime.join("fastgate/scratch"), warnings);
+        }
+        sweep_fallback(&home.join("scratch"), warnings);
+    }
+
+    pub fn record_slice(&self, name: &str) -> fast_gate_diag::Result<()> {
+        record(&self.path, "scope", name.as_bytes()).map_err(cannot)
+    }
+
+    pub fn retain_for_recovery(&self) {
+        self.retain.store(true, Ordering::Relaxed);
     }
 
     pub fn producer(&self) -> io::Result<tempfile::TempDir> {
@@ -60,10 +84,18 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if let Err(e) = remove(&self.path) {
+        if !self.retain.load(Ordering::Relaxed)
+            && let Err(e) = remove(&self.path)
+        {
             eprintln!("fast-gate: private scratch could not be removed: {e}");
         }
     }
+}
+
+pub(crate) fn record(path: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let temp = path.join(format!(".{name}.tmp"));
+    std::fs::write(&temp, bytes)?;
+    std::fs::rename(temp, path.join(name))
 }
 
 pub(super) fn remove(path: &Path) -> io::Result<()> {
@@ -105,7 +137,7 @@ fn sweep_fallback(path: &Path, warnings: &mut Vec<Diagnostic>) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return,
         _ => {}
     }
-    match private(path).and_then(|p| lock(&p.join(ROOT_LOCK), FlockArg::LockExclusive)) {
+    match private(path).and_then(|p| lock(&p.join(ROOT_LOCK), FlockArg::LockExclusiveNonblock)) {
         Ok(_lock) => sweep(path, warnings),
         Err(e) => warnings.push(warning(&format!("home scratch could not be swept: {e}"))),
     }
@@ -134,7 +166,10 @@ fn sweep_entry(entry: &std::fs::DirEntry) -> io::Result<()> {
     }
     let path = entry.path();
     match lock(&path.join(LOCK), FlockArg::LockExclusiveNonblock) {
-        Ok(_lock) => remove(&path),
+        Ok(_lock) => {
+            recover(&path)?;
+            remove(&path)
+        }
         Err(e)
             if matches!(
                 e.kind(),
@@ -145,6 +180,42 @@ fn sweep_entry(entry: &std::fs::DirEntry) -> io::Result<()> {
         }
         Err(e) => Err(e),
     }
+}
+
+fn recover(path: &Path) -> io::Result<()> {
+    use crate::process::{scope, tree};
+    let scope = path.join("scope");
+    match std::fs::read_to_string(&scope) {
+        Ok(unit) => {
+            let run = path
+                .file_name()
+                .and_then(|id| id.to_str())
+                .ok_or_else(|| io::Error::other("invalid scratch run ID"))?;
+            scope::recover(run, unit.trim()).map_err(io::Error::other)?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    for entry in std::fs::read_dir(path)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with("group-") {
+            continue;
+        }
+        let text = std::fs::read_to_string(entry.path())?;
+        let fields: Vec<&str> = text.split_whitespace().collect();
+        let [pid, group, start] = fields.as_slice() else {
+            return Err(io::Error::other("invalid scratch group record"));
+        };
+        let bad = || io::Error::other("invalid scratch group identity");
+        tree::recover_group(
+            pid.parse().map_err(|_| bad())?,
+            group.parse().map_err(|_| bad())?,
+            start.parse().map_err(|_| bad())?,
+        )
+        .map_err(io::Error::other)?;
+    }
+    Ok(())
 }
 
 fn lock(path: &Path, how: FlockArg) -> io::Result<Flock<File>> {

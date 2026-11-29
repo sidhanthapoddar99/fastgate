@@ -26,6 +26,10 @@
           ],
           "description": "The merge base, with --changed."
         },
+        "no_work": {
+          "enum": ["every_change_ignored", null],
+          "description": "Verified reason an empty run passed, when there was one."
+        },
         "queue": {
           "type": "string",
           "description": "The queue that granted the run's share of the machine, or `none` when nothing was reserved."

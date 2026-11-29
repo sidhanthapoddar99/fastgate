@@ -167,9 +167,9 @@ impl Launcher {
         self.redactor.apply(text)
     }
 
-    /// Hides secrets in an XML document, raw or escaped.
-    pub fn redact_xml(&self, xml: &str) -> String {
-        self.redactor.apply(xml)
+    /// Hides secrets in decoded report fields before publication.
+    pub fn redact_sensitive(&self, xml: &str) -> String {
+        self.redactor.sensitive(xml)
     }
 
     /// Runs `argv` under the target's guard and waits for it. Each stdout line goes to `on_line`
@@ -182,10 +182,26 @@ impl Launcher {
         cap: Option<Duration>,
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fast_gate_diag::Result<Ended> {
+        self.run_observed(argv, extra_env, cap, on_line, &mut |_| {})
+    }
+
+    pub fn run_observed(
+        &self,
+        argv: &[String],
+        extra_env: &[(String, String)],
+        cap: Option<Duration>,
+        on_line: &mut dyn FnMut(&str) -> bool,
+        on_err: &mut dyn FnMut(&str),
+    ) -> fast_gate_diag::Result<Ended> {
         let env = self.child_env(extra_env);
         let (full, marker, env) = self.command_line(argv, env)?;
-        let shown: Vec<&str> = self.wrap.iter().chain(argv).map(String::as_str).collect();
-        self.note(&format!("$ {}", shown.join(" ")));
+        let Some(program) = argv.first() else {
+            return Err(Box::new(Diagnostic::error(
+                &code::CANNOT_START,
+                "the child has no executable",
+            )));
+        };
+        self.note(&format!("$ {program}"));
         let limits = drain::Limits {
             cap,
             grace: self.grace,
@@ -206,7 +222,10 @@ impl Launcher {
                     self.note(line);
                 }
             },
-            &mut |line| self.note(line),
+            &mut |line| {
+                self.note(line);
+                on_err(line);
+            },
             &mut || self.kill_tree(pid),
         );
         owned::hold_if_stopping();
@@ -250,14 +269,21 @@ impl Launcher {
     }
 
     /// Finishes a producer before anything can read its outputs or start a new producer.
-    pub fn freeze(&self) {
+    pub fn freeze(&self) -> fast_gate_diag::Result<Retire> {
         let retire = self.retire_children();
-        if retire != Retire::Clean {
-            self.forced.store(true, Ordering::Relaxed);
-            self.fault(Diagnostic::error(
-                &code::INTERRUPTED,
-                format!("a producer's tree did not retire cleanly ({retire:?})"),
-            ));
+        if retire == Retire::Clean {
+            return Ok(retire);
+        }
+        self.forced.store(true, Ordering::Relaxed);
+        let fault = Diagnostic::error(
+            &code::INTERRUPTED,
+            format!("a producer's tree did not retire cleanly ({retire:?})"),
+        );
+        if retire == Retire::Unknown {
+            Err(Box::new(fault))
+        } else {
+            self.fault(fault);
+            Ok(retire)
         }
     }
 
@@ -281,6 +307,9 @@ impl Launcher {
         };
         if let Some(why) = fault {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
+        }
+        if retired == Retire::Unknown {
+            owned::block_launches();
         }
         retired
     }
@@ -375,11 +404,29 @@ impl Launcher {
     }
 
     fn spawn(&self, full: &[String], env: &[(String, String)]) -> fast_gate_diag::Result<Child> {
-        let mut cmd = Command::new(&full[0]);
-        cmd.args(&full[1..])
-            .current_dir(&self.root)
+        let guarded = self.scoped();
+        let mut cmd = if guarded {
+            let mut command = Command::new(&full[0]);
+            command.args(&full[1..]);
+            command
+        } else {
+            let mut command = Command::new("/bin/bash");
+            command.args([
+                "-p",
+                "-c",
+                "IFS= read -r ready || exit 125; exec -- \"$@\"",
+                "fast-gate-start",
+            ]);
+            command.args(full);
+            command
+        };
+        cmd.current_dir(&self.root)
             .envs(env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null())
+            .stdin(if guarded {
+                Stdio::null()
+            } else {
+                Stdio::piped()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);

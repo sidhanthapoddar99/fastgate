@@ -12,6 +12,7 @@ const SHORTEST: usize = 6;
 #[derive(Debug, Clone, Default)]
 pub struct Redactor {
     values: Vec<String>,
+    short: Vec<String>,
 }
 
 impl Redactor {
@@ -27,7 +28,10 @@ impl Redactor {
             }
             values.extend(url_password(v).map(str::to_owned));
         }
-        values.retain(|v| v.trim().len() >= SHORTEST);
+        let (mut values, short): (Vec<_>, Vec<_>) = values
+            .into_iter()
+            .filter(|v| !v.trim().is_empty())
+            .partition(|v| v.trim().len() >= SHORTEST);
         let escaped: Vec<String> = values
             .iter()
             .flat_map(|v| {
@@ -40,13 +44,13 @@ impl Redactor {
                     .replace('>', "&gt;")
                     .replace('"', "&quot;")
                     .replace('\'', "&apos;");
-                [json, shell, xml]
+                [json, shell, xml, crate::nextest::args::regex_escape(v)]
             })
             .collect();
         values.extend(escaped);
         values.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
         values.dedup();
-        Self { values }
+        Self { values, short }
     }
 
     /// The secrets in this process's environment and in `extra`. The environment is read as OS
@@ -76,6 +80,29 @@ impl Redactor {
                 .chain(&extra)
                 .map(|(k, v)| (k.as_str(), v.as_str())),
         )
+    }
+
+    pub fn sensitive(&self, text: &str) -> String {
+        self.short
+            .iter()
+            .fold(self.apply(text), |out, value| out.replace(value, MASK))
+    }
+
+    pub fn with_filter(mut self, filter: &crate::contract::Filter) -> Self {
+        if self.sensitive(filter.text()) != filter.text() {
+            let private_name = match filter {
+                crate::contract::Filter::Case(id) => id.name(),
+                crate::contract::Filter::Holds(text) => text,
+            };
+            for part in [filter.text(), private_name] {
+                self.values.push(part.to_owned());
+                self.values.push(crate::nextest::args::regex_escape(part));
+            }
+            self.values.retain(|part| !part.is_empty());
+            self.values
+                .sort_by_key(|part| std::cmp::Reverse(part.len()));
+        }
+        self
     }
 
     /// `text` with every secret value replaced.

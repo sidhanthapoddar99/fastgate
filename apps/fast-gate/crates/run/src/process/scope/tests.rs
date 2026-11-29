@@ -151,6 +151,6 @@ fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
         name,
     };
     let confirmed = slice.confirm();
-    slice.stop();
+    slice.stop().expect("stop slice");
     confirmed.expect("the kernel applied the transient slice's swap limit");
 }

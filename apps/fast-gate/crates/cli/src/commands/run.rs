@@ -156,10 +156,14 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let run_dir = run_dir(&home, &project, &run_id)?;
     let mut diags = loaded.warnings.clone();
     diags.extend(home.warnings().iter().cloned());
-    let scratch = fast_gate_run::folder::Scratch::start(home.root(), &run_id, &mut diags)?;
+    use fast_gate_run::folder::Scratch;
     let report = match runview::nothing_to_run(&picked) {
-        Some(why) => runview::early(&picked, why, &mut diags),
+        Some(why) => {
+            Scratch::sweep_only(home.root(), &mut diags);
+            runview::early(&picked, why, &mut diags)
+        }
         None => {
+            let scratch = Scratch::start(home.root(), &run_id, &mut diags)?;
             let run = Started {
                 loaded: &loaded,
                 home: &home,

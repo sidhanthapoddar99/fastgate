@@ -367,6 +367,7 @@ dependencies = [
  "libc",
  "nix",
  "quick-xml",
+ "rustix",
  "serde",
  "serde_json",
  "signal-hook",

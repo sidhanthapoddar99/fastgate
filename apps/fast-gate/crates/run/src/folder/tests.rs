@@ -24,7 +24,7 @@ fn a_folder_is_claimed_once_and_is_its_users_alone() {
 #[test]
 fn a_file_a_child_wrote_is_read_and_every_other_is_refused() {
     let (dir, folder) = claimed();
-    let since = SystemTime::now();
+    let since = folder.checkpoint().expect("launch checkpoint");
     assert_eq!(folder.read("r", Some(since)), Ok(None), "none written");
     std::fs::write(folder.path().join("r"), "fresh").expect("write");
     assert_eq!(folder.read("r", Some(since)), Ok(Some(b"fresh".to_vec())));

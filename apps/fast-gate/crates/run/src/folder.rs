@@ -11,6 +11,7 @@ mod producer;
 mod scratch;
 pub use producer::Producer;
 pub use scratch::Scratch;
+pub(crate) use scratch::record as record_scratch;
 
 use nix::fcntl::{OFlag, openat, renameat};
 use nix::sys::stat::{FileStat, Mode, fstat};
@@ -54,6 +55,19 @@ impl Folder {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Captures launch time on the same timestamp clock as the producer's output files.
+    pub fn checkpoint(&self) -> Result<SystemTime, String> {
+        let name = ".started";
+        let dir = self.open()?;
+        let path = self.path.join(name);
+        let flags =
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+        let fd = openat(&dir, name, flags, Mode::from_bits_truncate(0o600))
+            .map_err(|e| format!("{} could not record producer start: {e}", path.display()))?;
+        stamp(&stat_of(&fd, &path)?)
+            .ok_or_else(|| format!("{} has no readable timestamp", path.display()))
     }
 
     /// The bytes of `name` in the folder, `None` when there is none. With `since`, the file must
@@ -144,9 +158,8 @@ impl Folder {
         if st.st_nlink != 1 {
             return refuse("has another name too, so it may be a file from elsewhere");
         }
-        if since.is_some() {
-            // Compare two filesystem timestamps, which use the same clock resolution.
-            if stamp(st).is_none_or(|t| t < self.created) {
+        if let Some(since) = since {
+            if stamp(st).is_none_or(|t| t < self.created.max(since)) {
                 return refuse("was written before the child that should have written it started");
             }
         }

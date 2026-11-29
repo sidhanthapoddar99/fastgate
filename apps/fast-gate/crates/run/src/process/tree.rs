@@ -8,7 +8,6 @@
 //! must not escape by it. A process table that cannot be read whole gives no answer, never an
 //! empty tree.
 
-use nix::sys::signal::{Signal, kill};
 use nix::sys::wait::{WaitPidFlag, waitpid};
 use nix::unistd::Pid;
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +22,7 @@ pub fn become_subreaper() -> Result<(), String> {
 struct Proc {
     parent: i32,
     group: i32,
+    started: u64,
     /// Its leader has ended and no thread of it still runs.
     zombie: bool,
 }
@@ -36,18 +36,30 @@ struct Scan {
     errors: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Live {
+    pub pid: i32,
+    pub started: u64,
+}
+
 impl Scan {
-    fn live(&self) -> Vec<i32> {
+    fn live(&self) -> Vec<Live> {
         descendants(self.own, &self.procs)
             .into_iter()
-            .filter(|p| self.procs.get(p).is_some_and(|x| !x.zombie))
+            .filter_map(|pid| {
+                let process = self.procs.get(&pid)?;
+                (!process.zombie).then_some(Live {
+                    pid,
+                    started: process.started,
+                })
+            })
             .collect()
     }
 }
 
 /// Every live process seen and the scan's first observation error. A partial scan
 /// still has enough information to signal the processes it did find.
-pub fn leftovers() -> (Vec<i32>, Option<String>) {
+pub(super) fn leftovers() -> (Vec<Live>, Option<String>) {
     let scan = scan();
     (scan.live(), scan.errors.into_iter().next())
 }
@@ -55,21 +67,101 @@ pub fn leftovers() -> (Vec<i32>, Option<String>) {
 /// Once known groups are signalled or seen to have ended, reap adopted children and
 /// confirm there is no live child with the kernel, including an unobserved daemon.
 pub fn no_children() -> Result<bool, String> {
-    loop {
-        match waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG)) {
-            Err(nix::errno::Errno::ECHILD) => return Ok(true),
-            Err(nix::errno::Errno::EINTR) => continue,
-            Err(e) => return Err(format!("the subreaper could not check for children: {e}")),
-            Ok(nix::sys::wait::WaitStatus::StillAlive) => return Ok(false),
-            Ok(_) => {}
+    use nix::sys::wait::WaitStatus;
+    super::owned::with_children(|tracked| {
+        for _ in 0..64 {
+            match waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG)) {
+                Err(nix::errno::Errno::ECHILD) => return Ok(true),
+                Err(nix::errno::Errno::EINTR) => {}
+                Err(e) => return Err(format!("the subreaper could not check for children: {e}")),
+                Ok(WaitStatus::StillAlive) => return Ok(false),
+                Ok(WaitStatus::Exited(pid, _) | WaitStatus::Signaled(pid, _, _)) => {
+                    tracked.remove(&pid.as_raw());
+                }
+                Ok(_) => {}
+            }
+        }
+        Ok(false)
+    })
+}
+
+pub(super) fn kill_seen(pids: &[Live], fault: &mut Option<String>) {
+    for process in pids {
+        if let Err(why) = signal(*process) {
+            fault.get_or_insert(why);
         }
     }
 }
 
-pub fn kill_seen(pids: &[i32]) {
-    for pid in pids {
-        let _ = kill(Pid::from_raw(*pid), Signal::SIGKILL);
+fn signal(process: Live) -> Result<(), String> {
+    use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+    let pid =
+        Pid::from_raw(process.pid).ok_or_else(|| format!("invalid process ID {}", process.pid))?;
+    let fd = match pidfd_open(pid, PidfdFlags::empty()) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::SRCH) => return Ok(()),
+        Err(e) => return Err(format!("process {} could not be opened: {e}", process.pid)),
+    };
+    let path = std::path::PathBuf::from(format!("/proc/{}/stat", process.pid));
+    if read_stat(&path)?.is_none_or(|current| current.started != process.started) {
+        return Ok(());
     }
+    match pidfd_send_signal(fd, Signal::KILL) {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Err(e) => Err(format!("process {} could not be stopped: {e}", process.pid)),
+    }
+}
+
+pub(crate) fn group_start(pid: i32) -> Result<Option<(i32, u64)>, String> {
+    let stat = std::path::PathBuf::from(format!("/proc/{pid}/stat"));
+    Ok(read_stat(&stat)?.map(|process| (process.group, process.started)))
+}
+
+/// Recover a previously recorded group only when the leader still has the same identity.
+/// Signal individual group members through pidfds so numeric reuse during the sweep is harmless.
+pub(crate) fn recover_group(pid: i32, group: i32, start: u64) -> Result<(), String> {
+    if group != pid || pid <= 1 {
+        return Err("invalid scratch group identity".into());
+    }
+    if group_start(pid)? != Some((group, start)) {
+        return Ok(());
+    }
+    let mut fault = None;
+    let gone = super::scope::wait(std::time::Duration::from_secs(5), || {
+        let scan = scan();
+        if let Some(why) = scan.errors.first() {
+            fault.get_or_insert_with(|| why.clone());
+        }
+        let live: Vec<Live> = scan
+            .procs
+            .iter()
+            .filter_map(|(&pid, p)| {
+                (p.group == group && p.started >= start && !p.zombie).then_some(Live {
+                    pid,
+                    started: p.started,
+                })
+            })
+            .collect();
+        if scan
+            .procs
+            .get(&pid)
+            .is_some_and(|leader| leader.started != start)
+        {
+            return true;
+        }
+        kill_seen(&live, &mut fault);
+        live.is_empty() && scan.errors.is_empty()
+    });
+    fault.map_or_else(
+        || {
+            if gone {
+                Ok(())
+            } else {
+                Err(format!("old producer group {group} is still live"))
+            }
+        },
+        Err,
+    )
 }
 
 /// Kills every live process of the targets' trees, pass after pass, because a process can start
@@ -85,9 +177,7 @@ pub fn kill_all() -> Result<bool, String> {
             reap();
             scan()
         },
-        &mut |pid| {
-            let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
-        },
+        &mut signal,
         &mut |pass| super::scope::wait(std::time::Duration::from_secs(5), pass),
     )
 }
@@ -96,15 +186,17 @@ pub fn kill_all() -> Result<bool, String> {
 /// process, and `until` runs a pass until it says the tree is gone or the deadline passes.
 fn kill_passes(
     look: &mut dyn FnMut() -> Scan,
-    kill: &mut dyn FnMut(i32),
+    kill: &mut dyn FnMut(Live) -> Result<(), String>,
     until: &mut dyn FnMut(&mut dyn FnMut() -> bool) -> bool,
 ) -> Result<bool, String> {
     let mut first_error = None;
     let gone = until(&mut || {
         let scan = look();
         let left = scan.live();
-        for pid in &left {
-            kill(*pid);
+        for process in &left {
+            if let Err(why) = kill(*process) {
+                first_error.get_or_insert(why);
+            }
         }
         if let Some(why) = scan.errors.first() {
             first_error.get_or_insert_with(|| why.clone());
@@ -230,6 +322,7 @@ fn parse_stat(text: &str) -> Option<Proc> {
     Some(Proc {
         parent: f.next()?.parse().ok()?,
         group: f.next()?.parse().ok()?,
+        started: f.nth(16)?.parse().ok()?,
         zombie: state == "Z",
     })
 }
@@ -239,7 +332,12 @@ fn descendants(root: i32, procs: &BTreeMap<i32, Proc>) -> BTreeSet<i32> {
     let mut frontier = vec![root];
     while let Some(parent) = frontier.pop() {
         for (pid, p) in procs {
-            if p.parent == parent && found.insert(*pid) {
+            if p.parent == parent
+                && procs
+                    .get(&parent)
+                    .is_none_or(|parent| parent.started <= p.started)
+                && found.insert(*pid)
+            {
                 frontier.push(*pid);
             }
         }
@@ -248,144 +346,4 @@ fn descendants(root: i32, procs: &BTreeMap<i32, Proc>) -> BTreeSet<i32> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_stat_line_with_spaces_and_parens_in_its_name_parses() {
-        let p = parse_stat("123 (a (b) c) S 7 99 99 0").expect("parses");
-        assert_eq!((p.parent, p.group, p.zombie), (7, 99, false));
-        assert!(parse_stat("123 (x) Z 1 5 5").expect("parses").zombie);
-    }
-
-    #[test]
-    fn a_stat_that_cannot_be_read_is_an_error_and_one_that_is_gone_is_not() {
-        let dir = tempfile::tempdir().expect("temp");
-        let bad = dir.path().join("stat");
-        std::fs::write(&bad, "garbage").expect("write");
-        assert!(read_stat(&bad).is_err(), "an unreadable stat is no answer");
-        assert!(
-            read_stat(dir.path()).is_err(),
-            "a stat that is a folder is no answer"
-        );
-        assert_eq!(
-            read_stat(&dir.path().join("gone")).map(|p| p.is_none()),
-            Ok(true)
-        );
-    }
-
-    #[test]
-    fn descendants_follow_every_generation() {
-        let p = |parent| Proc {
-            parent,
-            group: 0,
-            zombie: false,
-        };
-        let procs = BTreeMap::from([(2, p(1)), (3, p(2)), (4, p(3)), (9, p(8))]);
-        assert_eq!(descendants(1, &procs), BTreeSet::from([2, 3, 4]));
-    }
-}
-
-#[cfg(test)]
-mod thread_tests {
-    use super::*;
-
-    /// A process folder as `/proc` shows one: its stat, and a stat per thread.
-    fn proc_dir(leader: &str, threads: &[&str]) -> tempfile::TempDir {
-        let d = tempfile::tempdir().expect("temp");
-        std::fs::write(d.path().join("stat"), format!("9 (w) {leader} 1 9 9 0")).expect("write");
-        for (i, state) in threads.iter().enumerate() {
-            let t = d.path().join("task").join(format!("{}", 9 + i));
-            std::fs::create_dir_all(&t).expect("mkdir");
-            std::fs::write(t.join("stat"), format!("9 (w) {state} 1 9 9 0")).expect("write");
-        }
-        d
-    }
-
-    #[test]
-    fn a_leader_that_ended_while_its_threads_run_is_live() {
-        let working = proc_dir("Z", &["Z", "R"]);
-        assert!(
-            !read_proc(working.path())
-                .expect("read")
-                .expect("there")
-                .zombie
-        );
-        let ended = proc_dir("Z", &["Z"]);
-        assert!(
-            read_proc(ended.path())
-                .expect("read")
-                .expect("there")
-                .zombie
-        );
-        let unseen = proc_dir("Z", &[]);
-        std::fs::create_dir_all(unseen.path().join("task/10")).expect("mkdir");
-        std::fs::write(unseen.path().join("task/10/stat"), "garbage").expect("write");
-        assert!(
-            read_proc(unseen.path()).is_err(),
-            "a thread that cannot be read is no answer"
-        );
-    }
-}
-
-#[cfg(test)]
-mod kill_tests {
-    use super::*;
-
-    fn proc(parent: i32) -> Proc {
-        Proc {
-            parent,
-            group: parent,
-            zombie: false,
-        }
-    }
-
-    /// Runs `kill_passes` for `passes` passes over the looks `looks` gives, and returns what it
-    /// answered and every process it killed.
-    fn passes(
-        passes: usize,
-        looks: &mut dyn FnMut(usize) -> Scan,
-    ) -> (Result<bool, String>, Vec<i32>) {
-        let mut killed = Vec::new();
-        let mut n = 0;
-        let answer = kill_passes(
-            &mut || {
-                n += 1;
-                looks(n)
-            },
-            &mut |pid| killed.push(pid),
-            &mut |pass| (0..passes).any(|_| pass()),
-        );
-        (answer, killed)
-    }
-
-    #[test]
-    fn a_look_that_reads_part_of_the_table_still_kills_what_it_found_and_goes_on() {
-        let (answer, killed) = passes(3, &mut |_| Scan {
-            own: 1,
-            procs: BTreeMap::from([(2, proc(1)), (3, proc(2))]),
-            errors: vec!["/proc/9/stat could not be read".into()],
-        });
-        assert!(answer.is_err(), "a partial look proves nothing ended");
-        assert_eq!(killed, [2, 3, 2, 3, 2, 3], "every pass kills what it found");
-    }
-
-    #[test]
-    fn a_whole_look_that_finds_none_left_ends_the_passes() {
-        let (answer, killed) = passes(5, &mut |n| Scan {
-            own: 1,
-            procs: if n == 1 {
-                BTreeMap::from([(2, proc(1))])
-            } else {
-                BTreeMap::new()
-            },
-            errors: if n == 2 {
-                vec!["a look that failed".into()]
-            } else {
-                Vec::new()
-            },
-        });
-        assert_eq!(answer, Err("a look that failed".into()));
-        assert_eq!(killed, [2]);
-    }
-}
+mod tests;

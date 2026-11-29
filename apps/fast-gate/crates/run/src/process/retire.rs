@@ -40,7 +40,10 @@ pub(super) fn tree(grace: Duration, release: impl FnOnce()) -> (Retire, Option<S
         grace,
         release,
         tree::leftovers,
-        super::owned::kill_groups,
+        |observed, fault| {
+            super::owned::kill_groups();
+            tree::kill_seen(observed, fault);
+        },
         tree::no_children,
         kill_adopted,
     )
@@ -49,8 +52,8 @@ pub(super) fn tree(grace: Duration, release: impl FnOnce()) -> (Retire, Option<S
 fn tree_with(
     grace: Duration,
     release: impl FnOnce(),
-    mut scan: impl FnMut() -> (Vec<i32>, Option<String>),
-    signal_groups: impl FnOnce(),
+    mut scan: impl FnMut() -> (Vec<tree::Live>, Option<String>),
+    mut signal_groups: impl FnMut(&[tree::Live], &mut Option<String>),
     mut no_children: impl FnMut() -> Result<bool, String>,
     kill_remaining: impl FnOnce(&mut Option<String>) -> bool,
 ) -> (Retire, Option<String>) {
@@ -62,6 +65,7 @@ fn tree_with(
         if let Some(why) = error {
             fault.get_or_insert(why);
             read_failed = true;
+            signal_groups(&live, &mut fault);
             return true; // Start the kill passes now, including the known groups.
         }
         if !live.is_empty() {
@@ -75,7 +79,7 @@ fn tree_with(
     if clean && !read_failed {
         return (Retire::Clean, fault);
     }
-    signal_groups();
+    signal_groups(&[], &mut fault);
     if let Some(release) = release.take() {
         release();
     }
@@ -96,7 +100,7 @@ pub(super) fn kill_adopted(fault: &mut Option<String>) -> bool {
         if let Some(why) = error {
             fault.get_or_insert(why);
         }
-        tree::kill_seen(&left);
+        tree::kill_seen(&left, fault);
         observe(tree::no_children(), fault)
     })
 }
@@ -115,7 +119,7 @@ mod tests {
             Duration::ZERO,
             || released.set(true),
             || (Vec::new(), None),
-            || signalled.set(true),
+            |_, _| signalled.set(true),
             || {
                 assert!(released.get());
                 checked.set(true);
@@ -135,8 +139,13 @@ mod tests {
         let result = tree_with(
             Duration::ZERO,
             || released.set(true),
-            || (vec![2], Some("partial scan".to_owned())),
-            || signalled.set(true),
+            || {
+                (
+                    vec![tree::Live { pid: 2, started: 0 }],
+                    Some("partial scan".to_owned()),
+                )
+            },
+            |_, _| signalled.set(true),
             || panic!("scan failure goes straight to cleanup"),
             |fault| {
                 assert!(signalled.get() && released.get());

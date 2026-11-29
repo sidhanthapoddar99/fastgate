@@ -136,6 +136,9 @@ fn summary(s: &Shown<'_>, total: Counts) -> String {
         total.unjudged,
         total.skipped,
     );
+    if let Some(fast_gate_run::session::NoWork::EveryChangeIgnored) = r.no_work {
+        out.push_str("no tests needed because every changed path was ignored\n");
+    }
     if !s.picked.left_out.is_empty() {
         let mut why: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
         for (_, w) in &s.picked.left_out {
@@ -165,6 +168,7 @@ fn fields(
         ("run_id", json!(s.run_id)),
         ("run_dir", json!(s.run_dir)),
         ("base", json!(s.picked.base)),
+        ("no_work", json!(s.report.no_work)),
         ("queue", json!(s.report.queue)),
         ("width", json!(s.report.width)),
         (

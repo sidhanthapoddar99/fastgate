@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 pub const SLICE_ENV: &str = "FASTGATE_SLICE";
 
 /// How long a new slice's folder may take to appear after systemd accepts the job.
-const APPEAR: Duration = Duration::from_secs(2);
+const APPEAR: Duration = Duration::from_secs(10);
 
 /// The run's own slice, the parent of every target's.
 #[derive(Debug)]
@@ -35,14 +35,14 @@ impl RunSlice {
     pub fn start(run_id: &str) -> Result<Self, String> {
         manager::available()?;
         let manager = manager::manager_dir()?;
-        let name = format!("fastgate_{}.slice", clean(run_id));
+        let name = run_slice_name(run_id);
         start_transient(&name)?;
         let slice = Self {
             dir: manager.join(&name),
             name,
         };
         if let Err(why) = slice.confirm() {
-            slice.stop();
+            let _ = slice.stop();
             return Err(why);
         }
         Ok(slice)
@@ -81,8 +81,8 @@ impl RunSlice {
     }
 
     /// Stops the slice and every slice below it, so systemd removes their cgroups.
-    pub fn stop(&self) {
-        stop(&self.dir, &self.name);
+    pub fn stop(&self) -> Result<(), String> {
+        stop_named(&self.name, &self.dir)
     }
 }
 
@@ -92,6 +92,7 @@ fn start_transient(name: &str) -> Result<(), String> {
     let out = Command::new("busctl")
         .args([
             "--user",
+            "--timeout=10s",
             "call",
             "org.freedesktop.systemd1",
             "/org/freedesktop/systemd1",
@@ -141,7 +142,6 @@ if [ "$limit" != 0 ]; then
   echo "fast-gate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
   exit 125
 fi
-: > "$m" || exit 125
 "#;
 
 /// Generates a command whose target assignments take effect only at the final exec.
@@ -151,7 +151,7 @@ fn check_script(names: &[&str]) -> Result<String, String> {
     for i in 0..names.len() {
         text.push_str(&format!("export -n FASTGATE_GUARD_V_{i} || exit 125\n"));
     }
-    for (i, name) in names.iter().enumerate() {
+    for name in names {
         let mut bytes = name.bytes();
         let valid = bytes
             .next()
@@ -160,9 +160,17 @@ fn check_script(names: &[&str]) -> Result<String, String> {
         if !valid {
             return Err(format!("the guard cannot export target variable `{name}`"));
         }
+        text.push_str(&format!(r#"if attrs=$(declare -p {name} 2>/dev/null); then
+  attrs=${{attrs#declare -}}; attrs=${{attrs%% *}}
+  case "$attrs" in *[raA]*) echo "fast-gate: the guard cannot export target variable {name}" >&2; exit 125;; esac
+fi
+"#));
+    }
+    text.push_str(": > \"$m\" || exit 125\n");
+    for (i, name) in names.iter().enumerate() {
         text.push_str(&format!("{name}=${{FASTGATE_GUARD_V_{i}}} "));
     }
-    text.push_str("exec \"$@\"");
+    text.push_str("exec -- \"$@\"");
     Ok(text)
 }
 
@@ -210,6 +218,7 @@ impl Slice {
             format!("--slice={}", self.name),
             "--".into(),
             "bash".into(),
+            "-p".into(),
             "-c".into(),
             check_script(names)?,
             "fast-gate-guard".into(),
@@ -246,41 +255,83 @@ fn kill_dir(dir: &Path) -> bool {
     std::fs::write(dir.join("cgroup.kill"), "1").is_ok()
 }
 
-fn stop(dir: &Path, name: &str) {
-    let _ = kill_dir(dir);
-    let _ = Command::new("systemctl")
-        .args(["--user", "stop", name])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+pub fn run_slice_name(run: &str) -> String {
+    format!("fastgate_{}.slice", clean(run))
 }
 
-/// Stops a run's slice from a signal handler that holds only its name and folder: kills it until
-/// no process is left, then stops it. Whether the slice was seen to empty.
+pub(crate) fn recover(run: &str, name: &str) -> Result<(), String> {
+    if name != run_slice_name(run) {
+        return Err("scratch contains an invalid scope name".into());
+    }
+    let dir = manager::manager_dir()?.join(name);
+    if emptied(&dir)? && missing(&dir) {
+        return Ok(());
+    }
+    stop_named(name, &dir)
+}
+
+fn systemctl(args: &[&str], name: &str) -> Result<(), String> {
+    let mut child = Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .arg(name)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("systemctl for {name}: {e}"))?;
+    let mut status = Ok(None);
+    wait(Duration::from_secs(5), || {
+        status = child.try_wait();
+        !matches!(status, Ok(None))
+    });
+    match status {
+        Ok(Some(exit)) if exit.success() => Ok(()),
+        Ok(Some(exit)) => Err(format!("systemctl for {name} {exit}")),
+        Err(e) => Err(format!("systemctl for {name}: {e}")),
+        Ok(None) => {
+            let _ = child.kill();
+            wait(Duration::from_secs(1), || {
+                !matches!(child.try_wait(), Ok(None))
+            });
+            Err(format!("systemctl for {name} timed out"))
+        }
+    }
+}
+
+fn missing(dir: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Stops the run's slice, confirms that the kernel shows no processes, and preserves read errors.
 pub fn stop_named(name: &str, dir: &Path) -> Result<(), String> {
+    if missing(dir) {
+        return Ok(());
+    }
     let mut fault = None;
-    let gone = wait(Duration::from_secs(5), || {
-        let _ = kill_dir(dir);
-        match emptied(dir) {
-            Ok(gone) => gone,
-            Err(why) => {
-                fault.get_or_insert(why);
-                false
-            }
+    if emptied(dir) != Ok(true)
+        && !kill_dir(dir)
+        && let Err(why) = systemctl(&["--kill-whom=all", "kill"], name)
+    {
+        fault = Some(why);
+    }
+    let stopped = systemctl(&["--no-block", "stop"], name);
+    let gone = wait(Duration::from_secs(5), || match emptied(dir) {
+        Ok(gone) => gone,
+        Err(why) => {
+            fault.get_or_insert(why);
+            false
         }
     });
-    stop(dir, name);
     if let Some(why) = fault {
         return Err(why);
     }
-    if gone {
-        Ok(())
-    } else {
-        Err(format!(
-            "processes were still in {} after 5s of kills, or its count could not be read",
+    if !gone {
+        return Err(format!(
+            "processes remain below {} or could not be observed",
             dir.display()
-        ))
+        ));
     }
+    stopped
 }
 
 /// Whether no process is left in the cgroup at `dir`: its count reads 0, or the folder is gone.

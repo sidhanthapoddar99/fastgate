@@ -319,3 +319,48 @@ fn target_variables_with_guard_local_names_do_not_change_the_command() {
     assert_eq!(code(&out), 0, "{doc}");
     assert!(marker.exists(), "the work actually ran");
 }
+
+#[test]
+fn ignored_changes_record_the_verified_reason_for_zero_targets() {
+    let s = Sample::new();
+    let dir = s.dir.path();
+    let config = dir.join("fast-gate.toml");
+    std::fs::write(
+        &config,
+        "[[rule]]\npaths = [\"**/*.md\"]\nignore = true\n\
+         [target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+    )
+    .expect("config");
+    common::git(dir, &["add", "--", "fast-gate.toml"]);
+    common::git(dir, &["commit", "-qm", "ignore docs"]);
+    std::fs::write(dir.join("note.md"), "ignored\n").expect("note");
+    let (doc, out) = s.json(&["run", "--changed", "main"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["no_work"], "every_change_ignored");
+    assert_eq!(doc["targets"], serde_json::json!([]));
+    let out = s.run(&["run", "--changed", "main"]);
+    assert!(common::stdout(&out).contains("every changed path was ignored"));
+}
+
+#[test]
+fn guard_options_cannot_be_taken_from_the_configured_executable() {
+    if common::guard_off() {
+        return;
+    }
+    let s = Sample::new();
+    let config = s.dir.path().join("fast-gate.toml");
+    std::fs::write(
+        &config,
+        "[target.t]\nrunner = \"command\"\ncommand = [\"-c\", \"true\"]\n",
+    )
+    .expect("config");
+    let (doc, out) = s.json(&["run"]);
+    assert_ne!(code(&out), 0, "{doc}");
+    std::fs::write(
+        &config,
+        "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n[target.t.env]\nUID = \"1234\"\n",
+    )
+    .expect("config");
+    let (doc, out) = s.json(&["run"]);
+    assert_eq!(code(&out), 3, "{doc}");
+}

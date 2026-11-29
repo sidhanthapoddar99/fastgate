@@ -99,7 +99,8 @@ pub struct StepReport {
 }
 
 /// A verified plan outcome that allows a run with zero producers to succeed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NoWork {
     EveryChangeIgnored,
 }
@@ -156,7 +157,15 @@ pub fn run(
     }
     let seen = watch.stop();
     // The slice stops, and the share is let go, only after every tree has retired.
-    drop(slice);
+    if let Some(slice) = slice
+        && let Err(why) = slice.close()
+    {
+        req.scratch.retain_for_recovery();
+        diagnostics.push(Diagnostic::error(&code::INTERRUPTED, why));
+    }
+    if owned::launches_blocked() {
+        req.scratch.retain_for_recovery();
+    }
     let (queue, width) = (share.queue().to_owned(), share.width());
     drop(share);
     Ok(Report {
@@ -181,11 +190,15 @@ fn run_redactor(req: &Request<'_>) -> crate::process::redact::Redactor {
         .flat_map(|r| &r.env)
         .chain(req.config.steps.values().flat_map(|s| &s.env))
         .map(|(k, v)| (k.as_str(), v.as_str()));
-    crate::process::redact::Redactor::from_process_and(vars)
+    let redactor = crate::process::redact::Redactor::from_process_and(vars);
+    match req.filter {
+        Some(filter) => redactor.with_filter(filter),
+        None => redactor,
+    }
 }
 
 fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
-    run_redactor(req).apply(&format!("{} {}", f.flag(), f.text()))
+    format!("{} {}", f.flag(), run_redactor(req).sensitive(f.text()))
 }
 
 /// The warning of a run with no machine queue, whose width comes from this machine alone.
@@ -210,10 +223,14 @@ fn guarded(
     owned::install().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     match req.guard {
         Guard::Required => {
+            req.scratch
+                .record_slice(&scope::run_slice_name(req.run_id))?;
             let slice =
-                scope::RunSlice::start(req.run_id).map_err(|why| guard::unavailable(&why))?;
-            owned::own(Some(&slice));
-            Ok(Some(OwnedSlice(slice)))
+                owned::prepare_slice(|| scope::RunSlice::start(req.run_id)).map_err(|why| {
+                    req.scratch.retain_for_recovery();
+                    guard::unavailable(&why)
+                })?;
+            Ok(Some(OwnedSlice(Some(slice))))
         }
         Guard::Off => {
             let verified = guard::verify_no_swap()?;
@@ -226,19 +243,32 @@ fn guarded(
 }
 
 /// The run's slice, stopped when the run ends on any path.
-pub(crate) struct OwnedSlice(scope::RunSlice);
+pub(crate) struct OwnedSlice(Option<scope::RunSlice>);
+
+impl OwnedSlice {
+    fn close(mut self) -> Result<(), String> {
+        let out = self.0.take().expect("owned slice").stop();
+        if out.is_ok() {
+            owned::release();
+        }
+        out
+    }
+}
 
 impl std::ops::Deref for OwnedSlice {
     type Target = scope::RunSlice;
     fn deref(&self) -> &scope::RunSlice {
-        &self.0
+        self.0.as_ref().expect("owned slice")
     }
 }
 
 impl Drop for OwnedSlice {
     fn drop(&mut self) {
-        self.0.stop();
-        owned::release();
+        if let Some(slice) = self.0.take()
+            && slice.stop().is_ok()
+        {
+            owned::release();
+        }
     }
 }
 
