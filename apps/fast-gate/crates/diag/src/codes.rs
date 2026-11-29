@@ -1,22 +1,30 @@
 //! The code registry. Each area owns one file and one range of four-digit codes, so two areas never
-//! edit the same file: cli `FG1xxx`, config `FG2xxx`, git `FG3xxx`, select `FG4xxx`, home `FG5xxx`.
+//! edit the same file: cli `FG1xxx`, config `FG2xxx`, git `FG3xxx`, select `FG4xxx`, home `FG5xxx`, queue `FG8xxx`.
 //! A code is never reused or renumbered once it ships, because agents and scripts match on it.
 
 pub mod cli;
 pub mod config;
 pub mod git;
 pub mod home;
+pub mod queue;
 pub mod select;
 
 use crate::Code;
 
 /// Every registered code, in id order.
 pub fn all() -> Vec<&'static Code> {
-    let mut all: Vec<&'static Code> = [cli::ALL, config::ALL, git::ALL, select::ALL, home::ALL]
-        .into_iter()
-        .flatten()
-        .copied()
-        .collect();
+    let mut all: Vec<&'static Code> = [
+        cli::ALL,
+        config::ALL,
+        git::ALL,
+        select::ALL,
+        home::ALL,
+        queue::ALL,
+    ]
+    .into_iter()
+    .flatten()
+    .copied()
+    .collect();
     all.sort_by_key(|c| c.id);
     all
 }
@@ -39,6 +47,7 @@ mod tests {
             (git::ALL, '3'),
             (select::ALL, '4'),
             (home::ALL, '5'),
+            (queue::ALL, '8'),
         ];
         let mut seen = BTreeSet::new();
         for (codes, digit) in ranges {

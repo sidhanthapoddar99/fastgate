@@ -1,0 +1,19 @@
+//! The queue's typed model: run IDs, the records on disk, and the limits the global config sets.
+
+mod ids;
+mod limits;
+mod record;
+
+pub use fast_gate_config::Amount;
+pub use ids::RunId;
+pub use limits::{Budget, Limits};
+pub use record::{Ask, Cap, Class, FORMAT, Grant, Lease, LockMode, Priority, Slot, Ticket, Who};
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Milliseconds since the Unix epoch: the clock every record's times use, so processes agree.
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}

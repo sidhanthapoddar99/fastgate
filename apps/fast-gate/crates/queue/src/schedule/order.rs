@@ -1,0 +1,82 @@
+//! The order waiting runs are considered in.
+//!
+//! 1. A run that has waited past the starvation bound goes first, oldest first.
+//! 2. Then a landing gate, then everything else.
+//! 3. Within a priority, the edit loop (one test or a filter) before a suite.
+//! 4. Within a class, projects take turns: a run's turn is how many runs its project already has
+//!    running, plus how many of its project's runs in the same class asked before it.
+//! 5. Then the oldest first, and the run ID last, so every process sorts the same way.
+
+use super::Waiter;
+use crate::model::{Class, Priority, Ticket};
+use std::collections::BTreeMap;
+
+/// One waiter's place in the order.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Key {
+    /// False for a starved run, so it sorts first.
+    fresh: bool,
+    starved_at: u64,
+    priority: Priority,
+    class: Class,
+    turn: usize,
+    asked_at: u64,
+    run: String,
+}
+
+/// The indexes of `waiters` in the order they are considered. `running` counts each project's
+/// running leases.
+pub fn order(
+    waiters: &[Waiter],
+    running: &BTreeMap<&str, usize>,
+    now_ms: u64,
+    starve_after_ms: u64,
+) -> Vec<usize> {
+    let turns = turns(waiters, running);
+    let mut keyed: Vec<(Key, usize)> = waiters
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let t = &w.ticket;
+            let starved = starved(t, now_ms, starve_after_ms);
+            let key = Key {
+                fresh: !starved,
+                starved_at: if starved { t.asked_at_ms } else { 0 },
+                priority: t.who.priority,
+                class: t.who.class,
+                turn: turns[i],
+                asked_at: t.asked_at_ms,
+                run: t.run.to_string(),
+            };
+            (key, i)
+        })
+        .collect();
+    keyed.sort();
+    keyed.into_iter().map(|(_, i)| i).collect()
+}
+
+/// Whether `t` has waited past the bound.
+pub fn starved(t: &Ticket, now_ms: u64, starve_after_ms: u64) -> bool {
+    now_ms.saturating_sub(t.asked_at_ms) >= starve_after_ms
+}
+
+/// Each waiter's turn within its project, priority and class.
+fn turns(waiters: &[Waiter], running: &BTreeMap<&str, usize>) -> Vec<usize> {
+    let mut by_group: BTreeMap<(&str, Priority, Class), Vec<usize>> = BTreeMap::new();
+    for (i, w) in waiters.iter().enumerate() {
+        let who = &w.ticket.who;
+        by_group
+            .entry((who.project.as_str(), who.priority, who.class))
+            .or_default()
+            .push(i);
+    }
+    let mut turns = vec![0; waiters.len()];
+    for ((project, ..), mut members) in by_group {
+        members.sort_by_key(|&i| (waiters[i].ticket.asked_at_ms, waiters[i].ticket.run.clone()));
+        let base = running.get(project).copied().unwrap_or(0);
+        for (n, i) in members.into_iter().enumerate() {
+            turns[i] = base + n;
+        }
+    }
+    turns
+}

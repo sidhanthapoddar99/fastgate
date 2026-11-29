@@ -15,10 +15,14 @@ pub mod load;
 pub mod tree;
 pub mod view;
 
+pub use build::amount::{self, Amount};
 pub use build::resolve::{Config, Run};
 pub use keys::options::{CONFIG_ENV, FlagValue, OPTIONS, OptionDef};
 pub use keys::{global, options, project};
 pub use load::process::env_vars;
-pub use load::{EXTRA_FILE, Find, Layer, LayerKind, LoadOptions, Loaded, PROJECT_FILE, find, load};
+pub use load::{
+    EXTRA_FILE, Find, Layer, LayerKind, LoadOptions, Loaded, LoadedGlobal, PROJECT_FILE, find,
+    load, load_global,
+};
 pub use tree::source::Source;
 pub use view::{explain, schema, show};

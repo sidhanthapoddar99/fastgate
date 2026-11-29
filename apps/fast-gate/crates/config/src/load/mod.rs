@@ -15,7 +15,7 @@ use crate::build::check;
 use crate::build::read::read_project;
 use crate::build::resolve::{Config, resolve};
 use crate::de::Sink;
-use crate::keys::global::{GLOBAL_FILE, SHARED_SECTIONS};
+use crate::keys::global::{GLOBAL_FILE, GlobalFile, SHARED_SECTIONS};
 use crate::keys::options::{FlagValue, env_layer, flag_layer};
 use crate::keys::project::ProjectFile;
 use crate::tree::merge::{Policy, merge};
@@ -125,6 +125,49 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         compiled,
         warnings,
     })
+}
+
+/// The global config alone, for a command that acts on the machine rather than on one project,
+/// such as `queue`.
+#[derive(Debug, Clone)]
+pub struct LoadedGlobal {
+    /// The file, which may not exist.
+    pub file: PathBuf,
+    /// The typed file, with defaults for every key it does not set.
+    pub global: GlobalFile,
+    pub warnings: Vec<Diagnostic>,
+}
+
+/// Loads the global config in the home at `home`. A missing file gives the defaults. On failure,
+/// every diagnostic found, warnings included.
+pub fn load_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
+    let file = home.join(GLOBAL_FILE);
+    let mut found = Found::default();
+    let layer = global_layer(&file, &mut found);
+    let mut faults = found.faults;
+    let mut global = GlobalFile::default();
+    if let Some(layer) = layer {
+        add_new(&mut faults, check::global_layer(&layer.tree));
+        let sink = Sink::default();
+        if let Some(read) = crate::de::read::<GlobalFile>(&layer.tree, "", &sink) {
+            global = read;
+        }
+        let fresh = sink
+            .into_diagnostics()
+            .into_iter()
+            .filter(|d| !follows(d, &faults))
+            .collect();
+        add_new(&mut faults, fresh);
+    }
+    if faults.is_empty() {
+        Ok(LoadedGlobal {
+            file,
+            global,
+            warnings: found.warnings,
+        })
+    } else {
+        Err(with_warnings(faults, &found.warnings))
+    }
 }
 
 /// Every layer that sets something, lowest first.

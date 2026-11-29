@@ -7,6 +7,7 @@ members = [
   "crates/git",
   "crates/select",
   "crates/home",
+  "crates/queue",
 ]
 
 [workspace.package]
@@ -30,6 +31,7 @@ fast-gate-config = { path = "crates/config" }
 fast-gate-diag = { path = "crates/diag" }
 fast-gate-git = { path = "crates/git" }
 fast-gate-home = { path = "crates/home" }
+fast-gate-queue = { path = "crates/queue" }
 fast-gate-select = { path = "crates/select" }
 globset = "0.4.22"
 jsonc-parser = "0.34.0"
@@ -37,6 +39,7 @@ jsonschema = { version = "0.63.2", default-features = false }
 libc = "0.2.191"
 regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+rustix = { version = "1.1.6", features = ["fs", "process"] }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

@@ -1,0 +1,178 @@
+//! Codes for the machine queue: the reserve, leases and `fast-gate queue`, `FG8000` to `FG8999`.
+//! Add each new code to `ALL`.
+
+use crate::{Code, ExitClass};
+
+pub const MACHINE_UNREADABLE: Code = Code {
+    id: "FG8001",
+    exit: ExitClass::CouldNotRun,
+    title: "the machine's free memory or CPU could not be read",
+    explain: "Before a run starts, fast-gate reads how much memory and CPU the machine has free, from \
+`/proc/meminfo`, `/proc/loadavg`, the pressure files under `/proc/pressure` and the cgroup limits \
+above this process. One of them could not be read or holds something fast-gate does not understand, \
+so it cannot tell whether the run fits beside everything else, and it does not start the run. The \
+message names the file. On a system without `/proc`, such as macOS, the queue is not supported yet.",
+    next: Some("fast-gate queue --help"),
+};
+
+pub const QUEUE_IO: Code = Code {
+    id: "FG8002",
+    exit: ExitClass::CouldNotRun,
+    title: "the queue's files could not be read or written",
+    explain: "The queue keeps its state in files under `queue/` in fast-gate's home: one lease per \
+running run, one ticket per waiting run, and the holds. One of them could not be created, locked, \
+read or moved. The message names the path and the operating system's reason, such as a full disk or \
+a missing permission. Nothing was started.",
+    next: Some("fast-gate home status"),
+};
+
+pub const UNREADABLE_ENTRY: Code = Code {
+    id: "FG8003",
+    exit: ExitClass::CouldNotRun,
+    title: "a live lease or ticket cannot be read",
+    explain: "A run that is still alive holds a lease or a ticket file this fast-gate cannot read, so \
+it cannot know how much of the machine that run holds, and it admits nothing rather than guess. A \
+queue file only ever gains fields, so this means the file is damaged, or a fast-gate that broke the \
+format wrote it. The message names the file. When its run ends, the file is set aside on its own; \
+`fast-gate queue cancel` with the run's ID ends it now.",
+    next: Some("fast-gate queue"),
+};
+
+pub const WOULD_WAIT: Code = Code {
+    id: "FG8004",
+    exit: ExitClass::CouldNotRun,
+    title: "the run would wait, and --no-wait was given",
+    explain: "The machine has no room for the run now: other runs hold its share, or free memory is \
+below the floor. With `--no-wait` the run does not wait in the queue; it exits 3 and says what it \
+waits for and its place. Run it again later, or without `--no-wait` to wait for its turn. \
+`fast-gate queue` shows what runs and what waits.",
+    next: Some("fast-gate queue"),
+};
+
+pub const CANCELLED: Code = Code {
+    id: "FG8005",
+    exit: ExitClass::CouldNotRun,
+    title: "the run was cancelled while it waited",
+    explain: "`fast-gate queue cancel` named this run, or its project, while it waited for its turn, \
+so it left the queue without running anything. Nothing it would have checked is known.",
+    next: Some("fast-gate queue"),
+};
+
+pub const NEVER_FITS: Code = Code {
+    id: "FG8006",
+    exit: ExitClass::Usage,
+    title: "the run asks for more than fast-gate may ever use",
+    explain: "The run asks for more threads, memory or slots than fast-gate's whole budget: the \
+machine minus the reserve that `[reserve]` in the global config keeps free, and for a project \
+with `[share]` its own cap. It would wait forever, so it does not wait at all. Ask for less, with \
+fewer threads or a smaller `--memory`, or lower the reserve or raise the project's share.",
+    next: Some("fast-gate queue"),
+};
+
+pub const NO_SUCH_RUN: Code = Code {
+    id: "FG8007",
+    exit: ExitClass::Usage,
+    title: "no run in the queue has this ID",
+    explain: "`fast-gate queue why`, `hold`, `release` and `cancel` take the ID of a run that waits or \
+runs now, as `fast-gate queue` lists it, or `--project` with a project ID. No run in the queue has \
+this ID: it may have finished already.",
+    next: Some("fast-gate queue"),
+};
+
+pub const BAD_RUN_ID: Code = Code {
+    id: "FG8008",
+    exit: ExitClass::Usage,
+    title: "a run ID is not valid",
+    explain: "A run ID names the run's files in the queue, so it is 1 to 64 ASCII letters, digits, \
+`-`, `_` and `.`, and starts with a letter or a digit.",
+    next: Some("fast-gate queue"),
+};
+
+pub const ALREADY_RUNNING: Code = Code {
+    id: "FG8009",
+    exit: ExitClass::Usage,
+    title: "a running run cannot be held",
+    explain: "A hold keeps a waiting run from starting. This run already holds its lease and runs, \
+and fast-gate never pauses work it has started. Use `fast-gate queue cancel` with its ID to end it.",
+    next: Some("fast-gate queue"),
+};
+
+pub const COMMAND_FAILED: Code = Code {
+    id: "FG8010",
+    exit: ExitClass::Failed,
+    title: "the command under the lease failed",
+    explain: "`fast-gate queue exec` ran the command once its lease was granted, and the command \
+exited with a code other than 0. Its own output says why. The lease was held until every process \
+the command started had exited.",
+    next: Some("fast-gate queue"),
+};
+
+pub const COMMAND_NOT_RUN: Code = Code {
+    id: "FG8011",
+    exit: ExitClass::CouldNotRun,
+    title: "the command under the lease could not run to its end",
+    explain: "`fast-gate queue exec` was granted its lease, but the command could not be started, or \
+a signal ended it before it exited on its own, so nothing it checks is known. The message names the \
+command and the reason.",
+    next: Some("fast-gate queue"),
+};
+
+pub const NOT_MEASURED: Code = Code {
+    id: "FG8012",
+    exit: ExitClass::CouldNotRun,
+    title: "the run's memory was not measured",
+    explain: "fast-gate measures a run's peak memory and CPU time in a cgroup scope of its own, made \
+with `systemd-run --user --scope`. No scope could be made here, often because no user systemd \
+runs, so the run went ahead unmeasured: its estimate for next time is not corrected, and while it \
+runs the queue counts its full grant. This is a warning; the run's result stands.",
+    next: Some("fast-gate queue"),
+};
+
+pub const BAD_AMOUNT: Code = Code {
+    id: "FG8013",
+    exit: ExitClass::Usage,
+    title: "a share of the machine is not written as one",
+    explain: "A thread count is a whole number, such as `8`, or a percentage of the machine, such as \
+`25%`. A memory size is a number with a unit, `KiB`, `MiB`, `GiB` or `TiB`, such as `16GiB` or \
+`1.5GiB`, or a percentage, such as `20%`. A percentage is a whole number from 0 to 100. The \
+message names the key and what is wrong with the value.",
+    next: Some("fast-gate config schema --global"),
+};
+
+pub const NO_BUDGET: Code = Code {
+    id: "FG8014",
+    exit: ExitClass::Usage,
+    title: "the reserve leaves fast-gate nothing to run with",
+    explain: "`[reserve]` in the global config keeps so much of the machine free that no thread or no \
+memory is left for fast-gate's own runs, so every run would wait forever. Lower `reserve-cpu` or \
+`reserve-memory`. `fast-gate queue` shows the machine's size and the budget the reserve leaves.",
+    next: Some("fast-gate queue"),
+};
+
+pub const SIGNAL_FAILED: Code = Code {
+    id: "FG8015",
+    exit: ExitClass::CouldNotRun,
+    title: "a cancelled run's processes could not be stopped",
+    explain: "`fast-gate queue cancel` sends SIGTERM to every process that still holds the run's \
+lease, which is the run's whole process tree. One of them could not be signalled, most often \
+because another user owns it. The message names the process. The lease stays held until it exits.",
+    next: Some("fast-gate queue"),
+};
+
+pub const ALL: &[&Code] = &[
+    &MACHINE_UNREADABLE,
+    &QUEUE_IO,
+    &UNREADABLE_ENTRY,
+    &WOULD_WAIT,
+    &CANCELLED,
+    &NEVER_FITS,
+    &NO_SUCH_RUN,
+    &BAD_RUN_ID,
+    &ALREADY_RUNNING,
+    &COMMAND_FAILED,
+    &COMMAND_NOT_RUN,
+    &NOT_MEASURED,
+    &BAD_AMOUNT,
+    &NO_BUDGET,
+    &SIGNAL_FAILED,
+];

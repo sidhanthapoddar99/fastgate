@@ -1,0 +1,361 @@
+use super::*;
+use crate::model::{Ask, Cap, Grant, LockMode, Priority, Slot, Who};
+use std::path::PathBuf;
+
+const GIB: u64 = 1 << 30;
+
+/// 32 threads, 128 GiB, all free: the default reserve leaves 24 threads, a lane of 4.
+fn machine() -> Machine {
+    Machine::fixed(32, 128 * GIB, 128 * GIB)
+}
+
+fn budget(m: &Machine) -> Budget {
+    let limits = crate::model::Limits::from_config(&Default::default()).expect("defaults");
+    limits.budget(m).expect("budget")
+}
+
+fn ticket(
+    run: &str,
+    project: &str,
+    class: Class,
+    threads: (u32, u32),
+    gib: u64,
+    at: u64,
+) -> Ticket {
+    Ticket {
+        format: 1,
+        run: RunId::new(run).expect("id"),
+        who: Who {
+            project: project.into(),
+            worktree: PathBuf::from("/w"),
+            target: "t".into(),
+            class,
+            priority: Priority::Normal,
+            pid: 1,
+            pid_start: 1,
+        },
+        ask: Ask {
+            threads_min: threads.0,
+            threads_max: threads.1,
+            memory: gib * GIB,
+            slots: Default::default(),
+            locks: Default::default(),
+        },
+        cap: Cap::default(),
+        cgroup_room: None,
+        asked_at_ms: at,
+    }
+}
+
+fn suite(run: &str, project: &str, at: u64) -> Ticket {
+    ticket(run, project, Class::Suite, (4, 8), 8, at)
+}
+
+fn edit(run: &str, project: &str, at: u64) -> Ticket {
+    ticket(run, project, Class::Edit, (1, 2), 2, at)
+}
+
+fn live(t: Ticket, threads: u32) -> Live {
+    let memory = t.ask.memory;
+    Live {
+        lease: Lease {
+            ticket: t,
+            grant: Grant {
+                threads,
+                memory,
+                at_ms: 0,
+            },
+            cgroup: None,
+        },
+        memory_now: Some(memory),
+        age_ms: 60_000,
+    }
+}
+
+fn waiting(ts: Vec<Ticket>) -> Vec<Waiter> {
+    ts.into_iter()
+        .map(|ticket| Waiter { ticket, held: None })
+        .collect()
+}
+
+fn run(m: &Machine, leases: &[Live], ts: Vec<Ticket>) -> Plan {
+    plan(&budget(m), m, leases, &waiting(ts), 1_000)
+}
+
+fn granted(p: &Plan) -> Vec<(String, u32)> {
+    p.entries
+        .iter()
+        .filter_map(|(r, v)| match v {
+            Verdict::Granted { threads, .. } => Some((r.to_string(), *threads)),
+            Verdict::Waits { .. } => None,
+        })
+        .collect()
+}
+
+fn reason(p: &Plan, run: &str) -> Reason {
+    match p.verdict(&RunId::new(run).expect("id")) {
+        Some(Verdict::Waits { reason, .. }) => reason.clone(),
+        other => panic!("{run} does not wait: {other:?}"),
+    }
+}
+
+fn names(p: &Plan) -> Vec<String> {
+    p.entries.iter().map(|(r, _)| r.to_string()).collect()
+}
+
+#[test]
+fn an_empty_machine_grants_a_suite_its_most_threads() {
+    let p = run(&machine(), &[], vec![suite("a", "p", 0)]);
+    assert_eq!(granted(&p), vec![("a".into(), 8)]);
+}
+
+#[test]
+fn the_edit_loop_goes_ahead_of_a_suite_that_asked_first() {
+    let m = machine();
+    let full = [live(suite("x", "q", 0), 20)];
+    let p = run(&m, &full, vec![suite("a", "p", 0), edit("b", "p", 500)]);
+    assert_eq!(names(&p), vec!["b", "a"]);
+    assert_eq!(granted(&p), vec![("b".into(), 2)]);
+    assert_eq!(reason(&p, "a"), Reason::Threads { need: 4, free: 0 });
+}
+
+#[test]
+fn a_full_machine_still_starts_one_test_in_the_edit_lane() {
+    let m = machine();
+    let full = [
+        live(suite("x", "q", 0), 8),
+        live(suite("y", "q", 0), 8),
+        live(suite("z", "r", 0), 4),
+    ];
+    let p = run(&m, &full, vec![suite("a", "p", 0), edit("b", "p", 900)]);
+    assert_eq!(granted(&p), vec![("b".into(), 2)]);
+    assert!(matches!(reason(&p, "a"), Reason::Threads { .. }));
+}
+
+#[test]
+fn projects_take_turns() {
+    let m = Machine::fixed(8, 128 * GIB, 128 * GIB);
+    let ts = vec![
+        suite("p1", "p", 0),
+        suite("p2", "p", 1),
+        suite("p3", "p", 2),
+        suite("q1", "q", 3),
+    ];
+    let p = run(&m, &[], ts);
+    assert_eq!(names(&p), vec!["p1", "q1", "p2", "p3"]);
+}
+
+#[test]
+fn a_project_with_runs_going_waits_its_turn() {
+    let m = machine();
+    let busy = [live(suite("x", "p", 0), 4)];
+    let p = run(&m, &busy, vec![suite("a", "p", 0), suite("b", "q", 5)]);
+    assert_eq!(names(&p), vec!["b", "a"]);
+}
+
+#[test]
+fn a_landing_gate_goes_first() {
+    let mut land = suite("land", "p", 9);
+    land.who.priority = Priority::Landing;
+    let p = run(&machine(), &[], vec![edit("e", "q", 0), land]);
+    assert_eq!(names(&p), vec!["land", "e"]);
+}
+
+#[test]
+fn a_starved_suite_lets_only_the_edit_lane_pass() {
+    let m = machine();
+    let busy = [live(suite("x", "q", 0), 16)];
+    let mut big = ticket("big", "p", Class::Suite, (8, 8), 8, 0);
+    big.asked_at_ms = 0;
+    let small = ticket("small", "r", Class::Suite, (2, 2), 1, 999);
+    let p = plan(
+        &budget(&m),
+        &m,
+        &busy,
+        &waiting(vec![small, big, edit("e", "r", 999)]),
+        600_001,
+    );
+    assert_eq!(names(&p)[0], "big");
+    assert!(matches!(reason(&p, "big"), Reason::Threads { .. }));
+    let run = RunId::new("big").expect("id");
+    assert_eq!(reason(&p, "small"), Reason::BehindStarved { run });
+    assert_eq!(granted(&p), vec![("e".into(), 2)]);
+}
+
+#[test]
+fn nothing_starts_below_the_memory_floor() {
+    let m = Machine::fixed(32, 128 * GIB, GIB);
+    let p = run(&m, &[], vec![edit("a", "p", 0)]);
+    assert!(matches!(reason(&p, "a"), Reason::Floor { .. }));
+}
+
+#[test]
+fn work_outside_fast_gate_past_the_reserve_shrinks_the_room() {
+    // 100 GiB in use by other programs, 74 GiB past the reserve: 28 GiB are left.
+    let m = Machine::fixed(32, 128 * GIB, 28 * GIB);
+    let big = ticket("big", "p", Class::Suite, (1, 1), 27, 0);
+    let p = run(&m, &[], vec![big, edit("e", "p", 0)]);
+    assert!(matches!(reason(&p, "big"), Reason::Floor { .. }));
+    assert_eq!(granted(&p), vec![("e".into(), 2)]);
+}
+
+#[test]
+fn grants_not_yet_used_fill_fast_gates_own_ledger() {
+    let m = Machine::fixed(32, 128 * GIB, 118 * GIB);
+    let mut held = live(suite("x", "q", 0), 4);
+    held.lease.grant.memory = 100 * GIB;
+    held.memory_now = Some(10 * GIB);
+    let p = run(
+        &m,
+        &[held],
+        vec![ticket("a", "p", Class::Edit, (1, 1), 4, 0)],
+    );
+    assert!(matches!(reason(&p, "a"), Reason::Memory { .. }));
+}
+
+#[test]
+fn busy_cpus_outside_fast_gate_past_the_reserve_shrink_the_threads() {
+    let mut m = machine();
+    m.load1 = 28.0;
+    // 28 busy threads: 20 past the reserve of 8, so 4 of the 24 are left, all in the edit lane.
+    let p = run(
+        &m,
+        &[],
+        vec![
+            suite("s", "p", 0),
+            ticket("a", "p", Class::Edit, (1, 24), 1, 0),
+        ],
+    );
+    assert_eq!(granted(&p), vec![("a".into(), 4)]);
+    assert_eq!(reason(&p, "s"), Reason::Threads { need: 4, free: 0 });
+}
+
+#[test]
+fn a_machine_swamped_by_other_work_still_starts_the_edit_loop() {
+    let mut m = machine();
+    m.load1 = 64.0;
+    let p = run(
+        &m,
+        &[],
+        vec![suite("s", "p", 0), edit("e", "p", 0), edit("f", "q", 0)],
+    );
+    assert_eq!(granted(&p), vec![("e".into(), 2), ("f".into(), 2)]);
+    assert!(matches!(reason(&p, "s"), Reason::Threads { .. }));
+    let p = run(
+        &m,
+        &[],
+        vec![edit("e", "p", 0), edit("f", "q", 0), edit("g", "r", 0)],
+    );
+    assert_eq!(granted(&p).len(), 2, "the lane of 4 holds two runs of 2");
+}
+
+#[test]
+fn memory_pressure_stops_new_starts() {
+    let mut m = machine();
+    m.memory_full10 = Some(PRESSURE_STOP);
+    let p = run(&m, &[], vec![edit("a", "p", 0)]);
+    assert!(matches!(reason(&p, "a"), Reason::Pressure { .. }));
+}
+
+#[test]
+fn a_project_cap_bounds_its_runs() {
+    let mut a = suite("a", "p", 0);
+    a.cap = Cap {
+        threads: Some(6),
+        memory: None,
+    };
+    let busy = [live(suite("x", "p", 0), 4)];
+    let p = run(&machine(), &busy, vec![a]);
+    assert_eq!(reason(&p, "a"), Reason::Threads { need: 4, free: 2 });
+}
+
+#[test]
+fn slots_count_and_a_writer_is_not_passed_by_readers() {
+    let mut reader = edit("r", "p", 0);
+    reader.ask.locks.insert("tpl".into(), LockMode::Shared);
+    reader.ask.slots.insert(
+        "pg".into(),
+        Slot {
+            count: 60,
+            capacity: 100,
+        },
+    );
+    let busy = [live(reader, 1)];
+    let mut writer = edit("w", "p", 1);
+    writer.ask.locks.insert("tpl".into(), LockMode::Exclusive);
+    let mut late = edit("late", "p", 2);
+    late.ask.locks.insert("tpl".into(), LockMode::Shared);
+    let mut slots = edit("s", "r", 3);
+    slots.ask.slots.insert(
+        "pg".into(),
+        Slot {
+            count: 50,
+            capacity: 100,
+        },
+    );
+    let p = run(&machine(), &busy, vec![writer, late, slots]);
+    assert_eq!(reason(&p, "w"), Reason::Lock { name: "tpl".into() });
+    let run_w = RunId::new("w").expect("id");
+    assert_eq!(
+        reason(&p, "late"),
+        Reason::BehindLock {
+            name: "tpl".into(),
+            run: run_w
+        }
+    );
+    assert_eq!(
+        reason(&p, "s"),
+        Reason::Slot {
+            name: "pg".into(),
+            need: 50,
+            free: 40
+        }
+    );
+}
+
+#[test]
+fn a_held_run_waits_without_a_place_and_blocks_nothing() {
+    let mut ws = waiting(vec![suite("h", "p", 0), suite("a", "q", 5)]);
+    ws[0].held = Some(HoldBy::Project);
+    let m = machine();
+    let p = plan(&budget(&m), &m, &[], &ws, 1_000);
+    assert_eq!(names(&p), vec!["a", "h"]);
+    assert_eq!(granted(&p), vec![("a".into(), 8)]);
+    let held = p.verdict(&RunId::new("h").expect("id"));
+    assert!(matches!(held, Some(Verdict::Waits { place: 0, .. })));
+}
+
+#[test]
+fn a_young_unmeasured_lease_counts_against_the_floor() {
+    let m = Machine::fixed(32, 128 * GIB, 20 * GIB);
+    let mut young = live(suite("x", "q", 0), 4);
+    young.lease.grant.memory = 18 * GIB;
+    young.memory_now = None;
+    young.age_ms = 1_000;
+    let one = || ticket("a", "p", Class::Edit, (1, 2), 1, 0);
+    let p = run(&m, &[young.clone()], vec![one()]);
+    assert!(matches!(reason(&p, "a"), Reason::Floor { .. }));
+    young.age_ms = SETTLE_MS;
+    let p = run(&m, &[young], vec![one()]);
+    assert_eq!(granted(&p).len(), 1);
+}
+
+#[test]
+fn an_ask_past_the_whole_budget_never_fits() {
+    let m = machine();
+    let b = budget(&m);
+    assert!(never_fits(&b, &m, &suite("a", "p", 0)).is_none());
+    let too_wide = ticket("a", "p", Class::Suite, (21, 21), 1, 0);
+    assert!(never_fits(&b, &m, &too_wide).is_some());
+    assert!(never_fits(&b, &m, &ticket("a", "p", Class::Edit, (21, 21), 1, 0)).is_none());
+    assert!(never_fits(&b, &m, &ticket("a", "p", Class::Edit, (1, 1), 200, 0)).is_some());
+    let mut slot = edit("s", "p", 0);
+    slot.ask.slots.insert(
+        "pg".into(),
+        Slot {
+            count: 5,
+            capacity: 4,
+        },
+    );
+    assert!(never_fits(&b, &m, &slot).is_some());
+}

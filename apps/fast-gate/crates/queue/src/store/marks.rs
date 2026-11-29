@@ -1,0 +1,117 @@
+//! Holds and cancels: marks `fast-gate queue` leaves for waiting runs to read. A hold keeps a run,
+//! or every run of a project, from starting until it is released. A cancel tells one waiting run
+//! to leave the queue.
+
+use super::entries::{list, remove};
+use super::{Store, io};
+use crate::model::{RunId, now_ms};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+/// What a hold or a cancel names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mark {
+    Run(RunId),
+    /// A project ID, already checked to be a safe file name.
+    Project(String),
+}
+
+impl Mark {
+    fn file_name(&self) -> String {
+        match self {
+            Self::Run(r) => format!("run-{r}.json"),
+            Self::Project(p) => format!("project-{p}.json"),
+        }
+    }
+}
+
+/// The holds in place.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Holds {
+    pub runs: BTreeSet<RunId>,
+    pub projects: BTreeSet<String>,
+}
+
+/// What a mark file holds: when it was placed, and by which process.
+#[derive(Debug, Serialize, Deserialize)]
+struct Placed {
+    format: u32,
+    at_ms: u64,
+    by_pid: u32,
+}
+
+impl Store {
+    /// Places a hold. Placing one twice is the same as once.
+    pub fn hold(&self, mark: &Mark) -> fast_gate_diag::Result<()> {
+        self.place_mark("holds", &mark.file_name())
+    }
+
+    /// Removes a hold. Whether one was there is returned.
+    pub fn release(&self, mark: &Mark) -> fast_gate_diag::Result<bool> {
+        let path = self.dir("holds").join(mark.file_name());
+        let was = path.exists();
+        remove(&path)?;
+        Ok(was)
+    }
+
+    /// Asks a waiting run to leave the queue.
+    pub fn cancel(&self, run: &RunId) -> fast_gate_diag::Result<()> {
+        self.place_mark("cancel", &format!("{run}.json"))
+    }
+
+    /// Removes the cancel for `run`, once it has left.
+    pub fn clear_cancel(&self, run: &RunId) -> fast_gate_diag::Result<()> {
+        remove(&self.dir("cancel").join(format!("{run}.json")))
+    }
+
+    pub(crate) fn holds(&self) -> fast_gate_diag::Result<Holds> {
+        let mut holds = Holds::default();
+        for path in list(&self.dir("holds"))? {
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if let Some(run) = stem.strip_prefix("run-").and_then(|r| RunId::new(r).ok()) {
+                holds.runs.insert(run);
+            } else if let Some(project) = stem.strip_prefix("project-") {
+                holds.projects.insert(project.to_owned());
+            }
+        }
+        Ok(holds)
+    }
+
+    pub(crate) fn cancels(&self) -> fast_gate_diag::Result<BTreeSet<RunId>> {
+        let names = list(&self.dir("cancel"))?;
+        Ok(names
+            .iter()
+            .filter_map(|p| p.file_stem()?.to_str())
+            .filter_map(|s| RunId::new(s).ok())
+            .collect())
+    }
+
+    /// Removes run holds and cancels whose run is in the queue no longer. Project holds stay
+    /// until released, because they are meant for runs not started yet.
+    pub(crate) fn forget_marks(&self, present: &BTreeSet<RunId>) -> fast_gate_diag::Result<()> {
+        for run in self.holds()?.runs.difference(present) {
+            remove(&self.dir("holds").join(Mark::Run(run.clone()).file_name()))?;
+        }
+        for run in self.cancels()?.difference(present) {
+            self.clear_cancel(run)?;
+        }
+        Ok(())
+    }
+
+    fn place_mark(&self, dir: &str, name: &str) -> fast_gate_diag::Result<()> {
+        let dir: PathBuf = self.dir(dir);
+        let tmp = dir.join(format!(".mark-{}-{name}", std::process::id()));
+        let path = dir.join(name);
+        let placed = Placed {
+            format: crate::model::FORMAT,
+            at_ms: now_ms(),
+            by_pid: std::process::id(),
+        };
+        let text = serde_json::to_vec(&placed).map_err(|e| io(&path, "written", &e.into()))?;
+        std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
+        std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
+    }
+}

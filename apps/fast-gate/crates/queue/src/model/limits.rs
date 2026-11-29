@@ -1,0 +1,145 @@
+//! The limits `[reserve]` in the global config sets, and the budget they leave on one machine.
+
+use crate::machine::Machine;
+use fast_gate_config::amount::{self, Amount, Unit};
+use fast_gate_config::global::Reserve;
+use fast_gate_diag::{Diagnostic, codes::queue as code};
+use serde::Serialize;
+use std::time::Duration;
+
+/// `[reserve]`, parsed. The config loader has already checked every form, so a parse failure
+/// here means a caller built a `Reserve` by hand, and it is an error, never a default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub reserve_cpu: Amount,
+    pub reserve_memory: Amount,
+    pub memory_floor: Amount,
+    /// A percentage of fast-gate's budget.
+    pub edit_lane: u8,
+    pub starve_after: Duration,
+}
+
+impl Limits {
+    pub fn from_config(r: &Reserve) -> fast_gate_diag::Result<Self> {
+        let parse = |text: &str, unit, key: &str| {
+            amount::parse(text, unit).map_err(|why| bad(key, text, &why))
+        };
+        let lane = match parse(&r.edit_lane.value, Unit::Percent, "reserve.edit-lane")? {
+            Amount::Percent(p) => p,
+            Amount::Count(_) => return Err(bad("reserve.edit-lane", &r.edit_lane.value, "")),
+        };
+        let starve = &r.starve_after.value;
+        Ok(Self {
+            reserve_cpu: parse(&r.reserve_cpu.value, Unit::Threads, "reserve.reserve-cpu")?,
+            reserve_memory: parse(
+                &r.reserve_memory.value,
+                Unit::Memory,
+                "reserve.reserve-memory",
+            )?,
+            memory_floor: parse(&r.memory_floor.value, Unit::Memory, "reserve.memory-floor")?,
+            edit_lane: lane,
+            starve_after: fast_gate_config::build::duration::parse(starve)
+                .map_err(|why| bad("reserve.starve-after", starve, &why))?,
+        })
+    }
+
+    /// The budget these limits leave on `machine`. A reserve that leaves no thread or no memory
+    /// is an error, because every run would wait forever.
+    pub fn budget(&self, machine: &Machine) -> fast_gate_diag::Result<Budget> {
+        let threads_total = u64::from(machine.threads);
+        let reserve_threads = self.reserve_cpu.of(threads_total).min(threads_total);
+        let reserve_memory = self.reserve_memory.of(machine.memory_total);
+        let threads = threads_total - reserve_threads;
+        let memory = machine.memory_total.saturating_sub(reserve_memory);
+        if threads == 0 || memory == 0 {
+            return Err(Box::new(Diagnostic::error(
+                &code::NO_BUDGET,
+                format!(
+                    "the reserve keeps {reserve_threads} of {threads_total} threads and {} of {} \
+                     free, which leaves fast-gate nothing",
+                    crate::bytes(reserve_memory),
+                    crate::bytes(machine.memory_total)
+                ),
+            )));
+        }
+        let lane = Amount::Percent(self.edit_lane);
+        Ok(Budget {
+            threads: threads as u32,
+            memory,
+            reserve_threads: reserve_threads as u32,
+            reserve_memory,
+            floor: self.memory_floor.of(machine.memory_total),
+            lane_threads: lane.of(threads) as u32,
+            lane_memory: lane.of(memory),
+            starve_after_ms: self.starve_after.as_millis() as u64,
+        })
+    }
+}
+
+fn bad(key: &str, text: &str, why: &str) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::BAD_AMOUNT,
+        format!("`{key}`: `{text}` is not valid: {why}"),
+    ))
+}
+
+/// What fast-gate may use on this machine: everything but the reserve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Budget {
+    /// Threads fast-gate's runs may hold at once.
+    pub threads: u32,
+    /// Bytes fast-gate's runs may hold at once.
+    pub memory: u64,
+    pub reserve_threads: u32,
+    pub reserve_memory: u64,
+    /// No run starts while available memory is below this.
+    pub floor: u64,
+    /// The part of the budget only edit-loop runs may use.
+    pub lane_threads: u32,
+    pub lane_memory: u64,
+    /// A run that has waited this long lets nothing new pass it.
+    pub starve_after_ms: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine(threads: u32, gib: u64) -> Machine {
+        Machine::fixed(threads, gib << 30, gib << 30)
+    }
+
+    #[test]
+    fn the_defaults_leave_three_quarters_of_the_threads() {
+        let limits = Limits::from_config(&Reserve::default()).expect("defaults parse");
+        let b = limits.budget(&machine(32, 123)).expect("budget");
+        assert_eq!((b.threads, b.reserve_threads), (24, 8));
+        assert_eq!(b.lane_threads, 4);
+        assert_eq!(b.floor, 3 << 29);
+        assert!(b.memory < 123 << 30 && b.memory > 98 << 30, "{}", b.memory);
+        assert_eq!(b.starve_after_ms, 600_000);
+    }
+
+    #[test]
+    fn a_reserve_that_leaves_nothing_is_an_error() {
+        let mut r = Reserve::default();
+        r.reserve_cpu.value = "100%".into();
+        let limits = Limits::from_config(&r).expect("parses");
+        let d = limits.budget(&machine(8, 16)).expect_err("nothing left");
+        assert_eq!(d.code.id, code::NO_BUDGET.id);
+        r.reserve_cpu.value = "64".into();
+        let d = Limits::from_config(&r)
+            .expect("parses")
+            .budget(&machine(8, 16))
+            .expect_err("more than the machine");
+        assert_eq!(d.code.id, code::NO_BUDGET.id);
+    }
+
+    #[test]
+    fn a_hand_built_bad_value_is_an_error() {
+        let mut r = Reserve::default();
+        r.memory_floor.value = "lots".into();
+        let d = Limits::from_config(&r).expect_err("bad");
+        assert_eq!(d.code.id, code::BAD_AMOUNT.id);
+    }
+}

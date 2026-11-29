@@ -351,6 +351,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast-gate-queue"
+version = "0.1.5"
+dependencies = [
+ "fast-gate-config",
+ "fast-gate-diag",
+ "fast-gate-home",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "fast-gate-select"
 version = "0.1.5"
 dependencies = [

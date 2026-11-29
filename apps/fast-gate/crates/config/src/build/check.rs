@@ -3,10 +3,11 @@
 //! below it. Required keys and names are checked after the merge, because a layer is a
 //! fragment and another layer may supply them.
 
+use super::amount::{self, Unit};
 use super::duration;
 use super::values::{command_fault, owns_fault};
 use crate::de::{Sink, Sourced, check_fields, read, unknown_key};
-use crate::keys::global::GLOBAL_KEYS;
+use crate::keys::global::{GLOBAL_KEYS, Reserve};
 use crate::keys::project::{
     Defaults, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef, SelectionSection, TargetDef,
 };
@@ -51,9 +52,38 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     if let Some(node) = tree.at(&["defaults"]) {
         defaults(node, &sink, &mut faults);
     }
+    if let Some(node) = tree.at(&["reserve"]) {
+        reserve(node, &sink, &mut faults);
+    }
     let mut all = sink.into_diagnostics();
     all.append(&mut faults);
     all
+}
+
+/// `[reserve]`: its keys, then the form of each value.
+fn reserve(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+    check_fields::<Reserve>(node, "reserve", sink);
+    let forms = [
+        ("reserve-cpu", Some(Unit::Threads)),
+        ("reserve-memory", Some(Unit::Memory)),
+        ("memory-floor", Some(Unit::Memory)),
+        ("edit-lane", Some(Unit::Percent)),
+        ("starve-after", None),
+    ];
+    for (name, unit) in forms {
+        let key = join_key("reserve", name);
+        let Some(value) = node.at(&[name]) else {
+            continue;
+        };
+        let Value::String(text) = &value.value else {
+            continue;
+        };
+        let fault = match unit {
+            Some(unit) => amount::fault(text, unit, &value.source, &key),
+            None => duration::fault(text, &value.source, &key),
+        };
+        faults.extend(fault);
+    }
 }
 
 fn known_keys(tree: &Node, allowed: &[&str], sink: &Sink) {

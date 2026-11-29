@@ -1,0 +1,238 @@
+//! What `fast-gate queue` shows: what runs, what waits and why, read without changing anything.
+
+use crate::admit::{Queue, plan};
+use crate::machine::{Machine, procs};
+use crate::model::{Budget, Class, Priority, RunId, now_ms};
+use crate::schedule::{HoldBy, Live, Reason, Verdict};
+use crate::store::Holds;
+use serde::Serialize;
+use std::path::PathBuf;
+
+/// The whole queue now.
+#[derive(Debug, Clone, Serialize)]
+pub struct Snapshot {
+    pub machine: Machine,
+    pub budget: Budget,
+    pub running: Vec<Running>,
+    pub waiting: Vec<Waiting>,
+    pub holds: Holds,
+}
+
+/// A run that holds a lease.
+#[derive(Debug, Clone, Serialize)]
+pub struct Running {
+    pub run: RunId,
+    pub project: String,
+    pub worktree: PathBuf,
+    pub target: String,
+    pub class: Class,
+    pub priority: Priority,
+    pub threads: u32,
+    pub memory: u64,
+    /// What its cgroup measures now, when it names one.
+    pub memory_now: Option<u64>,
+    pub running_ms: u64,
+    pub pid: u32,
+    /// False once the process that took the lease has exited and only its children hold it.
+    pub holder_alive: bool,
+}
+
+/// A run that waits.
+#[derive(Debug, Clone, Serialize)]
+pub struct Waiting {
+    pub run: RunId,
+    pub project: String,
+    pub worktree: PathBuf,
+    pub target: String,
+    pub class: Class,
+    pub priority: Priority,
+    pub threads_min: u32,
+    pub threads_max: u32,
+    pub memory: u64,
+    pub waited_ms: u64,
+    /// From 1 among the runs not held; 0 for a held run, or one the plan would start now.
+    pub place: usize,
+    pub held: Option<HoldBy>,
+    /// Why it waits; `None` when the plan would start it at its next check.
+    pub reason: Option<Reason>,
+    pub why: String,
+    /// How long until it may start, from the recent wall times of what runs; `None` when unknown.
+    pub estimate_ms: Option<u64>,
+}
+
+impl Queue {
+    /// The queue as it stands. Nothing is written.
+    pub fn snapshot(&self) -> fast_gate_diag::Result<Snapshot> {
+        let machine = self.machine()?;
+        let budget = self.limits.budget(&machine)?;
+        let scan = self.store.scan()?;
+        let plan = plan(&self.limits, &machine, &scan, scan.tickets.clone())?;
+        let now = now_ms();
+        let running: Vec<Running> = scan.leases.iter().map(|l| running(l, now)).collect();
+        let mut waiting: Vec<Waiting> = Vec::new();
+        for (run, verdict) in &plan.entries {
+            if let Some(t) = scan.tickets.iter().find(|t| &t.run == run) {
+                waiting.push(waiting_row(t, verdict, now));
+            }
+        }
+        let ends = self.ends(&scan.leases);
+        estimate_waits(&mut waiting, &ends);
+        Ok(Snapshot {
+            machine,
+            budget,
+            running,
+            waiting,
+            holds: scan.holds,
+        })
+    }
+
+    /// Each running lease's expected time left, from its target's recent wall times.
+    fn ends(&self, leases: &[Live]) -> Vec<(Option<u64>, u32, u64)> {
+        leases
+            .iter()
+            .map(|l| {
+                let who = &l.lease.ticket.who;
+                let left = self
+                    .store
+                    .estimate(&who.project, &who.target)
+                    .map(|e| e.wall_ms.saturating_sub(l.age_ms));
+                (left, l.lease.grant.threads, l.charged())
+            })
+            .collect()
+    }
+}
+
+fn running(l: &Live, now: u64) -> Running {
+    let t = &l.lease.ticket;
+    Running {
+        run: t.run.clone(),
+        project: t.who.project.clone(),
+        worktree: t.who.worktree.clone(),
+        target: t.who.target.clone(),
+        class: t.who.class,
+        priority: t.who.priority,
+        threads: l.lease.grant.threads,
+        memory: l.lease.grant.memory,
+        memory_now: l.memory_now,
+        running_ms: now.saturating_sub(l.lease.grant.at_ms),
+        pid: t.who.pid,
+        holder_alive: procs::same_process(t.who.pid, t.who.pid_start),
+    }
+}
+
+fn waiting_row(t: &crate::model::Ticket, verdict: &Verdict, now: u64) -> Waiting {
+    let (place, reason) = match verdict {
+        Verdict::Waits { reason, place } => (*place, Some(reason.clone())),
+        Verdict::Granted { .. } => (0, None),
+    };
+    let held = match &reason {
+        Some(Reason::Held { by }) => Some(*by),
+        _ => None,
+    };
+    Waiting {
+        run: t.run.clone(),
+        project: t.who.project.clone(),
+        worktree: t.who.worktree.clone(),
+        target: t.who.target.clone(),
+        class: t.who.class,
+        priority: t.who.priority,
+        threads_min: t.ask.threads_min,
+        threads_max: t.ask.threads_max,
+        memory: t.ask.memory,
+        waited_ms: now.saturating_sub(t.asked_at_ms),
+        place,
+        held,
+        why: reason
+            .as_ref()
+            .map_or_else(|| "it starts at its next check".to_owned(), reason_text),
+        reason,
+        estimate_ms: None,
+    }
+}
+
+/// For each run that waits for threads or memory, the time until enough running leases end to
+/// make room for it and every run ahead of it. Unknown when a lease it needs has no history.
+fn estimate_waits(waiting: &mut [Waiting], ends: &[(Option<u64>, u32, u64)]) {
+    let mut ends: Vec<_> = ends.to_vec();
+    ends.sort_by_key(|(left, ..)| left.unwrap_or(u64::MAX));
+    let (mut ahead_t, mut ahead_m) = (0u64, 0u64);
+    for w in waiting.iter_mut().filter(|w| w.place > 0) {
+        let deficit = match &w.reason {
+            Some(Reason::Threads { need, free }) => Some((u64::from(need - free.min(need)), 0)),
+            Some(Reason::Memory { need, free }) => Some((0, need.saturating_sub(*free))),
+            Some(Reason::Floor {
+                available,
+                floor,
+                need,
+            }) => Some((0, (need + floor).saturating_sub(*available))),
+            _ => None,
+        };
+        if let Some((t, m)) = deficit {
+            w.estimate_ms = time_to_free(&ends, t + ahead_t, m + ahead_m);
+        }
+        ahead_t += u64::from(w.threads_min);
+        ahead_m += w.memory;
+    }
+}
+
+/// When leases ending in order free `threads` and `memory`.
+fn time_to_free(ends: &[(Option<u64>, u32, u64)], threads: u64, memory: u64) -> Option<u64> {
+    let (mut t, mut m) = (0u64, 0u64);
+    if threads == 0 && memory == 0 {
+        return Some(0);
+    }
+    for (left, lt, lm) in ends {
+        t += u64::from(*lt);
+        m += lm;
+        if t >= threads && m >= memory {
+            return *left;
+        }
+    }
+    None
+}
+
+/// Why a run waits, in one line.
+pub fn reason_text(r: &Reason) -> String {
+    use crate::bytes;
+    match r {
+        Reason::Held { by: HoldBy::Run } => {
+            "it is held; `fast-gate queue release` lets it start".into()
+        }
+        Reason::Held {
+            by: HoldBy::Project,
+        } => "its project is held; `fast-gate queue release --project` lets it start".into(),
+        Reason::Pressure { full10 } => format!(
+            "memory pressure is {full10:.1}%, and nothing starts at {:.0}% or more",
+            crate::schedule::PRESSURE_STOP
+        ),
+        Reason::Threads { need, free } => format!("it needs {need} threads and {free} are free"),
+        Reason::Memory { need, free } => format!(
+            "it needs {} and {} of fast-gate's budget is free",
+            bytes(*need),
+            bytes(*free)
+        ),
+        Reason::Floor {
+            available,
+            floor,
+            need,
+        } => format!(
+            "{} is available; with its {} that leaves less than the floor of {}",
+            bytes(*available),
+            bytes(*need),
+            bytes(*floor)
+        ),
+        Reason::Cgroup { need, room } => format!(
+            "it needs {} and its own cgroup leaves {}",
+            bytes(*need),
+            bytes(*room)
+        ),
+        Reason::Slot { name, need, free } => {
+            format!("it needs {need} of `{name}` and {free} are free")
+        }
+        Reason::Lock { name } => format!("another run holds the lock `{name}`"),
+        Reason::BehindLock { name, run } => format!("run {run} waits for the lock `{name}` first"),
+        Reason::BehindStarved { run } => format!(
+            "run {run} has waited past the bound, and nothing passes it outside the edit lane"
+        ),
+    }
+}
