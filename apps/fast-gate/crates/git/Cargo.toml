@@ -8,8 +8,6 @@ publish.workspace = true
 
 [dependencies]
 fast-gate-diag.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true
 
 [lints]

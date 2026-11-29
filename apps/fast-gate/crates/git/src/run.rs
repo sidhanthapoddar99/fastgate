@@ -47,13 +47,20 @@ fn local_vars() -> fast_gate_diag::Result<&'static [String]> {
         .map_err(|why| fail(&codes::git::GIT_FAILED, why.clone()))
 }
 
-/// `git -C <dir>` with every repository-local variable removed. The project root is the one source
-/// of the repository: a `GIT_DIR` inherited from a hook in another checkout would otherwise make git
-/// read that repository and its index, and the changed paths would be another tree's.
+/// Local variables that carry config, not a repository: a container passes `safe.directory` this
+/// way, and like the user's config files they are kept.
+const CONFIG_VARS: [&str; 2] = ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"];
+
+/// `git -C <dir>` with every repository-local variable but the config ones removed. The project
+/// root is the one source of the repository: a `GIT_DIR` inherited from a hook in another checkout
+/// would otherwise make git read that repository and its index, and the changed paths would be
+/// another tree's.
 pub fn command(dir: &Path) -> fast_gate_diag::Result<Command> {
     let mut c = Command::new("git");
     for var in local_vars()? {
-        c.env_remove(var);
+        if !CONFIG_VARS.contains(&var.as_str()) {
+            c.env_remove(var);
+        }
     }
     c.arg("-C").arg(dir);
     Ok(c)
@@ -165,6 +172,9 @@ mod tests {
                 removed.iter().any(|r| r == var),
                 "{var} is kept: {removed:?}"
             );
+        }
+        for var in CONFIG_VARS {
+            assert!(!removed.iter().any(|r| r == var), "{var} is removed");
         }
     }
 }

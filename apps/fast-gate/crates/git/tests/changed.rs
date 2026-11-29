@@ -290,6 +290,59 @@ child_tests! {
 }
 
 child_tests! {
+    fn reading_the_changes_never_rewrites_the_index() {
+        let tmp = repo(&["a.txt"]);
+        let d = tmp.path();
+        // The same content with a new time: a plain `git diff` refreshes the index's stat data.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        let file = fs::File::options().write(true).open(d.join("a.txt")).unwrap();
+        file.set_modified(later).unwrap();
+        drop(file);
+        let before = fs::read(d.join(".git/index")).unwrap();
+        let changed = Repo::open(d).unwrap().changed("main", none).unwrap();
+        assert!(changed.paths.is_empty(), "{changed:?}");
+        assert!(fs::read(d.join(".git/index")).unwrap() == before, "the index was written");
+    }
+
+    fn a_moved_submodule_counts_even_when_the_config_ignores_submodules() {
+        let tmp = repo(&["a.txt"]);
+        let d = tmp.path();
+        let first = git(d, &["rev-parse", "HEAD"]);
+        git(d, &["update-index", "--add", "--cacheinfo", &format!("160000,{first},sub")]);
+        git(d, &["commit", "-q", "-m", "a submodule"]);
+        git(d, &["branch", "-f", "main", "HEAD"]);
+        let second = git(d, &["rev-parse", "HEAD"]);
+        git(d, &["update-index", "--cacheinfo", &format!("160000,{second},sub")]);
+        git(d, &["config", "diff.ignoreSubmodules", "all"]);
+        let changed = Repo::open(d).unwrap().changed("main", none).unwrap();
+        assert_eq!(changed.paths, ["sub"]);
+    }
+
+    fn a_relative_hook_index_is_read_from_the_top_level_wherever_the_hook_runs() {
+        let (tmp, _) = hook_index();
+        let d = tmp.path();
+        fs::create_dir_all(d.join("sub")).unwrap();
+        let inherited = |index: &str| fast_gate_git::Inherited {
+            index_file: Some(index.into()),
+            cwd: Some(d.join("sub")),
+            ..Default::default()
+        };
+        let hook = Repo::open_with(d, &inherited(".git/next-index-1.lock")).unwrap();
+        let changed = hook.changed("main", none).unwrap();
+        assert_eq!(changed.paths, ["README.md", "api/generated.py"]);
+        // The value a plain `git commit` gives its hooks.
+        let plain = Repo::open_with(d, &inherited(".git/index")).unwrap();
+        assert_eq!(plain.index, Some(d.canonicalize().unwrap().join(".git/index")));
+    }
+
+    fn a_checkout_git_cannot_read_is_a_git_failure_not_a_folder_outside_git() {
+        let tmp = repo(&["a.txt"]);
+        fs::write(tmp.path().join(".git/HEAD"), "not a ref\n").unwrap();
+        let d = Repo::open(tmp.path()).unwrap_err();
+        assert_eq!(d.code.id, "FG3004", "{d}");
+        assert_eq!(d.exit_code(), 3);
+    }
+
     fn a_staged_file_whose_working_copy_is_gone_still_counts() {
         let tmp = repo(&["a.txt"]);
         let dir = tmp.path();
@@ -385,4 +438,34 @@ fn a_git_variable_naming_another_checkout_stops_with_exit_3() {
             || {},
         );
     }
+}
+
+#[test]
+fn config_passed_by_environment_reaches_git() {
+    const NAME: &str = "config_passed_by_environment_reaches_git";
+    if std::env::var_os(CHILD).is_some() {
+        let dir = Path::new(&std::env::var_os("FG_TEST_REPO").unwrap()).to_path_buf();
+        let changed = Repo::open(&dir).unwrap().changed("main", none).unwrap();
+        assert_eq!(
+            changed.paths,
+            ["new.txt"],
+            "the excludes file from the environment applies"
+        );
+        return;
+    }
+    let tmp = repo(&["a.txt"]);
+    write(tmp.path(), "new.txt", "x\n");
+    write(tmp.path(), "secret.txt", "x\n");
+    let excludes = tempfile::NamedTempFile::new().unwrap();
+    fs::write(excludes.path(), "secret.txt\n").unwrap();
+    in_child(
+        NAME,
+        &[
+            ("FG_TEST_REPO", tmp.path().as_os_str()),
+            ("GIT_CONFIG_COUNT", OsStr::new("1")),
+            ("GIT_CONFIG_KEY_0", OsStr::new("core.excludesFile")),
+            ("GIT_CONFIG_VALUE_0", excludes.path().as_os_str()),
+        ],
+        || {},
+    );
 }

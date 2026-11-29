@@ -45,7 +45,9 @@ impl Inherited {
         let Some(value) = &self.index_file else {
             return Ok(None);
         };
-        let file = self.place(value);
+        // git reads a relative index from the top level, wherever the hook runs; a plain
+        // `git commit` gives its hooks `.git/index`.
+        let file = place(value, Some(top));
         let owned = file.as_deref().and_then(|f| {
             let dir = f.parent()?.canonicalize().ok()?;
             let name = f.file_name()?;
@@ -56,16 +58,22 @@ impl Inherited {
             .ok_or_else(|| foreign("GIT_INDEX_FILE", value, git_dir))
     }
 
-    /// A value as a path: absolute as it is, relative from the inherited working folder.
+    /// A value as a path: absolute as it is, relative from the inherited working folder, as git
+    /// reads `GIT_DIR` and `GIT_WORK_TREE`.
     fn place(&self, value: &OsString) -> Option<PathBuf> {
-        let path = Path::new(value);
-        if path.as_os_str().is_empty() {
-            None
-        } else if path.is_absolute() {
-            Some(path.to_path_buf())
-        } else {
-            self.cwd.as_ref().map(|cwd| cwd.join(path))
-        }
+        place(value, self.cwd.as_deref())
+    }
+}
+
+/// A value as a path: absolute as it is, relative from `base`. An empty value is no path.
+fn place(value: &OsString, base: Option<&Path>) -> Option<PathBuf> {
+    let path = Path::new(value);
+    if path.as_os_str().is_empty() {
+        None
+    } else if path.is_absolute() {
+        Some(path.to_path_buf())
+    } else {
+        base.map(|b| b.join(path))
     }
 }
 

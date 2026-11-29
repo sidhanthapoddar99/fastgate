@@ -23,6 +23,8 @@ pub struct Repo {
     pub prefix: String,
     /// The index to read instead of the checkout's own: a calling hook's, when it belongs here.
     pub index: Option<PathBuf>,
+    /// The checkout's git directory, which holds its own index; a linked worktree has its own.
+    pub git_dir: PathBuf,
 }
 
 /// The paths changed since a merge base.
@@ -50,10 +52,17 @@ impl Repo {
     pub fn open_with(root: &Path, inherited: &Inherited) -> fast_gate_diag::Result<Self> {
         let inside = git(root, &["rev-parse", "--is-inside-work-tree"], &[128])?;
         if inside.code != Some(0) {
+            // git exits 128 for many causes. Only a folder with no `.git` at or above it is outside
+            // git; anything else is a checkout git could not read, such as one owned by another user.
+            let code = if in_a_checkout(root) {
+                &codes::git::GIT_FAILED
+            } else {
+                &codes::git::NOT_A_REPO
+            };
             return Err(fail(
-                &codes::git::NOT_A_REPO,
+                code,
                 format!(
-                    "{} is not in a git work tree: {}",
+                    "git cannot read a work tree at {}: {}",
                     root.display(),
                     inside.stderr
                 ),
@@ -77,6 +86,7 @@ impl Repo {
         let git_dir = PathBuf::from(value(git_dir.stdout, "the git directory's path")?);
         Ok(Self {
             index: inherited.index_for(&top, &git_dir)?,
+            git_dir,
             top,
             prefix: value(prefix.stdout, "the project's path in the work tree")?,
         })
@@ -120,17 +130,22 @@ impl Repo {
         skip_untracked: impl Fn(&str) -> bool,
     ) -> fast_gate_diag::Result<Changed> {
         let base = self.merge_base(reference)?;
+        let scratch = self.scratch_index()?;
+        let read = |args: &[&str]| {
+            let ran = git_with(&self.top, args, &[], Some(&scratch.path().join("index")))?;
+            nul_paths(&ran.stdout)
+        };
         let diff = |cached: &[&str]| -> fast_gate_diag::Result<Vec<String>> {
+            // `--ignore-submodules=none`: a moved submodule is a change, whatever the config says.
             let mut args = vec!["diff", "--name-only", "--no-renames", "--no-relative"];
-            args.extend(["--no-ext-diff", "-z"]);
+            args.extend(["--no-ext-diff", "--ignore-submodules=none", "-z"]);
             args.extend(cached);
             args.extend([base.as_str(), "--"]);
-            nul_paths(&self.git(&args, &[])?.stdout)
+            read(&args)
         };
         let mut tracked = diff(&["--cached"])?;
         tracked.extend(diff(&[])?);
-        let others = ["ls-files", "--others", "--exclude-standard", "-z"];
-        let untracked = nul_paths(&self.git(&others, &[])?.stdout)?;
+        let untracked = read(&["ls-files", "--others", "--exclude-standard", "-z"])?;
         let mut inside = BTreeSet::new();
         let mut outside = BTreeSet::new();
         let mut skipped_untracked = 0;
@@ -171,6 +186,30 @@ impl Repo {
         Ok(paths)
     }
 
+    /// A temporary folder holding a copy of the index in use, as `index`. `git diff` refreshes the
+    /// file times in the index it reads and writes it back, even with optional locks off, so the
+    /// changes are read from the copy and the checkout's own index is never written or locked. git
+    /// replaces an index by renaming a new file over it, so the copy is always a whole index. With no
+    /// index yet the copy is absent, which git reads as an empty index, as it reads the checkout's.
+    fn scratch_index(&self) -> fast_gate_diag::Result<tempfile::TempDir> {
+        let failed =
+            |what: &str, e: std::io::Error| fail(&codes::git::GIT_FAILED, format!("{what}: {e}"));
+        let dir =
+            tempfile::tempdir().map_err(|e| failed("no temporary folder for the index", e))?;
+        let source = self
+            .index
+            .clone()
+            .unwrap_or_else(|| self.git_dir.join("index"));
+        match std::fs::copy(&source, dir.path().join("index")) {
+            Ok(_) => Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(dir),
+            Err(e) => Err(failed(
+                &format!("{} could not be copied", source.display()),
+                e,
+            )),
+        }
+    }
+
     /// git at the top level, reading the index this repo was opened with.
     fn git(&self, args: &[&str], allowed: &[i32]) -> fast_gate_diag::Result<run::Ran> {
         git_with(&self.top, args, allowed, self.index.as_deref())
@@ -180,4 +219,10 @@ impl Repo {
     fn relative<'a>(&self, path: &'a str) -> Option<&'a str> {
         path.strip_prefix(self.prefix.as_str())
     }
+}
+
+/// A `.git` file or folder at `root` or above it, read from the path alone.
+fn in_a_checkout(root: &Path) -> bool {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    root.ancestors().any(|d| d.join(".git").exists())
 }
