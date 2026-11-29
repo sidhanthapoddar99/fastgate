@@ -2,6 +2,7 @@
 //! findings on it, against findings written out by hand.
 
 use fast_gate_lint::{Ctx, Finding, Fix, Level, Mode, Status, Tool, Unit, run_all};
+use fast_gate_parity::reference;
 use fast_gate_parity::scratch::Scratch;
 use fast_gate_parity::studio::Studio;
 use std::path::Path;
@@ -69,21 +70,15 @@ fn unit(spec: &Spec) -> Unit {
     }
 }
 
-/// Studio's command: its exit code and its output.
-fn run(argv: &[&str], cwd: &Path) -> (Option<i32>, String) {
-    let out = Command::new(argv[0])
+fn run(argv: &[&str], cwd: &Path, label: &str, exit: i32) -> String {
+    let mut command = Command::new(argv[0]);
+    command
         .args(&argv[1..])
         .current_dir(cwd)
         .env("NO_COLOR", "1")
-        .env("FORCE_COLOR", "0")
-        .output()
-        .unwrap_or_else(|e| panic!("{argv:?} does not start: {e}"));
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    (out.status.code(), text)
+        .env("FORCE_COLOR", "0");
+    let out = reference::run(&mut command, label, exit).unwrap_or_else(|error| panic!("{error}"));
+    out.stdout + &out.stderr
 }
 
 fn order(a: &Key, b: &Key) -> std::cmp::Ordering {
@@ -130,29 +125,33 @@ fn literal(found: &[Lit]) -> Vec<Key> {
     k
 }
 
-/// Studio's verdict on the copy as it stands, and its raw report, which must show each of `shown`.
-fn studio_agrees(case: &Case, cwd: &Path, faulty: bool, shown: &[&str]) -> String {
-    let (code, text) = run(case.studio, cwd);
-    let copy = if faulty { "faulty" } else { "clean" };
-    assert_eq!(
-        code == Some(0),
-        !faulty,
-        "Studio's {:?} on the {copy} copy exited {code:?}:\n{text}",
-        case.studio
+/// Both native invocations must agree with the expected exit on the clean and faulty copies.
+fn studio_agrees(case: &Case, cwd: &Path, faulty: bool, shown: &[&str]) {
+    let expected = i32::from(faulty);
+    let label = case.unit.name;
+    run(
+        case.studio,
+        cwd,
+        &format!("{label} Studio command"),
+        expected,
     );
-    let (_, raw) = run(case.report, cwd);
-    for text in shown {
+    let raw = run(
+        case.report,
+        cwd,
+        &format!("{label} Studio report"),
+        expected,
+    );
+    for (index, text) in shown.iter().enumerate() {
         assert!(
             raw.contains(text),
-            "{}: Studio's report lacks {text:?}:\n{raw}",
-            case.unit.name
+            "{label}: Studio's report lacks expected finding {}",
+            index + 1
         );
     }
-    raw
 }
 
 /// Compare fast-gate's verdict and findings against the independent native expectations.
-fn fast_gate_agrees(case: &Case, scratch: &Scratch, want: &[Key], raw: &str) {
+fn fast_gate_agrees(case: &Case, scratch: &Scratch, want: &[Key]) {
     let unit = unit(&case.unit);
     let status = if want.is_empty() {
         Status::Passed
@@ -169,10 +168,9 @@ fn fast_gate_agrees(case: &Case, scratch: &Scratch, want: &[Key], raw: &str) {
     };
     let got = run_all(std::slice::from_ref(&unit), ctx, 2).remove(0);
     assert_eq!(got.status(), status, "{}: {:#?}", unit.name, got.problems());
-    assert_eq!(
-        keys(got.findings()),
-        want,
-        "{}: Studio's report:\n{raw}",
+    assert!(
+        keys(got.findings()) == want,
+        "{}: fast-gate's findings differ from the native expectations",
         unit.name
     );
 }
@@ -182,8 +180,8 @@ pub fn check(case: &Case) {
     let studio = Studio::locate();
     let mut scratch = Scratch::copy(&studio, case.folders, case.links);
     let cwd = unit(&case.unit).cwd(scratch.root());
-    let raw = studio_agrees(case, &cwd, false, &[]);
-    fast_gate_agrees(case, &scratch, &[], &raw);
+    studio_agrees(case, &cwd, false, &[]);
+    fast_gate_agrees(case, &scratch, &[]);
     for (path, text) in case.faults {
         scratch.plant(path, text);
     }
@@ -194,6 +192,6 @@ pub fn check(case: &Case) {
         case.unit.name
     );
     let shown: Vec<&str> = case.found.iter().map(|l| l.7).collect();
-    let raw = studio_agrees(case, &cwd, true, &shown);
-    fast_gate_agrees(case, &scratch, &want, &raw);
+    studio_agrees(case, &cwd, true, &shown);
+    fast_gate_agrees(case, &scratch, &want);
 }

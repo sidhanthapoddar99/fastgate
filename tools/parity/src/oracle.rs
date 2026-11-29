@@ -1,5 +1,6 @@
 //! Studio's own selection, run through `studio-oracle.sh`.
 
+use crate::reference;
 use crate::studio::isolated;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -34,7 +35,7 @@ fn parse(line: &str) -> Answer {
         "noreach" => Status::NoReach,
         "docs" => Status::Docs,
         "empty" => Status::Empty,
-        _ => panic!("the oracle failed: {line}"),
+        _ => panic!("the oracle returned an unknown selection status"),
     };
     Answer {
         status,
@@ -48,17 +49,11 @@ fn parse(line: &str) -> Answer {
 
 fn oracle(args: &[&std::ffi::OsStr]) -> String {
     let home = tempfile::tempdir().expect("a temporary folder");
-    let out = isolated("bash", home.path())
-        .arg(ORACLE)
-        .args(args)
-        .output()
-        .expect("bash runs");
-    assert!(
-        out.status.success(),
-        "the oracle failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).expect("the oracle prints UTF-8")
+    let mut command = isolated("bash", home.path());
+    command.arg(ORACLE).args(args);
+    reference::run(&mut command, "Studio selection oracle", 0)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .stdout
 }
 
 /// Studio's answer for each case, in order. A path holding a tab or a newline cannot be passed to
@@ -122,7 +117,7 @@ pub fn run_checks(studio: &Path, rung: &str, cases: &[Vec<String>]) -> Vec<BTree
             let status = fields.next().unwrap_or("");
             assert_eq!(
                 status, "units",
-                "the oracle's check selection failed: {line}"
+                "the oracle returned an unknown check selection status"
             );
             fields.filter(|f| !f.is_empty()).map(String::from).collect()
         })

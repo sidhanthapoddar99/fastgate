@@ -41,23 +41,29 @@ pub fn run(
     cores: usize,
     limit: Duration,
 ) -> Result<Output, Failed> {
+    supervised(limit, || spawn(argv, env, cwd, cores))
+}
+
+/// Captures a prepared command with the same limits and group cleanup as a lint tool.
+pub fn run_command(command: &mut Command, limit: Duration) -> Result<Output, Failed> {
+    supervised(limit, || prepare(command).spawn().map_err(start_failed))
+}
+
+fn supervised(
+    limit: Duration,
+    spawn: impl FnOnce() -> Result<Child, Failed>,
+) -> Result<Output, Failed> {
     let deadline = Instant::now().checked_add(limit).ok_or_else(|| {
         Failed::Start("the tool's time limit exceeds the monotonic clock range".into())
     })?;
-    let mut running = Running::start(argv, env, cwd, cores)?;
+    let mut running = Running::start(spawn()?)?;
     let captured = running.capture(deadline, limit);
     let code = running.finish(captured.is_err())?;
     captured.map(|out| Output { code, ..out })
 }
 
 impl Running {
-    fn start(
-        argv: &[String],
-        env: &[(String, String)],
-        cwd: &Path,
-        cores: usize,
-    ) -> Result<Self, Failed> {
-        let mut child = spawn(argv, env, cwd, cores)?;
+    fn start(mut child: Child) -> Result<Self, Failed> {
         let group = Group::new(&child);
         let stdout = Pipe::new(child.stdout.take());
         let stderr = Pipe::new(child.stderr.take());
@@ -133,13 +139,20 @@ fn spawn(
         .current_dir(cwd)
         .env_remove("RUFF_OUTPUT_FILE")
         .env("NO_COLOR", "1")
-        .env("FORCE_COLOR", "0")
+        .env("FORCE_COLOR", "0");
+    affinity::spawn(prepare(&mut command), cores.max(1)).map_err(start_failed)
+}
+
+fn prepare(command: &mut Command) -> &mut Command {
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0);
-    affinity::spawn(&mut command, cores.max(1))
-        .map_err(|e| Failed::Start(format!("could not start the launcher: {e}")))
+        .process_group(0)
+}
+
+fn start_failed(error: io::Error) -> Failed {
+    Failed::Start(format!("could not start the launcher: {error}"))
 }
 
 fn incomplete(error: io::Error) -> Failed {

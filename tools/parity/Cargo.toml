@@ -14,12 +14,12 @@ publish = false
 [dependencies]
 fast-gate-config = { path = "../../apps/fast-gate/crates/config" }
 fast-gate-diag = { path = "../../apps/fast-gate/crates/diag" }
+fast-gate-lint = { path = "../../apps/fast-gate/crates/lint" }
 fast-gate-select = { path = "../../apps/fast-gate/crates/select" }
 tempfile = "3.27.0"
 
 [dev-dependencies]
 fast-gate-git = { path = "../../apps/fast-gate/crates/git" }
-fast-gate-lint = { path = "../../apps/fast-gate/crates/lint" }
 fast-gate-testcode = { path = "../../apps/fast-gate/crates/testcode" }
 # The versions of the fast-gate workspace, which reads Studio's file through the committed schema
 # the same way.

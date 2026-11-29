@@ -15,3 +15,5 @@ pub mod studio;
 
 pub use compare::{Case, Report};
 pub use oracle::{Answer, Status};
+
+pub mod reference;
