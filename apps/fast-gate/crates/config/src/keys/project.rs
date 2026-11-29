@@ -150,7 +150,7 @@ pub struct TargetDef {
     /// For `runner = "command"`: the program and its arguments, run from the project root.
     /// Required for that runner.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1))]
+    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
     pub command: Option<Sourced<Vec<String>>>,
     /// Which runs include this target.
     #[serde(default)]

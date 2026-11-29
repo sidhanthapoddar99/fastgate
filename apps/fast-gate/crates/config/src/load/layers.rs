@@ -40,6 +40,7 @@ pub(super) fn project_layers(
     let mut faults = Vec::new();
     for inc in includes {
         let tree = read_toml(root, &inc)?;
+        let tree = part_root(tree).map_err(|d| vec![d])?;
         refuse_key(&tree, &["project"], "an included file", &mut faults);
         layers.push(file_layer(LayerKind::Include, &inc, tree));
     }
@@ -47,13 +48,8 @@ pub(super) fn project_layers(
     if present(&extra).map_err(|d| vec![d])? {
         let text = std::fs::read_to_string(&extra).map_err(|e| vec![unreadable(&extra, &e)])?;
         let tree = json_doc::parse(&text, &shown(root, &extra)).map_err(|d| vec![d])?;
-        let tree = extra_root(tree).map_err(|d| vec![d])?;
-        refuse_key(
-            &tree,
-            &["project", "include"],
-            "the extra JSON",
-            &mut faults,
-        );
+        let tree = part_root(tree).map_err(|d| vec![d])?;
+        refuse_key(&tree, &["project"], "the extra JSON", &mut faults);
         layers.push(file_layer(LayerKind::Extra, &extra, tree));
     }
     fail_if_any(faults, warnings)?;
@@ -68,9 +64,10 @@ fn file_layer(kind: LayerKind, file: &Path, tree: Node) -> Layer {
     }
 }
 
-/// The extra JSON's top value must be an object, checked before any merge, because anything
-/// else would replace the whole config. A top-level `$schema` string, for editors, is dropped.
-fn extra_root(mut tree: Node) -> Result<Node, Diagnostic> {
+/// A part's top value, an include's or the extra JSON's, must be a table, checked before any
+/// merge, because anything else would replace the whole config. A top-level `$schema` string,
+/// for editors, is dropped.
+fn part_root(mut tree: Node) -> Result<Node, Diagnostic> {
     let Value::Table(table) = &mut tree.value else {
         let diag = Diagnostic::error(
             &codes::config::WRONG_TYPE,

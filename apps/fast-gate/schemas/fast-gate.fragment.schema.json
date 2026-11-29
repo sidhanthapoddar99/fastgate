@@ -119,10 +119,34 @@
       "type": "string"
     },
     "Runner": {
-      "description": "How a target runs. Each runner arrives with the stage that builds it."
+      "description": "How a target runs. Each runner arrives with the stage that builds it.",
+      "oneOf": [
+        {
+          "const": "command",
+          "description": "Runs `command` and judges it by its exit code.",
+          "type": "string"
+        }
+      ]
     },
     "Selection": {
-      "description": "Which runs include a target."
+      "description": "Which runs include a target.",
+      "oneOf": [
+        {
+          "const": "default",
+          "description": "In the full run, and selected by changes.",
+          "type": "string"
+        },
+        {
+          "const": "affected",
+          "description": "Selected by changes, but not part of the full run.",
+          "type": "string"
+        },
+        {
+          "const": "opt-in",
+          "description": "Only by name: never selected by changes, never in the full run.",
+          "type": "string"
+        }
+      ]
     },
     "SelectionSection": {
       "additionalProperties": false,
@@ -148,6 +172,12 @@
             "type": "string"
           },
           "minItems": 1,
+          "prefixItems": [
+            {
+              "minLength": 1,
+              "type": "string"
+            }
+          ],
           "type": "array"
         },
         "covered-by": {

@@ -34,7 +34,14 @@ pub fn fragment() -> Value {
                 && let Some(def) = def.as_object_mut()
             {
                 def.remove("required");
-                def.remove("oneOf");
+                // A `oneOf` of required keys goes; a `oneOf` of allowed values stays.
+                if def
+                    .get("oneOf")
+                    .and_then(Value::as_array)
+                    .is_some_and(|alts| alts.iter().all(|a| a.get("required").is_some()))
+                {
+                    def.remove("oneOf");
+                }
             }
         }
     }

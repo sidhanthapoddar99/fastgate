@@ -88,6 +88,10 @@ fn the_fragment_schema_and_the_loader_agree_on_a_part() {
         ("[defaults]\nbudget = \"0s\"\n", false),
         ("[target.t]\nrung = \"lnt\"\n", false),
         ("[project]\nid = \"x\"\n", false),
+        ("\"$schema\" = \"fast-gate.fragment.schema.json\"\n", true),
+        ("[target.t]\nrunner = \"shell\"\n", false),
+        ("[target.t]\nselection = \"sometimes\"\n", false),
+        ("[target.t]\nselection = \"opt-in\"\n", true),
     ];
     for (part, ok) in cases {
         assert_eq!(valid(&fragment, part), ok, "schema on:\n{part}");
@@ -96,5 +100,26 @@ fn the_fragment_schema_and_the_loader_agree_on_a_part() {
             ok,
             "loader on:\n{part}"
         );
+    }
+}
+
+#[test]
+fn the_fragment_schema_and_the_loader_agree_on_the_extra_json() {
+    let fragment = schema::fragment();
+    let cases = [
+        (r#"{"$schema": "x", "defaults": {"tier": "heavy"}}"#, true),
+        (r#"{"target": {"t": {"selection": "affected"}}}"#, true),
+        (r#"{"project": {"id": "x"}}"#, false),
+        (r#"{"target": {"t": {"runner": 5}}}"#, false),
+        (r#"{"rule": [{"paths": ["a"]}]}"#, false),
+    ];
+    for (json, ok) in cases {
+        let doc: serde_json::Value = serde_json::from_str(json).expect("JSON");
+        let schema_ok = jsonschema::validator_for(&fragment)
+            .expect("schema")
+            .is_valid(&doc);
+        assert_eq!(schema_ok, ok, "schema on {json}");
+        let loader_ok = loads(&[("fast-gate.toml", TARGET), ("fast-gate.extra.json", json)]);
+        assert_eq!(loader_ok, ok, "loader on {json}");
     }
 }

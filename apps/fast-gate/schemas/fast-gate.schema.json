@@ -184,6 +184,12 @@
             "type": "string"
           },
           "minItems": 1,
+          "prefixItems": [
+            {
+              "minLength": 1,
+              "type": "string"
+            }
+          ],
           "type": "array"
         },
         "covered-by": {
