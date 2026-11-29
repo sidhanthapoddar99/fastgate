@@ -8,6 +8,7 @@
 //! version adds survive a rewrite by this one. A file that cannot be read, or is in another format,
 //! is an error and stays as it is: only a missing one starts a history afresh.
 
+use crate::bounded_io::MAX_BYTES;
 use crate::model::{Class, FORMAT};
 use crate::store::{Store, io, make_dir, read_small};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -87,7 +88,7 @@ impl Store {
         let excess = peaks.runs.len().saturating_sub(KEEP);
         peaks.runs.drain(..excess);
         let tmp = temp_beside(&path);
-        let text = serde_json::to_vec(&peaks).map_err(|e| io(&path, "written", &e.into()))?;
+        let text = encode(&path, &mut peaks)?;
         std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
         std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
     }
@@ -115,6 +116,24 @@ impl Store {
         self.dir("peaks")
             .join(safe(project))
             .join(format!("{}.{class}.json", safe(target)))
+    }
+}
+
+/// Keep the newest sample and the file's own fields. If they cannot fit, keep the previous file.
+fn encode(path: &Path, peaks: &mut Peaks) -> fast_gate_diag::Result<Vec<u8>> {
+    loop {
+        let bytes = serde_json::to_vec(peaks).map_err(|e| io(path, "written", &e.into()))?;
+        if bytes.len() <= MAX_BYTES {
+            return Ok(bytes);
+        }
+        if peaks.runs.len() == 1 {
+            return Err(io(
+                path,
+                "written",
+                &std::io::Error::other("history exceeds 1 MiB"),
+            ));
+        }
+        peaks.runs.remove(0);
     }
 }
 
@@ -320,6 +339,40 @@ mod tests {
                 .expect("estimate")
                 .runs,
             2
+        );
+    }
+
+    #[test]
+    fn history_updates_stay_readable_at_the_byte_limit() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("store");
+        let path = store.peaks_file("p", "t", Class::Edit);
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+        let sample = r#"{"at_ms":1,"peak":7,"cpu_usec":null,"wall_ms":2}"#;
+        let write = |a: &str, b: &str| {
+            let text = format!("{a}{}{b}", "x".repeat(MAX_BYTES - a.len() - b.len()));
+            std::fs::write(&path, &text).expect("write near-limit history");
+            text
+        };
+
+        let start = r#"{"format":1,"note":"keep","runs":[{"extension":""#;
+        let tail = format!(r#"",{}]}}"#, &sample[1..]);
+        write(start, &tail);
+        store
+            .record_run("p", "t", Class::Edit, m(8, 3))
+            .expect("compact");
+        let compact = read(&path).expect("read").expect("history");
+        assert_eq!(compact.runs.len(), 1);
+        assert_eq!(compact.runs[0].measured.peak, 8);
+        assert_eq!(compact.rest["note"], "keep");
+
+        let before = write(r#"{"format":1,"runs":[],"note":""#, r#""}"#);
+        store
+            .record_run("p", "t", Class::Edit, m(8, 3))
+            .expect_err("extension leaves no room");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("preserved history"),
+            before
         );
     }
 

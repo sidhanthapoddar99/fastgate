@@ -6,7 +6,7 @@
 
 use super::{Admission, Store, io};
 use crate::machine::{self, CpuTicks};
-use crate::model::now_ms;
+use crate::model::boot_ms;
 use crate::schedule::Live;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -26,9 +26,9 @@ const EVERY_MS: u64 = 250;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Reading {
-    at_ms: u64,
+    boot_ms: u64,
     ticks: CpuTicks,
-    /// Each sampled lease's cgroup CPU time, in microseconds, by run ID.
+    /// Each sampled lease's cgroup CPU time, by registration, in microseconds.
     runs: BTreeMap<String, u64>,
 }
 
@@ -46,7 +46,7 @@ impl Store {
     pub fn sample_cpu(&self, _: &Admission, leases: &mut [Live]) -> fast_gate_diag::Result<f64> {
         let mut ring = self.read_ring();
         let mut now = reading(leases)?;
-        let reference = match pick(&ring.readings, now.at_ms) {
+        let reference = match pick(&ring.readings, now.boot_ms) {
             Some(r) => r.clone(),
             None => {
                 let first = now;
@@ -99,52 +99,53 @@ impl Store {
     }
 }
 
+fn registration_key(l: &Live) -> String {
+    format!("{}+{}", l.lease.run(), l.lease.ticket.seq)
+}
+
 fn reading(leases: &[Live]) -> fast_gate_diag::Result<Reading> {
     let runs = leases
         .iter()
-        .filter_map(|l| Some((l.lease.run().to_string(), l.cpu_usec?)))
+        .filter_map(|l| Some((registration_key(l), l.cpu_usec?)))
         .collect();
     Ok(Reading {
-        at_ms: now_ms(),
+        boot_ms: boot_ms(),
         ticks: machine::cpu_ticks()?,
         runs,
     })
 }
 
 /// The newest reading at least a window old, else the oldest at least the shortest window old.
-fn pick(readings: &[Reading], now_ms: u64) -> Option<&Reading> {
-    let age = |r: &Reading| now_ms.saturating_sub(r.at_ms);
+fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
+    let age = |r: &Reading| boot_ms.checked_sub(r.boot_ms).unwrap_or(u64::MAX);
     let fresh = |r: &&Reading| age(r) <= KEEP_MS;
     readings
         .iter()
         .filter(fresh)
         .filter(|r| age(r) >= WINDOW_MS)
-        .max_by_key(|r| r.at_ms)
+        .max_by_key(|r| r.boot_ms)
         .or_else(|| {
             readings
                 .iter()
                 .filter(fresh)
                 .filter(|r| age(r) >= MIN_MS)
-                .min_by_key(|r| r.at_ms)
+                .min_by_key(|r| r.boot_ms)
         })
 }
 
-/// The machine's busy threads between two readings, and each lease's own, set on the lease. A
-/// lease granted after the first reading started from zero; one granted before it but missing
-/// from it has no rate, and its grant stands in.
+/// Host and lease deltas use the same boot-clock window. A missing baseline contributes
+/// nothing to measured lease use, so it cannot hide unrelated load.
 fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> f64 {
     let ticks = to.ticks.total.saturating_sub(from.ticks.total);
     let busy = to.ticks.busy.saturating_sub(from.ticks.busy);
-    let window_usec = to.at_ms.saturating_sub(from.at_ms).max(1) as f64 * 1000.0;
+    let window_usec = to.boot_ms.saturating_sub(from.boot_ms) as f64 * 1000.0;
     for l in leases {
-        let base = match from.runs.get(l.lease.run().as_str()) {
-            Some(u) => Some(*u),
-            None => (l.lease.grant.at_ms >= from.at_ms).then_some(0),
-        };
-        l.cpu_threads = l
-            .cpu_usec
-            .zip(base)
-            .map(|(now, then)| now.saturating_sub(then) as f64 / window_usec);
+        let start = from.runs.get(&registration_key(l));
+        l.cpu_threads = l.cpu_usec.zip(start).and_then(|(now, then)| {
+            (window_usec > 0.0)
+                .then(|| now.checked_sub(*then).map(|used| used as f64 / window_usec))
+                .flatten()
+        });
     }
     if ticks == 0 {
         // No time between the readings tells nothing of the load, so every CPU counts as busy.
@@ -155,13 +156,13 @@ fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> f64 {
 
 /// Adds `now` to the ring when the newest reading is old enough, and drops old ones.
 fn keep(ring: &mut Ring, now: Reading) {
-    let newest = ring.readings.iter().map(|r| r.at_ms).max().unwrap_or(0);
-    let at = now.at_ms;
+    let newest = ring.readings.iter().map(|r| r.boot_ms).max().unwrap_or(0);
+    let at = now.boot_ms;
     if at.saturating_sub(newest) >= EVERY_MS {
         ring.readings.push(now);
     }
     ring.readings
-        .retain(|r| at.saturating_sub(r.at_ms) <= KEEP_MS);
+        .retain(|r| at.checked_sub(r.boot_ms).is_some_and(|age| age <= KEEP_MS));
 }
 
 #[cfg(test)]
@@ -170,7 +171,7 @@ mod tests {
 
     fn at(ms: u64, busy: u64, total: u64) -> Reading {
         Reading {
-            at_ms: ms,
+            boot_ms: ms,
             ticks: CpuTicks {
                 busy,
                 total,
@@ -183,8 +184,8 @@ mod tests {
     #[test]
     fn the_newest_reading_a_window_old_is_the_reference() {
         let ring = [at(1_000, 0, 0), at(9_000, 0, 0), at(9_800, 0, 0)];
-        assert_eq!(pick(&ring, 10_000).map(|r| r.at_ms), Some(9_000));
-        assert_eq!(pick(&ring[2..], 10_000).map(|r| r.at_ms), Some(9_800));
+        assert_eq!(pick(&ring, 10_000).map(|r| r.boot_ms), Some(9_000));
+        assert_eq!(pick(&ring[2..], 10_000).map(|r| r.boot_ms), Some(9_800));
         assert!(pick(&ring[2..], 9_900).is_none(), "100 ms is too short");
         assert!(pick(&ring[..1], 20_000).is_none(), "19 s is too old");
     }
@@ -196,12 +197,19 @@ mod tests {
     }
 
     #[test]
+    fn wall_clock_cache_entries_cannot_be_used_as_boot_time_readings() {
+        let legacy = r#"{"format":1,"readings":[{"at_ms":1234,"ticks":{"busy":4,"total":8,"cpus":2},"runs":{}}]}"#;
+        assert!(serde_json::from_str::<Ring>(legacy).is_err());
+        assert!(pick(&[at(2_000, 0, 0)], 1_000).is_none());
+    }
+
+    #[test]
     fn the_ring_keeps_ten_seconds_of_readings_a_quarter_second_apart() {
         let mut ring = Ring::default();
         for ms in [0, 100, 300, 11_000] {
             keep(&mut ring, at(ms, 0, 0));
         }
-        let kept: Vec<u64> = ring.readings.iter().map(|r| r.at_ms).collect();
+        let kept: Vec<u64> = ring.readings.iter().map(|r| r.boot_ms).collect();
         assert_eq!(kept, vec![11_000]);
     }
 }

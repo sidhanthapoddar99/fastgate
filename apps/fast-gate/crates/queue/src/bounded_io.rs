@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(2);
-const TEXT_LIMIT: usize = 1 << 20;
+pub(crate) const MAX_BYTES: usize = 1 << 20;
 
 type Job = Box<dyn FnOnce() + Send>;
 type Readers = mpsc::SyncSender<Job>;
@@ -73,7 +73,7 @@ fn text_now(path: &Path) -> io::Result<String> {
             "not a regular file",
         ));
     }
-    String::from_utf8(bytes(&file, TEXT_LIMIT, READ_TIMEOUT)?)
+    String::from_utf8(bytes(&file, MAX_BYTES, READ_TIMEOUT)?)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 

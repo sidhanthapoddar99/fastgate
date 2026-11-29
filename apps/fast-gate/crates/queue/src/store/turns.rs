@@ -4,8 +4,9 @@
 //! or is in another format is an error, because turns read wrongly would let one project win again
 //! and again unseen. Its writes are atomic, so only another writer or a hand makes it so.
 
-use super::open::{MAX_BYTES, open, read_bounded, read_small};
+use super::open::{open, read_bounded, read_small};
 use super::{Admission, Store, io};
+use crate::bounded_io::MAX_BYTES;
 use crate::model::{FORMAT, now_ms};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use serde::{Deserialize, Serialize};

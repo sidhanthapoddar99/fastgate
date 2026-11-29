@@ -5,13 +5,11 @@
 //! simply gone.
 
 use super::io;
+use crate::bounded_io::MAX_BYTES;
 use rustix::fs::{Mode, OFlags};
 use std::fs::{File, TryLockError};
 use std::path::Path;
 use std::time::SystemTime;
-
-/// The most a queue record may hold. A real one is a few hundred bytes.
-pub(super) const MAX_BYTES: usize = 1 << 20;
 
 /// An entry opened for reading.
 #[derive(Debug)]
