@@ -8,19 +8,17 @@ use super::Tool;
 /// record, `ruff 0.17.6`, `mypy 2.4.1 (compiled: yes)`, `Version: 1.95.0` (oxlint and oxfmt) or
 /// `Version 7.0.2` (tsc).
 pub fn version_in(tool: Tool, output: &str) -> Result<String, String> {
-    let lines: Vec<&str> = output
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
+    let lines: Vec<&str> = output.lines().filter(|l| !l.is_empty()).collect();
     let [line] = lines.as_slice() else {
         return Err(format!("{} lines where the tool prints one", lines.len()));
     };
     let rest = match tool {
         Tool::Ruff => line.strip_prefix("ruff "),
-        Tool::Mypy => line
-            .strip_prefix("mypy ")
-            .map(|r| r.split(" (").next().unwrap_or(r)),
+        Tool::Mypy => line.strip_prefix("mypy ").map(|r| {
+            r.strip_suffix(" (compiled: yes)")
+                .or_else(|| r.strip_suffix(" (compiled: no)"))
+                .unwrap_or(r)
+        }),
         Tool::Oxlint | Tool::Oxfmt => line.strip_prefix("Version: "),
         Tool::Tsc => line.strip_prefix("Version "),
     };
@@ -33,7 +31,14 @@ pub fn version_in(tool: Tool, output: &str) -> Result<String, String> {
 /// Digits and dots, starting with a digit, with an optional `-` or `+` suffix of letters, digits
 /// and dots, such as `0.17.6` or `1.2.0-rc.1`.
 fn is_version(v: &str) -> bool {
-    let (core, suffix) = v.split_once(['-', '+']).unwrap_or((v, ""));
+    if v.len() > 64 {
+        return false;
+    }
+    let (core, suffix) = match v.split_once(['-', '+']) {
+        Some((_, "")) => return false,
+        Some((core, suffix)) => (core, suffix),
+        None => (v, ""),
+    };
     let parts: Vec<&str> = core.split('.').collect();
     parts.len() >= 2
         && parts

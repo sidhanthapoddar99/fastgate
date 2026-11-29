@@ -3,7 +3,6 @@
 use super::{Ctx, invoke};
 use crate::finding::{Finding, Place};
 use crate::inputs::{self, Paths, configs, snapshot::Snapshot};
-use crate::parse::Warnings;
 use crate::result::UnitResult;
 use crate::tool::{Argv, Discovery, Tool};
 use crate::unit::Unit;
@@ -17,7 +16,10 @@ pub fn run(
     mut result: UnitResult,
 ) -> UnitResult {
     match checked(unit, ctx, argv, paths, &mut result) {
-        Ok(findings) => finish(unit, result, findings),
+        Ok(findings) => {
+            result.findings = findings;
+            result.complete()
+        }
         Err(d) => result.not_run(*d),
     }
 }
@@ -62,14 +64,6 @@ fn fresh(
     Ok(report.findings)
 }
 
-/// The unit with the tool's findings and, past the project's warning limit, the error the tool's
-/// exit gave it, which the report itself does not hold.
-fn finish(unit: &Unit, mut result: UnitResult, mut findings: Vec<Finding>) -> UnitResult {
-    findings.extend(Warnings::of(unit.tool, &unit.args).over(&findings));
-    result.findings = findings;
-    result.complete()
-}
-
 /// The files the tool checks, as project-root paths, or `Err` when there are none, because a check
 /// of nothing proves nothing.
 fn checked_files(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths) -> invoke::Result<Vec<String>> {
@@ -100,7 +94,6 @@ fn listed_files(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths) -> invoke::Result<Vec
         return Err(invoke::unreadable(
             unit,
             &format!("could not list its files (exit {:?})", out.code),
-            &out,
         ));
     }
     let cwd = unit.cwd(ctx.root);
@@ -109,7 +102,7 @@ fn listed_files(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths) -> invoke::Result<Vec
         cwd: &cwd,
     };
     let listed = inputs::listed(unit.tool, &out.stdout, place)
-        .map_err(|why| invoke::unreadable(unit, &why, &out))?;
+        .map_err(|why| invoke::unreadable(unit, &why))?;
     // Ruff lists the configs it read beside the files; they are inputs, not files it checks.
     Ok(listed
         .into_iter()

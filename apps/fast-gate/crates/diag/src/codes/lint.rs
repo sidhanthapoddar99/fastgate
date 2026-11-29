@@ -45,7 +45,7 @@ pub const TOOL_OUTPUT: Code = Code {
     explain: "fast-gate reads each tool's report, its JSON where it has one, and judges the unit from \
 it. The tool printed something fast-gate could not read, or exited with a code its report does not \
 explain, such as a crash, a bad config or a failure with no finding. The unit is reported as not \
-checked; the message holds the tool's exit code and the start of what it printed.",
+checked. The message gives the exit code or the part of the report that failed validation.",
     next: Some("fast-gate config show"),
 };
 

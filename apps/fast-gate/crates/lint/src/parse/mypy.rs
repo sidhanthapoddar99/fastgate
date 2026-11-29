@@ -4,10 +4,15 @@ use crate::finding::{Finding, Fix, Level, Place};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Item {
     file: String,
     line: i64,
     column: i64,
+    #[serde(rename = "end_line")]
+    _end_line: Option<i64>,
+    #[serde(rename = "end_column")]
+    _end_column: Option<i64>,
     message: String,
     hint: Option<String>,
     code: Option<String>,
@@ -19,8 +24,7 @@ pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Vec<Finding>, Strin
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
-            let item: Item = serde_json::from_str(l)
-                .map_err(|e| format!("{e} in the line `{}`", super::excerpt(l)))?;
+            let item: Item = serde_json::from_str(l).map_err(super::json_error)?;
             finding(item, place)
         })
         .collect()
@@ -31,7 +35,7 @@ fn finding(i: Item, place: Place<'_>) -> Result<Finding, String> {
         "error" => Level::Error,
         "warning" => Level::Warning,
         "note" => Level::Note,
-        other => return Err(format!("an unknown severity `{other}`")),
+        _ => return Err("an unknown severity".to_owned()),
     };
     let mut message = i.message;
     if let Some(hint) = i.hint.filter(|h| !h.is_empty()) {
@@ -41,7 +45,7 @@ fn finding(i: Item, place: Place<'_>) -> Result<Finding, String> {
     Ok(Finding {
         file: Some(place.file(&i.file)),
         line: u32::try_from(i.line).ok().filter(|l| *l > 0),
-        column: u32::try_from(i.column).ok().map(|c| c + 1),
+        column: u32::try_from(i.column).ok().and_then(|c| c.checked_add(1)),
         rule: i.code,
         level,
         message,

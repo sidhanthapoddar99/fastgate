@@ -152,11 +152,7 @@ pub fn listed(
     for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let path = place.file(line);
         if path.starts_with('/') || path.starts_with("..") {
-            let shown = crate::parse::excerpt(line);
-            return Err(format!(
-                "{} listed `{shown}`, which is outside the project",
-                tool.name()
-            ));
+            return Err(format!("{} listed a path outside the project", tool.name()));
         }
         files.push(path);
     }

@@ -17,18 +17,14 @@ pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Vec<Finding>, Strin
             continue;
         }
         if line.starts_with(' ') {
-            let last = found.last_mut().ok_or_else(|| {
-                format!(
-                    "an indented line with no finding above it: `{}`",
-                    super::excerpt(line)
-                )
-            })?;
+            let last = found
+                .last_mut()
+                .ok_or("an indented line with no finding above it")?;
             last.message.push('\n');
             last.message.push_str(line.trim());
             continue;
         }
-        let f = finding(line, place)
-            .ok_or_else(|| format!("an unknown line `{}`", super::excerpt(line)))?;
+        let f = finding(line, place).ok_or("an unknown diagnostic line")?;
         found.push(f);
     }
     Ok(found)
@@ -48,7 +44,10 @@ fn finding(line: &str, place: Place<'_>) -> Option<Finding> {
         _ => return None,
     };
     let (rule, message) = rest.split_once(": ")?;
-    if !rule.starts_with("TS") {
+    if !rule
+        .strip_prefix("TS")
+        .is_some_and(|n| n.len() >= 4 && n.bytes().all(|b| b.is_ascii_digit()))
+    {
         return None;
     }
     let mut f = Finding {

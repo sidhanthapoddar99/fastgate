@@ -1,6 +1,4 @@
-//! One call of a tool, and what fast-gate says when it fails. A message names the unit, the tool
-//! and the start of what it printed, never the launcher's arguments or the whole output, because a
-//! report can reach a CI log.
+//! Invoke pinned tools and report structured failures without echoing their output.
 
 use super::Ctx;
 use crate::finding::Place;
@@ -18,9 +16,10 @@ pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
     argv.push("--version".to_owned());
     let out =
         process::run(&argv, &[], &unit.cwd(ctx.root), ctx.limit).map_err(|f| failed(unit, f))?;
-    let printed = format!("{}\n{}", out.stdout, out.stderr);
+
     let found = match out.code {
-        Some(0) => version_in(unit.tool, &printed),
+        Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
+        Some(0) => Err("unexpected version output on stderr".to_owned()),
         c => Err(format!("it exited {c:?}")),
     };
     let tool = unit.tool.name();
@@ -36,9 +35,8 @@ pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
         Err(why) => Err(error(
             &code::TOOL_VERSION,
             format!(
-                "{}: `{tool} --version` gave no version record ({why}): {}",
-                unit.name,
-                parse::excerpt(&printed)
+                "{}: `{tool} --version` gave no version record ({why})",
+                unit.name
             ),
         )),
     }
@@ -66,18 +64,14 @@ pub fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -> Resul
     };
     let warnings = Warnings::of(unit.tool, &unit.args);
     parse::read_with(unit.tool, ctx.mode, &out, place, warnings)
-        .map_err(|why| unreadable(unit, &why, &out))
+        .map_err(|why| unreadable(unit, &why))
 }
 
-/// The tool's output could not be read: the reason and the start of what it printed.
-pub fn unreadable(unit: &Unit, why: &str, out: &Output) -> Box<Diagnostic> {
-    let printed = parse::excerpt(&format!("{}\n{}", out.stdout, out.stderr));
-    Box::new(
-        Diagnostic::error(
-            &code::TOOL_OUTPUT,
-            format!("{}: {} {why}", unit.name, unit.tool.name()),
-        )
-        .note(format!("it printed: {printed}")),
+/// An unexplained report is unusable. Its bytes can include project secrets.
+pub fn unreadable(unit: &Unit, why: &str) -> Box<Diagnostic> {
+    error(
+        &code::TOOL_OUTPUT,
+        format!("{}: {} {why}", unit.name, unit.tool.name()),
     )
 }
 

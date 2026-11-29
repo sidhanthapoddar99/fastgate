@@ -7,35 +7,53 @@ use crate::finding::{Finding, Fix, Level, Place};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Json {
     diagnostics: Vec<Item>,
     number_of_files: usize,
+    #[serde(rename = "number_of_rules")]
+    _number_of_rules: Option<usize>,
+    #[serde(rename = "threads_count")]
+    _threads_count: Option<usize>,
+    #[serde(rename = "start_time")]
+    _start_time: Option<f64>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Item {
     message: String,
     code: Option<String>,
     severity: String,
     help: Option<String>,
+    #[serde(rename = "url")]
+    _url: Option<String>,
     filename: String,
     #[serde(default)]
     labels: Vec<Label>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Label {
     span: Span,
+    #[serde(rename = "label")]
+    _label: Option<String>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Span {
     line: u32,
     column: u32,
+    #[serde(rename = "offset")]
+    _offset: Option<u32>,
+    #[serde(rename = "length")]
+    _length: Option<u32>,
 }
 
 pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Report, String> {
-    let json: Json = serde_json::from_str(stdout).map_err(|e| e.to_string())?;
+    let json: Json = serde_json::from_str(stdout).map_err(super::json_error)?;
     let findings = json
         .diagnostics
         .into_iter()
@@ -52,7 +70,7 @@ fn finding(i: Item, place: Place<'_>) -> Result<Finding, String> {
         "error" => Level::Error,
         "warning" => Level::Warning,
         "advice" => Level::Note,
-        other => return Err(format!("an unknown severity `{other}`")),
+        _ => return Err("an unknown severity".to_owned()),
     };
     let mut message = i.message;
     if let Some(help) = i.help.filter(|h| !h.is_empty()) {

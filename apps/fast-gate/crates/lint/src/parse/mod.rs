@@ -91,15 +91,30 @@ pub fn read_with(
     let code = out
         .code
         .ok_or_else(|| "the tool was ended by a signal".to_owned())?;
-    let report = match tool {
+    let exit = meaning(tool, mode, code);
+    if exit == Exit::Other {
+        return Err(format!(
+            "it exited {code}, which it does not use for findings"
+        ));
+    }
+    if tool != Tool::Oxfmt && !out.stderr.is_empty() {
+        return Err(format!(
+            "it wrote unexpected output on stderr and exited {code}"
+        ));
+    }
+    let mut report = match tool {
         Tool::Ruff => ruff::read(&out.stdout, place).map(Report::of),
         Tool::Mypy => mypy::read(&out.stdout, place).map(Report::of),
         Tool::Oxlint => oxlint::read(&out.stdout, place),
-        Tool::Oxfmt => return oxfmt::read(mode, code, out, place),
+        Tool::Oxfmt => oxfmt::read(mode, exit, code, out, place),
         Tool::Tsc => tsc::read(&out.stdout, place).map(Report::of),
     }
     .map_err(|e| format!("its report could not be read ({e}), exit code {code}"))?;
-    agrees(meaning(tool, mode, code), code, &report.findings, warnings)?;
+    if tool == Tool::Oxfmt && report.checked == Some(0) {
+        return Ok(report); // The formatter explicitly reported an empty input.
+    }
+    report.findings.extend(warnings.over(&report.findings));
+    agrees(exit, code, &report.findings)?;
     Ok(report)
 }
 
@@ -112,29 +127,26 @@ impl Report {
     }
 }
 
-/// Checks that the exit code says what the findings say: clean with no error, or findings with at
-/// least one error, or with warnings when a warning limit can make warnings fail.
-fn agrees(exit: Exit, code: i32, findings: &[Finding], warnings: Warnings) -> Result<(), String> {
-    let count = |l: Level| findings.iter().filter(|f| f.level == l).count();
-    let (errors, warned) = (count(Level::Error), count(Level::Warning));
+/// A findings exit needs an error, including a warning-budget error derived from the report.
+fn agrees(exit: Exit, code: i32, findings: &[Finding]) -> Result<(), String> {
+    let errors = findings.iter().filter(|f| f.level == Level::Error).count();
     match exit {
         Exit::Clean if errors == 0 => Ok(()),
         Exit::Clean => Err(format!("it exited {code} but reported {errors} error(s)")),
-        Exit::Findings if errors > 0 || (warnings.limit.is_some() && warned > 0) => Ok(()),
+        Exit::Findings if errors > 0 => Ok(()),
         Exit::Findings => Err(format!("it exited {code} without reporting an error")),
-        Exit::Other => Err(format!("it exited {code}, which it uses for no finding")),
+        Exit::Other => Err(format!(
+            "it exited {code}, which it does not use for findings"
+        )),
     }
 }
 
-/// The start of a text, at most a few hundred characters, for a message about output that could
-/// not be read, so a report never carries a tool's whole output.
-pub fn excerpt(text: &str) -> String {
-    const MAX: usize = 200;
-    let text = text.trim();
-    match text.char_indices().nth(MAX) {
-        Some((at, _)) => format!("{}…", &text[..at]),
-        None => text.to_owned(),
-    }
+fn json_error(error: serde_json::Error) -> String {
+    format!(
+        "invalid JSON at line {}, column {}",
+        error.line(),
+        error.column()
+    )
 }
 
 #[cfg(test)]
@@ -142,12 +154,7 @@ mod tests {
     use super::*;
 
     fn agrees_for(tool: Tool, code: i32, found: &[Finding]) -> Result<(), String> {
-        agrees(
-            meaning(tool, Mode::Check, code),
-            code,
-            found,
-            Warnings::default(),
-        )
+        agrees(meaning(tool, Mode::Check, code), code, found)
     }
 
     #[test]
@@ -171,7 +178,8 @@ mod tests {
         let w = Warnings::of(Tool::Oxlint, &["--max-warnings=1".to_owned()]);
         assert_eq!(w.limit, Some(1));
         let warning = Finding::new(Level::Warning, "w");
-        assert!(agrees(Exit::Findings, 1, &[warning], w).is_ok());
+        assert!(w.over(std::slice::from_ref(&warning)).is_none());
+        assert!(w.over(&[warning.clone(), warning]).is_some());
         let deny = ["--deny-warnings".to_owned()];
         assert_eq!(Warnings::of(Tool::Oxlint, &deny).limit, Some(0));
         assert_eq!(Warnings::of(Tool::Ruff, &deny).limit, None);
@@ -188,11 +196,5 @@ mod tests {
             cwd: std::path::Path::new("/p"),
         };
         assert!(read(Tool::Ruff, Mode::Check, &out, place).is_err());
-    }
-
-    #[test]
-    fn an_excerpt_is_short() {
-        assert_eq!(excerpt("  hi \n"), "hi");
-        assert_eq!(excerpt(&"x".repeat(700)).chars().count(), 201);
     }
 }

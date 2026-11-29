@@ -52,3 +52,68 @@ fn an_unreadable_report_is_quoted_short() {
     let why = read(Tool::Mypy, Mode::Check, &out(1, &jsonl, ""), place()).expect_err("broken");
     assert!(why.len() < 400, "{} bytes", why.len());
 }
+
+#[test]
+fn every_tool_accounts_for_stderr_before_a_clean_exit_can_pass() {
+    let secret = "unexpected diagnostic with a private token";
+    for (tool, stdout) in [
+        (Tool::Ruff, "[]"),
+        (Tool::Mypy, ""),
+        (Tool::Oxlint, r#"{"diagnostics":[],"number_of_files":1}"#),
+        (
+            Tool::Oxfmt,
+            include_str!("fixtures/oxfmt-0.80.0-check-clean.txt"),
+        ),
+        (Tool::Tsc, ""),
+    ] {
+        let why = read(tool, Mode::Check, &out(0, stdout, secret), place()).expect_err(tool.name());
+        assert!(!why.contains(secret), "{why}");
+    }
+}
+
+#[test]
+fn a_formatter_cannot_report_clean_and_no_target_together() {
+    let stdout = include_str!("fixtures/oxfmt-0.80.0-check-clean.txt");
+    let no_target = "Expected at least one target file. All matched files may have been excluded by ignore rules.";
+    assert!(
+        read(
+            Tool::Oxfmt,
+            Mode::Check,
+            &out(0, stdout, no_target),
+            place()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn oxlints_warning_count_and_exit_must_agree_in_both_directions() {
+    use fast_gate_lint::parse::{Warnings, read_with};
+    let stdout = r#"{"diagnostics":[{"message":"w","filename":"a.ts","severity":"warning"}],"number_of_files":1}"#;
+    for (exit, limit) in [(1, 1), (0, 0)] {
+        let out = out(exit, stdout, "");
+        assert!(
+            read_with(
+                Tool::Oxlint,
+                Mode::Check,
+                &out,
+                place(),
+                Warnings { limit: Some(limit) }
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn malformed_report_errors_keep_secrets_out_of_the_cause() {
+    let secret = "this text must stay out of the cause";
+    let json = format!(
+        r#"{{"diagnostics":[{{"message":"m","severity":"{secret}","filename":"a.ts"}}],"number_of_files":1}}"#
+    );
+    let why =
+        read(Tool::Oxlint, Mode::Check, &out(1, &json, ""), place()).expect_err("bad severity");
+    assert!(!why.contains(secret), "{why}");
+    let why = read(Tool::Tsc, Mode::Check, &out(1, secret, ""), place()).expect_err("bad line");
+    assert!(!why.contains(secret), "{why}");
+}

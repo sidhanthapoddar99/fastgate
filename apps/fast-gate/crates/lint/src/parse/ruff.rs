@@ -4,47 +4,82 @@ use crate::finding::{Finding, Fix, Level, Place};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Item {
     code: Option<String>,
     filename: String,
     location: Option<Spot>,
     message: String,
     fix: Option<FixItem>,
+    #[serde(rename = "cell")]
+    _cell: Option<u32>,
+    #[serde(rename = "end_location")]
+    _end_location: Option<Spot>,
+    #[serde(rename = "name")]
+    _name: Option<String>,
+    #[serde(rename = "noqa_row")]
+    _noqa_row: Option<u32>,
+    severity: Option<String>,
+    #[serde(rename = "url")]
+    _url: Option<String>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Spot {
     row: u32,
     column: u32,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FixItem {
     applicability: String,
+    #[serde(rename = "edits")]
+    _edits: Option<Vec<Edit>>,
+    #[serde(rename = "message")]
+    _message: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    #[serde(rename = "content")]
+    _content: String,
+    #[serde(rename = "end_location")]
+    _end_location: Spot,
+    #[serde(rename = "location")]
+    _location: Spot,
 }
 
 pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Vec<Finding>, String> {
-    let items: Vec<Item> = serde_json::from_str(stdout).map_err(|e| e.to_string())?;
-    Ok(items.into_iter().map(|i| finding(i, place)).collect())
+    let items: Vec<Item> = serde_json::from_str(stdout).map_err(super::json_error)?;
+    items.into_iter().map(|i| finding(i, place)).collect()
 }
 
-fn finding(i: Item, place: Place<'_>) -> Finding {
+fn finding(i: Item, place: Place<'_>) -> Result<Finding, String> {
+    let level = match i.severity.as_deref() {
+        Some("error") | None => Level::Error,
+        Some("warning") => Level::Warning,
+        _ => return Err("an unknown Ruff severity".to_owned()),
+    };
     let fix = match i.fix.as_ref().map(|f| f.applicability.as_str()) {
         Some("safe") => Fix::Safe,
         Some("unsafe") => Fix::Unsafe,
         // `display-only` is shown but never applied.
-        Some(_) | None => Fix::None,
+        Some("display-only") | None => Fix::None,
+        _ => return Err("an unknown Ruff fix applicability".to_owned()),
     };
-    Finding {
+    Ok(Finding {
         file: Some(place.file(&i.filename)),
         line: i.location.as_ref().map(|l| l.row),
         column: i.location.as_ref().map(|l| l.column),
         // A syntax error has no rule code.
         rule: i.code,
-        level: Level::Error,
+        level,
         message: i.message,
         fix,
-    }
+    })
 }
 
 #[cfg(test)]

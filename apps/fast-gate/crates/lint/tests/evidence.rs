@@ -152,3 +152,15 @@ fn a_warning_limit_holds_over_the_whole_unit() {
     assert_eq!(r.status, Status::Failed, "{:?}", r.problems);
     assert_eq!(p.run(&unit).status, Status::Failed, "and on a repeat run");
 }
+
+#[test]
+fn a_mypy_version_suffix_must_be_its_compiled_status() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "x = 1\n")]);
+    p.set(
+        "fake.sh",
+        "printf 'mypy 2.4.1 (wrapper, actual 2.5.0)\\n'\n",
+    );
+    let r = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(r.status, Status::NotRun);
+    assert_eq!(codes(&r), ["FG9003"]);
+}
