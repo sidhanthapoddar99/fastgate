@@ -72,14 +72,9 @@ pub fn outcome(s: &Shown<'_>) -> Outcome {
             body.push_str(&target_line(t, c));
         }
     }
-    if !s.quiet && !fail_text.is_empty() {
+    // The failures' own text says what it left out and where it is, within its line limit.
+    if !s.quiet {
         body.push_str(&fail_text);
-        if truncated {
-            body.push_str(&format!(
-                "... more in the logs under {}\n",
-                s.run_dir.display()
-            ));
-        }
     }
     body.push_str(&summary(s, total));
     let mut o = Outcome::new().text(body);

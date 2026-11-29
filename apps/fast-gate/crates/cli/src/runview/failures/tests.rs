@@ -147,3 +147,20 @@ fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
     let f = failure(&t, &c, "fast-gate run");
     assert_eq!(f.rerun, "fast-gate run all", "{}", f.rerun);
 }
+
+#[test]
+fn a_line_break_inside_an_id_counts_against_the_limit() {
+    let mut odd = sample();
+    odd.case = "b\nx\ny".into();
+    odd.rerun = "fast-gate run t --case 'b\nx\ny'".into();
+    odd.log = "/l\nog".into();
+    let all = [odd.clone(), odd.clone(), odd];
+    for max in 0..20 {
+        let (shown, _) = text(&all, max);
+        assert!(
+            shown.lines().count() <= max,
+            "{max}: {} lines\n{shown}",
+            shown.lines().count()
+        );
+    }
+}

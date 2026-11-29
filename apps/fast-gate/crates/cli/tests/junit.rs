@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Sample, code};
+use common::{Sample, code, stdout};
 use serde_json::Value;
 
 /// Runs one command target whose shell script is `script`, and returns the run's document.
@@ -230,4 +230,48 @@ fn a_suite_that_counts_a_failure_none_of_its_cases_show_is_exit_3() {
     let script = "printf '%s' '<testsuites><testsuite name=\"s\" tests=\"2\" failures=\"1\"><testcase name=\"a\" time=\"0.01\"/><testcase name=\"b\" time=\"0.01\"/></testsuite></testsuites>' > \"$FASTGATE_JUNIT\"";
     let (doc, exit) = run(&s, script);
     assert_eq!(exit, 3, "the lost failure is never a pass: {doc}");
+}
+
+#[test]
+fn the_failures_shown_keep_to_the_line_limit_with_their_notice() {
+    let s = Sample::new();
+    let cases: String = (0..4)
+        .map(|i| format!("<testcase name=\"c{i}\"><failure message=\"boom {i}\"/></testcase>"))
+        .collect();
+    let path = s.dir.path().join("many.toml");
+    let script = format!("{}; exit 1", report(&cases));
+    std::fs::write(
+        &path,
+        format!(
+            "[target.j]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{}\"]\njunit = true\n",
+            script.replace('\\', "\\\\").replace('"', "\\\"")
+        ),
+    )
+    .expect("write");
+    let out = s.run_env(
+        &[
+            "run",
+            "--config",
+            path.to_str().expect("UTF-8"),
+            "--max-output",
+            "4",
+        ],
+        &[],
+    );
+    let text = stdout(&out);
+    assert_eq!(code(&out), 1, "{text}");
+    let failures: Vec<&str> = text
+        .lines()
+        .skip_while(|l| !l.starts_with("FAIL "))
+        .take_while(|l| !l.starts_with("summary: "))
+        .collect();
+    assert!(failures.len() <= 4, "{text}");
+    assert!(
+        failures.last().is_some_and(|l| l.contains("not shown")),
+        "{text}"
+    );
+    assert!(
+        !text.contains("more in the logs"),
+        "one notice only: {text}"
+    );
 }

@@ -181,15 +181,16 @@ fn is_harness_noise(line: &str) -> bool {
         || l.starts_with("thread '") && l.contains("panicked at")
 }
 
-/// The failures as text, at most `max` lines, and whether some were cut. A failure is shown whole
-/// or not at all, so its rerun line is never cut off. When some are left out, the last line says
-/// how many and where they are, and still fits within `max`.
+/// The failures as text, at most `max` lines as a terminal shows them, and whether some were cut.
+/// A failure is shown whole or not at all, so its rerun line is never cut off. When some are left
+/// out, the last line says how many and where they are, and still fits within `max`. A case ID or
+/// a path that holds a line break counts as every line it makes.
 pub fn text(failures: &[Failure], max: usize) -> (String, bool) {
     let mut lines: Vec<String> = Vec::new();
     let mut truncated = false;
     let mut shown = 0;
     for f in failures {
-        let block = block(f);
+        let block = physical(block(f));
         let last = shown + 1 == failures.len();
         // Room is kept for the line that says what was left out, unless this is the last.
         let room = if last { max } else { max.saturating_sub(1) };
@@ -202,12 +203,13 @@ pub fn text(failures: &[Failure], max: usize) -> (String, bool) {
     }
     if shown < failures.len() {
         truncated = true;
-        if lines.len() < max {
-            lines.push(format!(
-                "… {} failure(s) not shown; `--json` lists them, and {} holds the first",
-                failures.len() - shown,
-                failures[shown].log
-            ));
+        let notice = physical(vec![format!(
+            "… {} failure(s) not shown; `--json` lists them, and {} holds the first",
+            failures.len() - shown,
+            failures[shown].log
+        )]);
+        if lines.len() + notice.len() <= max {
+            lines.extend(notice);
         }
     }
     let mut out = lines.join("\n");
@@ -215,6 +217,14 @@ pub fn text(failures: &[Failure], max: usize) -> (String, bool) {
         out.push('\n');
     }
     (out, truncated)
+}
+
+/// `lines` split at every line break inside them, so each is one line on a terminal.
+fn physical(lines: Vec<String>) -> Vec<String> {
+    lines
+        .iter()
+        .flat_map(|l| l.split('\n').map(str::to_owned))
+        .collect()
 }
 
 /// One failure's lines.
