@@ -20,7 +20,7 @@ fn a_clean_git_change_plan_still_selects_external_consumers() {
     let config = format!(
         "[target.normal]\nrunner = \"command\"\ncommand = [\"true\"]\n\
          [target.external]\nrunner = \"command\"\ncommand = [\"touch\", \"proof\"]\nselection = \"affected\"\n\
-         [target.native]\nrunner = \"command\"\ncommand = [\"true\"]\nrung = \"lint\"\n\
+         [target.native]\nrunner = \"command\"\ncommand = [\"true\"]\nrung = \"lint\"\nreads = [\"src/**\"]\n\
          [external.tree]\nroot = {:?}\ntargets = [\"external\", \"native\"]\n",
         outside.path().to_str().unwrap()
     );
@@ -55,6 +55,13 @@ fn unverified_include_membership_and_local_config_widen_a_changed_plan() {
     assert_eq!(code(&out), 0, "{clean}");
     assert!(names(&clean).is_empty());
 
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(root.join(".git/info/exclude"))
+        .expect("fixture ignore file")
+        .write_all(b"fast-gate.local.toml\n")
+        .expect("ignore local settings");
     std::fs::write(
         root.join("fast-gate.local.toml"),
         "[defaults]\nbudget = \"2s\"\n",
