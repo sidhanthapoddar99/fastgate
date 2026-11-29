@@ -4,7 +4,7 @@
 //! one project, which pins one version.
 
 use crate::build::check;
-use crate::tree::{Node, Value};
+use crate::tree::{Node, Value, join_index, join_key};
 use fast_gate_diag::{Diagnostic, Severity, codes};
 
 /// `tree` without the keys this version does not know, each reported in `warnings`.
@@ -31,24 +31,37 @@ pub(super) fn drop_unknown(mut tree: Node, warnings: &mut Vec<Diagnostic>) -> No
     tree
 }
 
-/// Removes the value at the dotted `key`; whether it was there.
+/// Removes the entry whose key path is `key`, as the checker names it; whether it was there.
+/// Each path is built from the parser's own key segments with the checker's own join, and never
+/// split back apart, so a quoted key such as `"new.key"` is one segment.
 fn remove(tree: &mut Node, key: &str) -> bool {
-    let parts: Vec<&str> = key.split('.').collect();
-    let Some((last, path)) = parts.split_last() else {
-        return false;
+    remove_under(tree, "", key)
+}
+
+fn remove_under(node: &mut Node, parent: &str, key: &str) -> bool {
+    let inside = |path: &str| {
+        key.strip_prefix(path)
+            .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))
     };
-    let mut node = tree;
-    for part in path {
-        let Value::Table(t) = &mut node.value else {
-            return false;
-        };
-        let Some(entry) = t.entries.get_mut(*part) else {
-            return false;
-        };
-        node = &mut entry.node;
-    }
     match &mut node.value {
-        Value::Table(t) => t.entries.remove(*last).is_some(),
+        Value::Table(t) => {
+            let mut found = None;
+            for (name, entry) in t.entries.iter_mut() {
+                let path = join_key(parent, name);
+                if path == key {
+                    found = Some(name.clone());
+                    break;
+                }
+                if inside(&path) && remove_under(&mut entry.node, &path, key) {
+                    return true;
+                }
+            }
+            found.is_some_and(|name| t.entries.remove(&name).is_some())
+        }
+        Value::Array(items) => items.iter_mut().enumerate().any(|(i, item)| {
+            let path = join_index(parent, i);
+            inside(&path) && remove_under(item, &path, key)
+        }),
         _ => false,
     }
 }

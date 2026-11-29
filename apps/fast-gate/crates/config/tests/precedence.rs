@@ -96,6 +96,20 @@ fn a_key_the_global_config_does_not_know_is_a_warning_and_a_project_key_an_error
     assert_eq!(err[0].code.id, "FG2010");
 }
 
+#[test]
+fn a_quoted_key_the_global_config_does_not_know_is_left_out_whole() {
+    let global = "[reserve]\n\"new.knob\" = 1\n\"odd key\" = { inner = 2 }\n";
+    let s = Setup::new(&[("fast-gate.toml", TARGET)], &[("config.toml", global)]);
+    let l = s.load(&[], &[]).expect("an older version still loads");
+    let keys: Vec<&str> = l
+        .warnings
+        .iter()
+        .filter(|w| w.code.id == "FG2010")
+        .filter_map(|w| w.location.as_ref().and_then(|l| l.key.as_deref()))
+        .collect();
+    assert_eq!(keys, ["reserve.\"new.knob\"", "reserve.\"odd key\""]);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_global_config_that_cannot_be_looked_up_is_an_error() {
