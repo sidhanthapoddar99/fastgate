@@ -26,6 +26,7 @@ impl Compiled {
         check_names(&model, &mut faults);
         check_selects(&model, &mut faults);
         check_covers(&model, &mut faults);
+        crate::rung::check(&model, &mut faults);
         let rules = RuleMatcher::new(&model.rules, &mut faults);
         let mut reads = BTreeMap::new();
         for (name, target) in &model.targets {
@@ -120,7 +121,8 @@ fn name_refs(model: &Model) -> Vec<NameRef<'_>> {
         .flat_map(|g| match &g.edges {
             GroupEdges::Reaches(n) | GroupEdges::Selects(n) => n.iter(),
         })
-        .chain(model.targets.values().flat_map(|t| t.reaches.iter()));
+        .chain(model.targets.values().flat_map(|t| t.reaches.iter()))
+        .chain(model.targets.values().flat_map(|t| t.follows.iter()));
     refs.extend(names.map(|n| NameRef {
         name: &n.name,
         at: n.source.clone(),

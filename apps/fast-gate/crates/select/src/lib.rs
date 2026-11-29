@@ -10,6 +10,7 @@ pub mod matcher;
 pub mod model;
 pub mod plan;
 pub mod reach;
+pub mod rung;
 pub mod select;
 pub mod tree;
 
@@ -21,5 +22,6 @@ pub use model::{
 pub use plan::{
     Changes, Covered, Fate, Outcome, PathTrace, Place, Plan, Planned, Reason, RuleRef, Why,
 };
+pub use rung::for_rung;
 pub use select::{explain, full, select, trace};
 pub use tree::check_tree;

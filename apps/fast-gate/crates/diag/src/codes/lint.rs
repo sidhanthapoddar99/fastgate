@@ -87,6 +87,18 @@ compile or an empty launcher. The message names the unit and the setting.",
     next: Some("fast-gate check"),
 };
 
+pub const CHECK_UNIT_SHAPE: Code = Code {
+    id: "FG9009",
+    exit: ExitClass::Usage,
+    title: "a check unit owns a path, or a test target follows one",
+    explain: "A lint, format or typecheck unit is selected by `follows`: it runs when the changes \
+select or reach a target or group it names, as Studio maps each selected test target to its check \
+target. A rule that gives a check unit a path would select the unit alone and take the path away from \
+the test plan, so it is refused; name the unit in no rule's `owner` and in no `owns`. A test target is \
+selected by its rules, so it has no `follows`.",
+    next: Some("fast-gate check"),
+};
+
 pub const ALL: &[&Code] = &[
     &FINDINGS,
     &TOOL_MISSING,
@@ -96,4 +108,5 @@ pub const ALL: &[&Code] = &[
     &CACHE,
     &NO_FILES,
     &BAD_UNIT,
+    &CHECK_UNIT_SHAPE,
 ];

@@ -4,7 +4,7 @@
 use fast_gate_diag::Location;
 use fast_gate_select::model::Group;
 use fast_gate_select::{
-    Changes, Compiled, GroupEdges, Model, Name, Pattern, Plan, Rule, RuleAction, RuleOrigin,
+    Changes, Compiled, GroupEdges, Model, Name, Pattern, Plan, Rule, RuleAction, RuleOrigin, Rung,
     SelectionKind, Target,
 };
 
@@ -93,10 +93,27 @@ impl M {
                 reaches: names(&format!("target.{name}.reaches"), reaches),
                 reads: reads.iter().map(|g| pat(g)).collect(),
                 covered_by: names(&format!("target.{name}.covered-by"), covered_by),
+                follows: Vec::new(),
                 description: None,
                 source: Location::file("fast-gate.toml"),
             },
         );
+        self
+    }
+
+    /// A check unit of `rung` that follows `follows`.
+    pub fn unit(
+        mut self,
+        name: &str,
+        rung: Rung,
+        selection: SelectionKind,
+        follows: &[&str],
+    ) -> Self {
+        self = self.target_with(name, selection, &[], &[], &[]);
+        if let Some(t) = self.0.targets.get_mut(name) {
+            t.rung = rung;
+            t.follows = names(&format!("target.{name}.follows"), follows);
+        }
         self
     }
 

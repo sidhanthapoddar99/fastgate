@@ -48,6 +48,7 @@ pub fn reason(r: &Reason) -> String {
         }
         Why::NoTargetReached { rule: rr, owner } => no_target(path, rr, owner.as_deref()),
         Why::FullRun => "no change set: the full run is every default target".into(),
+        Why::Follows { name } => format!("follows `{name}`, which the changes select"),
     }
 }
 

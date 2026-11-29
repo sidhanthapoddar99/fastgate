@@ -182,6 +182,8 @@ fn target_of(
         reaches: names(&def.reaches, faults),
         reads: patterns(&def.reads, faults),
         covered_by: names(&def.covered_by, faults),
+        // The `follows` key arrives with the lint and typecheck runners.
+        follows: Vec::new(),
         description: def.description.clone(),
         source: location(target, faults),
     }

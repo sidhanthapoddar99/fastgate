@@ -12,6 +12,15 @@
           "type": "string",
           "description": "The project root, the root of every path in the plan."
         },
+        "rung": {
+          "enum": [
+            "test",
+            "lint",
+            "format",
+            "typecheck"
+          ],
+          "description": "The gate rung planned: the test targets, or the check units of one rung that follow what the changes select."
+        },
         "base": {
           "type": [
             "string",
@@ -100,6 +109,7 @@
       "then": {
         "required": [
           "root",
+          "rung",
           "base",
           "skipped_untracked",
           "outcome",
@@ -188,7 +198,8 @@
             "unowned",
             "outside-root",
             "no-target-reached",
-            "full-run"
+            "full-run",
+            "follows"
           ]
         },
         "rule": {

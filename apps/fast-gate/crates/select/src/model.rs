@@ -32,7 +32,7 @@ pub struct Pattern {
     pub source: Location,
 }
 
-/// A name in `reaches`, `selects` or `covered_by`, and where it was written. Layers merge, so
+/// A name in `reaches`, `selects`, `covered_by` or `follows`, and where it was written. Layers merge, so
 /// the place of the list's owner may be in another file than the name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Name {
@@ -129,6 +129,10 @@ pub struct Target {
     /// Targets that run this one's work too. When one of them is selected, this one is not run,
     /// and the plan keeps it as covered, with its own reasons.
     pub covered_by: Vec<Name>,
+    /// For a lint, format or typecheck target: the targets and groups whose selection selects it,
+    /// such as the test target of the folder it lints. A check unit of another rung follows what
+    /// the changes select, so the test plan stays as it is. Empty for a test target.
+    pub follows: Vec<Name>,
     pub description: Option<String>,
     /// Where the target's table was written.
     pub source: Location,

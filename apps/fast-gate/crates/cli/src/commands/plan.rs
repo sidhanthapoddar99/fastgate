@@ -9,7 +9,7 @@ use clap::{Arg, ArgMatches, Command};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::cli as cli_code};
 use fast_gate_select::{
-    Changes, Compiled, Fate, PathTrace, Place, Plan, explain, full, select,
+    Changes, Compiled, Fate, PathTrace, Place, Plan, Rung, explain, for_rung, full, select,
 };
 use std::path::{Path, PathBuf};
 
@@ -30,8 +30,8 @@ pub const SPEC: Spec = Spec {
                 does: "The targets the changes since the merge base with main reach, and why",
             },
             Example {
-                run: "fast-gate plan --explain src/lib.rs --config fast-gate.toml --tier heavy --budget 1m",
-                does: "What one path selects and why, from a named project file with options set over it",
+                run: "fast-gate plan --explain src/lib.rs --rung lint --config fast-gate.toml --tier heavy --budget 1m",
+                does: "The lint units one path selects and why, from a named project file with options set over it",
             },
         ],
         failing: &[
@@ -87,7 +87,25 @@ fn command() -> Command {
                 .hide(true)
                 .help("Select from the paths in FILE, one per line, relative to the project root"),
         )
+        .arg(
+            Arg::new("rung")
+                .long("rung")
+                .value_name("RUNG")
+                .value_parser(["test", "lint", "format", "typecheck"])
+                .default_value("test")
+                .help("The gate rung to plan: the test targets, or the lint, format or typecheck units that follow what the changes select"),
+        )
         .args(load_args())
+}
+
+/// The rung `--rung` names.
+fn rung(m: &ArgMatches) -> Rung {
+    match m.get_one::<String>("rung").map(String::as_str) {
+        Some("lint") => Rung::Lint,
+        Some("format") => Rung::Format,
+        Some("typecheck") => Rung::Typecheck,
+        _ => Rung::Test,
+    }
 }
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -96,13 +114,19 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let warnings = loaded.warnings.clone();
     if let Some(path) = m.get_one::<String>("explain") {
         let place = place(&loaded.root, path, "--explain")?;
-        return Ok(explained(compiled, path, &place)?
+        return Ok(explained(compiled, path, &place, rung(m))?
             .field("root", &loaded.root)
+            .field("rung", m.get_one::<String>("rung"))
             .diagnostics(warnings));
     }
-    let made = made(&loaded, compiled, m)?;
+    let mut made = made(&loaded, compiled, m)?;
+    made.plan = for_rung(compiled.model(), made.plan, rung(m));
+    if let Some(word) = m.get_one::<String>("rung").filter(|r| *r != "test") {
+        made.header = format!("{}, {word} units only", made.header);
+    }
     let mut o = outcome(compiled, &made)
         .field("root", &loaded.root)
+        .field("rung", m.get_one::<String>("rung"))
         .field("base", made.base)
         .diagnostics(warnings);
     if let Some(first) = made.plan.paths.first() {
@@ -219,8 +243,13 @@ fn paths_from(root: &Path, file: &PathBuf) -> Result<Changes, Failure> {
     Ok(changes)
 }
 
-fn explained(compiled: &Compiled, path: &str, place: &Place) -> Result<Outcome, Failure> {
-    let plan = explain(compiled, place)?;
+fn explained(
+    compiled: &Compiled,
+    path: &str,
+    place: &Place,
+    rung: Rung,
+) -> Result<Outcome, Failure> {
+    let plan = for_rung(compiled.model(), explain(compiled, place)?, rung);
     let mut body = text::trace(&plan.paths[0]);
     body.push('\n');
     body.push_str(&text::plan(compiled, &plan, &format!("for `{path}` alone")));

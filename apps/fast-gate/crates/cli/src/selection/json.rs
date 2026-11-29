@@ -66,6 +66,7 @@ fn reason(r: &Reason) -> Value {
                 ("no-target-reached", Some(rule), owner.as_deref(), &[], None)
             }
             Why::FullRun => ("full-run", None, None, &[], None),
+            Why::Follows { name } => ("follows", None, Some(name.as_str()), &[], None),
         };
     json!({
         "path": r.path,

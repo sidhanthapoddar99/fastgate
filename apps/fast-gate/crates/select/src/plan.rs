@@ -94,6 +94,8 @@ pub enum Why {
     },
     /// No change set was given: the full run is every default target.
     FullRun,
+    /// The target is a check unit that follows `name`, which the changes selected or reached.
+    Follows { name: String },
 }
 
 /// One reason: a changed path, when there is one, and why it led here.
