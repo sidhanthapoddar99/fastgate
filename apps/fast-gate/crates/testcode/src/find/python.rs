@@ -1,5 +1,6 @@
 //! Python, as pytest collects by default: a function whose name starts with `test` at the top of
-//! the file, and such a method in a class whose name starts with `Test`, nested classes included.
+//! the file, and such a method in a class whose name starts with `Test` or that derives from a
+//! `TestCase`, as `unittest.TestCase`, nested classes included.
 
 use super::{Test, children, text};
 use tree_sitter::Node;
@@ -32,7 +33,7 @@ fn scope<'t>(block: Node<'t>, src: &[u8], tests: &mut Vec<Test<'t>>) {
                     });
                 }
             }
-            "class_definition" if name.starts_with("Test") => {
+            "class_definition" if name.starts_with("Test") || derives_test_case(def, src) => {
                 if let Some(body) = def.child_by_field_name("body") {
                     scope(body, src, tests);
                 }
@@ -40,6 +41,17 @@ fn scope<'t>(block: Node<'t>, src: &[u8], tests: &mut Vec<Test<'t>>) {
             _ => {}
         }
     }
+}
+
+/// Whether a class names a base whose last part is `TestCase`, such as `unittest.TestCase`.
+fn derives_test_case(class: Node<'_>, src: &[u8]) -> bool {
+    class
+        .child_by_field_name("superclasses")
+        .is_some_and(|bases| {
+            children(bases)
+                .into_iter()
+                .any(|b| text(b, src).rsplit('.').next() == Some("TestCase"))
+        })
 }
 
 #[cfg(test)]
@@ -52,10 +64,11 @@ mod tests {
         let src = "import pytest\n\ndef test_a():\n    pass\n\n@pytest.mark.slow\nasync def test_b():\n    pass\n\n\
                    def helper():\n    def test_inner():\n        pass\n\nclass TestC:\n    def test_d(self):\n        pass\n\
                    \n    def setup_method(self):\n        pass\n\n    class TestE:\n        def test_f(self):\n            pass\n\n\
-                   class Other:\n    def test_g(self):\n        pass\n";
+                   class Other:\n    def test_g(self):\n        pass\n\n\
+                   class Checks(unittest.TestCase):\n    def test_h(self):\n        pass\n";
         assert_eq!(
             names(Lang::Python, src),
-            ["test_a", "test_b", "test_d", "test_f"]
+            ["test_a", "test_b", "test_d", "test_f", "test_h"]
         );
     }
 }

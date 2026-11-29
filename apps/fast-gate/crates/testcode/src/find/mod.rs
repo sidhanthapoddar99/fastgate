@@ -1,4 +1,12 @@
-//! Finds the tests in a file by each language's own marks, as its runner finds them.
+//! Finds the recognized test declarations in a file: the tests each language's runner finds by
+//! its default marks and file names.
+//!
+//! A static scan sees declarations, not the runner's collection, so it differs where the runner
+//! is configured or the code builds tests at run time: a test glob or test name pattern set in the
+//! runner's config, a test declared under another name (`const check = test`) or by a helper or a
+//! macro (`proptest!`, a custom `#[my_test]`), one declaration the runner expands into many cases
+//! (`#[rstest]` cases, `pytest.mark.parametrize`, `test.each`), and a test compiled out by a
+//! `#[cfg(..)]` or one the runner skips (`test.skip`, `#[ignore]`), which is still read here.
 
 mod js;
 mod python;
