@@ -17,12 +17,7 @@ pub fn run_all(units: &[Unit], ctx: Ctx<'_>, cores: usize) -> Vec<UnitResult> {
         next: Mutex::new(0),
         results: Mutex::new(vec![None; units.len()]),
     };
-    std::thread::scope(|s| {
-        for lane in 0..lanes {
-            let work = &work;
-            s.spawn(move || work.lane(ctx, lane * share, share));
-        }
-    });
+    let _ = fast_gate_findings::pool::workers(lanes, &|lane| work.lane(ctx, lane * share, share));
     work.results
         .into_inner()
         .unwrap_or_else(|p| p.into_inner())

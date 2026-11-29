@@ -22,8 +22,8 @@ pub enum Status {
 /// ```
 #[derive(Debug, Clone, Serialize)]
 pub struct UnitResult {
-    pub name: String,
-    pub tool: String,
+    pub(crate) name: String,
+    pub(crate) tool: String,
     status: Status,
     pub version: Option<String>,
     findings: Vec<Finding>,
@@ -53,6 +53,14 @@ impl UnitResult {
         self.problems.push(problem);
         self.status = Status::NotRun;
         self
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn tool(&self) -> &str {
+        &self.tool
     }
 
     pub fn status(&self) -> Status {

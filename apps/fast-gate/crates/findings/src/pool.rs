@@ -13,18 +13,17 @@ pub fn each<T: Sync, R: Send>(
 ) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let slots: Mutex<Vec<Option<R>>> = Mutex::new((0..items.len()).map(|_| None).collect());
-    std::thread::scope(|s| {
-        for _ in 0..threads.clamp(1, items.len().max(1)) {
-            s.spawn(|| {
-                loop {
-                    let at = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(item) = items.get(at) else { break };
-                    let r = work(item);
-                    slots.lock().unwrap_or_else(|p| p.into_inner())[at] = Some(r);
-                }
-            });
+    let lane = |_| {
+        loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let Some(item) = items.get(at) else { break };
+            let r = work(item);
+            slots.lock().unwrap_or_else(|p| p.into_inner())[at] = Some(r);
         }
-    });
+    };
+    if !items.is_empty() && workers(threads.clamp(1, items.len()), &lane) == 0 {
+        lane(0);
+    }
     slots
         .into_inner()
         .unwrap_or_else(|p| p.into_inner())
@@ -33,9 +32,52 @@ pub fn each<T: Sync, R: Send>(
         .collect()
 }
 
+/// Runs as many lanes as the OS can start and joins them before returning.
+pub fn workers(lanes: usize, work: &(impl Fn(usize) + Sync)) -> usize {
+    launch_workers(lanes, work, |_| Ok(std::thread::Builder::new()))
+}
+
+fn launch_workers(
+    lanes: usize,
+    work: &(impl Fn(usize) + Sync),
+    mut builder: impl FnMut(usize) -> std::io::Result<std::thread::Builder>,
+) -> usize {
+    std::thread::scope(|scope| {
+        for lane in 0..lanes {
+            let started =
+                builder(lane).and_then(|thread| thread.spawn_scoped(scope, move || work(lane)));
+            if started.is_err() {
+                return lane;
+            }
+        }
+        lanes
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thread_creation_failure_reduces_the_worker_count() {
+        for cap in [0, 2] {
+            let count = AtomicUsize::new(0);
+            let launched = launch_workers(
+                5,
+                &|_| {
+                    count.fetch_add(1, Ordering::Relaxed);
+                },
+                |lane| {
+                    if lane >= cap {
+                        return Err(std::io::Error::other("thread limit"));
+                    }
+                    Ok(std::thread::Builder::new())
+                },
+            );
+            assert_eq!(launched, cap);
+            assert_eq!(count.load(Ordering::Relaxed), cap);
+        }
+    }
 
     #[test]
     fn every_item_gives_its_result_in_order() {
