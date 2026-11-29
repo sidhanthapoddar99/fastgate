@@ -223,6 +223,9 @@ pub fn nothing_to_run(picked: &Picked) -> Option<Option<String>> {
 /// The report of a run with no target to run: a pass when every changed path is ignored, and
 /// could-not-run, for the reason `why`, otherwise.
 pub fn early(picked: &Picked, why: Option<String>, diags: &mut Vec<Diagnostic>) -> Report {
+    let no_work = why
+        .is_none()
+        .then_some(fast_gate_run::session::NoWork::EveryChangeIgnored);
     if let Some(why) = why {
         diags.push(Diagnostic::error(
             &code::NOTHING_TO_CHECK,
@@ -230,6 +233,7 @@ pub fn early(picked: &Picked, why: Option<String>, diags: &mut Vec<Diagnostic>) 
         ));
     }
     Report {
+        no_work,
         targets: Vec::new(),
         filter: None,
         steps: Vec::new(),

@@ -113,7 +113,15 @@ pub(super) fn end_faults(e: &Evidence, cases: &[Judged], diags: &mut Vec<Diagnos
     if end.killed {
         return;
     }
-    let any_failed = cases.iter().any(|c| failing(&c.result));
+    let any_failed = super::rows::rows(e).iter().any(failing);
+    if end.exit == Some(0) && any_failed {
+        diags.push(disagrees("but it reported a failed case"));
+        return;
+    }
+    if end.exit.is_some_and(|exit| exit != 0 && exit != 101) && !end.no_cases && !any_failed {
+        diags.push(disagrees("but it reported no failed case"));
+        return;
+    }
     match &e.selection {
         Listing::Cases(selected) => {
             if end.no_cases && !selected.is_empty() {
@@ -122,8 +130,6 @@ pub(super) fn end_faults(e: &Evidence, cases: &[Judged], diags: &mut Vec<Diagnos
                 ));
             } else if !any_failed && end.exit != Some(0) && !end.no_cases {
                 diags.push(disagrees("but it reported no failed case"));
-            } else if any_failed && end.exit == Some(0) {
-                diags.push(disagrees("but it reported a failed case"));
             }
         }
         Listing::Missed(_) if end.exit != Some(0) && !end.no_cases => {

@@ -11,7 +11,9 @@
 //! `rerunFailure` or `rerunError` inside the case; each is kept as an earlier attempt.
 
 use crate::case::{CaseId, CaseResult, Reported};
-pub use file::read_kept;
+pub use file::read_copy;
+#[cfg(test)]
+use file::read_kept;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::time::Duration;

@@ -38,29 +38,44 @@ fn a_new_window_forgets_the_last_targets_load_and_the_run_keeps_it() {
     };
     let seen = Mutex::new(Records {
         run: busy,
-        window: busy,
-        generation: 0,
+        window: Some(busy),
     });
     forget_window(&seen);
     let s = seen.lock().expect("lock");
-    assert_eq!(s.window, Seen::default());
+    assert_eq!(s.window, Some(Seen::default()));
     assert_eq!(s.run, busy);
 }
 
 #[test]
-fn a_sample_begun_before_a_new_window_counts_for_the_run_alone() {
+fn a_window_reset_waits_for_a_sample_that_has_begun() {
     let seen = Mutex::new(Records::default());
-    let begun = seen.lock().expect("lock").generation;
     forget_window(&seen);
-    add(&seen, begun, Some(3.0), true, false);
-    let s = *seen.lock().expect("lock");
-    assert_eq!(s.window, Seen::default(), "the new window is not charged");
+    std::thread::scope(|threads| {
+        let (started, wait) = std::sync::mpsc::channel();
+        let (finish, ready) = std::sync::mpsc::channel();
+        let worker = threads.spawn(|| {
+            record_sample(&seen, move || {
+                started.send(()).expect("started");
+                ready.recv().expect("continue");
+                Ok((3.0, true))
+            })
+        });
+        wait.recv().expect("in flight");
+        assert!(seen.try_lock().is_err(), "the snapshot must wait");
+        finish.send(()).expect("finish");
+        worker.join().expect("sample");
+    });
     assert!(
-        s.run.over_full && s.run.load_max == Some(3.0),
-        "the run keeps it"
+        seen.lock()
+            .expect("record")
+            .window
+            .expect("window")
+            .over_full
     );
-    add(&seen, s.generation, Some(0.5), false, false);
-    assert_eq!(seen.lock().expect("lock").window.load_max, Some(0.5));
+    forget_window(&seen);
+    let s = seen.lock().expect("record");
+    assert_eq!(s.window, Some(Seen::default()));
+    assert!(s.run.over_full);
 }
 
 #[test]
@@ -73,10 +88,21 @@ fn the_watch_reads_the_load() {
 #[test]
 fn a_window_whose_load_could_not_be_read_is_never_taken_for_a_calm_one() {
     let seen = Mutex::new(Records::default());
-    add(&seen, 0, Some(0.1), false, false);
-    assert!(!seen.lock().expect("lock").window.busy_or_unknown());
-    add(&seen, 0, None, false, true);
+    forget_window(&seen);
+    record_sample(&seen, || Ok((0.1, false)));
+    assert_eq!(
+        seen.lock()
+            .expect("lock")
+            .window
+            .expect("window")
+            .pressure(),
+        Ok(false)
+    );
+    record_sample(&seen, || Err(()));
     let s = *seen.lock().expect("lock");
-    assert!(s.window.busy_or_unknown() && !s.window.over_full, "{s:?}");
+    assert!(
+        s.window.expect("window").pressure().is_err() && !s.window.expect("window").over_full,
+        "{s:?}"
+    );
     assert!(s.run.unread, "the run keeps it too");
 }

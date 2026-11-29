@@ -10,20 +10,11 @@ use std::time::Duration;
 
 /// The rows the cases are judged from: the report, or, with a fault, the streamed results when
 /// the report is missing or could not be read.
-pub(super) fn rows<'a>(e: &'a Evidence, diags: &mut Vec<Diagnostic>) -> &'a [CaseResult] {
-    let Some(end) = &e.end else {
-        return &e.streamed;
-    };
-    let why = match &end.report {
-        Report::Read(rows) => return rows,
-        Report::Missing => "the runner wrote no report".to_owned(),
-        Report::Unreadable(why) => format!("its report could not be read: {why}"),
-    };
-    diags.push(Diagnostic::error(
-        &code::NO_REPORT,
-        format!("target `{}`: {why}", e.target),
-    ));
-    &e.streamed
+pub(super) fn rows(e: &Evidence) -> &[CaseResult] {
+    match e.end.as_ref().map(|end| &end.report) {
+        Some(Report::Read(rows)) => rows,
+        _ => &e.streamed,
+    }
 }
 
 /// What streamed must agree with the report it is judged beside: a case the stream ended that was
@@ -63,7 +54,7 @@ pub(super) fn stream_agrees(
 }
 
 /// A result's outcome as far as passing goes: passed, not passed, or skipped.
-fn outcome(r: &CaseResult) -> u8 {
+pub(super) fn outcome(r: &CaseResult) -> u8 {
     match r.reported {
         Reported::Passed => 0,
         Reported::Failed | Reported::TimedOut => 1,

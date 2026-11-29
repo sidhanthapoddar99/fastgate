@@ -7,6 +7,11 @@
 //! Every write replaces the name with a new file, so nothing outside the folder is ever written
 //! through a name in it.
 
+mod producer;
+mod scratch;
+pub use producer::Producer;
+pub use scratch::Scratch;
+
 use nix::fcntl::{OFlag, openat, renameat};
 use nix::sys::stat::{FileStat, Mode, fstat};
 use nix::unistd::{UnlinkatFlags, unlinkat};
@@ -15,10 +20,6 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// How far before a child's start a file it wrote may be stamped: the kernel stamps files from a
-/// coarse clock, a few milliseconds behind the one the start is read from.
-const STAMP_SLACK: Duration = Duration::from_secs(1);
-
 /// A folder this run made.
 #[derive(Debug)]
 pub struct Folder {
@@ -26,6 +27,7 @@ pub struct Folder {
     dev: u64,
     ino: u64,
     uid: u32,
+    created: SystemTime,
 }
 
 impl Folder {
@@ -41,9 +43,12 @@ impl Folder {
             dev: 0,
             ino: 0,
             uid: 0,
+            created: UNIX_EPOCH,
         };
         let st = stat_of(&f.open_raw()?, path)?;
         (f.dev, f.ino, f.uid) = (st.st_dev, st.st_ino, st.st_uid);
+        f.created =
+            stamp(&st).ok_or_else(|| format!("{} has no readable timestamp", path.display()))?;
         Ok(f)
     }
 
@@ -139,9 +144,9 @@ impl Folder {
         if st.st_nlink != 1 {
             return refuse("has another name too, so it may be a file from elsewhere");
         }
-        if let Some(since) = since {
-            let stamped = stamp(st);
-            if stamped.is_none_or(|t| t + STAMP_SLACK < since) {
+        if since.is_some() {
+            // Compare two filesystem timestamps, which use the same clock resolution.
+            if stamp(st).is_none_or(|t| t < self.created) {
                 return refuse("was written before the child that should have written it started");
             }
         }

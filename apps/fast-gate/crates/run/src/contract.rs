@@ -50,6 +50,7 @@ pub struct RunCtx<'a> {
     pub run: &'a Run,
     /// This target's folder for this run, made by this run alone: its report and any tool config.
     pub folder: &'a crate::folder::Folder,
+    pub scratch: &'a crate::folder::Scratch,
     /// How many test processes may run at once, from the run's share of the machine.
     pub width: u32,
     /// Cases to start first, highest priority first, from the timing history.
@@ -62,11 +63,9 @@ impl RunCtx<'_> {
     /// The hard cap of one case: three times its budget, never past the target's timeout, and the
     /// timeout itself with no budget, so no case runs without a limit.
     pub fn case_cap(&self) -> Option<Duration> {
-        Some(
-            self.run
-                .budget
-                .map_or(self.run.timeout, |b| (b * 3).min(self.run.timeout)),
-        )
+        Some(self.run.budget.map_or(self.run.timeout, |b| {
+            b.saturating_mul(3).min(self.run.timeout)
+        }))
     }
 
     /// The outer limit of any one process the target starts, whatever runs inside it.
@@ -168,6 +167,31 @@ pub struct RunEnd {
     pub no_cases: bool,
 }
 
+/// The version check is required on every nextest attempt, and never run for a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolObservation {
+    NotApplicable,
+    Read(String),
+    Failed(fast_gate_diag::Diagnostic),
+}
+
+impl ToolObservation {
+    pub fn shown(&self) -> Option<String> {
+        match self {
+            Self::Read(version) => Some(version.clone()),
+            Self::NotApplicable | Self::Failed(_) => None,
+        }
+    }
+}
+
+/// A priority attempt kept when nextest refused the setup before starting any work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PriorityRefusal {
+    pub end: RunEnd,
+    pub tool: ToolObservation,
+    pub faults: Vec<fast_gate_diag::Diagnostic>,
+}
+
 /// What a runner's one call left. Every fault is kept in `faults`, in the order it happened, and
 /// a later one never stands in place of an earlier one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,7 +203,8 @@ pub struct Executed {
     /// Faults of any producer or observation beside the run step's end.
     pub faults: Vec<fast_gate_diag::Diagnostic>,
     /// The runner's tool and version, when it has one.
-    pub tool: Option<String>,
+    pub tool: ToolObservation,
+    pub prior_attempts: Vec<PriorityRefusal>,
     /// Things the target's output should say that do not change its verdict.
     pub warnings: Vec<fast_gate_diag::Diagnostic>,
 }
@@ -191,7 +216,8 @@ impl Executed {
             inventory: Listing::Unknown(fault),
             end: None,
             faults: Vec::new(),
-            tool: None,
+            tool: ToolObservation::NotApplicable,
+            prior_attempts: Vec::new(),
             warnings: Vec::new(),
         }
     }

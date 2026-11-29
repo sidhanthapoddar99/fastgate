@@ -3,12 +3,13 @@
 //! written. The stream also gives the inventory, with no separate list step: a suite's events name
 //! its test program, and every case that ended, apart from ignored ones, was selected.
 //!
-//! A suite's `test_count` is not used: nextest 0.9.152 ends a suite early when a case fails and
-//! starts it again later, and under a filter it counts an ignored case that never gets an event.
-//! Whether the stream is whole is judged by the caller from nextest's exit, and here only by
-//! every started suite having ended.
+//! Suite segments can interleave or share the same event prefix. Closing counts are
+//! kept by private binary ID and reconciled with final report rows and observed test ends.
+
+mod counts;
 
 use crate::case::{CaseId, CaseResult, Reported};
+use counts::{Binary, Counts};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -27,20 +28,20 @@ pub enum Line {
 /// The test programs whose events share one name prefix, `<crate>::<binary name>`. A library, a
 /// binary and an integration test of one package can share it, and a test event carries only the
 /// prefix, so a prefix with more than one program cannot say which program a case belongs to.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 struct Suite {
-    /// nextest's binary IDs seen under this prefix, from the suites' `nextest` fields.
-    ids: BTreeSet<String>,
-    /// Started and not yet ended.
-    open: bool,
+    binaries: BTreeMap<String, Binary>,
+    /// Case ends as they appeared, before any private binary is assigned.
+    ends: Vec<(String, Reported)>,
 }
 
 impl Suite {
     /// The one program under this prefix, if there is exactly one with a known kind.
     fn id(&self) -> Option<&str> {
-        match (self.ids.len(), self.ids.first()) {
-            (1, Some(id)) if !id.is_empty() => Some(id),
-            _ => None,
+        if self.binaries.len() == 1 {
+            self.binaries.first_key_value().map(|(id, _)| id.as_str())
+        } else {
+            None
         }
     }
 }
@@ -63,13 +64,16 @@ pub struct Stream {
     /// Test events that could not be read: no name, or a name with no test program.
     malformed: Vec<String>,
     /// What the log holds for each case that did not pass, from the stream.
-    logged: BTreeMap<CaseId, String>,
+    logged: BTreeMap<CaseId, CaseResult>,
 }
 
 impl Stream {
     /// Reads one line.
     pub fn read(&mut self, line: &str) -> Line {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
+            if line.contains("\"type\"") {
+                self.malformed.push("malformed JSON event".to_owned());
+            }
             return Line::Other;
         };
         match v.get("type").and_then(Value::as_str) {
@@ -83,16 +87,32 @@ impl Stream {
         }
     }
 
-    /// The cases the run selected, when the stream shows no gap: some suite started, each one
-    /// ended, each named a test program of a known kind, every case that started ended, and every
-    /// test event could be read. `None` leaves the caller to list the cases. Whether nextest ran every selected case is the caller's to judge from its exit.
+    /// The stream inventory is available only when every case has an unambiguous ID.
     pub fn inventory(&self) -> Option<Vec<CaseId>> {
         let whole = !self.suites.is_empty()
             && !self.unresolved
             && self.running.is_empty()
             && self.malformed.is_empty()
-            && self.suites.values().all(|s| !s.open && s.id().is_some());
+            && self
+                .suites
+                .values()
+                .all(|s| s.id().is_some() && s.binaries.values().all(|b| b.complete().is_ok()));
         whole.then(|| self.cases.clone())
+    }
+
+    /// A completed stream's declared and observed ends must agree with the private report.
+    pub fn reconcile(&self, rows: &[CaseResult]) -> Result<(), String> {
+        if self.suites.is_empty() && rows.iter().any(|r| r.reported != Reported::Skipped) {
+            return Err(
+                "the report contains completions but the stream announced no suites".into(),
+            );
+        }
+        for (prefix, suite) in &self.suites {
+            suite
+                .reconcile(rows)
+                .map_err(|why| format!("suite `{prefix}`: {why}"))?;
+        }
+        Ok(())
     }
 
     /// What leaves the stream in doubt whatever nextest's exit says: a case that started and
@@ -130,14 +150,22 @@ impl Stream {
         out
     }
 
-    /// Notes that the log holds `block` for the case `id`.
-    pub fn log(&mut self, id: &CaseId, block: String) {
-        self.logged.entry(id.clone()).or_default().push_str(&block);
+    /// Records the original fields written to the log for a streamed failure.
+    pub fn log(&mut self, result: &CaseResult) {
+        self.logged.insert(result.id.clone(), result.clone());
     }
 
-    /// What the log holds for the case `id`, from the stream.
-    pub fn logged(&self, id: &CaseId) -> Option<&str> {
-        self.logged.get(id).map(String::as_str)
+    pub fn logged(&self, id: &CaseId) -> Option<&CaseResult> {
+        self.logged.get(id)
+    }
+
+    /// A setup exit may be retried only when nothing ran or even tried to start.
+    pub fn pristine(&self) -> bool {
+        !self.started()
+            && self.running.is_empty()
+            && self.malformed.is_empty()
+            && self.cases.is_empty()
+            && !self.unresolved
     }
 
     /// Whether any suite started: nextest built the test programs and began the run.
@@ -146,21 +174,30 @@ impl Stream {
     }
 
     fn suite(&mut self, v: &Value) {
-        let Some(info) = v.get("nextest") else {
-            return;
+        if let Err(why) = self.suite_event(v) {
+            self.malformed.push(why);
+        }
+    }
+
+    fn suite_event(&mut self, v: &Value) -> Result<(), String> {
+        let field = |k: &str| {
+            v.pointer(&format!("/nextest/{k}"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("a suite has no `{k}`"))
         };
-        let field = |k: &str| info.get(k).and_then(Value::as_str).unwrap_or_default();
-        let key = format!("{}::{}", field("crate"), field("test_binary"));
-        let suite = self.suites.entry(key).or_default();
-        suite.ids.insert(binary_id(
-            field("crate"),
-            field("test_binary"),
-            field("kind"),
-        ));
+        let (krate, name, kind) = (field("crate")?, field("test_binary")?, field("kind")?);
+        let binary = binary_id(krate, name, kind);
+        if binary.is_empty() {
+            return Err(format!("a suite reported unknown kind `{kind}`"));
+        }
+        let suite = self.suites.entry(format!("{krate}::{name}")).or_default();
+        let state = suite.binaries.entry(binary).or_default();
         match v.get("event").and_then(Value::as_str) {
-            Some("started") => suite.open = true,
-            Some("ok" | "failed") => suite.open = false,
-            _ => {}
+            Some("started") => state.start(v),
+            Some("ok") => state.end(v, false),
+            Some("failed") => state.end(v, true),
+            other => Err(format!("a suite reported unknown event {other:?}")),
         }
     }
 
@@ -173,14 +210,23 @@ impl Stream {
         };
         let reported = match event {
             Some("ok") => Reported::Passed,
-            Some("failed") => Reported::Failed,
-            Some("ignored") => Reported::Skipped,
+            Some("failed")
+                if v.get("reason").and_then(Value::as_str) == Some("time limit exceeded") =>
+            {
+                Reported::TimedOut
+            }
+            Some("failed" | "error" | "errored") => Reported::Failed,
+            Some("ignored" | "skipped" | "disabled" | "notrun" | "not_run") => Reported::Skipped,
             Some("started") => {
                 *self.running.entry(name.to_owned()).or_default() += 1;
                 return Line::Event;
             }
-            // Other events, such as libtest's warning that a case runs long, end nothing.
-            _ => return Line::Event,
+            Some("timeout") => return Line::Event,
+            other => {
+                self.malformed
+                    .push(format!("test `{name}` reported unknown event {other:?}"));
+                return Line::Event;
+            }
         };
         if let Some(open) = self.running.get_mut(name) {
             *open -= 1;
@@ -195,13 +241,21 @@ impl Stream {
         };
         // A case whose program is unknown gets an ID no real case has, `?` and the prefix, because
         // no crate name holds `?`: it shows as progress but never stands for a selected case.
-        let id = match self.suites.get(prefix).and_then(Suite::id) {
-            Some(binary) => CaseId(format!("{binary} {test}")),
-            None => {
-                self.unresolved = true;
-                CaseId(format!("?{prefix} {test}"))
+        let id = match self.suites.get_mut(prefix) {
+            Some(suite) => {
+                suite.ends.push((test.to_owned(), reported));
+                suite.id().map(|binary| CaseId(format!("{binary} {test}")))
             }
-        };
+            None => {
+                self.malformed
+                    .push(format!("test `{name}` ended without a suite"));
+                None
+            }
+        }
+        .unwrap_or_else(|| {
+            self.unresolved = true;
+            CaseId(format!("?{prefix} {test}"))
+        });
         if reported != Reported::Skipped && self.seen.insert(id.clone()) {
             self.cases.push(id.clone());
         }
@@ -214,6 +268,62 @@ impl Stream {
             r.output = out.to_owned();
         }
         Line::Case(r)
+    }
+}
+
+impl Suite {
+    fn reconcile(&self, rows: &[CaseResult]) -> Result<(), String> {
+        let mut expected = BTreeMap::new();
+        let mut ignored = 0u64;
+        for (id, binary) in &self.binaries {
+            binary.complete()?;
+            ignored = ignored
+                .checked_add(binary.counts.ignored)
+                .ok_or("suite ignored counts overflowed")?;
+            let mut counts = Counts::default();
+            for row in rows
+                .iter()
+                .filter(|r| r.id.group() == Some(id) && r.reported != Reported::Skipped)
+            {
+                counts.observe(row.reported);
+                *expected
+                    .entry((row.id.name(), outcome(row.reported)))
+                    .or_insert(0usize) += 1;
+            }
+            if counts.passed != binary.counts.passed || counts.failed != binary.counts.failed {
+                return Err(format!(
+                    "binary `{id}` closed with {:?}, but the report contains {counts:?}",
+                    binary.counts
+                ));
+            }
+        }
+        let mut actual = BTreeMap::new();
+        let mut ignored_ends = 0;
+        for (name, reported) in &self.ends {
+            if *reported == Reported::Skipped {
+                ignored_ends += 1;
+            } else {
+                *actual
+                    .entry((name.as_str(), outcome(*reported)))
+                    .or_insert(0usize) += 1;
+            }
+        }
+        // Nextest may count a filtered ignored case without emitting its test end.
+        if actual != expected || ignored_ends > ignored {
+            return Err(
+                "its streamed test ends disagree with its report or declared counts".to_owned(),
+            );
+        }
+        Ok(())
+    }
+}
+
+fn outcome(reported: Reported) -> u8 {
+    match reported {
+        Reported::Passed => 0,
+        Reported::Failed => 1,
+        Reported::TimedOut => 2,
+        Reported::Skipped => 3,
     }
 }
 
@@ -239,171 +349,4 @@ fn binary_id(krate: &str, name: &str, kind: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn suite(event: &str, krate: &str, bin: &str, kind: &str, count: usize) -> String {
-        format!(
-            r#"{{"type":"suite","event":"{event}","test_count":{count},"nextest":{{"crate":"{krate}","test_binary":"{bin}","kind":"{kind}"}}}}"#
-        )
-    }
-
-    #[test]
-    fn events_become_cases_named_by_binary_id() {
-        let mut s = Stream::default();
-        assert_eq!(
-            s.read(&suite("started", "probe-pkg", "my_it", "test", 1)),
-            Line::Event
-        );
-        let ok =
-            r#"{"type":"test","event":"ok","name":"probe-pkg::my_it$it_works","exec_time":0.25}"#;
-        let Line::Case(c) = s.read(ok) else {
-            panic!("a case");
-        };
-        assert_eq!(c.id.0, "probe-pkg::my_it it_works");
-        assert_eq!(c.duration, Some(Duration::from_millis(250)));
-        let failed = r#"{"type":"test","event":"failed","name":"a::b$t","stdout":"boom"}"#;
-        let Line::Case(c) = s.read(failed) else {
-            panic!("a case");
-        };
-        assert_eq!((c.reported, c.output.as_str()), (Reported::Failed, "boom"));
-        assert_eq!(s.read("   Compiling x"), Line::Other);
-    }
-
-    /// nextest 0.9.152's own stream for a library with a passing, a failing and an ignored
-    /// case: the suite ends after the failure and starts again for the rest.
-    const SPLIT: &str = r#"{"type":"suite","event":"started","test_count":3,"nextest":{"crate":"p","test_binary":"p","kind":"lib"}}
-{"type":"test","event":"started","name":"p::p$tests::c"}
-{"type":"test","event":"ignored","name":"p::p$tests::c"}
-{"type":"test","event":"failed","name":"p::p$tests::b","exec_time":0.003,"stdout":"boom"}
-{"type":"suite","event":"failed","passed":0,"failed":1,"ignored":1,"nextest":{"crate":"p","test_binary":"p","kind":"lib"}}
-{"type":"suite","event":"started","test_count":3,"nextest":{"crate":"p","test_binary":"p","kind":"lib"}}
-{"type":"test","event":"ok","name":"p::p$tests::a","exec_time":0.003}
-{"type":"suite","event":"ok","passed":1,"failed":0,"ignored":1,"nextest":{"crate":"p","test_binary":"p","kind":"lib"}}"#;
-
-    #[test]
-    fn a_whole_stream_is_the_inventory_and_an_open_one_is_not() {
-        let mut s = Stream::default();
-        assert_eq!(s.inventory(), None, "no suite started");
-        let lines: Vec<&str> = SPLIT.lines().collect();
-        for l in &lines[..6] {
-            s.read(l);
-        }
-        assert_eq!(s.inventory(), None, "the suite started again and is open");
-        for l in &lines[6..] {
-            s.read(l);
-        }
-        let ids: Vec<String> = s
-            .inventory()
-            .expect("whole")
-            .into_iter()
-            .map(|c| c.0)
-            .collect();
-        assert_eq!(
-            ids,
-            ["p tests::b", "p tests::a"],
-            "the ignored case is not selected"
-        );
-    }
-
-    #[test]
-    fn programs_that_share_a_prefix_leave_the_stream_in_doubt() {
-        let mut s = Stream::default();
-        s.read(&suite("started", "foo", "foo", "lib", 1));
-        s.read(&suite("started", "foo", "foo", "bin", 1));
-        let Line::Case(c) =
-            s.read(r#"{"type":"test","event":"ok","name":"foo::foo$tests::works"}"#)
-        else {
-            panic!("a case");
-        };
-        assert_eq!(
-            c.id.0, "?foo::foo tests::works",
-            "never the library's or the binary's ID"
-        );
-        s.read(&suite("ok", "foo", "foo", "lib", 1));
-        s.read(&suite("ok", "foo", "foo", "bin", 1));
-        assert_eq!(
-            s.inventory(),
-            None,
-            "the list has to say which program is which"
-        );
-    }
-
-    #[test]
-    fn binary_ids_follow_nextests_rule() {
-        assert_eq!(binary_id("p-q", "p_q", "lib"), "p-q");
-        assert_eq!(binary_id("p", "it", "test"), "p::it");
-        assert_eq!(binary_id("p", "tool", "bin"), "p::bin/tool");
-        assert_eq!(binary_id("p", "x", "mystery"), "");
-    }
-}
-
-#[cfg(test)]
-mod start_tests {
-    use super::*;
-
-    #[test]
-    fn a_case_that_started_and_never_ended_leaves_the_stream_in_doubt() {
-        let suite = |event: &str| {
-            format!(
-                r#"{{"type":"suite","event":"{event}","test_count":2,"nextest":{{"crate":"p","test_binary":"p","kind":"lib"}}}}"#
-            )
-        };
-        let mut s = Stream::default();
-        for l in [
-            suite("started"),
-            r#"{"type":"test","event":"started","name":"p::p$tests::a"}"#.to_owned(),
-            r#"{"type":"test","event":"ok","name":"p::p$tests::a","exec_time":0.003}"#.to_owned(),
-            r#"{"type":"test","event":"started","name":"p::p$tests::b"}"#.to_owned(),
-            suite("ok"),
-        ] {
-            s.read(&l);
-        }
-        assert_eq!(
-            s.inventory(),
-            None,
-            "b started and never ended, so a list must say what ran"
-        );
-    }
-}
-
-#[cfg(test)]
-mod doubt_tests {
-    use super::*;
-
-    const SUITE_START: &str = r#"{"type":"suite","event":"started","test_count":2,"nextest":{"crate":"p","test_binary":"p","kind":"lib"}}"#;
-    const SUITE_OK: &str =
-        r#"{"type":"suite","event":"ok","nextest":{"crate":"p","test_binary":"p","kind":"lib"}}"#;
-
-    fn read(lines: &[&str]) -> Stream {
-        let mut s = Stream::default();
-        for l in lines {
-            s.read(l);
-        }
-        s
-    }
-
-    #[test]
-    fn a_start_with_no_name_leaves_the_stream_in_doubt() {
-        let s = read(&[
-            SUITE_START,
-            r#"{"type":"test","event":"started"}"#,
-            r#"{"type":"test","event":"ok","name":"p::p$tests::a","exec_time":0.003}"#,
-            SUITE_OK,
-        ]);
-        assert_eq!(s.inventory(), None, "a case nobody can name may be missing");
-    }
-
-    #[test]
-    fn two_starts_of_one_name_need_two_ends() {
-        // A library and a binary that share a prefix start cases of one event name.
-        let s = read(&[
-            SUITE_START,
-            r#"{"type":"test","event":"started","name":"p::p$tests::a"}"#,
-            r#"{"type":"test","event":"started","name":"p::p$tests::a"}"#,
-            r#"{"type":"test","event":"ok","name":"p::p$tests::a","exec_time":0.003}"#,
-            SUITE_OK,
-        ]);
-        assert_eq!(s.inventory(), None, "one of the two never ended");
-    }
-}
+mod tests;

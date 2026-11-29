@@ -1,7 +1,9 @@
 //! nextest's list document: the cases the target selects.
 
 use crate::case::CaseId;
+use serde::{Deserialize, Deserializer, de};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What one list gives.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -16,23 +18,28 @@ pub struct Listed {
 /// case never judged: every suite is `listed` with its cases or `skipped` without them, every case
 /// `matches` or `mismatch`, and the cases add up to the list's own `test-count`.
 pub fn parse(text: &str) -> Result<Listed, String> {
-    let doc: Value =
-        serde_json::from_str(text.trim()).map_err(|e| format!("the list is not JSON: {e}"))?;
-    let suites = doc
-        .get("rust-suites")
-        .and_then(Value::as_object)
-        .ok_or("the list has no `rust-suites`")?;
+    let doc: List = serde_json::from_str(text.trim())
+        .map_err(|e| format!("the list is not valid JSON evidence: {e}"))?;
+    let suites = doc.suites.ok_or("the list has no `rust-suites`")?;
     let mut out = Listed::default();
-    for suite in suites.values() {
+    let mut ids = BTreeSet::new();
+    for suite in suites.0.values() {
         let id = suite
-            .get("binary-id")
-            .and_then(Value::as_str)
+            .id
+            .as_deref()
             .filter(|id| !id.is_empty())
             .ok_or("a suite in the list has no `binary-id`")?;
-        match suite.get("status").and_then(Value::as_str) {
+        if !ids.insert(id) {
+            return Err(format!("the list repeats binary ID `{id}`"));
+        }
+        match suite.status.as_deref() {
             Some("listed") => cases(suite, id, &mut out)?,
             // A test program the filter left out is not run to list it.
-            Some("skipped") => {}
+            Some("skipped")
+                if suite
+                    .testcases
+                    .as_ref()
+                    .is_none_or(|cases| cases.0.is_empty()) => {}
             other => {
                 return Err(format!(
                     "suite `{id}` has status {other:?}, not listed or skipped"
@@ -40,10 +47,7 @@ pub fn parse(text: &str) -> Result<Listed, String> {
             }
         }
     }
-    let count = doc
-        .get("test-count")
-        .and_then(Value::as_u64)
-        .ok_or("the list has no `test-count`")?;
+    let count = doc.count.ok_or("the list has no `test-count`")?;
     if usize::try_from(count).ok() != Some(out.all.len()) {
         return Err(format!(
             "the list says {count} cases but holds {}",
@@ -53,12 +57,12 @@ pub fn parse(text: &str) -> Result<Listed, String> {
     Ok(out)
 }
 
-fn cases(suite: &Value, id: &str, out: &mut Listed) -> Result<(), String> {
+fn cases(suite: &Suite, id: &str, out: &mut Listed) -> Result<(), String> {
     let cases = suite
-        .get("testcases")
-        .and_then(Value::as_object)
+        .testcases
+        .as_ref()
         .ok_or_else(|| format!("suite `{id}` is listed but has no `testcases`"))?;
-    for (name, case) in cases {
+    for (name, case) in &cases.0 {
         let case_id = CaseId(format!("{id} {name}"));
         match case.pointer("/filter-match/status").and_then(Value::as_str) {
             Some("matches") => out.selected.push(case_id.clone()),
@@ -72,6 +76,53 @@ fn cases(suite: &Value, id: &str, out: &mut Listed) -> Result<(), String> {
         out.all.push(case_id);
     }
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct List {
+    #[serde(rename = "rust-suites")]
+    suites: Option<Unique<Suite>>,
+    #[serde(rename = "test-count")]
+    count: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Suite {
+    #[serde(rename = "binary-id")]
+    id: Option<String>,
+    status: Option<String>,
+    testcases: Option<Unique<Value>>,
+}
+
+/// JSON objects carrying private IDs must never let a repeated key replace its first value.
+struct Unique<T>(BTreeMap<String, T>);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Unique<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visit<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> de::Visitor<'de> for Visit<T> {
+            type Value = Unique<T>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an object whose keys are unique")
+            }
+
+            fn visit_map<M: de::MapAccess<'de>>(
+                self,
+                mut input: M,
+            ) -> Result<Self::Value, M::Error> {
+                let mut entries = BTreeMap::new();
+                while let Some((key, value)) = input.next_entry::<String, T>()? {
+                    if entries.contains_key(&key) {
+                        return Err(de::Error::custom(format!("repeated key `{key}`")));
+                    }
+                    entries.insert(key, value);
+                }
+                Ok(Unique(entries))
+            }
+        }
+        deserializer.deserialize_map(Visit(std::marker::PhantomData))
+    }
 }
 
 #[cfg(test)]
@@ -96,6 +147,19 @@ mod tests {
         let ids: Vec<&str> = l.selected.iter().map(|c| c.0.as_str()).collect();
         assert_eq!(ids, ["probe-pkg tests::fast", "probe-pkg::my_it it_works"]);
         assert_eq!(l.all.len(), 3);
+    }
+
+    #[test]
+    fn a_duplicate_json_key_does_not_replace_a_case() {
+        let text = LIST.replace(
+            r#""it_works":{"kind":"test","ignored":false,"filter-match":{"status":"matches"}}"#,
+            r#""it_works":{},"it_works":{"kind":"test","ignored":false,"filter-match":{"status":"matches"}}"#,
+        );
+        assert!(
+            parse(&text)
+                .expect_err("repeated case")
+                .contains("repeated key")
+        );
     }
 
     #[test]

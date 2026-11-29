@@ -47,7 +47,7 @@ fn judge(i: &Inputs<'_>) -> Verdict {
     );
     e.streamed = i.streamed.to_vec();
     e.budget = Some(Duration::from_millis(100));
-    e.over_full = i.over_full;
+    e.pressure = Pressure::Measured(i.over_full);
     decide(&e)
 }
 

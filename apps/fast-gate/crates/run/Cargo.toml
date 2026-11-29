@@ -18,7 +18,6 @@ signal-hook.workspace = true
 strsim.workspace = true
 toml.workspace = true
 
-[dev-dependencies]
 tempfile.workspace = true
 
 [lints]

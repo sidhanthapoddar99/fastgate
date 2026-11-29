@@ -43,39 +43,33 @@ impl<'f> Files<'f> {
         }
     }
 
-    /// Removes what an earlier pass of the target left, so nothing old is read as this pass's.
-    pub fn clear(&self, which: &[&Path]) -> Result<(), String> {
-        which.iter().try_for_each(|p| self.folder.remove(name(p)))
-    }
-
-    /// Writes `text` at `path`, one of these files, as a new file.
+    /// Writes a private input before launching its producer.
     pub fn write(&self, path: &Path, text: &str) -> Result<(), String> {
         self.folder.replace(name(path), text.as_bytes())
     }
 
-    /// The text of `path`, one of these files, `None` when there is none; with `since`, only a
-    /// file a child started then wrote.
-    pub fn read(&self, path: &Path, since: Option<SystemTime>) -> Result<Option<String>, String> {
-        Ok(self
-            .folder
-            .read(name(path), since)?
-            .map(|b| String::from_utf8_lossy(&b).into_owned()))
+    pub fn read(&self, path: &Path, since: SystemTime) -> Result<Option<Vec<u8>>, String> {
+        self.folder.read(name(path), Some(since))
     }
 
-    /// The first line of `cargo nextest --version`, from the run script started at `since`.
-    pub fn version(&self, since: SystemTime) -> Option<String> {
-        self.read(&self.version, Some(since))
-            .ok()??
-            .lines()
+    /// A version is evidence only when both files were produced and agree.
+    pub fn version(&self, since: SystemTime) -> Result<String, String> {
+        let required = |path: &Path| {
+            let bytes = self
+                .read(path, since)?
+                .ok_or_else(|| format!("{} was not written", path.display()))?;
+            String::from_utf8(bytes).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        let status = required(&self.version_status)?;
+        if status.trim() != "0" {
+            return Err(format!("its recorded exit was {:?}", status.trim()));
+        }
+        let text = required(&self.version)?;
+        text.lines()
             .next()
+            .filter(|line| !line.trim().is_empty())
             .map(str::to_owned)
-    }
-
-    /// Whether `cargo nextest --version` ran and failed: the tool is missing or broken. `None`
-    /// when the run script started at `since` never wrote its status, or it cannot be read.
-    pub fn version_failed(&self, since: SystemTime) -> Option<bool> {
-        let text = self.read(&self.version_status, Some(since)).ok()??;
-        Some(text.trim() != "0")
+            .ok_or_else(|| "its version banner was empty".to_owned())
     }
 }
 
@@ -83,7 +77,7 @@ impl<'f> Files<'f> {
 fn name(path: &Path) -> &str {
     path.file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or_default()
+        .expect("a fixed producer file name")
 }
 
 /// The run script: the version in the background, the run, then the run's exit status.
@@ -155,7 +149,7 @@ mod tests {
             version, "cargo-nextest 0.9\n",
             "the version is whole when the script ends"
         );
-        assert_eq!(files.version_failed(since), Some(false));
+        assert_eq!(files.version(since).as_deref(), Ok("cargo-nextest 0.9"));
     }
 
     #[test]
@@ -167,7 +161,7 @@ mod tests {
         let text =
             run_script(&files, &own(&["true"])).replace("'cargo' 'nextest' '--version'", "false");
         sh(&files.run_script, &text);
-        assert_eq!(files.version_failed(since), Some(true));
+        assert!(files.version(since).is_err());
     }
 
     #[test]

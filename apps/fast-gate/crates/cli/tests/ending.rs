@@ -424,3 +424,72 @@ fn git_that_reads_the_commit_never_runs_beside_a_target_with_the_guard_off() {
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     assert_eq!(code(&out), 0, "fast-gate's own git is no leftover: {doc}");
 }
+
+#[test]
+fn the_next_run_sweeps_the_private_output_of_a_killed_run() {
+    let s = Sample::new();
+    let runtime = tempfile::tempdir_in("/dev/shm").expect("private tmpfs runtime");
+    let fastgate = s.home.path().join("fastgate");
+    let marker = s.dir.path().join("producer");
+    let project = s.dir.path().join("producer.toml");
+    std::fs::write(
+        &project,
+        format!(
+            "[target.e]\nrunner = \"command\"\njunit = true\ncommand = [\"sh\", \"-c\", \
+             \"echo raw-producer-output > \\\"$FASTGATE_JUNIT\\\"; printf '%s\\\\n%s\\\\n' \
+             \\\"$$\\\" \\\"$FASTGATE_JUNIT\\\" > '{}'; exec sleep 60\"]\n",
+            marker.display(),
+        ),
+    )
+    .expect("write config");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+        .args(["run", "--config", project.to_str().expect("path")])
+        .current_dir(s.dir.path())
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env("FASTGATE_HOME", &fastgate)
+        .env("FASTGATE_GUARD", "off")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("run");
+    let started = Instant::now();
+    let marker = loop {
+        if let Ok(mark) = std::fs::read_to_string(&marker)
+            && mark.lines().count() == 2
+            && mark.ends_with('\n')
+        {
+            break mark;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "producer didn't start"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let (pid, path) = marker
+        .trim_end()
+        .split_once('\n')
+        .expect("producer and path");
+    let pid = pid.parse().expect("producer pid");
+    let raw = std::path::Path::new(path);
+    let run = raw.ancestors().nth(3).expect("scratch run");
+    let tmp = runtime.path().join("fastgate/scratch");
+    let active = raw.exists() && run.starts_with(&tmp);
+    child.kill().expect("SIGKILL");
+    child.wait().expect("reap run");
+    tidy(pid);
+    assert!(active, "{raw:?} was not in the private runtime scratch");
+    assert!(
+        raw.is_file(),
+        "the process died before it could clean its output"
+    );
+    let out = s.run_env(
+        &["run", "--json"],
+        &[
+            ("XDG_RUNTIME_DIR", runtime.path().to_str().expect("path")),
+            ("FASTGATE_GUARD", "off"),
+        ],
+    );
+    assert_eq!(code(&out), 0, "{}", common::stdout(&out));
+    assert!(!run.exists(), "the next run left {run:?} behind");
+}

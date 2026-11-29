@@ -7,12 +7,12 @@ use crate::process::Ended;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 
 /// The tool could not answer its version: it is missing, or broken.
-pub(super) fn no_tool(ctx: &RunCtx<'_>, exit: Option<i32>) -> Box<Diagnostic> {
+pub(super) fn no_tool(ctx: &RunCtx<'_>, exit: Option<i32>, why: &str) -> Box<Diagnostic> {
     Box::new(
         Diagnostic::error(
             &code::CANNOT_START,
             format!(
-                "target `{}`: `cargo nextest --version` failed or did not run (run exit {exit:?}); see {}",
+                "target `{}`: `cargo nextest --version` could not be verified: {why} (run exit {exit:?}); see {}",
                 ctx.target,
                 ctx.launcher.log_path().display()
             ),

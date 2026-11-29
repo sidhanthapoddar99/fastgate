@@ -4,7 +4,7 @@
 //! of it.
 
 use crate::case::CaseResult;
-use crate::contract::{Listing, RunEnd};
+use crate::contract::{Listing, PriorityRefusal, RunEnd, ToolObservation};
 use fast_gate_diag::Diagnostic;
 use std::time::Duration;
 
@@ -16,6 +16,8 @@ pub struct Evidence {
     pub selection: Listing,
     /// How the run step ended; `None` when it never started.
     pub end: Option<RunEnd>,
+    pub tool: ToolObservation,
+    pub prior_attempts: Vec<PriorityRefusal>,
     /// What the runner streamed as cases ended.
     pub streamed: Vec<CaseResult>,
     /// Every fault of every producer, step and observation, in the order met. A later fault is
@@ -24,8 +26,21 @@ pub struct Evidence {
     /// What the output says that does not change the verdict.
     pub warnings: Vec<Diagnostic>,
     pub budget: Option<Duration>,
-    /// The machine was over-full while the target ran, or its load could not be read.
-    pub over_full: bool,
+    /// The pressure sample for this target. Preparatory steps have no case budget.
+    pub pressure: Pressure,
+}
+
+#[derive(Debug, Clone)]
+pub enum Pressure {
+    NotApplicable,
+    Measured(bool),
+    Unread(Diagnostic),
+}
+
+impl Pressure {
+    pub fn might_be_over_full(&self) -> bool {
+        !matches!(self, Self::NotApplicable | Self::Measured(false))
+    }
 }
 
 impl Evidence {
@@ -40,11 +55,13 @@ impl Evidence {
             target: target.to_owned(),
             selection,
             end,
+            tool: ToolObservation::NotApplicable,
+            prior_attempts: Vec::new(),
             streamed: Vec::new(),
             faults: Vec::new(),
             warnings: Vec::new(),
             budget: None,
-            over_full: false,
+            pressure: Pressure::NotApplicable,
         }
     }
 }

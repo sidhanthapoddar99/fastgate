@@ -92,3 +92,8 @@ fn a_run_exits_with_its_worst_target_and_excuses_only_a_clean_miss() {
         assert_eq!(said, Some(*want), "the diagnostics agree: {statuses:?}");
     }
 }
+
+#[test]
+fn an_empty_target_aggregate_without_a_no_work_reason_cannot_pass() {
+    assert_eq!(exit_of(&[]), 3);
+}

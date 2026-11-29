@@ -36,6 +36,7 @@ pub struct Request<'a> {
     /// Cases to start first, per target.
     pub priorities: &'a BTreeMap<String, Vec<(CaseId, i32)>>,
     pub machine: &'a dyn Machine,
+    pub scratch: &'a crate::folder::Scratch,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,
     /// The most test processes the run asks for.
@@ -82,7 +83,7 @@ impl TargetReport {
 /// The exit of a run: the worst of its targets', so a passing target never excuses another's
 /// fault: 3 when any could not run, else 1 when any failed, else 0.
 pub fn exit_of(targets: &[TargetReport]) -> u8 {
-    targets.iter().map(TargetReport::exit).max().unwrap_or(0)
+    targets.iter().map(TargetReport::exit).max().unwrap_or(3)
 }
 
 /// One step's result.
@@ -96,8 +97,15 @@ pub struct StepReport {
     pub why: Option<String>,
 }
 
+/// A verified plan outcome that allows a run with zero producers to succeed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoWork {
+    EveryChangeIgnored,
+}
+
 /// A whole run's result.
 pub struct Report {
+    pub no_work: Option<NoWork>,
     pub targets: Vec<TargetReport>,
     /// The filter as given, such as `--filter lease`, when the run kept only some cases.
     pub filter: Option<String>,
@@ -108,6 +116,16 @@ pub struct Report {
     pub seen: Seen,
     /// Faults of the run itself, such as running with no queue.
     pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Report {
+    pub fn exit(&self) -> u8 {
+        let diagnostics = fast_gate_diag::exit_code(&self.diagnostics);
+        if self.targets.is_empty() && self.steps.is_empty() && self.no_work.is_some() {
+            return diagnostics;
+        }
+        exit_of(&self.targets).max(diagnostics)
+    }
 }
 
 /// Runs every requested target.
@@ -141,6 +159,7 @@ pub fn run(
     let (queue, width) = (share.queue().to_owned(), share.width());
     drop(share);
     Ok(Report {
+        no_work: None,
         targets,
         filter: req.filter.map(|f| kept_filter(req, f)),
         steps: done.reports,
@@ -153,7 +172,7 @@ pub fn run(
 
 /// The run's filter as the record keeps it, masked with every secret any target or step of the run
 /// is given, because the record outlives the run and the filter's text is the user's own.
-fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
+fn run_redactor(req: &Request<'_>) -> crate::process::redact::Redactor {
     let vars = req
         .config
         .runs
@@ -161,11 +180,11 @@ fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
         .flat_map(|r| &r.env)
         .chain(req.config.steps.values().flat_map(|s| &s.env))
         .map(|(k, v)| (k.as_str(), v.as_str()));
-    crate::process::redact::Redactor::from_process_and(vars).apply(&format!(
-        "{} {}",
-        f.flag(),
-        f.text()
-    ))
+    crate::process::redact::Redactor::from_process_and(vars)
+}
+
+fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
+    run_redactor(req).apply(&format!("{} {}", f.flag(), f.text()))
 }
 
 /// The warning of a run with no machine queue, whose width comes from this machine alone.

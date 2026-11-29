@@ -88,6 +88,7 @@ fn a_list_that_fails_to_build_never_hides_the_crash_or_the_kill_before_it() {
     );
     for (what, run) in [
         ("a crash", "exit 2"),
+        ("an exit 100 without any failed row", "exit 100"),
         ("a kill at the target's cap", "sleep 60"),
     ] {
         let tools = tempfile::tempdir().expect("temp");
@@ -101,7 +102,7 @@ fn a_list_that_fails_to_build_never_hides_the_crash_or_the_kill_before_it() {
             &dir,
             home.path(),
             &["run", "all", "--config", &cfg, "--json"],
-            &[("PATH", &path)],
+            &[("PATH", &path), ("FASTGATE_GUARD", "off")],
         );
         let doc = json(&out);
         assert_eq!(code(&out), 3, "{what} stands beside the failed list: {doc}");
@@ -277,4 +278,181 @@ fn details_only_the_final_report_gives_reach_the_log() {
     let log = std::fs::read_to_string(doc["targets"][0]["log"].as_str().expect("a log"))
         .expect("the log");
     assert!(log.contains("said-only-in-the-report"), "{log}");
+}
+
+const REPORT_ARGUMENT: &str = r#"for arg in "$@"; do
+    case "$arg" in fast-gate:*) dir=$(dirname "${arg#fast-gate:}");; esac
+done
+"#;
+
+const ONE_ROW: &str =
+    r#"<testsuite tests="1"><testcase classname="probe" name="works" time="0.01"/></testsuite>"#;
+const ONE_LIST: &str = r#"{"test-count":1,"rust-suites":{"probe":{"binary-id":"probe","status":"listed","testcases":{"works":{"filter-match":{"status":"matches"}}}}}}"#;
+
+fn with_cargo(body: &str) -> (tempfile::TempDir, tempfile::TempDir, String) {
+    let home = tempfile::tempdir().expect("home");
+    let tools = tempfile::tempdir().expect("tools");
+    let path = stand_in(tools.path(), body);
+    (home, tools, path)
+}
+
+#[test]
+fn a_malformed_report_on_a_missed_target_cannot_hide_behind_its_peer() {
+    let dir = fixture::workspace();
+    let cfg = config(
+        &dir,
+        "broken-report-miss.toml",
+        "[target.all]\nrunner = \"nextest\"\nmanifest = \"../Cargo.toml\"\n\
+         [target.peer]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+    );
+    let (home, _tools, path) = with_cargo(&format!(
+        "{REPORT_ARGUMENT}\n[ \"$1 $2\" = 'nextest run' ] && {{ echo broken > \"$dir/junit.xml\"; exit 4; }}"
+    ));
+    let out = fixture::run(
+        &dir,
+        home.path(),
+        &[
+            "run", "all", "peer", "--config", &cfg, "--filter", "peer", "--json",
+        ],
+        &[("PATH", &path)],
+    );
+    let doc = json(&out);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
+    assert_eq!(doc["targets"][1]["status"], "passed", "{doc}");
+    assert!(doc.to_string().contains("FG6021"), "{doc}");
+}
+
+#[test]
+fn a_list_cannot_supply_the_preceding_runs_missing_report() {
+    let (home, _tools, path) = with_cargo(&format!(
+        "{REPORT_ARGUMENT}\n\
+         [ \"$1 $2\" = 'nextest run' ] && exit 0\n\
+         [ \"$1 $2\" = 'nextest list' ] && {{ printf '%s' '{ONE_ROW}' > \"$dir/junit.xml\"; printf '%s' '{ONE_LIST}'; exit 0; }}"
+    ));
+    let out = fixture::run(
+        &fixture::workspace(),
+        home.path(),
+        &["run", "all", "--json"],
+        &[("PATH", &path)],
+    );
+    let doc = json(&out);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(
+        doc.to_string().contains("the runner wrote no report"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn a_suite_that_announces_two_passes_cannot_pass_with_one_end_and_one_report_row() {
+    let stream = r#"{"type":"suite","event":"started","test_count":2,"nextest":{"crate":"probe","test_binary":"probe","kind":"lib"}}
+{"type":"test","event":"ok","name":"probe::probe$works","exec_time":0.01}
+{"type":"suite","event":"ok","passed":2,"failed":0,"ignored":0,"nextest":{"crate":"probe","test_binary":"probe","kind":"lib"}}"#;
+    let (home, _tools, path) = with_cargo(&format!(
+        "{REPORT_ARGUMENT}\n\
+         [ \"$1 $2\" = 'nextest run' ] && {{ printf '%s' '{ONE_ROW}' > \"$dir/junit.xml\"; printf '%s\\n' '{stream}'; exit 0; }}"
+    ));
+    let out = fixture::run(
+        &fixture::workspace(),
+        home.path(),
+        &["run", "all", "--json"],
+        &[("PATH", &path)],
+    );
+    let doc = json(&out);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("closed with"), "{doc}");
+}
+
+#[test]
+fn a_status_of_zero_without_a_version_banner_cannot_pass() {
+    let (home, _tools, path) = with_cargo("[ \"$1 $2\" = 'nextest --version' ] && exit 0");
+    let out = fixture::run(
+        &fixture::workspace(),
+        home.path(),
+        &["run", "all", "--json"],
+        &[("PATH", &path)],
+    );
+    let doc = json(&out);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(
+        doc.to_string().contains("version banner was empty"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn a_repeated_inventory_id_cannot_reuse_one_passing_row() {
+    let one = r#"{"binary-id":"probe","status":"listed","testcases":{"works":{"filter-match":{"status":"matches"}}}}"#;
+    let list = format!(r#"{{"test-count":2,"rust-suites":{{"probe":{one},"repeat":{one}}}}}"#);
+    let (home, _tools, path) = with_cargo(&format!(
+        "{REPORT_ARGUMENT}\n\
+         [ \"$1 $2\" = 'nextest run' ] && {{ printf '%s' '{ONE_ROW}' > \"$dir/junit.xml\"; exit 0; }}\n\
+         [ \"$1 $2\" = 'nextest list' ] && {{ printf '%s' '{list}'; exit 0; }}"
+    ));
+    let out = fixture::run(
+        &fixture::workspace(),
+        home.path(),
+        &["run", "all", "--json"],
+        &[("PATH", &path)],
+    );
+    let doc = json(&out);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(
+        doc["cases"]["passed"], 1,
+        "the uncontested completion stands: {doc}"
+    );
+    assert!(doc.to_string().contains("repeats binary ID"), "{doc}");
+}
+
+#[test]
+fn a_refused_priority_run_cannot_erase_its_unreadable_version() {
+    let dir = fixture::workspace();
+    let home = tempfile::tempdir().expect("home");
+    let tools = tempfile::tempdir().expect("tools");
+    let seen = tools.path().join("first-version");
+    let warm = fixture::run(&dir, home.path(), &["run", "all", "--json"], &[]);
+    assert_eq!(code(&warm), 0, "{}", stdout(&warm));
+    let w = seen.display();
+    let path = stand_in(
+        tools.path(),
+        &format!(
+            "{REPORT_ARGUMENT}\n\
+         if [ \"$1 $2\" = 'nextest --version' ] && [ ! -f '{w}' ]; then touch '{w}'; exit 0; fi\n\
+         if [ \"$1 $2\" = 'nextest run' ] && grep -q '^priority' \"$dir/nextest-tool.toml\"; then exit 96; fi"
+        ),
+    );
+    let out = fixture::run(
+        &dir,
+        home.path(),
+        &["run", "all", "--json"],
+        &[("PATH", &path)],
+    );
+    let doc = json(&out);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(
+        doc.to_string().contains("version banner was empty"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn the_version_banner_is_masked_in_output_and_files() {
+    let secret = "nextest-session-password";
+    let (home, _tools, path) = with_cargo(
+        "[ \"$1 $2\" = 'nextest --version' ] && { printf 'cargo-nextest %s\\n' \"$FIXTURE_TOKEN\"; exit 0; }",
+    );
+    let out = fixture::run(
+        &fixture::workspace(),
+        home.path(),
+        &["run", "all", "--json"],
+        &[("PATH", &path), ("FIXTURE_TOKEN", secret)],
+    );
+    let doc = json(&out);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["targets"][0]["tool"], "cargo-nextest [redacted]");
+    assert!(
+        holding(home.path(), secret).is_empty(),
+        "raw version retained"
+    );
 }

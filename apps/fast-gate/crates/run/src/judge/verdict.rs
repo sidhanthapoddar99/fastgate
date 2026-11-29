@@ -7,12 +7,13 @@
 //! like any other green run. [`decide`] is the only function that gives a target a status.
 
 use crate::case::{CaseId, CaseResult, Reported};
-use crate::contract::Listing;
-use crate::judge::evidence::Evidence;
+use crate::contract::{Listing, Report, ToolObservation};
+use crate::judge::evidence::{Evidence, Pressure};
 use fast_gate_diag::{Diagnostic, Severity, codes::run as code};
 use faults::{count_faults, end_faults};
 use rows::{by_case, case, rows, stream_agrees};
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A case's judged status. These four, and no `skipped`, because a case either proved something
 /// or it did not.
@@ -98,16 +99,21 @@ pub struct Verdict {
 /// missing, contradictory or unreadable makes the target not run, exit 3.
 pub fn decide(e: &Evidence) -> Verdict {
     let mut diags = e.faults.clone();
+    report_fault(e, &mut diags);
+    attempt_faults(e, &mut diags);
+    if let Pressure::Unread(why) = &e.pressure {
+        diags.push(why.clone());
+    }
     let (cases, skipped) = match &e.selection {
         Listing::Cases(selected) => selected_cases(e, selected, &mut diags),
         Listing::Missed(why) | Listing::Unbuilt(why) => {
             diags.push(why.clone());
             no_rows(e, &mut diags);
-            (Vec::new(), 0)
+            (shown_anyway(e, &mut diags), 0)
         }
         Listing::Unknown(why) => {
             diags.push(why.clone());
-            (shown_anyway(e), 0)
+            (shown_anyway(e, &mut diags), 0)
         }
     };
     count_faults(&e.target, &cases, &mut diags);
@@ -130,7 +136,17 @@ fn selected_cases(
     selected: &[CaseId],
     diags: &mut Vec<Diagnostic>,
 ) -> (Vec<Judged>, usize) {
-    let rows = rows(e, diags);
+    let rows = rows(e);
+    let mut unique = BTreeSet::new();
+    if let Some(id) = selected.iter().find(|id| !unique.insert(*id)) {
+        diags.push(Diagnostic::error(
+            &code::REPORT_DISAGREES,
+            format!(
+                "target `{}`: case `{id}` was selected more than once",
+                e.target
+            ),
+        ));
+    }
     let skipped = rows
         .iter()
         .filter(|r| r.reported == Reported::Skipped && !selected.contains(&r.id))
@@ -141,22 +157,101 @@ fn selected_cases(
     stream_agrees(e, rows, selected, &by_id, diags);
     let cases = selected
         .iter()
-        .map(|id| case(id, by_id.get(id).copied(), e.budget, e.over_full))
+        .filter(|id| unique.remove(*id))
+        .map(|id| {
+            case(
+                id,
+                by_id.get(id).copied(),
+                e.budget,
+                e.pressure.might_be_over_full(),
+            )
+        })
         .collect();
     (cases, skipped)
 }
 
 /// The cases a runner reported while what it selected is not known: they keep their results,
 /// because a failure an agent has already seen must not vanish, but nothing says they were all.
-fn shown_anyway(e: &Evidence) -> Vec<Judged> {
-    let rows = match e.end.as_ref().and_then(|end| end.report.rows()) {
-        Some(rows) => rows,
-        None => &e.streamed,
-    };
-    rows.iter()
-        .filter(|r| r.reported != Reported::Skipped)
-        .map(|r| case(&r.id, Some(r), e.budget, e.over_full))
+fn shown_anyway(e: &Evidence, diags: &mut Vec<Diagnostic>) -> Vec<Judged> {
+    let mut merged: BTreeMap<&CaseId, Vec<&CaseResult>> = BTreeMap::new();
+    for row in rows(e).iter().chain(&e.streamed) {
+        if row.reported != Reported::Skipped && !row.id.0.starts_with('?') {
+            let group = merged.entry(&row.id).or_default();
+            if !group.contains(&row) {
+                group.push(row);
+            }
+        }
+    }
+    merged
+        .into_iter()
+        .filter_map(|(id, group)| {
+            let first = group[0];
+            if group
+                .iter()
+                .any(|row| rows::outcome(row) != rows::outcome(first))
+            {
+                diags.push(Diagnostic::error(
+                    &code::REPORT_DISAGREES,
+                    format!("target `{}`: conflicting results for case `{id}`", e.target),
+                ));
+                return group
+                    .into_iter()
+                    .find(|row| rows::failing(row))
+                    .map(|row| case(id, Some(row), e.budget, e.pressure.might_be_over_full()));
+            }
+            Some(case(
+                id,
+                Some(first),
+                e.budget,
+                e.pressure.might_be_over_full(),
+            ))
+        })
         .collect()
+}
+
+fn attempt_faults(e: &Evidence, diags: &mut Vec<Diagnostic>) {
+    if let ToolObservation::Failed(why) = &e.tool {
+        diags.push(why.clone());
+    }
+    for attempt in &e.prior_attempts {
+        diags.extend(attempt.faults.iter().cloned());
+        if let ToolObservation::Failed(why) = &attempt.tool {
+            diags.push(why.clone());
+        }
+        if attempt.end.exit != Some(96)
+            || attempt.end.killed
+            || !matches!(attempt.end.report, Report::Missing)
+            || !matches!(attempt.tool, ToolObservation::Read(_))
+        {
+            diags.push(Diagnostic::error(
+                &code::EXIT_DISAGREES,
+                format!(
+                    "target `{}`: an earlier attempt was not a clean priority refusal",
+                    e.target
+                ),
+            ));
+        }
+    }
+}
+
+/// Report observation errors apply even when a later producer did not select any case.
+fn report_fault(e: &Evidence, diags: &mut Vec<Diagnostic>) {
+    let Some(end) = &e.end else { return };
+    let why = match &end.report {
+        Report::Read(_) => return,
+        Report::Missing
+            if end.no_cases
+                || (end.exit == Some(101) && matches!(e.selection, Listing::Unbuilt(_))) =>
+        {
+            return;
+        }
+        Report::Missing => "the runner wrote no report".to_owned(),
+        Report::Unreadable(why) => format!("its report could not be read: {why}"),
+    };
+    diags.push(Diagnostic::error(
+        &code::NO_REPORT,
+        format!("target `{}`: {why}", e.target),
+    ));
 }
 
 /// A miss or a failed build ran no case, so any case the runner reported contradicts it.

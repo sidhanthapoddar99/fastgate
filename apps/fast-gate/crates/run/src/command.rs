@@ -5,8 +5,9 @@
 use crate::case::{CaseId, CaseResult, Reported};
 use crate::contract::{
     Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
-    RunEnd, Runner,
+    RunEnd, Runner, ToolObservation,
 };
+use crate::folder::Producer;
 use crate::junit;
 use crate::process::Ended;
 use fast_gate_config::RunKind;
@@ -90,7 +91,8 @@ impl Runner for CommandRunner<'_> {
             }),
             end: Some(ended),
             faults: Vec::new(),
-            tool: None,
+            tool: ToolObservation::NotApplicable,
+            prior_attempts: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -111,7 +113,8 @@ impl CommandRunner<'_> {
         }
         // A fresh path in the target's own folder: no other run reads or writes it, and fast-gate
         // never removes a file it did not name.
-        let path = ctx.folder.path().join(REPORT);
+        let producer = Producer::create(ctx.scratch, ctx.launcher)?;
+        let path = producer.folder.path().join(REPORT);
         let shown = path.to_string_lossy().into_owned();
         let argv: Vec<String> = self
             .argv
@@ -123,9 +126,15 @@ impl CommandRunner<'_> {
         let ended = ctx
             .launcher
             .run(&argv, &env, ctx.target_cap(), &mut |_| true)?;
-        let kept = junit::read_kept(ctx.folder, REPORT, since, &|xml| {
-            ctx.launcher.redact_xml(xml)
-        });
+        ctx.launcher.freeze();
+        let kept = junit::read_copy(
+            &producer.folder,
+            REPORT,
+            since,
+            ctx.folder,
+            REPORT,
+            &|xml| ctx.launcher.redact_xml(xml),
+        );
         let report = match kept {
             Ok(Some(rows)) => Report::Read(rows),
             Ok(None) => Report::Missing,
@@ -174,7 +183,7 @@ pub fn whole_end(id: &str, ended: &Ended) -> RunEnd {
         exit: ended.exit,
         killed: ended.killed,
         report: Report::Read(vec![whole]),
-        crashed: false,
+        crashed: ended.exit.is_none() && !ended.killed,
         no_cases: false,
     }
 }

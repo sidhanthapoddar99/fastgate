@@ -4,6 +4,7 @@
 use super::load_args::{self, BUDGET_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args};
 use crate::frame::spec::EnvVar;
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
+use crate::frame::usage_error::quote;
 use crate::runview::output::{self, Shown};
 use crate::runview::progress::Progress;
 use crate::runview::{self, Picked, record};
@@ -12,10 +13,9 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_home::{Area, Home, ProjectId};
+use fast_gate_run::contract::Filter;
 use fast_gate_run::guard::{GUARD_ENV, Guard};
 use fast_gate_run::machine::NoQueue;
-use crate::frame::usage_error::quote;
-use fast_gate_run::contract::Filter;
 use fast_gate_run::session::{self, Report, Request};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -57,10 +57,22 @@ pub const SPEC: Spec = Spec {
         ],
         related: &["plan", "times"],
         exit_codes: &[
-            (0, "every selected case passed within its budget, or every changed path is ignored"),
-            (1, "a case failed, ran over its budget, or a target's build failed"),
-            (2, "a config error, an unknown target or ref, or a --filter or --case that matches no case"),
-            (3, "a selected case has no result, a report is missing, a case is unjudged, or nothing changed"),
+            (
+                0,
+                "every selected case passed within its budget, or every changed path is ignored",
+            ),
+            (
+                1,
+                "a case failed, ran over its budget, or a target's build failed",
+            ),
+            (
+                2,
+                "a config error, an unknown target or ref, or a --filter or --case that matches no case",
+            ),
+            (
+                3,
+                "a selected case has no result, a report is missing, a case is unjudged, or nothing changed",
+            ),
         ],
         schema: Some(include_str!("../../../../schemas/commands/run.json")),
         env: None,
@@ -144,6 +156,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let run_dir = run_dir(&home, &project, &run_id)?;
     let mut diags = loaded.warnings.clone();
     diags.extend(home.warnings().iter().cloned());
+    let scratch = fast_gate_run::folder::Scratch::start(home.root(), &run_id, &mut diags)?;
     let report = match runview::nothing_to_run(&picked) {
         Some(why) => runview::early(&picked, why, &mut diags),
         None => {
@@ -153,13 +166,26 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
                 project: &project,
                 run_id: &run_id,
                 run_dir: &run_dir,
+                scratch: &scratch,
             };
             let mut progress = Progress::new(ctx.json, quiet);
-            targets(&run, &picked, filter.as_ref(), guard, &mut progress, &mut diags)?
+            targets(
+                &run,
+                &picked,
+                filter.as_ref(),
+                guard,
+                &mut progress,
+                &mut diags,
+            )?
         }
     };
     diags.extend(report.diagnostics.iter().cloned());
-    diags.extend(report.targets.iter().flat_map(|t| t.diagnostics.iter().cloned()));
+    diags.extend(
+        report
+            .targets
+            .iter()
+            .flat_map(|t| t.diagnostics.iter().cloned()),
+    );
     let shown = Shown {
         picked: &picked,
         report: &report,
@@ -177,7 +203,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 
 /// The run's exit from its targets alone, the worst of them, which the diagnostics can only raise.
 fn worst(report: &Report) -> Exit {
-    match session::exit_of(&report.targets) {
+    match report.exit() {
         0 => Exit::Passed,
         1 => Exit::Failed,
         2 => Exit::Usage,
@@ -192,6 +218,7 @@ struct Started<'a> {
     project: &'a ProjectId,
     run_id: &'a str,
     run_dir: &'a Path,
+    scratch: &'a fast_gate_run::folder::Scratch,
 }
 
 /// Runs the picked targets and keeps the run in the store. The slow-first order only saves time,
@@ -223,6 +250,7 @@ fn targets(
         filter,
         priorities: &priorities,
         machine: &NoQueue,
+        scratch: run.scratch,
         threads: u32::MAX,
         guard,
     };
@@ -271,7 +299,10 @@ fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<PathBuf, Fa
     std::fs::create_dir(&dir).map_err(|e| {
         Diagnostic::error(
             &code::CANNOT_START,
-            format!("the run's folder {} could not be made its own: {e}", dir.display()),
+            format!(
+                "the run's folder {} could not be made its own: {e}",
+                dir.display()
+            ),
         )
     })?;
     Ok(dir)
@@ -279,7 +310,9 @@ fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<PathBuf, Fa
 
 /// A run ID no other run takes: the start time in milliseconds and this process's ID.
 fn new_run_id() -> String {
-    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
     format!("{ms}-{}", std::process::id())
 }
 
@@ -294,7 +327,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod run_dir_tests {
     #[test]
@@ -306,7 +338,13 @@ mod run_dir_tests {
         };
         let home = fast_gate_home::Home::open(&located).expect("home");
         let project = fast_gate_home::ProjectId::explicit("p").expect("id");
-        assert!(super::run_dir(&home, &project, "1-2").is_ok(), "the first claim");
-        assert!(super::run_dir(&home, &project, "1-2").is_err(), "a second claim of one folder");
+        assert!(
+            super::run_dir(&home, &project, "1-2").is_ok(),
+            "the first claim"
+        );
+        assert!(
+            super::run_dir(&home, &project, "1-2").is_err(),
+            "a second claim of one folder"
+        );
     }
 }

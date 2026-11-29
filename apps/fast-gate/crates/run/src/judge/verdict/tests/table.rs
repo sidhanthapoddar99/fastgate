@@ -158,14 +158,17 @@ fn oracle(end: End, rows: Rows, sel: Sel, streamed: Streamed, fault: bool) -> u8
         }
         Sel::Empty => {
             let clean = end != End::Never
-                && rows == Rows::Empty
+                && (rows == Rows::Empty || (rows == Rows::Missing && end == End::NoCases))
                 && streamed == Streamed::Nothing
                 && matches!(end, End::Clean | End::NoCases);
             if clean { 1 } else { 3 }
         }
         Sel::Missed | Sel::Unbuilt => {
-            let ran_nothing = !any_rows && streamed == Streamed::Nothing;
-            let end_agrees = sel == Sel::Unbuilt || !matches!(end, End::Failing);
+            let report_agrees = end == End::Never
+                || rows == Rows::Empty
+                || (rows == Rows::Missing && end == End::NoCases);
+            let ran_nothing = report_agrees && !any_rows && streamed == Streamed::Nothing;
+            let end_agrees = end != End::Failing;
             match (ran_nothing && end_agrees, sel) {
                 (false, _) => 3,
                 (true, Sel::Missed) => 2,
@@ -227,4 +230,33 @@ fn every_state_of_the_evidence_gives_the_verdict_the_rule_names() {
         ],
         "only clean evidence of every case passing passes"
     );
+}
+
+#[test]
+fn each_observation_failure_precludes_a_pass() {
+    for name in [
+        "report",
+        "list",
+        "inventory",
+        "version",
+        "version status",
+        "pressure",
+        "process scan",
+        "config",
+    ] {
+        let mut e = evidence(End::Clean, Rows::AllPass, Sel::Two, Streamed::Agrees, false);
+        let why = Diagnostic::error(&code::NOT_RUN, format!("could not read {name}"));
+        match name {
+            "report" => e.end.as_mut().expect("end").report = Report::Unreadable(name.to_owned()),
+            "list" | "inventory" | "config" => e.selection = Listing::Unknown(why),
+            "pressure" => e.pressure = Pressure::Unread(why),
+            "version" | "version status" => e.tool = ToolObservation::Failed(why),
+            _ => e.faults.push(why),
+        }
+        assert_eq!(
+            fast_gate_diag::exit_code(&decide(&e).diagnostics),
+            3,
+            "{name}"
+        );
+    }
 }

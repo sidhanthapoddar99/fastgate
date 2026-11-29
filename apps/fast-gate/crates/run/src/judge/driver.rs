@@ -5,7 +5,7 @@
 
 use crate::case::{CaseId, CaseResult};
 use crate::contract::{Filter, Grain, Listing, ResultSink, RunCtx, RunEnd, Runner};
-use crate::judge::evidence::Evidence;
+use crate::judge::evidence::{Evidence, Pressure};
 use crate::process::Launcher;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 
@@ -73,18 +73,21 @@ pub fn drive<R: Runner>(
         executed.inventory,
         executed.end.as_ref(),
     );
+    let tool = executed.tool.shown();
     Driven {
         evidence: Evidence {
             target: ctx.target.to_owned(),
             selection,
             end: executed.end,
+            tool: executed.tool,
+            prior_attempts: executed.prior_attempts,
             streamed: sink.results,
             faults: executed.faults,
             warnings: executed.warnings,
             budget: ctx.run.budget,
-            over_full: false,
+            pressure: Pressure::NotApplicable,
         },
-        tool: executed.tool,
+        tool,
         filterable: caps.filter,
     }
 }
@@ -92,7 +95,9 @@ pub fn drive<R: Runner>(
 /// A runner that lists only the whole command learns its cases from its report, so every case in
 /// the report is selected and judged, apart from skipped ones, which prove nothing.
 fn extend_from_report(selected: &mut Vec<CaseId>, end: Option<&RunEnd>) {
-    let rows = end.and_then(|e| e.report.rows()).unwrap_or_default();
+    let Some(crate::contract::Report::Read(rows)) = end.map(|end| &end.report) else {
+        return;
+    };
     for r in rows {
         if r.reported != crate::case::Reported::Skipped && !selected.contains(&r.id) {
             selected.push(r.id.clone());

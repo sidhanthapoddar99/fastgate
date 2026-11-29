@@ -75,27 +75,35 @@ impl CaseResult {
     pub fn log_block(&self) -> String {
         let mut text = format!("---- {} ({:?}) ----", self.id, self.reported);
         for part in [self.message.as_deref().unwrap_or_default(), &self.output] {
-            if !part.trim().is_empty() {
+            if !part.is_empty() {
                 text.push('\n');
-                text.push_str(part.trim_end());
+                text.push_str(part);
             }
         }
         text
     }
 
-    /// The block for the log with only the parts `logged` does not already hold, as when the final
-    /// report gives a message or output the stream did not; `None` when it holds them all.
-    pub fn details_beyond(&self, logged: &str) -> Option<String> {
+    /// Adds report fields that were not present as complete fields in the stream.
+    pub fn details_beyond(&self, logged: &Self) -> Option<String> {
         let mut text = format!(
             "---- {} ({:?}, from the final report) ----",
             self.id, self.reported
         );
         let mut added = false;
-        for part in [self.message.as_deref().unwrap_or_default(), &self.output] {
-            let part = part.trim_end();
-            if !part.trim().is_empty() && !logged.contains(part) {
-                text.push('\n');
-                text.push_str(part);
+        for (label, current, prior) in [
+            (
+                "message",
+                self.message.as_deref(),
+                logged.message.as_deref(),
+            ),
+            (
+                "output",
+                Some(self.output.as_str()),
+                Some(logged.output.as_str()),
+            ),
+        ] {
+            if let Some(part) = current.filter(|part| !part.is_empty() && Some(*part) != prior) {
+                text.push_str(&format!("\nReport {label}:\n{part}"));
                 added = true;
             }
         }
@@ -119,5 +127,24 @@ fn ms<S: serde::Serializer>(d: &Option<Duration>, s: S) -> Result<S::Ok, S::Erro
     match d {
         Some(d) => s.serialize_f64(d.as_secs_f64() * 1000.0),
         None => s.serialize_none(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_message_matching_a_heading_or_stream_output_is_still_shown() {
+        let mut streamed =
+            CaseResult::new(CaseId("runner same-text".into()), Reported::Failed, None);
+        streamed.output = "other text includes same-text".to_owned();
+        let mut report = streamed.clone();
+        report.message = Some("same-text".to_owned());
+        let added = report
+            .details_beyond(&streamed)
+            .expect("the missing message");
+        assert!(added.contains("Report message:\nsame-text"));
+        assert!(!added.contains("Report output:"));
     }
 }

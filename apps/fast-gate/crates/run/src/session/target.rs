@@ -7,7 +7,7 @@ use crate::command::CommandRunner;
 use crate::contract::RunCtx;
 use crate::driver::{self, Driven, Event};
 use crate::folder::Folder;
-use crate::judge::evidence::Evidence;
+use crate::judge::evidence::{Evidence, Pressure};
 use crate::judge::mask;
 use crate::machine::LoadWatch;
 use crate::nextest::NextestRunner;
@@ -46,6 +46,7 @@ pub fn run(
         target: t.name,
         run: t.run,
         folder: &folder,
+        scratch: req.scratch,
         width: t.width,
         priorities: req.priorities.get(t.name).unwrap_or(&none),
         launcher: &launcher,
@@ -54,13 +55,16 @@ pub fn run(
     watch.begin_window();
     let started = Instant::now();
     let driven = drive(req, &ctx, progress);
-    // A window whose load could not be read may have been over-full, so a slow case in it is
-    // judged as on an over-full machine: never failed on a guess.
-    let over_full = watch.window().busy_or_unknown();
     let finished = launcher.finish();
     let wall = started.elapsed();
     let mut evidence = driven.evidence;
-    evidence.over_full = over_full;
+    evidence.pressure = match watch.window().pressure() {
+        Ok(over_full) => Pressure::Measured(over_full),
+        Err(why) => Pressure::Unread(Diagnostic::error(
+            &code::NOT_RUN,
+            format!("target `{}`: {why}", t.name),
+        )),
+    };
     evidence.faults.extend(finished.faults);
     evidence
         .faults
@@ -97,7 +101,8 @@ fn launcher(
     let folder = Folder::claim(&req.dir.join(t.name))
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
     let slice = t.slice.map(|s| s.target(t.index));
-    let launcher = Launcher::new(req.root, &t.run.wrap, &t.run.env, log, slice)?;
+    let launcher = Launcher::new(req.root, &t.run.wrap, &t.run.env, log, slice)?
+        .with_redactor(super::run_redactor(req));
     Ok((folder, launcher))
 }
 

@@ -6,7 +6,7 @@
 use crate::case::CaseId;
 use crate::verdict::Verdict;
 use fast_gate_diag::Diagnostic;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `v` with `redact` applied to everything it shows.
 pub fn shown(mut v: Verdict, redact: &dyn Fn(&str) -> String) -> Verdict {
@@ -45,19 +45,27 @@ fn shown_ids<'a>(
             group.push(id);
         }
     }
-    for group in meeting.values_mut() {
+    let mut reserved: BTreeSet<String> = masked.iter().cloned().collect();
+    let mut display = BTreeMap::new();
+    for (masked, mut group) in meeting {
         group.sort();
-    }
-    ids.iter()
-        .zip(&masked)
-        .map(|(id, m)| match &meeting[m.as_str()][..] {
-            [_] => CaseId(m.clone()),
-            group => {
-                let place = group.iter().position(|g| g == id).unwrap_or(0) + 1;
-                CaseId(format!("{m} #{place}"))
+        if let [id] = group.as_slice() {
+            display.insert(*id, CaseId(masked.to_owned()));
+            continue;
+        }
+        let mut suffix = 1;
+        for id in group {
+            loop {
+                let candidate = format!("{masked} #{suffix}");
+                suffix += 1;
+                if reserved.insert(candidate.clone()) {
+                    display.insert(id, CaseId(candidate));
+                    break;
+                }
             }
-        })
-        .collect()
+        }
+    }
+    ids.iter().map(|id| display[id].clone()).collect()
 }
 
 #[cfg(test)]

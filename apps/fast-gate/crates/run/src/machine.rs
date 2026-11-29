@@ -94,21 +94,21 @@ pub struct Seen {
 }
 
 impl Seen {
-    /// Whether the machine was over-full, or could not be seen well enough to say it was not.
-    pub fn busy_or_unknown(&self) -> bool {
-        self.over_full || self.unread
+    pub fn pressure(self) -> Result<bool, &'static str> {
+        if self.unread {
+            Err("the target's machine pressure could not be read for its whole window")
+        } else {
+            Ok(self.over_full)
+        }
     }
 }
 
-/// The watch's two records, and which window is current: a sample begun in one window counts for
-/// that window alone, so one that ends after the next target's window began adds to the run's
-/// record and never to the new window's.
+/// The watch's two records. Sampling and resetting them share one lock, so the final
+/// snapshot includes every sample that began in the target's window.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Records {
     run: Seen,
-    window: Seen,
-    /// Raised each time a window begins.
-    generation: u64,
+    window: Option<Seen>,
 }
 
 impl LoadWatch {
@@ -138,8 +138,11 @@ impl LoadWatch {
 
     /// What the current target's window has seen, with a sample taken now.
     pub fn window(&self) -> Seen {
-        record(&self.seen);
-        self.seen.lock().map_or(UNREAD, |s| s.window)
+        let Ok(mut seen) = self.seen.lock() else {
+            return UNREAD;
+        };
+        add_sample(&mut seen, sample());
+        seen.window.take().unwrap_or(UNREAD)
     }
 
     /// What has been seen so far in the whole run.
@@ -169,38 +172,41 @@ const UNREAD: Seen = Seen {
 /// is, and the next look at it says nothing is known.
 fn forget_window(seen: &Mutex<Records>) {
     if let Ok(mut s) = seen.lock() {
-        s.window = Seen::default();
-        s.generation += 1;
+        s.window = Some(Seen::default());
     }
 }
 
-/// Takes one sample and adds it to the run's record, and to the window's when no new window began
-/// while it was taken.
+/// The read and its commit hold the same lock as the window's final snapshot.
 fn record(seen: &Mutex<Records>) {
-    let Ok(generation) = seen.lock().map(|s| s.generation) else {
-        return;
-    };
-    let cpus = std::thread::available_parallelism().map(|n| n.get() as f64);
-    let load = match (loadavg(), cpus) {
-        (Some(l), Ok(c)) => Some(l / c),
-        _ => None,
-    };
-    let memory = available_memory_share();
-    let (cpu, mem) = (pressure("cpu", "some"), pressure("memory", "full"));
-    let unread = load.is_none() || memory.is_none() || cpu.is_err() || mem.is_err();
-    let over = over_full(load, memory, cpu.unwrap_or(None), mem.unwrap_or(None));
-    add(seen, generation, load, over, unread);
+    record_sample(seen, sample);
 }
 
-/// Adds one sample, begun in window `generation`, to the records.
-fn add(seen: &Mutex<Records>, generation: u64, load: Option<f64>, over: bool, unread: bool) {
+fn record_sample(seen: &Mutex<Records>, read: impl FnOnce() -> Result<(f64, bool), ()>) {
     let Ok(mut s) = seen.lock() else {
         return;
     };
+    add_sample(&mut s, read());
+}
+
+fn add_sample(s: &mut Records, value: Result<(f64, bool), ()>) {
+    let (load, over, unread) = match value {
+        Ok((load, over)) => (Some(load), over, false),
+        Err(()) => (None, false, true),
+    };
     take(&mut s.run, load, over, unread);
-    if s.generation == generation {
-        take(&mut s.window, load, over, unread);
+    if let Some(window) = &mut s.window {
+        take(window, load, over, unread);
     }
+}
+
+fn sample() -> Result<(f64, bool), ()> {
+    let cpus = std::thread::available_parallelism().map_err(|_| ())?.get() as f64;
+    let load = loadavg().ok_or(())? / cpus;
+    let memory = available_memory_share().ok_or(())?;
+    let cpu = pressure("cpu", "some")?;
+    let mem = pressure("memory", "full")?;
+    let over = over_full(Some(load), Some(memory), cpu, mem);
+    Ok((load, over))
 }
 
 fn take(r: &mut Seen, load: Option<f64>, over: bool, unread: bool) {
