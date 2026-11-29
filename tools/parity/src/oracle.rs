@@ -1,24 +1,22 @@
-//! Studio's own selection, run through `studio-oracle.sh`.
+//! Studio's own selection. Each case gets fresh pipes and an independently supervised writer.
 
-use crate::reference;
 use crate::studio::isolated;
+use fast_gate_lint::{ProcessFailure, parse::Output, run_command_limited};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
-use std::fs::File;
-use std::path::Path;
-use std::process::Command;
+use std::io::{Seek, Write};
+use std::path::{Component, Path};
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
-/// Which case of the selection an answer came from. fast-gate's outcomes map onto the same words.
+mod protocol;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Status {
     Selected,
-    /// A path had no owner, so every default target runs.
     Unowned,
-    /// The change reached no target, so every default target runs.
     NoReach,
-    /// Only ignored paths changed: nothing runs.
     Docs,
-    /// Nothing changed.
     Empty,
 }
 
@@ -29,222 +27,264 @@ pub struct Answer {
 }
 
 const ORACLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/studio-oracle.sh");
+const LIMIT: usize = 1024 * 1024 - 1;
+const DEADLINE: Duration = Duration::from_secs(120);
 
-fn parse(line: &str) -> Answer {
-    let (status, rest) = line.split_once('\t').unwrap_or((line, ""));
-    let status = match status {
-        "selected" => Status::Selected,
-        "unowned" => Status::Unowned,
-        "noreach" => Status::NoReach,
-        "docs" => Status::Docs,
-        "empty" => Status::Empty,
-        _ => panic!("the oracle returned an unknown selection status"),
-    };
-    Answer {
-        status,
-        targets: rest
-            .split(' ')
-            .filter(|t| !t.is_empty())
-            .map(String::from)
-            .collect(),
+struct Oracle(tempfile::TempDir);
+
+impl Oracle {
+    fn new() -> Self {
+        Self(tempfile::tempdir().expect("a temporary folder"))
+    }
+
+    fn command(&self, args: &[&OsStr]) -> Command {
+        let home = self.0.path();
+        let mut command = isolated("bash", home);
+        command
+            .arg(ORACLE)
+            .args(args)
+            .current_dir(home)
+            .env("TMPDIR", home);
+        command
+    }
+
+    fn run(
+        &self,
+        args: &[&OsStr],
+        paths: &[String],
+        case: usize,
+        limit: Duration,
+    ) -> Result<Output, String> {
+        let mut command = self.command(args);
+        let stdin = case_input(self.0.path(), paths)
+            .map_err(|_| format!("Studio oracle case {case} could not prepare its input"))?;
+        command.stdin(stdin);
+        run_command_limited(&mut command, limit, LIMIT).map_err(|error| {
+            let reason = match error {
+                ProcessFailure::Start(_) => "could not start",
+                ProcessFailure::Timeout(_) => "passed its deadline",
+                ProcessFailure::Incomplete(_) => "did not return bounded, complete output",
+            };
+            format!("Studio oracle case {case} {reason}")
+        })
     }
 }
 
-fn oracle(args: &[&OsStr]) -> String {
-    let home = tempfile::tempdir().expect("a temporary folder");
-    let (mut command, _capture) = oracle_command(home.path(), args);
-    reference::run(&mut command, "Studio selection oracle", 0)
-        .unwrap_or_else(|error| panic!("{error}"))
-        .stdout
+fn case_input(home: &Path, paths: &[String]) -> std::io::Result<Stdio> {
+    if paths.is_empty() {
+        return Ok(Stdio::null());
+    }
+    let mut file = tempfile::tempfile_in(home)?;
+    for path in paths {
+        file.write_all(path.as_bytes())?;
+        file.write_all(b"\0")?;
+    }
+    file.rewind()?;
+    Ok(file.into())
 }
 
-// The shell opens and unlinks these files before it captures any tool output, so no exit
-// can leave a named file containing a raw stream. The Rust caller keeps the files alive.
-fn oracle_command(home: &Path, args: &[&OsStr]) -> (Command, [File; 2]) {
-    let files = ["oracle-out", "oracle-err"]
-        .map(|name| File::create_new(home.join(name)).expect("a private capture"));
-    let mut command = isolated("bash", home);
-    command
-        .arg(ORACLE)
-        .args(args)
-        .current_dir(home)
-        .env("TMPDIR", home)
-        .env("FASTGATE_ORACLE_HANDOFF", home);
-    (command, files)
+fn or_stop<T>(result: Result<T, String>) -> T {
+    result.unwrap_or_else(|why| panic!("{why}"))
 }
 
-/// Studio's answer for each case, in order. A path holding a tab or a newline cannot be passed to
-/// the oracle, so it fails the check instead of being split.
+fn invoke_cases<T>(
+    leading: &[&OsStr],
+    cases: &[Vec<String>],
+    parse: impl Fn(Output, usize) -> Result<T, String>,
+) -> Vec<T> {
+    let oracle = Oracle::new();
+    cases
+        .iter()
+        .enumerate()
+        .map(|(index, paths)| {
+            let case = index + 1;
+            assert!(
+                paths.iter().all(|p| !p.contains(['\t', '\r', '\n', '\0'])),
+                "Studio oracle case {case} has an invalid input path"
+            );
+            let output = or_stop(oracle.run(leading, paths, case, DEADLINE));
+            or_stop(parse(output, case))
+        })
+        .collect()
+}
+
+/// Studio's test selection for each case, in order.
 pub fn run_cases(studio: &Path, cases: &[Vec<String>]) -> Vec<Answer> {
     run_cases_with(studio, None, cases)
 }
 
-/// As [`run_cases`], sourcing `targets` instead of the checkout's own targets.sh when one is given.
+/// As [run_cases], sourcing a replacement targets.sh when one is supplied.
 pub fn run_cases_with(studio: &Path, targets: Option<&Path>, cases: &[Vec<String>]) -> Vec<Answer> {
-    let dir = tempfile::tempdir().expect("a temporary folder");
-    let file = dir.path().join("cases.txt");
-    let mut text = String::new();
-    for case in cases {
-        for p in case {
-            assert!(
-                !p.contains(['\t', '\n']),
-                "the oracle cannot take a path containing a tab or line break"
-            );
-        }
-        text.push_str(&case.join("\t"));
-        text.push('\n');
-    }
-    std::fs::write(&file, text).expect("the cases file is written");
-    let mut args: Vec<&std::ffi::OsStr> = Vec::new();
+    let mut args = Vec::new();
     if let Some(t) = targets {
         args.extend(["--targets".as_ref(), t.as_os_str()]);
     }
-    args.extend([studio.as_os_str(), file.as_os_str()]);
-    let out = oracle(&args);
-    let answers: Vec<Answer> = out.lines().map(parse).collect();
-    assert_eq!(answers.len(), cases.len(), "the oracle answered every case");
-    answers
+    args.extend(["--tests".as_ref(), studio.as_os_str()]);
+    invoke_cases(&args, cases, |output, case| {
+        protocol::tests(&output, case, false).map(|(answer, _)| answer)
+    })
 }
 
-/// Studio's lint or typecheck selection for each case, in order: the CHECK_UNITS lines the rung
-/// would check, as Studio expands them. A case with no path is the rung's full run.
+/// Selects the Studio check units for the requested rung and cases.
 pub fn run_checks(studio: &Path, rung: &str, cases: &[Vec<String>]) -> Vec<BTreeSet<String>> {
-    let dir = tempfile::tempdir().expect("a temporary folder");
-    let file = dir.path().join("cases.txt");
-    let mut text = String::new();
-    for case in cases {
-        assert!(
-            case.iter().all(|p| !p.contains(['\t', '\n'])),
-            "the oracle cannot take a path containing a tab or line break"
-        );
-        text.push_str(&case.join("\t"));
-        text.push('\n');
-    }
-    std::fs::write(&file, text).expect("the cases file is written");
-    let out = oracle(&[
-        "--checks".as_ref(),
-        rung.as_ref(),
-        studio.as_os_str(),
-        file.as_os_str(),
-    ]);
-    let answers: Vec<BTreeSet<String>> = out.lines().map(parse_checks).collect();
-    assert_eq!(answers.len(), cases.len(), "the oracle answered every case");
-    answers
+    invoke_cases(
+        &["--checks".as_ref(), studio.as_os_str(), rung.as_ref()],
+        cases,
+        |output, case| protocol::checks(&output, case),
+    )
 }
 
-fn parse_checks(line: &str) -> BTreeSet<String> {
-    let mut fields = line.split('\t');
-    assert!(
-        fields.next() == Some("units"),
-        "the oracle returned an unknown check selection status"
-    );
-    fields.filter(|f| !f.is_empty()).map(String::from).collect()
-}
-
-/// Studio's answer in a real git repo, with Studio's own changed_paths, and the paths it counted.
+/// Studio's selection and changed paths in a Git repository.
 pub fn run_repo(studio: &Path, repo: &Path, reference: &str) -> (Answer, Vec<String>) {
-    let out = oracle(&[
-        "--repo".as_ref(),
-        studio.as_os_str(),
-        repo.as_os_str(),
-        reference.as_ref(),
-    ]);
-    let mut lines = out.lines();
-    let answer = parse(lines.next().expect("a case line"));
-    let paths = lines
-        .next()
-        .and_then(|l| l.strip_prefix("paths"))
-        .expect("a paths line")
-        .split('\t')
-        .filter(|p| !p.is_empty())
-        .map(String::from)
-        .collect();
-    (answer, paths)
+    let out = or_stop(Oracle::new().run(
+        &[
+            "--repo".as_ref(),
+            studio.as_os_str(),
+            repo.as_os_str(),
+            reference.as_ref(),
+        ],
+        &[],
+        1,
+        DEADLINE,
+    ));
+    or_stop(protocol::tests(&out, 1, true))
+}
+
+fn path_field(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains(['\r', '\n', '\t'])
+        && Path::new(path)
+            .components()
+            .all(|p| matches!(p, Component::Normal(_)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    struct Fixture {
-        dir: tempfile::TempDir,
-    }
+    struct Fixture(tempfile::TempDir);
 
     impl Fixture {
         fn new(body: &str) -> Self {
-            let dir = tempfile::tempdir().expect("a temporary folder");
-            std::fs::write(dir.path().join("targets.sh"), body).expect("targets");
-            std::fs::write(dir.path().join("cases"), "main\n").expect("one case");
-            Self { dir }
+            let d = tempfile::tempdir().expect("fixture");
+            std::fs::write(
+                d.path().join("targets.sh"),
+                format!("DEFAULT_TEST_TARGETS=(known)\nAFFECTED_TEST_TARGETS=()\n{body}"),
+            )
+            .expect("targets");
+            Self(d)
         }
 
-        fn command(&self, scratch: &Path) -> (Command, [File; 2]) {
-            let root = self.dir.path();
-            oracle_command(
-                scratch,
+        fn run(&self, oracle: &Oracle, limit: Duration) -> Result<Output, String> {
+            let dir = self.0.path();
+            oracle.run(
                 &[
                     "--targets".as_ref(),
-                    root.join("targets.sh").as_os_str(),
-                    root.as_os_str(),
-                    root.join("cases").as_os_str(),
+                    dir.join("targets.sh").as_os_str(),
+                    "--tests".as_ref(),
+                    dir.as_os_str(),
                 ],
+                &["changed".into()],
+                1,
+                limit,
             )
         }
     }
 
     #[test]
-    fn the_oracle_caps_both_streams_before_the_shell_can_accept_truncated_data() {
-        for redirect in ["", " >&2"] {
-            let fixture = Fixture::new(&format!(
-                "changed_test_targets() {{ head -c 2097152 /dev/zero{redirect} || :; }}"
-            ));
-            let scratch = tempfile::tempdir().expect("scratch");
-            let (mut command, capture) = fixture.command(scratch.path());
-            let failed = reference::run(&mut command, "oracle", 0).expect_err("truncated");
-            assert!(failed.contains("exited Some(1)"), "{failed}");
-            let bytes = |file: &File| file.metadata().expect("capture").len();
-            assert_eq!(capture.iter().map(bytes).max(), Some(1048576));
-            assert_eq!(
-                std::fs::read_dir(scratch.path())
-                    .expect("directory")
-                    .count(),
-                0
-            );
-        }
+    fn a_native_unknown_target_is_reported_only_by_case_and_count() {
+        let f = Fixture::new("changed_test_targets() { printf '%s\\n' known private-test-token; }");
+        let output = f.run(&Oracle::new(), DEADLINE).expect("process completed");
+        assert_eq!(
+            protocol::tests(&output, 7, false).expect_err("unexpected target"),
+            "Studio oracle case 7 has 1 unknown field(s) in its selection"
+        );
     }
 
     #[test]
-    fn timing_out_the_oracle_leaves_no_named_raw_stream() {
-        let fixture = Fixture::new(
-            "changed_test_targets() { echo private-test-token; echo private-test-token >&2; tail -f /dev/null; }",
+    fn a_case_with_a_surviving_writer_cannot_return_an_answer() {
+        let f = Fixture::new(
+            r#"
+changed_test_targets() {
+    case ${ORACLE_PATHS[0]} in
+        changed)
+            (
+                : > "$CTL_ROOT/started"
+                IFS= read -r line < "$CTL_ROOT/release"
+                printf 'known\n'
+                printf 'done\n' > "$CTL_ROOT/finished"
+            ) &
+            ;;
+        second)
+            printf 'go\n' > "$CTL_ROOT/release"
+            IFS= read -r line < "$CTL_ROOT/finished"
+            ;;
+    esac
+}
+"#,
         );
-        let scratch = tempfile::tempdir().expect("scratch");
-        let (mut command, capture) = fixture.command(scratch.path());
-        let result = fast_gate_lint::run_command(&mut command, std::time::Duration::from_secs(1));
-        assert!(matches!(
-            result,
-            Err(fast_gate_lint::ProcessFailure::Timeout(_))
-        ));
+        let dir = f.0.path();
+        let made = Command::new("mkfifo")
+            .args([dir.join("release"), dir.join("finished")])
+            .status()
+            .expect("fixture FIFOs");
+        assert!(made.success());
+        let oracle = Oracle::new();
+        let error = f
+            .run(&oracle, Duration::from_secs(1))
+            .expect_err("writer is still live");
         assert!(
-            capture
-                .iter()
-                .all(|file| file.metadata().expect("capture").len() > 0)
+            error.contains("bounded, complete output") || error.contains("passed its deadline")
         );
+        assert!(dir.join("started").is_file());
         assert_eq!(
-            std::fs::read_dir(scratch.path())
-                .expect("directory")
-                .count(),
+            std::fs::read_dir(oracle.0.path()).expect("scratch").count(),
             0
         );
     }
 
     #[test]
-    fn an_unknown_check_status_does_not_echo_the_received_field() {
-        let failed = std::panic::catch_unwind(|| parse_checks("private-test-token\tother"))
-            .expect_err("bad status");
-        assert_eq!(
-            failed.downcast_ref::<&str>().copied(),
-            Some("the oracle returned an unknown check selection status")
+    fn check_results_use_the_selected_declaration_even_with_sparse_indices() {
+        let fixture = Fixture::new(
+            r#"
+CHECK_UNITS=([0]='api old-app py' [2]='web web-app js' [3]='docs docs-app fmt')
+check_select() { CHECK_UNITS[2]='web new-web-app js'; }
+check_unit_selected() { [[ $1 == 2 ]]; }
+check_unit() { UNIT_ONLY=; }
+"#,
         );
+        let dir = fixture.0.path();
+        let output = Oracle::new()
+            .run(
+                &[
+                    "--targets".as_ref(),
+                    dir.join("targets.sh").as_os_str(),
+                    "--checks".as_ref(),
+                    dir.as_os_str(),
+                    "lint".as_ref(),
+                ],
+                &[],
+                1,
+                DEADLINE,
+            )
+            .expect("completed");
+        let answer = protocol::checks(&output, 1).expect("known selected declaration");
+        assert_eq!(answer, BTreeSet::from(["web new-web-app js".into()]));
+    }
+
+    #[test]
+    fn the_oracle_caps_both_streams_and_retains_no_raw_file() {
+        for redirect in ["", " >&2"] {
+            let f = Fixture::new(&format!(
+                "changed_test_targets() {{ head -c 2097152 /dev/zero{redirect} || :; }}"
+            ));
+            let oracle = Oracle::new();
+            let error = f.run(&oracle, DEADLINE).expect_err("unbounded");
+            assert!(error.contains("bounded, complete output"));
+            assert_eq!(
+                std::fs::read_dir(oracle.0.path()).expect("scratch").count(),
+                0
+            );
+        }
     }
 }

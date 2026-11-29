@@ -41,23 +41,35 @@ pub fn run(
     cores: usize,
     limit: Duration,
 ) -> Result<Output, Failed> {
-    supervised(limit, || spawn(argv, env, cwd, cores))
+    supervised(limit, MAX_OUTPUT, || spawn(argv, env, cwd, cores))
 }
 
 /// Captures a prepared command with the same limits and group cleanup as a lint tool.
 pub fn run_command(command: &mut Command, limit: Duration) -> Result<Output, Failed> {
-    supervised(limit, || prepare(command).spawn().map_err(start_failed))
+    run_command_limited(command.stdin(Stdio::null()), limit, MAX_OUTPUT)
+}
+
+/// Captures a prepared command with a smaller per-stream byte budget and caller-supplied stdin.
+pub fn run_command_limited(
+    command: &mut Command,
+    limit: Duration,
+    max_output: usize,
+) -> Result<Output, Failed> {
+    supervised(limit, max_output.min(MAX_OUTPUT), || {
+        prepare(command).spawn().map_err(start_failed)
+    })
 }
 
 fn supervised(
     limit: Duration,
+    max_output: usize,
     spawn: impl FnOnce() -> Result<Child, Failed>,
 ) -> Result<Output, Failed> {
     let deadline = Instant::now().checked_add(limit).ok_or_else(|| {
         Failed::Start("the tool's time limit exceeds the monotonic clock range".into())
     })?;
     let mut running = Running::start(group::before_launch(spawn)?)?;
-    let captured = running.capture(deadline, limit);
+    let captured = running.capture(deadline, limit, max_output);
     let code = running.finish(captured.is_err())?;
     captured.map(|out| Output { code, ..out })
 }
@@ -81,11 +93,16 @@ impl Running {
         }
     }
 
-    fn capture(&mut self, deadline: Instant, limit: Duration) -> Result<Output, Failed> {
+    fn capture(
+        &mut self,
+        deadline: Instant,
+        limit: Duration,
+        max_output: usize,
+    ) -> Result<Output, Failed> {
         let mut exited = None;
         loop {
-            let read = self.stdout.drain().map_err(incomplete)?
-                | self.stderr.drain().map_err(incomplete)?;
+            let read = self.stdout.drain(max_output).map_err(incomplete)?
+                | self.stderr.drain(max_output).map_err(incomplete)?;
             if exited.is_none() && self.group.leader_exited().map_err(incomplete)? {
                 exited = Some(Instant::now());
             }
@@ -140,12 +157,11 @@ fn spawn(
         .env_remove("RUFF_OUTPUT_FILE")
         .env("NO_COLOR", "1")
         .env("FORCE_COLOR", "0");
-    affinity::spawn(prepare(&mut command), cores.max(1)).map_err(start_failed)
+    affinity::spawn(prepare(command.stdin(Stdio::null())), cores.max(1)).map_err(start_failed)
 }
 
 fn prepare(command: &mut Command) -> &mut Command {
     command
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
@@ -175,14 +191,14 @@ impl<T: AsFd + Read> Pipe<T> {
         })
     }
 
-    fn drain(&mut self) -> io::Result<bool> {
+    fn drain(&mut self, max_output: usize) -> io::Result<bool> {
         let Some(reader) = &mut self.reader else {
             return Ok(false);
         };
         let mut buf = [0; 8192];
         match reader.read(&mut buf) {
             Ok(0) => self.reader = None,
-            Ok(n) if self.bytes.len() + n <= MAX_OUTPUT => {
+            Ok(n) if self.bytes.len() + n <= max_output => {
                 self.bytes.extend_from_slice(&buf[..n]);
                 return Ok(true);
             }
