@@ -327,6 +327,20 @@ fn a_failed_raw_cleanup_leaves_the_claim_for_the_next_sweep() {
 
 #[test]
 fn the_second_sweep_clears_read_only_raw_output_without_following_links() {
+    clear_locked_output(0o555);
+}
+
+#[test]
+fn a_sweep_restores_search_on_a_readable_output_directory() {
+    clear_locked_output(0o444);
+}
+
+#[test]
+fn a_sweep_restores_access_on_an_inaccessible_output_directory() {
+    clear_locked_output(0o000);
+}
+
+fn clear_locked_output(mode: u32) {
     use std::fs::{self, File, Permissions};
     use std::os::unix::fs::{PermissionsExt, symlink};
 
@@ -342,16 +356,21 @@ fn the_second_sweep_clears_read_only_raw_output_without_following_links() {
     fs::write(outside.join("keep"), "outside data").expect("outside file");
     fs::set_permissions(&outside, Permissions::from_mode(0o555)).expect("read-only outside");
     symlink(&outside, work.join("outside-link")).expect("producer symlink");
-    fs::set_permissions(&work, Permissions::from_mode(0o555)).expect("read-only producer");
+    fs::set_permissions(&work, Permissions::from_mode(mode)).expect("restricted producer");
     let lock = File::create(path.join(".lock")).expect("run lock");
     lock.lock().expect("hold the run lock");
 
     let sweep = || sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
     let first = sweep();
     assert_eq!(code(&first), 0, "{}", common::stdout(&first));
-    assert!(
-        work.join("junit.xml").is_file(),
-        "the first sweep touched a locked run"
+    assert_eq!(
+        fs::metadata(&work)
+            .expect("locked producer stayed")
+            .permissions()
+            .mode()
+            & 0o777,
+        mode,
+        "the first sweep changed a locked run"
     );
     drop(lock);
 
@@ -362,9 +381,13 @@ fn the_second_sweep_clears_read_only_raw_output_without_following_links() {
         .mode();
     fs::set_permissions(&outside, Permissions::from_mode(0o700)).expect("allow fixture cleanup");
     assert_eq!(code(&second), 0, "{}", common::stdout(&second));
+    let raw_survived = work.exists();
+    if raw_survived {
+        fs::set_permissions(&work, Permissions::from_mode(0o700)).expect("allow fixture cleanup");
+    }
     assert!(
-        !work.exists(),
-        "the second sweep left read-only raw evidence"
+        !raw_survived,
+        "the second sweep left raw evidence at mode {mode:04o}"
     );
     assert!(group.is_file(), "the second sweep lost the record");
     assert!(outside.join("keep").is_file());

@@ -1,9 +1,9 @@
-//! Removes private producer trees after restoring owner write access on their directories.
+//! Removes private producer trees after restoring owner access on their directories.
 
-use rustix::fd::{AsFd, OwnedFd};
+use rustix::fd::{AsFd, AsRawFd, OwnedFd};
 use rustix::fs::{
-    AtFlags, Dir, DirEntry, FileType, Mode, OFlags, ResolveFlags, fchmod, fstat, open, openat2,
-    statat, unlinkat,
+    AtFlags, Dir, DirEntry, FileType, Mode, OFlags, ResolveFlags, Stat, chmodat, fchmod, fstat,
+    open, openat, openat2, statat, unlinkat,
 };
 use rustix::io::Errno;
 use std::io;
@@ -26,7 +26,6 @@ pub(super) fn clear_producers(path: &Path) -> io::Result<()> {
         Err(Errno::NOENT) => return Ok(()),
         other => other?,
     };
-    owner_write(&run)?;
     let mut result = Ok(());
     for entry in Dir::read_from(&run)? {
         let cleared = entry.map_err(io::Error::from).and_then(|entry| {
@@ -70,7 +69,6 @@ fn remove_entry(parent: &impl AsFd, entry: &DirEntry, producer: bool) -> io::Res
 }
 
 fn clear_tree(directory: &impl AsFd) -> io::Result<()> {
-    owner_write(directory)?;
     let mut result = Ok(());
     for entry in Dir::read_from(directory)? {
         let cleared = entry.map_err(io::Error::from).and_then(|entry| {
@@ -87,13 +85,14 @@ fn clear_tree(directory: &impl AsFd) -> io::Result<()> {
 
 fn open_subdir(parent: &impl AsFd, name: impl rustix::path::Arg) -> rustix::io::Result<OwnedFd> {
     // A bind mount can name directories outside the claim even when their owner and device match.
-    openat2(
+    let handle = openat2(
         parent,
         name,
-        DIRECTORY,
+        DIRECTORY | OFlags::PATH,
         Mode::empty(),
         ResolveFlags::NO_XDEV,
-    )
+    )?;
+    reopen_with_owner_access(&handle)
 }
 
 fn unlink(parent: &impl AsFd, name: &std::ffi::CStr, flags: AtFlags) -> io::Result<()> {
@@ -103,13 +102,40 @@ fn unlink(parent: &impl AsFd, name: &std::ffi::CStr, flags: AtFlags) -> io::Resu
     }
 }
 
-fn owner_write(directory: &impl AsFd) -> io::Result<()> {
-    let stat = fstat(directory)?;
+fn reopen_with_owner_access(handle: &impl AsFd) -> rustix::io::Result<OwnedFd> {
+    let reopen = || openat(handle, c".", DIRECTORY, Mode::empty());
+    let stat = fstat(handle)?;
+    let access = Mode::RUSR | Mode::WUSR | Mode::XUSR;
     let mode = Mode::from_raw_mode(stat.st_mode);
-    if stat.st_uid == rustix::process::geteuid().as_raw() && !mode.contains(Mode::WUSR) {
-        fchmod(directory, mode | Mode::WUSR)?;
+    if stat.st_uid != rustix::process::geteuid().as_raw() || mode.contains(access) {
+        return reopen();
     }
-    Ok(())
+    match reopen() {
+        Ok(directory) => {
+            fchmod(&directory, mode | access)?;
+            Ok(directory)
+        }
+        Err(Errno::ACCES | Errno::PERM) => {
+            let (descriptors, fd) = descriptor_reference(handle, &stat)?;
+            chmodat(&descriptors, fd.as_str(), mode | access, AtFlags::empty())?;
+            reopen()
+        }
+        Err(why) => Err(why),
+    }
+}
+
+/// The kernel's procfs entry names the held descriptor even before it can be opened for reading.
+fn descriptor_reference(
+    directory: &impl AsFd,
+    stat: &Stat,
+) -> rustix::io::Result<(OwnedFd, String)> {
+    let descriptors = open("/proc/self/fd", DIRECTORY, Mode::empty())?;
+    let fd = directory.as_fd().as_raw_fd().to_string();
+    let resolved = statat(&descriptors, fd.as_str(), AtFlags::empty())?;
+    if resolved.st_dev != stat.st_dev || resolved.st_ino != stat.st_ino {
+        return Err(Errno::STALE);
+    }
+    Ok((descriptors, fd))
 }
 
 #[cfg(test)]
