@@ -425,7 +425,7 @@ fn clear_locked_output(mode: u32) {
         mode,
         "the first sweep changed a locked run"
     );
-    drop(lock);
+    lock.unlock().expect("release the run lock");
 
     let second = sweep();
     let outside_mode = fs::metadata(&outside)

@@ -265,6 +265,7 @@ mod tests {
         let mut claimed = AckFile::claim(&a, reg.seq).expect("first claim");
         claimed.line("started 7 12").expect("started");
         claimed.line("end 0").expect("end");
+        claimed.0.unlock().expect("release the claimed receipt");
         drop(claimed);
         assert!(AckFile::claim(&a, reg.seq).is_err());
         assert!(AckFile::claim(&b, reg.seq + 1).is_err());
@@ -291,12 +292,13 @@ mod tests {
                     matches!(read, Ok(None)),
                     "the first poll must see contention"
                 );
-                drop(held);
+                held.unlock().expect("release the held receipt");
             }
             read
         })
         .expect("authorize before the deadline");
         author.line("authorized").expect("authorizes");
+        author.0.unlock().expect("release the authorized receipt");
         drop(author);
         assert!(AckFile::claim(&path, reg.seq).is_ok());
     }

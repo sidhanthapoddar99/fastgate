@@ -73,6 +73,14 @@ impl Lease {
         }
     }
 
+    /// Explicitly releases the starter's locks. A live command tree still holds its lease.
+    pub fn release(self) -> std::io::Result<()> {
+        self.file
+            .into_iter()
+            .chain(self.claim_files)
+            .try_for_each(LeaseFile::release)
+    }
+
     pub fn run(&self) -> &RunId {
         self.record.run()
     }

@@ -53,7 +53,7 @@ fn orphan(q: &Queue, run: &str, threads: u32, record: &LaunchRecord) -> std::pat
         .expect("a lease");
     let path = q.store.lease_path(&RunId::new(run).expect("id"));
     let bytes = std::fs::read(&path).expect("the lease");
-    drop(lease);
+    lease.release().expect("release the orphan lease lock");
     std::fs::write(&path, bytes).expect("the lease again");
     let json = serde_json::to_vec(record).expect("JSON");
     std::fs::write(path.with_extension("run"), json).expect("its launch record");

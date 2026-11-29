@@ -25,7 +25,9 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
     let live = TempRun::start(root, registration(), Owner::Slice(live_tree), 16 * MIB)
         .expect("live claim");
     let live_path = live.path.clone();
-    drop(live); // Lose the launcher lock while a descendant still holds the cgroup.
+    // Lose the launcher lock while a descendant still holds the cgroup.
+    live._lock.unlock().expect("release the live claim lock");
+    drop(live);
 
     let dead = TempRun::start(
         root,
@@ -49,6 +51,7 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
         root.join(claim::sidecar(unclaimed_name)),
     )
     .expect("copied sidecar");
+    dead._lock.unlock().expect("release the dead claim lock");
     drop(dead);
     sweep(root).expect("sweep");
     assert!(!dead_path.exists());
@@ -158,6 +161,7 @@ fn a_valid_claim_does_not_authorize_removing_a_replacement_directory() {
     private_dir(&claimed).expect("replace it under the same valid name");
     let keep = claimed.join("unowned");
     std::fs::write(&keep, "keep").expect("replacement data");
+    temp._lock.unlock().expect("release the bound claim lock");
     drop(temp);
     let refused = sweep_claim().expect_err("the replacement inode must be refused");
     assert_eq!(

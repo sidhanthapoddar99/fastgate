@@ -123,7 +123,7 @@ fn a_launcher_cannot_start_the_command_after_its_registration_has_been_reclaimed
         panic!("unexpected cancellation");
     };
     await_file(root, "attaching");
-    drop(old);
+    old.release().expect("release the first lease lock");
     let successor = q.admit(req(), Wait::No, &mut |_| {});
     std::fs::write(root.join("resume"), "").expect("let the launcher finish");
     let answer = pending.wait();
@@ -298,7 +298,7 @@ fn a_legacy_ended_group_with_live_members_can_still_be_cancelled() {
         .expect("exists");
     record.stage = fast_gate_queue::store::Stage::Ended;
     std::fs::write(&path, serde_json::to_vec(&record).expect("JSON")).expect("legacy sidecar");
-    drop(a);
+    a.release().expect("release admission");
     let cancellation = q.cancel(lease.run());
     let ended = started.wait().expect("ends");
     assert!(matches!(
@@ -686,7 +686,7 @@ fn a_populated_group_without_an_anchor_stays_charged_until_empty() {
     record.stage = fast_gate_queue::store::Stage::Running;
     record.group = Some((leader_id, start));
     std::fs::write(path, serde_json::to_vec(&record).expect("serialize")).expect("record");
-    drop(a);
+    a.release().expect("release admission");
     leader.0.kill().expect("leader exits");
     leader.0.wait().expect("leader reaped");
     let cancel = q
@@ -703,7 +703,7 @@ fn a_populated_group_without_an_anchor_stays_charged_until_empty() {
     );
     assert!(cancel.cause.contains("no recorded member"), "{cancel:?}");
     assert!(view.running[0].group_uncertainty.is_some());
-    drop(lease);
+    lease.release().expect("release the empty group lease lock");
     q.admit(req(), Wait::No, &mut |_| {})
         .expect("an empty group frees the grant");
 }

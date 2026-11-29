@@ -61,6 +61,7 @@ fn running(queue: &Queue, dir: &Path, run: &str) -> (crate::Lease, Registration,
         .store
         .write_launch(&lock, &registration.run, &launch)
         .expect("launch");
+    lock.release().expect("release admission");
     (lease, registration, events)
 }
 
@@ -88,7 +89,7 @@ fn retires_one_newest_lease_and_reads_again_after_its_tree_ends() {
     std::fs::write(events, "populated 0\n").expect("retired");
     let lock = store.admission().expect("admission");
     assert_eq!(store.step_memory(&older, &watch).expect("re-sample"), None);
-    drop(lock);
+    lock.release().expect("release admission");
     assert!(matches!(
         store.memory_state().expect("state"),
         Retirement::Watching
@@ -167,7 +168,7 @@ fn takes_over_the_same_elected_group_after_its_supervisor_dies() {
         ),
     )
     .expect("acknowledge child");
-    drop(a);
+    a.release().expect("release admission");
 
     memory(&watch, 512 << 10);
     assert_eq!(store.memory_stop(&older, &watch).expect("elect"), None);
@@ -254,7 +255,7 @@ fn a_live_group_without_an_anchor_stays_charged_without_blocking_the_floor() {
     store
         .write_launch(&a, &newer.run, &record)
         .expect("fallback launch");
-    drop(a);
+    a.release().expect("release admission");
 
     memory(&watch, 512 << 10);
     assert_eq!(store.memory_stop(&older, &watch).expect("elect"), None);
@@ -262,7 +263,9 @@ fn a_live_group_without_an_anchor_stays_charged_without_blocking_the_floor() {
         Retirement::Stopping { victim, .. } if victim == newer));
     supervisor.kill().expect("kill owned supervisor");
     supervisor.wait().expect("reap");
-    drop(newer_lease);
+    newer_lease
+        .release()
+        .expect("release the orphan lease lock");
 
     assert_eq!(store.memory_stop(&older, &watch).expect("recover"), None);
     let unverified = store.memory_state().expect("decision");

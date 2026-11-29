@@ -199,7 +199,7 @@ fn a_live_lease_that_cannot_be_read_holds_every_waiter_and_is_listed() {
         .cancel(&id("bad"))
         .expect("a damaged run can be cancelled");
     assert_eq!(c.reached, fast_gate_queue::Reached::BeforeLaunch);
-    drop(file);
+    file.unlock().expect("release the damaged lease lock");
     let lease = q.admit(request("a", "q", Class::Suite, 1), Wait::No, &mut |_| {});
     assert!(lease.is_ok(), "{lease:?}");
     assert!(!path.exists(), "the dead entry is set aside");
@@ -222,7 +222,7 @@ fn an_unlocked_lease_whose_processes_cannot_be_told_keeps_its_room() {
     let mut record = fast_gate_queue::store::LaunchRecord::admitted();
     record.stage = fast_gate_queue::store::Stage::Running;
     record.slice_dir = Some(events.clone());
-    drop(lease);
+    lease.release().expect("release the starter lease lock");
     // The starter is gone and its lock is free; what the slice holds cannot be read.
     std::fs::copy(&kept, &path).expect("the lease again");
     std::fs::write(
@@ -412,9 +412,9 @@ fn connections_claimed_inside_a_run_are_held_until_the_run_ends() {
     q.cancel(&id("a")).expect("cancel a");
     let ended = holding.wait().expect("a ends");
     assert!(matches!(ended.ended, fast_gate_queue::Ended::Cancelled(_)));
-    drop(a);
+    a.release().expect("release run a");
     std::fs::remove_file(root.join("claim-cb")).expect("reset");
-    drop(b);
+    b.release().expect("release run b");
     let mut b = q
         .admit(request("b2", "p", Class::Suite, 2), Wait::No, &mut |_| {})
         .expect("run b again, as a new run");

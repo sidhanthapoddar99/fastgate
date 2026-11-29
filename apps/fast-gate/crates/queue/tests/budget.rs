@@ -84,7 +84,7 @@ fn a_lowered_estimate_waits_for_an_edit_in_the_lane_to_end() {
         "{}",
         d.cause
     );
-    drop(edit);
+    edit.release().expect("release the edit lease");
     let _big = q
         .admit(lowered(&q, "big"), Wait::No, &mut |_| {})
         .expect("alone now");
@@ -138,8 +138,8 @@ fn a_live_waiter_that_needs_an_unknown_rule_blocks_admission() {
     future.needs = vec!["a-future-ordering-rule".into()];
     let a = q.store.admission().expect("lock");
     let _ticket = q.store.write_ticket(&a, &future).expect("waiter");
-    drop(a);
-    drop(source);
+    a.release().expect("release admission");
+    source.release().expect("release the source lease");
     let d = q
         .admit(
             request("today", Class::Suite, GIB),

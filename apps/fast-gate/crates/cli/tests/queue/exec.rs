@@ -560,7 +560,7 @@ fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
         serde_json::from_slice(&std::fs::read(&path).expect("lease")).expect("JSON");
     doc["kept"]["memory"] = Value::from(u64::MAX);
     std::fs::write(path, serde_json::to_vec(&doc).expect("encoded lease")).expect("change reserve");
-    drop(a);
+    a.release().expect("release admission");
     writeln!(outer.stdin.take().expect("stdin"), "go").expect("release the nested command");
     let out = outer.wait_with_output().expect("wait");
     assert_eq!(code(&out), 3, "{}", stderr(&out));

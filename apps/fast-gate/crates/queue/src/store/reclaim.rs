@@ -475,7 +475,7 @@ mod tests {
         let store = Store::at(&dir.path().join("queue")).expect("store");
         let held = store.cleaner().expect("the stamp");
         assert!(store.cleaner().is_none(), "another process cleans now");
-        drop(held);
+        held.unlock().expect("release the cleaner lock");
         let record = store.dir("cleanup").join("app-fastgate_x.slice.json");
         std::fs::write(&record, b"{\"slice\":").expect("half a record");
         store.cleanup();
