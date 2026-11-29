@@ -284,3 +284,74 @@ fn a_ruff_listing_alone_cannot_prove_toml_was_checked() {
     assert_eq!(got.status(), Status::NotRun);
     assert_eq!(got.checked(), 0);
 }
+
+#[test]
+fn a_project_below_node_modules_keeps_its_own_typescript_inputs() {
+    let temp = tempfile::tempdir().expect("temp");
+    let root = temp.path().join("node_modules/my-project");
+    std::fs::create_dir_all(&root).expect("dir");
+    let input = root.join("file.ts");
+    std::fs::write(&input, "").expect("source");
+    let place = fast_gate_lint::finding::Place {
+        root: &root,
+        cwd: &root,
+    };
+    let result = fast_gate_lint::inputs::listed(Tool::Tsc, input.to_str().expect("path"), place);
+    assert_eq!(result.expect("valid file in project"), ["file.ts"]);
+}
+
+#[test]
+fn mypy_propagates_a_verified_import_error_and_refuses_an_outside_one() {
+    let p = Project::new(
+        Tool::Mypy,
+        &[
+            ("app/pkg/a.py", "import helper"),
+            ("app/helper.py", "x = 1"),
+        ],
+    );
+    for (path, expected) in [
+        ("helper.py", Status::Failed),
+        ("../../outside.py", Status::NotRun),
+    ] {
+        p.set("fake.sh", &format!(r#"
+if [ "$1" = --version ]; then echo 'mypy 2.4.1 (compiled: yes)'; exit 0; fi
+echo "LOG:  Found source: BuildSource(path='pkg/a.py', module='a', has_text=False, base_dir='pkg', followed=False)" >&2
+echo "LOG:  Parsing {path} (helper)" >&2
+echo 'LOG:  Build finished in 0.001 seconds with 2 modules, and 1 errors' >&2
+echo '{{"file":"{path}","line":1,"column":0,"message":"incompatible type","severity":"error","code":"assignment"}}'
+exit 1
+"#));
+        let result = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+        assert_eq!(result.status(), expected, "{:?}", result.problems());
+        if expected == Status::Failed {
+            assert_eq!(result.findings()[0].file.as_deref(), Some("app/helper.py"));
+        }
+    }
+}
+
+#[test]
+fn tsc_uses_the_checks_inventory_for_installed_project_diagnostics() {
+    let p = Project::new(
+        Tool::Tsc,
+        &[("app/a.ts", ""), ("app/node_modules/lib/index.d.ts", "")],
+    );
+    p.set(
+        "fake.sh",
+        r#"
+if [ "$1" = --version ]; then echo 'Version 7.0.2'; exit 0; fi
+case "$*" in
+  *--listFilesOnly*) echo "$(pwd)/a.ts"; exit 0 ;;
+esac
+echo "node_modules/lib/index.d.ts(1,1): error TS2322: incompatible type"
+printf '%s\n' "$(pwd)/a.ts" "$(pwd)/node_modules/lib/index.d.ts"
+exit 1
+"#,
+    );
+    let result = p.run(&p.unit(Tool::Tsc, &[], &[]));
+    assert_eq!(result.status(), Status::Failed, "{:?}", result.problems());
+    assert_eq!(result.checked(), 1);
+    assert_eq!(
+        result.findings()[0].file.as_deref(),
+        Some("app/node_modules/lib/index.d.ts")
+    );
+}

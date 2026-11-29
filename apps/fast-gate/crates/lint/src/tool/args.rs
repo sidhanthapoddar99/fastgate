@@ -97,7 +97,14 @@ fn command(tool: Tool, mode: Mode) -> (&'static [&'static str], &'static [&'stat
         (Tool::Oxfmt, _) => (&[], &["--write"]),
         (Tool::Tsc, _) => (
             &["--pretty", "false"],
-            &["--noEmit", "--incremental", "false", "--noCheck", "false"],
+            &[
+                "--noEmit",
+                "--incremental",
+                "false",
+                "--noCheck",
+                "false",
+                "--listFiles",
+            ],
         ),
     }
 }

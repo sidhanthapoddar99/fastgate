@@ -8,15 +8,26 @@
 //! An indented line continues the finding above it. Any other line is unreadable, so a change in
 //! tsc's format is caught, not dropped.
 
+use super::Report;
 use crate::finding::{Finding, Fix, Level, Place};
+use std::path::Path;
 
-pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Vec<Finding>, String> {
+pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Report, String> {
     let mut found: Vec<Finding> = Vec::new();
+    let mut sources = Vec::new();
     for line in stdout.lines() {
         if line.trim().is_empty() {
             continue;
         }
-        if line.starts_with(' ') {
+        if let Some(f) = finding(line, place).filter(|_| sources.is_empty()) {
+            found.push(f);
+            continue;
+        }
+        if Path::new(line).is_absolute() && line.len() <= 4096 && !line.contains(['\r', '\0']) {
+            sources.push(line.to_owned());
+            continue;
+        }
+        if line.starts_with(' ') && sources.is_empty() {
             if finding(line.trim_start(), place).is_some() {
                 return Err("an indented diagnostic cannot be continuation text".into());
             }
@@ -27,10 +38,13 @@ pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Vec<Finding>, Strin
             last.message.push_str(line.trim());
             continue;
         }
-        let f = finding(line, place).ok_or("an unknown diagnostic line")?;
-        found.push(f);
+        return Err("an unknown diagnostic line".into());
     }
-    Ok(found)
+    Ok(Report {
+        findings: found,
+        sources,
+        ..Report::default()
+    })
 }
 
 /// One `path(line,col): level TSnnnn: message` or `level TSnnnn: message` line.
@@ -71,7 +85,6 @@ fn finding(line: &str, place: Place<'_>) -> Option<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn place() -> Place<'static> {
         Place {
@@ -83,7 +96,7 @@ mod tests {
     #[test]
     fn reads_tsc_7_plain_output() {
         let text = include_str!("../../tests/fixtures/tsc-7.0.2.txt");
-        let found = read(text, place()).expect("read");
+        let found = read(text, place()).expect("read").findings;
         assert_eq!(found.len(), 4);
         assert_eq!(found[1].file.as_deref(), Some("web/src/types.ts"));
         assert_eq!((found[1].line, found[1].column), (Some(1), Some(7)));
@@ -97,7 +110,7 @@ mod tests {
     #[test]
     fn reads_a_run_wide_error_a_continuation_and_a_path_with_brackets() {
         let text = "error TS5023: Unknown compiler option 'foo'.\nsrc/a (1).ts(3,4): error TS2345: Argument bad.\n  Type 'x' is not 'y'.\n";
-        let found = read(text, place()).expect("read");
+        let found = read(text, place()).expect("read").findings;
         assert_eq!(found[0].file, None);
         assert_eq!(found[0].rule.as_deref(), Some("TS5023"));
         assert_eq!(found[1].file.as_deref(), Some("web/src/a (1).ts"));
@@ -108,6 +121,6 @@ mod tests {
     fn an_unknown_line_is_unreadable() {
         assert!(read("Segmentation fault\n", place()).is_err());
         assert!(read("  dangling\n", place()).is_err());
-        assert_eq!(read("", place()).expect("clean"), vec![]);
+        assert_eq!(read("", place()).expect("clean"), Report::default());
     }
 }

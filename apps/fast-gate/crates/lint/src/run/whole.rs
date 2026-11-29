@@ -34,9 +34,7 @@ fn checked(
         return mypy(unit, ctx, argv, paths, result);
     }
     let files = checked_files(unit, ctx, argv, paths)?;
-    if unit.tool.discovery() != Discovery::Walks {
-        watch.extend(unit, ctx, &files)?;
-    }
+    watch.extend(unit, ctx, &files)?;
     let given = match unit.tool.discovery() {
         Discovery::Lists(_) => files
             .iter()
@@ -46,24 +44,25 @@ fn checked(
         _ => paths.given.clone(),
     };
     let report = invoke::check(unit, ctx, argv, &given)?;
-    if unit.tool == Tool::Ruff {
-        verify_ruff(unit, ctx, &files, &report.sources)?;
-    }
-    verified(unit, result, files, report, &[])
+    let deps = match unit.tool {
+        Tool::Ruff | Tool::Tsc => check_inventory(unit, ctx, &files, &report)?,
+        _ => Vec::new(),
+    };
+    verified(unit, result, files, report, &deps)
 }
 
-fn verify_ruff(
+fn check_inventory(
     unit: &Unit,
     ctx: &Ctx<'_>,
     files: &[String],
-    observed: &[String],
-) -> invoke::Result<()> {
+    report: &crate::parse::Report,
+) -> invoke::Result<Vec<String>> {
     let cwd = unit.cwd(ctx.root);
     let place = Place {
         root: ctx.root,
         cwd: &cwd,
     };
-    let checked = inputs::listed(unit.tool, &observed.join("\n"), place)
+    let checked = inputs::listed(unit.tool, &report.sources.join("\n"), place)
         .map_err(|_| invoke::unreadable(unit, "could not verify the reported checks"))?;
     if checked != files {
         return Err(invoke::unreadable(
@@ -71,7 +70,11 @@ fn verify_ruff(
             "did not report checks on every discovered input",
         ));
     }
-    Ok(())
+    if unit.tool == Tool::Tsc {
+        return inputs::diagnostic_paths(&report.sources, &report.findings, place)
+            .map_err(|why| invoke::unreadable(unit, why));
+    }
+    Ok(Vec::new())
 }
 
 fn mypy(
@@ -101,7 +104,9 @@ fn mypy(
             "reported a source outside the observed inputs",
         ));
     }
-    verified(unit, result, files, report, &[])
+    let deps = inputs::diagnostic_paths(&report.dependencies, &report.findings, place)
+        .map_err(|why| invoke::unreadable(unit, why))?;
+    verified(unit, result, files, report, &deps)
 }
 
 fn verified(
@@ -153,6 +158,7 @@ fn listed_files(
         Discovery::Lists(words) => discovery_args(words, unit, grant, paths),
         Discovery::ProjectFile => {
             let mut args = grant.words(&unit.args, &[]);
+            args.retain(|arg| arg != "--listFiles");
             args.push("--listFilesOnly".into());
             args
         }

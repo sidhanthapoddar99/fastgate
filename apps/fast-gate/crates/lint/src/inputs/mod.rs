@@ -16,6 +16,7 @@ use crate::tool::Discovery;
 use crate::unit::Unit;
 use fast_gate_findings::input;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+pub(crate) use listed::diagnostic_paths;
 pub use listed::listed;
 use std::path::{Component, Path};
 

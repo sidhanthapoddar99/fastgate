@@ -127,7 +127,7 @@ pub fn read_with(
         }
         Tool::Oxlint => oxlint::read(&out.stdout, place),
         Tool::Oxfmt => oxfmt::read(mode, exit, code, out, place),
-        Tool::Tsc => tsc::read(&out.stdout, place).map(Report::of),
+        Tool::Tsc => tsc::read(&out.stdout, place),
     }
     .map_err(|e| format!("its report could not be read ({e}), exit code {code}"))?;
     if tool == Tool::Oxfmt && report.checked == Some(0) {
@@ -136,15 +136,6 @@ pub fn read_with(
     report.findings.extend(warnings.over(&report.findings));
     agrees(exit, code, &report.findings)?;
     Ok(report)
-}
-
-impl Report {
-    fn of(findings: Vec<Finding>) -> Self {
-        Self {
-            findings,
-            ..Self::default()
-        }
-    }
 }
 
 /// A findings exit needs an error, including a warning-budget error derived from the report.
