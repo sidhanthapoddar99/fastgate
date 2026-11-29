@@ -199,7 +199,16 @@ fn a_case_over_its_budget_fails_and_one_past_its_cap_is_stopped() {
     let out = fixture::run(
         &dir,
         home.path(),
-        &["run", "all", "--budget", "300ms", "--json"],
+        &[
+            "run",
+            "all",
+            "--no-fail-fast",
+            "--case",
+            "foo tests::slow",
+            "--budget",
+            "300ms",
+            "--json",
+        ],
         &[("FIXTURE_SLOW_MS", "500")],
     );
     check_budget_result(&out, "over_budget", "FG6011");
@@ -207,7 +216,16 @@ fn a_case_over_its_budget_fails_and_one_past_its_cap_is_stopped() {
     let out = fixture::run(
         &dir,
         home.path(),
-        &["run", "all", "--budget", "200ms", "--json"],
+        &[
+            "run",
+            "all",
+            "--no-fail-fast",
+            "--case",
+            "foo tests::slow",
+            "--budget",
+            "200ms",
+            "--json",
+        ],
         &[("FIXTURE_SLOW_MS", "60000")],
     );
     check_budget_result(&out, "timed_out", "FG6010");
