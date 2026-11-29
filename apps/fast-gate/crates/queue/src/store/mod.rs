@@ -394,13 +394,9 @@ fn runtime_queue() -> fast_gate_diag::Result<PathBuf> {
 }
 
 /// Checks that `runtime` is the user's one runtime folder: `logind`, the folder the login manager
-/// makes for the user, when there is one. With none, the folder the session set is the only one.
+/// makes for the user. Without a verified common folder the queue cannot be shared safely.
 fn the_users_one(runtime: &Path, logind: &Path) -> fast_gate_diag::Result<()> {
-    match std::fs::symlink_metadata(logind) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(no_runtime(logind, &e.to_string())),
-        Ok(_) => {}
-    }
+    check_dir(logind).map_err(|d| no_runtime(logind, &d.cause))?;
     let same = |p: &Path| std::fs::canonicalize(p).map_err(|e| no_runtime(p, &e.to_string()));
     if same(runtime)? == same(logind)? {
         return Ok(());
@@ -559,9 +555,9 @@ mod tests {
             "the same folder by another name"
         );
         let none = dir.path().join("no-logind");
-        assert!(
-            the_users_one(&other, &none).is_ok(),
-            "without a login manager it is the one"
-        );
+        for runtime in [&logind, &other] {
+            let d = the_users_one(runtime, &none).expect_err("no common runtime folder");
+            assert_eq!(d.code.id, code::NO_RUNTIME_DIR.id);
+        }
     }
 }
