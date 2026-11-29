@@ -30,8 +30,20 @@ impl Started {
     /// Waits for the run to end, sampling its memory, then confirms that its slice is empty and
     /// reads what the slice measured. A run whose end cannot be told, or whose slice still holds a
     /// process, is FG8011, exit 3: its lease stays for as long as that is so.
-    pub fn wait(mut self) -> fast_gate_diag::Result<Finished> {
-        let (status, peak) = match self.poll() {
+    pub fn wait(self) -> fast_gate_diag::Result<Finished> {
+        self.wait_with(|| false)
+    }
+
+    /// Waits through a caller's terminal interrupt, asking the launcher to retire its tree.
+    pub fn wait_interruptible(
+        self,
+        interrupt: &super::Interrupt,
+    ) -> fast_gate_diag::Result<Finished> {
+        self.wait_with(|| interrupt.requested())
+    }
+
+    fn wait_with(mut self, interrupted: impl Fn() -> bool) -> fast_gate_diag::Result<Finished> {
+        let (status, peak) = match self.poll(interrupted) {
             Ok(ended) => ended,
             Err(d) => {
                 let _ = std::thread::Builder::new().spawn(move || self.child.wait());
@@ -79,12 +91,21 @@ impl Started {
 
     /// Waits for the launcher to exit, sampling the slice's memory. A launcher that has not
     /// acknowledged its command by the startup deadline cannot keep the caller waiting.
-    fn poll(&mut self) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>)> {
+    fn poll(
+        &mut self,
+        interrupted: impl Fn() -> bool,
+    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>)> {
         const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
         let mut peak: Option<u64> = None;
         let mut acknowledged = false;
         loop {
+            if interrupted() && self.owns && !self.store.cancelled(&self.registration)? {
+                let _admission = self.store.admission()?;
+                self.store.registered_launch(&self.registration)?;
+                self.store
+                    .mark_cancel(&self.registration.run, Some(self.registration.seq))?;
+            }
             if let Some(used) = self.slice.as_ref().and_then(|s| machine::usage(&s.dir())) {
                 peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
             }

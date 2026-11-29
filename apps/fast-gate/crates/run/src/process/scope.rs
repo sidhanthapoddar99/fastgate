@@ -40,10 +40,12 @@ impl RunSlice {
     /// Checks the manager, records ownership, and submits one guarded slice.
     pub(crate) fn start(
         run_id: &str,
+        parent: Option<&Path>,
         record: impl FnOnce(&str) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
         let slice = Self::prepared(
             run_id,
+            parent,
             || {
                 manager::available()?;
                 manager::manager_dir()
@@ -62,16 +64,29 @@ impl RunSlice {
 
     fn prepared(
         run_id: &str,
+        parent: Option<&Path>,
         manager: impl FnOnce() -> Result<PathBuf, String>,
         record: impl FnOnce(&str) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
         let manager = manager().map_err(StartFailure::Unsubmitted)?;
-        let name = run_slice_name(run_id);
+        let unit = run_slice_name(run_id);
+        let (name, dir) = match parent {
+            Some(parent) => {
+                let stem = parent
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_suffix(".slice"))
+                    .filter(|_| parent.starts_with(&manager))
+                    .ok_or_else(|| {
+                        StartFailure::Unsubmitted("the queue slice is invalid".into())
+                    })?;
+                let name = format!("{stem}-{unit}");
+                (name.clone(), parent.join(name))
+            }
+            None => (unit.clone(), manager.join(unit)),
+        };
         record(&name).map_err(StartFailure::Unsubmitted)?;
-        Ok(Self {
-            dir: manager.join(&name),
-            name,
-        })
+        Ok(Self { dir, name })
     }
 
     /// The slice exists and its `memory.swap.max` reads 0.
@@ -247,11 +262,30 @@ pub fn run_slice_name(run: &str) -> String {
 }
 
 pub(crate) fn recover(run: &str, name: &str) -> Result<(), String> {
-    if name != run_slice_name(run) {
-        return Err("scratch contains an invalid scope name".into());
+    let own = run_slice_name(run);
+    let manager = manager::manager_dir()?;
+    if name == own {
+        return stop_named(name, &manager.join(name));
     }
-    let dir = manager::manager_dir()?.join(name);
-    stop_named(name, &dir)
+    let parent = name
+        .strip_suffix(&format!("-{own}"))
+        .filter(|stem| {
+            stem.split('-').all(|part| {
+                !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            }) && stem
+                .rsplit('-')
+                .next()
+                .is_some_and(|p| p.starts_with("fastgate_"))
+        })
+        .ok_or("scratch contains an invalid scope name")?;
+    let mut dir = manager;
+    for (index, byte) in parent.bytes().enumerate() {
+        if byte == b'-' {
+            dir.push(format!("{}.slice", &parent[..index]));
+        }
+    }
+    dir.push(format!("{parent}.slice"));
+    stop_named(name, &dir.join(name))
 }
 
 fn systemctl(args: &[&str], name: &str) -> Result<(), String> {

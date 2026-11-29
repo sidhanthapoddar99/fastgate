@@ -22,7 +22,7 @@ fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert_eq!(doc["targets"][0]["status"], "passed");
     assert_eq!(doc["cases"]["passed"], 1);
-    assert_eq!(doc["queue"], "none", "no queue is said, never left out");
+    assert_eq!(doc["queue"], "machine");
 
     let (times, out) = s.json(&["times"]);
     assert_eq!(code(&out), 0);
@@ -33,6 +33,72 @@ fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
     assert_eq!(code(&out), 0);
     let last: &Value = &plan["targets"][0]["last_time"];
     assert_eq!(last["runs"], 1, "{plan}");
+}
+
+#[test]
+fn one_queue_lease_covers_build_and_test() {
+    let s = Sample::new();
+    let config = r#"
+[share]
+cpu = "2"
+
+[step.build]
+command = ["sh", "-c", 'printf "%s\n%s\n" "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" > build-lease; test -f "$LEDGER/$FASTGATE_LEASE.json"']
+
+[target.t]
+runner = "command"
+command = ["sh", "-c", 'printf "%s\n%s\n" "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" > test-lease; test -f "$LEDGER/$FASTGATE_LEASE.json"']
+needs = ["build"]
+"#;
+    std::fs::write(s.dir.path().join("fast-gate.toml"), config).expect("config");
+    let live = s.runtime().join("fastgate/queue/v1/leases");
+    let out = s.run_env(
+        &["run", "--json"],
+        &[("LEDGER", live.to_str().expect("path"))],
+    );
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let receipt: Value = serde_json::from_slice(&out.stdout).expect("report");
+    let built = std::fs::read_to_string(s.dir.path().join("build-lease")).expect("build");
+    let tested = std::fs::read_to_string(s.dir.path().join("test-lease")).expect("test");
+    assert_eq!(built, tested);
+    let fields: Vec<_> = built.lines().collect();
+    assert_eq!(fields[0], receipt["run_id"]);
+    assert!(matches!(fields[1], "1" | "2"), "{built}");
+    assert!(!live.join(format!("{}.json", fields[0])).exists());
+}
+
+#[test]
+fn a_refused_runner_has_no_build_or_test_and_exits_3() {
+    let s = Sample::new();
+    let home = s.home.path().join("fastgate");
+    std::fs::create_dir(&home).expect("home");
+    std::fs::write(home.join("config.toml"), "[reserve]\ncpu = \"999999\"\n").expect("reserve");
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[step.build]
+command = ["touch", "built"]
+
+[target.t]
+runner = "command"
+command = ["touch", "tested"]
+needs = ["build"]
+"#,
+    )
+    .expect("config");
+    let (doc, out) = s.json(&["run"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(doc["ok"], false);
+    assert_eq!(doc["diagnostics"][0]["code"], "FG8011");
+    assert!(
+        doc["diagnostics"][0]["cause"]
+            .as_str()
+            .expect("cause")
+            .contains("leaves fast-gate nothing")
+    );
+    for name in ["built", "tested"] {
+        assert!(!s.dir.path().join(name).exists(), "{name}");
+    }
 }
 
 #[test]

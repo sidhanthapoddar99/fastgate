@@ -30,6 +30,10 @@ pub trait Share {
     fn width(&self) -> u32;
     /// The queue that granted the share, or `none`.
     fn queue(&self) -> &str;
+    /// The cgroup the queue owns around the runner and all of its producer slices.
+    fn slice(&self) -> Option<&std::path::Path> {
+        None
+    }
 }
 
 /// No queue: nothing is reserved, and the width is the machine's thread count, capped by the need.

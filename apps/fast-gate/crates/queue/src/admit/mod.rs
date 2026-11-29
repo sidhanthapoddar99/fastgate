@@ -161,6 +161,11 @@ impl Queue {
         }
     }
 
+    /// The lease this process has proved it is running inside, if any.
+    pub fn enclosing(&self) -> fast_gate_diag::Result<Option<Lease>> {
+        lease::inherited(self)
+    }
+
     /// Takes a lease for `req`, waiting for its turn when `wait` says so. `waiting` is called each
     /// time the run checks and must still wait, with why. A run started inside a lease this process
     /// is part of takes no second share: it gets the one it is part of, with any slots and locks

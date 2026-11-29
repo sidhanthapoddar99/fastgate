@@ -183,6 +183,7 @@ pub fn run(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Outp
     }
     cmd.env("HOME", home)
         .env("FASTGATE_HOME", home)
+        .env("FASTGATE_PRIVATE_QUEUE", runtime.path())
         .env("FG_TEST_RUNTIME", super::scratch_runtime(runtime.path()))
         .envs(env.iter().copied())
         .output()

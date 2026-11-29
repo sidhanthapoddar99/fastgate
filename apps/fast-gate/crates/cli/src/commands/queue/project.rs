@@ -5,8 +5,8 @@ use crate::frame::spec::Failure;
 use fast_gate_config::amount::{Unit, parse};
 use fast_gate_config::de::Sourced;
 use fast_gate_config::{Find, LoadOptions, Loaded, load};
-use fast_gate_diag::codes::{config as config_code, queue as code};
 use fast_gate_diag::Diagnostic;
+use fast_gate_diag::codes::{config as config_code, queue as code};
 use fast_gate_home::{Home, ProjectId};
 use fast_gate_queue::{Cap, Queue};
 use std::collections::BTreeMap;
@@ -53,7 +53,10 @@ pub fn project(
 
 /// Whether loading failed only because no fast-gate.toml was found.
 fn no_config(faults: &[Diagnostic]) -> bool {
-    !faults.is_empty() && faults.iter().all(|d| d.code.id == config_code::NOT_FOUND.id)
+    !faults.is_empty()
+        && faults
+            .iter()
+            .all(|d| d.code.id == config_code::NOT_FOUND.id)
 }
 
 /// A git repository with no fast-gate.toml: the queue serves any command, so its project is the
@@ -61,7 +64,9 @@ fn no_config(faults: &[Diagnostic]) -> bool {
 fn bare(cwd: &std::path::Path) -> Result<Project, Failure> {
     let repo = fast_gate_git::Repo::open(cwd)?;
     Ok(Project {
-        id: ProjectId::from_git_common_dir(&repo.common_dir()?).as_str().to_owned(),
+        id: ProjectId::from_git_common_dir(&repo.common_dir()?)
+            .as_str()
+            .to_owned(),
         root: repo.top,
         cap: Cap::default(),
     })
@@ -77,7 +82,7 @@ fn id(loaded: &Loaded) -> Result<ProjectId, Failure> {
 }
 
 /// `[share]`, resolved against fast-gate's budget on this machine.
-fn cap(queue: &Queue, loaded: &Loaded) -> Result<Cap, Failure> {
+pub(crate) fn cap(queue: &Queue, loaded: &Loaded) -> Result<Cap, Failure> {
     let share = &loaded.project.share;
     if share.cpu.is_none() && share.memory.is_none() {
         return Ok(Cap::default());
@@ -92,7 +97,11 @@ fn cap(queue: &Queue, loaded: &Loaded) -> Result<Cap, Failure> {
 }
 
 /// One `[share]` value as a count of `total`, or `None` when it is unset.
-fn resolve(value: Option<&Sourced<String>>, unit: Unit, total: u64) -> Result<Option<u64>, Failure> {
+fn resolve(
+    value: Option<&Sourced<String>>,
+    unit: Unit,
+    total: u64,
+) -> Result<Option<u64>, Failure> {
     let Some(v) = value else {
         return Ok(None);
     };

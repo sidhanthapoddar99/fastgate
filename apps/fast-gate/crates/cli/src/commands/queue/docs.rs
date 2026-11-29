@@ -16,7 +16,7 @@ const RUNTIME: EnvVar = EnvVar {
 
 const PRIVATE: EnvVar = EnvVar {
     name: fast_gate_queue::PRIVATE_QUEUE_ENV,
-    meaning: "1 puts an isolated test queue under XDG_RUNTIME_DIR. The normal queue lives under the account's home from the password database",
+    meaning: "1 puts an isolated test queue under XDG_RUNTIME_DIR. An absolute path names a separate test runtime. The normal queue lives under the account's home from the password database",
     default: None,
 };
 

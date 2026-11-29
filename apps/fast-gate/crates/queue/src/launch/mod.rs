@@ -40,6 +40,42 @@ use std::time::{Duration, Instant};
 /// Why a fallback run is unmeasured and what its process group cannot retain on launcher loss.
 pub const FALLBACK_WARNING: &str = "process-group containment is in use without systemd. A detached process can outlive a killed launcher";
 
+/// A caller that needs to wait for its command to retire after a terminal signal.
+pub struct Interrupt {
+    asked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    signals: Vec<signal_hook::SigId>,
+}
+
+impl Interrupt {
+    pub fn catch() -> std::io::Result<Self> {
+        let mut flag = Self {
+            asked: Default::default(),
+            signals: Vec::new(),
+        };
+        for signal in [
+            signal_hook::consts::SIGTERM,
+            signal_hook::consts::SIGINT,
+            signal_hook::consts::SIGHUP,
+        ] {
+            let id = signal_hook::flag::register(signal, flag.asked.clone())?;
+            flag.signals.push(id);
+        }
+        Ok(flag)
+    }
+
+    pub fn requested(&self) -> bool {
+        self.asked.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl Drop for Interrupt {
+    fn drop(&mut self) {
+        for id in self.signals.drain(..) {
+            signal_hook::low_level::unregister(id);
+        }
+    }
+}
+
 /// The hidden command that starts a run's command.
 pub const LAUNCHER: &str = "__launch";
 

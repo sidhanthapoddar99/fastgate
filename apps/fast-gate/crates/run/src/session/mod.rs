@@ -142,7 +142,7 @@ pub fn run(
     })?;
     let mut diagnostics: Vec<Diagnostic> = no_queue(share.as_ref()).into_iter().collect();
     let watch = watchers::start(owned::install, LoadWatch::start)?;
-    let slice = match guarded(req, &mut diagnostics) {
+    let slice = match guarded(req, share.as_ref(), &mut diagnostics) {
         Ok(slice) => slice,
         Err(d) => {
             watch.stop();
@@ -239,12 +239,13 @@ fn no_queue(share: &dyn Share) -> Option<Diagnostic> {
 /// its children's trees. Either way the run's processes are recorded for a signal to stop.
 fn guarded(
     req: &Request<'_>,
+    share: &dyn Share,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> fast_gate_diag::Result<Option<OwnedSlice>> {
     match req.guard {
         Guard::Required => {
             let slice = owned::prepare_slice(|| {
-                scope::RunSlice::start(req.run_id, |name| {
+                scope::RunSlice::start(req.run_id, share.slice(), |name| {
                     req.scratch.record_slice(name).map_err(|d| d.cause)
                 })
                 .map_err(|failure| match failure {

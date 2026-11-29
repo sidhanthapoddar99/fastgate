@@ -43,8 +43,8 @@ mod turns;
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
 pub(crate) use identity::boot_id;
-use identity::queue_path;
 pub use identity::{Admission, PRIVATE_QUEUE_ENV};
+use identity::{private_runtime, queue_path};
 pub use launch::{LaunchRecord, Presence, Stage, populated};
 pub use marks::{Holds, Mark};
 
@@ -88,7 +88,7 @@ impl Store {
     /// The user's queue, keeping what its runs leave in `home`, its folders created.
     pub fn open(home: &Home) -> fast_gate_diag::Result<Self> {
         let live = queue_path()?;
-        if std::env::var_os(PRIVATE_QUEUE_ENV).is_some_and(|v| v == "1")
+        if private_runtime().is_some()
             && let Some(parent) = live.parent()
         {
             make_dir(parent)?;

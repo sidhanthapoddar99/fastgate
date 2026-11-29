@@ -5,4 +5,4 @@ mod location;
 pub use admission::Admission;
 pub use location::PRIVATE_QUEUE_ENV;
 pub(crate) use location::boot_id;
-pub(super) use location::queue_path;
+pub(super) use location::{private_runtime, queue_path};

@@ -13,6 +13,7 @@ use std::io::{self, Write};
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// What the frame prints for one invocation.
+#[derive(Debug)]
 pub struct Printed {
     pub stdout: String,
     pub stderr: String,
@@ -22,7 +23,7 @@ pub struct Printed {
 /// The output of a finished command: `result`, for the command path `command`.
 pub fn result(json: bool, command: &str, result: Result<Outcome, Failure>) -> Printed {
     match result {
-        Ok(outcome) => outcome_output(json, command, &outcome),
+        Ok(outcome) => outcome.into_output(|outcome| outcome_output(json, command, outcome)),
         Err(failure) => failed(json, command, &failure.diagnostics(), failure.exit_code()),
     }
 }

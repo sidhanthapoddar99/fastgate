@@ -68,21 +68,10 @@ impl Sample {
     /// Runs in `dir`, which may be a folder below the project, with this sample's homes.
     pub fn run_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         let fastgate = self.home.path().join("fastgate");
-        let runtime = self.runtime();
         let mut all = vec![(
             "FASTGATE_HOME",
             fastgate.to_str().expect("a UTF-8 temp path"),
         )];
-        // Queue commands use a private ledger. Runner commands need the session's systemd bus.
-        if args.first() == Some(&"queue") {
-            all.extend([
-                (
-                    "XDG_RUNTIME_DIR",
-                    runtime.to_str().expect("a UTF-8 temp path"),
-                ),
-                ("FASTGATE_PRIVATE_QUEUE", "1"),
-            ]);
-        }
         all.extend(env.iter().copied());
         fast_gate(dir, self.home.path(), args, &all)
     }
@@ -114,7 +103,10 @@ pub fn fast_gate(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -
 
 fn command(home: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fast-gate"));
+    let runtime = home.join("run");
+    std::fs::create_dir_all(&runtime).expect("fixture queue runtime");
     cmd.env_clear()
+        .env("FASTGATE_PRIVATE_QUEUE", runtime)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
         .env("FG_TEST_RUNTIME", scratch_runtime(home))

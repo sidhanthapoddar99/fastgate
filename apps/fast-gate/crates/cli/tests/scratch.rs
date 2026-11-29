@@ -86,8 +86,35 @@ fn recover(guard: &str) {
     let run = raw.ancestors().nth(3).expect("scratch run");
     let stable = common::scratch_runtime(s.home.path()).join("fastgate/scratch");
     let active = raw.exists() && run.parent() == Some(stable.as_path());
-    child.kill().expect("SIGKILL");
-    child.wait().expect("reap run");
+    let lease = run
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("run ID");
+    let launcher_files = s.runtime().join("fastgate/queue/v1/launch");
+    let worker = std::fs::read_dir(launcher_files)
+        .expect("launch acknowledgements")
+        .flatten()
+        .find_map(|entry| {
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&format!("{lease}+"))
+            {
+                return None;
+            }
+            let text = std::fs::read_to_string(entry.path()).ok()?;
+            text.lines()
+                .find_map(|line| Some(line.strip_prefix("started ")?.split_once(' ')?.0.to_owned()))
+        })
+        .expect("the runner's acknowledged process");
+    assert!(
+        Command::new("kill")
+            .args(["-KILL", &worker])
+            .status()
+            .expect("SIGKILL")
+            .success()
+    );
+    assert!(!child.wait().expect("reap starter").success());
     assert!(
         raw.is_file(),
         "the process died before it could clean its output"

@@ -8,26 +8,35 @@ use std::sync::OnceLock;
 pub const PRIVATE_QUEUE_ENV: &str = "FASTGATE_PRIVATE_QUEUE";
 
 pub(in crate::store) fn queue_path() -> Result<PathBuf> {
-    let private = std::env::var_os(PRIVATE_QUEUE_ENV).is_some_and(|v| v == "1");
-    choose_path(private, std::env::var_os("XDG_RUNTIME_DIR"), account_home)
+    choose_path(private_runtime(), account_home)
+}
+
+/// A private queue can use the login runtime, or name its fixture runtime directly so a systemd
+/// client can keep using the real login bus.
+pub(in crate::store) fn private_runtime() -> Option<std::ffi::OsString> {
+    let selected = std::env::var_os(PRIVATE_QUEUE_ENV)?;
+    if selected == "1" {
+        Some(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default())
+    } else {
+        Path::new(&selected).is_absolute().then_some(selected)
+    }
 }
 
 fn choose_path(
-    private: bool,
     runtime: Option<std::ffi::OsString>,
     account_home: impl FnOnce() -> Result<PathBuf>,
 ) -> Result<PathBuf> {
-    if !private {
+    let Some(runtime) = runtime else {
         let home = account_home()?;
         check_dir(&home)?;
         local(&home)?;
         return Ok(home.join(".fastgate-queue"));
+    };
+    let runtime = PathBuf::from(runtime);
+    if !runtime.is_absolute() {
+        return Err(unavailable("a private queue's runtime must be absolute"));
     }
-    let runtime = runtime
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .ok_or_else(|| unavailable("XDG_RUNTIME_DIR must be absolute for a private queue"))?;
-    check_dir(&runtime).map_err(|d| unavailable(&format!("XDG_RUNTIME_DIR: {}", d.cause)))?;
+    check_dir(&runtime).map_err(|d| unavailable(&format!("private runtime: {}", d.cause)))?;
     let base = runtime.join("fastgate");
     match base.symlink_metadata() {
         Ok(_) => check_dir(&base)?,
@@ -84,14 +93,8 @@ mod tests {
     fn production_queue_uses_the_account_home_without_a_login_runtime() {
         let home = tempfile::tempdir().expect("account home");
         let expected = home.path().join(".fastgate-queue");
-        for runtime in [
-            None,
-            Some("relative".into()),
-            Some("/tmp/other-login".into()),
-        ] {
-            let path = choose_path(false, runtime, || Ok(home.path().to_path_buf()));
-            assert_eq!(path.expect("canonical queue path"), expected);
-        }
+        let path = choose_path(None, || Ok(home.path().to_path_buf()));
+        assert_eq!(path.expect("canonical queue path"), expected);
         assert!(!expected.exists(), "path resolution is read-only");
     }
 }

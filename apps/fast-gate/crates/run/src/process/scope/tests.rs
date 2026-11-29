@@ -198,6 +198,7 @@ fn a_missing_manager_leaves_no_pending_slice_record() {
     let record = dir.path().join("scope");
     let failed = RunSlice::prepared(
         "fixture",
+        None,
         || Err("the user manager is unavailable".into()),
         |name| std::fs::write(&record, name).map_err(|e| e.to_string()),
     );

@@ -1,0 +1,255 @@
+//! Start the runner inside the same owned tree as the lease. Only the starter can publish its
+//! final output, once the queue has confirmed the runner and all of its children have ended.
+
+use super::super::queue::project;
+use crate::frame::emit::{self, Printed};
+use crate::frame::spec::{Ctx, Failure, Outcome};
+use crate::runview::Picked;
+use fast_gate_config::Loaded;
+use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_home::{Home, ProjectId};
+use fast_gate_queue::{Ask, Class, Ended, Launch, Lease, Priority, Queue, Request, RunId, Wait};
+use fast_gate_run::contract::Filter;
+use fast_gate_run::machine::{Machine, Need, Share};
+use std::fs::File;
+use std::io::{Read, Seek};
+use std::path::{Path, PathBuf};
+
+const FIRST_MEMORY: u64 = 4 << 30;
+
+pub(super) fn unleased() -> Failure {
+    fault("the runner could not verify its enclosing lease")
+}
+
+pub(super) struct Reserved {
+    lease: Lease,
+    slice: Option<PathBuf>,
+}
+
+impl Reserved {
+    pub(super) fn new(lease: Lease, guard: fast_gate_run::guard::Guard) -> Result<Self, Failure> {
+        let slice = lease.enclosing_slice()?;
+        if guard == fast_gate_run::guard::Guard::Required && slice.is_none() {
+            return Err(fast_gate_run::guard::unavailable(
+                "the machine queue has no user systemd slice",
+            )
+            .into());
+        }
+        Ok(Self { lease, slice })
+    }
+}
+
+struct ShareOf {
+    width: u32,
+    slice: Option<PathBuf>,
+}
+
+impl Machine for Reserved {
+    fn reserve(&self, need: &Need) -> fast_gate_diag::Result<Box<dyn Share>> {
+        Ok(Box::new(ShareOf {
+            width: self.lease.threads().min(need.threads),
+            slice: self.slice.clone(),
+        }))
+    }
+}
+
+impl Share for ShareOf {
+    fn width(&self) -> u32 {
+        self.width
+    }
+
+    fn queue(&self) -> &str {
+        "machine"
+    }
+
+    fn slice(&self) -> Option<&Path> {
+        self.slice.as_deref()
+    }
+}
+
+pub(super) struct Work<'a> {
+    pub loaded: &'a Loaded,
+    pub project: &'a ProjectId,
+    pub picked: &'a Picked,
+    pub filter: Option<&'a Filter>,
+    pub run_id: &'a str,
+}
+
+pub(super) fn launch(
+    ctx: &Ctx<'_>,
+    home: &Home,
+    queue: &Queue,
+    mut warnings: Vec<Diagnostic>,
+    work: Work<'_>,
+) -> Result<Outcome, Failure> {
+    if ctx.run_worker {
+        return Err(unleased());
+    }
+    let mut request = request(queue, &work)?;
+    warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
+    let (project, target, class) = (
+        request.project.clone(),
+        request.target.clone(),
+        request.class,
+    );
+    let mut lease = queue
+        .admit(request, Wait::yes(), &mut |_| {})
+        .map_err(queue_fault)?;
+    let output = tempfile::tempfile_in(home.root()).map_err(output_fault)?;
+    let finished = supervised(ctx, &mut lease, &output)?;
+    if let Some(measured) = finished.0.measured
+        && let Err(d) = queue.store.record_run(&project, &target, class, measured)
+    {
+        warnings.push(Diagnostic {
+            severity: fast_gate_diag::Severity::Warning,
+            ..*d
+        });
+    }
+    finish(ctx, output, finished, warnings)
+}
+
+fn request(queue: &Queue, work: &Work<'_>) -> Result<Request, Failure> {
+    let project = work.project.as_str().to_owned();
+    let cap = project::cap(queue, work.loaded).map_err(|failure| {
+        if let Some(diag) = failure.0.iter().find(|d| d.code.id == code::NO_BUDGET.id) {
+            fault(&diag.cause)
+        } else {
+            failure
+        }
+    })?;
+    let class = if work.filter.is_some() {
+        Class::Edit
+    } else {
+        Class::Suite
+    };
+    let target = match work.picked.targets.as_slice() {
+        [one] => format!("run:target:{one}"),
+        _ => "run:targets".to_owned(),
+    };
+    let memory = queue
+        .store
+        .estimate(&project, &target, class)?
+        .map_or(FIRST_MEMORY, |e| e.memory.max(256 << 20))
+        .min(cap.memory.filter(|n| *n != 0).unwrap_or(u64::MAX));
+    Ok(Request {
+        run: RunId::new(work.run_id)?,
+        project,
+        target,
+        worktree: work.loaded.root.clone(),
+        class,
+        priority: Priority::Normal,
+        ask: Ask {
+            threads_min: 1,
+            threads_max: u32::MAX,
+            memory,
+            slots: Default::default(),
+            locks: Default::default(),
+            alone: false,
+        },
+        cap,
+    })
+}
+
+fn supervised(
+    ctx: &Ctx<'_>,
+    lease: &mut Lease,
+    output: &File,
+) -> Result<(fast_gate_queue::Finished, bool), Failure> {
+    let exe = std::env::current_exe().map_err(output_fault)?;
+    let args: Vec<_> = std::iter::once(exe.into_os_string())
+        .chain([std::ffi::OsString::from("__run")])
+        .chain(std::env::args_os().skip(1))
+        .collect();
+    let out = output.try_clone().map_err(output_fault)?;
+    let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
+    let Launch::Started(started) = lease.launch(&args, |cmd| {
+        cmd.stdout(out);
+        if ctx.json {
+            cmd.stderr(std::process::Stdio::null());
+        }
+    })?
+    else {
+        return Err(
+            Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
+        );
+    };
+    let finished = started.wait_interruptible(&interrupt)?;
+    Ok((finished, interrupt.requested()))
+}
+
+fn finish(
+    ctx: &Ctx<'_>,
+    mut file: File,
+    (finished, interrupted): (fast_gate_queue::Finished, bool),
+    warnings: Vec<Diagnostic>,
+) -> Result<Outcome, Failure> {
+    let exit = match finished.ended {
+        Ended::Retired(why) => return Err(Diagnostic::error(&code::FLOOR_BROKEN, why).into()),
+        Ended::NotRun(why) => return Err(fault(why)),
+        Ended::Cancelled(_) if interrupted => 130,
+        Ended::Cancelled(_) => {
+            return Err(Diagnostic::error(&code::CANCELLED, "the run was cancelled").into());
+        }
+        Ended::Exited(status) if finished.left == 0 => status
+            .code()
+            .and_then(|c| u8::try_from(c).ok())
+            .ok_or_else(|| fault(format!("the runner was stopped by {status}")))?,
+        Ended::Exited(_) => return Err(fault("the runner left processes that had to be stopped")),
+    };
+    if exit == 130 || interrupted {
+        return Ok(Outcome::supervised(emit::failed(ctx.json, "run", &[], 130)));
+    }
+    let mut stdout = String::new();
+    file.rewind()
+        .and_then(|()| file.read_to_string(&mut stdout))
+        .map_err(output_fault)?;
+    if stdout.is_empty() && (ctx.json || exit == 0) {
+        return Err(fault("the runner supplied no final report"));
+    }
+    let printed = Printed {
+        stdout,
+        stderr: String::new(),
+        exit,
+    };
+    relay(ctx.json, printed, warnings).map(Outcome::supervised)
+}
+
+fn relay(json: bool, mut printed: Printed, warnings: Vec<Diagnostic>) -> Result<Printed, Failure> {
+    if !json {
+        printed.stderr = warnings.iter().map(fast_gate_diag::render::text).collect();
+        return Ok(printed);
+    }
+    let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(output_fault)?;
+    if doc["exit_code"] != printed.exit
+        || doc["ok"] != (printed.exit == 0)
+        || doc["command"] != "run"
+    {
+        return Err(fault("the runner's final report contradicts its exit"));
+    }
+    if !warnings.is_empty() {
+        let entries = doc["diagnostics"]
+            .as_array_mut()
+            .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
+        entries.extend(warnings.iter().map(fast_gate_diag::render::json));
+        printed.stdout = serde_json::to_string_pretty(&doc).map_err(output_fault)? + "\n";
+    }
+    Ok(printed)
+}
+
+fn queue_fault(d: Box<Diagnostic>) -> Failure {
+    if d.exit_code() == 3 {
+        d.into()
+    } else {
+        fault(&d.cause)
+    }
+}
+
+fn fault(why: impl Into<String>) -> Failure {
+    Diagnostic::error(&code::COMMAND_NOT_RUN, why).into()
+}
+
+fn output_fault(why: impl std::fmt::Display) -> Failure {
+    fault(format!(
+        "the runner's final report could not be relayed: {why}"
+    ))
+}

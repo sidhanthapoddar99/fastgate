@@ -95,6 +95,17 @@ impl Lease {
         self.file.is_none()
     }
 
+    /// The slice of the verified enclosing registration, when it has one.
+    pub fn enclosing_slice(&self) -> fast_gate_diag::Result<Option<std::path::PathBuf>> {
+        if !self.is_inherited() {
+            return Ok(None);
+        }
+        let record = self
+            .store
+            .registered_launch(&self.record.ticket.registration())?;
+        Ok(record.slice_dir)
+    }
+
     pub fn record(&self) -> &model::Lease {
         &self.record
     }

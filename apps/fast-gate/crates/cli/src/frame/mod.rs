@@ -23,16 +23,20 @@ use std::ffi::OsString;
 
 /// Runs fast-gate with this process's arguments and returns its exit code.
 pub fn main() -> std::process::ExitCode {
-    let args: Vec<OsString> = std::env::args_os().collect();
+    let mut args: Vec<OsString> = std::env::args_os().collect();
     // The queue's launcher replaces itself with a run's command, so it prints nothing of its own and
     // runs before the parser, which would read the command's own arguments as fast-gate's.
     if args.get(1).is_some_and(|a| a == fast_gate_queue::LAUNCHER) {
         let code = fast_gate_queue::launch::launcher(&args[2..]);
         return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
+    let run_worker = args.get(1).is_some_and(|arg| arg == "__run");
+    if run_worker {
+        args.remove(1);
+    }
     panic::set_json(wants_json(&args));
     panic::install();
-    let (printed, panics) = panic::guard(|| invoke(&args));
+    let (printed, panics) = panic::guard(|| invoke(&args, run_worker));
     let printed = match printed {
         Some(p) if panics.is_empty() => p,
         _ => emit::failed(panic::json(), "", &panics, exits::PANIC_EXIT),
@@ -50,7 +54,7 @@ fn wants_json(args: &[OsString]) -> bool {
         .any(|a| a == "--json")
 }
 
-fn invoke(args: &[OsString]) -> Printed {
+fn invoke(args: &[OsString], run_worker: bool) -> Printed {
     let root = tree::tree();
     let words: Vec<String> = args
         .iter()
@@ -60,7 +64,7 @@ fn invoke(args: &[OsString]) -> Printed {
         Ok(m) => {
             let json = leaf(&m).get_flag("json");
             panic::set_json(json);
-            dispatch(&root, &m, json)
+            dispatch(&root, &m, json, run_worker)
         }
         Err(e) => {
             let path = path::path_in_args(&root, &words);
@@ -69,7 +73,7 @@ fn invoke(args: &[OsString]) -> Printed {
     }
 }
 
-fn dispatch(root: &clap::Command, m: &ArgMatches, json: bool) -> Printed {
+fn dispatch(root: &clap::Command, m: &ArgMatches, json: bool, run_worker: bool) -> Printed {
     let Some((name, sub)) = m.subcommand() else {
         return bare(root, json);
     };
@@ -88,6 +92,7 @@ fn dispatch(root: &clap::Command, m: &ArgMatches, json: bool) -> Printed {
     };
     let ctx = Ctx {
         json,
+        run_worker,
         path: leaf_path(name, sub),
         root,
     };
