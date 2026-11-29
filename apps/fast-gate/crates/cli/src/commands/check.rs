@@ -65,8 +65,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         rules: model.rules.len(),
     };
     diagnostics.extend(loaded.warnings.iter().cloned());
-    let compiled = selection::compile(&loaded)?;
-    diagnostics.extend(selection::tree(&loaded, &compiled));
+    diagnostics.extend(selection::tree(&loaded, &loaded.compiled));
     Ok(Outcome::new()
         .text(format!(
             "config read: {} targets, {} groups, {} rules, from {}\n",

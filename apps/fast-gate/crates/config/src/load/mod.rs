@@ -85,7 +85,7 @@ pub struct Layer {
 }
 
 /// A loaded project.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Loaded {
     /// The folder that holds the project file, the root of every path in it.
     pub root: PathBuf,
@@ -98,6 +98,8 @@ pub struct Loaded {
     /// The typed file read from `tree`, with defaults filled in.
     pub project: ProjectFile,
     pub config: Config,
+    /// `config.model` validated and compiled, once: every glob built and every name checked.
+    pub compiled: fast_gate_select::Compiled,
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -111,10 +113,8 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
     // The checks that need the whole model: every name, glob and cover. A model that fails them
     // cannot select, so no command gets it.
-    let faults = fast_gate_select::validate(&config.model);
-    if !faults.is_empty() {
-        return Err(with_warnings(with_root(faults, &root), &warnings));
-    }
+    let compiled = fast_gate_select::Compiled::new(config.model.clone())
+        .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
     Ok(Loaded {
         root,
         file,
@@ -122,6 +122,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         tree,
         project,
         config,
+        compiled,
         warnings,
     })
 }

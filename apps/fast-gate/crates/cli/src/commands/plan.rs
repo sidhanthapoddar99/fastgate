@@ -92,16 +92,16 @@ fn command() -> Command {
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
-    let compiled = selection::compile(&loaded)?;
+    let compiled = &loaded.compiled;
     let warnings = loaded.warnings.clone();
     if let Some(path) = m.get_one::<String>("explain") {
         let place = place(&loaded.root, path, "--explain")?;
-        return Ok(explained(&compiled, path, &place)?
+        return Ok(explained(compiled, path, &place)?
             .field("root", &loaded.root)
             .diagnostics(warnings));
     }
-    let made = made(&loaded, &compiled, m)?;
-    let mut o = outcome(&compiled, &made)
+    let made = made(&loaded, compiled, m)?;
+    let mut o = outcome(compiled, &made)
         .field("root", &loaded.root)
         .field("base", made.base)
         .diagnostics(warnings);

@@ -28,11 +28,6 @@ pub fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
     }
 }
 
-/// The loaded model, validated: every glob compiled and every name checked.
-pub fn compile(loaded: &Loaded) -> Result<Compiled, Failure> {
-    Ok(Compiled::new(loaded.config.model.clone())?)
-}
-
 /// The rules measured against the files git tracks under the project root. Outside a git work
 /// tree the measure cannot run, which is an error, because a check that could not run never
 /// passes.
