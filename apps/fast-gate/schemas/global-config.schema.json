@@ -67,7 +67,7 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "`~/.fastgate/config.toml`, or `$FASTGATE_HOME/config.toml`. It holds only the sections whose\nowners exist in this version; any other section is an unknown key.",
+  "description": "`~/.fastgate/config.toml`, or `$FASTGATE_HOME/config.toml`. Every fast-gate version on the\nmachine reads it, so a section or key this version does not know is a warning, and is ignored.",
   "properties": {
     "defaults": {
       "$ref": "#/$defs/Defaults",

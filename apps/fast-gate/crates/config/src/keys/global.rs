@@ -6,8 +6,8 @@ use crate::keys::project::Defaults;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// `~/.fastgate/config.toml`, or `$FASTGATE_HOME/config.toml`. It holds only the sections whose
-/// owners exist in this version; any other section is an unknown key.
+/// `~/.fastgate/config.toml`, or `$FASTGATE_HOME/config.toml`. Every fast-gate version on the
+/// machine reads it, so a section or key this version does not know is a warning, and is ignored.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 #[schemars(title = "fast-gate global config")]
