@@ -7,8 +7,8 @@
 //! `STORE_GENERATION`), so each build keeps its own. A build still refuses a store whose oldest
 //! usable schema is newer than the last step it knows, so a store changed by hand is never guessed.
 
-use super::{open_error, write_error};
-use fast_gate_diag::{Diagnostic, codes::home as code};
+use super::open_error;
+use fast_gate_diag::{Diagnostic, Location, codes::home as code};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 
@@ -76,14 +76,17 @@ pub fn check_usable(path: &Path, found: Schema, known: u32) -> fast_gate_diag::R
     if found.oldest <= known {
         return Ok(());
     }
-    Err(Box::new(Diagnostic::error(
-        &code::NEWER_STORE,
-        format!(
-            "{} needs store schema {} or newer; this fast-gate knows schemas up to {known}",
-            path.display(),
-            found.oldest
-        ),
-    )))
+    Err(Box::new(
+        Diagnostic::error(
+            &code::NEWER_STORE,
+            format!(
+                "{} needs store schema {} or newer; this fast-gate knows schemas up to {known}",
+                path.display(),
+                found.oldest
+            ),
+        )
+        .at(Location::file(path)),
+    ))
 }
 
 /// Applies every pending step in one write transaction. The schema is read again after the write
@@ -114,9 +117,11 @@ pub fn migrate(
                 )
             })
             .and_then(|_| tx.pragma_update(None, "user_version", step.version))
-            .map_err(|e| write_error(path, &e))?;
+            .map_err(|e| open_error(path, &e))?;
     }
-    tx.commit().map_err(|e| write_error(path, &e))
+    // A setup step that fails is FG5010, not FG5012: its rollback leaves the store as it was, and
+    // the next open tries the step again.
+    tx.commit().map_err(|e| open_error(path, &e))
 }
 
 /// The last step's version, or an error when the steps are not numbered 1, 2, 3 and so on, or a
@@ -194,6 +199,19 @@ mod tests {
             .expect("breaking");
         let d = migrate(&mut conn, Path::new("t"), &STEPS[..1]).expect_err("refused");
         assert_eq!(d.code.id, code::NEWER_STORE.id);
+        assert!(d.location.is_some(), "the refusal names the store file");
+    }
+
+    #[test]
+    fn a_failing_step_is_a_setup_error_and_leaves_the_store_as_it_was() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        let broken = [Migration {
+            sql: "CREATE TABLE meta (key TEXT) STRICT; THIS IS NOT SQL;",
+            ..STEPS[0]
+        }];
+        let d = migrate(&mut conn, Path::new("t"), &broken).expect_err("a bad step");
+        assert_eq!(d.code.id, code::STORE_OPEN.id);
+        assert_eq!(at(&conn).written, 0, "rolled back whole");
     }
 
     #[test]

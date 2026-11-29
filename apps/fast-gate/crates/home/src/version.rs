@@ -175,15 +175,18 @@ pub fn check(root: &Path, found: Version, ours: Version) -> Result<()> {
     if found.usable_by(ours) {
         return Ok(());
     }
-    Err(Box::new(Diagnostic::error(
-        &code::NEWER_HOME,
-        format!(
-            "{} needs state format {} or newer; this fast-gate writes format {}",
-            root.display(),
-            found.oldest,
-            ours.written
-        ),
-    )))
+    Err(Box::new(
+        Diagnostic::error(
+            &code::NEWER_HOME,
+            format!(
+                "{} needs state format {} or newer; this fast-gate writes format {}",
+                root.display(),
+                found.oldest,
+                ours.written
+            ),
+        )
+        .at(Location::file(root.join(VERSION_FILE))),
+    ))
 }
 
 #[cfg(test)]
@@ -310,6 +313,7 @@ mod tests {
         );
         let d = check(Path::new("/h"), v(5, 3), ours).expect_err("breaking");
         assert_eq!(d.code.id, code::NEWER_HOME.id);
+        assert!(d.location.is_some(), "the refusal names the VERSION file");
         assert!(
             check(Path::new("/h"), v(1, 1), ours).is_ok(),
             "older homes are usable"
