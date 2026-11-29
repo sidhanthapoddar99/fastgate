@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate check --json",
+  "description": "The config's diagnostics, and a summary when it loaded.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "enum": [
+            "check"
+          ]
+        },
+        "summary": {
+          "description": "What the config holds, or null when it did not load.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "targets": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "groups": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "rules": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "file",
+                "targets",
+                "groups",
+                "rules"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "summary"
+      ]
+    }
+  ],
+  "unevaluatedProperties": false
+}

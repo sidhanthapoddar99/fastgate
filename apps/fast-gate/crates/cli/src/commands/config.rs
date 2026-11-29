@@ -1,16 +1,60 @@
 //! `fast-gate config show|explain|schema`: every option and where it came from, what a key
 //! means, and the JSON Schemas. Also the arguments every command that loads the config takes.
 
-use crate::render;
+use super::{Example, Reply, examples_help};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_config::explain::{Explanation, explain};
 use fast_gate_config::show::{Row, effective, set_values};
-use fast_gate_config::{FlagValue, LayerKind, LoadOptions, Loaded, OPTIONS, load};
-use serde_json::json;
+use fast_gate_config::{FlagValue, LayerKind, LoadOptions, OPTIONS, load};
+use fast_gate_diag::{Diagnostic, codes};
+use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
-/// The version of every JSON document this module prints.
-const SCHEMA_VERSION: u32 = 1;
+pub const EXAMPLES: &[(&str, &[Example])] = &[
+    (
+        "config show",
+        &[
+            Example {
+                run: &["config", "show"],
+                does: "Every value set, with its file and line, variable or flag",
+            },
+            Example {
+                run: &["config", "show", "--effective"],
+                does: "Every key in force, built-in defaults included",
+            },
+            Example {
+                run: &["config", "show", "--tier", "heavy"],
+                does: "What the config is when a flag sets the default tier",
+            },
+        ],
+    ),
+    (
+        "config explain",
+        &[
+            Example {
+                run: &["config", "explain", "defaults.budget"],
+                does: "What the time budget is, its default and its variable",
+            },
+            Example {
+                run: &["config", "explain", "target.<name>.covered-by"],
+                does: "What a target's covered-by key does",
+            },
+        ],
+    ),
+    (
+        "config schema",
+        &[
+            Example {
+                run: &["config", "schema"],
+                does: "The JSON Schema of fast-gate.toml, for an editor",
+            },
+            Example {
+                run: &["config", "schema", "--global"],
+                does: "The JSON Schema of the global config.toml",
+            },
+        ],
+    ),
+];
 
 /// `--config` and one flag per option a flag can set. Every command that loads the config takes
 /// these, so a flag means the same thing everywhere.
@@ -20,7 +64,7 @@ pub fn load_args() -> Vec<Arg> {
             .long("config")
             .value_name("PATH")
             .value_parser(clap::value_parser!(PathBuf))
-            .help("The project file to read [env: FASTGATE_CONFIG] [default: the first fast-gate.toml here or above]"),
+            .help("The project file to read [env: FASTGATE_CONFIG] [default: the first fast-gate.toml in this folder or above]"),
     ];
     for opt in OPTIONS {
         let name = opt.flag.trim_start_matches("--");
@@ -29,7 +73,7 @@ pub fn load_args() -> Vec<Arg> {
                 .long(name)
                 .value_name("VALUE")
                 .help(format!(
-                    "Sets `{}` over every config file [env: {}]",
+                    "Sets `{}` over every config file [env: {}] [default: from the config files]",
                     opt.key, opt.env
                 )),
         );
@@ -37,11 +81,14 @@ pub fn load_args() -> Vec<Arg> {
     args
 }
 
-/// The load options these arguments, the process's environment and its folder give.
-pub fn load_options(m: &ArgMatches) -> Result<LoadOptions, u8> {
+/// The load options these arguments, the process's environment and fast-gate's home give.
+/// A failure is a list, as a failed load is, so callers join the two with `and_then`.
+pub fn load_options(m: &ArgMatches, home: Option<PathBuf>) -> Result<LoadOptions, Vec<Diagnostic>> {
     let cwd = std::env::current_dir().map_err(|e| {
-        eprintln!("error[FG1999]: the current folder could not be read: {e}");
-        3
+        vec![Diagnostic::error(
+            &codes::cli::INTERNAL,
+            format!("the current folder could not be read: {e}"),
+        )]
     })?;
     let flags = OPTIONS
         .iter()
@@ -55,21 +102,9 @@ pub fn load_options(m: &ArgMatches) -> Result<LoadOptions, u8> {
     Ok(LoadOptions::from_process(
         cwd,
         m.get_one::<PathBuf>("config").cloned(),
+        home,
         flags,
     ))
-}
-
-/// Loads the config, or prints every diagnostic and returns the exit code.
-pub fn load_or_report(m: &ArgMatches) -> Result<Loaded, u8> {
-    let options = load_options(m)?;
-    load(&options).map_err(|diags| render::report(&diags))
-}
-
-fn json_flag() -> Arg {
-    Arg::new("json")
-        .long("json")
-        .action(ArgAction::SetTrue)
-        .help("Print one JSON document on stdout; diagnostics stay on stderr")
 }
 
 pub fn command() -> Command {
@@ -96,11 +131,8 @@ fn show_command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Show every key in force, with built-in defaults and inherited values too"),
         )
-        .arg(json_flag())
         .args(load_args())
-        .after_help(
-            "Examples:\n  fast-gate config show\n  fast-gate config show --effective --json",
-        )
+        .after_help(examples_help(EXAMPLES, "config show"))
 }
 
 fn explain_command() -> Command {
@@ -111,8 +143,7 @@ fn explain_command() -> Command {
                 .required(true)
                 .help("A dotted key, such as defaults.tier, rule.paths or target.<name>.reaches"),
         )
-        .arg(json_flag())
-        .after_help("Examples:\n  fast-gate config explain defaults.budget\n  fast-gate config explain target.api.covered-by")
+        .after_help(examples_help(EXAMPLES, "config explain"))
 }
 
 fn schema_command() -> Command {
@@ -124,33 +155,42 @@ fn schema_command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("The global config.toml's schema instead"),
         )
-        .after_help("Examples:\n  fast-gate config schema > fast-gate.schema.json")
+        .after_help(examples_help(EXAMPLES, "config schema"))
 }
 
-pub fn run(m: &ArgMatches) -> u8 {
+pub fn reply(m: &ArgMatches, home: Option<PathBuf>) -> Reply {
     match m.subcommand() {
-        Some(("show", sub)) => show(sub),
+        Some(("show", sub)) => show(sub, home),
         Some(("explain", sub)) => explain_key(sub),
-        Some(("schema", sub)) => {
-            let schema = if sub.get_flag("global") {
-                fast_gate_config::schema::global()
-            } else {
-                fast_gate_config::schema::project()
-            };
-            println!("{}", pretty(&schema));
-            0
-        }
-        _ => 2,
+        Some(("schema", sub)) => schema(sub),
+        _ => Reply::failed(vec![Diagnostic::error(
+            &codes::cli::USAGE,
+            "`config` needs a subcommand: show, explain or schema",
+        )]),
     }
 }
 
-fn show(m: &ArgMatches) -> u8 {
-    let loaded = match load_or_report(m) {
-        Ok(l) => l,
-        Err(code) => return code,
+fn schema(m: &ArgMatches) -> Reply {
+    let schema = if m.get_flag("global") {
+        fast_gate_config::schema::global()
+    } else {
+        fast_gate_config::schema::project()
     };
-    render::report(&loaded.warnings);
-    let rows = if m.get_flag("effective") {
+    let mut r = Reply {
+        text: format!("{}\n", pretty(&schema)),
+        ..Reply::default()
+    };
+    r.fields.insert("schema".into(), schema);
+    r
+}
+
+fn show(m: &ArgMatches, home: Option<PathBuf>) -> Reply {
+    let loaded = match load_options(m, home).and_then(|o| load(&o)) {
+        Ok(l) => l,
+        Err(diags) => return Reply::failed(diags),
+    };
+    let is_effective = m.get_flag("effective");
+    let rows = if is_effective {
         effective(&loaded)
     } else {
         set_values(&loaded)
@@ -160,25 +200,29 @@ fn show(m: &ArgMatches) -> u8 {
         .iter()
         .filter_map(|l| Some((layer_name(&l.kind), l.file.clone()?)))
         .collect();
-    if m.get_flag("json") {
-        let doc = json!({
-            "schema_version": SCHEMA_VERSION,
-            "root": loaded.root,
-            "files": files.iter().map(|(layer, file)| json!({"layer": layer, "file": file})).collect::<Vec<_>>(),
-            "values": rows,
-        });
-        println!("{}", pretty(&doc));
-        return 0;
-    }
-    println!("root: {}", loaded.root.display());
+    let mut text = format!("root: {}\n", loaded.root.display());
     for (layer, file) in &files {
-        println!("{layer:<8} {}", file.display());
+        text.push_str(&format!("{layer:<8} {}\n", file.display()));
     }
-    println!();
-    for row in &rows {
-        print!("{}", row_text(row));
+    text.push('\n');
+    rows.iter().for_each(|row| text.push_str(&row_text(row)));
+    let mut fields = Map::new();
+    fields.insert("root".into(), json!(loaded.root));
+    fields.insert(
+        "files".into(),
+        files
+            .iter()
+            .map(|(layer, file)| json!({"layer": layer, "file": file}))
+            .collect(),
+    );
+    fields.insert("effective".into(), json!(is_effective));
+    fields.insert("values".into(), json!(rows));
+    Reply {
+        text,
+        fields,
+        diagnostics: loaded.warnings,
+        next: vec!["fast-gate config explain <key>".into()],
     }
-    0
 }
 
 fn row_text(row: &Row) -> String {
@@ -204,20 +248,19 @@ fn layer_name(kind: &LayerKind) -> &'static str {
     }
 }
 
-fn explain_key(m: &ArgMatches) -> u8 {
+fn explain_key(m: &ArgMatches) -> Reply {
     let key = m.get_one::<String>("key").map_or("", String::as_str);
-    let e = match explain(key) {
-        Ok(e) => e,
-        Err(d) => return render::report(&[d]),
-    };
-    if m.get_flag("json") {
-        let mut doc = serde_json::to_value(&e).unwrap_or_default();
-        doc["schema_version"] = json!(SCHEMA_VERSION);
-        println!("{}", pretty(&doc));
-    } else {
-        print!("{}", explanation_text(&e));
+    match explain(key) {
+        Ok(e) => Reply {
+            text: explanation_text(&e),
+            fields: match serde_json::to_value(&e) {
+                Ok(Value::Object(map)) => map,
+                _ => Map::new(),
+            },
+            ..Reply::default()
+        },
+        Err(d) => Reply::failed(vec![d]),
     }
-    0
 }
 
 fn explanation_text(e: &Explanation) -> String {
@@ -247,6 +290,6 @@ fn explanation_text(e: &Explanation) -> String {
     out
 }
 
-fn pretty(v: &serde_json::Value) -> String {
+fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
 }

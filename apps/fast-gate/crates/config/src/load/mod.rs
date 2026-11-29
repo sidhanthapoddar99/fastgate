@@ -9,7 +9,7 @@ use crate::build::read::read_project;
 use crate::build::resolve::{Config, resolve};
 use crate::de::{Sink, read};
 use crate::keys::global::{GLOBAL_FILE, GlobalFile, SHARED_SECTIONS};
-use crate::keys::options::{CONFIG_ENV, FlagValue, HOME_ENV, env_layer, flag_layer};
+use crate::keys::options::{CONFIG_ENV, FlagValue, env_layer, flag_layer};
 use crate::keys::project::{ProjectFile, ProjectSection};
 use crate::tree::merge::{Policy, merge};
 use crate::tree::source::Source;
@@ -58,8 +58,13 @@ impl LoadOptions {
     }
 
     /// Options from this process: `config` is `--config` when given, else `FASTGATE_CONFIG`,
-    /// else a walk up from `cwd`. The home is `FASTGATE_HOME`, else `~/.fastgate`.
-    pub fn from_process(cwd: PathBuf, config: Option<PathBuf>, flags: Vec<FlagValue>) -> Self {
+    /// else a walk up from `cwd`. `home` is fast-gate's home, which the home crate locates.
+    pub fn from_process(
+        cwd: PathBuf,
+        config: Option<PathBuf>,
+        home: Option<PathBuf>,
+        flags: Vec<FlagValue>,
+    ) -> Self {
         let env: BTreeMap<String, String> = std::env::vars()
             .filter(|(k, _)| k.starts_with("FASTGATE_"))
             .collect();
@@ -67,10 +72,6 @@ impl LoadOptions {
             Some(file) => Find::File(file),
             None => Find::Upward(cwd),
         };
-        let home = env
-            .get(HOME_ENV)
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".fastgate")));
         Self {
             find,
             home,

@@ -33,9 +33,6 @@ pub const OPTIONS: &[OptionDef] = &[
 /// The variable that names the project file, as `--config` does.
 pub const CONFIG_ENV: &str = "FASTGATE_CONFIG";
 
-/// The variable that moves fast-gate's home, and with it the global config.
-pub const HOME_ENV: &str = "FASTGATE_HOME";
-
 /// The option with this dotted key.
 pub fn option(key: &str) -> Option<&'static OptionDef> {
     OPTIONS.iter().find(|o| o.key == key)
