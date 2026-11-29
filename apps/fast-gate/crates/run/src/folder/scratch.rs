@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod recovery;
 use recovery::{BootId, Recovered, recover};
 
+const CLAIM: &str = ".fastgate-claim";
 const LOCK: &str = ".lock";
 const ROOT_LOCK: &str = ".sweep-lock";
 
@@ -51,6 +52,12 @@ impl Scratch {
             .create(&path)
             .map_err(cannot)?;
         let lock = lock(&path.join(LOCK), FlockArg::LockExclusive).map_err(cannot)?;
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path.join(CLAIM))
+            .map_err(cannot)?;
         super::super::process::owned::own_scratch(&path);
         Ok(Self {
             path,
@@ -104,7 +111,7 @@ pub(crate) fn clean_owned(path: &Path, keep_records: bool) -> io::Result<()> {
         if keep_records {
             clear_producers
         } else {
-            remove
+            remove_run
         },
     )
 }
@@ -118,6 +125,12 @@ fn with_root_lock(path: &Path, clean: impl FnOnce(&Path) -> io::Result<()>) -> i
         result => result?,
     };
     clean(path)
+}
+
+/// Remove raw data first so an interrupted recursive removal cannot strand it without a claim.
+fn remove_run(path: &Path) -> io::Result<()> {
+    clear_producers(path)?;
+    remove(path)
 }
 
 pub(super) fn remove(path: &Path) -> io::Result<()> {
@@ -219,9 +232,19 @@ fn sweep_entry(
         return Ok(());
     }
     let path = entry.path();
+    if !claimed(&path) {
+        warnings.push(
+            warning(&format!(
+                "scratch folder {} has no verified fast-gate claim; skipping it",
+                path.display()
+            ))
+            .next("fast-gate help home-folder"),
+        );
+        return Ok(());
+    }
     match lock(&path.join(LOCK), FlockArg::LockExclusiveNonblock) {
         Ok(_lock) => match recover(&path, boot) {
-            Ok(Recovered::Complete) => remove(&path),
+            Ok(Recovered::Complete) => remove_run(&path),
             Ok(Recovered::Keep(faults)) => {
                 warnings.extend(
                     faults
@@ -245,6 +268,13 @@ fn sweep_entry(
         }
         Err(e) => Err(e),
     }
+}
+
+/// The claim is written once while holding the root and run locks, before producers start.
+fn claimed(path: &Path) -> bool {
+    path.join(CLAIM)
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.is_file())
 }
 
 fn kept_warning(path: &Path, record: &Path, why: &io::Error) -> Diagnostic {

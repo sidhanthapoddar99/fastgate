@@ -187,38 +187,39 @@ pub fn run(
     })
 }
 
-/// The run's filter as the record keeps it, masked with every secret any target or step of the run
-/// is given, because the record outlives the run and the filter's text is the user's own.
-fn run_redactor(req: &Request<'_>) -> crate::process::redact::Redactor {
-    let vars = req
-        .config
+/// The secrets known to the run, including credentials in its targets, steps and filter.
+pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process::redact::Redactor {
+    let vars = config
         .runs
         .values()
         .flat_map(|r| &r.env)
-        .chain(req.config.steps.values().flat_map(|s| &s.env))
+        .chain(config.steps.values().flat_map(|s| &s.env))
         .map(|(k, v)| (k.as_str(), v.as_str()));
-    let target_args = req.config.runs.values().flat_map(|run| {
+    let target_args = config.runs.values().flat_map(|run| {
         let argv = match &run.kind {
             fast_gate_config::RunKind::Command { argv, .. } => argv.as_slice(),
             fast_gate_config::RunKind::Nextest(nextest) => nextest.filter.as_slice(),
         };
         run.wrap.iter().chain(argv)
     });
-    let step_args = req
-        .config
+    let step_args = config
         .steps
         .values()
         .flat_map(|step| step.wrap.iter().chain(&step.argv));
     let redactor = crate::process::redact::Redactor::from_process_and(vars)
         .with_arguments(target_args.chain(step_args));
-    match req.filter {
+    match filter {
         Some(filter) => redactor.with_filter(filter),
         None => redactor,
     }
 }
 
 fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
-    format!("{} {}", f.flag(), run_redactor(req).apply(f.text()))
+    format!(
+        "{} {}",
+        f.flag(),
+        run_redactor(req.config, req.filter).apply(f.text())
+    )
 }
 
 /// The warning of a run with no machine queue, whose width comes from this machine alone.

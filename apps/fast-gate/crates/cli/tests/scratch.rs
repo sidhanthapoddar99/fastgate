@@ -127,12 +127,13 @@ fn a_previous_boot_record_cannot_signal_an_identical_live_process_identity() {
     let prepare = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
     assert_eq!(code(&prepare), 0, "{}", common::stdout(&prepare));
     let home = sample.home.path().join("fastgate");
-    let stale = home.join("scratch/prior-boot-fixture");
+    let root = home.join("scratch");
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(&stale)
-        .expect("private prior-boot record");
+        .create(&root)
+        .expect("private scratch root");
+    let stale = orphan(&root, "prior-boot-fixture");
     let mut child = Command::new("sleep")
         .arg("60")
         .process_group(0)
@@ -163,11 +164,7 @@ fn a_previous_boot_record_cannot_signal_an_identical_live_process_identity() {
         format!("boot {prior_boot}\nfastgate_prior_boot_fixture.slice"),
     )
     .expect("previous boot slice");
-    let legacy = home.join("scratch/legacy-fixture");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&legacy)
-        .expect("legacy folder");
+    let legacy = orphan(&root, "legacy-fixture");
     std::fs::write(
         legacy.join(format!("group-{pid}")),
         format!("{pid} {pid} {started}\n"),
@@ -204,6 +201,7 @@ fn orphan(root: &Path, name: &str) -> PathBuf {
         .mode(0o700)
         .create(&path)
         .expect("private orphan folder");
+    std::fs::write(path.join(".fastgate-claim"), "").expect("producer claim");
     path
 }
 
@@ -259,4 +257,67 @@ fn a_kept_record_has_no_raw_junit_or_stream() {
     assert_eq!(code(&out), 0, "{}", common::stdout(&out));
     assert!(group.is_file(), "the record was lost");
     assert!(!work.exists(), "raw files remained beside the record");
+}
+
+#[test]
+fn a_home_inside_a_scratch_root_keeps_its_history() {
+    let outer = Sample::new();
+    let inner = Sample::new();
+    let secret = "fixture-scratch-token-value";
+    let home = scratch_root(&outer).join(format!("another-home-{secret}"));
+    let inner_env = [
+        ("FASTGATE_HOME", home.to_str().expect("home")),
+        ("FASTGATE_GUARD", "off"),
+    ];
+    let run = inner.run_env(&["run", "--json"], &inner_env);
+    assert_eq!(code(&run), 0, "{}", common::stdout(&run));
+    let before = inner.run_env(&["times", "t", "--json"], &inner_env);
+    assert_eq!(code(&before), 0, "{}", common::stdout(&before));
+
+    let before_doc: serde_json::Value = serde_json::from_slice(&before.stdout).expect("JSON");
+    assert_eq!(before_doc["cases"].as_array().expect("history").len(), 1);
+    let sweep = outer.run_env(
+        &["run", "--json"],
+        &[("FASTGATE_GUARD", "off"), ("FIXTURE_TOKEN", secret)],
+    );
+    assert_eq!(code(&sweep), 0, "{}", common::stdout(&sweep));
+    assert!(home.is_dir(), "the sweep deleted another configured home");
+    assert!(!home.join(".lock").exists(), "the sweep touched the home");
+    let after = inner.run_env(&["times", "t", "--json"], &inner_env);
+    assert_eq!(code(&after), 0, "{}", common::stdout(&after));
+    assert_eq!(before.stdout, after.stdout, "the home history changed");
+    let doc: serde_json::Value = serde_json::from_slice(&sweep.stdout).expect("JSON");
+    assert!(
+        !doc.to_string().contains(secret),
+        "the warning exposed a token"
+    );
+    assert!(
+        doc["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .any(|d| {
+                d["severity"] == "warning"
+                    && d["cause"].as_str().is_some_and(|s| {
+                        s.contains("another-home-[redacted]") && s.contains("claim")
+                    })
+            }),
+        "{doc}"
+    );
+}
+
+#[test]
+fn a_failed_raw_cleanup_leaves_the_claim_for_the_next_sweep() {
+    let sample = Sample::new();
+    let path = orphan(&scratch_root(&sample), "interrupted-retirement");
+    // A file in place of a producer directory makes recursive raw cleanup fail.
+    let raw = path.join("producer-unexpected");
+    std::fs::write(&raw, "raw producer secret").expect("raw file");
+    let out = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    assert_eq!(code(&out), 0, "{}", common::stdout(&out));
+    assert!(path.join(".fastgate-claim").is_file());
+    std::fs::remove_file(raw).expect("clear the cleanup fault");
+    let out = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    assert_eq!(code(&out), 0, "{}", common::stdout(&out));
+    assert!(!path.exists(), "the sweep did not retry");
 }

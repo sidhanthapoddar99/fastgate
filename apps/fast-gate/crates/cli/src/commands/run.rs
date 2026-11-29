@@ -156,14 +156,15 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let run_dir = run_dir(&home, &project, &run_id)?;
     let mut diags = loaded.warnings.clone();
     diags.extend(home.warnings().iter().cloned());
+    let mut scratch_warnings = Vec::new();
     use fast_gate_run::folder::Scratch;
     let report = match runview::nothing_to_run(&picked) {
         Some(why) => {
-            Scratch::sweep_only(home.root(), &mut diags);
+            Scratch::sweep_only(home.root(), &mut scratch_warnings);
             runview::early(&picked, why, &mut diags)
         }
         None => {
-            let scratch = Scratch::start(home.root(), &run_id, &mut diags)?;
+            let scratch = Scratch::start(home.root(), &run_id, &mut scratch_warnings)?;
             let run = Started {
                 loaded: &loaded,
                 home: &home,
@@ -183,6 +184,10 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             )?
         }
     };
+    if !scratch_warnings.is_empty() {
+        mask_scratch_warnings(&mut scratch_warnings, &loaded, filter.as_ref());
+    }
+    diags.extend(scratch_warnings);
     diags.extend(report.diagnostics.iter().cloned());
     diags.extend(
         report
@@ -203,6 +208,19 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("root", &loaded.root)
         .diagnostics(diags)
         .exit(worst(&report)))
+}
+
+fn mask_scratch_warnings(diags: &mut [Diagnostic], loaded: &Loaded, filter: Option<&Filter>) {
+    let redactor = session::run_redactor(&loaded.config, filter);
+    for diag in diags {
+        diag.cause = redactor.apply(&diag.cause);
+        if let Some(next) = diag.next.as_mut() {
+            *next = redactor.apply(next);
+        }
+        for note in &mut diag.notes {
+            *note = redactor.apply(note);
+        }
+    }
 }
 
 /// The run's exit from its targets alone, the worst of them, which the diagnostics can only raise.
