@@ -1,6 +1,6 @@
 //! Inputs a changed-only plan cannot compare with Git or a prior recorded result.
 
-use fast_gate_config::{LayerKind, Loaded, RunKind};
+use fast_gate_config::{EXTRA_FILE, LOCAL_FILE, LayerKind, Loaded, RunKind};
 use fast_gate_git::Repo;
 use fast_gate_select::{Changes, SelectionKind, UnverifiedInput};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,8 +16,9 @@ pub(crate) fn unverified(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec
             .or_default()
             .extend(external.targets.iter().cloned());
     }
-    runners(loaded, &mut inputs);
-    if config_unknown(loaded, repo, changes) {
+    let tracked = repo.tracked().ok();
+    runners(loaded, tracked.as_deref(), &mut inputs);
+    if config_unknown(loaded, tracked.as_deref(), changes) {
         inputs
             .entry(loaded.file.display().to_string())
             .or_default()
@@ -40,7 +41,7 @@ pub(crate) fn unverified(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec
 
 /// Only unchanged tracked config with fixed membership is known from Git. The effective config
 /// otherwise depends on input this checkout and process supplied, which has no prior receipt yet.
-fn config_unknown(loaded: &Loaded, repo: &Repo, changes: &Changes) -> bool {
+fn config_unknown(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes) -> bool {
     if loaded
         .project
         .project
@@ -50,18 +51,17 @@ fn config_unknown(loaded: &Loaded, repo: &Repo, changes: &Changes) -> bool {
     {
         return true;
     }
-    let Ok(tracked) = repo.tracked() else {
+    let Some(tracked) = tracked else {
         return true;
     };
-    let known = |file: &Path| {
-        repo_path(&loaded.root, file).is_some_and(|name| {
-            tracked
-                .binary_search_by(|path| path.as_str().cmp(name))
-                .is_ok()
-                && !changes.paths.iter().any(|path| path == name)
-        })
-    };
-    !known(&loaded.file)
+    let known = |file: &Path| unchanged(&loaded.root, file, tracked, changes);
+    let optional_changed = [LOCAL_FILE, EXTRA_FILE].into_iter().any(|name| {
+        let file = loaded.file.with_file_name(name);
+        repo_path(&loaded.root, &file)
+            .is_some_and(|name| changes.paths.iter().any(|path| path == name))
+    });
+    optional_changed
+        || !known(&loaded.file)
         || loaded.layers.iter().any(|layer| match layer.kind {
             LayerKind::Reserve => false,
             LayerKind::Global => layer.tree.at(&["defaults"]).is_some(),
@@ -74,11 +74,23 @@ fn config_unknown(loaded: &Loaded, repo: &Repo, changes: &Changes) -> bool {
         })
 }
 
+fn unchanged(root: &Path, file: &Path, tracked: &[String], changes: &Changes) -> bool {
+    repo_path(root, file).is_some_and(|name| {
+        git_tracks(name, tracked) && !changes.paths.iter().any(|path| path == name)
+    })
+}
+
+fn git_tracks(path: &str, tracked: &[String]) -> bool {
+    tracked
+        .binary_search_by(|name| name.as_str().cmp(path))
+        .is_ok()
+}
+
 fn repo_path<'a>(root: &Path, file: &'a Path) -> Option<&'a str> {
     file.strip_prefix(root).ok()?.to_str()
 }
 
-fn runners(loaded: &Loaded, inputs: &mut Inputs) {
+fn runners(loaded: &Loaded, tracked: Option<&[String]>, inputs: &mut Inputs) {
     let root = loaded
         .root
         .canonicalize()
@@ -88,7 +100,10 @@ fn runners(loaded: &Loaded, inputs: &mut Inputs) {
             external(cwd, &root, name, inputs);
         }
         if let RunKind::Nextest(settings) = &run.kind {
-            external(Path::new(&settings.manifest), &root, name, inputs);
+            let path = Path::new(&settings.manifest);
+            if !tracked_input(path, &root, tracked) {
+                add(inputs, name, path);
+            }
             if let Some(target_dir) = &settings.target_dir {
                 external(Path::new(target_dir), &root, name, inputs);
             }
@@ -99,17 +114,35 @@ fn runners(loaded: &Loaded, inputs: &mut Inputs) {
             .filter_map(|step| loaded.config.steps.get(step))
         {
             for pattern in &step.inputs {
-                external(Path::new(&pattern.glob), &root, name, inputs);
+                let path = Path::new(&pattern.glob);
+                if !tracked_input(path, &root, tracked) {
+                    add(inputs, name, path);
+                }
             }
         }
     }
 }
 
+fn tracked_input(path: &Path, root: &Path, tracked: Option<&[String]>) -> bool {
+    let local = if path.is_absolute() {
+        path.strip_prefix(root).ok()
+    } else {
+        Some(path)
+    };
+    local.and_then(Path::to_str).is_some_and(|path| {
+        !path.contains(['*', '?', '[', '{']) && tracked.is_some_and(|files| git_tracks(path, files))
+    })
+}
+
 fn external(path: &Path, root: &Path, target: &str, inputs: &mut Inputs) {
     if path.is_absolute() && !path.starts_with(root) {
-        inputs
-            .entry(path.display().to_string())
-            .or_default()
-            .insert(target.to_owned());
+        add(inputs, target, path);
     }
+}
+
+fn add(inputs: &mut Inputs, target: &str, path: &Path) {
+    inputs
+        .entry(path.display().to_string())
+        .or_default()
+        .insert(target.to_owned());
 }

@@ -78,3 +78,47 @@ fn unverified_include_membership_and_local_config_widen_a_changed_plan() {
         "an empty include glob still has unknown membership"
     );
 }
+
+#[test]
+fn an_ignored_step_input_still_selects_its_consumer() {
+    let s = Sample::new();
+    let root = s.dir.path();
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        r#"[target.consumer]
+runner = "command"
+command = ["touch", "proof"]
+selection = "affected"
+needs = ["prepare"]
+[target.unrelated]
+runner = "command"
+command = ["false"]
+selection = "affected"
+[step.prepare]
+command = ["true"]
+inputs = ["generated/file"]
+[[rule]]
+paths = ["unrelated.md"]
+ignore = true
+"#,
+    )
+    .expect("config");
+    std::fs::create_dir(root.join("generated")).expect("ignored directory");
+    std::fs::write(root.join("generated/file"), "outside Git").expect("input");
+    std::fs::write(root.join(".gitignore"), ".git-fixture-home/\ngenerated/\n")
+        .expect("ignore rules");
+    std::fs::write(root.join("unrelated.md"), "before").expect("tracked file");
+    git(
+        root,
+        &["add", "fast-gate.toml", ".gitignore", "unrelated.md"],
+    );
+    git(root, &["commit", "-qm", "test selection"]);
+    std::fs::write(root.join("unrelated.md"), "after").expect("only change Git sees");
+    let (plan, out) = s.json(&["plan", "--changed", "HEAD"]);
+    assert_eq!(code(&out), 0, "{plan}");
+    assert_eq!(names(&plan), ["consumer"]);
+    assert_eq!(plan["targets"][0]["reasons"][0]["kind"], "unverified-input");
+    let (run, out) = s.json(&["run", "--changed", "HEAD"]);
+    assert_eq!(code(&out), 0, "{run}");
+    assert!(root.join("proof").is_file());
+}
