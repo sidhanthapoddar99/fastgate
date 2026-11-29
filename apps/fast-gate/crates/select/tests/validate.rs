@@ -199,3 +199,23 @@ fn a_set_too_large_to_build_names_the_set_and_points_at_its_longest_glob() {
         faults[0].cause
     );
 }
+
+#[test]
+fn the_tree_check_names_an_owner_that_reaches_no_selectable_target() {
+    let model = M::new()
+        .owner(&["x/**"], "nothing")
+        .owner(&["y/**"], "nothing")
+        .reaches("nothing", &["canvas"])
+        .owner(&["a/**"], "a")
+        .target("a")
+        .target_with("canvas", SelectionKind::OptIn, &[], &[], &[]);
+    let c = model.compile();
+    let found = check_tree(&c, &tracked(&["x/1", "y/1", "a/1"]));
+    let warned: Vec<(&str, String)> = found
+        .iter()
+        .filter(|d| d.code.id == "FG4013")
+        .map(|d| (d.code.id, d.to_string()))
+        .collect();
+    assert_eq!(warned.len(), 1, "{found:#?}");
+    assert!(warned[0].1.contains("`nothing`"), "{}", warned[0].1);
+}

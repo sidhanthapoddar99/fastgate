@@ -1,9 +1,11 @@
 //! The rules measured against the tracked files: a rule that matches none, a rule that matches some
 //! but never wins, and a file no rule matches. Each is a warning, because the rules still select
-//! safely; two `owns` matching one file is an error, as it is in selection.
+//! safely; two `owns` matching one file is an error, as it is in selection. An owner that reaches
+//! no selectable target is a warning found from the model alone.
 
 use crate::compiled::Compiled;
-use crate::model::{Model, RuleOrigin};
+use crate::model::{Model, RuleAction, RuleOrigin, SelectionKind};
+use crate::reach::reach;
 use fast_gate_diag::{Diagnostic, Location, codes};
 use std::collections::BTreeMap;
 
@@ -56,6 +58,7 @@ pub fn check_tree(compiled: &Compiled, tracked: &[String]) -> Vec<Diagnostic> {
     for (index, u) in uses.iter().enumerate() {
         out.extend(rule_warning(model, index, u));
     }
+    out.extend(owners_reaching_nothing(model));
     out.extend(unowned.into_iter().map(|path| {
         Diagnostic::warning(
             &codes::select::FILE_UNOWNED,
@@ -125,4 +128,36 @@ fn rule_warning(model: &Model, index: usize, u: &RuleUse<'_>) -> Option<Diagnost
         d = d.note(format!("`{path}` is taken by {}", rule_name(model, winner)));
     }
     Some(d)
+}
+
+/// One warning per owner whose `reaches` and `selects` find no default or affected target, at the
+/// first rule that names it: a change to its paths always falls back to every default target.
+fn owners_reaching_nothing(model: &Model) -> Vec<Diagnostic> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for rule in &model.rules {
+        let RuleAction::Owner(owner) = &rule.action else {
+            continue;
+        };
+        if !seen.insert(owner.as_str()) {
+            continue;
+        }
+        let r = reach(model, owner);
+        let selectable = r.followed.keys().chain(r.direct.keys()).any(|name| {
+            model
+                .targets
+                .get(name)
+                .is_some_and(|t| t.selection != SelectionKind::OptIn)
+        });
+        if !selectable {
+            out.push(
+                Diagnostic::warning(
+                    &codes::select::OWNER_REACHES_NOTHING,
+                    format!("`{owner}` reaches no default or affected target, so a change to its paths runs every default target"),
+                )
+                .at(rule.source.clone()),
+            );
+        }
+    }
+    out
 }

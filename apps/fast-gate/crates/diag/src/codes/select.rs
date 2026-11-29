@@ -99,6 +99,17 @@ worse than a full run. Give the file an owner, or an `ignore = true` rule when n
     next: Some("fast-gate help selection"),
 };
 
+pub const OWNER_REACHES_NOTHING: Code = Code {
+    id: "FG4013",
+    exit: ExitClass::Usage,
+    title: "an owner reaches no target a change can select",
+    explain: "A rule gives its paths an owner, and following that owner's `reaches` and `selects` finds \
+no default or affected target. A change to any of those paths therefore runs every default target, \
+because a path meant to select something that selects nothing means the rules are wrong. Point the \
+owner at the targets that check its paths, or make the rule `ignore = true` when none does.",
+    next: Some("fast-gate help selection"),
+};
+
 pub const NO_DEFAULT_TARGETS: Code = Code {
     id: "FG4020",
     exit: ExitClass::CouldNotRun,
@@ -120,5 +131,6 @@ pub const ALL: &[&Code] = &[
     &RULE_MATCHES_NOTHING,
     &RULE_NEVER_WINS,
     &FILE_UNOWNED,
+    &OWNER_REACHES_NOTHING,
     &NO_DEFAULT_TARGETS,
 ];
