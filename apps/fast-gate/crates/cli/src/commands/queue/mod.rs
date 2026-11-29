@@ -42,40 +42,22 @@ fn command() -> Command {
         .subcommand(
             Command::new("why")
                 .about("Say what a waiting run waits for, and behind which runs")
-                .arg(run_arg(
-                    false,
-                    "The run to explain [default: every waiting run]",
-                )),
+                .arg(run_arg(false, "The run to explain [default: every waiting run]")),
         )
-        .subcommand(steer_command(
-            "hold",
-            "Keep a waiting run, or every run of a project, from starting",
-        ))
-        .subcommand(steer_command(
-            "release",
-            "Let a held run, or a held project's runs, start again",
-        ))
-        .subcommand(steer_command(
-            "cancel",
-            "End a waiting or running run, or every run of a project",
-        ))
+        .subcommand(steer_command("hold", "Keep a waiting run, or every run of a project, from starting"))
+        .subcommand(steer_command("release", "Let a held run, or a held project's runs, start again"))
+        .subcommand(steer_command("cancel", "End a waiting or running run, or every run of a project"))
         .subcommand(exec::command())
 }
 
 fn run_arg(required: bool, help: &'static str) -> Arg {
-    Arg::new("run")
-        .value_name("RUN")
-        .required(required)
-        .help(help)
+    Arg::new("run").value_name("RUN").required(required).help(help)
 }
 
 fn steer_command(name: &'static str, about: &'static str) -> Command {
     Command::new(name)
         .about(about)
-        .arg(run_arg(
-            false,
-            "The run's ID, as `fast-gate queue` lists it",
-        ))
+        .arg(run_arg(false, "The run's ID, as `fast-gate queue` lists it"))
         .arg(
             Arg::new("project")
                 .long("project")
@@ -109,8 +91,7 @@ fn observe() -> Result<(Option<Queue>, Limits, Vec<Diagnostic>), Failure> {
     let located = fast_gate_home::locate()?;
     let home = Home::existing(&located)?;
     let root = home.as_ref().map_or(located.path.as_path(), Home::root);
-    let global = fast_gate_config::load_reserve(&fast_gate_queue::store::reserve_home(root)?)
-        .map_err(Failure)?;
+    let global = fast_gate_config::load_global(root).map_err(Failure)?;
     let limits = Limits::from_config(&global.global.reserve)?;
     let queue = Store::existing(&Area::Queue.path(root))?.map(|s| Queue::new(s, limits));
     Ok((queue, limits, global.warnings))
@@ -121,9 +102,7 @@ fn observe() -> Result<(Option<Queue>, Limits, Vec<Diagnostic>), Failure> {
 fn open() -> Result<(Home, Queue, Vec<Diagnostic>), Failure> {
     let located = fast_gate_home::locate()?;
     let home = Home::open(&located)?;
-    let global =
-        fast_gate_config::load_reserve(&fast_gate_queue::store::reserve_home(home.root())?)
-            .map_err(Failure)?;
+    let global = fast_gate_config::load_global(home.root()).map_err(Failure)?;
     let limits = Limits::from_config(&global.global.reserve)?;
     let queue = Queue::new(Store::open(&home)?, limits);
     let mut warnings = home.warnings().to_vec();

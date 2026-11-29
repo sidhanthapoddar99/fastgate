@@ -28,7 +28,6 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 strsim.workspace = true
 
 [dev-dependencies]
-fast-gate-queue = { workspace = true, features = ["test-queue"] }
 fast-gate-run = { workspace = true, features = ["test-scratch"] }
 jsonschema.workspace = true
 serde_json.workspace = true

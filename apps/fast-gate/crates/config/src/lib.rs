@@ -24,7 +24,7 @@ pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
     EXTRA_FILE, Find, LOCAL_FILE, Layer, LayerKind, LoadOptions, Loaded, LoadedGlobal,
-    MachineFolder, PROJECT_FILE, find, load, load_global, load_reserve,
+    MachineFolder, PROJECT_FILE, find, load, load_global,
 };
 pub use tree::source::Source;
 pub use view::{explain, schema, show};
