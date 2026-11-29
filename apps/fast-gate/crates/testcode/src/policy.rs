@@ -62,9 +62,9 @@ impl Rule {
         }
     }
 
-    /// Whether a project may set the rule to fail: only a length, which is a count, may.
+    /// Whether a project may set the rule to fail. All rules currently warn at most.
     pub const fn may_fail(self) -> bool {
-        matches!(self, Self::TestLength | Self::TestFileLength)
+        false
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
@@ -256,14 +256,12 @@ fn setting(cause: String) -> Box<Diagnostic> {
 }
 
 fn check_limits(p: &Policy) -> fast_gate_diag::Result<()> {
-    // Complexity or a sleep only suggests a problem; a length is a count.
     if let Some(rule) = Rule::ALL
         .into_iter()
         .find(|r| !r.may_fail() && p.enforce(*r) == Enforce::Fail)
     {
         return Err(setting(format!(
-            "{} is a heuristic, so it warns at most; set it to `warn` or `off`. Only \
-             test-length and test-file-length may fail",
+            "{} is warning-only; set it to `warn` or `off`",
             rule.id()
         )));
     }
@@ -293,7 +291,7 @@ mod tests {
                     "apps/**",
                     Patch {
                         test_length: Some(60),
-                        test_length_level: Some(Enforce::Fail),
+                        test_length_level: Some(Enforce::Off),
                         ..Patch::default()
                     },
                 )
@@ -312,7 +310,7 @@ mod tests {
         let legacy = s.for_path("apps/legacy/x_test.py");
         assert_eq!(
             (legacy.test_length, legacy.test_length_level),
-            (120, Enforce::Fail)
+            (120, Enforce::Off)
         );
         assert_eq!(s.for_path("apps/new/x_test.py").test_length, 60);
     }
@@ -351,7 +349,6 @@ mod tests {
         };
         let over = Settings::default().with_override("apps/**", patch);
         assert_eq!(over.expect_err("override").code.id, "FG9011");
-        let allowed: Vec<_> = Rule::ALL.into_iter().filter(|r| r.may_fail()).collect();
-        assert_eq!(allowed, [Rule::TestLength, Rule::TestFileLength]);
+        assert!(!Rule::ALL.into_iter().any(Rule::may_fail));
     }
 }

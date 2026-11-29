@@ -24,10 +24,10 @@ fn project() -> (tempfile::TempDir, Vec<String>) {
     (dir, files.iter().map(|(p, _)| (*p).to_owned()).collect())
 }
 
-fn settings(level: Enforce) -> Settings {
+fn settings() -> Settings {
     Settings::new(Policy {
         test_length: 3,
-        test_length_level: level,
+        test_length_level: Enforce::Warn,
         ..Policy::default()
     })
     .expect("settings")
@@ -45,7 +45,7 @@ fn run(root: &Path, files: &[String], settings: &Settings) -> fast_gate_findings
 #[test]
 fn only_test_files_are_read_on_every_run() {
     let (dir, files) = project();
-    let s = settings(Enforce::Warn);
+    let s = settings();
     let first = run(dir.path(), &files, &s);
     assert_eq!(
         (first.files(), first.checked()),
@@ -65,12 +65,6 @@ fn only_test_files_are_read_on_every_run() {
     let third = run(dir.path(), &files, &s);
     assert_eq!(third.checked(), 3);
     assert_eq!(third.findings().len(), 2);
-    let fail = run(dir.path(), &files, &settings(Enforce::Fail));
-    assert_eq!(
-        (fail.checked(), fail.status()),
-        (3, Status::Failed),
-        "the new policy applies to the next run"
-    );
 }
 
 #[test]
@@ -81,19 +75,13 @@ fn a_broken_test_file_is_reported() {
         "def test_a(:\n    pass\n",
     )
     .expect("break");
-    let warn = run(dir.path(), &files, &settings(Enforce::Warn));
+    let warn = run(dir.path(), &files, &settings());
     assert_eq!(warn.problems().len(), 1);
     assert_eq!(warn.problems()[0].code.id, "FG9010");
     assert_eq!(
         warn.status(),
         Status::Passed,
         "a warning when every rule only warns"
-    );
-    let fail = run(dir.path(), &files, &settings(Enforce::Fail));
-    assert_eq!(
-        fail.status(),
-        Status::NotRun,
-        "an error when a rule would fail"
     );
 }
 
@@ -105,7 +93,7 @@ fn a_test_beside_a_grammar_gap_is_still_measured_and_the_gap_is_named() {
                test('long', () => {\n  a();\n  b();\n  c();\n});\n";
     fs::write(dir.path().join("src/gap.test.ts"), gap).expect("write");
     files.push("src/gap.test.ts".to_owned());
-    let r = run(dir.path(), &files, &settings(Enforce::Warn));
+    let r = run(dir.path(), &files, &settings());
     let gap_findings: Vec<_> = r
         .findings()
         .iter()
@@ -118,7 +106,7 @@ fn a_test_beside_a_grammar_gap_is_still_measured_and_the_gap_is_named() {
         "{}",
         r.problems()[0].cause
     );
-    let again = run(dir.path(), &files, &settings(Enforce::Warn));
+    let again = run(dir.path(), &files, &settings());
     assert_eq!((again.checked(), again.problems().len()), (4, 1));
 }
 
@@ -152,11 +140,7 @@ fn an_ancestor_link_cannot_move_a_selected_test_outside_the_project() {
     let outside = tempfile::tempdir().expect("outside");
     fs::write(outside.path().join("test_outside.py"), LONG_PY).expect("write");
     std::os::unix::fs::symlink(outside.path(), dir.path().join("linked")).expect("link");
-    let r = run(
-        dir.path(),
-        &["linked/test_outside.py".into()],
-        &settings(Enforce::Warn),
-    );
+    let r = run(dir.path(), &["linked/test_outside.py".into()], &settings());
     assert_eq!(r.status(), Status::NotRun);
     assert_eq!(r.problems()[0].code.id, "FG9010");
 }

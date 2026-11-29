@@ -197,14 +197,10 @@ fn a_rust_source_file_is_measured_by_its_test_module() {
 }
 
 #[test]
-fn a_rule_set_to_fail_gives_errors_and_one_set_off_gives_nothing() {
+fn a_rule_set_to_off_gives_nothing() {
     let w = &WRITERS[1];
     let src = w.test("long", 45, w.step);
-    let fail = Policy {
-        test_length_level: Enforce::Fail,
-        ..Policy::default()
-    };
-    assert_eq!(found(w, &src, &fail)[0].level, Level::Error);
+    assert_eq!(found(w, &src, &Policy::default())[0].level, Level::Warning);
     let off = Policy {
         test_length_level: Enforce::Off,
         ..Policy::default()
@@ -251,4 +247,46 @@ fn a_public_policy_cannot_make_a_heuristic_fail() {
     )
     .expect_err("direct caller must validate the same policy");
     assert_eq!(cause, invalid.cause);
+}
+
+#[test]
+fn both_length_rules_refuse_fail_at_every_policy_entry() {
+    use fast_gate_testcode::{Patch, Settings};
+
+    for (rule, policy, patch) in [
+        (
+            "test-length",
+            Policy {
+                test_length_level: Enforce::Fail,
+                ..Policy::default()
+            },
+            Patch {
+                test_length_level: Some(Enforce::Fail),
+                ..Patch::default()
+            },
+        ),
+        (
+            "test-file-length",
+            Policy {
+                test_file_length_level: Enforce::Fail,
+                ..Policy::default()
+            },
+            Patch {
+                test_file_length_level: Some(Enforce::Fail),
+                ..Patch::default()
+            },
+        ),
+    ] {
+        let invalid = policy.validate().expect_err(rule);
+        assert!(invalid.cause.contains(rule));
+        assert_eq!(Settings::new(policy).expect_err(rule).code.id, "FG9011");
+        let override_error = Settings::default()
+            .with_override("**", patch)
+            .expect_err(rule);
+        assert_eq!(override_error.cause, invalid.cause);
+        assert_eq!(
+            check_file("test_a.py", Lang::Python, "def test_a(): pass", &policy).expect_err(rule),
+            invalid.cause
+        );
+    }
 }

@@ -126,3 +126,20 @@ fn sarif_cannot_replace_the_loaded_project_configuration() {
     assert_eq!(code(&out), 3);
     assert_eq!(fs::read(config).expect("the config survives"), before);
 }
+
+#[test]
+fn lint_tests_reports_length_warnings_through_the_command() {
+    let s = sample();
+    let path = s.dir.path().join("tests/test_a.py");
+    fs::write(
+        path,
+        format!("def test_long():\n{}", "    step()\n".repeat(41)),
+    )
+    .expect("test");
+    let (doc, out) = s.json(&["lint-tests", "--changed", "main"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    let unit = &doc["units"][0];
+    assert_eq!(unit["status"], "passed", "{doc:#}");
+    assert_eq!(unit["findings"][0]["rule"], "test-length", "{doc:#}");
+    assert_eq!(unit["findings"][0]["level"], "warning", "{doc:#}");
+}

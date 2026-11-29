@@ -34,12 +34,11 @@ pub const SPEC: Spec = Spec {
         }],
         related: &["check"],
         exit_codes: &[
-            (0, "no finding fails: every rule passed or only warned"),
-            (1, "a rule set to fail found a test over its limit"),
+            (0, "the scan finished; findings warn"),
             (2, "a config error, an unknown ref, or no merge base"),
             (
                 3,
-                "git failed, a test file could not be read, one could not be read whole while a rule that applies to it fails, or the SARIF log could not be written",
+                "git failed, a test file could not be read, or the SARIF log could not be written",
             ),
         ],
         schema: Some(include_str!("../../../../schemas/commands/lint-tests.json")),
@@ -60,10 +59,7 @@ const ABOUT: &str = "Find each test by its language's own marks (Rust test attri
     breaks parallel runs and many worktrees: test-fixed-port, a literal port bound or \
     connected to; test-shared-path, a file written at a fixed path outside a temporary \
     folder; test-global-env, an environment change nothing restores; \
-    test-shared-database, a fixed database name on a shared server. Each rule warns; a \
-    project may set test-length or test-file-length to fail, while the heuristics, \
-    test-logic, test-sleep, test-real-clock and the four shared-state rules, warn at \
-    most. A comment `fast-gate: allow <rule> -- <reason>` on a test, or on the line \
+    test-shared-database, a fixed database name on a shared server. All rules warn at most. A comment `fast-gate: allow <rule> -- <reason>` on a test, or on the line \
     above a finding, allows it. Reads only: no test is changed.";
 
 fn command() -> Command {
@@ -227,33 +223,4 @@ fn write_sarif(file: &Path, results: &[fast_gate_findings::UnitResult]) -> Resul
         serde_json::to_vec_pretty(&sarif::log(results)).map_err(|e| failed(e.to_string()))?;
     let _ = fast_gate_home::atomic::write(file, &text).map_err(|d| failed(d.cause.clone()))?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use fast_gate_testcode::{Enforce, Policy};
-
-    #[test]
-    fn a_failing_length_rule_reaches_the_command_as_exit_one() {
-        let project = tempfile::tempdir().expect("project");
-        let path = "test_long.py";
-        std::fs::write(
-            project.path().join(path),
-            "def test_a():\n    a = 1\n    b = 2\n",
-        )
-        .expect("test");
-        let settings = Settings::new(Policy {
-            test_length: 2,
-            test_length_level: Enforce::Fail,
-            ..Policy::default()
-        })
-        .expect("policy");
-        let (outcome, _) =
-            check_and_report(project.path(), &[path.into()], &settings, 1).expect("command ran");
-        for json in [false, true] {
-            assert_eq!(outcome.exit_code(json), 1);
-            assert_eq!(outcome.all_diagnostics(json)[0].code.id, "FG9012");
-        }
-    }
 }
