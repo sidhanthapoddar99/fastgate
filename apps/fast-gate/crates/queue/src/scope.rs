@@ -487,13 +487,35 @@ mod tests {
         assert!(Slice::from_dir(nested).is_some());
     }
 
+    fn occupied_slice() -> (Slice, std::process::Child) {
+        let slice = Slice::for_run(&RunId::generate());
+        let mut child = slice
+            .command(&["sleep".into(), "15".into()], None)
+            .spawn()
+            .expect("start an owned fixture scope");
+        let dir = slice.dir();
+        let start = Instant::now();
+        while crate::store::populated(&dir) != Ok(true) {
+            if child.try_wait().expect("fixture status").is_some()
+                || start.elapsed() >= Duration::from_secs(5)
+            {
+                slice.stop();
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("fixture never populated {}", dir.display());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        (slice, child)
+    }
+
     #[test]
     fn the_slice_throttles_below_its_hard_memory_cap() {
         assert!(
             available(),
             "a user manager is needed to inspect the live slice"
         );
-        let slice = Slice::for_run(&RunId::generate());
+        let (slice, mut child) = occupied_slice();
         let cap = 64 << 20;
         let configured = slice.cap(cap);
         let dir = slice.dir();
@@ -501,6 +523,7 @@ mod tests {
         let max = read_memory_limit(&dir, "memory.max");
         let swap = read_memory_limit(&dir, "memory.swap.max");
         slice.stop();
+        child.wait().expect("reap the fixture");
         configured.expect("systemd takes the memory limits");
         assert_eq!(max.expect("kernel hard cap"), cap);
         let high = high.expect("kernel throttle limit");
@@ -511,7 +534,7 @@ mod tests {
     #[test]
     fn oomd_monitors_the_owned_slice_at_the_configured_threshold() {
         assert!(available(), "the test needs the user manager");
-        let slice = Slice::for_run(&RunId::generate());
+        let (slice, mut child) = occupied_slice();
         let configured = slice.cap(64 << 20);
         let group = slice.verify_oom_group();
         let output = user_command("systemctl")
@@ -526,6 +549,7 @@ mod tests {
             ])
             .output();
         slice.stop();
+        child.wait().expect("reap the fixture");
         configured.expect("the pressure policy was installed");
         group.expect("its single workload child is the whole-run candidate");
         let output = output.expect("query the unit");
