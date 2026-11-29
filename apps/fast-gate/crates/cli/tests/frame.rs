@@ -255,10 +255,16 @@ fn a_missing_command_lists_the_ones_that_fit() {
     let (doc, out) = s.json(&[]);
     assert_eq!(code(&out), 2);
     let notes = doc["diagnostics"][0]["notes"].to_string();
-    assert!(
-        notes.contains("commands: help, explain, schema, home"),
-        "{notes}"
-    );
+    let (catalog, _) = s.json(&["help"]);
+    let top: Vec<&str> = catalog["catalog"]["commands"]
+        .as_array()
+        .expect("commands")
+        .iter()
+        .filter_map(|c| c["path"].as_str())
+        .filter(|p| !p.contains(' '))
+        .collect();
+    let want = format!("commands: {}", top.join(", "));
+    assert!(notes.contains(&want), "{notes} lacks {want}");
     let out = s.run(&["home"]);
     assert_eq!(code(&out), 2);
     let err = stderr(&out);

@@ -243,9 +243,17 @@ fn every_command_line_in_a_topic_runs_and_no_topic_hides_a_command() {
 }
 
 #[test]
-fn no_error_code_advises_deleting_state() {
+fn no_home_code_advises_deleting_state() {
+    // The home holds caches, runs and the store; a repair may move them aside, never destroy them.
+    // Other codes may advise removing a line from a file the user wrote.
     let (doc, _) = Sample::new().json(&["explain"]);
-    for c in doc["codes"].as_array().expect("codes") {
+    let codes = doc["codes"].as_array().expect("codes");
+    let home: Vec<_> = codes
+        .iter()
+        .filter(|c| c["code"].as_str().unwrap_or_default().starts_with("FG5"))
+        .collect();
+    assert!(!home.is_empty(), "no home codes listed");
+    for c in home {
         let text = c["explain"].as_str().unwrap_or_default().to_lowercase();
         for word in ["delete", "remove", "rm -", "rm "] {
             assert!(
