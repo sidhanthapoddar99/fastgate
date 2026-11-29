@@ -53,7 +53,7 @@ pub fn find(name: &str) -> Option<&'static Topic> {
 
 /// The home's entries, from the layout the home crate owns.
 fn layout() -> String {
-    let mut out = format!("  {VERSION_FILE:<14} the state format; a newer format than this fast-gate knows stops it\n");
+    let mut out = format!("  {VERSION_FILE:<14} the format written and the oldest format that can use it\n");
     for area in Area::ALL {
         let name = match area.kind() {
             Kind::File => area.name().to_owned(),

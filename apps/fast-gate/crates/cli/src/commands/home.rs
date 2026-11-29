@@ -2,8 +2,8 @@
 
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{ArgMatches, Command};
-use fast_gate_diag::{Diagnostic, codes::cli as cli_code, codes::home as code};
-use fast_gate_home::{State, Status};
+use fast_gate_diag::{Diagnostic, codes::cli as cli_code};
+use fast_gate_home::{State, Status, StoreState, VersionState};
 use std::fmt::Write;
 
 pub const SPEC: Spec = Spec {
@@ -50,7 +50,7 @@ pub const SPEC: Spec = Spec {
     ],
     env: &[EnvVar {
         name: fast_gate_home::HOME_ENV,
-        meaning: "the home folder; an empty value is an error, a relative one is taken from the start folder",
+        meaning: "the home folder, an absolute path; an empty, relative or `~` value is an error",
         default: Some(fast_gate_home::DEFAULT_TEXT),
     }],
 };
@@ -79,19 +79,12 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 
 fn status() -> Result<Outcome, Failure> {
     let located = fast_gate_home::locate()?;
-    let s = fast_gate_home::status(&located)?;
-    let mut outcome = Outcome::new().text(text(&s)).diagnostics(s.problems());
-    if let Some(v) = s.version.filter(|v| *v > s.known_version) {
-        outcome = outcome.diagnostic(Diagnostic::warning(
-            &code::NEWER_HOME,
-            format!(
-                "{} is in state format {v}; this fast-gate knows formats up to {}",
-                s.path.display(),
-                s.known_version
-            ),
-        ));
-    }
-    Ok(outcome.field("home", &s))
+    let mut s = fast_gate_home::status(&located)?;
+    let findings = std::mem::take(&mut s.findings);
+    Ok(Outcome::new()
+        .text(text(&s))
+        .diagnostics(findings)
+        .field("home", &s))
 }
 
 fn text(s: &Status) -> String {
@@ -99,14 +92,28 @@ fn text(s: &Status) -> String {
         fast_gate_home::Source::Variable => "FASTGATE_HOME",
         fast_gate_home::Source::Default => "the default, ~/.fastgate",
     };
-    let state = match (s.exists, s.version) {
-        (false, _) => "not created yet; the first command that writes state creates it".to_owned(),
-        (true, None) => "no VERSION file yet".to_owned(),
-        (true, Some(v)) => format!("state format {v}"),
+    let state = match (s.exists, s.version_state, s.version) {
+        (false, ..) => "not created yet; the first command that writes state creates it".to_owned(),
+        (true, VersionState::Present, Some(v)) => format!(
+            "state format {}, usable by format {} and newer; this fast-gate writes {}",
+            v.written, v.oldest, s.this_build.written
+        ),
+        (true, VersionState::Unreadable, _) => {
+            "VERSION is unreadable; the warning below says why".to_owned()
+        }
+        (true, ..) => "no VERSION file yet".to_owned(),
     };
-    let store = match s.store_schema {
-        Some(v) => format!("schema version {v}"),
-        None => "not created yet".to_owned(),
+    let store = match (s.store.state, s.store.schema) {
+        (StoreState::Ready, Some(v)) => format!(
+            "schema {}, usable by schema {} and newer",
+            v.written, v.oldest
+        ),
+        (StoreState::NotSetUp, _) => "not set up: no schema step has run".to_owned(),
+        (StoreState::Absent, _) => "not created yet".to_owned(),
+        _ => format!(
+            "schema unknown: {}",
+            s.store.reason.as_deref().unwrap_or("no reason given")
+        ),
     };
     let mut out = format!(
         "home: {} (from {source})\nstate: {state}\nstore: {store}\n\n",
@@ -117,7 +124,9 @@ fn text(s: &Status) -> String {
             State::Absent => "absent",
             State::Present => "present",
             State::WrongKind => "WRONG KIND",
-            State::DanglingLink => "BROKEN LINK",
+            State::Link => "LINK",
+            State::Unreadable => "UNREADABLE",
+            State::NotChecked => "not checked",
         };
         let _ = writeln!(out, "  {:<13} {:<11} {:<17} {}", e.name, mark, e.owner, e.holds);
     }

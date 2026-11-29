@@ -1,0 +1,266 @@
+//! What a command's `run` returns, and the exit code it maps to. A command's exit is at most 3: a
+//! crash, 70, belongs to the frame's panic handling alone.
+
+use fast_gate_diag::{Diagnostic, ExitClass, Severity, codes::cli as code};
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+/// The exit a command that ran can claim beyond its diagnostics. A crash is not here: only the
+/// frame's panic handling exits 70.
+// The failing variants are used by commands that run checks, such as `check`.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Exit {
+    #[default]
+    Passed,
+    /// A check ran and failed.
+    Failed,
+    /// The command line or a config file is wrong.
+    Usage,
+    /// A check could not run or could not be judged.
+    CouldNotRun,
+}
+
+impl Exit {
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Passed => 0,
+            Self::Failed => ExitClass::Failed.code(),
+            Self::Usage => ExitClass::Usage.code(),
+            Self::CouldNotRun => ExitClass::CouldNotRun.code(),
+        }
+    }
+}
+
+/// What a command produced. The frame prints `text` for a person, or `fields` inside the JSON
+/// document, and the diagnostics on stderr or inside the document.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    exit: Exit,
+    text: String,
+    fields: Map<String, Value>,
+    /// Fields JSON cannot hold. They count only when a JSON document is printed.
+    field_errors: Vec<Diagnostic>,
+    diagnostics: Vec<Diagnostic>,
+    next: Vec<String>,
+}
+
+/// Keys the frame writes in every document, so a command field may not take them.
+pub const ENVELOPE_KEYS: [&str; 6] = [
+    "schema_version",
+    "command",
+    "ok",
+    "exit_code",
+    "diagnostics",
+    "next",
+];
+
+impl Outcome {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The text a person reads on stdout.
+    pub fn text(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self
+    }
+
+    /// One field of the JSON document. A value that cannot be serialized, or a key the envelope
+    /// owns, becomes an internal error instead of a document that lies.
+    pub fn field(mut self, key: &str, value: impl Serialize) -> Self {
+        if ENVELOPE_KEYS.contains(&key) {
+            return self.diagnostic(Diagnostic::error(
+                &code::INTERNAL,
+                format!("a command set the envelope key `{key}`"),
+            ));
+        }
+        match serde_json::to_value(value) {
+            Ok(v) => {
+                self.fields.insert(key.to_owned(), v);
+                self
+            }
+            Err(e) => {
+                self.field_errors.push(Diagnostic::error(
+                    &code::NOT_JSON,
+                    format!("the field `{key}` cannot be written as JSON: {e}"),
+                ));
+                self
+            }
+        }
+    }
+
+    pub fn diagnostic(mut self, d: Diagnostic) -> Self {
+        self.diagnostics.push(d);
+        self
+    }
+
+    pub fn diagnostics(mut self, ds: impl IntoIterator<Item = Diagnostic>) -> Self {
+        self.diagnostics.extend(ds);
+        self
+    }
+
+    /// A command that usually follows this one.
+    pub fn next(mut self, command: impl Into<String>) -> Self {
+        self.next.push(command.into());
+        self
+    }
+
+    /// An exit the diagnostics alone do not give, such as [`Exit::Failed`] when a check ran and
+    /// failed.
+    // Used by commands that run a check that can fail.
+    #[allow(dead_code)]
+    pub fn exit(mut self, exit: Exit) -> Self {
+        self.exit = exit;
+        self
+    }
+
+    /// The diagnostics a reader sees: the command's own, and under JSON the fields JSON cannot hold.
+    pub fn all_diagnostics(&self, json: bool) -> Vec<Diagnostic> {
+        let mut all = self.diagnostics.clone();
+        if json {
+            all.extend(self.field_errors.iter().cloned());
+        }
+        if self.exit != Exit::Passed && !has_error(&all) {
+            all.push(unexplained());
+        }
+        all
+    }
+
+    /// The worse of the set exit and the diagnostics' exit code, in this output mode, never above 3.
+    pub fn exit_code(&self, json: bool) -> u8 {
+        clamp(
+            self.exit
+                .code()
+                .max(fast_gate_diag::exit_code(&self.all_diagnostics(json))),
+        )
+    }
+
+    pub fn parts(&self) -> (&str, &Map<String, Value>, &[String]) {
+        (&self.text, &self.fields, &self.next)
+    }
+}
+
+/// The diagnostics that stopped a command. `?` turns a [`Diagnostic`] into one.
+#[derive(Debug)]
+pub struct Failure(pub Vec<Diagnostic>);
+
+impl From<Diagnostic> for Failure {
+    fn from(d: Diagnostic) -> Self {
+        Self(vec![d])
+    }
+}
+
+impl From<Box<Diagnostic>> for Failure {
+    fn from(d: Box<Diagnostic>) -> Self {
+        Self(vec![*d])
+    }
+}
+
+impl From<Vec<Diagnostic>> for Failure {
+    fn from(ds: Vec<Diagnostic>) -> Self {
+        Self(ds)
+    }
+}
+
+impl Failure {
+    /// The diagnostics to print. A failure that holds no error is a bug in the command, and a
+    /// command that stopped without saying why proved nothing, so the frame adds `FG1999`.
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        let mut all = self.0.clone();
+        if !has_error(&all) {
+            all.push(unexplained());
+        }
+        all
+    }
+
+    /// The exit code of [`Failure::diagnostics`]: never 0, and never above 3.
+    pub fn exit_code(&self) -> u8 {
+        clamp(fast_gate_diag::exit_code(&self.diagnostics()))
+    }
+}
+
+fn has_error(ds: &[Diagnostic]) -> bool {
+    ds.iter().any(|d| d.severity == Severity::Error)
+}
+
+/// The error the frame adds when a command stopped, or claimed a failing exit, without one.
+fn unexplained() -> Diagnostic {
+    Diagnostic::error(
+        &code::INTERNAL,
+        "the command stopped without an error that says why",
+    )
+}
+
+/// A command's exit, at most 3. Only the frame's panic handling exits 70, so a command that returns
+/// the panic code's diagnostic still exits 3, "could not run".
+fn clamp(code: u8) -> u8 {
+    code.min(ExitClass::CouldNotRun.code())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_envelope_key_is_refused() {
+        let o = Outcome::new().field("ok", true);
+        assert_eq!(o.exit_code(true), 3);
+    }
+
+    #[test]
+    fn the_set_exit_and_the_diagnostics_take_the_worse() {
+        static CHECK_FAILED: fast_gate_diag::Code = fast_gate_diag::Code {
+            id: "FG9998",
+            exit: ExitClass::Failed,
+            title: "t",
+            explain: "e",
+            next: None,
+        };
+        let o = Outcome::new()
+            .exit(Exit::Failed)
+            .diagnostic(Diagnostic::error(&CHECK_FAILED, "a check failed"));
+        assert_eq!(o.exit_code(false), 1);
+        let o = o.diagnostic(Diagnostic::error(&code::USAGE, "u"));
+        assert_eq!(o.exit_code(false), 2);
+        let o = Outcome::new()
+            .exit(Exit::Failed)
+            .diagnostic(Diagnostic::warning(&code::USAGE, "w"));
+        assert_eq!(o.exit_code(false), 3, "a warning is no reason: FG1999");
+    }
+
+    #[test]
+    fn a_failing_exit_with_no_error_gets_fg1999() {
+        for exit in [Exit::Failed, Exit::Usage, Exit::CouldNotRun] {
+            let o = Outcome::new().exit(exit);
+            assert_eq!(o.exit_code(false), 3, "{exit:?}");
+            assert_eq!(o.all_diagnostics(true)[0].code.id, "FG1999", "{exit:?}");
+        }
+        let o = Outcome::new()
+            .exit(Exit::Failed)
+            .diagnostic(Diagnostic::error(&code::USAGE, "u"));
+        assert_eq!(
+            o.all_diagnostics(false).len(),
+            1,
+            "an error is reason enough"
+        );
+    }
+
+    #[test]
+    fn a_command_can_never_exit_70() {
+        let crash = || Diagnostic::error(&code::PANIC, "a command claiming a crash");
+        assert_eq!(Outcome::new().diagnostic(crash()).exit_code(false), 3);
+        assert_eq!(Failure::from(crash()).exit_code(), 3);
+    }
+
+    #[test]
+    fn a_failure_with_no_error_gets_fg1999_and_exits_3() {
+        for f in [
+            Failure::from(Diagnostic::warning(&code::USAGE, "w")),
+            Failure::from(Vec::new()),
+        ] {
+            assert_eq!(f.exit_code(), 3);
+            assert!(f.diagnostics().iter().any(|d| d.code.id == "FG1999"));
+        }
+    }
+}

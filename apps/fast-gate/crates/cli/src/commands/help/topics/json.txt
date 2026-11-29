@@ -20,7 +20,7 @@ raises schema_version.
 
 `fast-gate schema explain` prints the JSON Schema of `fast-gate explain --json`, and
 `fast-gate help --json` prints the whole command catalog. `fast-gate --version --json` is a document
-too, with `program` and `version`.
+too, with `program` and `version`; `fast-gate schema version` prints its schema.
 
 Related:
   fast-gate schema           the commands that have a schema

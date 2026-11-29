@@ -161,7 +161,14 @@ fn the_frames_own_documents_pass_the_envelope() {
 #[test]
 fn version_is_a_document_in_every_spelling() {
     let s = Sample::new();
-    let v = validator(&bundled("version.json"));
+    let (printed, out) = s.json(&["schema", "version"]);
+    assert_eq!(code(&out), 0, "fast-gate schema version");
+    assert_eq!(
+        printed["schema"],
+        bundled("version.json"),
+        "the binary's copy"
+    );
+    let v = validator(&printed["schema"]);
     for args in [
         &["--version", "--json"][..],
         &["--json", "--version"],
@@ -189,10 +196,9 @@ fn every_schema_file_belongs_to_a_command_or_the_frame() {
         .map(|p| format!("{}.json", p.as_str().expect("path").replace(' ', "-")))
         .collect();
     expected.insert("envelope.json".into());
-    expected.insert("version.json".into());
     assert_eq!(
         files, expected,
-        "each schema file is <command path with dashes>.json, or the frame's envelope.json and version.json"
+        "each schema file is a name `fast-gate schema` lists, with dashes for spaces, or envelope.json"
     );
 }
 

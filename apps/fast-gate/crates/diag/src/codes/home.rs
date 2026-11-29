@@ -8,9 +8,8 @@ pub const EMPTY_HOME: Code = Code {
     title: "FASTGATE_HOME is set but empty",
     explain: "`FASTGATE_HOME` moves the home, the folder every fast-gate process on the machine shares. \
 It is set to nothing, which is most often a variable a script meant to fill, so fast-gate does not \
-guess between the default and some other folder. Set it to a folder, such as \
-`FASTGATE_HOME=/var/tmp/fastgate`, or unset it to use `~/.fastgate`. A relative path is taken \
-from the folder fast-gate starts in.",
+guess between the default and some other folder. Set it to a folder only you use, \
+such as `FASTGATE_HOME=$HOME/.fastgate-ci`, or unset it to use `~/.fastgate`.",
     next: Some("fast-gate help home-folder"),
 };
 
@@ -19,18 +18,54 @@ pub const NO_HOME: Code = Code {
     exit: ExitClass::Usage,
     title: "no home folder could be found",
     explain: "fast-gate keeps its home in `$FASTGATE_HOME`, else in `$HOME/.fastgate`. `FASTGATE_HOME` \
-is unset and `HOME` is unset or relative, or `FASTGATE_HOME` is relative and the current folder cannot \
-be read, so there is no place to keep shared state. Set `FASTGATE_HOME` to an absolute path.",
+is unset, and `HOME` is relative or no home folder is known for this user, so there is no place to \
+keep shared state. Set `FASTGATE_HOME` to an absolute path.",
+    next: Some("fast-gate help home-folder"),
+};
+
+pub const RELATIVE_HOME: Code = Code {
+    id: "FG5009",
+    exit: ExitClass::Usage,
+    title: "FASTGATE_HOME is not an absolute path",
+    explain: "Every fast-gate process on the machine must find the same home. A relative \
+`FASTGATE_HOME` would name a different folder from each start folder and split the cache and the \
+reserve between them, so it is refused. A value starting with `~` is refused too: a shell expands \
+`~` only at the start of an unquoted word, so this one reached fast-gate unexpanded. Write the full \
+path, such as `FASTGATE_HOME=$HOME/.fastgate-ci`.",
+    next: Some("fast-gate help home-folder"),
+};
+
+pub const UNKNOWN_STATE: Code = Code {
+    id: "FG5013",
+    exit: ExitClass::CouldNotRun,
+    title: "the home holds state but no VERSION",
+    explain: "A home with no `VERSION` is new only when it is empty or holds just `config.toml`. This \
+one holds other entries, so it was written by something fast-gate cannot identify, or its `VERSION` \
+was lost, and fast-gate does not guess the format. It writes nothing there. To keep working, point \
+`FASTGATE_HOME` at a fresh folder; to repair the home, restore a `VERSION` that names the format it \
+was written in.",
+    next: Some("fast-gate help home-folder"),
+};
+
+pub const OPEN_TO_OTHERS: Code = Code {
+    id: "FG5014",
+    exit: ExitClass::CouldNotRun,
+    title: "other users can read or write the home",
+    explain: "The home holds logs, run records and the store, which can name private paths and \
+output. fast-gate creates it readable by its owner only (mode 0700). This one gives other users \
+access, so they can read it or, worse, change what fast-gate trusts. Run \
+`chmod -R go-rwx` on the home folder.",
     next: Some("fast-gate help home-folder"),
 };
 
 pub const NEWER_HOME: Code = Code {
     id: "FG5003",
     exit: ExitClass::CouldNotRun,
-    title: "the home was written by a newer fast-gate",
-    explain: "The home's `VERSION` file names a state format newer than this fast-gate knows. Formats \
-only move forward, so this version cannot read it safely, and it writes nothing there. Use the newer \
-fast-gate, or point `FASTGATE_HOME` at another folder for this one.",
+    title: "the home needs a newer fast-gate",
+    explain: "The home's `VERSION` names two formats: the one it was written in and the oldest that can \
+still use it. A newer fast-gate made a change this one cannot follow, so the oldest usable format is \
+newer than this fast-gate, and it writes nothing there. Use the newer fast-gate. A home written in a \
+newer format that this one can still use opens normally: a newer fast-gate changes only by adding.",
     next: Some("fast-gate --version"),
 };
 
@@ -38,12 +73,13 @@ pub const BAD_VERSION_FILE: Code = Code {
     id: "FG5004",
     exit: ExitClass::CouldNotRun,
     title: "the home's VERSION file is not valid",
-    explain: "`VERSION` holds one positive whole number, the state format, and at most one newline. \
-This one holds something else, so fast-gate cannot tell which format the home is in, and it writes \
+    explain: "`VERSION` holds two positive whole numbers separated by one space, the format the home \
+was written in and the oldest format that can still use it, and at most one newline; the second is \
+never larger than the first. This one holds something else, so fast-gate cannot tell which format the home is in, and it writes \
 nothing there. To keep working while you look into it, point `FASTGATE_HOME` at a fresh folder. To \
 repair the home, restore a `VERSION` that names the format the home was written in; \
 `fast-gate home status` shows the format this fast-gate writes.",
-    next: Some("fast-gate home status"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const VERSION_NOT_FILE: Code = Code {
@@ -54,7 +90,7 @@ pub const VERSION_NOT_FILE: Code = Code {
 so fast-gate does not read it: a link could point anywhere, and a pipe could block. It writes nothing \
 to the home. Point `FASTGATE_HOME` at a fresh folder to keep working, and replace the entry with a \
 plain file that names the home's format.",
-    next: Some("fast-gate home status"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const HOME_IO: Code = Code {
@@ -64,7 +100,7 @@ pub const HOME_IO: Code = Code {
     explain: "A file or folder in the home could not be created, read or replaced. The message names \
 the path and the operating system's reason, such as a full disk or a missing permission. Whatever \
 needed that file did not run.",
-    next: Some("fast-gate home status"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const BAD_PROJECT_ID: Code = Code {
@@ -88,38 +124,76 @@ the home.",
     next: Some("fast-gate help home-folder"),
 };
 
+pub const PROJECT_CLASH: Code = Code {
+    id: "FG5015",
+    exit: ExitClass::CouldNotRun,
+    title: "two projects claim one folder in the home",
+    explain: "Each project's folder in the home records the project ID that made it, in \
+`.project-id`. This folder records a different ID, so two projects would mix their cached results and \
+run records, and fast-gate writes nothing there. Give one of the projects its own `project.id` in \
+its `fast-gate.toml`, or move the folder aside if it is left from a project that is gone.",
+    next: Some("fast-gate help home-folder"),
+};
+
 pub const STORE_OPEN: Code = Code {
     id: "FG5010",
     exit: ExitClass::CouldNotRun,
     title: "the store could not be opened",
-    explain: "`store.sqlite` in the home could not be opened or set up, for example because the disk \
-is full, the file is not an SQLite database, or another process held its lock past the wait. Nothing \
-was read from it or written to it.",
-    next: Some("fast-gate home status"),
+    explain: "The store, `store-v<N>.sqlite` in the home, could not be opened or set up, for example \
+because the disk is full, the file is not an SQLite database, it is not a regular file, or another \
+process held its lock past the wait. No rows were read or written; a setup step that failed was rolled \
+back whole, and the next open tries it again.",
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const NEWER_STORE: Code = Code {
     id: "FG5011",
     exit: ExitClass::CouldNotRun,
     title: "the store was written by a newer fast-gate",
-    explain: "The store's schema version is newer than this fast-gate knows. The schema only moves \
-forward, so this version cannot use it safely and writes nothing to it. Use the newer fast-gate, or \
-point `FASTGATE_HOME` at another folder for this one.",
-    next: Some("fast-gate --version"),
+    explain: "The store records two schema numbers: the one it was written in and the oldest that can \
+still use it. A newer schema that only added is used as it is. This store's oldest usable schema is \
+newer than this fast-gate, so it writes nothing to it and leaves its files as they were. Use the newer \
+fast-gate.",
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const STORE_WRITE: Code = Code {
     id: "FG5012",
     exit: ExitClass::CouldNotRun,
     title: "a write to the store failed",
-    explain: "A batch of writes to `store.sqlite` failed and was rolled back whole, so the store holds \
-none of it. The message names SQLite's reason. A lock held past the wait means many processes wrote \
-at once; run the command again.",
+    explain: "A batch of writes to the store, `store-v<N>.sqlite` in the home, failed and was rolled \
+back whole, so the store holds none of it. The message names SQLite's reason. A lock held past the \
+wait means many processes wrote at once; run the command again. Any other reason is a fault in the \
+store, which `fast-gate home status` describes.",
     next: Some("fast-gate home status"),
+};
+
+pub const STORE_NOT_SET_UP: Code = Code {
+    id: "FG5016",
+    exit: ExitClass::CouldNotRun,
+    title: "the store is not set up yet",
+    explain: "The store file exists but holds no schema yet: a fast-gate is setting it up now, or one \
+was stopped before its first step committed. Nothing was read. The next fast-gate that opens the store \
+to write sets it up.",
+    next: Some("fast-gate home status"),
+};
+
+pub const NOT_DURABLE: Code = Code {
+    id: "FG5017",
+    exit: ExitClass::CouldNotRun,
+    title: "a write may not survive a power cut",
+    explain: "fast-gate wrote a file or made a folder in the home, and every process sees it, but \
+flushing the folder that holds it failed, or another process made it and may not have flushed it yet. \
+If the machine loses power before the system writes it out, the entry may be missing after a restart. \
+Nothing needs doing now; the next run makes it again if it is missing.",
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const ALL: &[&Code] = &[
     &EMPTY_HOME,
+    &RELATIVE_HOME,
+    &UNKNOWN_STATE,
+    &OPEN_TO_OTHERS,
     &NO_HOME,
     &NEWER_HOME,
     &BAD_VERSION_FILE,
@@ -127,7 +201,10 @@ pub const ALL: &[&Code] = &[
     &HOME_IO,
     &BAD_PROJECT_ID,
     &WRONG_KIND,
+    &PROJECT_CLASH,
     &STORE_OPEN,
     &NEWER_STORE,
     &STORE_WRITE,
+    &STORE_NOT_SET_UP,
+    &NOT_DURABLE,
 ];

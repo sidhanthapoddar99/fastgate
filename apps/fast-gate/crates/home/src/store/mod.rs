@@ -1,73 +1,89 @@
-//! The store: `store.sqlite` in the home, for timings, the cache index and audits.
+//! The store: `store-v<generation>.sqlite` in the home, for timings, the cache index and audits.
 //!
 //! SQLite in WAL mode lets many processes read while one writes, and a reader never sees a write
 //! that has not committed. Writers take turns: each waits up to [`BUSY_TIMEOUT`] for the lock, so
 //! callers collect their rows and write them in one [`Store::batch`], one transaction, rather than
 //! one at a time.
+//!
+//! A [`Store`] writes; a [`Reader`] only reads, on a connection SQLite opened read-only. The schema
+//! is checked before any setup that persists, such as the switch to WAL, and again inside every
+//! write transaction, so a process that opened the store before a newer build made it unusable to
+//! it stops writing instead of writing in a format it does not know.
 
 mod migrate;
+pub(crate) mod peek;
 
-pub use migrate::{MIGRATIONS, Migration};
+pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schema as read_schema};
 
 use crate::home::Home;
 use crate::layout::Area;
+use crate::regular::{self, Refused};
 use fast_gate_diag::{Diagnostic, Location, codes::home as code};
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// How long a write waits for another process's write to finish. Fifteen runs writing batches at
-/// once wait milliseconds; a minute only turns a hung writer into an error.
+/// How long a writer waits for its turn before the write fails.
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// The most the `-wal` file keeps after a checkpoint, so one large write does not leave a large file.
+const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
+
+/// The store file's generation. A breaking schema change raises it, so the new build writes a new
+/// file, `store-v<N>.sqlite`, beside the old one, and each build keeps its own.
+pub const STORE_GENERATION: u32 = 1;
+
+/// A store open for writing, migrated to the last step this build knows.
 pub struct Store {
     conn: Connection,
     path: PathBuf,
+    known: u32,
 }
 
 impl Store {
-    /// Opens the home's store, creating and migrating it on first use.
+    /// Opens the home's store, creating and migrating it when needed.
     pub fn open(home: &Home) -> fast_gate_diag::Result<Self> {
         Self::open_at(&home.path(Area::Store), MIGRATIONS)
     }
 
-    /// Opens the store at `path` and brings its schema up to the last of `steps`.
+    /// Opens the store at `path` with these migration steps.
+    ///
+    /// A store this build cannot use is refused after a read that changes nothing, so its files,
+    /// including a killed writer's `-wal`, are left as they were.
     pub fn open_at(path: &Path, steps: &[Migration]) -> fast_gate_diag::Result<Self> {
+        let known = migrate::check_steps(steps)?;
+        if regular_store(path)? {
+            if let Ok(found) = peek::peek(path) {
+                migrate::check_usable(path, found, known)?;
+            }
+        } else {
+            create_private(path)?;
+        }
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
-            | OpenFlags::SQLITE_OPEN_CREATE
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         let mut conn =
             Connection::open_with_flags(path, flags).map_err(|e| open_error(path, &e))?;
+        conn.busy_timeout(BUSY_TIMEOUT)
+            .map_err(|e| open_error(path, &e))?;
+        migrate::check_usable(path, migrate::schema(&conn, path)?, known)?;
         configure(&conn, path)?;
         migrate::migrate(&mut conn, path, steps)?;
         Ok(Self {
             conn,
             path: path.to_owned(),
+            known,
         })
     }
 
-    /// Opens the store at `path` to read only. It is never created or migrated, and a newer schema
-    /// than `steps` know is refused.
-    pub fn open_read_only(path: &Path, steps: &[Migration]) -> fast_gate_diag::Result<Self> {
-        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let conn = Connection::open_with_flags(path, flags).map_err(|e| open_error(path, &e))?;
-        conn.busy_timeout(BUSY_TIMEOUT)
-            .map_err(|e| open_error(path, &e))?;
-        let store = Self {
-            conn,
-            path: path.to_owned(),
-        };
-        migrate::check_known(path, store.schema_version()?, steps)?;
-        Ok(store)
+    /// The store's two numbers now.
+    pub fn schema(&self) -> fast_gate_diag::Result<Schema> {
+        migrate::schema(&self.conn, &self.path)
     }
 
-    /// The schema version, SQLite's `user_version`.
-    pub fn schema_version(&self) -> fast_gate_diag::Result<u32> {
-        migrate::version(&self.conn, &self.path)
-    }
-
-    /// Runs `write` in one write transaction and commits it. Any error rolls the whole batch back,
-    /// so the store holds all of it or none of it.
+    /// Runs `write` in one write transaction: all of it commits, or none of it. The schema is
+    /// checked inside the transaction first, so a store a newer build has made unusable to this
+    /// one is never written.
     pub fn batch<T>(
         &mut self,
         write: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
@@ -77,22 +93,109 @@ impl Store {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| write_error(&path, &e))?;
+        migrate::check_usable(&path, migrate::schema(&tx, &path)?, self.known)?;
         let value = write(&tx).map_err(|e| write_error(&path, &e))?;
         tx.commit().map_err(|e| write_error(&path, &e))?;
         Ok(value)
     }
+}
 
-    /// The connection, for reads.
+/// A store open only for reading: SQLite refuses every write on its connection.
+pub struct Reader {
+    conn: Connection,
+    path: PathBuf,
+}
+
+impl Reader {
+    /// Opens the store at `path` read-only. It never creates or migrates the store, refuses one
+    /// this build cannot use, and reports one with no schema yet as not set up. In WAL mode SQLite
+    /// needs the store's `-shm` file, and creates it when the folder allows.
+    pub fn open(path: &Path, steps: &[Migration]) -> fast_gate_diag::Result<Self> {
+        let known = migrate::check_steps(steps)?;
+        if !regular_store(path)? {
+            return Err(open_error(
+                path,
+                &rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+                    Some("there is no store file".into()),
+                ),
+            ));
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let conn = Connection::open_with_flags(path, flags).map_err(|e| open_error(path, &e))?;
+        conn.busy_timeout(BUSY_TIMEOUT)
+            .map_err(|e| open_error(path, &e))?;
+        let reader = Self {
+            conn,
+            path: path.to_owned(),
+        };
+        let found = reader.schema()?;
+        if found.written == 0 {
+            return Err(Box::new(
+                Diagnostic::error(
+                    &code::STORE_NOT_SET_UP,
+                    format!("{} holds no schema yet", path.display()),
+                )
+                .at(Location::file(path)),
+            ));
+        }
+        migrate::check_usable(path, found, known)?;
+        Ok(reader)
+    }
+
+    pub fn schema(&self) -> fast_gate_diag::Result<Schema> {
+        migrate::schema(&self.conn, &self.path)
+    }
+
+    /// The read-only connection, for queries.
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
 }
 
-/// WAL mode, the busy timeout, and `synchronous = NORMAL`: in WAL mode a crash of the process or
-/// the machine never corrupts the store, and a power cut can lose only the last commits.
+/// Whether the store file exists, refusing anything but a regular file, so a link put in its place
+/// cannot send writes out of the home.
+fn regular_store(path: &Path) -> fast_gate_diag::Result<bool> {
+    regular::absent_or_regular(path).map_err(|refused| {
+        let why = match refused {
+            Refused::NotRegular(what) => format!("it is {what}, not a regular file"),
+            Refused::TooLong => "it could not be read".to_owned(),
+            Refused::Failed(e) => e.to_string(),
+        };
+        Box::new(
+            Diagnostic::error(
+                &code::STORE_OPEN,
+                format!("{} could not be opened: {why}", path.display()),
+            )
+            .at(Location::file(path)),
+        )
+    })
+}
+
+/// Creates the store file empty and private to its owner (mode 0600 on Unix), never through a
+/// link. Another process that created it first is fine, when what it made is a regular file.
+/// SQLite gives its `-wal` and `-shm` files the store's mode.
+fn create_private(path: &Path) -> fast_gate_diag::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    match options.open(path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => regular_store(path).map(drop),
+        Err(e) => Err(Box::new(
+            Diagnostic::error(
+                &code::STORE_OPEN,
+                format!("{} could not be created: {e}", path.display()),
+            )
+            .at(Location::file(path)),
+        )),
+    }
+}
+
 fn configure(conn: &Connection, path: &Path) -> fast_gate_diag::Result<()> {
-    conn.busy_timeout(BUSY_TIMEOUT)
-        .map_err(|e| open_error(path, &e))?;
     let mode = journal_mode_wal(conn, path)?;
     if !mode.eq_ignore_ascii_case("wal") {
         return Err(Box::new(
@@ -108,32 +211,51 @@ fn configure(conn: &Connection, path: &Path) -> fast_gate_diag::Result<()> {
     }
     conn.pragma_update(None, "synchronous", "NORMAL")
         .and_then(|()| conn.pragma_update(None, "foreign_keys", "ON"))
+        .and_then(|()| conn.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT))
         .map_err(|e| open_error(path, &e))
 }
 
-/// Switches the store to WAL mode and returns the mode SQLite reports. While another process
-/// switches a new store at the same moment, SQLite can answer "database is locked" at once instead
-/// of waiting, so a busy answer is retried, with a growing pause, until [`BUSY_TIMEOUT`].
+/// Switches to WAL mode. While several processes switch a new store at once, SQLite can answer
+/// "busy" without its busy wait, so the switch is retried with a growing pause until
+/// [`BUSY_TIMEOUT`], and the normal busy timeout is restored afterwards.
 fn journal_mode_wal(conn: &Connection, path: &Path) -> fast_gate_diag::Result<String> {
-    let deadline = Instant::now() + BUSY_TIMEOUT;
+    let result = retry_until(Instant::now() + BUSY_TIMEOUT, |left| {
+        conn.busy_timeout(left)?;
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
+    });
+    conn.busy_timeout(BUSY_TIMEOUT)
+        .and(result)
+        .map_err(|e| open_error(path, &e))
+}
+
+/// Runs `attempt` with the time left until `deadline`, again after a growing pause while it answers
+/// busy. The clock is read after each attempt, because the attempt itself may have waited, so no
+/// pause and no attempt starts once the deadline has passed.
+fn retry_until<T>(
+    deadline: Instant,
+    mut attempt: impl FnMut(Duration) -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
     let mut pause = Duration::from_millis(1);
     loop {
-        match conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0)) {
-            Ok(mode) => return Ok(mode),
-            Err(e) if is_busy(&e) && Instant::now() < deadline => {
+        let result = attempt(deadline.saturating_duration_since(Instant::now()));
+        match result {
+            Err(e) if is_busy(&e) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left <= pause {
+                    return Err(e);
+                }
                 std::thread::sleep(pause);
                 pause = (pause * 2).min(Duration::from_millis(50));
             }
-            Err(e) => return Err(open_error(path, &e)),
+            other => return other,
         }
     }
 }
 
+/// SQLite's "busy": another connection holds a lock that a wait can outlast. "Locked" is a conflict
+/// inside one connection or one shared cache, which no wait resolves, so it is not retried.
 fn is_busy(e: &rusqlite::Error) -> bool {
-    matches!(
-        e.sqlite_error_code(),
-        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
-    )
+    e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
 }
 
 pub(crate) fn open_error(path: &Path, e: &rusqlite::Error) -> Box<Diagnostic> {
@@ -157,54 +279,4 @@ pub(crate) fn write_error(path: &Path, e: &rusqlite::Error) -> Box<Diagnostic> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_batch_commits_whole_or_not_at_all() {
-        let dir = tempfile::tempdir().expect("temp");
-        let path = dir.path().join("s.sqlite");
-        let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
-        store
-            .batch(|tx| {
-                for i in 0..10 {
-                    tx.execute("INSERT INTO meta VALUES (?1, 'v')", [format!("k{i}")])?;
-                }
-                Ok(())
-            })
-            .expect("batch");
-        let failed = store.batch(|tx| {
-            tx.execute("INSERT INTO meta VALUES ('k99', 'v')", [])?;
-            tx.execute("INSERT INTO meta VALUES ('k0', 'duplicate')", [])
-        });
-        assert_eq!(
-            failed.expect_err("duplicate key").code.id,
-            code::STORE_WRITE.id
-        );
-        let n: u32 = store
-            .connection()
-            .query_row("SELECT count(*) FROM meta", [], |r| r.get(0))
-            .expect("count");
-        assert_eq!(n, 10);
-    }
-
-    #[test]
-    fn the_store_is_in_wal_mode_at_the_last_version() {
-        let dir = tempfile::tempdir().expect("temp");
-        let path = dir.path().join("s.sqlite");
-        let store = Store::open_at(&path, MIGRATIONS).expect("open");
-        let mode: String = store
-            .connection()
-            .pragma_query_value(None, "journal_mode", |r| r.get(0))
-            .expect("mode");
-        assert_eq!(mode, "wal");
-        let last = MIGRATIONS.last().map_or(0, |m| m.version);
-        assert_eq!(store.schema_version().expect("version"), last);
-        let ro = Store::open_read_only(&path, MIGRATIONS).expect("read only");
-        assert_eq!(ro.schema_version().expect("version"), last);
-        assert!(
-            Store::open_read_only(&path, &[]).is_err(),
-            "newer than no steps"
-        );
-    }
-}
+mod tests;

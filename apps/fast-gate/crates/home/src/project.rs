@@ -13,7 +13,7 @@ use std::path::Path;
 #[serde(transparent)]
 pub struct ProjectId(String);
 
-const MAX_LEN: usize = 64;
+pub const MAX_LEN: usize = 64;
 
 impl ProjectId {
     /// The ID a config names. It must already be a safe folder name.
@@ -57,8 +57,7 @@ impl ProjectId {
             .take(40)
             .collect();
         let name = name.trim_start_matches(['-', '_']);
-        let digest = Sha256::digest(common_dir.as_os_str().as_encoded_bytes());
-        let hex: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
+        let hex = hex12(common_dir.as_os_str().as_encoded_bytes());
         if name.is_empty() {
             Self(format!("repo-{hex}"))
         } else {
@@ -69,6 +68,25 @@ impl ProjectId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The folder name for this ID: the ID in lower case, then 12 hex digits of the SHA-256 of the
+    /// exact ID. IDs that differ only in case get different folders, even on a volume that ignores
+    /// case, and the folder still reads as its project.
+    pub fn folder_name(&self) -> String {
+        format!(
+            "{}-{}",
+            self.0.to_ascii_lowercase(),
+            hex12(self.0.as_bytes())
+        )
+    }
+}
+
+fn hex12(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .take(6)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 impl fmt::Display for ProjectId {
@@ -79,6 +97,14 @@ impl fmt::Display for ProjectId {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ids_that_differ_only_in_case_get_different_folders() {
+        let a = ProjectId::explicit("App").expect("id").folder_name();
+        let b = ProjectId::explicit("app").expect("id").folder_name();
+        assert_ne!(a.to_lowercase(), b.to_lowercase());
+        assert!(a.starts_with("app-"), "{a}");
+    }
+
     use super::*;
 
     #[test]

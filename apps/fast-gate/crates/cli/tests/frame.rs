@@ -219,6 +219,102 @@ fn text_mode_with_backtraces_on_adds_rusts_own_report() {
 }
 
 #[test]
+fn help_is_for_where_the_parser_stopped() {
+    let s = Sample::new();
+    let (doc, out) = s.json(&["--help", "explain"]);
+    assert_eq!(code(&out), 0);
+    assert!(doc.get("catalog").is_some(), "{doc:#}");
+    assert!(doc.get("entry").is_none(), "{doc:#}");
+    let text = stdout(&s.run(&["--help", "explain"]));
+    assert!(
+        text.contains("Start here:"),
+        "root help, as clap prints it: {text}"
+    );
+    let (doc, _) = s.json(&["home", "--help", "status"]);
+    assert_eq!(doc["entry"]["path"], "home");
+    let (doc, out) = s.json(&["-hV", "explain"]);
+    assert_eq!(code(&out), 0);
+    assert!(
+        doc.get("catalog").is_some(),
+        "clap acts on -h first: {doc:#}"
+    );
+}
+
+#[test]
+fn a_hidden_command_is_never_suggested_or_described() {
+    let s = Sample::new();
+    let out = s.run(&["crash"]);
+    assert_eq!(code(&out), 2);
+    assert!(!stderr(&out).contains("__crash"), "{}", stderr(&out));
+    let out = s.run(&["help", "__crash"]);
+    assert_eq!(code(&out), 2);
+    assert!(
+        stderr(&out).starts_with("error[FG1004]: "),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn a_missing_command_lists_the_ones_that_fit() {
+    let s = Sample::new();
+    let (doc, out) = s.json(&[]);
+    assert_eq!(code(&out), 2);
+    let notes = doc["diagnostics"][0]["notes"].to_string();
+    let (catalog, _) = s.json(&["help"]);
+    let top: Vec<&str> = catalog["catalog"]["commands"]
+        .as_array()
+        .expect("commands")
+        .iter()
+        .filter_map(|c| c["path"].as_str())
+        .filter(|p| !p.contains(' '))
+        .collect();
+    let want = format!("commands: {}", top.join(", "));
+    assert!(notes.contains(&want), "{notes} lacks {want}");
+    let out = s.run(&["home"]);
+    assert_eq!(code(&out), 2);
+    let err = stderr(&out);
+    assert!(err.starts_with("error[FG1006]: "), "{err}");
+    assert!(err.contains("status"), "{err}");
+}
+
+#[test]
+fn a_reader_that_stops_after_one_line_ends_fast_gate_quietly() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let s = Sample::new();
+    for json in [false, true] {
+        let mut args = vec!["__flood", "1024"];
+        if json {
+            args.push("--json");
+        }
+        let whole = s.run(&args);
+        assert!(
+            whole.stdout.len() >= 1024 * 1024,
+            "{args:?} printed only {} bytes, which a pipe may hold whole",
+            whole.stdout.len()
+        );
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+            .args(&args)
+            .current_dir(s.dir.path())
+            .env_clear()
+            .env("FASTGATE_HOME", s.home.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        let mut first = String::new();
+        BufReader::new(child.stdout.take().expect("stdout"))
+            .read_line(&mut first)
+            .expect("one line");
+        assert!(!first.is_empty());
+        let out = child.wait_with_output().expect("wait");
+        assert_eq!(code(&out), 0, "{args:?}: {}", stderr(&out));
+        assert!(out.stderr.is_empty(), "{args:?}: {}", stderr(&out));
+    }
+}
+
+#[test]
 fn a_closed_pipe_is_not_a_crash() {
     use std::process::{Command, Stdio};
     let s = Sample::new();
