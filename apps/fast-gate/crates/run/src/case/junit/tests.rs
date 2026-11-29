@@ -186,3 +186,45 @@ fn a_bad_report_is_masked_all_the_same() {
         assert!(!kept.contains("SECRET"), "{kept}");
     }
 }
+
+#[test]
+fn a_suite_whose_totals_its_cases_do_not_bear_out_is_not_a_report() {
+    for (xml, what) in [
+        (
+            r#"<testsuites><testsuite name="s" tests="1" failures="1"><testcase name="a"/></testsuite></testsuites>"#,
+            "a failure no case shows",
+        ),
+        (
+            r#"<testsuites><testsuite name="s" errors="1"><testcase name="a"/></testsuite></testsuites>"#,
+            "an error no case shows",
+        ),
+        (
+            r#"<testsuite name="s" tests="2" skipped="1"><testcase name="a"/><testcase name="b"/></testsuite>"#,
+            "a skip no case shows",
+        ),
+        (
+            r#"<testsuites tests="1" failures="0"><testsuite name="s"><testcase name="a"><failure>x</failure></testcase></testsuite></testsuites>"#,
+            "a failure the root does not count",
+        ),
+        (
+            r#"<testsuites><testsuite name="outer" tests="2"><testsuite name="inner" tests="1"><testcase name="a"/></testsuite></testsuite></testsuites>"#,
+            "a nested suite's case counted once too few",
+        ),
+        (
+            r#"<testsuites><testsuite name="s" failures="1"/></testsuites>"#,
+            "an empty suite that counts a failure",
+        ),
+    ] {
+        assert!(parse(xml).is_err(), "{what}: {xml}");
+    }
+    let whole = r#"<testsuites tests="3" failures="1" errors="0" skipped="1"><testsuite name="s" tests="3" failures="1" errors="0" skipped="1"><testcase name="a"/><testcase name="b"><failure>x</failure></testcase><testcase name="c"><skipped/></testcase></testsuite></testsuites>"#;
+    assert_eq!(parse(whole).expect("its totals hold").len(), 3);
+}
+
+#[test]
+fn elements_that_differ_only_in_their_spaces_are_both_kept() {
+    let xml = r#"<testsuite><testcase name="a"><failure>boom</failure><system-out>  boom
+</system-out></testcase></testsuite>"#;
+    let cases = parse(xml).expect("parses");
+    assert_eq!(cases[0].output, "boom\n  boom\n", "{:?}", cases[0].output);
+}

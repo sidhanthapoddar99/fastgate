@@ -2,9 +2,10 @@
 //! its `classname`, a space, and its `name`, which for nextest is the test program and the test.
 //!
 //! The reader is strict, because a report is evidence: the root must be `<testsuites>` or
-//! `<testsuite>`, the document must close it, a `<testcase>` must have a name, and when the root
-//! counts its cases with `tests`, the count must match. An empty file, an HTML page or a cut-off
-//! report is an error, never an empty list of cases.
+//! `<testsuite>`, the document must close it, a `<testcase>` must have a name, and every suite's
+//! `tests`, `failures` with `errors`, and `skipped`, when it gives them, must be those of the cases
+//! inside it. An empty file, an HTML page or a cut-off report is an error, never an empty list of
+//! cases.
 //!
 //! A runner that retries writes each earlier failed attempt as a `flakyFailure`, `flakyError`,
 //! `rerunFailure` or `rerunError` inside the case; each is kept as an earlier attempt.
@@ -41,10 +42,36 @@ struct Doc {
     depth: usize,
     seen_root: bool,
     closed: bool,
-    /// The root's own `tests` count, when it gives one.
-    count: Option<usize>,
     /// The whole texts of the open case's output elements so far.
     parts: Vec<String>,
+    /// The suites that are open, outermost first, each with the totals it declares and those of
+    /// the cases read inside it so far.
+    suites: Vec<Totals>,
+    /// How the open case ended, by the element that said so.
+    kind: Kind,
+}
+
+/// How one case ended, as a suite's totals count it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Kind {
+    #[default]
+    Passed,
+    /// A `<failure>` or an `<error>`, which runners split between the two counts differently.
+    Failed,
+    Skipped,
+}
+
+/// One suite's totals: those it declares and those of its cases.
+#[derive(Debug, Default)]
+struct Totals {
+    name: String,
+    declared_tests: Option<usize>,
+    /// `failures` and `errors` together, when either is given.
+    declared_failed: Option<usize>,
+    declared_skipped: Option<usize>,
+    tests: usize,
+    failed: usize,
+    skipped: usize,
 }
 
 impl Doc {
@@ -59,6 +86,9 @@ impl Doc {
             Event::Empty(e) => {
                 self.root(&e)?;
                 self.start(&e, true)?;
+                if is_suite(e.name().as_ref()) {
+                    self.close_suite()?;
+                }
                 if self.depth == 0 {
                     self.closed = true;
                 }
@@ -72,6 +102,9 @@ impl Doc {
                     self.closed = true;
                 }
                 self.end(e.name().as_ref());
+                if is_suite(e.name().as_ref()) {
+                    self.close_suite()?;
+                }
             }
             _ => {}
         }
@@ -83,13 +116,7 @@ impl Doc {
         match (self.seen_root, self.closed) {
             (false, _) => Err("the document has no root element".into()),
             (true, false) => Err("the document ends before its root element closes".into()),
-            (true, true) => match self.count {
-                Some(n) if n != self.cases.len() => Err(format!(
-                    "the root says {n} cases but the report holds {}",
-                    self.cases.len()
-                )),
-                _ => Ok(self.cases),
-            },
+            (true, true) => Ok(self.cases),
         }
     }
 
@@ -107,14 +134,6 @@ impl Doc {
                 ));
             }
             self.seen_root = true;
-            self.count = match attr(e, "tests")? {
-                Some(n) => Some(
-                    n.trim()
-                        .parse()
-                        .map_err(|_| format!("the root's `tests` is `{n}`, not a count"))?,
-                ),
-                None => None,
-            };
         }
         Ok(())
     }
@@ -123,14 +142,16 @@ impl Doc {
         let name = e.name();
         let name: &str = name.as_ref();
         match name {
+            "testsuite" | "testsuites" => self.suites.push(totals(e)?),
             "testcase" => {
                 if self.open.is_some() {
                     return Err("a <testcase> starts inside another <testcase>".into());
                 }
                 let case = testcase(e)?;
                 self.parts.clear();
+                self.kind = Kind::Passed;
                 if empty {
-                    self.cases.push(case);
+                    self.close_case(case);
                 } else {
                     self.open = Some(case);
                 }
@@ -147,6 +168,7 @@ impl Doc {
                     c.reported = Reported::Failed;
                 }
                 c.message = c.message.take().or(attr(e, "message")?);
+                self.kind = Kind::Failed;
                 self.part = (!empty).then(String::new);
             }
             "flakyFailure" | "flakyError" | "rerunFailure" | "rerunError" => {
@@ -159,9 +181,46 @@ impl Doc {
                     return Err(format!("case `{}` is both failed and skipped", c.id));
                 }
                 c.reported = Reported::Skipped;
+                self.kind = Kind::Skipped;
             }
             "system-out" | "system-err" => self.part = (!empty).then(String::new),
             _ => {}
+        }
+        Ok(())
+    }
+
+    /// A case is whole: it is kept, and every open suite counts it.
+    fn close_case(&mut self, case: CaseResult) {
+        for s in &mut self.suites {
+            s.tests += 1;
+            match self.kind {
+                Kind::Passed => {}
+                Kind::Failed => s.failed += 1,
+                Kind::Skipped => s.skipped += 1,
+            }
+        }
+        self.cases.push(case);
+    }
+
+    /// A suite ends: the totals it declares must be those of its cases, because a suite that
+    /// counts a failure no case shows has lost that case.
+    fn close_suite(&mut self) -> Result<(), String> {
+        let Some(t) = self.suites.pop() else {
+            return Ok(());
+        };
+        for (what, declared, held) in [
+            ("cases", t.declared_tests, t.tests),
+            ("failed or errored cases", t.declared_failed, t.failed),
+            ("skipped cases", t.declared_skipped, t.skipped),
+        ] {
+            if let Some(n) = declared
+                && n != held
+            {
+                return Err(format!(
+                    "suite `{}` says {n} {what} but holds {held}",
+                    t.name
+                ));
+            }
         }
         Ok(())
     }
@@ -184,13 +243,17 @@ impl Doc {
     /// output already holds that whole text, as when a runner writes the same output twice.
     fn end(&mut self, name: &str) {
         match name {
-            "testcase" => self.cases.extend(self.open.take()),
+            "testcase" => {
+                if let Some(c) = self.open.take() {
+                    self.close_case(c);
+                }
+            }
             "failure" | "error" | "system-out" | "system-err" => {
                 let part = self.part.take().unwrap_or_default();
                 // Only an element whose whole text was already kept is left out, as when a
                 // runner writes the same output twice; text that merely occurs inside another
                 // element is its own.
-                let repeated = self.parts.iter().any(|p| p.trim() == part.trim());
+                let repeated = self.parts.contains(&part);
                 if !repeated && !part.trim().is_empty() {
                     self.parts.push(part.clone());
                 }
@@ -207,6 +270,32 @@ impl Doc {
             _ => {}
         }
     }
+}
+
+fn is_suite(name: &str) -> bool {
+    name == "testsuite" || name == "testsuites"
+}
+
+/// The totals a suite element declares.
+fn totals(e: &BytesStart<'_>) -> Result<Totals, String> {
+    let count = |key: &str| -> Result<Option<usize>, String> {
+        attr(e, key)?
+            .map(|n| {
+                n.trim()
+                    .parse()
+                    .map_err(|_| format!("a suite's `{key}` is `{n}`, not a count"))
+            })
+            .transpose()
+    };
+    let (failures, errors) = (count("failures")?, count("errors")?);
+    Ok(Totals {
+        name: attr(e, "name")?.unwrap_or_default(),
+        declared_tests: count("tests")?,
+        declared_failed: (failures.is_some() || errors.is_some())
+            .then(|| failures.unwrap_or(0) + errors.unwrap_or(0)),
+        declared_skipped: count("skipped")?,
+        ..Totals::default()
+    })
 }
 
 fn testcase(e: &BytesStart<'_>) -> Result<CaseResult, String> {

@@ -223,3 +223,11 @@ fn a_report_left_by_earlier_work_is_never_taken_for_this_runs() {
         assert_eq!(doc["targets"][0]["status"], "not_run", "{how}: {doc}");
     }
 }
+
+#[test]
+fn a_suite_that_counts_a_failure_none_of_its_cases_show_is_exit_3() {
+    let s = Sample::new();
+    let script = "printf '%s' '<testsuites><testsuite name=\"s\" tests=\"2\" failures=\"1\"><testcase name=\"a\" time=\"0.01\"/><testcase name=\"b\" time=\"0.01\"/></testsuite></testsuites>' > \"$FASTGATE_JUNIT\"";
+    let (doc, exit) = run(&s, script);
+    assert_eq!(exit, 3, "the lost failure is never a pass: {doc}");
+}
