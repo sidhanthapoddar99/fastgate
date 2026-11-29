@@ -111,7 +111,9 @@ fn a_sweep_repairs_tempdir_interrupted_before_binding_or_after_directory_removal
     assert!(marker.exists() && !path.exists());
     private_dir(&path).expect("mkdir before binding");
     // A fork in another test may still hold this open file description until exec.
-    let _inherited_lock = lock.try_clone().expect("duplicate the reservation descriptor");
+    let _inherited_lock = lock
+        .try_clone()
+        .expect("duplicate the reservation descriptor");
     lock.unlock().expect("release the reservation lock");
     drop(lock);
     sweep(root).expect("finish an interrupted reservation");
