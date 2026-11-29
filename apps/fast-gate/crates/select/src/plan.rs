@@ -88,12 +88,14 @@ pub enum Fate {
     OutsideRoot,
 }
 
-/// One changed path: its fate, and the targets whose `reads` matched it.
+/// One changed path: its fate, the targets whose `reads` matched it, and the later rules that
+/// also matched it but lost to the first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathTrace {
     pub path: String,
     pub fate: Fate,
     pub readers: Vec<(String, Pattern)>,
+    pub shadowed: Vec<RuleRef>,
 }
 
 /// Which case of the selection produced the plan.
@@ -111,6 +113,19 @@ pub enum Outcome {
     AllIgnored,
     /// No path changed: nothing to run, and a run exits 3, because nothing was checked.
     NothingChanged,
+}
+
+impl Outcome {
+    /// The exit code a run takes before any target runs: 0 when every path was ignored, because
+    /// the config says nothing reads them, and 3 when no path changed, because nothing was checked.
+    /// `None` when targets run, so their results decide.
+    pub const fn run_exit(self) -> Option<u8> {
+        match self {
+            Self::AllIgnored => Some(0),
+            Self::NothingChanged => Some(3),
+            Self::FullRun | Self::Selected | Self::Unowned | Self::NoTargetReached => None,
+        }
+    }
 }
 
 /// What a run would do, and why.

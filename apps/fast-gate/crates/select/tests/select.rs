@@ -242,6 +242,30 @@ fn explain_traces_one_path() {
     assert_eq!(t.readers.len(), 1);
     assert_eq!(t.readers[0].0, "ctl");
     assert_eq!(t.readers[0].1.glob, "apps/*/package.json");
+    assert!(t.shadowed.is_empty());
+}
+
+#[test]
+fn explain_names_the_rules_a_path_matched_but_lost() {
+    let c = studio_like().compile();
+    let p = explain(&c, "apps/web/src/layout/nav.tsx").unwrap();
+    let t = &p.paths[0];
+    assert!(matches!(&t.fate, Fate::Owned { owner, .. } if owner == "web-editor"));
+    let lost: Vec<_> = t.shadowed.iter().map(|r| (r.index, r.pattern.glob.as_str())).collect();
+    assert_eq!(lost, [(5, "apps/web/**")]);
+}
+
+#[test]
+fn a_docs_only_change_and_an_empty_change_differ() {
+    let c = studio_like().compile();
+    let docs = plan(&c, &["README.md", "docs/guide.md"]);
+    assert_eq!(docs.outcome, Outcome::AllIgnored);
+    let none = plan(&c, &[]);
+    assert_eq!(none.outcome, Outcome::NothingChanged);
+    assert!(docs.run.is_empty() && none.run.is_empty());
+    assert_eq!(docs.outcome.run_exit(), Some(0));
+    assert_eq!(none.outcome.run_exit(), Some(3));
+    assert_eq!(plan(&c, &["Cargo.lock"]).outcome.run_exit(), None);
 }
 
 #[test]

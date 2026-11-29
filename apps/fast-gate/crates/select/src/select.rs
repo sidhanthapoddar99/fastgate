@@ -41,6 +41,7 @@ pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagno
         path: path.clone(),
         fate: Fate::OutsideRoot,
         readers: Vec::new(),
+        shadowed: Vec::new(),
     }));
     if traces.is_empty() {
         return Ok(empty(Outcome::NothingChanged, traces));
@@ -123,10 +124,19 @@ pub fn trace(compiled: &Compiled, path: &str) -> Result<PathTrace, Diagnostic> {
             }
         }
     };
+    let shadowed = hits
+        .iter()
+        .skip(1)
+        .map(|h| RuleRef {
+            index: h.rule,
+            pattern: h.pattern.clone(),
+        })
+        .collect();
     Ok(PathTrace {
         path: path.to_string(),
         fate,
         readers,
+        shadowed,
     })
 }
 
