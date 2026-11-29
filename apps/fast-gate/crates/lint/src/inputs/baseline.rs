@@ -1,6 +1,6 @@
 //! Find files that native discovery could select before launching any tool process.
 
-use super::Paths;
+use super::{Paths, snapshot::Snapshot};
 use crate::tool::Discovery;
 use crate::unit::Unit;
 use std::collections::BTreeSet;
@@ -56,6 +56,20 @@ pub(crate) fn candidates(
     Ok(files)
 }
 
+/// Read file identities between two matching views of the native directory members.
+pub(crate) fn final_view<'a>(
+    root: &Path,
+    names: impl IntoIterator<Item = &'a String>,
+    mut members: impl FnMut() -> Result<BTreeSet<String>, String>,
+) -> Result<(BTreeSet<String>, Snapshot), String> {
+    let listed = members()?;
+    let identities = Snapshot::take(root, names)?;
+    if members()? != listed {
+        return Err("native directory membership changed during input verification".into());
+    }
+    Ok((listed, identities))
+}
+
 fn eligible(discovery: Discovery, path: &Path) -> bool {
     match discovery {
         Discovery::ProjectFile => typescript_source(path),
@@ -86,4 +100,34 @@ fn typescript_source(path: &Path) -> bool {
         path.extension().and_then(|suffix| suffix.to_str()),
         Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "json")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn final_identity_is_read_after_the_listing_and_membership_is_then_confirmed() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let root = temp.path();
+        let file = root.join("a.py");
+        std::fs::write(&file, "before").expect("before file");
+        let names = ["a.py".to_owned()];
+        let before = Snapshot::take(root, &names).expect("before identity");
+        let (members, after) = final_view(root, &names, || {
+            std::fs::write(&file, "changed when listed").expect("edit during listing");
+            Ok(names.iter().cloned().collect())
+        })
+        .expect("the member's name is stable");
+        assert!(members.contains("a.py"));
+        assert_eq!(after.changed_since(&before), ["a.py"]);
+
+        let mut views = [members, BTreeSet::new()].into_iter();
+        let error = final_view(root, &names, || Ok(views.next().expect("two listings")))
+            .expect_err("a member disappeared during verification");
+        assert_eq!(
+            error,
+            "native directory membership changed during input verification"
+        );
+    }
 }

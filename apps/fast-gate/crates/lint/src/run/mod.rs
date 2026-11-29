@@ -247,10 +247,10 @@ fn unchanged(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths, watch: Watch) -> invoke:
     if ctx.mode != Mode::Check {
         return Ok(());
     }
-    let after = Snapshot::take(ctx.root, watch.before.paths())
-        .map_err(|why| invoke::error(&code::INPUT_CHANGED, format!("{}: {why}", unit.name)))?;
-    let members = inputs::baseline::candidates(unit, ctx.root, paths)
-        .map_err(|why| invoke::error(&code::INPUT_CHANGED, format!("{}: {why}", unit.name)))?;
+    let (members, after) = inputs::baseline::final_view(ctx.root, watch.before.paths(), || {
+        inputs::baseline::candidates(unit, ctx.root, paths)
+    })
+    .map_err(|why| invoke::error(&code::INPUT_CHANGED, format!("{}: {why}", unit.name)))?;
     if members
         .iter()
         .any(|name| !watch.candidates.contains_key(name))
