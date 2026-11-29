@@ -2,7 +2,7 @@
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -31,9 +31,9 @@ impl Capture {
 
     pub(super) fn forward(argv: &[OsString]) -> io::Result<(Vec<Self>, Stdio, Stdio)> {
         let values = secrets(argv);
-        // A retained stream uses duplicate socket descriptors. Filter their original byte
-        // order together so a credential can span writes to stdout and stderr.
-        if same_capture_sink()? {
+        // A capture socket or pipeline can receive both descriptors. Filter their original
+        // byte order together so a credential can span writes to stdout and stderr.
+        if same_capture_sink(io::stdout(), io::stderr())? {
             let (reader, writer) = UnixStream::pair()?;
             let copy = writer.try_clone()?;
             let capture = Self::reader(reader, io::stdout(), values)?;
@@ -67,12 +67,21 @@ impl Capture {
     }
 }
 
-fn same_capture_sink() -> io::Result<bool> {
-    use rustix::fs::{FileType, fstat};
-    let stdout = fstat(io::stdout())?;
-    let stderr = fstat(io::stderr())?;
-    Ok(FileType::from_raw_mode(stdout.st_mode) == FileType::Socket
-        && (stdout.st_dev, stdout.st_ino) == (stderr.st_dev, stderr.st_ino))
+fn same_capture_sink(out: impl AsFd, err: impl AsFd) -> io::Result<bool> {
+    use rustix::fs::{FileType, OFlags, fcntl_getfl, fstat};
+    let stdout = fstat(&out)?;
+    let stderr = fstat(&err)?;
+    if (stdout.st_dev, stdout.st_ino) != (stderr.st_dev, stderr.st_ino) {
+        return Ok(false);
+    }
+    match FileType::from_raw_mode(stdout.st_mode) {
+        FileType::Socket => Ok(true),
+        FileType::Fifo => {
+            let writable = |flags: OFlags| flags & OFlags::ACCMODE != OFlags::RDONLY;
+            Ok(writable(fcntl_getfl(&out)?) && writable(fcntl_getfl(&err)?))
+        }
+        _ => Ok(false),
+    }
 }
 
 fn fd(stream: UnixStream) -> Stdio {
@@ -132,7 +141,7 @@ fn header(arg: &[u8]) -> Option<&[u8]> {
             .iter()
             .all(|&b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
         && sensitive(key))
-    .then(|| credential(&arg[colon + 1..]))
+    .then(|| arg[colon + 1..].trim_ascii())
 }
 
 fn credential(value: &[u8]) -> &[u8] {
@@ -146,6 +155,18 @@ fn credential(value: &[u8]) -> &[u8] {
         return value[at..].trim_ascii();
     }
     value
+}
+
+fn assignment(arg: &[u8]) -> Option<(&[u8], &[u8])> {
+    let eq = arg.iter().position(|&b| b == b'=')?;
+    Some((&arg[..eq], &arg[eq + 1..]))
+}
+
+fn unquote(value: &[u8]) -> &[u8] {
+    match value.trim_ascii() {
+        [b'"', inner @ .., b'"'] => inner,
+        value => value,
+    }
 }
 
 fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
@@ -164,14 +185,20 @@ fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
         }
         value_next = false;
         if let Some(value) = header(arg) {
-            secrets.push(value.to_vec());
+            secrets.push(credential(value).to_vec());
         }
-        if let Some(eq) = arg.iter().position(|&b| b == b'=') {
-            let value = &arg[eq + 1..];
-            if let Some(token) = header(value) {
+        if let Some((label, value)) = assignment(arg) {
+            if let Some(value) = header(value) {
+                let token = credential(value);
                 secrets.push(token.to_vec());
+                // Bearer and Basic supply the value directly, possibly with padding.
+                if token == value
+                    && let Some((_, inner)) = assignment(value)
+                {
+                    secrets.push(unquote(inner).to_vec());
+                }
             }
-            if sensitive(&arg[..eq]) {
+            if sensitive(label) {
                 secrets.push(credential(value).to_vec());
             }
         } else if arg.starts_with(b"-") && sensitive(arg) {
@@ -240,6 +267,15 @@ fn write_filtered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_two_pipe_writers_share_a_capture_filter() {
+        let (reader, writer) = io::pipe().expect("pipe");
+        let other = writer.try_clone().expect("duplicate writer");
+        assert!(same_capture_sink(&writer, &other).expect("identical writers"));
+        assert!(!same_capture_sink(&writer, &reader).expect("read end"));
+        assert!(!same_capture_sink(&reader, &writer).expect("read end"));
+    }
 
     #[test]
     fn an_authorization_header_with_an_assignment_masks_the_bare_token() {

@@ -386,3 +386,50 @@ fn a_nested_secret_stays_redacted_across_stdout_and_stderr() {
     assert!(text.contains("inner: [redacted]"), "{text:?}");
     assert!(!text.contains("fixture-nested-"));
 }
+
+#[test]
+fn a_joined_authorization_header_masks_the_bare_token_in_the_log() {
+    let s = sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--",
+        "sh",
+        "-c",
+        r#"quoted=${2##*=}; quoted=${quoted#\"}; quoted=${quoted%\"}
+           printf 'key: %s\n' "${1##*=}" "$quoted"; printf 'progress=complete\n'"#,
+        "echo-token",
+        "--header=Authorization: Token token=synthetic-joined-token",
+        r#"--header=Authorization: Token token="synthetic-quoted-token""#,
+        "--header=Authorization: Bearer synthetic-padded-token==",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["exec"]["output"].as_str().expect("log path");
+    let text = std::fs::read_to_string(log).expect("output");
+    assert_eq!(
+        text,
+        "key: [redacted]\nkey: [redacted]\nprogress=complete\n"
+    );
+}
+
+#[test]
+fn a_nested_secret_is_filtered_before_both_streams_enter_the_same_pipe() {
+    let s = sample();
+    let bin = env!("CARGO_BIN_EXE_fast-gate");
+    let script = r#"AUTH_TOKEN=synthetic-pipe-only "$1" queue exec --edit --memory 64MiB -- sh -c 'printf "piped: synthetic-pipe-"; printf "only\n" >&2' 2>&1 | cat"#;
+    let out = s.run(&[
+        "queue", "exec", "--json", "--edit", "--memory", "64MiB", "--", "sh", "-c", script,
+        "nested", bin,
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["exec"]["output"].as_str().expect("log path");
+    let text = std::fs::read_to_string(log).expect("output");
+    assert!(text.contains("piped: [redacted]"), "{text:?}");
+    assert!(!text.contains("synthetic-pipe-"), "{text:?}");
+}
