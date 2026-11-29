@@ -42,10 +42,9 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> BTreeSet<String> {
     let defaults = folders(root, &unit.cwd(root), files)
         .into_iter()
         .flat_map(|dir| names(unit.tool).iter().map(move |name| dir.join(name)));
-    let candidates = defaults.chain(user_configs(unit.tool)).chain(named_files(
-        &unit.cwd(root),
-        unit.launcher.iter().skip(1).chain(&unit.args),
-    ));
+    let candidates = defaults
+        .chain(user_configs(unit.tool))
+        .chain(named_files(unit, root));
     for path in candidates {
         watched.insert(shown(root, &path));
         // The native tool diagnoses malformed configs. Valid known extends also get watched.
@@ -97,13 +96,46 @@ fn user_configs(tool: Tool) -> Vec<PathBuf> {
     }
 }
 
-/// Each file an argument names, as a word or after `=`, that exists from `cwd`.
-fn named_files<'a>(cwd: &Path, args: impl Iterator<Item = &'a String>) -> Vec<PathBuf> {
-    args.flat_map(|a| [a.as_str(), a.split_once('=').map_or("", |(_, v)| v)])
-        .filter(|w| !w.is_empty() && !w.starts_with('-'))
-        .map(|w| cwd.join(w))
-        .filter(|p| p.is_file())
-        .collect()
+/// Only file-valued checker options are config inputs. Launcher executables and their fixtures
+/// can live under a dependency directory and do not belong in the project source snapshot.
+fn named_files(unit: &Unit, root: &Path) -> Vec<PathBuf> {
+    let mut args = unit.launcher.iter().skip(1).chain(&unit.args);
+    let mut files = Vec::new();
+    while let Some(arg) = args.next() {
+        let (flag, value) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(f, v)| (f, Some(v)));
+        if !file_option(unit.tool, flag) {
+            continue;
+        }
+        let Some(value) = value
+            .or_else(|| args.next().map(String::as_str))
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let path = unit.cwd(root).join(value);
+        if unit.tool == Tool::Ruff && value.contains('=') && !path.is_file() {
+            continue; // Inline Ruff config, not a filesystem path.
+        }
+        if unit.tool == Tool::Tsc && path.is_dir() {
+            files.push(path.join("tsconfig.json"));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
+fn file_option(tool: Tool, flag: &str) -> bool {
+    match tool {
+        Tool::Ruff => flag == "--config",
+        Tool::Mypy => flag.len() >= "--config-f".len() && "--config-file".starts_with(flag),
+        Tool::Oxlint | Tool::Oxfmt => {
+            matches!(flag, "-c" | "--config" | "--ignore-path" | "--tsconfig")
+        }
+        Tool::Tsc => flag.eq_ignore_ascii_case("--project") || flag.eq_ignore_ascii_case("-p"),
+    }
 }
 
 /// A path relative to the project root when it is inside it, else absolute.
