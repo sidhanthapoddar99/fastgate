@@ -199,12 +199,8 @@ fn report(
     ctx: &RunCtx<'_>,
     files: &Files,
 ) -> fast_gate_diag::Result<Option<Vec<crate::case::CaseResult>>> {
-    match std::fs::read_to_string(&files.junit) {
-        Ok(xml) => junit::parse(&xml)
-            .map(Some)
-            .map_err(|e| no_report(ctx, &format!("the JUnit report: {e}"))),
-        Err(_) => Ok(None),
-    }
+    junit::read_kept(&files.junit, &|xml| ctx.launcher.redact_xml(xml))
+        .map_err(|e| no_report(ctx, &format!("the JUnit report: {e}")))
 }
 
 /// The first line of `cargo nextest --version`.

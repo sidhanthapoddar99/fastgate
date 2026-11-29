@@ -91,7 +91,8 @@ fn a_piped_run_shows_no_secret_and_no_colour() {
     let path = s.dir.path().join("secret.toml");
     let junit = "<testsuites><testsuite name=\"s\"><testcase classname=\"s\" name=\"leaks\" time=\"0.01\">\
                  <failure message=\"token $API_TOKEN\">token $API_TOKEN</failure>\
-                 <system-out>token $API_TOKEN</system-out></testcase></testsuite></testsuites>";
+                 <system-out>token $API_TOKEN</system-out></testcase>\
+                 <testcase classname=\"s\" name=\"named $API_TOKEN\" time=\"0.01\"/></testsuite></testsuites>";
     let script = format!(
         "echo token $API_TOKEN; printf '%s' \"{}\" > \"$FASTGATE_JUNIT\"; exit 1",
         junit.replace('"', "\\\"")
@@ -116,12 +117,32 @@ fn a_piped_run_shows_no_secret_and_no_colour() {
     assert!(!all.contains('\u{1b}'), "a colour code was printed");
     let logs = walk(&s.home.path().join("fastgate/runs"));
     assert!(!logs.is_empty());
-    for log in logs
+    // Every file the run keeps, its report included, and the history.
+    for file in &logs {
+        let bytes = std::fs::read(file).expect("read");
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            !text.contains(secret),
+            "{} holds the secret",
+            file.display()
+        );
+    }
+    let (times, _) = s.json(&["times", "leak"]);
+    assert!(
+        !times.to_string().contains(secret),
+        "the history holds the secret: {times}"
+    );
+    let store = walk(&s.home.path().join("fastgate"));
+    for file in store
         .iter()
-        .filter(|p| p.extension().is_some_and(|e| e == "log"))
+        .filter(|p| p.to_string_lossy().contains("store"))
     {
-        let text = std::fs::read_to_string(log).expect("read");
-        assert!(!text.contains(secret), "{} holds the secret", log.display());
+        let bytes = std::fs::read(file).expect("read");
+        assert!(
+            !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
+            "{} holds the secret",
+            file.display()
+        );
     }
 }
 

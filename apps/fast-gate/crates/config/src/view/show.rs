@@ -38,7 +38,29 @@ pub fn set_values(loaded: &Loaded) -> Vec<Row> {
             overrides: shadows(loaded, path, &node.source),
         });
     });
+    mask(&mut rows);
     rows
+}
+
+/// Hides every secret value in the rows: an `env` entry whose name marks a secret, and any URL's
+/// password, in the value in force and in the values it overrides. The key and its source stay.
+fn mask(rows: &mut [Row]) {
+    for row in rows {
+        let secret_key = row.key.rsplit_once('.').is_some_and(|(head, name)| {
+            head.ends_with(".env") && crate::secret::is_secret_name(name.trim_matches('"'))
+        });
+        let values =
+            std::iter::once(&mut row.value).chain(row.overrides.iter_mut().map(|s| &mut s.value));
+        for v in values {
+            if let Json::String(text) = v {
+                if secret_key {
+                    *text = crate::secret::MASK.to_owned();
+                } else if let Some(p) = crate::secret::url_password(text) {
+                    *text = text.replace(p, crate::secret::MASK);
+                }
+            }
+        }
+    }
 }
 
 /// Every key in force, set or not: a key no layer set shows its built-in default, and a
@@ -69,6 +91,7 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
         }
     }
     rows.sort_by(|a, b| a.key.cmp(&b.key));
+    mask(&mut rows);
     rows
 }
 

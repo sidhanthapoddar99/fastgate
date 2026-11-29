@@ -106,6 +106,11 @@ impl Launcher {
         self.redactor.apply(text)
     }
 
+    /// Hides secrets in an XML document, raw or escaped.
+    pub fn redact_xml(&self, xml: &str) -> String {
+        self.redactor.apply_xml(xml)
+    }
+
     /// Runs `argv` under the target's guard and waits for it. Each stdout line goes to `on_line`
     /// and, unless it returns `false`, to the log; stderr goes to the log. Past `cap`, the whole
     /// tree is killed.

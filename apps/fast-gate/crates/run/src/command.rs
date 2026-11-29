@@ -104,17 +104,11 @@ impl CommandRunner<'_> {
         let ended = ctx
             .launcher
             .run(&argv, &env, ctx.target_cap(), &mut |_| true)?;
-        let report = match std::fs::read_to_string(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(unreadable(ctx, &shown, &e.to_string())),
-            Ok(xml) => {
-                let cases = junit::parse(&xml).map_err(|e| unreadable(ctx, &shown, &e))?;
-                for c in &cases {
-                    sink.case(c.clone());
-                }
-                Some(cases)
-            }
-        };
+        let report = junit::read_kept(&path, &|xml| ctx.launcher.redact_xml(xml))
+            .map_err(|e| unreadable(ctx, &shown, &e))?;
+        for c in report.iter().flatten() {
+            sink.case(c.clone());
+        }
         Ok(RunEnd {
             exit: ended.exit,
             killed: ended.killed,

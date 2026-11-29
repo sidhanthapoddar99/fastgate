@@ -10,6 +10,24 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::time::Duration;
 
+/// The cases in the report a runner wrote at `path`: `None` when it wrote none, an error when the
+/// file cannot be read or is not a whole JUnit document. The file is then rewritten through `mask`,
+/// because a report kept in the run's folder holds raw test output, secrets included.
+pub fn read_kept(
+    path: &std::path::Path,
+    mask: &dyn Fn(&str) -> String,
+) -> Result<Option<Vec<CaseResult>>, String> {
+    let xml = match std::fs::read_to_string(path) {
+        Ok(xml) => xml,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let cases = parse(&xml)?;
+    std::fs::write(path, mask(&xml))
+        .map_err(|e| format!("it could not be rewritten masked: {e}"))?;
+    Ok(Some(cases))
+}
+
 /// The cases in a JUnit document, or why it could not be read.
 pub fn parse(xml: &str) -> Result<Vec<CaseResult>, String> {
     let mut reader = Reader::from_str(xml);

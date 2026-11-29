@@ -33,6 +33,7 @@ struct Collect<'p> {
 /// A result with secrets masked in its output and message, as in the logs, because people without
 /// that access read what a run prints and keeps.
 fn masked(launcher: &Launcher, mut r: CaseResult) -> CaseResult {
+    r.id = CaseId(launcher.redact(&r.id.0));
     r.output = launcher.redact(&r.output);
     r.message = r.message.map(|m| launcher.redact(&m));
     r
@@ -79,11 +80,17 @@ pub fn drive<R: Runner>(
     end.report = end
         .report
         .map(|cases| cases.into_iter().map(|r| masked(ctx.launcher, r)).collect());
+    // Case IDs are masked wherever they appear, so the inventory is masked the same way.
+    let inventory_cases: Vec<CaseId> = inventory
+        .cases
+        .into_iter()
+        .map(|c| CaseId(ctx.launcher.redact(&c.0)))
+        .collect();
     // A whole-grain runner checked the filter itself, and learns its cases from its report.
     let mut selected = match filter {
-        None => inventory.cases,
-        Some(_) if caps.grain == Grain::Whole => inventory.cases,
-        Some(text) => match narrow(ctx.target, &inventory.cases, text) {
+        None => inventory_cases,
+        Some(_) if caps.grain == Grain::Whole => inventory_cases,
+        Some(text) => match narrow(ctx.target, &inventory_cases, text) {
             Ok(ids) => ids,
             Err(d) => return stopped(*d, tool),
         },

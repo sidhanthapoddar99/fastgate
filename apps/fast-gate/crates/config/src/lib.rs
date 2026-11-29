@@ -12,6 +12,7 @@ pub mod build;
 pub mod de;
 pub mod keys;
 pub mod load;
+pub mod secret;
 pub mod tree;
 pub mod view;
 
