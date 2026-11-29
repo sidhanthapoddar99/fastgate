@@ -50,3 +50,58 @@ fn every_file_is_read_and_checked_whatever_another_holds() {
     );
     assert!(got.iter().any(|(c, _)| *c == "FG2010"), "budgte: {got:#?}");
 }
+
+/// The codes and files of a failed load, in order.
+fn faults(s: &Setup) -> Vec<(&'static str, String)> {
+    s.load(&[], &[])
+        .expect_err("faults")
+        .iter()
+        .map(|d| {
+            let file = d.location.as_ref().map(|l| l.file.display().to_string());
+            (d.code.id, file.unwrap_or_default())
+        })
+        .collect()
+}
+
+#[test]
+fn a_rule_fault_in_one_file_does_not_hide_another_files_rule_at_the_same_index() {
+    let s = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                &format!(
+                    "[project]\ninclude = [\"part.toml\"]\n[[rule]]\npaths = [\"a\"]\n{TARGET}"
+                ),
+            ),
+            ("part.toml", "rule = [1]\n"),
+        ],
+        &[],
+    );
+    let got = faults(&s);
+    assert!(
+        got.contains(&("FG2015", "fast-gate.toml".into())),
+        "{got:?}"
+    );
+    assert!(got.contains(&("FG2011", "part.toml".into())), "{got:?}");
+}
+
+#[test]
+fn an_out_of_range_value_is_reported_once_and_not_as_missing() {
+    let s = Setup::new(
+        &[(
+            "fast-gate.toml",
+            "[target.t]\nrunner = 99999999999999999999\ncommand = [\"x\"]\n[target.u]\nrunner = \"command\"\n",
+        )],
+        &[],
+    );
+    let got = faults(&s);
+    let codes: Vec<_> = got.iter().map(|(c, _)| *c).collect();
+    // t's runner is out of range, once; u's missing command is still found.
+    assert_eq!(codes, ["FG2013", "FG2012"], "{got:?}");
+    let err = s.load(&[], &[]).expect_err("faults");
+    assert_eq!(
+        err[1].location.as_ref().and_then(|l| l.key.as_deref()),
+        Some("target.u.command"),
+        "{err:?}"
+    );
+}

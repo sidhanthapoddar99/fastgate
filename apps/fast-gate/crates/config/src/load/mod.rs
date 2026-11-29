@@ -157,7 +157,12 @@ fn check_and_resolve(
     let tree = stack(layers, &mut faults);
     let sink = Sink::default();
     let project = read_project(&tree, &sink);
-    add_new(&mut faults, sink.into_diagnostics());
+    let fresh = sink
+        .into_diagnostics()
+        .into_iter()
+        .filter(|d| !follows(d, &faults))
+        .collect();
+    add_new(&mut faults, fresh);
     match resolve(&project) {
         Ok(config) if faults.is_empty() => Ok((tree, project, config)),
         Ok(_) => Err(faults),
@@ -169,16 +174,24 @@ fn check_and_resolve(
     }
 }
 
-/// Whether `d` is about a key that, or whose parent, already has a fault.
+/// Whether `d` is about a value that, or whose parent, already has a fault. A key names one value
+/// across every file, except a rule's: `rule[0]` is the first rule of its own file, so a rule
+/// key names the same value only in the same file.
 fn follows(d: &Diagnostic, faults: &[Diagnostic]) -> bool {
-    let key_of = |d: &Diagnostic| d.location.as_ref().and_then(|l| l.key.clone());
-    let Some(key) = key_of(d) else {
+    let Some(at) = &d.location else {
         return false;
     };
-    faults
-        .iter()
-        .filter_map(key_of)
-        .any(|f| key == f || key.starts_with(&format!("{f}.")) || key.starts_with(&format!("{f}[")))
+    let Some(key) = &at.key else {
+        return false;
+    };
+    faults.iter().filter_map(|f| f.location.as_ref()).any(|f| {
+        let Some(fk) = &f.key else {
+            return false;
+        };
+        let under =
+            key == fk || key.starts_with(&format!("{fk}.")) || key.starts_with(&format!("{fk}["));
+        under && (!key.starts_with("rule[") || f.file == at.file)
+    })
 }
 
 fn check_layer(layer: &Layer) -> Vec<Diagnostic> {
