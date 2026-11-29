@@ -93,7 +93,7 @@ pub enum Presence {
 /// says nothing about it is an error, never empty.
 pub fn populated(dir: &Path) -> Result<bool, String> {
     let file = dir.join("cgroup.events");
-    let text = match std::fs::read_to_string(&file) {
+    let text = match crate::bounded_io::text(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return match std::fs::symlink_metadata(dir) {

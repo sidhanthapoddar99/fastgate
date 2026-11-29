@@ -97,7 +97,7 @@ impl Store {
         let records = super::entries::list(&dir).unwrap_or_default();
         for path in records.iter().filter(|p| is_json(p)).take(STOPS_PER_SWEEP) {
             // A record that cannot be read now stays, for the next sweep to try again.
-            let Ok(bytes) = std::fs::read(path) else {
+            let Ok(Some(bytes)) = super::open::read_small(path) else {
                 continue;
             };
             let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) else {
@@ -196,10 +196,14 @@ const REMOVALS_PER_FOLDER: usize = 512;
 /// Whether an hour has passed since the last prune, by the time the stamp this cleaner holds
 /// locked says, and if so marks this one. A stamp that says nothing has never pruned.
 fn prune_due(mut stamp: &std::fs::File) -> bool {
-    use std::io::{Read, Seek, Write};
-    let mut text = String::new();
-    let _ = stamp.read_to_string(&mut text);
-    let last: u64 = text.trim().parse().unwrap_or(0);
+    use std::io::{Seek, Write};
+    let Ok(bytes) = crate::bounded_io::bytes(stamp, 64, crate::bounded_io::READ_TIMEOUT) else {
+        return false;
+    };
+    let last: u64 = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
     if now_ms().saturating_sub(last) < PRUNE_EVERY_MS {
         return false;
     }

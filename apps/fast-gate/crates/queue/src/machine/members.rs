@@ -26,7 +26,7 @@ pub fn members(dir: &Path) -> Result<BTreeSet<u32>, String> {
 
 fn walk(dir: &Path, out: &mut BTreeSet<u32>) -> Result<(), String> {
     let procs = dir.join("cgroup.procs");
-    match std::fs::read_to_string(&procs) {
+    match crate::bounded_io::text(&procs) {
         Ok(text) => {
             for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
                 let pid = line
@@ -96,7 +96,7 @@ fn signal_one(pid: u32, dir: &Path, sig: Signal) -> Result<bool, String> {
         Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
     };
     // Read through the pin: while the pidfd's process lives, the ID is its own.
-    let text = match std::fs::read_to_string(format!("/proc/{pid}/cgroup")) {
+    let text = match crate::bounded_io::text(Path::new(&format!("/proc/{pid}/cgroup"))) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(format!("the cgroup of process {pid} cannot be read: {e}")),

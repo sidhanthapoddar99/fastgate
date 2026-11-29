@@ -51,6 +51,7 @@ use fast_gate_home::{Area, Home};
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// The admission lock inside `queue/`, outside every format's folder.
 const LOCK: &str = "admit.lock";
@@ -221,7 +222,11 @@ impl Store {
     /// file removed or replaced while one process holds it never lets a second process in, and a
     /// folder replaced since is an error. Both are opened without following a link or blocking.
     pub fn admission(&self) -> fast_gate_diag::Result<Admission> {
-        let file = self.lock_file()?;
+        self.admission_until(Instant::now() + Duration::from_secs(10))
+    }
+
+    fn admission_until(&self, end: Instant) -> fast_gate_diag::Result<Admission> {
+        let file = self.lock_file(end)?;
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let dir = rustix::fs::open(&self.root, flags, rustix::fs::Mode::empty())
             .map_err(|e| io(&self.root, "opened", &e.into()))?;
@@ -230,8 +235,7 @@ impl Store {
             let why = "it was moved or replaced since this fast-gate opened the queue";
             return Err(io(&self.root, "locked", &std::io::Error::other(why)));
         }
-        rustix::fs::flock(&dir, rustix::fs::FlockOperation::LockExclusive)
-            .map_err(|e| io(&self.root, "locked", &e.into()))?;
+        lock_until(&dir, &self.root, end)?;
         Ok(Admission {
             _file: file,
             _dir: dir,
@@ -240,7 +244,7 @@ impl Store {
 
     /// The lock file, locked: the file that has the lock's name once it is held, so a waiter that
     /// locked a file since replaced takes the new one.
-    fn lock_file(&self) -> fast_gate_diag::Result<File> {
+    fn lock_file(&self, end: Instant) -> fast_gate_diag::Result<File> {
         let path = &self.lock;
         loop {
             let file = File::options()
@@ -254,7 +258,7 @@ impl Store {
             if !held.is_file() {
                 return Err(io(path, "opened", &std::io::ErrorKind::InvalidInput.into()));
             }
-            file.lock().map_err(|e| io(path, "locked", &e))?;
+            lock_until(&file, path, end)?;
             // Gone or replaced since it was opened: take the file that has the name now. Any
             // other failure to look is an error, never a reason to try again forever.
             let named = match std::fs::symlink_metadata(path) {
@@ -267,6 +271,25 @@ impl Store {
             }
         }
     }
+}
+
+fn lock_until(fd: impl rustix::fd::AsFd, path: &Path, end: Instant) -> fast_gate_diag::Result<()> {
+    use rustix::fs::FlockOperation::NonBlockingLockExclusive;
+    use rustix::io::Errno;
+    while Instant::now() < end {
+        match rustix::fs::flock(&fd, NonBlockingLockExclusive) {
+            Ok(()) => return Ok(()),
+            Err(Errno::WOULDBLOCK | Errno::INTR) => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => return Err(io(path, "locked", &e.into())),
+        }
+    }
+    let e = std::io::Error::new(
+        std::io::ErrorKind::TimedOut,
+        "admission lock deadline elapsed",
+    );
+    Err(io(path, "locked", &e))
 }
 
 use rustix::fs::OFlags;
@@ -526,6 +549,17 @@ mod tests {
         rx.recv_timeout(std::time::Duration::from_secs(5))
             .expect("then it is let in");
         waiter.join().expect("the waiter");
+    }
+
+    #[test]
+    fn a_stalled_admission_holder_returns_an_error_at_the_deadline() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let _first = store.admission().expect("lock");
+        let d = store
+            .admission_until(Instant::now() + Duration::from_millis(15))
+            .expect_err("stalled holder");
+        assert!(d.cause.contains("deadline"), "{d:?}");
     }
 
     #[test]

@@ -7,7 +7,8 @@ use crate::machine::{self, Usage};
 use crate::model::RunId;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// The CPU weight of an edit run's slice: systemd's default, so an edit run takes no CPU from work
 /// outside fast-gate, which keeps the same default.
@@ -58,7 +59,7 @@ impl Slice {
             std::process::id(),
             crate::model::now_ms()
         );
-        let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+        let own = crate::bounded_io::text(Path::new("/proc/self/cgroup")).unwrap_or_default();
         let (name, rel) = place(own.trim(), &unit);
         Self {
             scope: format!("{}.scope", name.trim_end_matches(".slice")),
@@ -209,19 +210,37 @@ pub fn available() -> bool {
     manager_dir().join("systemd/private").exists() && on_path("systemd-run")
 }
 
-/// Runs `cmd` with its output dropped, and says whether it exited 0.
+/// Commands waiting for a systemd reply get a deadline even when the user manager stalls.
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(15);
+
 fn quiet(cmd: &mut Command) -> bool {
-    cmd.stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    quiet_until(cmd, CLIENT_TIMEOUT)
+}
+
+fn quiet_until(cmd: &mut Command, timeout: Duration) -> bool {
+    let Ok(mut child) = cmd.stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
+        return false;
+    };
+    let end = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+            _ => break,
+        }
+    }
+    let _ = child.kill();
+    // SIGKILL does not wake an uninterruptible kernel wait. Reap off the callers' path.
+    let _ = std::thread::Builder::new().spawn(move || child.wait());
+    false
 }
 
 /// `program`, able to reach the user manager. systemd's tools find the manager only through
 /// `XDG_RUNTIME_DIR`, which a cleared environment lacks and a test points at a folder of its own.
 fn user_command(program: &str) -> Command {
     let mut cmd = Command::new(program);
-    cmd.env("XDG_RUNTIME_DIR", manager_dir());
+    cmd.env("XDG_RUNTIME_DIR", manager_dir())
+        .env("SYSTEMD_BUS_TIMEOUT", "5s");
     cmd
 }
 
@@ -264,6 +283,15 @@ pub fn usage(dir: &Path) -> Option<Usage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unresponsive_systemd_client_has_a_deadline() {
+        let start = Instant::now();
+        let mut client = Command::new("sleep");
+        client.arg("3");
+        assert!(!quiet_until(&mut client, Duration::from_millis(15)));
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
 
     #[test]
     fn a_slice_name_never_nests() {

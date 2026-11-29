@@ -15,7 +15,7 @@ pub fn this_process() -> fast_gate_diag::Result<(u32, u64)> {
 
 /// A process's start time in clock ticks since boot, or `None` when it is gone.
 pub fn start_of(pid: u32) -> Option<u64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let stat = crate::bounded_io::text(Path::new(&format!("/proc/{pid}/stat"))).ok()?;
     parse::start_time(&stat)
 }
 

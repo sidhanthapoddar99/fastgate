@@ -68,7 +68,7 @@ pub fn cpu_quota(dir: &Path) -> fast_gate_diag::Result<Option<u64>> {
 /// The cgroup folder this process runs in.
 pub fn own() -> fast_gate_diag::Result<PathBuf> {
     let file = Path::new("/proc/self/cgroup");
-    let text = std::fs::read_to_string(file).map_err(|e| unreadable(file, &e.to_string()))?;
+    let text = crate::bounded_io::text(file).map_err(|e| unreadable(file, &e.to_string()))?;
     let rel = parse::cgroup_path(&text).ok_or_else(|| unreadable(file, "no cgroup v2 line"))?;
     Ok(cgroup_dir(rel))
 }
@@ -107,7 +107,7 @@ fn read_needed(file: &Path) -> fast_gate_diag::Result<String> {
 
 /// A file's text, or `None` when it is not there.
 fn read_opt(file: &Path) -> fast_gate_diag::Result<Option<String>> {
-    match std::fs::read_to_string(file) {
+    match crate::bounded_io::text(file) {
         Ok(t) => Ok(Some(t)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(unreadable(file, &e.to_string())),

@@ -10,6 +10,7 @@
 //! does, so a crash frees its share with no clean-up step.
 
 pub mod admit;
+mod bounded_io;
 pub mod history;
 pub mod launch;
 pub mod lease;

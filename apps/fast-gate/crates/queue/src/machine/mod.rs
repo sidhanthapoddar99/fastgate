@@ -99,7 +99,7 @@ pub fn cpu_ticks() -> fast_gate_diag::Result<CpuTicks> {
 /// A pressure reading, or `None` on a kernel built without pressure accounting. A file that is
 /// there but cannot be read or understood is an error: the pressure stop would be off unseen.
 fn pressure(file: &Path, line: &str) -> fast_gate_diag::Result<Option<f64>> {
-    let text = match std::fs::read_to_string(file) {
+    let text = match crate::bounded_io::text(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(unreadable(file, &e.to_string())),
@@ -130,16 +130,16 @@ pub struct Usage {
 
 /// Reads the usage of the cgroup at `dir`.
 pub fn usage(dir: &Path) -> Option<Usage> {
-    let current = parse::count(&std::fs::read_to_string(dir.join("memory.current")).ok()?)?;
-    let inactive = std::fs::read_to_string(dir.join("memory.stat"))
+    let current = parse::count(&crate::bounded_io::text(&dir.join("memory.current")).ok()?)?;
+    let inactive = crate::bounded_io::text(&dir.join("memory.stat"))
         .ok()
         .and_then(|t| parse::keyed(&t, "inactive_file"))
         .unwrap_or(0);
     let memory = current.saturating_sub(inactive);
-    let peak = std::fs::read_to_string(dir.join("memory.peak"))
+    let peak = crate::bounded_io::text(&dir.join("memory.peak"))
         .ok()
         .and_then(|t| parse::count(&t));
-    let cpu_usec = std::fs::read_to_string(dir.join("cpu.stat"))
+    let cpu_usec = crate::bounded_io::text(&dir.join("cpu.stat"))
         .ok()
         .and_then(|t| parse::cpu_usage_usec(&t));
     Some(Usage {
@@ -150,7 +150,7 @@ pub fn usage(dir: &Path) -> Option<Usage> {
 }
 
 fn read(file: &Path) -> fast_gate_diag::Result<String> {
-    std::fs::read_to_string(file).map_err(|e| unreadable(file, &e.to_string()))
+    crate::bounded_io::text(file).map_err(|e| unreadable(file, &e.to_string()))
 }
 
 pub(crate) fn unreadable(file: &Path, why: &str) -> Box<Diagnostic> {

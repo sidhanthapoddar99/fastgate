@@ -18,7 +18,7 @@ impl Watch {
     /// Why the run must stop now, or `None` while the floor holds.
     pub fn breached(&self) -> Option<String> {
         let file = self.meminfo.display();
-        let text = match std::fs::read_to_string(&self.meminfo) {
+        let text = match crate::bounded_io::text(&self.meminfo) {
             Ok(text) => text,
             Err(e) => {
                 return Some(format!(

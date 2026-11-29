@@ -7,12 +7,11 @@
 use super::io;
 use rustix::fs::{Mode, OFlags};
 use std::fs::{File, TryLockError};
-use std::io::Read;
 use std::path::Path;
 use std::time::SystemTime;
 
 /// The most a queue record may hold. A real one is a few hundred bytes.
-pub(super) const MAX_BYTES: u64 = 1 << 20;
+pub(super) const MAX_BYTES: usize = 1 << 20;
 
 /// An entry opened for reading.
 #[derive(Debug)]
@@ -60,21 +59,10 @@ pub(crate) fn read(opened: &Opened, path: &Path) -> fast_gate_diag::Result<Vec<u
 pub(super) fn read_bounded(
     opened: &Opened,
     path: &Path,
-    limit: u64,
+    limit: usize,
 ) -> fast_gate_diag::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    (&opened.file)
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| io(path, "read", &e))?;
-    if bytes.len() as u64 > limit {
-        return Err(io(
-            path,
-            "read",
-            &not_regular(&format!("larger than {limit} bytes")),
-        ));
-    }
-    Ok(bytes)
+    crate::bounded_io::bytes(&opened.file, limit, crate::bounded_io::READ_TIMEOUT)
+        .map_err(|e| io(path, "read", &e))
 }
 
 /// Reads a small file the queue wrote, such as a sidecar, or `None` when it is gone.
@@ -112,7 +100,7 @@ mod tests {
         .expect("fifo");
         assert!(open(&fifo).is_err(), "a pipe is refused without blocking");
         let big = dir.path().join("big.json");
-        std::fs::write(&big, vec![b' '; (MAX_BYTES + 1) as usize]).expect("write");
+        std::fs::write(&big, vec![b' '; MAX_BYTES + 1]).expect("write");
         let opened = open(&big).expect("opens").expect("exists");
         assert!(read(&opened, &big).is_err(), "an oversized file is refused");
         assert!(

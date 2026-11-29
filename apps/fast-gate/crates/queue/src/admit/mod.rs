@@ -188,7 +188,6 @@ impl Queue {
                     return Ok(*lease);
                 }
                 Step::Waits(v, poll) => {
-                    self.store.cleanup();
                     waiting(&v);
                     std::thread::sleep(poll);
                 }

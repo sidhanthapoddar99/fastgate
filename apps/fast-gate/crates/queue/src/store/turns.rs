@@ -32,7 +32,7 @@ impl Turns {
     fn compact(&mut self, newest: Option<&str>) -> serde_json::Result<()> {
         let mut entries: Vec<_> = std::mem::take(&mut self.served).into_iter().collect();
         entries.sort_unstable_by_key(|(p, at)| Reverse((newest == Some(p), *at)));
-        let mut remaining = MAX_BYTES as usize - serde_json::to_vec(self)?.len();
+        let mut remaining = MAX_BYTES - serde_json::to_vec(self)?.len();
         for (key, at) in entries {
             // The JSON tuple adds two brackets and a comma. This bounds the object's colon and
             // comma with one byte to spare, including keys that need escaping.
@@ -73,7 +73,7 @@ impl Store {
             .served
             .retain(|_, at| now.saturating_sub(*at) < KEEP_MS);
         let mut bytes = encode(turns)?;
-        if bytes.len() as u64 > MAX_BYTES {
+        if bytes.len() > MAX_BYTES {
             turns
                 .compact(newest)
                 .map_err(|e| io(&path, "written", &e.into()))?;
@@ -106,7 +106,7 @@ impl Store {
         if turns.format != FORMAT {
             return Err(bad(format!("it is in format {}", turns.format)));
         }
-        Ok((turns, bytes.len() as u64 > MAX_BYTES))
+        Ok((turns, bytes.len() > MAX_BYTES))
     }
 
     /// The next number in the count of runs that registered, under the admission lock: `seq`,
