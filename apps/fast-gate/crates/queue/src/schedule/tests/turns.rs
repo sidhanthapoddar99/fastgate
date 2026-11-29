@@ -316,3 +316,70 @@ fn a_peer_blocked_by_an_existing_landing_reservation_has_no_lane_share() {
     let p = plan(&limits, &m, &[], &waiters, 2);
     assert_eq!(granted(&p), vec![("wide".into(), 2)], "{p:?}");
 }
+
+#[test]
+fn a_cgroup_limited_waiter_cannot_keep_the_sole_runs_nested_slot() {
+    let m = machine();
+    let mut owner = ticket("owner", "p", Class::Suite, (1, 1), 1, 0);
+    owner.ask.alone = true;
+    let slot = Slot {
+        count: 1,
+        capacity: 1,
+        per_thread: false,
+    };
+    let mut outside = ticket("outside", "q", Class::Suite, (1, 1), 1, 0);
+    outside.ask.slots.insert("db".into(), slot);
+    let mut outside = waiter(outside, 0);
+    outside.bounds.push(crate::schedule::Bound {
+        dir: "/somewhere".into(),
+        read: Err("temporarily unreadable".into()),
+    });
+    let mut nested = ticket("nested", "p", Class::Suite, (0, 0), 0, STARVED);
+    nested.parent = Some(owner.registration());
+    nested.ask.slots.insert("db".into(), slot);
+    let p = plan_now(
+        &m,
+        &[live(owner, 1)],
+        vec![outside, waiter(nested, 0)],
+        STARVED,
+    );
+    assert_eq!(granted(&p), vec![("nested".into(), 0)], "{p:?}");
+}
+
+#[test]
+fn a_waiting_outside_claim_cannot_take_the_lock_its_parent_needs() {
+    let m = machine();
+    let available = budget(&m);
+    let n = available.threads - available.lane_threads;
+    let owner = ticket("owner", "p", Class::Suite, (n, n), 1, 0);
+    let mut outside = ticket("outside", "q", Class::Suite, (1, 1), 1, 0);
+    outside
+        .ask
+        .locks
+        .insert("schema".into(), LockMode::Exclusive);
+    let mut nested = ticket("nested", "p", Class::Suite, (0, 0), 0, STARVED);
+    nested.parent = Some(owner.registration());
+    nested
+        .ask
+        .locks
+        .insert("schema".into(), LockMode::Exclusive);
+    let p = plan_now(
+        &m,
+        &[live(owner.clone(), n)],
+        vec![waiter(outside, 0), waiter(nested.clone(), 0)],
+        STARVED,
+    );
+    assert_eq!(granted(&p), vec![("nested".into(), 0)], "{p:?}");
+    let mut actual = ticket("actual", "r", Class::Suite, (1, 1), 1, 0);
+    actual
+        .ask
+        .locks
+        .insert("schema".into(), LockMode::Exclusive);
+    let p = plan_now(
+        &m,
+        &[live(owner, n - 1), live(actual, 1)],
+        vec![waiter(nested, 0)],
+        STARVED,
+    );
+    assert!(matches!(reason(&p, "nested"), Reason::Lock { .. }), "{p:?}");
+}

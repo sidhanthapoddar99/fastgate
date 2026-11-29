@@ -151,10 +151,6 @@ impl Room {
         self.fit(t, false)
     }
 
-    pub fn exclusive_owner(&self, t: &Ticket) -> bool {
-        self.alone.is_some() && t.parent == self.alone && t.ask.claims_only()
-    }
-
     fn fit(&self, t: &Ticket, share_lane: bool) -> Result<u32, Reason> {
         if let Some(alone) = &self.alone
             && t.parent.as_ref() != Some(alone)
