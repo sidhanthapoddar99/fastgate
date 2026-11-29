@@ -91,6 +91,9 @@ pub struct StepReport {
     pub passed: bool,
     pub wall: Duration,
     pub log: PathBuf,
+    /// Why the step could not start, when its log cannot say: it has no config, or its log or
+    /// its child could not be made.
+    pub why: Option<String>,
 }
 
 /// A whole run's result.
@@ -243,7 +246,7 @@ fn each_target(
             slice,
         };
         targets.push(match steps::run_needed(req, run, done, slice) {
-            Some(step) => steps::blocked(req, name, &step),
+            Some((step, why)) => steps::blocked(req, name, &step, why.as_deref()),
             None => target::run(req, &t, watch, progress),
         });
     }

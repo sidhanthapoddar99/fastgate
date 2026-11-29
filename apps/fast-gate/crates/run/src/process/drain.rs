@@ -28,6 +28,8 @@ enum Msg {
     Out(String),
     Err(String),
     Closed,
+    /// A stream could not be read, so the output is not whole.
+    Unread(String),
     /// The child exited; what it gave is in the exit slot.
     Exited,
 }
@@ -53,6 +55,8 @@ pub struct Drained {
     pub abandoned: bool,
     /// Why the child's exit could not be seen, when it could not.
     pub unseen: Option<String>,
+    /// Why some of its output could not be read, when it could not.
+    pub unread: Option<String>,
     /// The exited child, not yet reaped.
     pub child: Option<Child>,
 }
@@ -113,6 +117,7 @@ pub fn wait(
             leftovers: false,
             abandoned: false,
             unseen: None,
+            unread: None,
             child: None,
         },
     };
@@ -215,6 +220,9 @@ impl Loop {
                 Ok(Msg::Out(line)) => out(&line),
                 Ok(Msg::Err(line)) => err(&line),
                 Ok(Msg::Closed) => self.open -= 1,
+                Ok(Msg::Unread(why)) => {
+                    self.d.unread.get_or_insert(why);
+                }
                 Ok(Msg::Exited) => {
                     self.take_exit(grace, None);
                 }
@@ -273,7 +281,13 @@ fn read_lines(stream: impl Read + Send + 'static, tx: Sender<Msg>, wrap: fn(Stri
         loop {
             buf.clear();
             match reader.read_until(b'\n', &mut buf) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
+                Err(e) => {
+                    let _ = tx.send(Msg::Unread(format!(
+                        "the child's output could not be read: {e}"
+                    )));
+                    break;
+                }
                 Ok(_) => {
                     while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
                         buf.pop();

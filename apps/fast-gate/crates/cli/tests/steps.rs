@@ -163,3 +163,24 @@ fn a_later_target_whose_log_cannot_be_made_leaves_the_earlier_result_standing() 
     assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
     assert_eq!(doc["targets"][1]["status"], "not_run", "{doc}");
 }
+
+#[test]
+fn a_step_whose_log_cannot_be_made_says_why_in_place_of_pointing_at_it() {
+    let s = Sample::new();
+    let path = s.dir.path().join("steplog.toml");
+    // `a` puts a folder where the step's log goes, in its own run's folder.
+    std::fs::write(
+        &path,
+        "[step.build]\ncommand = [\"true\"]\n\n\
+         [target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/runs/*/*/ | head -1); mkdir \\\"${d}step.build.log\\\"\"]\n\n\
+         [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"build\"]\n",
+    )
+    .expect("write");
+    let (doc, out) = s.json(&["run", "a", "b", "--config", path.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 3, "{doc}");
+    let told = doc["targets"][1].to_string() + &doc["diagnostics"].to_string();
+    assert!(
+        told.contains("could not be created"),
+        "the cause is kept: {doc}"
+    );
+}

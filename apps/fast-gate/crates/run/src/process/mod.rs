@@ -222,7 +222,7 @@ impl Launcher {
         if let Err(d) = self.guard_started(marker) {
             self.fault(*d);
         }
-        if let Some(why) = &drained.unseen {
+        for why in [&drained.unseen, &drained.unread].into_iter().flatten() {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why.clone()));
         }
         let ended = Ended {
@@ -251,21 +251,19 @@ impl Launcher {
         // in it, so its children are reaped before it retires. With no slice, the children are
         // reaped only after the tree retired, so no group ID of theirs was free for another
         // process while the tree could still be killed by it.
-        let (peak_bytes, retire) = match self.slice.lock().as_deref() {
-            Ok(Some(slice)) => {
+        let slice = lock(&self.slice);
+        let (peak_bytes, retire) = match slice.as_ref() {
+            Some(slice) => {
                 reap();
                 (slice.peak_bytes(), retire::slice(slice, self.grace))
             }
-            Ok(None) => {
+            None => {
                 let r = retire::tree(self.grace);
                 reap();
                 (None, r)
             }
-            Err(_) => {
-                reap();
-                (None, Retire::Unknown)
-            }
         };
+        drop(slice);
         let retire = match retire {
             Retire::Clean if forced => Retire::Killed,
             r => r,
@@ -307,7 +305,7 @@ impl Launcher {
 
     /// Whether the children run in a measured cgroup slice.
     pub fn scoped(&self) -> bool {
-        self.slice.lock().is_ok_and(|s| s.is_some())
+        lock(&self.slice).is_some()
     }
 
     /// The full command line, and with a slice, the marker its check leaves once the child is
@@ -321,9 +319,7 @@ impl Launcher {
             .map(|(k, v)| (k.clone(), v.clone()))
             .chain(extra.iter().cloned())
             .collect();
-        if let Ok(guard) = self.slice.lock()
-            && let Some(slice) = guard.as_ref()
-        {
+        if let Some(slice) = lock(&self.slice).as_ref() {
             env.push((SLICE_ENV.to_owned(), slice.name.clone()));
         }
         env
@@ -340,9 +336,7 @@ impl Launcher {
         let mut full = Vec::new();
         let mut marker = None;
         let mut start_env = env;
-        if let Ok(guard) = self.slice.lock()
-            && let Some(slice) = guard.as_ref()
-        {
+        if let Some(slice) = lock(&self.slice).as_ref() {
             let n = self.starts.fetch_add(1, Ordering::Relaxed);
             let m = self.log_path.with_extension(format!("guard{n}"));
             let names: Vec<&str> = start_env.iter().map(|(k, _)| k.as_str()).collect();
@@ -370,7 +364,7 @@ impl Launcher {
     /// Kills the tree of the child `pid`: every process in the slice, or with no slice the
     /// child's group and every other process of the targets' trees.
     fn kill_tree(&self, pid: u32) {
-        if let Ok(Some(slice)) = self.slice.lock().as_deref()
+        if let Some(slice) = lock(&self.slice).as_ref()
             && slice.kill()
         {
             return;

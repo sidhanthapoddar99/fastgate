@@ -89,6 +89,15 @@ pub struct Seen {
     /// The highest one-minute load average per CPU.
     pub load_max: Option<f64>,
     pub over_full: bool,
+    /// Some sample could not be read, so the machine may have been over-full unseen.
+    pub unread: bool,
+}
+
+impl Seen {
+    /// Whether the machine was over-full, or could not be seen well enough to say it was not.
+    pub fn busy_or_unknown(&self) -> bool {
+        self.over_full || self.unread
+    }
 }
 
 /// The watch's two records, and which window is current: a sample begun in one window counts for
@@ -130,12 +139,12 @@ impl LoadWatch {
     /// What the current target's window has seen, with a sample taken now.
     pub fn window(&self) -> Seen {
         record(&self.seen);
-        self.seen.lock().map(|s| s.window).unwrap_or_default()
+        self.seen.lock().map_or(UNREAD, |s| s.window)
     }
 
     /// What has been seen so far in the whole run.
     pub fn seen(&self) -> Seen {
-        self.seen.lock().map(|s| s.run).unwrap_or_default()
+        self.seen.lock().map_or(UNREAD, |s| s.run)
     }
 
     /// Stops the watch and returns what the whole run saw.
@@ -149,7 +158,15 @@ impl LoadWatch {
     }
 }
 
-/// Clears the window's record and keeps the run's.
+/// What a record that cannot be read says: nothing is known.
+const UNREAD: Seen = Seen {
+    load_max: None,
+    over_full: false,
+    unread: true,
+};
+
+/// Clears the window's record and keeps the run's. A record that cannot be reached is left as it
+/// is, and the next look at it says nothing is known.
 fn forget_window(seen: &Mutex<Records>) {
     if let Ok(mut s) = seen.lock() {
         s.window = Seen::default();
@@ -163,33 +180,35 @@ fn record(seen: &Mutex<Records>) {
     let Ok(generation) = seen.lock().map(|s| s.generation) else {
         return;
     };
-    let cpus = std::thread::available_parallelism().map_or(1.0, |n| n.get() as f64);
-    let load = loadavg().map(|l| l / cpus);
-    let over = over_full(
-        load,
-        available_memory_share(),
-        pressure("cpu", "some"),
-        pressure("memory", "full"),
-    );
-    add(seen, generation, load, over);
+    let cpus = std::thread::available_parallelism().map(|n| n.get() as f64);
+    let load = match (loadavg(), cpus) {
+        (Some(l), Ok(c)) => Some(l / c),
+        _ => None,
+    };
+    let memory = available_memory_share();
+    let (cpu, mem) = (pressure("cpu", "some"), pressure("memory", "full"));
+    let unread = load.is_none() || memory.is_none() || cpu.is_err() || mem.is_err();
+    let over = over_full(load, memory, cpu.unwrap_or(None), mem.unwrap_or(None));
+    add(seen, generation, load, over, unread);
 }
 
 /// Adds one sample, begun in window `generation`, to the records.
-fn add(seen: &Mutex<Records>, generation: u64, load: Option<f64>, over: bool) {
+fn add(seen: &Mutex<Records>, generation: u64, load: Option<f64>, over: bool, unread: bool) {
     let Ok(mut s) = seen.lock() else {
         return;
     };
-    take(&mut s.run, load, over);
+    take(&mut s.run, load, over, unread);
     if s.generation == generation {
-        take(&mut s.window, load, over);
+        take(&mut s.window, load, over, unread);
     }
 }
 
-fn take(r: &mut Seen, load: Option<f64>, over: bool) {
+fn take(r: &mut Seen, load: Option<f64>, over: bool, unread: bool) {
     if let Some(l) = load {
         r.load_max = Some(r.load_max.map_or(l, |m: f64| m.max(l)));
     }
     r.over_full |= over;
+    r.unread |= unread;
 }
 
 /// Whether one sample says the machine is over-full. A reading that is missing says nothing.
@@ -205,10 +224,15 @@ fn over_full(
         || memory_pressure.is_some_and(|p| p >= OVER_FULL_MEMORY_PRESSURE)
 }
 
-/// The `avg10` of one line of `/proc/pressure/<resource>`, as a percentage.
-fn pressure(resource: &str, line: &str) -> Option<f64> {
-    let text = std::fs::read_to_string(format!("/proc/pressure/{resource}")).ok()?;
-    avg10(&text, line)
+/// The `avg10` of one line of `/proc/pressure/<resource>`, as a percentage: `Ok(None)` on a kernel
+/// that keeps no pressure, which the load average and memory then stand for, and an error when
+/// the file is there but cannot be read.
+fn pressure(resource: &str, line: &str) -> Result<Option<f64>, ()> {
+    match std::fs::read_to_string(format!("/proc/pressure/{resource}")) {
+        Ok(text) => avg10(&text, line).map(Some).ok_or(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    }
 }
 
 fn avg10(text: &str, line: &str) -> Option<f64> {

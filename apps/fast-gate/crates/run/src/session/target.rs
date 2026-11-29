@@ -54,7 +54,9 @@ pub fn run(
     watch.begin_window();
     let started = Instant::now();
     let driven = drive(req, &ctx, progress);
-    let over_full = watch.window().over_full;
+    // A window whose load could not be read may have been over-full, so a slow case in it is
+    // judged as on an over-full machine: never failed on a guess.
+    let over_full = watch.window().busy_or_unknown();
     let finished = launcher.finish();
     let wall = started.elapsed();
     let mut evidence = driven.evidence;

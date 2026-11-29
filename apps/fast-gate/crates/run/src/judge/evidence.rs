@@ -24,7 +24,7 @@ pub struct Evidence {
     /// What the output says that does not change the verdict.
     pub warnings: Vec<Diagnostic>,
     pub budget: Option<Duration>,
-    /// The machine was over-full while the target ran.
+    /// The machine was over-full while the target ran, or its load could not be read.
     pub over_full: bool,
 }
 

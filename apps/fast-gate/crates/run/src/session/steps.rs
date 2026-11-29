@@ -35,20 +35,20 @@ pub fn run_needed(
     run: &Run,
     done: &mut Done,
     slice: Option<&OwnedSlice>,
-) -> Option<String> {
+) -> Option<(String, Option<String>)> {
     for name in &run.needs {
         if let Some(prev) = done.reports.iter().find(|s| &s.name == name) {
             if !prev.passed {
-                return Some(name.clone());
+                return Some((name.clone(), prev.why.clone()));
             }
             continue;
         }
         let index = FIRST_STEP_SLICE + done.reports.len();
         let report = one(req, name, slice.map(|s| s.target(index)));
-        let passed = report.passed;
+        let failed = (!report.passed).then(|| (name.clone(), report.why.clone()));
         done.reports.push(report);
-        if !passed {
-            return Some(name.clone());
+        if failed.is_some() {
+            return failed;
         }
     }
     None
@@ -58,18 +58,19 @@ pub fn run_needed(
 /// when it exits 0 inside its limit, its tree ends by itself and no fault was met.
 fn one(req: &Request<'_>, name: &str, slice: Option<crate::process::scope::Slice>) -> StepReport {
     let log = log_of(req, name);
-    let failed = |log: PathBuf| StepReport {
+    let failed = |log: PathBuf, why: String| StepReport {
         name: name.to_owned(),
         passed: false,
         wall: Duration::ZERO,
         log,
+        why: Some(why),
     };
     let Some(step) = req.config.steps.get(name) else {
-        return failed(log);
+        return failed(log, format!("the config has no step `{name}`"));
     };
     let launcher = match Launcher::new(req.root, &step.wrap, &step.env, &log, slice) {
         Ok(l) => l,
-        Err(_) => return failed(log),
+        Err(d) => return failed(log, d.cause.clone()),
     };
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
@@ -95,6 +96,7 @@ fn one(req: &Request<'_>, name: &str, slice: Option<crate::process::scope::Slice
         passed: verdict.status == TargetStatus::Passed,
         wall,
         log,
+        why: None,
     }
 }
 
@@ -105,14 +107,12 @@ fn whole(id: &str, ended: &Ended) -> Evidence {
 }
 
 /// The result of a target whose step failed.
-pub fn blocked(req: &Request<'_>, name: &str, step: &str) -> TargetReport {
+pub fn blocked(req: &Request<'_>, name: &str, step: &str, why: Option<&str>) -> TargetReport {
     let log = log_of(req, step);
+    let told = why.map_or_else(|| format!("see {}", log.display()), str::to_owned);
     let d = Diagnostic::error(
         &code::STEP_FAILED,
-        format!(
-            "target `{name}` did not run: step `{step}` failed; see {}",
-            log.display()
-        ),
+        format!("target `{name}` did not run: step `{step}` failed; {told}"),
     );
     faulted(name, log, d)
 }
