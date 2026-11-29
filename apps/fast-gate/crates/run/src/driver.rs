@@ -65,6 +65,7 @@ pub fn drive<R: Runner>(
         inventory,
         mut end,
         tool,
+        warnings,
     } = match runner.execute(ctx, filter, &mut sink) {
         Ok(e) => e,
         Err(d) => return stopped(*d, None),
@@ -91,6 +92,8 @@ pub fn drive<R: Runner>(
         budget: ctx.run.budget,
         over_full: over_full(),
     });
+    let mut verdict = verdict;
+    verdict.diagnostics.extend(warnings);
     Driven { verdict, tool }
 }
 

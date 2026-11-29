@@ -103,6 +103,8 @@ pub struct Executed {
     pub end: RunEnd,
     /// The runner's tool and version, when it has one.
     pub tool: Option<String>,
+    /// Things the target's output should say that do not change its verdict.
+    pub warnings: Vec<fast_gate_diag::Diagnostic>,
 }
 
 /// A language's runner.

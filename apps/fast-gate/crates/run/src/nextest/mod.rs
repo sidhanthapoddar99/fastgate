@@ -68,9 +68,21 @@ impl Runner for NextestRunner<'_> {
         ] {
             let _ = std::fs::remove_file(old);
         }
-        let config = args::tool_config(ctx.run.budget, &files.junit, ctx.priorities);
-        write(&files.tool_config, &config)?;
-        let (ended, stream) = self.streamed(ctx, &files, filter, sink)?;
+        let mut warnings = Vec::new();
+        let (mut ended, mut stream) = self.streamed(ctx, &files, filter, ctx.priorities, sink)?;
+        // The slow-first order only saves time: when nextest refuses the config before any suite
+        // starts and the order was in it, the run goes again without it.
+        if ended.exit == Some(SETUP_ERROR) && !stream.started() && !ctx.priorities.is_empty() {
+            warnings.push(Diagnostic::warning(
+                &code::PRIORITIES_REJECTED,
+                format!(
+                    "target `{}`: nextest refused the config with the slow-first order; ran again without it, see {}",
+                    ctx.target,
+                    ctx.launcher.log_path().display()
+                ),
+            ));
+            (ended, stream) = self.streamed(ctx, &files, filter, &[], sink)?;
+        }
         if files.version_failed() != Some(false) {
             return Err(no_tool(ctx, ended.exit));
         }
@@ -94,10 +106,13 @@ impl Runner for NextestRunner<'_> {
                 report: report(ctx, &files)?,
             },
             tool: version(&files),
+            warnings,
         })
     }
 }
 
+/// nextest's exit when its setup failed, such as a config it could not read.
+const SETUP_ERROR: i32 = 96;
 /// nextest's exit when a case failed and the run otherwise ended normally.
 const TEST_RUN_FAILED: i32 = 100;
 /// nextest's exit when the build failed; Cargo's too for a missing subcommand.
@@ -111,8 +126,14 @@ impl NextestRunner<'_> {
         ctx: &RunCtx<'_>,
         files: &Files,
         filter: Option<&str>,
+        priorities: &[(crate::case::CaseId, i32)],
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<(crate::process::Ended, Stream)> {
+        for old in [&files.version, &files.version_status, &files.junit] {
+            let _ = std::fs::remove_file(old);
+        }
+        let config = args::tool_config(ctx.run.budget, &files.junit, priorities);
+        write(&files.tool_config, &config)?;
         let run = args::run_command(self.settings, &files.tool_config, ctx.width, filter);
         write(&files.run_script, &script::run_script(files, &run))?;
         let env = [(args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned())];

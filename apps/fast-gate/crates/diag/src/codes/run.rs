@@ -183,6 +183,26 @@ case names.",
     next: Some("fast-gate times --slowest 50"),
 };
 
+pub const REPORT_DISAGREES: Code = Code {
+    id: "FG6033",
+    exit: ExitClass::CouldNotRun,
+    title: "the report names a case twice, or a case that was not selected",
+    explain: "Each selected case must have exactly one row in the runner's report. A row repeated, or a \
+row for a case the inventory never selected, means two results claim one case or a result belongs to \
+a case fast-gate cannot place, so no verdict built on the report can be trusted.",
+    next: Some("fast-gate run --max-output 100"),
+};
+
+pub const PRIORITIES_REJECTED: Code = Code {
+    id: "FG6034",
+    exit: ExitClass::CouldNotRun,
+    title: "nextest refused the slow-first order, so the target ran without it",
+    explain: "fast-gate writes the cases that were slowest in earlier runs into nextest's tool config, so \
+they start first. When nextest refuses that config before any test starts, the target runs again with \
+no order, which costs time but no result. The log shows nextest's reason.",
+    next: Some("fast-gate times --slowest 10"),
+};
+
 pub const NO_GUARD: Code = Code {
     id: "FG6031",
     exit: ExitClass::CouldNotRun,
@@ -234,6 +254,8 @@ pub const ALL: &[&Code] = &[
     &UNKNOWN_TARGET,
     &FILTER_MATCHES_NOTHING,
     &NEXTEST_CONFIG,
+    &REPORT_DISAGREES,
+    &PRIORITIES_REJECTED,
     &NO_GUARD,
     &BAD_GUARD,
 ];

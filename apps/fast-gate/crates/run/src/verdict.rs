@@ -121,7 +121,13 @@ pub fn judge(i: &Inputs<'_>) -> Verdict {
         }
         (None, false) => i.streamed,
     };
-    let by_id: BTreeMap<&CaseId, &CaseResult> = results.iter().map(|r| (&r.id, r)).collect();
+    let by_id = match one_row_each(i.target, results, i.selected) {
+        Ok(map) => map,
+        Err(d) => {
+            diags.push(d);
+            BTreeMap::new()
+        }
+    };
     let cases: Vec<Judged> = i
         .selected
         .iter()
@@ -134,6 +140,35 @@ pub fn judge(i: &Inputs<'_>) -> Verdict {
         status,
         diagnostics: diags,
     }
+}
+
+/// The results by case, when each selected case has at most one row and every row that is not a
+/// skip belongs to a selected case; else the error that says which does not.
+fn one_row_each<'r>(
+    target: &str,
+    results: &'r [CaseResult],
+    selected: &[CaseId],
+) -> Result<BTreeMap<&'r CaseId, &'r CaseResult>, Diagnostic> {
+    let chosen: std::collections::BTreeSet<&CaseId> = selected.iter().collect();
+    let mut map = BTreeMap::new();
+    for r in results {
+        if map.insert(&r.id, r).is_some() {
+            return Err(Diagnostic::error(
+                &code::REPORT_DISAGREES,
+                format!("target `{target}`: the report holds case `{}` twice", r.id),
+            ));
+        }
+        if r.reported != Reported::Skipped && !chosen.contains(&r.id) {
+            return Err(Diagnostic::error(
+                &code::REPORT_DISAGREES,
+                format!(
+                    "target `{target}`: the report holds case `{}`, which was not selected",
+                    r.id
+                ),
+            ));
+        }
+    }
+    Ok(map)
 }
 
 fn case(

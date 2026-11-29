@@ -10,7 +10,7 @@
 
 use crate::case::{CaseId, CaseResult, Reported};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 /// What one stdout line of a run is.
@@ -24,22 +24,37 @@ pub enum Line {
     Other,
 }
 
-/// One test program's part of the stream.
+/// The test programs whose events share one name prefix, `<crate>::<binary name>`. A library, a
+/// binary and an integration test of one package can share it, and a test event carries only the
+/// prefix, so a prefix with more than one program cannot say which program a case belongs to.
 #[derive(Debug, Clone, Default)]
 struct Suite {
-    /// nextest's binary ID, from the suite's `nextest` fields.
-    id: String,
+    /// nextest's binary IDs seen under this prefix, from the suites' `nextest` fields.
+    ids: BTreeSet<String>,
     /// Started and not yet ended.
     open: bool,
+}
+
+impl Suite {
+    /// The one program under this prefix, if there is exactly one with a known kind.
+    fn id(&self) -> Option<&str> {
+        match (self.ids.len(), self.ids.first()) {
+            (1, Some(id)) if !id.is_empty() => Some(id),
+            _ => None,
+        }
+    }
 }
 
 /// The stream so far.
 #[derive(Debug, Default)]
 pub struct Stream {
-    /// Keyed by the event name's prefix, `<crate>::<binary name>`.
+    /// Keyed by the event name's prefix.
     suites: BTreeMap<String, Suite>,
     /// The cases that ended, apart from ignored ones, in order, each once.
     cases: Vec<CaseId>,
+    seen: BTreeSet<CaseId>,
+    /// A case ended under a prefix that did not name one program.
+    unresolved: bool,
 }
 
 impl Stream {
@@ -63,8 +78,9 @@ impl Stream {
     /// ended, and each named a test program of a known kind. `None` leaves the caller to list the
     /// cases. Whether nextest ran every selected case is the caller's to judge from its exit.
     pub fn inventory(&self) -> Option<Vec<CaseId>> {
-        let whole =
-            !self.suites.is_empty() && self.suites.values().all(|s| !s.open && !s.id.is_empty());
+        let whole = !self.suites.is_empty()
+            && !self.unresolved
+            && self.suites.values().all(|s| !s.open && s.id().is_some());
         whole.then(|| self.cases.clone())
     }
 
@@ -80,9 +96,11 @@ impl Stream {
         let field = |k: &str| info.get(k).and_then(Value::as_str).unwrap_or_default();
         let key = format!("{}::{}", field("crate"), field("test_binary"));
         let suite = self.suites.entry(key).or_default();
-        if suite.id.is_empty() {
-            suite.id = binary_id(field("crate"), field("test_binary"), field("kind"));
-        }
+        suite.ids.insert(binary_id(
+            field("crate"),
+            field("test_binary"),
+            field("kind"),
+        ));
         match v.get("event").and_then(Value::as_str) {
             Some("started") => suite.open = true,
             Some("ok" | "failed") => suite.open = false,
@@ -95,7 +113,6 @@ impl Stream {
             Some("ok") => Reported::Passed,
             Some("failed") => Reported::Failed,
             Some("ignored") => Reported::Skipped,
-            Some("timeout") => Reported::TimedOut,
             _ => return Line::Event,
         };
         let Some((prefix, test)) = v
@@ -105,12 +122,16 @@ impl Stream {
         else {
             return Line::Other;
         };
-        let binary = match self.suites.get(prefix) {
-            Some(s) if !s.id.is_empty() => s.id.as_str(),
-            _ => prefix,
+        // A case whose program is unknown gets an ID no real case has, `?` and the prefix, because
+        // no crate name holds `?`: it shows as progress but never stands for a selected case.
+        let id = match self.suites.get(prefix).and_then(Suite::id) {
+            Some(binary) => CaseId(format!("{binary} {test}")),
+            None => {
+                self.unresolved = true;
+                CaseId(format!("?{prefix} {test}"))
+            }
         };
-        let id = CaseId(format!("{binary} {test}"));
-        if reported != Reported::Skipped && !self.cases.contains(&id) {
+        if reported != Reported::Skipped && self.seen.insert(id.clone()) {
             self.cases.push(id.clone());
         }
         let duration = v
@@ -202,6 +223,29 @@ mod tests {
             ids,
             ["p tests::b", "p tests::a"],
             "the ignored case is not selected"
+        );
+    }
+
+    #[test]
+    fn programs_that_share_a_prefix_leave_the_stream_in_doubt() {
+        let mut s = Stream::default();
+        s.read(&suite("started", "foo", "foo", "lib", 1));
+        s.read(&suite("started", "foo", "foo", "bin", 1));
+        let Line::Case(c) =
+            s.read(r#"{"type":"test","event":"ok","name":"foo::foo$tests::works"}"#)
+        else {
+            panic!("a case");
+        };
+        assert_eq!(
+            c.id.0, "?foo::foo tests::works",
+            "never the library's or the binary's ID"
+        );
+        s.read(&suite("ok", "foo", "foo", "lib", 1));
+        s.read(&suite("ok", "foo", "foo", "bin", 1));
+        assert_eq!(
+            s.inventory(),
+            None,
+            "the list has to say which program is which"
         );
     }
 

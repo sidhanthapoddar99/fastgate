@@ -133,3 +133,34 @@ fn a_killed_run_keeps_what_finished() {
     assert_eq!(v.cases[1].status, CaseStatus::NotRun);
     assert_eq!(codes(&v), ["FG6020", "FG6027"]);
 }
+
+#[test]
+fn a_report_that_names_a_case_twice_is_exit_3_whatever_its_last_row_says() {
+    let sel = [id("a")];
+    let e = end(
+        0,
+        Some(vec![
+            r("a", Reported::Failed, 5),
+            r("a", Reported::Passed, 5),
+        ]),
+    );
+    let v = judge(&inputs(&sel, &e, false));
+    assert_ne!(v.status, TargetStatus::Passed);
+    assert!(codes(&v).contains(&"FG6033"), "{:?}", codes(&v));
+    assert_eq!(fast_gate_diag::exit_code(&v.diagnostics), 3);
+}
+
+#[test]
+fn a_report_row_for_a_case_nobody_selected_is_exit_3() {
+    let sel = [id("lib works")];
+    let e = end(
+        0,
+        Some(vec![
+            r("lib works", Reported::Passed, 5),
+            r("bin works", Reported::Passed, 5),
+        ]),
+    );
+    let v = judge(&inputs(&sel, &e, false));
+    assert!(codes(&v).contains(&"FG6033"), "{:?}", codes(&v));
+    assert_eq!(fast_gate_diag::exit_code(&v.diagnostics), 3);
+}

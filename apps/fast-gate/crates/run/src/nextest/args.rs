@@ -120,28 +120,39 @@ fn regex_escape(text: &str) -> String {
         .collect()
 }
 
-/// The filterset for exactly one case.
-pub fn case_expr(id: &CaseId) -> String {
-    let (binary, test) = id.0.split_once(' ').unwrap_or(("", &id.0));
-    format!("(binary_id(={}) & test(={}))", quote(binary), quote(test))
+/// The filterset for every case named like `id`'s test, in any test program, or `None` when the
+/// name cannot be written as a literal. The test program is left out, so a program that no longer
+/// exists, such as one from another branch's history, cannot make nextest refuse the config.
+pub fn priority_expr(id: &CaseId) -> Option<String> {
+    let (_, test) = id.0.split_once(' ').unwrap_or(("", &id.0));
+    Some(format!("test(={})", literal(test)?))
 }
 
-/// A filterset matcher's text, wrapped in `/` when it holds a character the DSL reads as syntax.
-fn quote(s: &str) -> String {
-    if s.chars()
-        .any(|c| matches!(c, ' ' | '(' | ')' | '|' | '&' | ',' | '/'))
-    {
-        let escaped: String = s
-            .chars()
-            .flat_map(|c| {
-                let special = c.is_ascii_punctuation() && c != '_' && c != ':' && c != '-';
-                special.then_some('\\').into_iter().chain([c])
-            })
-            .collect();
-        format!("/^{escaped}$/")
-    } else {
-        s.to_owned()
+/// The filterset for exactly one case, the test program and the test.
+pub fn exact_expr(id: &CaseId) -> Option<String> {
+    let (binary, test) = id.0.split_once(' ')?;
+    Some(format!(
+        "(binary_id(={}) & test(={}))",
+        literal(binary)?,
+        literal(test)?
+    ))
+}
+
+/// `text` as the literal of an `=` matcher, in nextest's string syntax: `\`, `)` and `,` escaped,
+/// the only characters there that end or escape the literal. `None` for text nextest would read
+/// differently: empty, with spaces at either end, or with a control character.
+fn literal(text: &str) -> Option<String> {
+    if text.is_empty() || text.trim() != text || text.chars().any(char::is_control) {
+        return None;
     }
+    Some(
+        text.chars()
+            .flat_map(|c| {
+                let escaped = matches!(c, '\\' | ')' | ',');
+                escaped.then_some('\\').into_iter().chain([c])
+            })
+            .collect(),
+    )
 }
 
 /// fast-gate's tool config: no retries, no fail-fast, the hard cap of three times the budget,
@@ -159,10 +170,12 @@ pub fn tool_config(budget: Option<Duration>, junit: &Path, priorities: &[(CaseId
         toml_string(&path(junit))
     ));
     for (id, priority) in priorities {
-        t.push_str(&format!(
-            "\n[[profile.{PROFILE}.overrides]]\nfilter = {}\npriority = {priority}\n",
-            toml_string(&case_expr(id))
-        ));
+        if let Some(filter) = priority_expr(id) {
+            t.push_str(&format!(
+                "\n[[profile.{PROFILE}.overrides]]\nfilter = {}\npriority = {priority}\n",
+                toml_string(&filter)
+            ));
+        }
     }
     t
 }
@@ -184,14 +197,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_case_becomes_an_exact_filterset() {
-        let id = CaseId("probe::my_it tests::a_b".into());
+    fn a_case_becomes_a_literal_in_nextests_string_syntax() {
+        let id = CaseId("foo::bin/foo tests::works".into());
+        assert_eq!(priority_expr(&id).as_deref(), Some("test(=tests::works)"));
         assert_eq!(
-            case_expr(&id),
-            "(binary_id(=probe::my_it) & test(=tests::a_b))"
+            exact_expr(&id).as_deref(),
+            Some("(binary_id(=foo::bin/foo) & test(=tests::works))")
         );
-        let odd = CaseId("p case(1)".into());
-        assert_eq!(case_expr(&odd), "(binary_id(=p) & test(=/^case\\(1\\)$/))");
+        let odd = CaseId("foo::odd call(1),x\\y".into());
+        assert_eq!(
+            priority_expr(&odd).as_deref(),
+            Some("test(=call(1\\)\\,x\\\\y)")
+        );
+        assert_eq!(priority_expr(&CaseId("p  lead".into())), None);
         assert_eq!(expression(None, None), "all()");
     }
 

@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+pub mod fixture;
+
 use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output};

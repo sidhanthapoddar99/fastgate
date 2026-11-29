@@ -62,6 +62,7 @@ impl Runner for CommandRunner<'_> {
                 report: None,
             };
             return Ok(Executed {
+                warnings: Vec::new(),
                 inventory,
                 end,
                 tool: None,
@@ -69,6 +70,7 @@ impl Runner for CommandRunner<'_> {
         }
         let end = self.run(ctx, sink)?;
         Ok(Executed {
+            warnings: Vec::new(),
             inventory,
             end,
             tool: None,
