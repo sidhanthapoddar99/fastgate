@@ -1,5 +1,6 @@
 //! A producer's raw files are private and live only under a locked run scratch directory.
 
+use crate::process::manager::runtime_dir;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use nix::fcntl::{Flock, FlockArg};
 use std::fs::{File, OpenOptions};
@@ -129,10 +130,6 @@ fn check_private(path: &Path) -> io::Result<()> {
         )));
     }
     Ok(())
-}
-
-fn runtime_dir() -> PathBuf {
-    Path::new("/run/user").join(rustix::process::geteuid().as_raw().to_string())
 }
 
 fn runtime_root(path: &Path) -> io::Result<PathBuf> {

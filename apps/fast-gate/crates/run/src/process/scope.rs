@@ -225,7 +225,16 @@ pub(crate) fn recover(run: &str, name: &str) -> Result<(), String> {
 }
 
 fn systemctl(args: &[&str], name: &str) -> Result<(), String> {
-    let mut child = Command::new("systemctl")
+    let mut cmd = Command::new("systemctl");
+    let bus = manager::runtime_dir().join("bus");
+    if bus.exists() {
+        // An orphan can be swept by a login with a different XDG runtime or bus address.
+        cmd.env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", bus.display()),
+        );
+    }
+    let mut child = cmd
         .arg("--user")
         .args(args)
         .arg(name)

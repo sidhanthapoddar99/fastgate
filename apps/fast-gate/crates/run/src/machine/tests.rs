@@ -62,15 +62,21 @@ fn a_window_reset_waits_for_a_sample_that_has_begun() {
             })
         });
         wait.recv().expect("in flight");
+        let (starting, taking) = std::sync::mpsc::channel();
+        let seen = &seen;
+        let snapshot = threads.spawn(move || {
+            starting.send(()).expect("snapshot requested");
+            take_window(seen, |_| Ok((0.1, false)))
+        });
+        taking.recv().expect("read target snapshot");
         assert!(seen.try_lock().is_err(), "the snapshot must wait");
         finish.send(()).expect("finish");
         worker.join().expect("sample");
+        assert!(
+            snapshot.join().expect("snapshot").over_full,
+            "the target's final snapshot includes the in-flight sample"
+        );
     });
-    let snapshot = take_window(&seen, |_| Ok((0.1, false)));
-    assert!(
-        snapshot.over_full,
-        "the target's final snapshot includes the in-flight sample"
-    );
     forget_window(&seen);
     let s = seen.lock().expect("record");
     assert_eq!(s.window, Some(Seen::default()));

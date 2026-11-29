@@ -49,6 +49,11 @@ pub(super) fn uid() -> Option<u32> {
     line.split_whitespace().next()?.parse().ok()
 }
 
+/// The stable runtime directory of this user on the host.
+pub(crate) fn runtime_dir() -> PathBuf {
+    Path::new("/run/user").join(rustix::process::geteuid().as_raw().to_string())
+}
+
 /// Whether the user's systemd manager is reachable and delegates the memory and pids controllers,
 /// which the slices need, or why not. Read from files, with no process started.
 pub fn available() -> Result<(), String> {
