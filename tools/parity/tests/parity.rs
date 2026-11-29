@@ -333,3 +333,41 @@ fn the_tree_check_on_studio_has_no_errors() {
     println!("{}", lines.join("\n"));
     assert_eq!(fast_gate_diag::exit_code(&found), 0, "only warnings");
 }
+
+// ── the harness in the gate ──────────────────────────────────────────────────────────────────
+
+/// The repo's root, two folders above this package.
+fn repo_root() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("the repo root")
+}
+
+#[test]
+fn a_change_to_an_imported_crate_reaches_the_parity_row_of_the_gate() {
+    let root = repo_root();
+    let manifest = fs::read_to_string(root.join("tools/parity/Cargo.toml")).expect("Cargo.toml");
+    let imported: Vec<&str> = manifest
+        .lines()
+        .filter_map(|l| l.split_once("path = \"../../")?.1.split_once('"'))
+        .map(|(path, _)| path)
+        .collect();
+    assert!(imported.len() >= 4, "{imported:?}");
+    assert!(
+        imported.iter().all(|p| p.starts_with("apps/fast-gate/")),
+        "{imported:?}"
+    );
+    let script = "source scripts/gate/_changed.sh; echo \"${GATE_REACHES[fast-gate]:-}\"";
+    let out = isolated("bash", &root)
+        .current_dir(&root)
+        .args(["-c", script])
+        .output()
+        .expect("bash runs");
+    let reached = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        reached.split_whitespace().any(|t| t == "parity"),
+        "a change under apps/fast-gate/ must reach the parity row: GATE_REACHES[fast-gate] is `{}`",
+        reached.trim()
+    );
+}

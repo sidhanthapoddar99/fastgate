@@ -24,7 +24,9 @@
 #
 # [ADAPT] GATE_REACHES, and the rules in changed_owner, when one app's change can break another.
 # A narrower rule is the repo's choice to record; a missing rule only costs time.
-declare -A GATE_REACHES=()
+# The parity harness imports fast-gate's config, diag, select and git crates, so a change there can
+# break it while fast-gate itself still builds.
+declare -A GATE_REACHES=([fast-gate]="parity")
 
 GATE_LIST_MAX=40   # the changed paths a real run prints; --dry-run prints every one
 
