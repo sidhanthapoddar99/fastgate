@@ -1,7 +1,7 @@
 //! Studio's state shared between parallel runs, through the test-code rules, read-only: fixed
 //! ports, fixed paths, environment changes nothing restores, and fixed database names, by
-//! language with vendored and generated code apart, the worst ten, and every database finding
-//! for the cross-check with the broker's isolation audit. Writes
+//! language with vendored and generated code apart, the worst ten, and every finding for the
+//! cross-check with the broker's isolation audit. Writes
 //! `target/parity/testcode-shared-studio.md`.
 
 use fast_gate_parity::studio::Studio;
@@ -109,16 +109,9 @@ fn worst(files: &[File], n: usize) -> String {
     out
 }
 
-fn databases(files: &[File]) -> String {
-    let mut out = String::from(HEAD);
-    for (f, s) in all(files)
-        .into_iter()
-        .filter(|(_, s)| s.rule == Rule::TestSharedDatabase)
-    {
-        out.push_str(&line(f, s));
-        out.push('\n');
-    }
-    out
+/// Every finding, worst first, for the record and the cross-check with the isolation audit.
+fn every(files: &[File]) -> String {
+    worst(files, usize::MAX)
 }
 
 #[test]
@@ -139,7 +132,7 @@ fn studios_shared_state_through_the_test_code_rules() {
     report.push_str(&kinds(&files));
     report.push_str("\n## The worst ten\n\n");
     report.push_str(&worst(&files, 10));
-    report.push_str("\n## Every database finding\n\n");
-    report.push_str(&databases(&files));
+    report.push_str("\n## Every finding, worst first\n\n");
+    report.push_str(&every(&files));
     write_report("testcode-shared-studio.md", &report);
 }

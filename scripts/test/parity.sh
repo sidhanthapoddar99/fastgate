@@ -35,7 +35,7 @@ usage() { print_help "parity" "Compare fast-gate's selection and lint findings w
             85-second deadline case
   studios_shared_state_through_the_test_code_rules
             Studio's fixed ports, fixed paths, unrestored environment changes and fixed
-            database names by language, the worst ten and every database finding, in
+            database names by language, the worst ten and every finding, in
             tools/parity/target/parity/testcode-shared-studio.md
 
 A filter runs the tests whose names contain it, as cargo test does, and lists them first; a
