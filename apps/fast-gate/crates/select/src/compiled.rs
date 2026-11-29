@@ -24,6 +24,7 @@ impl Compiled {
     pub fn new(model: Model) -> Result<Self, Vec<Diagnostic>> {
         let mut faults = Vec::new();
         check_names(&model, &mut faults);
+        check_selects(&model, &mut faults);
         check_covers(&model, &mut faults);
         let rules = RuleMatcher::new(&model.rules, &mut faults);
         let mut reads = BTreeMap::new();
@@ -117,6 +118,34 @@ fn name_refs(model: &Model) -> Vec<NameRef<'_>> {
         }));
     }
     refs
+}
+
+/// A `selects` list picks targets without following them, so a group in it adds nothing. Only an
+/// empty group, a marker, may stand there; a group with work in it would lose that work.
+fn check_selects(model: &Model, faults: &mut Vec<Diagnostic>) {
+    for (name, group) in &model.groups {
+        let GroupEdges::Selects(picked) = &group.edges else {
+            continue;
+        };
+        for g in picked {
+            let Some(inner) = model.groups.get(g) else {
+                continue;
+            };
+            let (GroupEdges::Reaches(names) | GroupEdges::Selects(names)) = &inner.edges;
+            if !names.is_empty() {
+                faults.push(
+                    Diagnostic::error(
+                        &codes::select::GROUP_IN_SELECTS,
+                        format!(
+                            "`{name}` selects the group `{g}`, whose {} would be dropped",
+                            names.join(", ")
+                        ),
+                    )
+                    .at(keyed(&group.source, format!("group.{name}.selects"))),
+                );
+            }
+        }
+    }
 }
 
 fn check_names(model: &Model, faults: &mut Vec<Diagnostic>) {

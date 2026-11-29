@@ -109,3 +109,28 @@ fn the_tree_check_reports_an_owns_overlap_once_as_an_error() {
     assert!(found[0].cause.contains("2 tracked file"));
     assert_eq!(found[0].exit_code(), 2);
 }
+
+#[test]
+fn a_group_with_work_in_a_selects_list_is_refused_and_an_empty_marker_is_kept() {
+    let faults = M::new()
+        .selects("scoped", &["api", "browser-suites"])
+        .reaches("browser-suites", &["ui"])
+        .target("api")
+        .target("ui")
+        .faults();
+    assert_eq!(ids(&faults), ["FG4006"]);
+    assert_eq!(
+        faults[0].location.as_ref().and_then(|l| l.key.as_deref()),
+        Some("group.scoped.selects")
+    );
+    assert!(
+        faults[0].cause.contains("browser-suites"),
+        "{}",
+        faults[0].cause
+    );
+    let m = M::new()
+        .selects("scoped", &["api", "ctl-typecheck"])
+        .reaches("ctl-typecheck", &[])
+        .target("api");
+    assert!(validate(&m.0).is_empty());
+}

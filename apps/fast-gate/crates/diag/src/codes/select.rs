@@ -59,6 +59,17 @@ first.",
     next: Some("fast-gate help selection"),
 };
 
+pub const GROUP_IN_SELECTS: Code = Code {
+    id: "FG4006",
+    exit: ExitClass::Usage,
+    title: "a `selects` list names a group with work in it",
+    explain: "`selects` picks targets directly and does not follow them, so a group named there adds \
+no target, and every target the group reaches would be dropped without a word. Only an empty group, \
+a marker such as `reaches = []`, may stand in a `selects` list. Name the group's targets instead, or \
+make the selecting group `reaches` the group.",
+    next: Some("fast-gate help selection"),
+};
+
 pub const RULE_MATCHES_NOTHING: Code = Code {
     id: "FG4010",
     exit: ExitClass::Usage,
@@ -105,6 +116,7 @@ pub const ALL: &[&Code] = &[
     &NAME_CLASH,
     &BAD_COVER,
     &OWNS_OVERLAP,
+    &GROUP_IN_SELECTS,
     &RULE_MATCHES_NOTHING,
     &RULE_NEVER_WINS,
     &FILE_UNOWNED,
