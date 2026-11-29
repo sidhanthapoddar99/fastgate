@@ -48,17 +48,30 @@ struct Doc {
     /// the cases read inside it so far.
     suites: Vec<Totals>,
     /// How the open case ended, by the element that said so.
-    kind: Kind,
+    kind: Option<Kind>,
 }
 
 /// How one case ended, as a suite's totals count it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    #[default]
     Passed,
-    /// A `<failure>` or an `<error>`, which runners split between the two counts differently.
     Failed,
+    Errored,
+    TimedOut,
     Skipped,
+    Disabled,
+    NotRun,
+}
+
+impl Kind {
+    fn reported(self) -> Reported {
+        match self {
+            Self::Passed => Reported::Passed,
+            Self::Failed | Self::Errored => Reported::Failed,
+            Self::TimedOut => Reported::TimedOut,
+            Self::Skipped | Self::Disabled | Self::NotRun => Reported::Skipped,
+        }
+    }
 }
 
 /// One suite's totals: those it declares and those of its cases.
@@ -69,9 +82,11 @@ struct Totals {
     /// `failures` and `errors` together, when either is given.
     declared_failed: Option<usize>,
     declared_skipped: Option<usize>,
+    declared_disabled: Option<usize>,
     tests: usize,
     failed: usize,
     skipped: usize,
+    disabled: usize,
 }
 
 impl Doc {
@@ -149,7 +164,10 @@ impl Doc {
                 }
                 let case = testcase(e)?;
                 self.parts.clear();
-                self.kind = Kind::Passed;
+                self.kind = declared_kind(e, "status")?;
+                if let Some(result) = declared_kind(e, "result")? {
+                    self.set_kind(result)?;
+                }
                 if empty {
                     self.close_case(case);
                 } else {
@@ -157,31 +175,31 @@ impl Doc {
                 }
             }
             "failure" | "error" => {
+                self.case_of(name)?;
+                let kind = if attr(e, "type")?.is_some_and(|t| t.contains("timeout")) {
+                    Kind::TimedOut
+                } else if name == "failure" {
+                    Kind::Failed
+                } else {
+                    Kind::Errored
+                };
+                self.set_kind(kind)?;
                 let c = self.case_of(name)?;
-                if c.reported == Reported::Skipped {
-                    return Err(format!("case `{}` is both skipped and failed", c.id));
-                }
-                let kind = attr(e, "type")?.unwrap_or_default();
-                if kind.contains("timeout") {
-                    c.reported = Reported::TimedOut;
-                } else if c.reported != Reported::TimedOut {
-                    c.reported = Reported::Failed;
-                }
                 c.message = c.message.take().or(attr(e, "message")?);
-                self.kind = Kind::Failed;
                 self.part = (!empty).then(String::new);
             }
             "flakyFailure" | "flakyError" | "rerunFailure" | "rerunError" => {
                 let time = time_of(e)?;
                 self.case_of(name)?.earlier.push(time);
             }
-            "skipped" => {
-                let c = self.case_of(name)?;
-                if !matches!(c.reported, Reported::Passed | Reported::Skipped) {
-                    return Err(format!("case `{}` is both failed and skipped", c.id));
-                }
-                c.reported = Reported::Skipped;
-                self.kind = Kind::Skipped;
+            "skipped" | "disabled" | "notrun" | "not-run" => {
+                self.case_of(name)?;
+                let kind = match name {
+                    "skipped" => Kind::Skipped,
+                    "disabled" => Kind::Disabled,
+                    _ => Kind::NotRun,
+                };
+                self.set_kind(kind)?;
             }
             "system-out" | "system-err" => self.part = (!empty).then(String::new),
             _ => {}
@@ -189,14 +207,35 @@ impl Doc {
         Ok(())
     }
 
+    fn set_kind(&mut self, kind: Kind) -> Result<(), String> {
+        match self.kind {
+            Some(old) if old.reported() != kind.reported() => {
+                // A timeout is a more precise failure, and some producers mark the same
+                // failed case as timed out in its detail element.
+                if matches!((old, kind), (Kind::Failed, Kind::TimedOut)) {
+                    self.kind = Some(kind);
+                } else {
+                    return Err(format!("a case has both {old:?} and {kind:?} outcomes"));
+                }
+            }
+            Some(Kind::Disabled | Kind::NotRun) if kind == Kind::Skipped => {}
+            _ => self.kind = Some(kind),
+        }
+        Ok(())
+    }
+
     /// A case is whole: it is kept, and every open suite counts it.
-    fn close_case(&mut self, case: CaseResult) {
+    fn close_case(&mut self, mut case: CaseResult) {
+        // A plain JUnit testcase records success by having no outcome element.
+        let kind = self.kind.take().unwrap_or(Kind::Passed);
+        case.reported = kind.reported();
         for s in &mut self.suites {
             s.tests += 1;
-            match self.kind {
+            match kind {
                 Kind::Passed => {}
-                Kind::Failed => s.failed += 1,
+                Kind::Failed | Kind::Errored | Kind::TimedOut => s.failed += 1,
                 Kind::Skipped => s.skipped += 1,
+                Kind::Disabled | Kind::NotRun => s.disabled += 1,
             }
         }
         self.cases.push(case);
@@ -212,6 +251,7 @@ impl Doc {
             ("cases", t.declared_tests, t.tests),
             ("failed or errored cases", t.declared_failed, t.failed),
             ("skipped cases", t.declared_skipped, t.skipped),
+            ("disabled cases", t.declared_disabled, t.disabled),
         ] {
             if let Some(n) = declared
                 && n != held
@@ -254,11 +294,11 @@ impl Doc {
                 // runner writes the same output twice; text that merely occurs inside another
                 // element is its own.
                 let repeated = self.parts.contains(&part);
-                if !repeated && !part.trim().is_empty() {
+                if !repeated && !part.is_empty() {
                     self.parts.push(part.clone());
                 }
                 if let Some(c) = self.open.as_mut()
-                    && !part.trim().is_empty()
+                    && !part.is_empty()
                     && !repeated
                 {
                     if !c.output.is_empty() && !c.output.ends_with('\n') {
@@ -288,14 +328,38 @@ fn totals(e: &BytesStart<'_>) -> Result<Totals, String> {
             .transpose()
     };
     let (failures, errors) = (count("failures")?, count("errors")?);
+    let declared_failed = match (failures, errors) {
+        (Some(failures), Some(errors)) => Some(
+            failures
+                .checked_add(errors)
+                .ok_or("the suite's failure and error counts overflow")?,
+        ),
+        (failures, errors) => failures.or(errors),
+    };
     Ok(Totals {
         name: attr(e, "name")?.unwrap_or_default(),
         declared_tests: count("tests")?,
-        declared_failed: (failures.is_some() || errors.is_some())
-            .then(|| failures.unwrap_or(0) + errors.unwrap_or(0)),
+        declared_failed,
         declared_skipped: count("skipped")?,
+        declared_disabled: count("disabled")?,
         ..Totals::default()
     })
+}
+
+/// The JUnit outcome spellings produced by supported runners. A run/completed
+/// marker describes execution, and leaves the outcome to the testcase child.
+fn declared_kind(e: &BytesStart<'_>, key: &str) -> Result<Option<Kind>, String> {
+    match attr(e, key)?.as_deref() {
+        None | Some("run" | "completed") => Ok(None),
+        Some("passed" | "pass" | "success" | "ok") => Ok(Some(Kind::Passed)),
+        Some("failed" | "failure") => Ok(Some(Kind::Failed)),
+        Some("error" | "errored") => Ok(Some(Kind::Errored)),
+        Some("timeout" | "timed_out") => Ok(Some(Kind::TimedOut)),
+        Some("skipped" | "ignored" | "suppressed") => Ok(Some(Kind::Skipped)),
+        Some("disabled") => Ok(Some(Kind::Disabled)),
+        Some("notrun" | "not-run" | "not_run") => Ok(Some(Kind::NotRun)),
+        Some(other) => Err(format!("a testcase has unknown {key} `{other}`")),
+    }
 }
 
 fn testcase(e: &BytesStart<'_>) -> Result<CaseResult, String> {

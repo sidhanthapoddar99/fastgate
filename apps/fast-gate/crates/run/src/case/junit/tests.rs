@@ -228,3 +228,28 @@ fn elements_that_differ_only_in_their_spaces_are_both_kept() {
     let cases = parse(xml).expect("parses");
     assert_eq!(cases[0].output, "boom\n  boom\n", "{:?}", cases[0].output);
 }
+
+#[test]
+fn disabled_and_not_run_rows_can_never_be_passes() {
+    let disabled =
+        r#"<testsuite tests="1" disabled="1"><testcase name="a" status="notrun"/></testsuite>"#;
+    assert_eq!(
+        parse(disabled).expect("report")[0].reported,
+        Reported::Skipped
+    );
+    assert!(parse(&disabled.replace("notrun", "run")).is_err());
+    assert!(parse(&disabled.replace("notrun", "later")).is_err());
+    assert!(
+        parse(&format!(
+            r#"<testsuite failures="{}" errors="1"/>"#,
+            usize::MAX
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn distinct_nonempty_whitespace_elements_are_kept() {
+    let xml = "<testsuite><testcase name=\"a\"><system-out>  </system-out><system-err>\t </system-err></testcase></testsuite>";
+    assert_eq!(parse(xml).expect("report")[0].output, "  \n\t ");
+}
