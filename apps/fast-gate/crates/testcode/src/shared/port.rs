@@ -1,6 +1,6 @@
-//! Fixed ports: a literal port of 1024 or more in the arguments of a call that binds or
-//! connects, as an address string, a `(host, port)` pair, a `port` key, or JavaScript's
-//! `listen(port)`. A port below 1024 is left alone: a test cannot bind one without privileges,
+//! Fixed ports: a literal port of 1024 or more that a call binds, as an address string, a
+//! `(host, port)` pair or a `port` key anywhere in its arguments, or JavaScript's
+//! `listen(port)`; or that a call connects to, as its first argument. A port below 1024 is left alone: a test cannot bind one without privileges,
 //! so a test that names one relies on the connection being refused. A database URL belongs to
 //! the database rule.
 
@@ -58,10 +58,16 @@ pub(super) fn detect<'t>(node: Node<'t>, lang: Lang, src: &[u8]) -> Option<Hit<'
             .then(|| int(*a, src))
             .flatten()
     };
-    let port = args(list)
-        .first()
-        .and_then(listen_arg)
-        .or_else(|| under(list).into_iter().find_map(|n| port_of(n, src)))?;
+    let first = args(list).first().copied();
+    // A connection reaches the address it is given first; one further in, such as an `origin`
+    // query parameter, is data it sends. A bind may name its port anywhere in its options.
+    let port = match act {
+        Act::Reaches => first.and_then(|a| port_of(a, src))?,
+        _ => first
+            .as_ref()
+            .and_then(listen_arg)
+            .or_else(|| under(list).into_iter().find_map(|n| port_of(n, src)))?,
+    };
     // `run` binds only when it names a port by key, as `app.run(port=5000)` does.
     if name == "run" && !text(list, src).contains("port") {
         return None;

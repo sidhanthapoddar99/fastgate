@@ -86,6 +86,7 @@ def test_server():
     (tmp_path / "own.json").write_text("{}")
     os.environ["MODE"] = "test"
     conn = psycopg.connect("host=localhost port=5432 dbname=application")
+    client.get("/api/login", params={"origin": "http://localhost:5290"})
 
 def test_scoped(monkeypatch):
     monkeypatch.setenv("MODE", "x")
