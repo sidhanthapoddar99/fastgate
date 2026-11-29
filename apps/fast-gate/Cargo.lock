@@ -364,6 +364,7 @@ version = "0.1.5"
 dependencies = [
  "fast-gate-config",
  "fast-gate-diag",
+ "libc",
  "nix",
  "quick-xml",
  "serde",

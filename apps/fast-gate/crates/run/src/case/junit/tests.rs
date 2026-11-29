@@ -120,3 +120,33 @@ fn an_element_whose_text_lies_inside_another_is_still_kept() {
         cases[0].output
     );
 }
+
+#[test]
+fn a_linked_report_is_refused_and_what_it_points_at_is_left_alone() {
+    let dir = tempfile::tempdir().expect("temp");
+    let outside = dir.path().join("outside.xml");
+    let xml = r#"<testsuite tests="1"><testcase name="a" time="0.01"/></testsuite>"#;
+    std::fs::write(&outside, xml).expect("write");
+    let run = dir.path().join("run");
+    std::fs::create_dir(&run).expect("mkdir");
+    let report = run.join("junit.xml");
+    std::os::unix::fs::symlink(&outside, &report).expect("link");
+    let read = read_kept(&report, &|x: &str| x.replace("a", "MASKED"));
+    assert!(read.is_err(), "a link is not the runner's report: {read:?}");
+    assert_eq!(
+        std::fs::read_to_string(&outside).expect("read"),
+        xml,
+        "never written through"
+    );
+}
+
+#[test]
+fn a_bad_report_is_masked_all_the_same() {
+    let dir = tempfile::tempdir().expect("temp");
+    let report = dir.path().join("junit.xml");
+    std::fs::write(&report, "<html>the token is SECRET</html>").expect("write");
+    let read = read_kept(&report, &|x: &str| x.replace("SECRET", "[masked]"));
+    assert!(read.is_err(), "{read:?}");
+    let kept = std::fs::read_to_string(&report).expect("read");
+    assert!(!kept.contains("SECRET"), "{kept}");
+}

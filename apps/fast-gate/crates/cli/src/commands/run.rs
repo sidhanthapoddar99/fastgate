@@ -251,14 +251,15 @@ fn rerun_of(m: &ArgMatches) -> String {
         .join(" ")
 }
 
-/// The run's own folder in the home, made.
+/// The run's own folder in the home, made by this run alone: a folder already at its name is an
+/// error, because a run's files are evidence and no other run may have written any of them.
 fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<PathBuf, Failure> {
     let (runs, _) = home.project_dir(Area::Runs, project)?;
     let dir = runs.join(run_id);
-    std::fs::create_dir_all(&dir).map_err(|e| {
+    std::fs::create_dir(&dir).map_err(|e| {
         Diagnostic::error(
             &code::CANNOT_START,
-            format!("{} could not be created: {e}", dir.display()),
+            format!("the run's folder {} could not be made its own: {e}", dir.display()),
         )
     })?;
     Ok(dir)
@@ -281,3 +282,19 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod run_dir_tests {
+    #[test]
+    fn a_run_folder_that_is_already_there_is_never_shared() {
+        let dir = tempfile::tempdir().expect("temp");
+        let located = fast_gate_home::Located {
+            path: dir.path().join("h"),
+            source: fast_gate_home::Source::Variable,
+        };
+        let home = fast_gate_home::Home::open(&located).expect("home");
+        let project = fast_gate_home::ProjectId::explicit("p").expect("id");
+        assert!(super::run_dir(&home, &project, "1-2").is_ok(), "the first claim");
+        assert!(super::run_dir(&home, &project, "1-2").is_err(), "a second claim of one folder");
+    }
+}

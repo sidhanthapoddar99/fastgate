@@ -55,6 +55,9 @@ pub struct Stream {
     seen: BTreeSet<CaseId>,
     /// A case ended under a prefix that did not name one program.
     unresolved: bool,
+    /// Cases that started and have not ended, by event name. nextest does not announce every
+    /// case's start, but one it announced and never ended leaves the stream in doubt.
+    running: BTreeSet<String>,
 }
 
 impl Stream {
@@ -75,11 +78,12 @@ impl Stream {
     }
 
     /// The cases the run selected, when the stream shows no gap: some suite started, each one
-    /// ended, and each named a test program of a known kind. `None` leaves the caller to list the
+    /// ended, each named a test program of a known kind, and every case that started ended. `None` leaves the caller to list the
     /// cases. Whether nextest ran every selected case is the caller's to judge from its exit.
     pub fn inventory(&self) -> Option<Vec<CaseId>> {
         let whole = !self.suites.is_empty()
             && !self.unresolved
+            && self.running.is_empty()
             && self.suites.values().all(|s| !s.open && s.id().is_some());
         whole.then(|| self.cases.clone())
     }
@@ -109,12 +113,20 @@ impl Stream {
     }
 
     fn test(&mut self, v: &Value) -> Line {
+        let name = v.get("name").and_then(Value::as_str);
         let reported = match v.get("event").and_then(Value::as_str) {
             Some("ok") => Reported::Passed,
             Some("failed") => Reported::Failed,
             Some("ignored") => Reported::Skipped,
+            Some("started") => {
+                self.running.extend(name.map(str::to_owned));
+                return Line::Event;
+            }
             _ => return Line::Event,
         };
+        if let Some(n) = name {
+            self.running.remove(n);
+        }
         let Some((prefix, test)) = v
             .get("name")
             .and_then(Value::as_str)
@@ -255,5 +267,34 @@ mod tests {
         assert_eq!(binary_id("p", "it", "test"), "p::it");
         assert_eq!(binary_id("p", "tool", "bin"), "p::bin/tool");
         assert_eq!(binary_id("p", "x", "mystery"), "");
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+
+    #[test]
+    fn a_case_that_started_and_never_ended_leaves_the_stream_in_doubt() {
+        let suite = |event: &str| {
+            format!(
+                r#"{{"type":"suite","event":"{event}","test_count":2,"nextest":{{"crate":"p","test_binary":"p","kind":"lib"}}}}"#
+            )
+        };
+        let mut s = Stream::default();
+        for l in [
+            suite("started"),
+            r#"{"type":"test","event":"started","name":"p::p$tests::a"}"#.to_owned(),
+            r#"{"type":"test","event":"ok","name":"p::p$tests::a","exec_time":0.003}"#.to_owned(),
+            r#"{"type":"test","event":"started","name":"p::p$tests::b"}"#.to_owned(),
+            suite("ok"),
+        ] {
+            s.read(&l);
+        }
+        assert_eq!(
+            s.inventory(),
+            None,
+            "b started and never ended, so a list must say what ran"
+        );
     }
 }

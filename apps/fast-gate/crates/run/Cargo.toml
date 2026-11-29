@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 fast-gate-config.workspace = true
 fast-gate-diag.workspace = true
+libc.workspace = true
 nix.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
