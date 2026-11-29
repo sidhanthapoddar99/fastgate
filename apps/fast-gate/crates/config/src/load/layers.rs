@@ -1,7 +1,7 @@
-//! Reads each file layer: the global config, the project file, its includes and the extra JSON.
+//! Reads each file layer: the global config, the project file and its includes, extra JSON and local TOML.
 
 use super::discover::{present, unreadable};
-use super::{EXTRA_FILE, Layer, LayerKind, PROJECT_FILE, include};
+use super::{EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, include};
 use crate::de::Sourced;
 use crate::de::{Sink, read};
 use crate::tree::{Node, Value, json_doc, toml_doc};
@@ -45,9 +45,8 @@ pub(super) fn global_layer(file: &Path, found: &mut Found) -> Option<Layer> {
     Some(file_layer(LayerKind::Global, file, tree))
 }
 
-/// The project file, its includes in merge order, and the extra JSON when there is one. A file
-/// that cannot be read is left out, and its faults are recorded. The extra JSON's place does
-/// not depend on the project file, so it is read and checked even when that file is not.
+/// The project file and its includes, then the extra JSON and local TOML when present. A file
+/// that cannot be read is left out, with its faults recorded.
 pub(super) fn project_layers(root: &Path, file: &Path, found: &mut Found) -> Vec<Layer> {
     let mut layers = main_and_includes(root, file, found);
     let extra = file.with_file_name(EXTRA_FILE);
@@ -56,6 +55,13 @@ pub(super) fn project_layers(root: &Path, file: &Path, found: &mut Found) -> Vec
     {
         let tree = refuse_key(tree, "the extra JSON", &mut found.faults);
         layers.push(file_layer(LayerKind::Extra, &extra, tree));
+    }
+    let local = file.with_file_name(LOCAL_FILE);
+    if found.keep(present(&local).map_err(|d| vec![*d])) == Some(true)
+        && let Some(tree) = read_toml(root, &local, found)
+    {
+        let tree = refuse_key(tree, "the local TOML", &mut found.faults);
+        layers.push(file_layer(LayerKind::Local, &local, tree));
     }
     layers
 }

@@ -13,6 +13,7 @@ fn each_layer_wins_over_the_one_below() {
     let s = Setup::new(
         &[
             ("fast-gate.toml", &project),
+            ("fast-gate.local.toml", "[defaults]\nbudget = \"4s\"\n"),
             (
                 "fast-gate.extra.json",
                 "{\"defaults\": {\"budget\": \"3s\"}}",
@@ -20,9 +21,11 @@ fn each_layer_wins_over_the_one_below() {
         ],
         &[("config.toml", "[defaults]\nbudget = \"1s\"\n")],
     );
-    let env = [("FASTGATE_BUDGET", "4s")];
-    assert_budget(&s, &env, &[("defaults.budget", "5s")], 5, "flag --budget");
-    assert_budget(&s, &env, &[], 4, "env FASTGATE_BUDGET");
+    let env = [("FASTGATE_BUDGET", "5s")];
+    assert_budget(&s, &env, &[("defaults.budget", "6s")], 6, "flag --budget");
+    assert_budget(&s, &env, &[], 5, "env FASTGATE_BUDGET");
+    assert_budget(&s, &[], &[], 4, "fast-gate.local.toml:2:10");
+    std::fs::remove_file(s.project.path().join("fast-gate.local.toml")).expect("rm");
     assert_budget(&s, &[], &[], 3, "fast-gate.extra.json:1:25");
     std::fs::remove_file(s.project.path().join("fast-gate.extra.json")).expect("rm");
     assert_budget(&s, &[], &[], 2, "fast-gate.toml:2:10");

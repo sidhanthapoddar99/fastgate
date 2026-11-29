@@ -354,3 +354,24 @@ fn a_quoted_secret_env_name_with_a_dot_is_hidden_winning_and_overridden() {
         );
     }
 }
+
+#[test]
+fn show_and_explain_report_the_checkout_local_source() {
+    let p = Project::new(&[
+        ("fast-gate.toml", TARGET),
+        ("fast-gate.local.toml", "[defaults]\nbudget = \"4s\"\n"),
+    ]);
+    let (show, out) = p.json(&["config", "show", "--json"], &[]);
+    assert_eq!(common::code(&out), 0, "{show:#}");
+    assert!(show["files"].as_array().expect("files").iter().any(|row| {
+        row["layer"] == "local"
+            && row["file"]
+                .as_str()
+                .unwrap()
+                .ends_with("fast-gate.local.toml")
+    }));
+    let (explain, out) = p.json(&["config", "explain", "defaults.budget", "--json"], &[]);
+    assert_eq!(common::code(&out), 0, "{explain:#}");
+    assert_eq!(explain["source"]["file"], "fast-gate.local.toml");
+    assert_eq!(explain["source"]["line"], 2);
+}

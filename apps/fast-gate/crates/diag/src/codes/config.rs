@@ -132,8 +132,8 @@ pub const SET_TWICE: Code = Code {
     title: "a key is set in two project files",
     explain: "The project file and its includes are one config split into parts, so each key is set in \
 one of them only; which one should win is not written down. `[[rule]]` lists are the exception: they \
-join, the project file's rules first. To override a value on purpose, use `fast-gate.extra.json`, a \
-`FASTGATE_*` variable or a flag.",
+join, the project file's rules first. To override a value on purpose, use `fast-gate.extra.json`, \
+the checkout-local `fast-gate.local.toml`, a `FASTGATE_*` variable or a flag.",
     next: Some("fast-gate help config-files"),
 };
 
@@ -176,6 +176,15 @@ warning.",
     next: Some("fast-gate help config-files"),
 };
 
+pub const TRACKED_LOCAL: Code = Code {
+    id: "FG2026",
+    exit: ExitClass::Usage,
+    title: "Git tracks the checkout-local config",
+    explain: "The checkout-local file holds settings for one machine. Git should ignore it. \
+Remove it from the index and keep the file in the checkout.",
+    next: Some("fast-gate help config-files"),
+};
+
 pub const UNKNOWN_OPTION: Code = Code {
     id: "FG2030",
     exit: ExitClass::Usage,
@@ -204,5 +213,6 @@ pub const ALL: &[&Code] = &[
     &EMPTY_INCLUDE,
     &UNKNOWN_VARIABLE,
     &SKIPPED_LINK,
+    &TRACKED_LOCAL,
     &UNKNOWN_OPTION,
 ];

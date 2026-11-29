@@ -1,5 +1,5 @@
 //! Finds and loads a project's config from every layer, lowest first: built-in defaults, the
-//! global config, the project file and its includes, `fast-gate.extra.json`, `FASTGATE_*`
+//! global config, the project file and its includes, `fast-gate.extra.json`, `fast-gate.local.toml`, `FASTGATE_*`
 //! variables and flags. Each layer is a tree with the source of every value; the layers merge
 //! into one tree, and the typed config is read from that.
 
@@ -31,6 +31,9 @@ pub const PROJECT_FILE: &str = "fast-gate.toml";
 
 /// The extra JSON's name, beside the project file.
 pub const EXTRA_FILE: &str = "fast-gate.extra.json";
+
+/// The checkout-local TOML override, beside the project file.
+pub const LOCAL_FILE: &str = "fast-gate.local.toml";
 
 /// Where the project file is: walked up to from a folder, or named outright.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +75,7 @@ pub enum LayerKind {
     Project,
     Include,
     Extra,
+    Local,
     Env,
     Flags,
 }
@@ -295,7 +299,9 @@ fn stack(layers: &[Layer], faults: &mut Vec<Diagnostic>) -> Node {
             LayerKind::Global => over(shared(&layer.tree)),
             LayerKind::Project => over(project.clone()),
             LayerKind::Include => {}
-            LayerKind::Extra | LayerKind::Env | LayerKind::Flags => over(layer.tree.clone()),
+            LayerKind::Extra | LayerKind::Local | LayerKind::Env | LayerKind::Flags => {
+                over(layer.tree.clone());
+            }
         }
     }
     tree

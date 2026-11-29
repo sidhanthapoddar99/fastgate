@@ -32,7 +32,9 @@ const SHOW: Doc = Doc {
         does: "Exit 2: the named project file does not exist",
     }],
     related: &["config schema", "check"],
-    schema: Some(include_str!("../../../../schemas/commands/config-show.json")),
+    schema: Some(include_str!(
+        "../../../../schemas/commands/config-show.json"
+    )),
     ..Doc::EMPTY
 };
 
@@ -40,8 +42,8 @@ const EXPLAIN: Doc = Doc {
     path: "config explain",
     examples: &[
         Example {
-            run: "fast-gate config explain defaults.budget",
-            does: "What the time budget is, its default and its variable",
+            run: "fast-gate config explain defaults.budget --config fast-gate.toml --tier heavy --budget 1m",
+            does: "What the time budget is and where the named project gets it with these flags",
         },
         Example {
             run: "fast-gate config explain target.web.covered-by",
@@ -53,8 +55,9 @@ const EXPLAIN: Doc = Doc {
         does: "Exit 2: no config key has this name",
     }],
     related: &["config show"],
-    schema: Some(include_str!("../../../../schemas/commands/config-explain.json")),
-    env: Some(&[]),
+    schema: Some(include_str!(
+        "../../../../schemas/commands/config-explain.json"
+    )),
     ..Doc::EMPTY
 };
 
@@ -79,7 +82,9 @@ const SCHEMA: Doc = Doc {
         does: "Exit 2: the two flags name different schemas",
     }],
     related: &["config show"],
-    schema: Some(include_str!("../../../../schemas/commands/config-schema.json")),
+    schema: Some(include_str!(
+        "../../../../schemas/commands/config-schema.json"
+    )),
     env: Some(&[]),
     ..Doc::EMPTY
 };
@@ -128,7 +133,7 @@ fn show_command() -> Command {
             "Every value some layer set, with the file, line and column, the variable or \
              the flag it came from, and the lower layers it overrides. Layers, lowest \
              first: built-in defaults, the global config, fast-gate.toml and its includes, \
-             fast-gate.extra.json, FASTGATE_* variables, flags.",
+             fast-gate.extra.json, fast-gate.local.toml, FASTGATE_* variables, flags.",
         )
         .arg(
             Arg::new("effective")
@@ -141,12 +146,13 @@ fn show_command() -> Command {
 
 fn explain_command() -> Command {
     Command::new("explain")
-        .about("What a config key does, its type and its default")
+        .about("What a config key does, its default and its source in this project")
         .arg(
             Arg::new("key")
                 .required(true)
                 .help("A dotted key, such as defaults.tier, rule.paths or target.<name>.reaches"),
         )
+        .args(load_args())
 }
 
 fn schema_command() -> Command {
@@ -244,7 +250,29 @@ struct FileRow<'a> {
 fn explain_key(m: &ArgMatches) -> Result<Outcome, Failure> {
     let key = m.get_one::<String>("key").map_or("", String::as_str);
     let e = explain(key)?;
-    let mut out = Outcome::new().text(explanation_text(&e));
+    let mut text = explanation_text(&e);
+    let (options, mut diagnostics) = load_options(m)?;
+    let source = match load(&options) {
+        Ok(loaded) => {
+            diagnostics.extend(loaded.warnings.iter().cloned());
+            effective(&loaded)
+                .into_iter()
+                .find(|row| row.key == key)
+                .map(|row| row.source)
+        }
+        Err(faults) if matches!(&options.find, fast_gate_config::Find::File(_)) => {
+            return Err(Failure(faults));
+        }
+        // The schema remains available when there is no valid project to describe.
+        Err(_) => None,
+    };
+    if let Some(source) = &source {
+        text.push_str(&format!("source: {source}\n"));
+    }
+    let mut out = Outcome::new().text(text).diagnostics(diagnostics);
+    if let Some(source) = source {
+        out = out.field("source", &source);
+    }
     if let Ok(Value::Object(map)) = serde_json::to_value(&e) {
         for (k, v) in map {
             out = out.field(&k, v);
@@ -271,6 +299,7 @@ fn layer_name(kind: &LayerKind) -> &'static str {
         LayerKind::Project => "project",
         LayerKind::Include => "include",
         LayerKind::Extra => "extra",
+        LayerKind::Local => "local",
         LayerKind::Env => "env",
         LayerKind::Flags => "flags",
     }

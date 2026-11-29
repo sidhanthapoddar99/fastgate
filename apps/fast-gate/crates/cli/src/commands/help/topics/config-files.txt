@@ -5,10 +5,11 @@ by walking up from the current folder.
 
 It names the targets (the checks fast-gate can run), the groups, and the ordered [[rule]] list that
 gives each changed path an owner. `project.include` merges more TOML files in path order, and
-fast-gate.extra.json beside it is merged over it for options a tool writes.
+fast-gate.extra.json beside it is merged over it for options a tool writes. A person's settings
+for one checkout go in fast-gate.local.toml, beside both files and ignored by Git.
 
 Precedence, lowest first: built-in defaults, the global config ($FASTGATE_HOME/config.toml), the
-project file and its includes, the extra JSON, FASTGATE_* variables, flags. Every value keeps its
+project file and its includes, the extra JSON, the local TOML, FASTGATE_* variables, flags. Every value keeps its
 source: a file with line and column, a variable or a flag.
 
 An unknown key, a wrong type, a missing required key, a bad include, a bad duration, a name that
