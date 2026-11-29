@@ -40,17 +40,22 @@ impl Watch {
         }
     }
 
-    pub(crate) fn sample(&self) -> Result<Reading, String> {
+    pub(crate) fn available(&self) -> Result<u64, String> {
         let file = self.meminfo.display();
         let text = crate::bounded_io::text(&self.meminfo)
             .map_err(|e| format!("available memory could not be read from {file}: {e}"))?;
-        let available = parse::meminfo(&text, "MemAvailable").ok_or_else(|| {
+        parse::meminfo(&text, "MemAvailable").ok_or_else(|| {
             format!("available memory could not be read: {file} has no `MemAvailable`")
-        })?;
+        })
+    }
+
+    pub(crate) fn sample(&self) -> Result<Reading, String> {
+        let available = self.available()?;
         let full10 = machine::memory_pressure().map_err(|d| d.cause)?;
         Ok(Reading { available, full10 })
     }
 
+    #[cfg(test)]
     pub(crate) fn breached(&self) -> Option<String> {
         match self.sample() {
             Ok(reading) => reading.breach(self.floor),

@@ -308,6 +308,9 @@ impl Queue {
         slice: Option<&crate::scope::Slice>,
     ) -> fast_gate_diag::Result<Ticket> {
         let machine = self.machine()?;
+        if matches!(self.probe, Probe::Live) {
+            self.store.observe_pressure(machine.memory_full10)?;
+        }
         let budget = self.limits.budget(&machine)?;
         let (pid, pid_start) = machine::procs::this_process()?;
         let own = self.own_threads(&machine)?;
@@ -381,6 +384,9 @@ impl Queue {
             .collect();
         tickets.push(own.clone());
         let machine = self.measured(a, &mut scan)?;
+        if matches!(self.probe, Probe::Live) {
+            self.store.observe_pressure(machine.memory_full10)?;
+        }
         let served = self.store.served(a)?;
         if let Some(d) = scan.damaged.iter().find(|d| d.blocks_plan()) {
             return Err(Box::new(Diagnostic::error(

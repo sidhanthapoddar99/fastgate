@@ -198,3 +198,23 @@ fn takes_over_the_same_elected_group_after_its_supervisor_dies() {
         "populated 1\n"
     );
 }
+
+#[test]
+fn disappeared_psi_refuses_new_starts_even_from_a_fresh_store_handle() {
+    let dir = tempfile::tempdir().expect("fixture");
+    let (queue, _) = queue(dir.path());
+    let file = dir.path().join("psi");
+    let allowed = |store: &Store| store.start_pressure(&file);
+    assert_eq!(allowed(&queue.store).expect("kernel without PSI"), None);
+    // Admission observed PSI even though it disappeared before the first launcher check.
+    queue
+        .store
+        .observe_pressure(Some(0.11))
+        .expect("initial reading");
+    let fresh = Store::at(&dir.path().join("queue")).expect("new handle");
+    let fault = allowed(&fresh).expect_err("can't start with absent PSI");
+    assert_eq!(fault.exit_code(), 3);
+    assert!(fault.cause.contains("disappeared"));
+    std::fs::write(&file, "full avg10=1.25 avg60=0.00 avg300=0.00 total=8\n").expect("resumed");
+    assert_eq!(allowed(&fresh).expect("can start again"), Some(1.25));
+}

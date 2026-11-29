@@ -10,6 +10,12 @@ use serde::{Deserialize, Serialize};
 
 const FILE: &str = "memory-retirement.json";
 const LOW: &str = "machine memory low";
+const PSI_SEEN: &str = "memory-psi-boot";
+
+enum PressureAvailability {
+    Optional,
+    Required,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
@@ -48,7 +54,17 @@ impl Store {
         if let Some(why) = reason(&state, caller) {
             return Ok(Some(why));
         }
-        if matches!(state, Retirement::Watching) && watch.breached().is_none() {
+        let reading = watch.sample();
+        if let Ok(reading) = &reading
+            && reading.full10.is_some()
+        {
+            // A watcher can be the first reader if PSI was unavailable when its work started.
+            // Failure to record it cannot justify stopping unrelated running work.
+            let _ = self.observe_pressure(reading.full10);
+        }
+        if matches!(state, Retirement::Watching)
+            && reading.is_ok_and(|reading| reading.breach(watch.floor).is_none())
+        {
             return Ok(None);
         }
         // An early observation only wakes the controller. The one that authorizes a retirement
@@ -261,21 +277,51 @@ impl Store {
             .max()
             .unwrap_or(0)
             .max(watch.floor);
-        let reading = watch.sample().map_err(memory_wait)?;
-        if reading.available < reserve {
+        let available = watch.available().map_err(memory_wait)?;
+        let pressure = self.start_pressure(std::path::Path::new(crate::machine::MEMORY_PSI))?;
+        if available < reserve {
             return Err(memory_wait(format!(
                 "available memory is {}, below the reserve of {}",
-                crate::bytes(reading.available),
+                crate::bytes(available),
                 crate::bytes(reserve)
             )));
         }
-        if let Some(p) = reading
-            .full10
-            .filter(|p| *p >= crate::schedule::PRESSURE_STOP)
-        {
+        if let Some(p) = pressure.filter(|p| *p >= crate::schedule::PRESSURE_STOP) {
             return Err(memory_wait(format!("memory PSI full avg10 is {p:.2}%")));
         }
         Ok(())
+    }
+
+    fn start_pressure(&self, file: &std::path::Path) -> Result<Option<f64>> {
+        let observed = crate::machine::pressure(file, "full").map_err(|d| memory_wait(d.cause))?;
+        self.observe_pressure_from(file, observed)?;
+        Ok(observed)
+    }
+
+    /// Publish a reading during admission or an active watch as well as at launch. This makes
+    /// the requirement available to fresh processes on this boot.
+    pub(crate) fn observe_pressure(&self, observed: Option<f64>) -> Result<()> {
+        self.observe_pressure_from(std::path::Path::new(crate::machine::MEMORY_PSI), observed)
+    }
+
+    fn observe_pressure_from(&self, file: &std::path::Path, observed: Option<f64>) -> Result<()> {
+        let marker = self.root.join(PSI_SEEN);
+        let boot = super::boot_id()?.as_bytes();
+        let current = match read_small(&marker)? {
+            Some(stamp) if stamp == boot => PressureAvailability::Required,
+            _ => PressureAvailability::Optional,
+        };
+        match (current, observed) {
+            (PressureAvailability::Optional, Some(_)) => {
+                let _ = fast_gate_home::atomic::write(&marker, boot)?;
+                Ok(())
+            }
+            (PressureAvailability::Required, None) => Err(memory_wait(format!(
+                "{} disappeared after providing a memory pressure reading",
+                file.display()
+            ))),
+            _ => Ok(()),
+        }
     }
 
     fn memory_state(&self) -> Result<Retirement> {
