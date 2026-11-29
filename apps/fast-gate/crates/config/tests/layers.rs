@@ -347,3 +347,43 @@ fn the_global_config_takes_only_its_own_sections() {
             .is_some_and(|l| l.file.is_absolute())
     );
 }
+
+#[test]
+fn an_extra_json_that_is_not_an_object_fails_before_any_merge() {
+    for (json, flags) in [
+        ("[]", &[][..]),
+        ("\"x\"", &[("defaults.tier", "heavy")][..]),
+    ] {
+        let s = Setup::new(
+            &[("fast-gate.toml", TARGET), ("fast-gate.extra.json", json)],
+            &[],
+        );
+        let err = s.load(&[], flags).expect_err(json);
+        assert_eq!(err[0].code.id, "FG2011", "{json}");
+        let loc = err[0].location.as_ref().expect("located");
+        assert_eq!(loc.file, Path::new("fast-gate.extra.json"));
+    }
+}
+
+#[test]
+fn the_extra_json_may_name_its_schema_at_the_top_only() {
+    let json =
+        "{\"$schema\": \"../schemas/fast-gate.schema.json\", \"defaults\": {\"tier\": \"heavy\"}}";
+    let s = Setup::new(
+        &[("fast-gate.toml", TARGET), ("fast-gate.extra.json", json)],
+        &[],
+    );
+    assert_eq!(s.load(&[], &[]).expect("loads").config.tier, Tier::Heavy);
+    let nested = "{\"defaults\": {\"$schema\": \"x\"}}";
+    std::fs::write(s.project.path().join("fast-gate.extra.json"), nested).expect("write");
+    assert_eq!(s.load(&[], &[]).expect_err("nested")[0].code.id, "FG2010");
+    std::fs::write(
+        s.project.path().join("fast-gate.extra.json"),
+        "{\"$schema\": 1}",
+    )
+    .expect("write");
+    assert_eq!(
+        s.load(&[], &[]).expect_err("not a string")[0].code.id,
+        "FG2011"
+    );
+}

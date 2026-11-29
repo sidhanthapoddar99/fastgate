@@ -264,6 +264,7 @@ fn project_layers(
     if extra.exists() {
         let text = std::fs::read_to_string(&extra).map_err(|e| vec![unreadable(&extra, &e)])?;
         let tree = json_doc::parse(&text, &shown(root, &extra)).map_err(|d| vec![d])?;
+        let tree = extra_root(tree).map_err(|d| vec![d])?;
         refuse_key(
             &tree,
             &["project", "include"],
@@ -282,6 +283,37 @@ fn file_layer(kind: LayerKind, file: &Path, tree: Node) -> Layer {
         file: Some(file.to_path_buf()),
         tree,
     }
+}
+
+/// The extra JSON's top value must be an object, checked before any merge, because anything
+/// else would replace the whole config. A top-level `$schema` string, for editors, is dropped.
+fn extra_root(mut tree: Node) -> Result<Node, Diagnostic> {
+    let Value::Table(table) = &mut tree.value else {
+        let diag = Diagnostic::error(
+            &codes::config::WRONG_TYPE,
+            format!(
+                "{EXTRA_FILE} must hold one JSON object, not {}",
+                tree.value.kind()
+            ),
+        );
+        return Err(match tree.source.location("") {
+            Some(loc) => diag.at(loc),
+            None => diag,
+        });
+    };
+    if let Some(entry) = table.entries.remove("$schema")
+        && !matches!(entry.node.value, Value::String(_))
+    {
+        let diag = Diagnostic::error(
+            &codes::config::WRONG_TYPE,
+            "`$schema`: expected a string, the schema's URL or path",
+        );
+        return Err(match entry.node.source.location("$schema") {
+            Some(loc) => diag.at(loc),
+            None => diag,
+        });
+    }
+    Ok(tree)
 }
 
 /// Fails on a key only the project file itself may set.
