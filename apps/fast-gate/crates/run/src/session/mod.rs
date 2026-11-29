@@ -8,6 +8,7 @@
 
 mod steps;
 mod target;
+mod watchers;
 
 use crate::case::CaseId;
 use crate::contract::Filter;
@@ -140,7 +141,7 @@ pub fn run(
         connections: 0,
     })?;
     let mut diagnostics: Vec<Diagnostic> = no_queue(share.as_ref()).into_iter().collect();
-    let watch = LoadWatch::start().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
+    let watch = watchers::start(owned::install, LoadWatch::start)?;
     let slice = match guarded(req, &mut diagnostics) {
         Ok(slice) => slice,
         Err(d) => {
@@ -239,7 +240,6 @@ fn guarded(
     req: &Request<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> fast_gate_diag::Result<Option<OwnedSlice>> {
-    owned::install().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     match req.guard {
         Guard::Required => {
             let slice = owned::prepare_slice(|| {

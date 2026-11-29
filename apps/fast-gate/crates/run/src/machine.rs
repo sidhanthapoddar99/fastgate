@@ -120,19 +120,27 @@ struct PressureFiles {
 
 impl LoadWatch {
     pub fn start() -> Result<Self, String> {
+        Self::start_with(|watch| {
+            std::thread::Builder::new()
+                .name("fast-gate pressure".into())
+                .spawn(watch)
+        })
+    }
+
+    pub(crate) fn start_with(
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>>,
+    ) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let seen = Arc::new(Mutex::new(Records::default()));
         let (s, w) = (Arc::clone(&stop), Arc::clone(&seen));
-        let handle = std::thread::Builder::new()
-            .name("fast-gate pressure".into())
-            .spawn(move || {
-                // One sample a second; `stop` unparks the thread, so stopping costs no wait.
-                while !s.load(Ordering::Relaxed) {
-                    record(&w, sample);
-                    std::thread::park_timeout(Duration::from_secs(1));
-                }
-            })
-            .map_err(|e| format!("the machine-pressure watcher could not start: {e}"))?;
+        let handle = spawn(Box::new(move || {
+            // One sample a second. Stopping unparks the thread.
+            while !s.load(Ordering::Relaxed) {
+                record(&w, sample);
+                std::thread::park_timeout(Duration::from_secs(1));
+            }
+        }))
+        .map_err(|e| format!("the machine-pressure watcher could not start: {e}"))?;
         Ok(Self {
             stop,
             seen,

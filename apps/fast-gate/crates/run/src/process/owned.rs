@@ -56,22 +56,30 @@ pub fn install() -> Result<(), String> {
 }
 
 fn install_watcher() -> Result<(), String> {
+    install_watcher_with(|watch| {
+        std::thread::Builder::new()
+            .name("fast-gate signals".into())
+            .spawn(watch)
+    })
+}
+
+pub(crate) fn install_watcher_with(
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<std::thread::JoinHandle<()>>,
+) -> Result<(), String> {
     let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])
         .map_err(|e| format!("fast-gate could not catch SIGINT, SIGTERM and SIGHUP: {e}"))?;
-    std::thread::Builder::new()
-        .name("fast-gate signals".into())
-        .spawn(move || {
-            if signals.forever().next().is_some() {
-                STOPPING.store(true, Ordering::SeqCst);
-                // A start under way ends before anything is killed, so its child is seen.
-                drop(LAUNCH.lock());
-                if stop_everything() && !launches_blocked() {
-                    clean_scratch();
-                }
-                std::process::exit(STOPPED_EXIT);
+    spawn(Box::new(move || {
+        if signals.forever().next().is_some() {
+            STOPPING.store(true, Ordering::SeqCst);
+            // A start under way ends before anything is killed, so its child is seen.
+            drop(LAUNCH.lock());
+            if stop_everything() && !launches_blocked() {
+                clean_scratch();
             }
-        })
-        .map_err(|e| format!("fast-gate could not start the signal watcher: {e}"))?;
+            std::process::exit(STOPPED_EXIT);
+        }
+    }))
+    .map_err(|e| format!("fast-gate could not start the signal watcher: {e}"))?;
     Ok(())
 }
 
