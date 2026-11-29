@@ -55,7 +55,18 @@ impl Store {
 
     /// Writes `lease` and its launch record, and locks the lease, under the admission lock.
     pub fn write_lease(&self, a: &Admission, lease: &Lease) -> fast_gate_diag::Result<LeaseFile> {
-        self.write_launch(a, lease.run(), &super::LaunchRecord::admitted())?;
+        let mut launch = super::LaunchRecord::admitted();
+        launch.registered = Some(lease.ticket.seq);
+        self.write_lease_with_launch(a, lease, &launch)
+    }
+
+    pub(crate) fn write_lease_with_launch(
+        &self,
+        a: &Admission,
+        lease: &Lease,
+        launch: &super::LaunchRecord,
+    ) -> fast_gate_diag::Result<LeaseFile> {
+        self.write_launch(a, lease.run(), launch)?;
         let placed = self.place("leases", lease.run(), lease);
         if placed.is_err() {
             let _ = std::fs::remove_file(self.launch_path(lease.run()));

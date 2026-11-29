@@ -4,7 +4,7 @@
 
 use super::open::read_small;
 use super::{Admission, Store, io};
-use crate::model::{FORMAT, RunId};
+use crate::model::{FORMAT, Registration, RunId};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -31,6 +31,12 @@ pub enum Stage {
 pub struct LaunchRecord {
     pub format: u32,
     pub stage: Stage,
+    /// The lease's durable registration sequence. Older records only named the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered: Option<u64>,
+    /// The unique acknowledgement reserved by the starter before spawning the launcher.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ack: Option<String>,
     /// The run's slice, its unit name, and its cgroup folder.
     #[serde(default)]
     pub slice: Option<String>,
@@ -49,6 +55,8 @@ impl LaunchRecord {
         Self {
             format: FORMAT,
             stage: Stage::Admitted,
+            registered: None,
+            ack: None,
             slice: None,
             slice_dir: None,
             scope: None,
@@ -70,6 +78,9 @@ impl LaunchRecord {
             (Some((pid, start)), _) => crate::machine::procs::group_presence(pid, start),
             // No slice and no group: the command never started, or has ended and left nothing.
             (None, Stage::Admitted | Stage::Ended) => Presence::Absent,
+            // The launcher cannot start without acquiring the admission lock and finding the
+            // starter's lease still locked. A handoff that has lost that lock is revocable.
+            (None, Stage::Launching) if self.ack.is_some() => Presence::Absent,
             (None, _) => Presence::Unknown(format!(
                 "its command may be running, but its launch record is at {:?} and names no slice \
                  or process group",
@@ -172,20 +183,47 @@ impl Store {
         std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
     }
 
-    /// Moves `run` to `stage` under the admission lock, keeping the rest of its record.
-    pub(crate) fn set_stage(
+    /// Get the launch state of this registration only. No caller may update a successor's
+    /// state using the same human-readable ID.
+    pub(crate) fn registered_launch(
+        &self,
+        registration: &Registration,
+    ) -> fast_gate_diag::Result<LaunchRecord> {
+        let run = &registration.run;
+        let lease = self.read_lease(&self.lease_path(run))?;
+        let record = self.launch_record(run)?;
+        match (lease, record) {
+            (Some(l), Some(r))
+                if l.ticket.seq == registration.seq
+                    && r.registered.is_none_or(|seq| seq == registration.seq) =>
+            {
+                Ok(r)
+            }
+            _ => Err(Box::new(Diagnostic::error(
+                &code::UNREADABLE_ENTRY,
+                format!("run {run} no longer has registration {}", registration.seq),
+            ))),
+        }
+    }
+
+    /// Move one owned launch, under the admission lock, without changing its identity.
+    pub(crate) fn end_launch(
         &self,
         a: &Admission,
-        run: &RunId,
-        stage: Stage,
+        registration: &Registration,
+        ack: &str,
     ) -> fast_gate_diag::Result<()> {
-        let mut record = self.launch_record(run)?.ok_or_else(|| {
-            Box::new(Diagnostic::error(
+        let mut record = self.registered_launch(registration)?;
+        if record.ack.as_deref() != Some(ack) {
+            return Err(Box::new(Diagnostic::error(
                 &code::UNREADABLE_ENTRY,
-                format!("run {run} has no launch record to move to {stage:?}"),
-            ))
-        })?;
-        record.stage = stage;
-        self.write_launch(a, run, &record)
+                format!(
+                    "run {} has a different launch acknowledgement",
+                    registration.run
+                ),
+            )));
+        }
+        record.stage = Stage::Ended;
+        self.write_launch(a, &registration.run, &record)
     }
 }

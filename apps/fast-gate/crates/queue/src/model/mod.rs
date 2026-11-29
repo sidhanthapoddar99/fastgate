@@ -9,7 +9,7 @@ pub use ids::RunId;
 pub use limits::{Budget, Limits};
 pub use record::{
     ALONE, Ask, Cap, Class, FORMAT, Grant, KNOWN_NEEDS, Kept, Lease, LockMode, POOL_PREFIX,
-    Priority, Slot, Ticket, Who, connection_pool,
+    Priority, Registration, Slot, Ticket, Who, connection_pool,
 };
 
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -70,6 +70,12 @@ impl Store {
         self.cancel_path(run).exists()
     }
 
+    /// A failed mark lookup says nothing about whether the command may start.
+    pub(crate) fn cancelled(&self, run: &RunId) -> fast_gate_diag::Result<bool> {
+        let path = self.cancel_path(run);
+        super::open::read_small(&path).map(|mark| mark.is_some())
+    }
+
     /// Removes any hold or cancel left for `run` by an earlier run with its ID, which was killed
     /// before it could. Called when a run first registers, under the admission lock: a mark that
     /// exists then belongs to no live run, because steering refuses a run that is not in the queue.

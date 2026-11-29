@@ -111,6 +111,26 @@ impl Store {
         }))
     }
 
+    /// Attach a launcher to existing live state. An old launcher may never recreate a queue
+    /// that disappeared before it could attach.
+    pub(crate) fn for_launcher(root: &Path) -> fast_gate_diag::Result<Self> {
+        let queue = root
+            .parent()
+            .filter(|_| root.file_name().is_some_and(|n| n == GENERATION))
+            .ok_or_else(|| io(root, "opened", &std::io::ErrorKind::InvalidInput.into()))?;
+        check_dir(queue)?;
+        check_dir(root)?;
+        local(queue)?;
+        layout(root)?;
+        Ok(Self {
+            lock: queue.join(LOCK),
+            pinned: pin(root)?,
+            root: root.to_path_buf(),
+            kept: root.to_path_buf(),
+            kept_pin: None,
+        })
+    }
+
     /// The queue with everything in the folder `queue`, its folders created: for tests.
     pub fn at(queue: &Path) -> fast_gate_diag::Result<Self> {
         Self::split(queue, queue)

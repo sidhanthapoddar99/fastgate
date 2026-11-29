@@ -18,13 +18,12 @@ mod wait;
 mod watch;
 
 pub use launcher::launcher;
-use launcher::{Ack, Start, read_ack};
+use launcher::{Ack, Start, read_ack, reserve_ack};
 pub use watch::Watch;
 
 use crate::history::Measured;
 use crate::lease::Lease;
-use crate::machine::procs;
-use crate::model::{RunId, now_ms};
+use crate::model::{Registration, RunId};
 use crate::scope::{self, Slice};
 use crate::store::{Stage, Store};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -57,7 +56,7 @@ pub enum Launch {
 pub struct Started {
     child: Child,
     store: Store,
-    run: RunId,
+    registration: Registration,
     /// Whether this run owns its launch record, rather than running inside an enclosing run.
     owns: bool,
     slice: Option<Slice>,
@@ -103,52 +102,72 @@ impl Lease {
         argv: &[OsString],
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<Launch> {
-        let (store, run, owns) = (self.store.clone(), self.run().clone(), !self.is_inherited());
-        let mut warnings = Vec::new();
-        let slice = (owns && self.scopes && scope::available()).then(|| Slice::for_run(&run));
+        let registration = self.record().ticket.registration();
+        let (store, owns) = (self.store.clone(), !self.is_inherited());
+        let slice = (owns && self.scopes && scope::available()).then(|| Slice::for_run(self.run()));
         let cap = match &slice {
             Some(s) => self.cap_outside(s)?,
             None => None,
         };
-        if !self.mark_launching(slice.as_ref())? {
+        let ack = reserve_ack(&store, &registration)?;
+        let ack_name = ack_name(&ack);
+        if !self.mark_launching(slice.as_ref(), &registration, ack_name)? {
+            let _ = std::fs::remove_file(&ack);
             return Ok(Launch::Cancelled);
         }
-        if let Some(s) = &slice {
-            let weight = scope::weight(self.record().ticket.who.class);
-            if !s.weigh(weight) {
-                warnings.push(format!(
-                    "systemd did not take CPU weight {weight} for {}, so the run shares the CPU \
-                     evenly",
-                    s.name
-                ));
+        let starter = self.start_launcher(slice.as_ref(), cap, &ack, argv, setup);
+        let (child, warnings) = match starter {
+            Ok(launched) => launched,
+            Err(d) => {
+                // Nothing was spawned. Make this handoff recoverable even without a group.
+                if owns {
+                    let a = store.admission()?;
+                    store.end_launch(&a, &registration, ack_name)?;
+                }
+                let _ = std::fs::remove_file(&ack);
+                return Err(d);
             }
-        }
-        if let (Some(slice), Some(bytes)) = (&slice, cap) {
-            slice
-                .cap(bytes)
-                .map_err(|why| Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why)))?;
-        }
-        // `+` is in no run ID, so the run's name is what comes before it.
-        let name = format!("{run}+{:x}-{:x}.ack", std::process::id(), now_ms());
-        let ack = store.dir("launch").join(name);
-        let mut cmd = self.command(slice.as_ref(), cap, &ack, argv)?;
-        setup(&mut cmd);
-        let child = cmd
-            .spawn()
-            .map_err(|e| not_started(cmd.get_program(), &e))?;
-        if owns && slice.is_none() {
-            self.record_group(&child)?;
-        }
+        };
         Ok(Launch::Started(Box::new(Started {
             child,
             store,
-            run,
+            registration,
             owns,
             slice,
             ack,
             began: Instant::now(),
             warnings,
         })))
+    }
+
+    fn start_launcher(
+        &self,
+        slice: Option<&Slice>,
+        cap: Option<u64>,
+        ack: &Path,
+        argv: &[OsString],
+        setup: impl FnOnce(&mut Command),
+    ) -> fast_gate_diag::Result<(Child, Vec<String>)> {
+        let mut warnings = Vec::new();
+        if let Some(s) = slice {
+            let weight = scope::weight(self.record().ticket.who.class);
+            if !s.weigh(weight) {
+                warnings.push(format!(
+                    "systemd did not take CPU weight {weight} for {}, so the run shares the CPU evenly",
+                    s.name
+                ));
+            }
+            if let Some(bytes) = cap {
+                s.cap(bytes)
+                    .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why))?;
+            }
+        }
+        let mut cmd = self.command(slice, cap, ack, argv)?;
+        setup(&mut cmd);
+        let child = cmd
+            .spawn()
+            .map_err(|e| not_started(cmd.get_program(), &e))?;
+        Ok((child, warnings))
     }
 
     /// The command that starts the launcher, with the lease's variables.
@@ -159,11 +178,19 @@ impl Lease {
         ack: &Path,
         argv: &[OsString],
     ) -> fast_gate_diag::Result<Command> {
-        let cancel = self.store.cancel_path(self.run());
+        let cancel = std::path::absolute(self.store.cancel_path(self.run()))
+            .map_err(|e| crate::store::io(self.store.root(), "resolved", &e))?;
         let owns = !self.is_inherited();
         let watch = self.watch.as_ref().filter(|_| owns);
         let dir = slice.map(Slice::dir);
-        let tail = launcher::args(ack, &cancel, watch, dir.as_deref(), owns);
+        let tail = launcher::args(
+            ack,
+            &cancel,
+            watch,
+            dir.as_deref(),
+            owns,
+            self.record().ticket.seq,
+        );
         let launcher = launcher_argv(self.launcher.as_deref(), tail, argv)?;
         let mut cmd = match slice {
             Some(s) => s.command(&launcher, cap),
@@ -188,22 +215,26 @@ impl Lease {
 
     /// Moves the run to `Launching` under the admission lock, with where its command will run.
     /// `false` when a cancel came first.
-    fn mark_launching(&self, slice: Option<&Slice>) -> fast_gate_diag::Result<bool> {
+    fn mark_launching(
+        &self,
+        slice: Option<&Slice>,
+        registration: &Registration,
+        ack: &str,
+    ) -> fast_gate_diag::Result<bool> {
         let a = self.store.admission()?;
-        if self.store.is_cancelled(self.run()) {
+        self.store.check_pinned()?;
+        let mut record = self.store.registered_launch(registration)?;
+        if self.store.cancelled(self.run())? {
             return Ok(false);
         }
         if self.is_inherited() {
             return Ok(true);
         }
-        // A run's command starts once: only from `Admitted`, and a record that cannot be read
-        // starts nothing.
-        let mut record = match self.store.launch_record(self.run())? {
-            Some(r) if r.stage == Stage::Admitted => r,
-            Some(r) => return Err(launched_already(self.run(), r.stage)),
-            None => return Err(launched_already(self.run(), Stage::Unknown)),
-        };
+        if record.stage != Stage::Admitted {
+            return Err(launched_already(self.run(), record.stage));
+        }
         record.stage = Stage::Launching;
+        record.ack = Some(ack.to_owned());
         if let Some(s) = slice {
             record.slice = Some(s.name.clone());
             record.slice_dir = Some(s.dir());
@@ -212,20 +243,12 @@ impl Lease {
         self.store.write_launch(&a, self.run(), &record)?;
         Ok(true)
     }
+}
 
-    /// Records the launcher's process group under the admission lock. A cancel that came between
-    /// the launch and now is the launcher's to see: it reads the cancel mark while the run lives.
-    fn record_group(&self, child: &Child) -> fast_gate_diag::Result<()> {
-        let a = self.store.admission()?;
-        let mut record = match self.store.launch_record(self.run())? {
-            Some(r) if r.stage == Stage::Launching => r,
-            Some(r) => return Err(launched_already(self.run(), r.stage)),
-            None => return Err(launched_already(self.run(), Stage::Unknown)),
-        };
-        let pid = child.id();
-        record.group = Some((pid, procs::start_of(pid).unwrap_or(0)));
-        self.store.write_launch(&a, self.run(), &record)
-    }
+fn ack_name(path: &Path) -> &str {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
 }
 
 /// The launcher's command line: `launcher`, else this program's `__launch`, then `tail`, the

@@ -85,28 +85,23 @@ impl Queue {
 
     /// Cancels one run that waits or runs. A dead lease that could not be read is set aside.
     pub fn cancel(&self, run: &RunId) -> fast_gate_diag::Result<Cancelled> {
-        let marked = {
-            let a = self.store.admission()?;
-            match self.store.state(run)? {
-                Some(state) => self.mark(&a, run, state)?,
-                None if self.retire_dead(&a, run)? => {
-                    return Ok(Cancelled {
-                        run: run.clone(),
-                        state: RunState::Running,
-                        reached: Reached::Ended,
-                    });
-                }
-                None => return Err(no_such_run(run)),
-            }
-        };
-        reach(marked)
+        let a = self.store.admission()?;
+        match self.store.state(run)? {
+            Some(state) => reach(self.mark(&a, run, state)?),
+            None if self.retire_dead(&a, run)? => Ok(Cancelled {
+                run: run.clone(),
+                state: RunState::Running,
+                reached: Reached::Ended,
+            }),
+            None => Err(no_such_run(run)),
+        }
     }
 
     /// Cancels every run of `project` that waits or runs: chosen and marked in one transaction,
-    /// then signalled. Every run is tried; the first one whose reach cannot be told is the error.
+    /// and signalled before the lock is released. Every run is tried.
     pub fn cancel_project(&self, project: &str) -> fast_gate_diag::Result<Vec<Cancelled>> {
+        let a = self.store.admission()?;
         let marked = {
-            let a = self.store.admission()?;
             let scan = self.store.scan()?;
             let runs: Vec<RunId> = scan
                 .tickets
@@ -171,11 +166,25 @@ impl Queue {
             Ok(None) => return Some(Target::Unknown("it has no launch record".to_owned())),
             Err(d) => return Some(Target::Unknown(d.cause.clone())),
         };
+        if let Some(seq) = record.registered {
+            let registration = crate::model::Registration {
+                run: run.clone(),
+                seq,
+            };
+            if let Err(d) = self.store.registered_launch(&registration) {
+                return Some(Target::Unknown(d.cause));
+            }
+        }
         let starting = record.stage == Stage::Launching;
         Some(match record.stage {
+            Stage::Admitted | Stage::Launching
+                if record.group.is_none() && record.ack.is_some() =>
+            {
+                Target::Before
+            }
             Stage::Admitted => Target::Before,
-            Stage::Ended => Target::Ended,
-            Stage::Launching | Stage::Running | Stage::Unknown => {
+            Stage::Ended if record.presence() == Presence::Absent => Target::Ended,
+            Stage::Ended | Stage::Launching | Stage::Running | Stage::Unknown => {
                 match (record.slice_dir, record.slice, record.group) {
                     (Some(dir), Some(name), _) => Target::Slice(dir, name, starting),
                     (None, _, Some((pid, start))) => Target::Group(pid, start),
@@ -196,7 +205,7 @@ struct Marked {
     target: Option<Target>,
 }
 
-/// Signals a marked run where it is, outside the admission lock.
+/// Signals a marked registration while its identity is still protected by the admission lock.
 fn reach(m: Marked) -> fast_gate_diag::Result<Cancelled> {
     let unknown = |why: &str| {
         Box::new(Diagnostic::error(

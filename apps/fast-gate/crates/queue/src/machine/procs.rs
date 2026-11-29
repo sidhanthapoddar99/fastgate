@@ -39,9 +39,84 @@ pub fn group_presence(pid: u32, start: u64) -> crate::store::Presence {
         Err(e) => Presence::Unknown(format!("process group {pid} cannot be probed: {e}")),
         Ok(()) => match start_of(pid) {
             Some(s) if start != 0 && s != start => Presence::Absent,
-            _ => Presence::Present,
+            Some(_) => Presence::Present,
+            None => match group_members_of(p) {
+                Ok(members) if members.is_empty() => Presence::Absent,
+                Ok(_) => Presence::Present,
+                Err(why) => Presence::Unknown(why),
+            },
         },
     }
+}
+
+/// Live members of the group led by this launcher, while the leader is still alive.
+pub(crate) fn group_members() -> Result<std::collections::BTreeSet<u32>, String> {
+    group_members_of(rustix::process::getpgrp())
+}
+
+fn group_members_of(
+    group: rustix::process::Pid,
+) -> Result<std::collections::BTreeSet<u32>, String> {
+    use rustix::process::{Pid, getpgid};
+    let mut members = std::collections::BTreeSet::new();
+    let end = std::time::Instant::now() + crate::bounded_io::READ_TIMEOUT;
+    for entry in std::fs::read_dir("/proc").map_err(|e| format!("/proc: {e}"))? {
+        if std::time::Instant::now() >= end {
+            return Err("process group listing deadline elapsed".into());
+        }
+        let entry = entry.map_err(|e| format!("/proc: {e}"))?;
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse().ok())
+            .and_then(Pid::from_raw)
+        else {
+            continue;
+        };
+        match getpgid(Some(pid)) {
+            Ok(pgrp) if pgrp == group => {
+                let stat = match crate::bounded_io::text(&entry.path().join("stat")) {
+                    Ok(stat) => stat,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(format!("process {pid:?}: {e}")),
+                };
+                let (_, fields) = stat
+                    .rsplit_once(") ")
+                    .ok_or("a group member's stat is malformed")?;
+                if !fields.starts_with("Z ") && !fields.starts_with("X ") {
+                    members.insert(pid.as_raw_nonzero().get() as u32);
+                }
+            }
+            Ok(_) | Err(rustix::io::Errno::SRCH) => {}
+            Err(e) => return Err(format!("process {pid:?} cannot be inspected: {e}")),
+        }
+    }
+    Ok(members)
+}
+
+/// Signal each current member through a pidfd, rechecking membership after pinning.
+pub(crate) fn signal_group_members(sig: rustix::process::Signal) -> Result<(), String> {
+    use rustix::process::{Pid, PidfdFlags, getpgid, getpgrp, pidfd_open, pidfd_send_signal};
+    let me = std::process::id();
+    let group = getpgrp();
+    for pid in group_members()?.into_iter().filter(|p| *p != me) {
+        let p = Pid::from_raw(pid as i32).ok_or("no process ID")?;
+        let fd = match pidfd_open(p, PidfdFlags::empty()) {
+            Ok(fd) => fd,
+            Err(rustix::io::Errno::SRCH) => continue,
+            Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
+        };
+        match getpgid(Some(p)) {
+            Ok(pgrp) if pgrp == group => {}
+            Ok(_) | Err(rustix::io::Errno::SRCH) => continue,
+            Err(e) => return Err(format!("process {pid} cannot be checked: {e}")),
+        }
+        match pidfd_send_signal(&fd, sig) {
+            Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+            Err(e) => return Err(format!("process {pid} cannot be signalled: {e}")),
+        }
+    }
+    Ok(())
 }
 
 /// A pidfd for process `pid`, which names that process and no other for as long as it is open.

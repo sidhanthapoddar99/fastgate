@@ -90,6 +90,94 @@ fn a_runs_command_starts_once() {
     assert!(d.cause.contains("not launched again"), "{}", d.cause);
 }
 
+#[test]
+fn a_launcher_cannot_start_the_command_after_its_registration_has_been_reclaimed() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let mut q = helper::queue(root);
+    q.scopes = false;
+    let launcher = q.launcher.take().expect("test launcher");
+    let mut delayed: Vec<std::ffi::OsString> = [
+        "sh",
+        "-c",
+        r#"echo ready > attaching; while [ ! -f resume ]; do sleep 0.01; done; exec "$@""#,
+        "delayed-launcher",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    delayed.extend(launcher);
+    q.launcher = Some(delayed);
+    let req = || helper::request("again", "p", Class::Suite, 1);
+    let mut old = q
+        .admit(req(), Wait::No, &mut |_| {})
+        .expect("first registration");
+    let command = ["sh".into(), "-c".into(), "echo ran > ran".into()];
+    let Launch::Started(pending) = old
+        .launch(&command, |cmd| {
+            cmd.current_dir(root);
+        })
+        .expect("spawn pending launcher")
+    else {
+        panic!("unexpected cancellation");
+    };
+    await_file(root, "attaching");
+    drop(old);
+    let successor = q.admit(req(), Wait::No, &mut |_| {});
+    std::fs::write(root.join("resume"), "").expect("let the launcher finish");
+    let answer = pending.wait();
+    let _new = successor.expect("the unattached launch cannot retain a dead registration");
+    assert!(
+        answer.is_err(),
+        "it cannot update its successor: {answer:?}"
+    );
+    assert!(!root.join("ran").exists(), "the old command never started");
+    let record = q
+        .store
+        .launch_record(&id("again"))
+        .expect("record")
+        .expect("successor");
+    assert_eq!(record.stage, fast_gate_queue::store::Stage::Admitted);
+}
+
+#[test]
+fn a_group_is_supervised_after_its_command_exits() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let mut q = helper::queue(dir.path());
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("group", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("the group");
+    let command = [
+        "sh".into(),
+        "-c".into(),
+        r#"sh -c 'trap "" TERM; while :; do sleep 1; done' & echo $! > descendant"#.into(),
+    ];
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.current_dir(dir.path());
+        })
+        .expect("launch")
+    else {
+        panic!("unexpected cancellation");
+    };
+    let pid = await_line(&dir.path().join("descendant"));
+    let finished = started.wait().expect("group is gone");
+    assert!(finished.left >= 1, "the remaining processes were counted");
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        assert!(
+            stat.rsplit_once(") ")
+                .is_some_and(|(_, rest)| rest.starts_with("Z "))
+        );
+    }
+}
+
 /// Whether any process but this one holds `file` open.
 fn held_elsewhere(file: &Path) -> Vec<u32> {
     let me = std::process::id();

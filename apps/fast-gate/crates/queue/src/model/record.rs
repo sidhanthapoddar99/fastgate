@@ -219,6 +219,22 @@ impl Ticket {
     }
 }
 
+/// The ID and durable sequence identify one registration, even when its ID is reused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Registration {
+    pub run: RunId,
+    pub seq: u64,
+}
+
+impl Ticket {
+    pub(crate) fn registration(&self) -> Registration {
+        Registration {
+            run: self.run.clone(),
+            seq: self.seq,
+        }
+    }
+}
+
 /// What a run was granted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {

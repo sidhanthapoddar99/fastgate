@@ -27,6 +27,8 @@ impl Store {
     /// The state of `run`'s process tree. Anything that cannot be told, a lock, a launch record,
     /// the slice's `cgroup.events` or the retired folder, is `Unknown`, never `Exited`.
     pub fn tree(&self, run: &RunId) -> fast_gate_diag::Result<TreeState> {
+        let _admission = self.admission()?;
+        self.check_pinned()?;
         let name = format!("{run}.json");
         let lease = self.dir("leases").join(&name);
         let retired = self.dir("retired").join(&name);

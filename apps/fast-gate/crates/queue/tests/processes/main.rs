@@ -441,18 +441,34 @@ fn inside_a_damaged_lease(damage: impl FnOnce(&mut serde_json::Value)) -> i32 {
         )
         .expect("the outer run");
     let path = q.store.root().join("leases/outer.json");
-    let mut doc: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("JSON");
+    let intact = std::fs::read(&path).expect("read");
+    let mut doc: serde_json::Value = serde_json::from_slice(&intact).expect("JSON");
     damage(&mut doc);
-    // In place: the outer run's lock stays on the file.
-    std::fs::write(&path, serde_json::to_vec(&doc).expect("JSON")).expect("rewrite");
     let (argv, vars) = helper::helper_command(root, Mode::NoWait, "inner", "p", Class::Suite, 1);
-    let inner = match outer.launch(&argv, |cmd| {
-        cmd.envs(vars);
-    }) {
-        Ok(fast_gate_queue::Launch::Started(s)) => s.wait().expect("waits"),
-        other => panic!("{other:?}"),
+    let mut paused: Vec<std::ffi::OsString> = [
+        "sh", "-c",
+        r#"echo ready > ready; while [ ! -f go ]; do sleep 0.01; done;
+           "$@"; code=$?; echo $code > result; while [ ! -f restored ]; do sleep 0.01; done; exit $code"#,
+        "paused-inner",
+    ].into_iter().map(Into::into).collect();
+    paused.extend(argv);
+    let fast_gate_queue::Launch::Started(started) = outer
+        .launch(&paused, |cmd| {
+            cmd.envs(vars).current_dir(root);
+        })
+        .expect("launch")
+    else {
+        panic!("unexpected cancellation");
     };
+    await_file(root, "ready");
+    // Change the lease after the launcher checked its own identity and restore after nested
+    // admission, to test the nested reader independently.
+    std::fs::write(&path, serde_json::to_vec(&doc).expect("JSON")).expect("rewrite");
+    std::fs::write(root.join("go"), "").expect("run nested admission");
+    let _ = await_file(root, "result");
+    std::fs::write(&path, intact).expect("restore");
+    std::fs::write(root.join("restored"), "").expect("finishes");
+    let inner = started.wait().expect("waits");
     match inner.ended {
         fast_gate_queue::Ended::Exited(status) => status.code().expect("an exit code"),
         other => panic!("{other:?}"),
