@@ -23,7 +23,7 @@ use toml::Value;
 /// The hard cap of one case of `run`: three budgets, never past the target's timeout. `None` when
 /// the target has no budget, so only its timeout bounds a case.
 pub fn case_cap(run: &Run) -> Option<Duration> {
-    run.budget.map(|b| (b * 3).min(run.timeout))
+    run.budget.map(|b| b.saturating_mul(3).min(run.timeout))
 }
 
 /// Every fault in the nextest configs the project's nextest targets read. A config shared by
@@ -45,7 +45,7 @@ pub fn targets(root: &Path, runs: &BTreeMap<String, Run>) -> Vec<Diagnostic> {
                 };
             }
             Ok(None) => {}
-            Err(why) => out.push(fault(&root.join(&n.manifest), why)),
+            Err(why) => out.push(observation(&root.join(&n.manifest), why)),
         }
     }
     out.extend(configs.iter().flat_map(|(path, cap)| check(path, *cap)));
@@ -57,7 +57,7 @@ pub fn targets(root: &Path, runs: &BTreeMap<String, Run>) -> Vec<Diagnostic> {
 /// the file, so it runs with exactly the settings that were checked.
 pub fn for_run(root: &Path, manifest: &str, run: &Run) -> Result<Option<String>, Box<Diagnostic>> {
     let path = workspace::config_for(root, manifest)
-        .map_err(|why| Box::new(fault(&root.join(manifest), why)))?;
+        .map_err(|why| Box::new(observation(&root.join(manifest), why)))?;
     let Some(path) = path else {
         return Ok(None);
     };
@@ -83,7 +83,7 @@ pub fn check(path: &Path, cap: Option<Duration>) -> Vec<Diagnostic> {
 /// The config's text when it has no fault, else every fault.
 fn checked(path: &Path, cap: Option<Duration>) -> Result<String, Vec<Diagnostic>> {
     let text = std::fs::read_to_string(path)
-        .map_err(|e| vec![fault(path, format!("it could not be read: {e}"))])?;
+        .map_err(|e| vec![observation(path, format!("it could not be read: {e}"))])?;
     let doc = toml::from_str::<Value>(&text)
         .map_err(|e| vec![fault(path, format!("it is not valid TOML: {e}"))])?;
     let found = faults(path, &doc, cap);
@@ -170,6 +170,17 @@ fn undoes(t: &Value, cap: Option<Duration>) -> Option<String> {
             total.as_secs_f64()
         )
     })
+}
+
+fn observation(path: &Path, cause: String) -> Diagnostic {
+    Diagnostic::error(
+        &code::CANNOT_START,
+        format!(
+            "could not observe nextest configuration at {}: {cause}",
+            path.display()
+        ),
+    )
+    .at(Location::file(path))
 }
 
 fn fault(path: &Path, cause: String) -> Diagnostic {
@@ -272,6 +283,13 @@ slow-timeout = "10m"
             needs: Vec::new(),
             timeout: fast_gate_config::DEFAULT_TIMEOUT,
         }
+    }
+
+    #[test]
+    fn accepted_large_budgets_never_overflow_the_cap() {
+        let mut run = nextest("Cargo.toml", 2);
+        run.budget = Some(Duration::MAX);
+        assert_eq!(case_cap(&run), Some(run.timeout));
     }
 
     #[test]

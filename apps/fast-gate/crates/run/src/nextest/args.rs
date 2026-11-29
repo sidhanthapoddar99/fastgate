@@ -177,7 +177,8 @@ pub fn tool_config(
     // Always set, so the project's `[profile.default]` settings never reach fast-gate's profile:
     // three budgets, or with no budget the target's timeout.
     let (period, after) = match budget {
-        Some(b) => (b, 3),
+        Some(b) if b.checked_mul(3).is_some_and(|cap| cap <= timeout) => (b, 3),
+        Some(_) => (timeout, 1),
         None => (timeout, 1),
     };
     t.push_str(&format!(

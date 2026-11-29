@@ -46,7 +46,11 @@ pub fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, String> {
 
 /// The nextest config at the workspace root of `manifest`, when there is one.
 pub fn config_for(root: &Path, manifest: &str) -> Result<Option<PathBuf>, String> {
-    let file = root_of(root, manifest)?.join(".config/nextest.toml");
+    let folder = root_of(root, manifest)?.join(".config");
+    if !entry_is(&folder, "directory", |m| m.is_dir())? {
+        return Ok(None);
+    }
+    let file = folder.join("nextest.toml");
     Ok(is_file(&file)?.then_some(file))
 }
 
@@ -55,14 +59,22 @@ pub fn config_for(root: &Path, manifest: &str) -> Result<Option<PathBuf>, String
 /// is an error, never taken for absence, because nextest would then run with settings nobody
 /// checked.
 fn is_file(path: &Path) -> Result<bool, String> {
+    entry_is(path, "file", |m| m.is_file())
+}
+
+fn entry_is(
+    path: &Path,
+    kind: &str,
+    valid: impl FnOnce(&std::fs::Metadata) -> bool,
+) -> Result<bool, String> {
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(format!("{} could not be looked at: {e}", path.display())),
         Ok(_) => {}
     }
     match std::fs::metadata(path) {
-        Ok(m) if m.is_file() => Ok(true),
-        Ok(_) => Err(format!("{} is there but is not a file", path.display())),
+        Ok(m) if valid(&m) => Ok(true),
+        Ok(_) => Err(format!("{} is there but is not a {kind}", path.display())),
         Err(e) => Err(format!(
             "{} is there, but what it names could not be reached: {e}",
             path.display()
@@ -192,5 +204,19 @@ mod lookup_tests {
         std::os::unix::fs::symlink(&gone, d.path().join(".config/nextest.toml")).expect("link");
         let found = config_for(d.path(), "Cargo.toml");
         assert!(found.is_err(), "a dangling link is no absence: {found:?}");
+    }
+}
+
+#[cfg(test)]
+mod parent_tests {
+    use super::*;
+
+    #[test]
+    fn a_dangling_nextest_config_directory_is_an_observation_failure() {
+        let dir = tempfile::tempdir().expect("temp");
+        std::fs::write(dir.path().join("Cargo.toml"), "[workspace]\n").expect("manifest");
+        std::os::unix::fs::symlink(dir.path().join("gone"), dir.path().join(".config"))
+            .expect("link");
+        assert!(config_for(dir.path(), "Cargo.toml").is_err());
     }
 }
