@@ -372,3 +372,38 @@ fn the_copy_of_a_project_nextest_config_is_kept_masked() {
         );
     }
 }
+
+#[test]
+fn a_binarys_cases_keep_running_once_their_times_set_the_order() {
+    // One binary, so every case's ID holds a `/`, and a name with punctuation: the order the
+    // first run's times give must be one nextest takes.
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).expect("mkdir");
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"p\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .expect("write");
+    std::fs::write(
+        root.join("src/main.rs"),
+        "fn main() {}\n\n#[cfg(test)]\nmod t {\n    #[test]\n    fn works() {}\n    #[test]\n    fn v1_2() {}\n}\n",
+    )
+    .expect("write");
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        "[target.p]\nrunner = \"nextest\"\nmanifest = \"Cargo.toml\"\n",
+    )
+    .expect("write");
+    std::fs::write(root.join(".gitignore"), "/target\n/.git-fixture-home\n").expect("write");
+    common::git(root, &["init", "-q", "-b", "main"]);
+    common::git(root, &["add", "-A"]);
+    common::git(root, &["commit", "-q", "-m", "p"]);
+    let home = tempfile::tempdir().expect("temp");
+    for run in ["first", "second, ordered by the first's times"] {
+        let out = fixture::run(root, home.path(), &["run", "p", "--json"], &[]);
+        let all = format!("{}{}", stdout(&out), common::stderr(&out));
+        assert_eq!(code(&out), 0, "{run}: {all}");
+        assert!(!all.contains("FG6034"), "{run}: the order was taken: {all}");
+    }
+}
