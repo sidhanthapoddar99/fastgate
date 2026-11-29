@@ -6,12 +6,21 @@ use common::{Project, codes};
 use fast_gate_lint::{Status, Tool};
 
 #[test]
-fn an_extra_operand_in_unit_args_is_refused_before_launch() {
-    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", ""), ("app/extra.py", "")]);
-    let result = p.run(&p.unit(Tool::Mypy, &["pkg/a.py"], &["--strict", "extra.py"]));
-    assert_eq!(codes(&result), ["FG9008"]);
-    assert!(result.problems()[0].cause.contains("app-mypy: args[2]"));
-    assert!(p.calls().is_empty());
+fn whole_unit_tools_refuse_even_a_single_extra_argument_before_launch() {
+    for (tool, paths, args) in [
+        (Tool::Mypy, &["pkg/a.py"][..], &["-1"][..]),
+        (Tool::Tsc, &[][..], &["--project=package.json"][..]),
+    ] {
+        let p = Project::new(
+            tool,
+            &[("app/pkg/a.py", ""), ("app/-1", ""), ("app/a.ts", "")],
+        );
+        let unit = p.unit(tool, paths, args);
+        let result = p.run(&unit);
+        assert_eq!(codes(&result), ["FG9008"]);
+        assert!(result.problems()[0].cause.starts_with(&unit.name));
+        assert!(p.calls().is_empty());
+    }
 }
 
 #[test]
@@ -91,4 +100,29 @@ fn mypy_namespace_directories_keep_their_prelaunch_identity() {
     let result = p.run(&unit);
     assert_eq!(codes(&result), ["FG9004"]);
     assert_eq!(result.status(), Status::NotRun);
+}
+
+#[test]
+fn a_named_typescript_project_uses_its_config_chain_and_both_invocations() {
+    let p = Project::new(Tool::Tsc, &[("app/a.ts", "")]);
+    p.set("package.json", r#"{"extends":"./base.json"}"#);
+    let mut unit = p.unit(Tool::Tsc, &[], &[]);
+    unit.project_file = Some("package.json".into());
+    let result = p.run(&unit);
+    assert_eq!(codes(&result), ["FG9004"]);
+    assert!(
+        result.problems()[0]
+            .cause
+            .contains("config watch is incomplete")
+    );
+    assert!(p.calls().is_empty());
+    p.set("base.json", "{}");
+    assert_eq!(p.run(&unit).status(), Status::Passed);
+    assert_eq!(
+        p.calls()
+            .lines()
+            .filter(|line| line.contains("--project") && line.contains("package.json"))
+            .count(),
+        2
+    );
 }

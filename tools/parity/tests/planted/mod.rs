@@ -66,6 +66,7 @@ fn unit(spec: &Spec) -> Unit {
         paths: owned(spec.paths),
         launcher: owned(spec.launcher),
         version: spec.version.to_owned(),
+        project_file: None,
         args: owned(spec.args),
     }
 }

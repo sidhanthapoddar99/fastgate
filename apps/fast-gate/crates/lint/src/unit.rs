@@ -21,7 +21,9 @@ pub struct Unit {
     pub launcher: Vec<String>,
     /// The version the unit accepts, exactly as the tool prints it.
     pub version: String,
-    /// Arguments added after fast-gate's own and before the files.
+    /// Optional TypeScript project file relative to the unit's root.
+    pub project_file: Option<String>,
+    /// Options for tools with per-file coverage.
     pub args: Vec<String>,
 }
 
@@ -56,6 +58,7 @@ mod tests {
             paths: vec![],
             launcher: vec!["ruff".into()],
             version: "1".into(),
+            project_file: None,
             args: vec![],
         }
     }

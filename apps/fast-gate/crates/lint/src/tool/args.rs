@@ -138,6 +138,7 @@ const RUFF_LONG: &[&str] = &[
 const RUFF_SHORT: &[char] = &['w', 'o', 'e', 'q', 's', 'v'];
 const MYPY_LONG: &[&str] = &[
     "--install-types",
+    "--config-file",
     "--junit-xml",
     "--cache-dir",
     "--cache-map",
@@ -209,13 +210,14 @@ const TSC_LONG: &[&str] = &[
     "--listFiles",
     "--listFilesOnly",
     "--checkers",
+    "--project",
     "--singleThreaded",
     "--init",
     "--showConfig",
     "--version",
     "--help",
 ];
-const TSC_SHORT: &[char] = &['b', 'w', 'v', 'h'];
+const TSC_SHORT: &[char] = &['b', 'w', 'v', 'h', 'p'];
 
 /// The long flags each tool keeps for fast-gate, and its short ones as single letters.
 fn reserved(tool: Tool) -> (&'static [&'static str], &'static [char]) {
@@ -249,6 +251,12 @@ pub fn refused(tool: Tool, args: &[String]) -> Option<String> {
 
 /// Checks the unit's option list separately from its launcher and generated operands.
 pub fn refused_unit_args(tool: Tool, args: &[String]) -> Option<String> {
+    if matches!(tool, Tool::Mypy | Tool::Tsc) && !args.is_empty() {
+        return Some(format!(
+            "{} takes no args; use its config file",
+            tool.name()
+        ));
+    }
     if let Some(reason) = refused(tool, args) {
         return Some(reason);
     }
@@ -292,18 +300,6 @@ fn takes_separate_value(tool: Tool, flag: &str) -> bool {
                 | "--per-file-ignores"
                 | "--extend-per-file-ignores"
         ),
-        Tool::Mypy => {
-            (flag.len() > 2 && "--config-file".starts_with(flag))
-                || matches!(
-                    flag,
-                    "--exclude"
-                        | "--python-version"
-                        | "--platform"
-                        | "--follow-imports"
-                        | "--enable-error-code"
-                        | "--disable-error-code"
-                )
-        }
         Tool::Oxlint => matches!(
             flag,
             "-c" | "--config"
@@ -318,7 +314,7 @@ fn takes_separate_value(tool: Tool, flag: &str) -> bool {
                 | "--warn"
         ),
         Tool::Oxfmt => matches!(flag, "-c" | "--config" | "--ignore-path"),
-        Tool::Tsc => flag.eq_ignore_ascii_case("--project") || flag.eq_ignore_ascii_case("-p"),
+        Tool::Mypy | Tool::Tsc => false,
     }
 }
 
@@ -384,7 +380,7 @@ mod tests {
             )
             .is_none()
         );
-        assert!(refused(Tool::Tsc, &s(&["-p", "tsconfig.app.json"])).is_none());
+        assert!(refused(Tool::Tsc, &s(&["-p", "tsconfig.app.json"])).is_some());
         assert!(refused(Tool::Oxlint, &s(&["--max-warnings=0"])).is_none());
     }
 }

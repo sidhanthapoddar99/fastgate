@@ -10,9 +10,15 @@ const MAX_CONFIG: usize = 4 * 1024 * 1024;
 const MAX_CHAIN: usize = 32;
 
 /// Collects every named config in a chain, including the path at which reading fails.
-pub fn extended(tool: Tool, config: &Path, chain: &mut Vec<PathBuf>) -> Result<(), String> {
+pub fn extended(
+    tool: Tool,
+    config: &Path,
+    explicit: bool,
+    chain: &mut Vec<PathBuf>,
+) -> Result<(), String> {
     if !((tool == Tool::Ruff && config.extension().is_some_and(|e| e == "toml"))
-        || (matches!(tool, Tool::Oxlint | Tool::Tsc) && is_json(config)))
+        || (matches!(tool, Tool::Oxlint | Tool::Tsc) && is_json(config))
+        || (tool == Tool::Tsc && explicit))
     {
         return Ok(());
     }
@@ -22,7 +28,7 @@ pub fn extended(tool: Tool, config: &Path, chain: &mut Vec<PathBuf>) -> Result<(
             return Err(format!("more than {MAX_CHAIN} configs extend each other"));
         }
         let Some(text) = read(&path)? else {
-            if path == config {
+            if path == config && !explicit {
                 continue;
             }
             return Err("an inherited config is missing".into());
@@ -156,7 +162,7 @@ mod tests {
 
     fn paths(tool: Tool, config: &Path) -> Result<Vec<PathBuf>, String> {
         let mut chain = Vec::new();
-        extended(tool, config, &mut chain)?;
+        extended(tool, config, false, &mut chain)?;
         Ok(chain)
     }
 

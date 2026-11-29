@@ -42,13 +42,23 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<St
     let defaults = folders(root, &unit.cwd(root), files)
         .into_iter()
         .flat_map(|dir| names(unit.tool).iter().map(move |name| dir.join(name)));
+    let project = unit
+        .project_file
+        .as_ref()
+        .map(|file| unit.cwd(root).join(file));
     let candidates = defaults
         .chain(user_configs(unit.tool))
-        .chain(named_files(unit, root));
+        .chain(named_files(unit, root))
+        .chain(project.iter().cloned());
     for path in candidates {
         let candidate = shown(root, &path);
         let mut chain = Vec::new();
-        let complete = chains::extended(unit.tool, &path, &mut chain);
+        let complete = chains::extended(
+            unit.tool,
+            &path,
+            project.as_ref() == Some(&path),
+            &mut chain,
+        );
         let chain = chain.iter().map(|path| shown(root, path));
         if complete.is_err() {
             let known: Vec<_> = std::iter::once(candidate.clone()).chain(chain).collect();
@@ -124,11 +134,7 @@ fn named_files(unit: &Unit, root: &Path) -> Vec<PathBuf> {
         if unit.tool == Tool::Ruff && value.contains('=') && !path.is_file() {
             continue; // Inline Ruff config, not a filesystem path.
         }
-        if unit.tool == Tool::Tsc && path.is_dir() {
-            files.push(path.join("tsconfig.json"));
-        } else {
-            files.push(path);
-        }
+        files.push(path);
     }
     files
 }
@@ -136,11 +142,10 @@ fn named_files(unit: &Unit, root: &Path) -> Vec<PathBuf> {
 fn file_option(tool: Tool, flag: &str) -> bool {
     match tool {
         Tool::Ruff => flag == "--config",
-        Tool::Mypy => flag.len() > 2 && "--config-file".starts_with(flag),
+        Tool::Mypy | Tool::Tsc => false,
         Tool::Oxlint | Tool::Oxfmt => {
             matches!(flag, "-c" | "--config" | "--ignore-path" | "--tsconfig")
         }
-        Tool::Tsc => flag.eq_ignore_ascii_case("--project") || flag.eq_ignore_ascii_case("-p"),
     }
 }
 
@@ -164,6 +169,7 @@ mod tests {
             paths: vec![],
             launcher: vec!["x".into()],
             version: "1".into(),
+            project_file: None,
             args: args.iter().map(|a| (*a).to_owned()).collect(),
         }
     }

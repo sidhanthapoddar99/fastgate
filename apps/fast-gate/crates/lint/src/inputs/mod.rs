@@ -292,6 +292,7 @@ mod tests {
             paths: paths.iter().map(|p| (*p).to_owned()).collect(),
             launcher: vec!["x".into()],
             version: "1".into(),
+            project_file: None,
             args: vec![],
         }
     }

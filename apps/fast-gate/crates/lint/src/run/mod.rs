@@ -47,6 +47,9 @@ pub fn run(unit: &Unit, ctx: Ctx<'_>) -> UnitResult {
 fn normalized(unit: &Unit, root: &Path) -> Result<Unit, String> {
     let mut unit = unit.clone();
     unit.root = inputs::normalize(&unit.root)?;
+    if let Some(file) = &mut unit.project_file {
+        *file = inputs::normalize(file)?;
+    }
     inputs::working_dir(&unit, root)?;
     Ok(unit)
 }
@@ -84,7 +87,7 @@ fn run_timed(unit: &Unit, ctx: &Ctx<'_>) -> UnitResult {
 }
 
 fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
-    let argv = Argv::new(unit.tool, ctx.mode, ctx.threads).ok_or_else(|| {
+    let mut argv = Argv::new(unit.tool, ctx.mode, ctx.threads).ok_or_else(|| {
         invoke::error(
             &code::BAD_UNIT,
             format!(
@@ -95,6 +98,25 @@ fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
             ),
         )
     })?;
+    if let Some(file) = &unit.project_file {
+        if unit.tool != Tool::Tsc || file.is_empty() {
+            return Err(invoke::error(
+                &code::BAD_UNIT,
+                format!(
+                    "{}: project-file must name a TypeScript config file",
+                    unit.name
+                ),
+            ));
+        }
+        let file = unit.cwd(ctx.root).join(file);
+        let Some(file) = file.to_str() else {
+            return Err(invoke::error(
+                &code::BAD_UNIT,
+                format!("{}: project-file is not UTF-8", unit.name),
+            ));
+        };
+        argv.head.extend(["--project".into(), file.to_owned()]);
+    }
     let launcher_args = unit.launcher.get(1..).unwrap_or_default();
     if let Some(why) =
         refused_unit_args(unit.tool, &unit.args).or_else(|| refused(unit.tool, launcher_args))

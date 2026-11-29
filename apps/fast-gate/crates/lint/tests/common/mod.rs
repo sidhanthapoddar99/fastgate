@@ -86,6 +86,7 @@ impl Project {
             paths: paths.iter().map(|p| (*p).to_owned()).collect(),
             launcher: vec!["sh".into(), "fake.sh".into()],
             version: version.into(),
+            project_file: None,
             args: args.iter().map(|a| (*a).to_owned()).collect(),
         }
     }
