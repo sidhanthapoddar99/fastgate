@@ -163,3 +163,17 @@ fn the_guard_runs_each_target_in_its_slice_and_off_says_so() {
     let out = s.run_env(&["run", "t"], &[("FASTGATE_GUARD", "maybe")]);
     assert_eq!(code(&out), 2, "{}", stdout(&out));
 }
+
+#[test]
+fn a_target_named_twice_runs_once_and_its_run_is_recorded() {
+    let s = Sample::new();
+    let (doc, out) = s.json(&["run", "t", "t"]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    assert_eq!(doc["targets"].as_array().map(Vec::len), Some(1), "{doc}");
+    assert!(
+        !doc["diagnostics"].to_string().contains("store"),
+        "the history write failed: {doc}"
+    );
+    let (times, _) = s.json(&["times"]);
+    assert_eq!(times["cases"][0]["runs"], 1);
+}

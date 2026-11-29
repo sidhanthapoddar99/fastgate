@@ -37,6 +37,10 @@ pub struct RunRow {
     pub over_full: bool,
     /// fast-gate's version.
     pub fast_gate: String,
+    /// The `--filter` text, when the run kept only some of its targets' cases. Its target times
+    /// then stand for part of a target, so they never count as the target's time, and it never
+    /// pushes a whole run out of a target's history.
+    pub filter: Option<String>,
 }
 
 /// One target in a run.

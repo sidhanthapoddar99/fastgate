@@ -70,6 +70,8 @@ pub struct StepReport {
 /// A whole run's result.
 pub struct Report {
     pub targets: Vec<TargetReport>,
+    /// The `--filter` text, when the run kept only some cases.
+    pub filter: Option<String>,
     pub steps: Vec<StepReport>,
     pub width: u32,
     /// The queue that granted the share, or `none`.
@@ -128,6 +130,7 @@ pub fn run(
     drop(share);
     Ok(Report {
         targets,
+        filter: req.filter.map(str::to_owned),
         steps: ctx.reports,
         width,
         queue,

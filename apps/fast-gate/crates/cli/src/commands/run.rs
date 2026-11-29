@@ -140,7 +140,13 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let report = match picked.early_exit {
         Some(exit) => early(&picked, exit, &mut diags),
         None => {
-            let priorities = runview::priorities(&home, &project, &picked.targets)?;
+            // The slow-first order only saves time, so a history that cannot be read is a
+            // warning and the run goes on in the runner's own order.
+            let priorities = runview::priorities(&home, &project, &picked.targets)
+                .unwrap_or_else(|d| {
+                    diags.push(Diagnostic { severity: fast_gate_diag::Severity::Warning, ..*d });
+                    Default::default()
+                });
             let mut progress = Progress::new(ctx.json, quiet);
             let req = Request {
                 root: &loaded.root,
@@ -208,6 +214,7 @@ fn early(picked: &Picked, exit: u8, diags: &mut Vec<Diagnostic>) -> Report {
     }
     Report {
         targets: Vec::new(),
+        filter: None,
         steps: Vec::new(),
         width: 0,
         queue: "none".into(),
@@ -245,6 +252,7 @@ fn record(
         load_max: report.seen.load_max,
         over_full: report.seen.over_full,
         fast_gate: env!("CARGO_PKG_VERSION").to_owned(),
+        filter: report.filter.clone(),
     };
     let targets: Vec<TargetRow> = report
         .targets

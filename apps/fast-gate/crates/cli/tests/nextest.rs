@@ -12,6 +12,23 @@ fn json(out: &std::process::Output) -> Value {
     serde_json::from_str(&stdout(out)).unwrap_or_else(|e| panic!("{e}: {}", stdout(out)))
 }
 
+/// Every case a run's document names as not passed, with its status, in ID order.
+fn failed(doc: &Value) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = doc["failures"]
+        .as_array()
+        .unwrap_or_else(|| panic!("failures: {doc}"))
+        .iter()
+        .map(|f| {
+            (
+                f["case"].as_str().unwrap_or("").to_owned(),
+                f["status"].as_str().unwrap_or("").to_owned(),
+            )
+        })
+        .collect();
+    all.sort();
+    all
+}
+
 /// The case IDs the history holds for the newest run, with their statuses, read through `times`.
 fn judged(dir: &std::path::Path, home: &std::path::Path) -> Vec<(String, String)> {
     let out = fixture::run(
@@ -75,12 +92,11 @@ fn a_failure_in_one_of_three_programs_named_foo_lands_on_that_program() {
             &[("FIXTURE_FAIL", which)],
         );
         assert_eq!(code(&out), 1, "{which}: {}", stdout(&out));
-        let failed: Vec<String> = judged(&dir, home.path())
-            .into_iter()
-            .filter(|(_, s)| s != "passed")
-            .map(|(id, _)| id)
-            .collect();
-        assert_eq!(failed, [case], "{which}");
+        assert_eq!(
+            failed(&json(&out)),
+            [(case.to_owned(), "failed".to_owned())],
+            "{which}"
+        );
     }
 }
 
@@ -95,10 +111,10 @@ fn a_case_over_its_budget_fails_and_one_past_its_cap_is_stopped() {
         &[("FIXTURE_SLOW_MS", "500")],
     );
     assert_eq!(code(&out), 1, "{}", stdout(&out));
-    let slow = judged(&dir, home.path())
-        .into_iter()
-        .find(|(id, _)| id == "foo tests::slow");
-    assert_eq!(slow.map(|(_, s)| s).as_deref(), Some("failed"));
+    assert_eq!(
+        failed(&json(&out)),
+        [("foo tests::slow".to_owned(), "failed".to_owned())]
+    );
 
     let out = fixture::run(
         &dir,

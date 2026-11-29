@@ -10,9 +10,9 @@ use std::time::Duration;
 /// The schema step that created the timing tables.
 const TIMINGS_SCHEMA: u32 = 2;
 
-/// The home's store open for reading, or `None` when it holds no timings yet: no store file, or a
-/// store an older build set up before the timing tables existed. A store that cannot be read is
-/// an error.
+/// The home's store open for reading, or `None` when it holds no timings yet: no store file, a
+/// store whose first setup never finished, or a store an older build set up before the timing
+/// tables existed. A store that cannot be read is an error.
 pub fn open_reader(home: &Home) -> fast_gate_diag::Result<Option<Reader>> {
     open_reader_at(home.root())
 }
@@ -24,7 +24,13 @@ pub fn open_reader_at(home_root: &Path) -> fast_gate_diag::Result<Option<Reader>
     if !path.exists() {
         return Ok(None);
     }
-    let reader = Reader::open(&path, MIGRATIONS)?;
+    // An interrupted first setup leaves a file with no schema; the next writer finishes it, so
+    // until then there is no history, never an error that stops the run before the writer.
+    let reader = match Reader::open(&path, MIGRATIONS) {
+        Ok(r) => r,
+        Err(d) if d.code.id == fast_gate_diag::codes::home::STORE_NOT_SET_UP.id => return Ok(None),
+        Err(d) => return Err(d),
+    };
     Ok((reader.schema()?.written >= TIMINGS_SCHEMA).then_some(reader))
 }
 
@@ -38,6 +44,7 @@ pub fn target_stats(
         reader,
         "SELECT t.wall_ns FROM target_run t JOIN run r ON r.id = t.run_id
          WHERE r.project = ?1 AND t.target = ?2 AND t.status IN ('passed', 'failed')
+         AND r.filter IS NULL
          ORDER BY r.started_ms DESC, r.id DESC",
         &[project, target],
         |row| Ok(nanos(row.get(0)?)),
@@ -68,11 +75,14 @@ pub fn case_stats(
         },
     )?;
     let mut by_case: BTreeMap<(String, String), (String, Vec<Duration>)> = BTreeMap::new();
+    // The newest row gives the last status; only a passed case's time says how long the case
+    // takes, because a failed one may stop early and a timed-out one stops at its cap.
     for (t, case, status, ns) in rows {
+        let passed = status == "passed";
         let entry = by_case
             .entry((t, case))
             .or_insert_with(|| (status, Vec::new()));
-        entry.1.extend(ns.map(nanos));
+        entry.1.extend(ns.filter(|_| passed).map(nanos));
     }
     let mut all: Vec<CaseStats> = by_case
         .into_iter()
@@ -130,6 +140,7 @@ mod tests {
             load_max: None,
             over_full: false,
             fast_gate: "0".into(),
+            filter: None,
         }
     }
 
@@ -190,5 +201,63 @@ mod tests {
             .expect("count");
         assert_eq!(runs, 2, "a run with no target left is dropped");
         assert!(target_stats(&reader, "other", "t").expect("ok").is_none());
+    }
+
+    #[test]
+    fn a_filtered_run_never_stands_for_the_target_or_pushes_a_whole_run_out() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("store.sqlite");
+        let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
+        record(
+            &mut store,
+            &run("whole", 0),
+            &[target(180)],
+            &[case("a", 50)],
+            2,
+        )
+        .expect("record");
+        for i in 1..=5 {
+            let mut r = run(&format!("f{i}"), i);
+            r.filter = Some("a".into());
+            record(&mut store, &r, &[target(1)], &[case("a", 60)], 2).expect("record");
+        }
+        let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+        let st = target_stats(&reader, "p", "t")
+            .expect("stats")
+            .expect("the whole run");
+        assert_eq!(
+            (st.runs, st.last_ms),
+            (1, 180_000.0),
+            "only the whole run is the target's time"
+        );
+        let cases = case_stats(&reader, "p", Some("t")).expect("cases");
+        assert_eq!(
+            cases[0].stats.runs, 3,
+            "the whole run and the newest two filtered runs"
+        );
+    }
+
+    #[test]
+    fn only_a_passed_case_gives_a_time_and_the_newest_row_gives_the_status() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("store.sqlite");
+        let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
+        record(&mut store, &run("r0", 0), &[target(1)], &[case("a", 50)], 5).expect("record");
+        let mut timed_out = case("a", 9000);
+        timed_out.status = "failed".into();
+        record(&mut store, &run("r1", 1), &[target(9)], &[timed_out], 5).expect("record");
+        let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+        let cases = case_stats(&reader, "p", Some("t")).expect("cases");
+        assert_eq!(cases[0].last_status, "failed");
+        assert_eq!((cases[0].stats.runs, cases[0].stats.last_ms), (1, 50.0));
+    }
+
+    #[test]
+    fn a_store_whose_first_setup_never_finished_is_no_history() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = Area::Store.path(dir.path());
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
+        rusqlite::Connection::open(&path).expect("an empty store");
+        assert!(open_reader_at(dir.path()).expect("no error").is_none());
     }
 }

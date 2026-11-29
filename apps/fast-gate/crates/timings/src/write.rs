@@ -39,8 +39,8 @@ pub fn record(
 
 fn insert_run(tx: &Transaction<'_>, run: &RunRow) -> rusqlite::Result<usize> {
     tx.execute(
-        "INSERT INTO run (id, project, started_ms, commit_id, worktree, width, load_max, over_full, fast_gate)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO run (id, project, started_ms, commit_id, worktree, width, load_max, over_full, fast_gate, filter)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             run.id,
             run.project,
@@ -51,6 +51,7 @@ fn insert_run(tx: &Transaction<'_>, run: &RunRow) -> rusqlite::Result<usize> {
             run.load_max,
             run.over_full,
             run.fast_gate,
+            run.filter,
         ],
     )
 }
@@ -90,11 +91,22 @@ fn insert_case(tx: &Transaction<'_>, run_id: &str, c: &CaseRow) -> rusqlite::Res
     )
 }
 
-/// Drops the target's rows from every run of the project but its newest `keep`.
+/// Keeps the target's rows in the project's newest `keep` whole runs of it, and in its newest `keep`
+/// filtered runs that are not older than those; drops the rest. A filtered rerun so never pushes a
+/// whole run out of the history.
 fn prune(tx: &Transaction<'_>, project: &str, target: &str, keep: usize) -> rusqlite::Result<()> {
-    let old = "SELECT t.run_id FROM target_run t JOIN run r ON r.id = t.run_id
-               WHERE r.project = ?1 AND t.target = ?2
-               ORDER BY r.started_ms DESC, r.id DESC LIMIT -1 OFFSET ?3";
+    let whole = "SELECT r.started_ms FROM target_run t JOIN run r ON r.id = t.run_id
+                 WHERE r.project = ?1 AND t.target = ?2 AND r.filter IS NULL
+                 ORDER BY r.started_ms DESC, r.id DESC LIMIT 1 OFFSET ?3 - 1";
+    let filtered = "SELECT t.run_id FROM target_run t JOIN run r ON r.id = t.run_id
+                    WHERE r.project = ?1 AND t.target = ?2 AND r.filter IS NOT NULL
+                    ORDER BY r.started_ms DESC, r.id DESC LIMIT ?3";
+    let old = format!(
+        "SELECT t.run_id FROM target_run t JOIN run r ON r.id = t.run_id
+         WHERE r.project = ?1 AND t.target = ?2
+         AND (r.started_ms < COALESCE(({whole}), -1)
+              OR (r.filter IS NOT NULL AND t.run_id NOT IN ({filtered})))"
+    );
     let keep = i64::try_from(keep).unwrap_or(i64::MAX);
     tx.execute(
         &format!("DELETE FROM case_run WHERE target = ?2 AND run_id IN ({old})"),

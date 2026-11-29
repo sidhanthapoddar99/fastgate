@@ -53,7 +53,8 @@ CREATE TABLE run (
   width INTEGER NOT NULL,
   load_max REAL,
   over_full INTEGER NOT NULL,
-  fast_gate TEXT NOT NULL
+  fast_gate TEXT NOT NULL,
+  filter TEXT
 ) STRICT;
 CREATE INDEX run_by_project ON run (project, started_ms);
 CREATE TABLE target_run (

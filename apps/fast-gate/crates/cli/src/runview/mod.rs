@@ -48,9 +48,13 @@ pub fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure> {
         .filter(|k| !names.contains(k))
         .map(|k| (k.clone(), "not named".to_owned()))
         .collect();
+    // A name given twice runs once: two runs of one target in one run would share its log and
+    // its row in the history.
+    let mut seen = std::collections::BTreeSet::new();
+    let targets: Vec<String> = names.iter().filter(|n| seen.insert(*n)).cloned().collect();
     Ok(Picked {
-        targets: names.to_vec(),
-        header: format!("{} named target(s)", names.len()),
+        header: format!("{} named target(s)", targets.len()),
+        targets,
         left_out,
         early_exit: None,
         base: None,
