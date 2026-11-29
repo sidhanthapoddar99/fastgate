@@ -91,15 +91,19 @@ fn unwrap(text: &str) -> String {
 /// part is a bare name of letters, digits, `-`, `_` or a `<name>` or `*` stand-in, or a name in double
 /// quotes; each may be followed by whole-number indexes. Anything else is an error, because a
 /// key read loosely could explain a key the user did not mean.
-fn steps(key: &str) -> Result<Vec<String>, String> {
+fn steps(key: &str) -> Result<Vec<Step>, String> {
     let mut out = Vec::new();
     let mut rest = key;
     loop {
         let (name, after) = segment(rest).ok_or_else(|| format!("`{key}` is not a dotted key"))?;
-        out.push(name);
+        let left = after.len();
         let after = indexes(after).ok_or_else(|| {
             format!("`{key}` has an index that is not a whole number in brackets")
         })?;
+        out.push(Step {
+            name,
+            indexed: after.len() < left,
+        });
         match after.strip_prefix('.') {
             Some(next) => rest = next,
             None if after.is_empty() => return Ok(out),
@@ -138,6 +142,12 @@ fn indexes(mut text: &str) -> Option<&str> {
     Some(text)
 }
 
+/// One name of a dotted key, and whether an index follows it.
+struct Step {
+    name: String,
+    indexed: bool,
+}
+
 struct Found {
     key: Vec<String>,
     description: Option<String>,
@@ -148,12 +158,16 @@ struct Found {
     keys: Vec<String>,
 }
 
-fn walk(root: &Value, steps: &[String]) -> Option<Found> {
+fn walk(root: &Value, steps: &[Step]) -> Option<Found> {
     let defs = root.get("$defs").and_then(Value::as_object);
     let mut here = root;
     let mut key = Vec::new();
     for step in steps {
-        let (next, name) = step_into(into_items(resolve(here, defs), defs), step)?;
+        let (next, name) = step_into(into_items(resolve(here, defs), defs), &step.name)?;
+        // Only a list takes an index: `defaults[0].tier` names no key.
+        if step.indexed && resolve(next, defs).get("type") != Some(&Value::from("array")) {
+            return None;
+        }
         key.push(name);
         here = next;
     }
@@ -299,6 +313,10 @@ mod tests {
         }
         assert!(explain("target.\"web.app\".reaches").is_ok());
         assert!(explain("rule[12].paths[0]").is_ok());
+        // Only a list takes an index.
+        for key in ["defaults[0].tier", "defaults.tier[0]", "target[0].t.rung"] {
+            assert_eq!(explain(key).expect_err(key).code.id, "FG2030", "{key}");
+        }
     }
 
     #[test]
