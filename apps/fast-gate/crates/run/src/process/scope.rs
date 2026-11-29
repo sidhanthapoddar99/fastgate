@@ -130,7 +130,7 @@ pub const REFUSED_EXIT: i32 = 125;
 /// cgroup, requires it to lie under the target's slice and the run's slice to read swap off, and
 /// only then leaves the marker and runs the command in its place. A cgroup or a limit it cannot
 /// read refuses the start, so the work never runs outside the guard.
-const CHECK: &str = r#"m=$1 root=$2 want=$3; shift 3
+const CHECK: &str = r#"m=$1 root=$2 want=$3 n=$4; shift 4
 cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
 case "$cg/" in
   "$want"/*) ;;
@@ -141,8 +141,25 @@ if [ "$limit" != 0 ]; then
   echo "fast-gate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
   exit 125
 fi
+i=0
+while [ "$i" -lt "$n" ]; do
+  eval "v=\${FASTGATE_GUARD_V_$i}"
+  unset "FASTGATE_GUARD_V_$i"
+  export "$1=$v" || exit 125
+  i=$((i + 1)); shift
+done
 : > "$m" || exit 125
 exec "$@""#;
+
+/// The variables that carry `env`'s values through the guard's own programs to the command, under
+/// names no program reads, in the order of `env`'s names in the prefix. The values never go on a
+/// command line, because any user of the machine can read one.
+pub fn guard_env(env: &[(String, String)]) -> Vec<(String, String)> {
+    env.iter()
+        .enumerate()
+        .map(|(i, (_, v))| (format!("FASTGATE_GUARD_V_{i}"), v.clone()))
+        .collect()
+}
 
 /// A target's slice.
 #[derive(Debug)]
@@ -156,8 +173,11 @@ pub struct Slice {
 
 impl Slice {
     /// The prefix that starts a command in a new scope of this slice, behind the check that
-    /// leaves `marker` only once the scope is seen under this slice with swap off.
-    pub fn prefix(&self, marker: &Path) -> Vec<String> {
+    /// leaves `marker` only once the scope is seen under this slice with swap off. The prefix
+    /// runs with fast-gate's own environment, so no setting of the target's can change what the
+    /// check runs or reads; the check then sets each of `names` to the value [`guard_env`] gave
+    /// it, last, just before the command.
+    pub fn prefix(&self, marker: &Path, names: &[&str]) -> Vec<String> {
         let n = self.scopes.fetch_add(1, Ordering::Relaxed);
         let unit = self.name.trim_end_matches(".slice").replace('-', "_");
         let want = self.dir.strip_prefix(CGROUP_ROOT).map_or_else(
@@ -181,7 +201,11 @@ impl Slice {
             marker.to_string_lossy().into_owned(),
             CGROUP_ROOT.into(),
             want,
+            names.len().to_string(),
         ]
+        .into_iter()
+        .chain(names.iter().map(|n| (*n).to_owned()))
+        .collect()
     }
 
     /// The slice's cgroup folder, once a child has made it.

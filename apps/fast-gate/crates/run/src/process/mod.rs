@@ -173,7 +173,8 @@ impl Launcher {
         cap: Option<Duration>,
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fast_gate_diag::Result<Ended> {
-        let (full, marker) = self.command_line(argv);
+        let env = self.child_env(extra_env);
+        let (full, marker, env) = self.command_line(argv, env);
         let shown: Vec<&str> = self.wrap.iter().chain(argv).map(String::as_str).collect();
         self.note(&format!("$ {}", shown.join(" ")));
         let limits = drain::Limits {
@@ -184,7 +185,7 @@ impl Launcher {
             .check()
             .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
         let started = Instant::now();
-        let child = self.spawn(&full, extra_env)?;
+        let child = self.spawn(&full, &env)?;
         let pid = child.id();
         let mut drained = drain::wait(
             child,
@@ -311,41 +312,58 @@ impl Launcher {
 
     /// The full command line, and with a slice, the marker its check leaves once the child is
     /// seen inside the guard, named for this one start.
-    fn command_line(&self, argv: &[String]) -> (Vec<String>, Option<PathBuf>) {
+    /// Every setting the command gets on top of fast-gate's own environment: the target's, the
+    /// runner's `extra`, and the slice's name.
+    fn child_env(&self, extra: &[(String, String)]) -> Vec<(String, String)> {
+        let mut env: Vec<(String, String)> = self
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .chain(extra.iter().cloned())
+            .collect();
+        if let Ok(guard) = self.slice.lock()
+            && let Some(slice) = guard.as_ref()
+        {
+            env.push((SLICE_ENV.to_owned(), slice.name.clone()));
+        }
+        env
+    }
+
+    /// The whole command line, the guard's marker, and the settings to start it with. Under a
+    /// guard, the settings are carried past the guard's own programs, which run with fast-gate's
+    /// environment alone, so a target's `PATH` or `LD_PRELOAD` cannot change the check.
+    fn command_line(
+        &self,
+        argv: &[String],
+        env: Vec<(String, String)>,
+    ) -> (Vec<String>, Option<PathBuf>, Vec<(String, String)>) {
         let mut full = Vec::new();
         let mut marker = None;
+        let mut start_env = env;
         if let Ok(guard) = self.slice.lock()
             && let Some(slice) = guard.as_ref()
         {
             let n = self.starts.fetch_add(1, Ordering::Relaxed);
             let m = self.log_path.with_extension(format!("guard{n}"));
-            full.extend(slice.prefix(&m));
+            let names: Vec<&str> = start_env.iter().map(|(k, _)| k.as_str()).collect();
+            full.extend(slice.prefix(&m, &names));
+            start_env = scope::guard_env(&start_env);
             marker = Some(m);
         }
         full.extend(self.wrap.iter().cloned());
         full.extend(argv.iter().cloned());
-        (full, marker)
+        (full, marker, start_env)
     }
 
-    fn spawn(
-        &self,
-        full: &[String],
-        extra_env: &[(String, String)],
-    ) -> fast_gate_diag::Result<Child> {
+    fn spawn(&self, full: &[String], env: &[(String, String)]) -> fast_gate_diag::Result<Child> {
         let mut cmd = Command::new(&full[0]);
         cmd.args(&full[1..])
             .current_dir(&self.root)
-            .envs(&self.env)
-            .envs(extra_env.iter().map(|(k, v)| (k, v)))
+            .envs(env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
-        if let Ok(guard) = self.slice.lock()
-            && let Some(slice) = guard.as_ref()
-        {
-            cmd.env(SLICE_ENV, &slice.name);
-        }
         owned::launch(|| cmd.spawn()).map_err(|e| start_error(&full[0], &e))
     }
 
