@@ -310,3 +310,18 @@ fn mypy_must_use_one_path_for_each_module_it_counts() {
     let output = out(0, "", &format!("{root}{parsed}{summary}"));
     assert!(read(Tool::Mypy, Mode::Check, &output, place()).is_ok());
 }
+
+#[test]
+fn mypy_cannot_alias_a_module_through_a_parent_component() {
+    let summary = "LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\n";
+    let root = "LOG:  Found source: BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\n";
+    let parsing = "LOG:  Parsing link/../a.py (a)\n";
+    for report in [
+        format!("{root}{parsing}{summary}"),
+        format!("{}{summary}", root.replace("'a.py'", "'link/../a.py'")),
+    ] {
+        let err = read(Tool::Mypy, Mode::Check, &out(0, "", &report), place())
+            .expect_err("parent component");
+        assert!(err.contains("invalid mypy"));
+    }
+}

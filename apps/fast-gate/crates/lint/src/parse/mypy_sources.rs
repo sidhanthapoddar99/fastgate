@@ -11,7 +11,7 @@ mod phase;
 use crate::finding::{Place, lexical};
 use phase::{Phase, Record};
 use std::collections::{BTreeMap, btree_map::Entry};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub(super) fn read(
     stderr: &str,
@@ -73,7 +73,7 @@ fn observe_module(
     path: &str,
     cwd: &Path,
 ) -> Result<(), &'static str> {
-    if path.contains(['\r', '\n', '\0']) {
+    if !valid_path(path) {
         return Err("an invalid mypy module path");
     }
     let path = lexical(&cwd.join(path));
@@ -130,10 +130,18 @@ fn other_progress(words: &str) -> bool {
             .is_some_and(|count| count.parse::<usize>().is_ok())
 }
 
+fn valid_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains(['\r', '\n', '\0'])
+        && !Path::new(path)
+            .components()
+            .any(|part| part == Component::ParentDir)
+}
+
 fn module_path(record: &str) -> Option<(&str, &str)> {
     let (path, name) = record.rsplit_once(" (")?;
     let name = name.strip_suffix(')')?;
-    (!path.is_empty() && module(name)).then_some((path, name))
+    (valid_path(path) && module(name)).then_some((path, name))
 }
 
 fn scheduling(record: &str) -> bool {
