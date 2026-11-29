@@ -35,14 +35,20 @@ source "${targets:-$CTL_ROOT/scripts/common/targets.sh}" >&2
 complete() { printf '\0done %s\n' "$1"; }
 
 select_checks() {
-  local rung=$1 index count=0 args=(--changed HEAD)
+  local rung=$1 index selection count=0 args=(--changed HEAD)
   (( ${#ORACLE_PATHS[@]} )) || args=()
   check_select "$rung" "${args[@]}" >&2
   printf 'units\0'
   printf '%s\0' "${CHECK_UNITS[@]}"
   printf '\0'
   for index in "${!CHECK_UNITS[@]}"; do
-    check_unit_selected "$index" >&2 || continue
+    selection=0
+    check_unit_selected "$index" >&2 || selection=$?
+    case "$selection" in
+      0) ;;
+      1) continue ;;
+      *) exit "$selection" ;;
+    esac
     check_unit "${CHECK_UNITS[$index]}" >&2
     [[ -z $UNIT_ONLY || $UNIT_ONLY == "$rung" ]] || continue
     printf '%s\n' "${CHECK_UNITS[$index]}"

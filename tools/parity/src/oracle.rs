@@ -357,6 +357,45 @@ check_unit() { UNIT_ONLY=; }
     }
 
     #[test]
+    fn a_selector_error_after_one_unit_leaves_the_case_incomplete() {
+        let fixture = Fixture::new(
+            r#"
+CHECK_UNITS=('api app py' 'web app js' 'docs app fmt')
+check_select() { :; }
+check_unit_selected() {
+    case $1 in
+        0) return 0 ;;
+        1) return 1 ;;
+        2) return 2 ;;
+    esac
+}
+check_unit() { UNIT_ONLY=; }
+"#,
+        );
+        let dir = fixture.0.path();
+        let output = Oracle::new()
+            .run(
+                &[
+                    "--targets".as_ref(),
+                    dir.join("targets.sh").as_os_str(),
+                    "--checks".as_ref(),
+                    dir.as_os_str(),
+                    "lint".as_ref(),
+                ],
+                &[],
+                1,
+                DEADLINE,
+            )
+            .expect("process returned the failed decision");
+        assert_eq!(output.code, Some(2));
+        assert!(output.stdout.ends_with("api app py\n"));
+        assert!(matches!(
+            protocol::checks(&output, 1),
+            Err(protocol::Failure::Incomplete(_))
+        ));
+    }
+
+    #[test]
     fn the_oracle_caps_both_streams_and_retains_no_raw_file() {
         for redirect in ["", " >&2"] {
             let f = Fixture::new(&format!(
