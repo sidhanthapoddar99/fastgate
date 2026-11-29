@@ -143,4 +143,4 @@ pub struct GroupDef {
     pub description: Option<String>,
 }
 
-pub use super::target::{RunIgnored, Runner, Rung, Selection, StepDef, TargetDef, Tier};
+pub use super::target::{RunIgnored, Rung, Runner, Selection, StepDef, TargetDef, Tier};

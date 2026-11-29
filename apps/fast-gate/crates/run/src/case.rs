@@ -1,0 +1,64 @@
+//! One case's result in one shape for every runner.
+
+use serde::Serialize;
+use std::fmt;
+use std::time::Duration;
+
+/// A case's stable ID within its target, such as `agent-gateway::manager tests::lease_expires`
+/// for nextest: the test program, a space, and the test's name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct CaseId(pub String);
+
+impl fmt::Display for CaseId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// What a runner says happened to a case. Budgets are judged later, from the case's own time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reported {
+    Passed,
+    Failed,
+    /// The runner stopped the case at its time cap.
+    TimedOut,
+    /// The runner listed the case but did not run it, such as an ignored case.
+    Skipped,
+}
+
+/// One case's result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CaseResult {
+    pub id: CaseId,
+    pub reported: Reported,
+    /// The case's own time, as the runner measured it.
+    #[serde(serialize_with = "ms")]
+    pub duration: Option<Duration>,
+    /// What the case printed, when it failed, as the runner kept it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub output: String,
+    /// The runner's one-line message, such as a panic's place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl CaseResult {
+    pub fn new(id: CaseId, reported: Reported, duration: Option<Duration>) -> Self {
+        Self {
+            id,
+            reported,
+            duration,
+            output: String::new(),
+            message: None,
+        }
+    }
+}
+
+fn ms<S: serde::Serializer>(d: &Option<Duration>, s: S) -> Result<S::Ok, S::Error> {
+    match d {
+        Some(d) => s.serialize_f64(d.as_secs_f64() * 1000.0),
+        None => s.serialize_none(),
+    }
+}

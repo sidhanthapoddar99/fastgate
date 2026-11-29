@@ -141,7 +141,9 @@ pub(super) fn check_needs(
 }
 
 fn values(env: &BTreeMap<String, Sourced<String>>) -> BTreeMap<String, String> {
-    env.iter().map(|(k, v)| (k.clone(), v.value.clone())).collect()
+    env.iter()
+        .map(|(k, v)| (k.clone(), v.value.clone()))
+        .collect()
 }
 
 fn wrap_of(wrap: Option<&Sourced<Vec<String>>>, faults: &mut Vec<Diagnostic>) -> Vec<String> {
@@ -257,7 +259,9 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
     for (key, _) in set.into_iter().filter(|(_, is_set)| *is_set) {
         let mut d = target.diagnostic(
             &codes::run::FOREIGN_KEY,
-            format!("`{key}` is not read by `runner = \"{runner}\"`; remove it or change the runner"),
+            format!(
+                "`{key}` is not read by `runner = \"{runner}\"`; remove it or change the runner"
+            ),
         );
         if let Some(loc) = &mut d.location {
             loc.key = Some(format!("{}.{key}", target.key));

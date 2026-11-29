@@ -112,11 +112,11 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 /// A plan and what it was made from.
-struct Made {
-    plan: Plan,
-    header: String,
+pub(crate) struct Made {
+    pub(crate) plan: Plan,
+    pub(crate) header: String,
     /// The merge base, with --changed.
-    base: Option<String>,
+    pub(crate) base: Option<String>,
     /// Untracked paths `selection.ignore-untracked` left out, with --changed.
     skipped_untracked: Option<usize>,
     /// How many folders the project root sits below the git top level.
@@ -181,7 +181,11 @@ fn place(root: &Path, input: &str, flag: &str) -> Result<Place, Failure> {
 }
 
 /// The plan for the changes since `reference`.
-fn changed(loaded: &Loaded, compiled: &Compiled, reference: &str) -> Result<Made, Failure> {
+pub(crate) fn changed(
+    loaded: &Loaded,
+    compiled: &Compiled,
+    reference: &str,
+) -> Result<Made, Failure> {
     let repo = fast_gate_git::Repo::open(&loaded.root)?;
     let changed = repo.changed(reference, |p| compiled.ignores_untracked(p))?;
     let changes = Changes {

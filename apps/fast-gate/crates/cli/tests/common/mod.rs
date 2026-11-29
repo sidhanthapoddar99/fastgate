@@ -1,5 +1,6 @@
-//! Runs the built binary in a sample project: a git repository on `main` with a small
-//! fast-gate.toml, and its own empty HOME and FASTGATE_HOME, so no real config or variable leaks in.
+//! Runs the built binary in a sample project: a git repository on `main` with two commits and a
+//! small fast-gate.toml, and its own empty HOME and FASTGATE_HOME, so no real config or variable
+//! leaks in.
 
 #![allow(dead_code)]
 
@@ -25,6 +26,18 @@ impl Sample {
         git(s.dir.path(), &["init", "-q", "-b", "main"]);
         git(s.dir.path(), &["add", "-A"]);
         git(s.dir.path(), &["commit", "-q", "-m", "sample"]);
+        // A second commit, so `--changed HEAD~1` has a change to select from while the work
+        // tree stays clean and `--changed main` still sees nothing changed. It edits a file the
+        // first commit tracks, so `check` sees the same files.
+        std::fs::write(
+            s.dir.path().join(".gitignore"),
+            ".git-fixture-home/\n# kept\n",
+        )
+        .expect("write");
+        git(
+            s.dir.path(),
+            &["commit", "-q", "-a", "-m", "edit .gitignore"],
+        );
         s
     }
 

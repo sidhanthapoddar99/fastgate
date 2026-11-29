@@ -1,0 +1,271 @@
+//! `fast-gate run`: run targets through their runners, judge every case on its own time against its
+//! budget, reconcile the results with what was selected, and keep the times in the home's store.
+
+use super::load_args::{CONFIG_VARS, load_args};
+use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use crate::runview::output::{self, Shown};
+use crate::runview::progress::Progress;
+use crate::runview::{self, Picked};
+use crate::selection;
+use clap::{Arg, ArgAction, ArgMatches, Command};
+use fast_gate_config::Loaded;
+use fast_gate_diag::{Diagnostic, codes::run as code};
+use fast_gate_home::{Area, Home, ProjectId};
+use fast_gate_run::machine::{NoQueue, Seen};
+use fast_gate_run::session::{self, Report, Request};
+use fast_gate_timings::{CaseRow, KEEP_RUNS, RunRow, TargetRow};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const SPEC: Spec = Spec {
+    name: "run",
+    group: Group::Start,
+    command,
+    run,
+    docs: &[Doc {
+        path: "run",
+        examples: &[
+            Example {
+                run: "fast-gate run",
+                does: "The full run: every default target, each case judged against its budget",
+            },
+            Example {
+                run: "fast-gate run --changed HEAD~1 --config fast-gate.toml --tier heavy --budget 1m",
+                does: "The targets the changes since the commit before HEAD reach, from a named project file with options set over it",
+            },
+            Example {
+                run: "fast-gate run t --filter t --max-output 20 --quiet",
+                does: "One target, only the cases whose name holds `t`, with at most 20 lines of failures and only the summary",
+            },
+        ],
+        failing: &[
+            Example {
+                run: "fast-gate run --changed main",
+                does: "Exit 3: nothing changed since main, so nothing was checked",
+            },
+            Example {
+                run: "fast-gate run no-such-target",
+                does: "Exit 2: no target has that name",
+            },
+        ],
+        related: &["plan", "times"],
+        exit_codes: &[
+            (0, "every selected case passed within its budget, or every changed path is ignored"),
+            (1, "a case failed, ran over its budget, or a target's build failed"),
+            (2, "a config error, an unknown target or ref, or a --filter that matches no case"),
+            (3, "a selected case has no result, a report is missing, a case is unjudged, or nothing changed"),
+        ],
+        schema: Some(include_str!("../../../../schemas/commands/run.json")),
+        env: None,
+    }],
+    env: CONFIG_VARS,
+};
+
+fn command() -> Command {
+    Command::new("run")
+        .about("Run the selected targets and judge every test case")
+        .long_about(
+            "Run targets through their runners: named ones, the ones changes since a ref reach, or \
+             every default target. Every case is judged on its own time against its target's \
+             budget, and the results are reconciled with the cases the runner listed, so a case \
+             with no result is never a pass. Each case's time goes into the home's store for \
+             `plan`, `times` and slowest-first order. The full output of each target is in its log.",
+        )
+        .arg(
+            Arg::new("targets")
+                .value_name("TARGET")
+                .num_args(0..)
+                .conflicts_with("changed")
+                .help("Targets to run by name, opt-in ones included [default: every default target]"),
+        )
+        .arg(
+            Arg::new("changed")
+                .long("changed")
+                .value_name("REF")
+                .help("Run the targets the changes since the merge base of REF and HEAD reach [default: none]"),
+        )
+        .arg(
+            Arg::new("filter")
+                .long("filter")
+                .value_name("TEXT")
+                .help("Run only the cases whose name holds TEXT; one that matches none is an error [default: every case]"),
+        )
+        .arg(
+            Arg::new("max-output")
+                .long("max-output")
+                .value_name("LINES")
+                .value_parser(clap::value_parser!(usize))
+                .default_value("30")
+                .help("The most lines of failures shown; the logs hold the rest"),
+        )
+        .arg(
+            Arg::new("quiet")
+                .long("quiet")
+                .action(ArgAction::SetTrue)
+                .help("Print only the summary"),
+        )
+        .args(load_args())
+}
+
+fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    let loaded = selection::load(m)?;
+    let picked = pick(&loaded, m)?;
+    let max_output = m.get_one::<usize>("max-output").copied().unwrap_or(30);
+    let quiet = m.get_flag("quiet");
+    let (home, project) = runview::home_and_project(&loaded)?;
+    let run_id = new_run_id();
+    let (runs, _) = home.project_dir(Area::Runs, &project)?;
+    let run_dir = runs.join(&run_id);
+    std::fs::create_dir_all(&run_dir).map_err(|e| {
+        Diagnostic::error(&code::CANNOT_START, format!("{} could not be created: {e}", run_dir.display()))
+    })?;
+    let mut diags = loaded.warnings.clone();
+    diags.extend(home.warnings().iter().cloned());
+    let report = match picked.early_exit {
+        Some(exit) => early(&picked, exit, &mut diags),
+        None => {
+            let priorities = runview::priorities(&home, &project, &picked.targets)?;
+            let mut progress = Progress::new(ctx.json, quiet);
+            let req = Request {
+                root: &loaded.root,
+                config: &loaded.config,
+                targets: &picked.targets,
+                dir: &run_dir,
+                run_id: &run_id,
+                filter: m.get_one::<String>("filter").map(String::as_str),
+                priorities: &priorities,
+                machine: &NoQueue,
+                threads: u32::MAX,
+            };
+            let report = session::run(&req, &mut |e| progress.event(e))?;
+            if let Err(d) = record(&home, &project, &loaded, &run_id, &report) {
+                diags.push(Diagnostic { severity: fast_gate_diag::Severity::Warning, ..*d });
+            }
+            report
+        }
+    };
+    diags.extend(report.diagnostics.iter().cloned());
+    diags.extend(report.targets.iter().flat_map(|t| t.diagnostics.iter().cloned()));
+    let shown = Shown {
+        picked: &picked,
+        report: &report,
+        run_id: &run_id,
+        run_dir: &run_dir,
+        max_output,
+        quiet,
+    };
+    Ok(output::outcome(&shown).field("root", &loaded.root).diagnostics(diags))
+}
+
+fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
+    let names: Vec<String> = m
+        .get_many::<String>("targets")
+        .map(|v| v.cloned().collect())
+        .unwrap_or_default();
+    if !names.is_empty() {
+        return runview::named(loaded, &names);
+    }
+    let compiled = &loaded.compiled;
+    if let Some(reference) = m.get_one::<String>("changed") {
+        let made = super::plan::changed(loaded, compiled, reference)?;
+        return Ok(runview::from_plan(loaded, &made.plan, made.header, made.base));
+    }
+    let plan = fast_gate_select::full(compiled)?;
+    Ok(runview::from_plan(loaded, &plan, "every default target".into(), None))
+}
+
+/// The report of a run with no target to run: a pass when every changed path is ignored, and
+/// could-not-run when nothing changed.
+fn early(picked: &Picked, exit: u8, diags: &mut Vec<Diagnostic>) -> Report {
+    if exit != 0 {
+        diags.push(Diagnostic::error(
+            &code::NOTHING_TO_CHECK,
+            format!("{}: no path changed, so no target was selected", picked.header),
+        ));
+    }
+    Report {
+        targets: Vec::new(),
+        steps: Vec::new(),
+        width: 0,
+        queue: "none".into(),
+        seen: Seen::default(),
+        diagnostics: Vec::new(),
+    }
+}
+
+/// A run ID no other run takes: the start time in milliseconds and this process's ID.
+fn new_run_id() -> String {
+    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    format!("{ms}-{}", std::process::id())
+}
+
+/// Keeps the run's times in the home's store.
+fn record(
+    home: &Home,
+    project: &ProjectId,
+    loaded: &Loaded,
+    run_id: &str,
+    report: &Report,
+) -> fast_gate_diag::Result<()> {
+    let commit = fast_gate_git::Repo::open(&loaded.root).and_then(|r| r.head()).ok().flatten();
+    let started_ms = run_id
+        .split('-')
+        .next()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let run = RunRow {
+        id: run_id.to_owned(),
+        project: project.as_str().to_owned(),
+        started_ms,
+        commit,
+        worktree: path_text(&loaded.root),
+        width: report.width,
+        load_max: report.seen.load_max,
+        over_full: report.seen.over_full,
+        fast_gate: env!("CARGO_PKG_VERSION").to_owned(),
+    };
+    let targets: Vec<TargetRow> = report
+        .targets
+        .iter()
+        .map(|t| TargetRow {
+            target: t.name.clone(),
+            status: t.status.name().to_owned(),
+            wall: t.wall,
+            tool: t.tool.clone(),
+            peak_bytes: t.peak_bytes,
+            peak_scope: Some(t.peak_scope.to_owned()),
+            log: Some(path_text(&t.log)),
+        })
+        .collect();
+    let cases: Vec<CaseRow> = report
+        .targets
+        .iter()
+        .flat_map(|t| {
+            t.cases.iter().map(|c| CaseRow {
+                target: t.name.clone(),
+                case_id: c.result.id.0.clone(),
+                attempt: 1,
+                status: status_name(c.status).to_owned(),
+                duration: c.result.duration,
+                cpu: None,
+                peak_bytes: None,
+            })
+        })
+        .collect();
+    let mut store = fast_gate_home::Store::open(home)?;
+    fast_gate_timings::record(&mut store, &run, &targets, &cases, KEEP_RUNS)
+}
+
+fn status_name(s: fast_gate_run::CaseStatus) -> &'static str {
+    use fast_gate_run::CaseStatus as S;
+    match s {
+        S::Passed => "passed",
+        S::Failed => "failed",
+        S::NotRun => "not_run",
+        S::Unjudged => "unjudged",
+    }
+}
+
+fn path_text(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}

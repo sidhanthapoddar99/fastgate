@@ -22,10 +22,10 @@ pub fn all() -> Vec<&'static Code> {
         home::ALL,
         run::ALL,
     ]
-        .into_iter()
-        .flatten()
-        .copied()
-        .collect();
+    .into_iter()
+    .flatten()
+    .copied()
+    .collect();
     all.sort_by_key(|c| c.id);
     all
 }

@@ -298,7 +298,9 @@ dependencies = [
  "fast-gate-diag",
  "fast-gate-git",
  "fast-gate-home",
+ "fast-gate-run",
  "fast-gate-select",
+ "fast-gate-timings",
  "jsonschema",
  "serde",
  "serde_json",
@@ -361,6 +363,7 @@ dependencies = [
  "serde_json",
  "strsim",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

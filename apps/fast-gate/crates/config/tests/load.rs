@@ -78,7 +78,10 @@ fn the_sample_with_every_key_loads_its_options() {
         panic!("gateway-crates is a nextest target");
     };
     assert_eq!(n.manifest, "apps/agent-gateway/Cargo.toml");
-    assert_eq!(c.runs["gateway-crates"].budget, Some(Duration::from_secs(30)));
+    assert_eq!(
+        c.runs["gateway-crates"].budget,
+        Some(Duration::from_secs(30))
+    );
     assert_eq!(c.steps["stage-registry"].argv[0], "bun");
 }
 

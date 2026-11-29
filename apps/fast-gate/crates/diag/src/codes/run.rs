@@ -35,7 +35,7 @@ pub const HEAVY_WITHOUT_BUDGET: Code = Code {
 slow cases on purpose, such as sweeps and real limits, so the fast budget would fail them and no other \
 number is written down. Set `budget` on the target, such as `budget = \"5m\"`; raising a budget is a \
 recorded decision.",
-    next: Some("fast-gate config explain target.<name>.budget"),
+    next: Some("fast-gate config explain defaults.budget"),
 };
 
 pub const CASE_FAILED: Code = Code {
@@ -45,7 +45,7 @@ pub const CASE_FAILED: Code = Code {
     explain: "The case ran and its test reported a failure, or its process ended with a failing status. \
 The output names the case, its first lines of output and the command that reruns it alone; the full \
 output is in the target's log.",
-    next: None,
+    next: Some("fast-gate run --max-output 100"),
 };
 
 pub const OVER_BUDGET: Code = Code {
@@ -65,7 +65,7 @@ pub const TARGET_FAILED: Code = Code {
     title: "a target's command failed",
     explain: "The target's command exited with a failing status, or its build failed. The target's log \
 holds the whole output.",
-    next: None,
+    next: Some("fast-gate config show"),
 };
 
 pub const NO_TESTS: Code = Code {
@@ -85,7 +85,7 @@ pub const NOT_RUN: Code = Code {
     explain: "The run selected the case from the runner's own list, but the runner's report holds no \
 result for it. A run that covered fewer cases than it selected cannot pass, because a green run that \
 covers the wrong cases looks like any other green run.",
-    next: None,
+    next: Some("fast-gate run --max-output 100"),
 };
 
 pub const NO_REPORT: Code = Code {
@@ -95,7 +95,7 @@ pub const NO_REPORT: Code = Code {
     explain: "fast-gate reads each runner's report from a path it gives the runner for this run alone. \
 The report is missing, or it does not parse, so no case can be judged. The target's log holds the \
 runner's own output.",
-    next: None,
+    next: Some("fast-gate check"),
 };
 
 pub const EXIT_DISAGREES: Code = Code {
@@ -105,7 +105,7 @@ pub const EXIT_DISAGREES: Code = Code {
     explain: "The runner exited with a failing status while every case in its report passed. Something \
 failed outside the cases, such as a crash after the report or a leaked process, so the run cannot be \
 judged a pass.",
-    next: None,
+    next: Some("fast-gate run --max-output 100"),
 };
 
 pub const UNJUDGED: Code = Code {
@@ -115,7 +115,7 @@ pub const UNJUDGED: Code = Code {
     explain: "The case's own time was over its budget, but the machine was over-full while it ran, so \
 the load, not the test, may be slow. The case is neither passed nor failed. Run it again when the \
 machine is quieter.",
-    next: None,
+    next: Some("fast-gate times --slowest 10"),
 };
 
 pub const CANNOT_START: Code = Code {
@@ -124,7 +124,7 @@ pub const CANNOT_START: Code = Code {
     title: "a runner's program could not be started",
     explain: "fast-gate could not start the target's program, its `wrap` prefix, or the runner's tool, \
 such as `cargo-nextest`. Install the tool the project pins, for example with `mise install`.",
-    next: None,
+    next: Some("mise install"),
 };
 
 pub const STEP_FAILED: Code = Code {
@@ -133,7 +133,7 @@ pub const STEP_FAILED: Code = Code {
     title: "a step failed, so the targets that need it did not run",
     explain: "A `[step.<name>]` ended with a failing status. The targets that need it read what it makes, \
 so they were not run, and nothing is known about them. The step's log holds its output.",
-    next: None,
+    next: Some("fast-gate config show"),
 };
 
 pub const NOTHING_TO_CHECK: Code = Code {
@@ -151,7 +151,7 @@ pub const INTERRUPTED: Code = Code {
     title: "the run stopped before every case ended",
     explain: "The run was stopped, or a target's process tree was killed at its time cap, before every \
 selected case reported. The cases that ended keep their results; the rest are not run.",
-    next: None,
+    next: Some("fast-gate home status"),
 };
 
 pub const NO_QUEUE: Code = Code {
@@ -161,7 +161,7 @@ pub const NO_QUEUE: Code = Code {
     explain: "No machine queue is wired in yet, so the run reserved nothing and sized its width from the \
 machine's own thread count. Other runs on the machine may slow it. This is a warning; it never changes \
 the exit code.",
-    next: None,
+    next: Some("fast-gate home status"),
 };
 
 pub const UNKNOWN_TARGET: Code = Code {
@@ -180,7 +180,7 @@ pub const FILTER_MATCHES_NOTHING: Code = Code {
     explain: "`--filter <text>` keeps the cases whose name holds the text. It matched none of the target's \
 cases, at the grain its runner lists them, so the run would check nothing. The message lists the closest \
 case names.",
-    next: None,
+    next: Some("fast-gate times --slowest 50"),
 };
 
 pub const NEXTEST_CONFIG: Code = Code {

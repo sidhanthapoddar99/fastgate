@@ -158,11 +158,19 @@ mod tests {
         for (i, secs) in [5u64, 7, 6].into_iter().enumerate() {
             let at = i64::try_from(i).expect("small");
             let cases = [case("slow", 100 * secs), case("fast", 1)];
-            record(&mut store, &run(&format!("r{i}"), at), &[target(secs)], &cases, 2)
-                .expect("record");
+            record(
+                &mut store,
+                &run(&format!("r{i}"), at),
+                &[target(secs)],
+                &cases,
+                2,
+            )
+            .expect("record");
         }
         let reader = Reader::open(&path, MIGRATIONS).expect("reader");
-        let st = target_stats(&reader, "p", "t").expect("stats").expect("some");
+        let st = target_stats(&reader, "p", "t")
+            .expect("stats")
+            .expect("some");
         assert_eq!(st.runs, 2, "pruned to the last two runs");
         assert_eq!(st.last_ms, 6000.0);
         assert_eq!(st.previous_ms, Some(7000.0));
