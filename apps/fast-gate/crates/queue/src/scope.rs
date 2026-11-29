@@ -28,6 +28,8 @@ pub fn weight(class: crate::model::Class) -> u32 {
 
 /// The start of every unit name fast-gate makes.
 const PREFIX: &str = "fastgate_";
+/// Start monitoring a test's own descendants before the default global 60% threshold.
+const OOMD_PRESSURE: &str = "40%";
 
 /// A run's slice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,7 +96,14 @@ impl Slice {
             .arg("--expand-environment=no")
             .arg(format!("--slice={}", self.name))
             .arg(format!("--unit={}", self.scope))
-            .args(["-p", "MemorySwapMax=0", "-p", "TimeoutStopSec=10s"]);
+            .args([
+                "-p",
+                "MemorySwapMax=0",
+                "-p",
+                "TimeoutStopSec=10s",
+                "-p",
+                "OOMPolicy=kill",
+            ]);
         if let Some(bytes) = memory_max {
             cmd.arg("-p").arg(format!("MemoryMax={bytes}"));
         }
@@ -124,6 +133,7 @@ impl Slice {
         let dir = self.dir();
         let property = format!("MemoryMax={bytes}");
         let high = format!("MemoryHigh={}", high_for(bytes));
+        let pressure = format!("ManagedOOMMemoryPressureLimit={OOMD_PRESSURE}");
         if !quiet(user_command("systemctl").args([
             "--user",
             "set-property",
@@ -132,9 +142,12 @@ impl Slice {
             &property,
             &high,
             "MemorySwapMax=0",
+            "MemoryAccounting=yes",
+            "ManagedOOMMemoryPressure=kill",
+            &pressure,
         ])) {
             return Err(format!(
-                "systemd did not cap {} at {bytes} bytes",
+                "systemd did not configure the memory cap and oomd policy for {} at {bytes} bytes",
                 self.name
             ));
         }
@@ -422,6 +435,41 @@ mod tests {
         let high = high.expect("kernel throttle limit");
         assert!((cap * 89 / 100..cap).contains(&high), "{high}");
         assert_eq!(swap.expect("kernel swap cap"), 0);
+    }
+
+    #[test]
+    fn oomd_monitors_the_owned_slice_at_the_configured_threshold() {
+        assert!(available(), "the test needs the user manager");
+        let slice = Slice::for_run(&RunId::generate());
+        let configured = slice.cap(64 << 20);
+        let output = user_command("systemctl")
+            .args([
+                "--user",
+                "show",
+                "-p",
+                "ManagedOOMMemoryPressure",
+                "-p",
+                "ManagedOOMMemoryPressureLimit",
+                &slice.name,
+            ])
+            .output();
+        slice.stop();
+        configured.expect("the pressure policy was installed");
+        let output = output.expect("query the unit");
+        assert!(output.status.success(), "{output:?}");
+        let output = String::from_utf8(output.stdout).expect("properties");
+        assert!(
+            output
+                .lines()
+                .any(|line| line == "ManagedOOMMemoryPressure=kill"),
+            "{output}"
+        );
+        assert!(
+            output
+                .lines()
+                .any(|line| line == "ManagedOOMMemoryPressureLimit=40%"),
+            "{output}"
+        );
     }
 
     #[test]

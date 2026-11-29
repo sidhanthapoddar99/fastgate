@@ -215,6 +215,8 @@ impl Slice {
             "--scope".into(),
             "--quiet".into(),
             "--collect".into(),
+            "-p".into(),
+            "OOMPolicy=kill".into(),
             "--expand-environment=no".into(),
             format!("--unit={unit}_{n}"),
             format!("--slice={}", self.name),
