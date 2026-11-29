@@ -105,7 +105,9 @@ fn listing_the_queue_creates_nothing() {
     let doc: serde_json::Value =
         serde_json::from_slice(&s.run(&["queue", "--json"]).stdout).expect("one document");
     assert_eq!(doc["queue"]["running"], serde_json::json!([]));
-    assert!(doc["queue"]["machine"]["threads"].as_u64() > Some(0));
+    let own = fast_gate_queue::machine::own_threads().expect("fixture affinity");
+    assert_eq!(doc["queue"]["machine"]["threads"], own);
+    assert_eq!(doc["queue"]["machine"]["busy_threads"], 0.0);
     let made = s.run(&["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"]);
     assert_eq!(code(&made), 0, "{}", stderr(&made));
     assert!(queue.join("v1/leases").is_dir(), "a run makes the queue");

@@ -9,7 +9,8 @@ pub mod fixture;
 use serde_json::Value;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
@@ -63,6 +64,42 @@ impl Sample {
         cmd.current_dir(self.dir.path())
             .env("FASTGATE_HOME", self.home.path().join("fastgate"));
         cmd
+    }
+
+    /// Observe the fixture's private lease before starting a producer deadline.
+    pub fn await_admission(&self, child: &mut Child) -> Instant {
+        let leases = self.runtime().join("fastgate/queue/v1/leases");
+        let suffix = format!("-{}.json", child.id());
+        loop {
+            if std::fs::read_dir(&leases)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().ends_with(&suffix))
+            {
+                return Instant::now();
+            }
+            if let Some(status) = child.try_wait().expect("fixture status") {
+                panic!("fixture exited with {status} before admission");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    pub fn timed_run(&self, args: &[&str], env: &[(&str, &str)]) -> (Output, Duration) {
+        let mut child = self
+            .command()
+            .args(args)
+            .envs(env.iter().copied())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("fixture starts");
+        let admitted = self.await_admission(&mut child);
+        (
+            child.wait_with_output().expect("fixture ends"),
+            admitted.elapsed(),
+        )
     }
 
     /// Runs in `dir`, which may be a folder below the project, with this sample's homes.

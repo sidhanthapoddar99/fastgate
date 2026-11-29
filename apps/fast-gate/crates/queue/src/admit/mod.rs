@@ -61,6 +61,28 @@ pub enum Probe {
     Fixed(Machine),
 }
 
+impl Probe {
+    pub(crate) fn configured() -> Self {
+        #[cfg(feature = "test-machine")]
+        if std::env::var_os(crate::store::PRIVATE_QUEUE_ENV)
+            .is_some_and(|value| value == "1" || std::path::Path::new(&value).is_absolute())
+            && std::env::var_os("FG_TEST_LIVE_MACHINE").is_none()
+        {
+            let threads = std::thread::available_parallelism()
+                .map_or(1, |count| u32::try_from(count.get()).unwrap_or(u32::MAX));
+            return Self::Fixed(Machine::fixed(threads, 128 << 30, 128 << 30));
+        }
+        Self::Live
+    }
+
+    pub(crate) fn read(&self) -> fast_gate_diag::Result<Machine> {
+        match self {
+            Self::Live => machine::probe(),
+            Self::Fixed(machine) => Ok(machine.clone()),
+        }
+    }
+}
+
 /// The machine queue in one home, with the global config's limits.
 #[derive(Debug, Clone)]
 pub struct Queue {
@@ -90,23 +112,29 @@ enum Step {
 
 impl Queue {
     pub fn new(store: Store, limits: Limits) -> Self {
+        let probe = Probe::configured();
+        // Private CLI fixtures freeze the host snapshot but still exercise the caller's
+        // real cgroup limits. Library fixtures can replace these paths with their own.
+        let cgroups = match probe {
+            Probe::Fixed(_) => machine::cgroup::own()
+                .map(|dir| machine::cgroup::ancestors(&dir))
+                .unwrap_or_default(),
+            Probe::Live => Vec::new(),
+        };
         Self {
             store,
             limits,
-            probe: Probe::Live,
+            probe,
             launcher: None,
             meminfo: machine::MEMINFO.into(),
             scopes: true,
-            cgroups: Vec::new(),
+            cgroups,
         }
     }
 
     /// The machine's state now.
     pub fn machine(&self) -> fast_gate_diag::Result<Machine> {
-        match &self.probe {
-            Probe::Live => machine::probe(),
-            Probe::Fixed(m) => Ok(m.clone()),
-        }
+        self.probe.read()
     }
 
     /// The machine now, with the CPU it kept busy over the last window, and each lease's own CPU

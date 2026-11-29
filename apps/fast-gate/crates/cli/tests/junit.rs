@@ -5,21 +5,27 @@ mod common;
 
 use common::{Sample, code, stdout};
 use serde_json::Value;
+use std::time::Duration;
 
 /// Runs one command target whose shell script is `script`, and returns the run's document.
 fn run(s: &Sample, script: &str) -> (Value, i32) {
-    run_with(s, script, "")
+    let (doc, exit, _) = run_with(s, script, "");
+    (doc, exit)
 }
 
-fn run_with(s: &Sample, script: &str, keys: &str) -> (Value, i32) {
+fn run_with(s: &Sample, script: &str, keys: &str) -> (Value, i32, Duration) {
     let path = s.dir.path().join("junit.toml");
     let text = format!(
         "[target.j]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{}\"]\njunit = true\nbudget = \"30s\"\n{keys}",
         script.replace('\\', "\\\\").replace('"', "\\\"")
     );
     std::fs::write(&path, text).expect("write");
-    let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
-    (doc, code(&out))
+    let (out, took) = s.timed_run(
+        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
+        &[],
+    );
+    let doc = serde_json::from_slice(&out.stdout).expect("run document");
+    (doc, code(&out), took)
 }
 
 fn report(cases: &str) -> String {
@@ -116,16 +122,15 @@ fn a_report_case_can_never_be_taken_for_the_whole_command() {
 #[test]
 fn a_command_stopped_at_its_timeout_is_never_green_whatever_its_report_says() {
     let s = Sample::new();
-    let started = std::time::Instant::now();
     let script = format!(
         "{}; sleep 30",
         report("<testcase name=\"a\" time=\"0.01\"/>")
     );
-    let (doc, exit) = run_with(&s, &script, "timeout = \"500ms\"\n");
+    let (doc, exit, took) = run_with(&s, &script, "timeout = \"500ms\"\n");
     assert_eq!(exit, 3, "{doc}");
     assert_ne!(doc["targets"][0]["status"], "passed");
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(20),
+        took < Duration::from_secs(20),
         "the timeout did not stop it"
     );
 }

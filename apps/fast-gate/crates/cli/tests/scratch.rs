@@ -58,7 +58,7 @@ fn recover(guard: &str) {
         .stderr(std::fs::File::create(&stderr).expect("capture stderr"))
         .spawn()
         .expect("run");
-    let started = Instant::now();
+    let started = s.await_admission(&mut child);
     let marker = loop {
         if let Ok(mark) = std::fs::read_to_string(&marker)
             && mark.lines().count() == 2
