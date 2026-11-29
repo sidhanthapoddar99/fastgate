@@ -108,7 +108,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     let layers = gather(options, &root, &file, &mut found);
     let warnings = found.warnings;
     let (tree, project, config) = check_and_resolve(&layers, found.faults)
-        .map_err(|faults| with_warnings(faults, &warnings))?;
+        .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
     Ok(Loaded {
         root,
         file,
@@ -196,6 +196,18 @@ fn add_new(all: &mut Vec<Diagnostic>, more: Vec<Diagnostic>) {
             all.push(d);
         }
     }
+}
+
+/// Paths in faults are relative to the project root, so the first fault names the root once,
+/// and the path can be opened from any folder.
+fn with_root(mut faults: Vec<Diagnostic>, root: &Path) -> Vec<Diagnostic> {
+    if let Some(first) = faults.first_mut() {
+        *first = first.clone().note(format!(
+            "paths are relative to the project root {}",
+            root.display()
+        ));
+    }
+    faults
 }
 
 fn with_warnings(mut faults: Vec<Diagnostic>, warnings: &[Diagnostic]) -> Vec<Diagnostic> {

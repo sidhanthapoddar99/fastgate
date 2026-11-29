@@ -96,7 +96,7 @@ fn a_key_in_two_project_files_and_project_in_an_include_are_errors() {
         (loc.file.as_path(), loc.line),
         (Path::new("more.toml"), Some(2))
     );
-    assert_eq!(err[0].notes, ["first set at fast-gate.toml:4:8"]);
+    assert_eq!(err[0].notes[0], "first set at fast-gate.toml:4:8");
 }
 
 #[test]
