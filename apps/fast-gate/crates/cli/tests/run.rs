@@ -364,3 +364,18 @@ fn guard_options_cannot_be_taken_from_the_configured_executable() {
     let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 3, "{doc}");
 }
+
+#[test]
+fn an_invalid_utf8_guard_value_is_a_usage_error() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = Sample::new();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+        .args(["run", "--json"])
+        .current_dir(s.dir.path())
+        .env("FASTGATE_HOME", s.home.path().join("fastgate"))
+        .env("FASTGATE_GUARD", std::ffi::OsStr::from_bytes(b"off\xff"))
+        .output()
+        .expect("run");
+    assert_eq!(code(&out), 2, "{}", stdout(&out));
+    assert!(stdout(&out).contains("FG6032"));
+}

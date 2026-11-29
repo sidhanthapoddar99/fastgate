@@ -238,16 +238,24 @@ impl NextestRunner<'_> {
             .iter()
             .filter(|(id, _)| args::priority_expr(id).is_some())
             .count();
-        let mut rejected_priority = false;
+        let rejected_priority = std::cell::Cell::new(false);
+        let observe_refusal = |line: &str| {
+            if priority_rejection(line, ctx.root, &files.tool_config, priority_count) {
+                rejected_priority.set(true);
+            }
+        };
         let ended = ctx.launcher.run_observed(
             &sh(&files.run_script),
             &env,
             ctx.target_cap(),
-            &mut |line| take_line(ctx, &mut stream, sink, line),
             &mut |line| {
-                rejected_priority |=
-                    priority_rejection(line, ctx.root, &files.tool_config, priority_count);
+                let ordinary = take_line(ctx, &mut stream, sink, line);
+                if ordinary {
+                    observe_refusal(line);
+                }
+                ordinary
             },
+            &mut |line| observe_refusal(line),
         );
         let frozen = ctx.launcher.freeze().map_err(|d| *d);
         let ended = ended?;
@@ -264,7 +272,7 @@ impl NextestRunner<'_> {
             stream,
             report,
             tool,
-            refused_priority: rejected_priority,
+            refused_priority: rejected_priority.get(),
             frozen,
         })
     }

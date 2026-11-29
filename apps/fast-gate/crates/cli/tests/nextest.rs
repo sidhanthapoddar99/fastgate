@@ -89,7 +89,8 @@ fn every_case_keeps_its_own_binary_and_a_second_run_with_priorities_passes() {
 
 /// A folder holding a `cargo` that refuses, as nextest refuses a config, any run whose tool config
 /// holds a priority, and runs the real `cargo` otherwise.
-fn refusing_priorities(folder: &std::path::Path) -> String {
+fn refusing_priorities(folder: &std::path::Path, merge: bool) -> String {
+    let redirect = if merge { "" } else { " >&2" };
     let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|d| d.join("cargo"))
         .find(|p| p.is_file())
@@ -97,7 +98,7 @@ fn refusing_priorities(folder: &std::path::Path) -> String {
     let bin = folder.join("bin");
     std::fs::create_dir_all(&bin).expect("mkdir");
     let script = format!(
-        "#!/bin/sh\nprev=\nfor a in \"$@\"; do\n  if [ \"$prev\" = --tool-config-file ] && grep -q '^priority' \"${{a#*:}}\"; then\n    echo \"error: for config file \\`${{a#*:}}\\` provided by tool \\`fast-gate\\`, failed to parse profile.fast-gate.overrides at index 0\" >&2; exit 96\n  fi\n  prev=$a\ndone\nexec '{}' \"$@\"\n",
+        "#!/bin/sh\nprev=\nfor a in \"$@\"; do\n  if [ \"$prev\" = --tool-config-file ] && grep -q '^priority' \"${{a#*:}}\"; then\n    echo \"error: for config file \\`${{a#*:}}\\` provided by tool \\`fast-gate\\`, failed to parse profile.fast-gate.overrides at index 0\"{redirect}; exit 96\n  fi\n  prev=$a\ndone\nexec '{}' \"$@\"\n",
         real.display()
     );
     let cargo = bin.join("cargo");
@@ -110,10 +111,19 @@ fn refusing_priorities(folder: &std::path::Path) -> String {
 
 #[test]
 fn a_refused_slow_first_order_warns_and_runs_once_without_it() {
+    assert_priority_retry(false);
+}
+
+#[test]
+fn a_priority_refusal_on_merged_stdout_retries_the_same_way() {
+    assert_priority_retry(true);
+}
+
+fn assert_priority_retry(merge: bool) {
     let dir = fixture::workspace();
     let home = tempfile::tempdir().expect("temp");
     let tools = tempfile::tempdir().expect("temp");
-    let path = refusing_priorities(tools.path());
+    let path = refusing_priorities(tools.path(), merge);
     let first = fixture::run(
         &dir,
         home.path(),

@@ -5,15 +5,21 @@
 use std::path::{Component, Path, PathBuf};
 use toml::Value;
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Discovery {
+    Unreadable(String),
+    Invalid(String),
+}
+
 /// The Cargo workspace root of the package or workspace at `manifest`, a path under `root`: the
 /// manifest's own folder when it declares `[workspace]`, the folder its `package.workspace` names,
 /// else the nearest folder above with a `Cargo.toml` that declares `[workspace]` and does not
 /// exclude it, else the manifest's own folder.
-pub fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, String> {
+pub fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, Discovery> {
     let manifest = normal(&root.join(manifest));
     let own = manifest
         .parent()
-        .ok_or_else(|| format!("{} has no folder", manifest.display()))?
+        .ok_or_else(|| Discovery::Invalid(format!("{} has no folder", manifest.display())))?
         .to_path_buf();
     let doc = read(&manifest)?;
     if doc.get("workspace").is_some() {
@@ -45,7 +51,7 @@ pub fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, String> {
 }
 
 /// The nextest config at the workspace root of `manifest`, when there is one.
-pub fn config_for(root: &Path, manifest: &str) -> Result<Option<PathBuf>, String> {
+pub fn config_for(root: &Path, manifest: &str) -> Result<Option<PathBuf>, Discovery> {
     let folder = root_of(root, manifest)?.join(".config");
     if !entry_is(&folder, "directory", |m| m.is_dir())? {
         return Ok(None);
@@ -58,7 +64,7 @@ pub fn config_for(root: &Path, manifest: &str) -> Result<Option<PathBuf>, String
 /// else in its place, a link whose target cannot be reached, or a path that cannot be looked at
 /// is an error, never taken for absence, because nextest would then run with settings nobody
 /// checked.
-fn is_file(path: &Path) -> Result<bool, String> {
+fn is_file(path: &Path) -> Result<bool, Discovery> {
     entry_is(path, "file", |m| m.is_file())
 }
 
@@ -66,26 +72,40 @@ fn entry_is(
     path: &Path,
     kind: &str,
     valid: impl FnOnce(&std::fs::Metadata) -> bool,
-) -> Result<bool, String> {
+) -> Result<bool, Discovery> {
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(format!("{} could not be looked at: {e}", path.display())),
+        Err(e) => {
+            return Err(Discovery::Unreadable(format!(
+                "{} could not be looked at: {e}",
+                path.display()
+            )));
+        }
         Ok(_) => {}
     }
     match std::fs::metadata(path) {
         Ok(m) if valid(&m) => Ok(true),
-        Ok(_) => Err(format!("{} is there but is not a {kind}", path.display())),
-        Err(e) => Err(format!(
+        Ok(_) => Err(Discovery::Unreadable(format!(
+            "{} is there but is not a {kind}",
+            path.display()
+        ))),
+        Err(e) => Err(Discovery::Unreadable(format!(
             "{} is there, but what it names could not be reached: {e}",
             path.display()
-        )),
+        ))),
     }
 }
 
-fn read(path: &Path) -> Result<Value, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    toml::from_str(&text)
-        .map_err(|e| format!("{} is not valid TOML: {}", path.display(), e.message()))
+fn read(path: &Path) -> Result<Value, Discovery> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| Discovery::Unreadable(format!("{}: {e}", path.display())))?;
+    toml::from_str(&text).map_err(|e| {
+        Discovery::Invalid(format!(
+            "{} is not valid TOML: {}",
+            path.display(),
+            e.message()
+        ))
+    })
 }
 
 /// Whether the workspace at `dir` lists `package` under `exclude`.

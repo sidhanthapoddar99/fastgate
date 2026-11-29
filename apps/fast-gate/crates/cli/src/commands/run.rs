@@ -146,7 +146,7 @@ fn case_args() -> Vec<Arg> {
 }
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
-    let guard = Guard::parse(std::env::var(GUARD_ENV).ok().as_deref())?;
+    let guard = Guard::from_env()?;
     let loaded = selection::load(m)?;
     let picked = runview::pick(&loaded, m)?;
     let filter = filter_of(m);

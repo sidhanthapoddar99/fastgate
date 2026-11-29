@@ -9,10 +9,25 @@ mod stat_tests {
     }
 
     #[test]
+    fn a_non_utf8_command_name_does_not_hide_process_identity() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("stat");
+        let mut line = stat("123 (x) S 7 99").into_bytes();
+        line[5] = 0xff;
+        std::fs::write(&path, line).expect("stat");
+        let process = read_stat(&path).expect("decodable fields").expect("live");
+        assert_eq!((process.parent, process.group), (7, 99));
+    }
+
+    #[test]
     fn a_stat_line_with_spaces_and_parens_in_its_name_parses() {
-        let p = parse_stat(&stat("123 (a (b) c) S 7 99")).expect("parses");
+        let p = parse_stat(stat("123 (a (b) c) S 7 99").as_bytes()).expect("parses");
         assert_eq!((p.parent, p.group, p.zombie), (7, 99, false));
-        assert!(parse_stat(&stat("123 (x) Z 1 5")).expect("parses").zombie);
+        assert!(
+            parse_stat(stat("123 (x) Z 1 5").as_bytes())
+                .expect("parses")
+                .zombie
+        );
     }
 
     #[test]

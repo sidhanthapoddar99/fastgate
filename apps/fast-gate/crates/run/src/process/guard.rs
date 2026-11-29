@@ -23,6 +23,18 @@ pub enum Guard {
 }
 
 impl Guard {
+    /// A present operating-system value must be valid text before it can select a guard.
+    pub fn from_env() -> fast_gate_diag::Result<Self> {
+        match std::env::var(GUARD_ENV) {
+            Ok(value) => Self::parse(Some(&value)),
+            Err(std::env::VarError::NotPresent) => Self::parse(None),
+            Err(std::env::VarError::NotUnicode(_)) => Err(Box::new(Diagnostic::error(
+                &code::BAD_GUARD,
+                format!("{GUARD_ENV} is not UTF-8; it takes `required` or `off`"),
+            ))),
+        }
+    }
+
     /// The setting from the variable's value; unset or empty is `required`.
     pub fn parse(value: Option<&str>) -> fast_gate_diag::Result<Self> {
         match value.map(str::trim) {

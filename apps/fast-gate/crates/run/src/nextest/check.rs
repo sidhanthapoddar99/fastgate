@@ -45,7 +45,7 @@ pub fn targets(root: &Path, runs: &BTreeMap<String, Run>) -> Vec<Diagnostic> {
                 };
             }
             Ok(None) => {}
-            Err(why) => out.push(observation(&root.join(&n.manifest), why)),
+            Err(why) => out.push(discovery_fault(&root.join(&n.manifest), why)),
         }
     }
     out.extend(configs.iter().flat_map(|(path, cap)| check(path, *cap)));
@@ -57,7 +57,7 @@ pub fn targets(root: &Path, runs: &BTreeMap<String, Run>) -> Vec<Diagnostic> {
 /// the file, so it runs with exactly the settings that were checked.
 pub fn for_run(root: &Path, manifest: &str, run: &Run) -> Result<Option<String>, Box<Diagnostic>> {
     let path = workspace::config_for(root, manifest)
-        .map_err(|why| Box::new(observation(&root.join(manifest), why)))?;
+        .map_err(|why| Box::new(discovery_fault(&root.join(manifest), why)))?;
     let Some(path) = path else {
         return Ok(None);
     };
@@ -72,6 +72,13 @@ pub fn for_run(root: &Path, manifest: &str, run: &Run) -> Result<Option<String>,
                 faults.fold(first.next("fast-gate check"), |d, f| d.note(f.cause)),
             ))
         }
+    }
+}
+
+fn discovery_fault(path: &Path, why: workspace::Discovery) -> Diagnostic {
+    match why {
+        workspace::Discovery::Unreadable(why) => observation(path, why),
+        workspace::Discovery::Invalid(why) => fault(path, why),
     }
 }
 
@@ -287,6 +294,22 @@ slow-timeout = "10m"
             needs: Vec::new(),
             timeout: fast_gate_config::DEFAULT_TIMEOUT,
         }
+    }
+
+    #[test]
+    fn a_malformed_manifest_is_a_config_error_but_an_unreadable_one_is_not_run() {
+        let dir = tempfile::tempdir().expect("temp");
+        let manifest = dir.path().join("Cargo.toml");
+        let run = nextest("Cargo.toml", 2);
+        std::fs::write(&manifest, "[package").expect("malformed manifest");
+        let invalid = for_run(dir.path(), "Cargo.toml", &run).expect_err("invalid");
+        assert_eq!(invalid.exit_code(), 2);
+        let runs = BTreeMap::from([("rust".into(), run.clone())]);
+        assert_eq!(fast_gate_diag::exit_code(&targets(dir.path(), &runs)), 2);
+        std::fs::remove_file(manifest).expect("remove fixture manifest");
+        let unreadable = for_run(dir.path(), "Cargo.toml", &run).expect_err("missing manifest");
+        assert_eq!(unreadable.exit_code(), 3);
+        assert_eq!(fast_gate_diag::exit_code(&targets(dir.path(), &runs)), 3);
     }
 
     #[test]

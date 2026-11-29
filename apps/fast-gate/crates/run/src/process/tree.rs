@@ -297,10 +297,10 @@ fn threads_run(dir: &std::path::Path) -> Result<bool, String> {
 
 /// One process's or thread's stat, `None` when it has already ended.
 fn read_stat(path: &std::path::Path) -> Result<Option<Proc>, String> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => parse_stat(&text)
+    match std::fs::read(path) {
+        Ok(bytes) => parse_stat(&bytes)
             .map(Some)
-            .ok_or_else(|| format!("{} could not be read: {text:?}", path.display())),
+            .ok_or_else(|| format!("{} has malformed process fields", path.display())),
         Err(e) if gone(&e) => Ok(None),
         Err(e) => Err(format!("{} could not be read: {e}", path.display())),
     }
@@ -315,8 +315,9 @@ fn gone(e: &std::io::Error) -> bool {
 
 /// The fields after the command name, which may hold spaces and parentheses, so the text is cut at
 /// the last `)`: state, parent, process group.
-fn parse_stat(text: &str) -> Option<Proc> {
-    let rest = &text[text.rfind(')')? + 1..];
+fn parse_stat(bytes: &[u8]) -> Option<Proc> {
+    let end = bytes.iter().rposition(|b| *b == b')')?;
+    let rest = std::str::from_utf8(&bytes[end + 1..]).ok()?;
     let mut f = rest.split_whitespace();
     let state = f.next()?;
     Some(Proc {
