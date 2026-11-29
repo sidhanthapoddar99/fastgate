@@ -20,5 +20,9 @@ commands! {
     help,
     explain,
     schema,
+    check,
+    config,
     home,
 }
+
+mod load_args;

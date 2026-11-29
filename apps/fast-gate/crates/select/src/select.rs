@@ -305,10 +305,12 @@ fn split_covered(
         if let Some(known) = memo.get(name) {
             return known.clone();
         }
-        let by = model.targets[name].covered_by.iter().find(|by| {
-            picked.contains_key(by.as_str()) && covering(model, by, picked, memo).is_none()
-        });
-        let by = by.cloned();
+        let by = model.targets[name]
+            .covered_by
+            .iter()
+            .map(|n| n.name.as_str())
+            .find(|by| picked.contains_key(*by) && covering(model, by, picked, memo).is_none());
+        let by = by.map(String::from);
         memo.insert(name.to_string(), by.clone());
         by
     }

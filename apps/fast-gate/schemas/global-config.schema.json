@@ -1,0 +1,45 @@
+{
+  "$defs": {
+    "Defaults": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "default": "30s",
+          "description": "The time budget of one test in the fast tier: whole numbers above zero with units `h`,\n`m`, `s` and `ms`, each once, largest first, such as `30s` or `1m30s`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
+          "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/Tier",
+          "default": "fast",
+          "description": "The tier a target runs in when it sets none."
+        }
+      },
+      "type": "object"
+    },
+    "Tier": {
+      "description": "The tier a target runs in.",
+      "enum": [
+        "fast",
+        "heavy"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`~/.fastgate/config.toml`, or `$FASTGATE_HOME/config.toml`. It holds only the sections whose\nowners exist in this version; any other section is an unknown key.",
+  "properties": {
+    "defaults": {
+      "$ref": "#/$defs/Defaults",
+      "default": {
+        "budget": "30s",
+        "tier": "fast"
+      },
+      "description": "This machine's defaults for every project. A project's own `[defaults]` win over them."
+    }
+  },
+  "title": "fast-gate global config",
+  "type": "object"
+}

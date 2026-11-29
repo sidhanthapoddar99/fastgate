@@ -1,0 +1,165 @@
+//! Which layer wins: the global config, the project files, variables and flags, and that an
+//! override never hides a bad value below it.
+
+mod common;
+
+use common::*;
+use fast_gate_config::LayerKind;
+use fast_gate_select::Tier;
+
+#[test]
+fn each_layer_wins_over_the_one_below() {
+    let project = format!("[defaults]\nbudget = \"2s\"\n{TARGET}");
+    let s = Setup::new(
+        &[
+            ("fast-gate.toml", &project),
+            (
+                "fast-gate.extra.json",
+                "{\"defaults\": {\"budget\": \"3s\"}}",
+            ),
+        ],
+        &[("config.toml", "[defaults]\nbudget = \"1s\"\n")],
+    );
+    let env = [("FASTGATE_BUDGET", "4s")];
+    assert_budget(&s, &env, &[("defaults.budget", "5s")], 5, "flag --budget");
+    assert_budget(&s, &env, &[], 4, "env FASTGATE_BUDGET");
+    assert_budget(&s, &[], &[], 3, "fast-gate.extra.json:1:25");
+    std::fs::remove_file(s.project.path().join("fast-gate.extra.json")).expect("rm");
+    assert_budget(&s, &[], &[], 2, "fast-gate.toml:2:10");
+    std::fs::write(s.project.path().join("fast-gate.toml"), TARGET).expect("write");
+    assert_budget(&s, &[], &[], 1, "config.toml:2:10");
+    std::fs::remove_file(s.home.path().join("config.toml")).expect("rm");
+    assert_budget(&s, &[], &[], 30, "built-in default");
+    let kinds: Vec<_> = s
+        .load(&[], &[])
+        .expect("loads")
+        .layers
+        .into_iter()
+        .map(|l| l.kind)
+        .collect();
+    assert_eq!(kinds, [LayerKind::Project]);
+}
+
+#[test]
+fn a_global_value_no_layer_overrides_stands_with_its_source() {
+    let s = Setup::new(
+        &[("fast-gate.toml", TARGET)],
+        &[("config.toml", "[defaults]\ntier = \"heavy\"\n")],
+    );
+    let l = s.load(&[], &[]).expect("loads");
+    assert_eq!(l.config.tier, Tier::Heavy);
+    let tier = l.tree.at(&["defaults", "tier"]).expect("tier");
+    assert!(
+        tier.source.to_string().ends_with("config.toml:2:8"),
+        "{}",
+        tier.source
+    );
+}
+
+#[test]
+fn a_bad_value_from_a_variable_names_the_variable() {
+    let s = Setup::new(&[("fast-gate.toml", TARGET)], &[]);
+    let err = s
+        .load(&[("FASTGATE_TIER", "warm")], &[])
+        .expect_err("bad tier");
+    assert_eq!(err[0].code.id, "FG2013");
+    assert!(
+        err[0].cause.contains("env FASTGATE_TIER"),
+        "{}",
+        err[0].cause
+    );
+    assert!(err[0].location.is_none());
+}
+
+#[test]
+fn the_global_config_takes_only_its_own_sections() {
+    let s = Setup::new(
+        &[("fast-gate.toml", TARGET)],
+        &[("config.toml", "[cache]\nmax-size = \"10G\"\n")],
+    );
+    let err = s.load(&[], &[]).expect_err("unknown section");
+    assert_eq!(err[0].code.id, "FG2010");
+    assert_eq!(
+        err[0].location.as_ref().and_then(|l| l.key.as_deref()),
+        Some("cache")
+    );
+    assert!(
+        err[0]
+            .location
+            .as_ref()
+            .is_some_and(|l| l.file.is_absolute())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_global_config_that_cannot_be_looked_up_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Setup::new(
+        &[("fast-gate.toml", TARGET)],
+        &[("config.toml", "[defaults]\n")],
+    );
+    let home = s.home.path();
+    std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let blocked = std::fs::metadata(home.join("config.toml")).is_err();
+    let result = s.load(&[], &[]);
+    std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
+    if !blocked {
+        return; // Running as root: permissions do not stop the lookup.
+    }
+    assert_eq!(result.expect_err("unreadable home")[0].code.id, "FG2002");
+}
+
+#[test]
+fn an_override_does_not_hide_a_bad_value_below_it() {
+    // A bad budget in the global config, and a bad tier in the project file, each under a good
+    // override, still fail, each at its own file.
+    let s = Setup::new(
+        &[(
+            "fast-gate.toml",
+            &format!("[defaults]\ntier = \"warm\"\n{TARGET}"),
+        )],
+        &[("config.toml", "[defaults]\nbudget = \"soon\"\n")],
+    );
+    let err = s
+        .load(&[("FASTGATE_BUDGET", "5s")], &[("defaults.tier", "heavy")])
+        .expect_err("hidden faults");
+    let got: Vec<_> = err
+        .iter()
+        .map(|d| {
+            (
+                d.code.id,
+                d.location.as_ref().map(|l| l.file.display().to_string()),
+            )
+        })
+        .collect();
+    assert!(
+        got.contains(&("FG2013", Some("fast-gate.toml".into()))),
+        "{got:?}"
+    );
+    assert!(
+        got.iter().any(
+            |(c, f)| *c == "FG2014" && f.as_deref().is_some_and(|f| f.ends_with("config.toml"))
+        ),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn a_bad_duration_from_a_variable_or_flag_names_it() {
+    let s = Setup::new(&[("fast-gate.toml", TARGET)], &[]);
+    let err = s
+        .load(&[("FASTGATE_BUDGET", "soon")], &[])
+        .expect_err("var");
+    assert!(
+        err[0].cause.contains("(from env FASTGATE_BUDGET)"),
+        "{}",
+        err[0].cause
+    );
+    let err = s.load(&[], &[("defaults.budget", "0s")]).expect_err("flag");
+    assert!(
+        err[0].cause.contains("(from flag --budget)"),
+        "{}",
+        err[0].cause
+    );
+}

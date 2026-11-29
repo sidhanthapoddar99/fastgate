@@ -4,9 +4,21 @@
 use fast_gate_diag::Location;
 use fast_gate_select::model::Group;
 use fast_gate_select::{
-    Changes, Compiled, GroupEdges, Model, Pattern, Plan, Rule, RuleAction, RuleOrigin,
+    Changes, Compiled, GroupEdges, Model, Name, Pattern, Plan, Rule, RuleAction, RuleOrigin,
     SelectionKind, Target,
 };
+
+/// Names as the loader gives them: each with its own place, `<key>[<index>]`.
+pub fn names(key: &str, names: &[&str]) -> Vec<Name> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| Name {
+            name: (*n).into(),
+            source: Location::file("fast-gate.toml").key(format!("{key}[{i}]")),
+        })
+        .collect()
+}
 
 pub fn pat(glob: &str) -> Pattern {
     Pattern {
@@ -78,9 +90,9 @@ impl M {
                 rung: Default::default(),
                 selection,
                 tier: Default::default(),
-                reaches: reaches.iter().map(|s| s.to_string()).collect(),
+                reaches: names(&format!("target.{name}.reaches"), reaches),
                 reads: reads.iter().map(|g| pat(g)).collect(),
-                covered_by: covered_by.iter().map(|s| s.to_string()).collect(),
+                covered_by: names(&format!("target.{name}.covered-by"), covered_by),
                 description: None,
                 source: Location::file("fast-gate.toml"),
             },
@@ -104,17 +116,17 @@ impl M {
         self
     }
 
-    pub fn reaches(self, name: &str, names: &[&str]) -> Self {
+    pub fn reaches(self, name: &str, list: &[&str]) -> Self {
         self.group(
             name,
-            GroupEdges::Reaches(names.iter().map(|s| s.to_string()).collect()),
+            GroupEdges::Reaches(names(&format!("group.{name}.reaches"), list)),
         )
     }
 
-    pub fn selects(self, name: &str, names: &[&str]) -> Self {
+    pub fn selects(self, name: &str, list: &[&str]) -> Self {
         self.group(
             name,
-            GroupEdges::Selects(names.iter().map(|s| s.to_string()).collect()),
+            GroupEdges::Selects(names(&format!("group.{name}.selects"), list)),
         )
     }
 

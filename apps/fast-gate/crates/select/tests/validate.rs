@@ -30,7 +30,12 @@ fn every_unknown_name_is_reported_with_its_key() {
         .collect();
     assert_eq!(
         keys,
-        ["group.g.reaches", "group.s.selects", "target.t.reaches"]
+        [
+            "group.g.reaches[0]",
+            "group.s.selects[0]",
+            "target.t.reaches[0]"
+        ],
+        "each name is reported at its own place"
     );
 }
 
@@ -55,6 +60,11 @@ fn covered_by_must_name_another_target_without_a_loop() {
         .target_with("a", SelectionKind::Default, &[], &[], &["g", "a"])
         .faults();
     assert_eq!(ids(&faults), ["FG4004", "FG4004"]);
+    let keys: Vec<_> = faults
+        .iter()
+        .filter_map(|d| d.location.as_ref()?.key.clone())
+        .collect();
+    assert_eq!(keys, ["target.a.covered-by[0]", "target.a.covered-by[1]"]);
     let faults = M::new()
         .target_with("a", SelectionKind::Default, &[], &[], &["b"])
         .target_with("b", SelectionKind::Default, &[], &[], &["a"])
@@ -149,7 +159,7 @@ fn a_group_with_work_in_a_selects_list_is_refused_and_an_empty_marker_is_kept() 
     assert_eq!(ids(&faults), ["FG4006"]);
     assert_eq!(
         faults[0].location.as_ref().and_then(|l| l.key.as_deref()),
-        Some("group.scoped.selects")
+        Some("group.scoped.selects[1]")
     );
     assert!(
         faults[0].cause.contains("browser-suites"),

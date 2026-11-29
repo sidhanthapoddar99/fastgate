@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+fast-gate-config.workspace = true
 fast-gate-diag.workspace = true
 fast-gate-home.workspace = true
 serde.workspace = true

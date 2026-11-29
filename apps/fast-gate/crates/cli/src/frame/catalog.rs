@@ -134,7 +134,7 @@ pub fn entry(cmd: &Command, path: &str) -> Entry {
         related: doc
             .map(|d| d.related.iter().map(|r| (*r).to_owned()).collect())
             .unwrap_or_default(),
-        environment: spec.map(|s| s.env.to_vec()).unwrap_or_default(),
+        environment: spec.map(|s| s.env_of(path).to_vec()).unwrap_or_default(),
         exit_codes: exit_pairs(doc),
         flags: cmd
             .get_arguments()

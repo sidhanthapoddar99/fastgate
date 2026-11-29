@@ -4,7 +4,7 @@
 //! that was never compiled.
 
 use crate::matcher::{PatternSet, RuleMatcher};
-use crate::model::{DEFAULT_SET, GroupEdges, Model, RuleAction};
+use crate::model::{DEFAULT_SET, GroupEdges, Model, Name, RuleAction};
 use fast_gate_diag::{Diagnostic, Location, codes};
 use std::collections::BTreeMap;
 
@@ -104,24 +104,17 @@ fn name_refs(model: &Model) -> Vec<NameRef<'_>> {
             });
         }
     }
-    for (group_name, group) in &model.groups {
-        let (kind, names) = match &group.edges {
-            GroupEdges::Reaches(n) => ("reaches", n),
-            GroupEdges::Selects(n) => ("selects", n),
-        };
-        let at = keyed(&group.source, format!("group.{group_name}.{kind}"));
-        refs.extend(names.iter().map(|name| NameRef {
-            name,
-            at: at.clone(),
-        }));
-    }
-    for (target_name, target) in &model.targets {
-        let at = keyed(&target.source, format!("target.{target_name}.reaches"));
-        refs.extend(target.reaches.iter().map(|name| NameRef {
-            name,
-            at: at.clone(),
-        }));
-    }
+    let names = model
+        .groups
+        .values()
+        .flat_map(|g| match &g.edges {
+            GroupEdges::Reaches(n) | GroupEdges::Selects(n) => n.iter(),
+        })
+        .chain(model.targets.values().flat_map(|t| t.reaches.iter()));
+    refs.extend(names.map(|n| NameRef {
+        name: &n.name,
+        at: n.source.clone(),
+    }));
     refs
 }
 
@@ -132,7 +125,7 @@ fn check_selects(model: &Model, faults: &mut Vec<Diagnostic>) {
         let GroupEdges::Selects(picked) = &group.edges else {
             continue;
         };
-        for g in picked {
+        for Name { name: g, source } in picked {
             let Some(inner) = model.groups.get(g) else {
                 continue;
             };
@@ -143,10 +136,14 @@ fn check_selects(model: &Model, faults: &mut Vec<Diagnostic>) {
                         &codes::select::GROUP_IN_SELECTS,
                         format!(
                             "`{name}` selects the group `{g}`, whose {} would be dropped",
-                            names.join(", ")
+                            names
+                                .iter()
+                                .map(|n| n.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
                         ),
                     )
-                    .at(keyed(&group.source, format!("group.{name}.selects"))),
+                    .at(source.clone()),
                 );
             }
         }
@@ -209,8 +206,7 @@ fn declared(model: &Model) -> String {
 /// Each `covered-by` names another target, and the covering relation has no loop.
 fn check_covers(model: &Model, faults: &mut Vec<Diagnostic>) {
     for (name, target) in &model.targets {
-        let at = keyed(&target.source, format!("target.{name}.covered-by"));
-        for by in &target.covered_by {
+        for Name { name: by, source } in &target.covered_by {
             let why = if by == name {
                 Some(format!("`{name}` cannot be covered by itself"))
             } else if !model.targets.contains_key(by) {
@@ -221,7 +217,7 @@ fn check_covers(model: &Model, faults: &mut Vec<Diagnostic>) {
                 None
             };
             if let Some(why) = why {
-                faults.push(Diagnostic::error(&codes::select::BAD_COVER, why).at(at.clone()));
+                faults.push(Diagnostic::error(&codes::select::BAD_COVER, why).at(source.clone()));
             }
         }
     }
@@ -266,7 +262,7 @@ fn cover_cycle(model: &Model) -> Option<Vec<String>> {
         marks.insert(name.to_string(), Mark::Open);
         stack.push(name.to_string());
         let next = model.targets.get(name).map(|t| t.covered_by.as_slice());
-        for by in next.unwrap_or_default() {
+        for by in next.unwrap_or_default().iter().map(|n| n.name.as_str()) {
             if by != name
                 && let Some(c) = visit(model, by, marks, stack)
             {

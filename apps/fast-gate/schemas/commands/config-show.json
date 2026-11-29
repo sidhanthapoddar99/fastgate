@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate config show --json",
+  "description": "Every value set, or with --effective every key in force, with its source.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "enum": [
+            "config show"
+          ]
+        },
+        "root": {
+          "type": "string",
+          "description": "The project root, absolute."
+        },
+        "files": {
+          "type": "array",
+          "description": "Every file layer that set something, lowest first.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "layer": {
+                "enum": [
+                  "global",
+                  "project",
+                  "include",
+                  "extra"
+                ]
+              },
+              "file": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "layer",
+              "file"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "effective": {
+          "type": "boolean",
+          "description": "Whether built-in defaults and inherited values are listed too."
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "The dotted key, such as rule[2].paths."
+              },
+              "value": {
+                "description": "The value in force."
+              },
+              "source": {
+                "$ref": "#/$defs/source"
+              },
+              "from_key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The key this value is taken from when it is not set, such as defaults.tier."
+              },
+              "overrides": {
+                "type": "array",
+                "description": "Lower layers that set this key too, highest first.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "value": {},
+                    "source": {
+                      "$ref": "#/$defs/source"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "source"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "key",
+              "value",
+              "source",
+              "from_key",
+              "overrides"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "root",
+          "files",
+          "effective",
+          "values"
+        ]
+      }
+    }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "source": {
+      "description": "Where a value came from.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "file"
+            },
+            "file": {
+              "type": "string"
+            },
+            "line": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "column": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "kind",
+            "file",
+            "line",
+            "column"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "env"
+            },
+            "var": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "var"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "flag"
+            },
+            "flag": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "flag"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "default"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

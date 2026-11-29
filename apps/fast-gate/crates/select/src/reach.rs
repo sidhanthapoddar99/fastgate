@@ -1,7 +1,7 @@
 //! What one owner reaches: its `reaches` followed until nothing new is added, and the targets a
 //! `selects` group picks directly, each with the shortest chain of steps that got there.
 
-use crate::model::{DEFAULT_SET, GroupEdges, Model, SelectionKind};
+use crate::model::{DEFAULT_SET, GroupEdges, Model, Name, SelectionKind};
 use std::collections::{BTreeMap, VecDeque};
 
 /// The names one owner reaches, each with the one name it was reached from. A chain is every step
@@ -60,10 +60,10 @@ pub fn reach(model: &Model, owner: &str) -> Reach {
         if name == DEFAULT_SET {
             follow.extend(default_targets(model).map(String::from));
         } else if let Some(target) = model.targets.get(&name) {
-            follow.extend(target.reaches.iter().cloned());
+            follow.extend(target.reaches.iter().map(|n| n.name.clone()));
         } else if let Some(group) = model.groups.get(&name) {
             match &group.edges {
-                GroupEdges::Reaches(names) => follow.extend(names.iter().cloned()),
+                GroupEdges::Reaches(names) => follow.extend(names.iter().map(|n| n.name.clone())),
                 GroupEdges::Selects(names) => {
                     for picked in selected_targets(model, names) {
                         out.direct
@@ -85,9 +85,9 @@ pub fn reach(model: &Model, owner: &str) -> Reach {
 
 /// The targets a `selects` list names: each target, and every default target for `@default`. A
 /// group named there is selected directly too, and a group runs nothing, so it adds no target.
-fn selected_targets<'a>(model: &'a Model, names: &'a [String]) -> Vec<&'a str> {
+fn selected_targets<'a>(model: &'a Model, names: &'a [Name]) -> Vec<&'a str> {
     let mut out = Vec::new();
-    for name in names {
+    for Name { name, .. } in names {
         if name == DEFAULT_SET {
             out.extend(default_targets(model));
         } else if model.targets.contains_key(name) {

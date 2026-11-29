@@ -1,0 +1,302 @@
+//! `fast-gate config` and `fast-gate check`, run as the built binary against projects on disk.
+
+use serde_json::Value;
+use std::path::Path;
+use std::process::{Command, Output};
+
+const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+
+/// A project folder and a home folder, so no real global config or variable leaks in.
+struct Project {
+    dir: tempfile::TempDir,
+    home: tempfile::TempDir,
+}
+
+impl Project {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let p = Self {
+            dir: tempfile::tempdir().expect("temp"),
+            home: tempfile::tempdir().expect("temp"),
+        };
+        for (name, text) in files {
+            let path = p.dir.path().join(name);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, text).expect("write");
+        }
+        p
+    }
+
+    fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+            .args(args)
+            .current_dir(self.dir.path())
+            .env_clear()
+            .env("HOME", self.home.path())
+            .envs(env.iter().copied())
+            .output()
+            .expect("the binary runs")
+    }
+
+    fn json(&self, args: &[&str], env: &[(&str, &str)]) -> (Value, Output) {
+        let out = self.run(args, env);
+        let doc = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "stdout is not JSON ({e}): {}",
+                String::from_utf8_lossy(&out.stdout)
+            )
+        });
+        (doc, out)
+    }
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn a_dangling_name_exits_3_as_the_config_topic_says() {
+    let p = Project::new(&[(
+        "fast-gate.toml",
+        &format!("{TARGET}reaches = [\"nothing\"]\n"),
+    )]);
+    let out = p.run(&["check"], &[]);
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    let topic = p.run(&["help", "config-files"], &[]);
+    let topic = String::from_utf8_lossy(&topic.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(topic.contains("A name that refers to nothing"), "{topic}");
+    assert!(topic.contains("exits 3"), "{topic}");
+    assert!(
+        !topic.contains("refers to nothing all fail with exit 2"),
+        "{topic}"
+    );
+}
+
+#[test]
+fn check_exits_3_on_a_clean_config_and_2_on_errors() {
+    // The model's name and glob checks are not wired in yet, so a clean config is not a pass.
+    let p = Project::new(&[("fast-gate.toml", TARGET)]);
+    let out = p.run(&["check"], &[]);
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert!(stderr(&out).contains("error[FG2022]"), "{}", stderr(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("config read: 1 targets"));
+
+    let bad = Project::new(&[(
+        "fast-gate.toml",
+        "[target.t]\nrunner = \"command\"\nownz = []\n",
+    )]);
+    let out = bad.run(&["check"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = stderr(&out);
+    assert!(
+        err.contains("error[FG2010]: unknown key `target.t.ownz`"),
+        "{err}"
+    );
+    assert!(
+        err.contains("  --> fast-gate.toml:3:1 (target.t.ownz)"),
+        "{err}"
+    );
+    assert!(err.contains("did you mean `owns`?"), "{err}");
+
+    let (doc, out) = bad.json(&["check", "--json"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(doc["ok"], false);
+    assert_eq!(doc["diagnostics"][0]["code"], "FG2010");
+    assert_eq!(doc["diagnostics"][0]["location"]["line"], 3);
+}
+
+#[test]
+fn check_with_no_project_file_exits_2() {
+    let p = Project::new(&[]);
+    let out = p.run(&["check"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("FG2001"));
+}
+
+#[test]
+fn check_reports_warnings_beside_the_checks_that_did_not_run() {
+    let p = Project::new(&[(
+        "fast-gate.toml",
+        &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
+    )]);
+    let out = p.run(&["check"], &[]);
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stderr(&out).contains("warning[FG2021]"), "{}", stderr(&out));
+}
+
+#[test]
+fn config_show_names_the_source_of_every_value_in_every_layer() {
+    let p = Project::new(&[
+        (
+            "fast-gate.toml",
+            &format!("[defaults]\nbudget = \"2s\"\n{TARGET}"),
+        ),
+        (
+            "fast-gate.extra.json",
+            "{\"target\": {\"t\": {\"description\": \"x\"}}}",
+        ),
+    ]);
+    std::fs::write(
+        p.home.path().join("config.toml"),
+        "[defaults]\ntier = \"heavy\"\n",
+    )
+    .expect("write");
+    let home = p.home.path().to_string_lossy().into_owned();
+    let env = [("FASTGATE_HOME", home.as_str()), ("FASTGATE_BUDGET", "4s")];
+    let (doc, out) = p.json(&["config", "show", "--json", "--budget", "5s"], &env);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(doc["schema_version"], 1);
+    let values = doc["values"].as_array().expect("values");
+    let by_key = |k: &str| {
+        values
+            .iter()
+            .find(|v| v["key"] == k)
+            .unwrap_or_else(|| panic!("no {k}"))
+    };
+    let budget = by_key("defaults.budget");
+    assert_eq!(budget["value"], "5s");
+    assert_eq!(budget["source"]["kind"], "flag");
+    assert_eq!(budget["overrides"][0]["source"]["var"], "FASTGATE_BUDGET");
+    assert_eq!(budget["overrides"][1]["source"]["line"], 2);
+    let tier = by_key("defaults.tier");
+    assert!(Path::new(tier["source"]["file"].as_str().expect("file")).ends_with("config.toml"));
+    assert_eq!(
+        by_key("target.t.description")["source"]["file"],
+        "fast-gate.extra.json"
+    );
+    for v in values {
+        assert_ne!(v["source"]["kind"], "default", "{v}");
+    }
+    let layers: Vec<_> = doc["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .map(|f| f["layer"].clone())
+        .collect();
+    assert_eq!(layers, ["global", "project", "extra"]);
+}
+
+#[test]
+fn config_show_effective_includes_defaults() {
+    let p = Project::new(&[("fast-gate.toml", TARGET)]);
+    let out = p.run(&["config", "show", "--effective"], &[]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("defaults.budget = \"30s\"  built-in default"),
+        "{text}"
+    );
+    assert!(
+        text.contains("target.t.tier = \"fast\"  from defaults.tier, built-in default"),
+        "{text}"
+    );
+}
+
+#[test]
+fn config_explain_prints_the_key_and_fails_on_an_unknown_one() {
+    let p = Project::new(&[]);
+    let (doc, out) = p.json(&["config", "explain", "defaults.budget", "--json"], &[]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(doc["default"], "30s");
+    assert_eq!(doc["env"], "FASTGATE_BUDGET");
+    let out = p.run(&["config", "explain", "target.x.ownz"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("FG2030"));
+}
+
+#[test]
+fn config_schema_prints_the_committed_schema() {
+    let p = Project::new(&[]);
+    let (doc, out) = p.json(&["config", "schema"], &[]);
+    assert_eq!(out.status.code(), Some(0));
+    let committed: Value =
+        serde_json::from_str(include_str!("../../../schemas/fast-gate.schema.json"))
+            .expect("committed schema");
+    assert_eq!(doc, committed);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_variable_that_is_not_utf8_is_an_error_only_when_fast_gate_reads_it() {
+    use std::os::unix::ffi::OsStrExt;
+    let p = Project::new(&[("fast-gate.toml", TARGET)]);
+    let bad = std::ffi::OsStr::from_bytes(b"\xff");
+    let run = |name: &str| {
+        Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+            .args(["config", "show"])
+            .current_dir(p.dir.path())
+            .env_clear()
+            .env("HOME", p.home.path())
+            .env(name, bad)
+            .output()
+            .expect("the binary runs")
+    };
+    let out = run("SOME_OTHER_VAR");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let out = run("FASTGATE_TIER");
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(stderr(&out).contains("FASTGATE_TIER"), "{}", stderr(&out));
+}
+
+#[test]
+fn an_unknown_fastgate_variable_is_a_warning() {
+    let p = Project::new(&[("fast-gate.toml", TARGET)]);
+    let out = p.run(&["config", "show"], &[("FASTGATE_TEIR", "heavy")]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stderr(&out).contains("warning[FG2023]"), "{}", stderr(&out));
+}
+
+#[test]
+fn the_config_flag_wins_over_its_variable() {
+    let p = Project::new(&[
+        ("fast-gate.toml", TARGET),
+        (
+            "other/fast-gate.toml",
+            "[defaults]\ntier = \"heavy\"\n[target.o]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+        ),
+    ]);
+    let env = [("FASTGATE_CONFIG", "other/fast-gate.toml")];
+    let by_var = p.run(&["--json", "config", "show"], &env);
+    assert!(String::from_utf8_lossy(&by_var.stdout).contains("target.o.runner"));
+    let by_flag = p.run(
+        &["--json", "config", "show", "--config", "fast-gate.toml"],
+        &env,
+    );
+    let text = String::from_utf8_lossy(&by_flag.stdout);
+    assert!(
+        text.contains("target.t.") && !text.contains("target.o."),
+        "{text}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_json_cannot_hold_is_an_error_not_a_panic() {
+    use std::os::unix::ffi::OsStrExt;
+    let p = Project::new(&[]);
+    let dir = p.dir.path().join(std::ffi::OsStr::from_bytes(b"bad\xff"));
+    std::fs::create_dir(&dir).expect("mkdir");
+    std::fs::write(dir.join("fast-gate.toml"), TARGET).expect("write");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+            .args(args)
+            .current_dir(&dir)
+            .env_clear()
+            .env("HOME", p.home.path())
+            .output()
+            .expect("the binary runs")
+    };
+    // Text shows the path with the bad bytes replaced; JSON cannot hold it, so it fails.
+    let text = run(&["config", "show"]);
+    assert_eq!(text.status.code(), Some(0), "{}", stderr(&text));
+    let json = run(&["--json", "config", "show"]);
+    assert_eq!(json.status.code(), Some(3), "{}", stderr(&json));
+    let doc: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON");
+    assert_eq!(
+        doc["diagnostics"][0]["exit_class"], "could-not-run",
+        "{doc}"
+    );
+    assert!(doc.get("root").is_none());
+}
