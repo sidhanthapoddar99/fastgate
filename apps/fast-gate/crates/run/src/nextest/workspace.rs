@@ -30,7 +30,9 @@ pub fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, Discovery> {
         .and_then(|p| p.get("workspace"))
         .and_then(Value::as_str)
     {
-        return Ok(normal(&own.join(named)));
+        let workspace = normal(&own.join(named));
+        read(&workspace.join("Cargo.toml"))?;
+        return Ok(workspace);
     }
     for dir in own.ancestors().skip(1) {
         let candidate = dir.join("Cargo.toml");

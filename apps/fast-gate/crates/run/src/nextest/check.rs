@@ -300,6 +300,28 @@ slow-timeout = "10m"
     }
 
     #[test]
+    fn check_reads_the_explicitly_named_workspace_manifest() {
+        let dir = tempfile::tempdir().expect("temp");
+        let member = dir.path().join("member");
+        let workspace = dir.path().join("workspace");
+        std::fs::create_dir(&member).expect("member folder");
+        std::fs::create_dir(&workspace).expect("workspace folder");
+        std::fs::write(
+            member.join("Cargo.toml"),
+            "[package]\nname='member'\nworkspace='../workspace'\n",
+        )
+        .expect("member manifest");
+        let root_manifest = workspace.join("Cargo.toml");
+        let runs = BTreeMap::from([("rust".into(), nextest("member/Cargo.toml", 2))]);
+        std::fs::write(&root_manifest, "[workspace").expect("invalid root manifest");
+        let found = targets(dir.path(), &runs);
+        assert_eq!(fast_gate_diag::exit_code(&found), 2);
+        assert!(found[0].cause.contains("workspace/Cargo.toml"));
+        std::fs::write(&root_manifest, "[workspace]\n").expect("valid root manifest");
+        assert!(targets(dir.path(), &runs).is_empty());
+    }
+
+    #[test]
     fn a_malformed_manifest_is_a_config_error_but_an_unreadable_one_is_not_run() {
         let dir = tempfile::tempdir().expect("temp");
         let manifest = dir.path().join("Cargo.toml");
