@@ -2,6 +2,7 @@ use super::*;
 use crate::machine::Machine;
 use crate::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Wait};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const GIB: u64 = 1 << 30;
 
@@ -126,7 +127,6 @@ fn takes_over_the_same_elected_group_after_its_supervisor_dies() {
     use std::io::{BufRead, BufReader};
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    use std::time::Duration;
 
     let dir = tempfile::tempdir().expect("fixture");
     let (queue, watch) = queue(dir.path());
@@ -180,12 +180,7 @@ fn takes_over_the_same_elected_group_after_its_supervisor_dies() {
     // Recovery must run even if memory had already recovered. No second victim gets chosen.
     memory(&watch, 100 << 20);
     assert_eq!(store.memory_stop(&older, &watch).expect("takeover"), None);
-    let exited = crate::machine::procs::exited_within(&descendant, Duration::from_secs(2))
-        .expect("wait for pinned descendant");
-    if !exited {
-        let _ = rustix::process::pidfd_send_signal(&descendant, rustix::process::Signal::KILL);
-    }
-    assert!(exited, "the elected orphan was left running");
+    assert_orphan_stopped(&descendant);
     assert!(matches!(store.memory_state().expect("decision"),
         Retirement::Recovering { victim, .. } if victim == newer));
     assert_eq!(store.memory_stop(&older, &watch).expect("finish"), None);
@@ -197,6 +192,15 @@ fn takes_over_the_same_elected_group_after_its_supervisor_dies() {
         std::fs::read_to_string(older_events).expect("survivor"),
         "populated 1\n"
     );
+}
+
+fn assert_orphan_stopped(descendant: &rustix::fd::OwnedFd) {
+    let exited = procs::exited_within(descendant, Duration::from_secs(2))
+        .expect("wait for pinned descendant");
+    if !exited {
+        let _ = rustix::process::pidfd_send_signal(descendant, rustix::process::Signal::KILL);
+    }
+    assert!(exited, "the elected orphan was left running");
 }
 
 #[test]
