@@ -92,10 +92,14 @@ pub fn fast_gate(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -
 /// What the memory guard needs from the caller's environment: the variables that reach the user
 /// systemd manager, and `FASTGATE_GUARD`, which a machine with no user systemd sets to `off`.
 fn guard_env() -> Vec<(&'static str, std::ffi::OsString)> {
-    ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "FASTGATE_GUARD"]
-        .into_iter()
-        .filter_map(|k| std::env::var_os(k).map(|v| (k, v)))
-        .collect()
+    [
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "FASTGATE_GUARD",
+    ]
+    .into_iter()
+    .filter_map(|k| std::env::var_os(k).map(|v| (k, v)))
+    .collect()
 }
 
 /// Whether this machine's tests run with the guard turned off.

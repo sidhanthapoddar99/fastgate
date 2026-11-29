@@ -46,7 +46,9 @@ pub fn unavailable(why: &str) -> Box<Diagnostic> {
 pub fn off_warning() -> Diagnostic {
     Diagnostic::warning(
         &code::NO_GUARD,
-        format!("{GUARD_ENV}=off: children run with no memory guard, and no peak memory is measured"),
+        format!(
+            "{GUARD_ENV}=off: children run with no memory guard, and no peak memory is measured"
+        ),
     )
 }
 
@@ -59,7 +61,7 @@ mod tests {
         assert_eq!(Guard::parse(None).ok(), Some(Guard::Required));
         assert_eq!(Guard::parse(Some("")).ok(), Some(Guard::Required));
         assert_eq!(Guard::parse(Some("off")).ok(), Some(Guard::Off));
-        let bad = Guard::parse(Some("no")).err().expect("an error");
+        let bad = Guard::parse(Some("no")).expect_err("an error");
         assert_eq!(bad.code.id, "FG6032");
     }
 }

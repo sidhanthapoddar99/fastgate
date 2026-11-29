@@ -60,7 +60,12 @@ impl Runner for NextestRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<Executed> {
         let files = Files::in_dir(ctx.dir);
-        for old in [&files.list, &files.version, &files.version_status, &files.junit] {
+        for old in [
+            &files.list,
+            &files.version,
+            &files.version_status,
+            &files.junit,
+        ] {
             let _ = std::fs::remove_file(old);
         }
         let config = args::tool_config(ctx.run.budget, &files.junit, ctx.priorities);
@@ -73,7 +78,11 @@ impl Runner for NextestRunner<'_> {
         let cases = match stream.inventory().filter(|_| ran_out) {
             Some(cases) => cases,
             None if ended.exit == Some(BUILD_FAILED) && !stream.started() => {
-                return Err(failed(ctx, "`cargo nextest run` failed to build", ended.exit));
+                return Err(failed(
+                    ctx,
+                    "`cargo nextest run` failed to build",
+                    ended.exit,
+                ));
             }
             None => self.listed(ctx, &files)?,
         };
@@ -108,29 +117,41 @@ impl NextestRunner<'_> {
         write(&files.run_script, &script::run_script(files, &run))?;
         let env = [(args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned())];
         let mut stream = Stream::default();
-        let ended = ctx.launcher.run(&sh(&files.run_script), &env, None, &mut |line| {
-            if !line.starts_with('{') {
-                return true;
-            }
-            match stream.read(line) {
-                Line::Case(r) => {
-                    sink.case(r);
-                    false
+        let ended = ctx
+            .launcher
+            .run(&sh(&files.run_script), &env, None, &mut |line| {
+                if !line.starts_with('{') {
+                    return true;
                 }
-                Line::Event => false,
-                Line::Other => true,
-            }
-        })?;
+                match stream.read(line) {
+                    Line::Case(r) => {
+                        sink.case(r);
+                        false
+                    }
+                    Line::Event => false,
+                    Line::Other => true,
+                }
+            })?;
         Ok((ended, stream))
     }
 
     /// The cases the target selects, from `cargo nextest list` in a child of its own.
-    fn listed(&self, ctx: &RunCtx<'_>, files: &Files) -> fast_gate_diag::Result<Vec<crate::case::CaseId>> {
+    fn listed(
+        &self,
+        ctx: &RunCtx<'_>,
+        files: &Files,
+    ) -> fast_gate_diag::Result<Vec<crate::case::CaseId>> {
         let list = args::list_command(self.settings, &files.tool_config);
         write(&files.list_script, &script::list_script(files, &list))?;
-        let ended = ctx.launcher.run(&sh(&files.list_script), &[], None, &mut |_| true)?;
+        let ended = ctx
+            .launcher
+            .run(&sh(&files.list_script), &[], None, &mut |_| true)?;
         if ended.exit != Some(0) {
-            return Err(failed(ctx, "`cargo nextest list` failed to build or list", ended.exit));
+            return Err(failed(
+                ctx,
+                "`cargo nextest list` failed to build or list",
+                ended.exit,
+            ));
         }
         let listed = read_list(files).map_err(|e| no_report(ctx, &format!("the list: {e}")))?;
         Ok(listed.selected)

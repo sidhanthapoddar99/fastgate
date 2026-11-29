@@ -63,8 +63,8 @@ impl Stream {
     /// ended, and each named a test program of a known kind. `None` leaves the caller to list the
     /// cases. Whether nextest ran every selected case is the caller's to judge from its exit.
     pub fn inventory(&self) -> Option<Vec<CaseId>> {
-        let whole = !self.suites.is_empty()
-            && self.suites.values().all(|s| !s.open && !s.id.is_empty());
+        let whole =
+            !self.suites.is_empty() && self.suites.values().all(|s| !s.open && !s.id.is_empty());
         whole.then(|| self.cases.clone())
     }
 
@@ -192,8 +192,17 @@ mod tests {
         for l in &lines[6..] {
             s.read(l);
         }
-        let ids: Vec<String> = s.inventory().expect("whole").into_iter().map(|c| c.0).collect();
-        assert_eq!(ids, ["p tests::b", "p tests::a"], "the ignored case is not selected");
+        let ids: Vec<String> = s
+            .inventory()
+            .expect("whole")
+            .into_iter()
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(
+            ids,
+            ["p tests::b", "p tests::a"],
+            "the ignored case is not selected"
+        );
     }
 
     #[test]

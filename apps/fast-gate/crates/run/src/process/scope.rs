@@ -129,7 +129,6 @@ impl Slice {
         self.kill();
         wait(Duration::from_secs(5), || self.retired())
     }
-
 }
 
 /// Stops these slices in one call, so systemd removes their cgroups.
@@ -181,7 +180,9 @@ pub fn available() -> Result<(), String> {
     let has: Vec<&str> = controllers.split_whitespace().collect();
     for need in ["memory", "pids"] {
         if !has.contains(&need) {
-            return Err(format!("the user manager does not delegate the `{need}` controller"));
+            return Err(format!(
+                "the user manager does not delegate the `{need}` controller"
+            ));
         }
     }
     Ok(())

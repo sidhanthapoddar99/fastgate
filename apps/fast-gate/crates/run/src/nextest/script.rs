@@ -100,7 +100,10 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout), "ran\n");
         assert_eq!(out.status.code(), Some(7), "the run's own exit");
         let version = std::fs::read_to_string(&files.version).expect("version");
-        assert_eq!(version, "cargo-nextest 0.9\n", "the version is whole when the script ends");
+        assert_eq!(
+            version, "cargo-nextest 0.9\n",
+            "the version is whole when the script ends"
+        );
         assert_eq!(files.version_failed(), Some(false));
     }
 
@@ -108,8 +111,8 @@ mod tests {
     fn a_missing_tool_shows_in_the_version_status() {
         let dir = tempfile::tempdir().expect("temp");
         let files = Files::in_dir(dir.path());
-        let text = run_script(&files, &own(&["true"]))
-            .replace("'cargo' 'nextest' '--version'", "false");
+        let text =
+            run_script(&files, &own(&["true"])).replace("'cargo' 'nextest' '--version'", "false");
         sh(&files.run_script, &text);
         assert_eq!(files.version_failed(), Some(true));
     }
