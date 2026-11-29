@@ -28,24 +28,50 @@ pub struct RunSlice {
     pub dir: PathBuf,
 }
 
+/// Whether a failed start could have left a live or pending unit.
+#[derive(Debug)]
+pub(crate) enum StartFailure {
+    Unsubmitted(String),
+    Retired(String),
+    Uncertain(String),
+}
+
 impl RunSlice {
-    /// Starts the run's slice with swap off and confirms the kernel holds that limit, or says why
-    /// it could not. Systemd reads `-` in a slice name as nesting, so the name keeps only letters,
-    /// digits and `_`.
-    pub fn start(run_id: &str) -> Result<Self, String> {
-        manager::available()?;
-        let manager = manager::manager_dir()?;
-        let name = run_slice_name(run_id);
-        start_transient(&name)?;
-        let slice = Self {
-            dir: manager.join(&name),
-            name,
-        };
+    /// Checks the manager, records ownership, and submits one guarded slice.
+    pub(crate) fn start(
+        run_id: &str,
+        record: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<Self, StartFailure> {
+        let slice = Self::prepared(
+            run_id,
+            || {
+                manager::available()?;
+                manager::manager_dir()
+            },
+            record,
+        )?;
+        start_transient(&slice.name)?;
         if let Err(why) = slice.confirm() {
-            let _ = slice.stop();
-            return Err(why);
+            return Err(match slice.stop() {
+                Ok(()) => StartFailure::Retired(why),
+                Err(cleanup) => StartFailure::Uncertain(format!("{why}; cleanup: {cleanup}")),
+            });
         }
         Ok(slice)
+    }
+
+    fn prepared(
+        run_id: &str,
+        manager: impl FnOnce() -> Result<PathBuf, String>,
+        record: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<Self, StartFailure> {
+        let manager = manager().map_err(StartFailure::Unsubmitted)?;
+        let name = run_slice_name(run_id);
+        record(&name).map_err(StartFailure::Unsubmitted)?;
+        Ok(Self {
+            dir: manager.join(&name),
+            name,
+        })
     }
 
     /// The slice exists and its `memory.swap.max` reads 0.
@@ -88,8 +114,8 @@ impl RunSlice {
 
 /// Starts the transient slice `name` with swap off, in one D-Bus call, which leaves no drop-in
 /// file behind and goes away when the slice stops.
-fn start_transient(name: &str) -> Result<(), String> {
-    let out = Command::new("busctl")
+fn start_transient(name: &str) -> Result<(), StartFailure> {
+    let child = Command::new("busctl")
         .args([
             "--user",
             "--timeout=10s",
@@ -108,15 +134,19 @@ fn start_transient(name: &str) -> Result<(), String> {
             "0",
         ])
         .stdout(Stdio::null())
-        .output()
-        .map_err(|e| format!("`busctl` could not be started: {e}"))?;
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| StartFailure::Unsubmitted(format!("`busctl` could not be started: {e}")))?;
+    let out = child.wait_with_output().map_err(|e| {
+        StartFailure::Uncertain(format!("could not read the slice start result: {e}"))
+    })?;
     if out.status.success() {
         Ok(())
     } else {
-        Err(format!(
+        Err(StartFailure::Uncertain(format!(
             "`busctl --user` could not start slice {name}: {}",
             String::from_utf8_lossy(&out.stderr).trim()
-        ))
+        )))
     }
 }
 

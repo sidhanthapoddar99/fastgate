@@ -191,3 +191,19 @@ fn a_failed_initial_count_preserves_the_error_and_still_retires_the_scope() {
             .contains("pids.current")
     );
 }
+
+#[test]
+fn a_missing_manager_leaves_no_pending_slice_record() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let record = dir.path().join("scope");
+    let failed = RunSlice::prepared(
+        "fixture",
+        || Err("the user manager is unavailable".into()),
+        |name| std::fs::write(&record, name).map_err(|e| e.to_string()),
+    );
+    assert!(matches!(failed, Err(StartFailure::Unsubmitted(why)) if why.contains("manager")));
+    assert!(
+        !record.exists(),
+        "an unsubmitted start left an ownership record"
+    );
+}

@@ -242,13 +242,21 @@ fn guarded(
     owned::install().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     match req.guard {
         Guard::Required => {
-            req.scratch
-                .record_slice(&scope::run_slice_name(req.run_id))?;
-            let slice =
-                owned::prepare_slice(|| scope::RunSlice::start(req.run_id)).map_err(|why| {
-                    req.scratch.retain_for_recovery();
-                    guard::unavailable(&why)
-                })?;
+            let slice = owned::prepare_slice(|| {
+                scope::RunSlice::start(req.run_id, |name| {
+                    req.scratch.record_slice(name).map_err(|d| d.cause)
+                })
+                .map_err(|failure| match failure {
+                    scope::StartFailure::Unsubmitted(why) | scope::StartFailure::Retired(why) => {
+                        guard::unavailable(&why)
+                    }
+                    scope::StartFailure::Uncertain(why) => {
+                        req.scratch.retain_for_recovery();
+                        owned::block_launches();
+                        guard::unavailable(&why)
+                    }
+                })
+            })?;
             Ok(Some(OwnedSlice(Some(slice))))
         }
         Guard::Off => {

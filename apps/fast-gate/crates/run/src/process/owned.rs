@@ -65,7 +65,7 @@ fn install_watcher() -> Result<(), String> {
                 STOPPING.store(true, Ordering::SeqCst);
                 // A start under way ends before anything is killed, so its child is seen.
                 drop(LAUNCH.lock());
-                if stop_everything() {
+                if stop_everything() && !launches_blocked() {
                     clean_scratch();
                 }
                 std::process::exit(STOPPED_EXIT);
@@ -221,9 +221,9 @@ pub(super) fn with_children<T>(f: impl FnOnce(&mut BTreeSet<i32>) -> T) -> T {
 }
 
 /// Prevents signal cleanup from racing between the manager accepting a slice and registration.
-pub fn prepare_slice(
-    start: impl FnOnce() -> Result<scope::RunSlice, String>,
-) -> Result<scope::RunSlice, String> {
+pub fn prepare_slice<E>(
+    start: impl FnOnce() -> Result<scope::RunSlice, E>,
+) -> Result<scope::RunSlice, E> {
     let held = LAUNCH
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
