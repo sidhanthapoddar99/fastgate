@@ -18,6 +18,16 @@
           "type": "string",
           "description": "The project root, absolute."
         },
+        "machine_folder": {
+          "type": "object",
+          "description": "The chosen machine settings directory and its source.",
+          "properties": {
+            "path": { "type": "string" },
+            "source": { "$ref": "envelope.json#/$defs/source" }
+          },
+          "required": ["path", "source"],
+          "additionalProperties": false
+        },
         "files": {
           "type": "array",
           "description": "Every file layer that set something, lowest first.",
@@ -27,6 +37,7 @@
               "layer": {
                 "enum": [
                   "global",
+                  "reserve",
                   "project",
                   "include",
                   "extra",
@@ -113,6 +124,7 @@
       "then": {
         "required": [
           "root",
+          "machine_folder",
           "files",
           "effective",
           "values"

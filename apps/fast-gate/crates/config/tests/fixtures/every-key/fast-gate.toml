@@ -1,5 +1,5 @@
 # A project config that sets every key fast-gate.toml takes. Tests read it; keep it complete.
-
+config-dir = "."
 [project]
 id = "sample"
 include = []

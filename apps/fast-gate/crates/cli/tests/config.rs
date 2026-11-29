@@ -375,3 +375,20 @@ fn show_and_explain_report_the_checkout_local_source() {
     assert_eq!(explain["source"]["file"], "fast-gate.local.toml");
     assert_eq!(explain["source"]["line"], 2);
 }
+
+#[test]
+fn config_dir_is_global_and_show_reports_its_folder_and_source() {
+    let p = Project::new(&[
+        ("fast-gate.toml", TARGET),
+        ("machine/config.toml", "[defaults]\nbudget = \"4s\"\n"),
+    ]);
+    let (doc, out) = p.json(&["--config-dir=machine", "config", "show", "--json"], &[]);
+    assert_eq!(common::code(&out), 0, "{doc:#}");
+    assert_eq!(doc["machine_folder"]["source"]["flag"], "--config-dir");
+    assert!(
+        doc["machine_folder"]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("/machine")
+    );
+}

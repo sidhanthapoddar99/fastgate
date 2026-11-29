@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 #[schemars(title = "fast-gate.toml")]
 pub struct ProjectFile {
+    /// Directory of the machine settings, relative to the project, absolute, or under the
+    /// user's home with `~/`. Setting it in a file gives a warning on every load.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config_dir: Option<Sourced<String>>,
     /// The project's name and the files merged into this one.
     #[serde(default)]
     pub project: ProjectSection,
@@ -51,6 +55,7 @@ pub const NAME_PATTERN: &str = "^[A-Za-z0-9][A-Za-z0-9_-]*$";
 
 /// The top-level keys of [`ProjectFile`], in file order.
 pub const PROJECT_KEYS: &[&str] = &[
+    "config-dir",
     "project",
     "defaults",
     "selection",

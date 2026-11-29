@@ -3,7 +3,7 @@
 
 use crate::frame::spec::{EnvVar, Failure};
 use clap::{Arg, ArgMatches};
-use fast_gate_config::{CONFIG_ENV, FlagValue, LoadOptions, OPTIONS};
+use fast_gate_config::{CONFIG_DIR, CONFIG_ENV, FlagValue, LoadOptions, OPTIONS};
 use fast_gate_diag::{Diagnostic, codes};
 use std::path::PathBuf;
 
@@ -16,6 +16,12 @@ pub const HOME_VAR: EnvVar = EnvVar {
 pub const CONFIG_VAR: EnvVar = EnvVar {
     name: CONFIG_ENV,
     meaning: "the project file to read, as --config does",
+    default: None,
+};
+
+pub const CONFIG_DIR_VAR: EnvVar = EnvVar {
+    name: CONFIG_DIR.env,
+    meaning: "the folder holding the machine settings, as --config-dir does",
     default: None,
 };
 
@@ -33,7 +39,7 @@ pub const BUDGET_VAR: EnvVar = EnvVar {
 
 /// The variables every command that loads the config reads: the home, `FASTGATE_CONFIG`, and one
 /// per option. A test checks this list against the config crate's own.
-pub const CONFIG_VARS: &[EnvVar] = &[HOME_VAR, CONFIG_VAR, TIER_VAR, BUDGET_VAR];
+pub const CONFIG_VARS: &[EnvVar] = &[HOME_VAR, CONFIG_VAR, CONFIG_DIR_VAR, TIER_VAR, BUDGET_VAR];
 
 /// The load arguments given on the command line, as they were given, so a command printed for the
 /// user to run next reads the same config.
@@ -65,7 +71,7 @@ pub fn load_args() -> Vec<Arg> {
             .value_parser(clap::value_parser!(PathBuf))
             .help("The project file to read [default: the first fast-gate.toml in this folder or above, up to the checkout root]"),
     ];
-    for opt in OPTIONS {
+    for opt in OPTIONS.iter().filter(|o| o.key != CONFIG_DIR.key) {
         let name = opt.flag.trim_start_matches("--");
         args.push(
             Arg::new(opt.key)
@@ -78,6 +84,14 @@ pub fn load_args() -> Vec<Arg> {
         );
     }
     args
+}
+
+pub(crate) fn config_dir_arg() -> Arg {
+    Arg::new(CONFIG_DIR.key)
+        .long("config-dir")
+        .global(true)
+        .value_name("DIR")
+        .help("Read machine settings from DIR [default: the fast-gate home]")
 }
 
 /// Every `FASTGATE_*` variable some command declares, so a variable none reads gets a warning.
@@ -101,10 +115,13 @@ pub fn load_options(m: &ArgMatches) -> Result<(LoadOptions, Vec<Diagnostic>), Fa
     let flags = OPTIONS
         .iter()
         .filter_map(|opt| {
-            m.get_one::<String>(opt.key).map(|v| FlagValue {
-                key: opt.key.to_owned(),
-                value: v.clone(),
-            })
+            m.try_get_one::<String>(opt.key)
+                .ok()
+                .flatten()
+                .map(|v| FlagValue {
+                    key: opt.key.to_owned(),
+                    value: v.clone(),
+                })
         })
         .collect();
     let options = LoadOptions::from_process(

@@ -23,14 +23,20 @@ const SHOW: Doc = Doc {
             does: "Every key in force in one named file, built-in defaults included",
         },
         Example {
-            run: "fast-gate config show --tier heavy --budget 1m",
-            does: "What the config is when flags set the default tier and budget",
+            run: "fast-gate config show --config-dir .fastgate-settings --tier heavy --budget 1m",
+            does: "Read the machine settings from a named folder and override the tier and budget",
         },
     ],
-    failing: &[Example {
-        run: "fast-gate config show --config missing.toml",
-        does: "Exit 2: the named project file does not exist",
-    }],
+    failing: &[
+        Example {
+            run: "fast-gate config show --config missing.toml",
+            does: "Exit 2: the named project file does not exist",
+        },
+        Example {
+            run: "fast-gate config show --config-dir missing-dir",
+            does: "Exit 2: the named settings directory has no config.toml",
+        },
+    ],
     related: &["config schema", "check"],
     schema: Some(include_str!(
         "../../../../schemas/commands/config-show.json"
@@ -226,6 +232,13 @@ fn show(m: &ArgMatches) -> Result<Outcome, Failure> {
         })
         .collect();
     let mut text = format!("root: {}\n", loaded.root.display());
+    if let Some(folder) = &loaded.machine_folder {
+        text.push_str(&format!(
+            "machine settings: {}  from {}\n",
+            folder.path.display(),
+            folder.source
+        ));
+    }
     for f in &files {
         text.push_str(&format!("{:<8} {}\n", f.layer, f.file.display()));
     }
@@ -235,6 +248,7 @@ fn show(m: &ArgMatches) -> Result<Outcome, Failure> {
         .text(text)
         .field("root", &loaded.root)
         .field("files", &files)
+        .field("machine_folder", &loaded.machine_folder)
         .field("effective", is_effective)
         .field("values", &rows)
         .diagnostics(diagnostics)
@@ -296,6 +310,7 @@ fn row_text(row: &Row) -> String {
 fn layer_name(kind: &LayerKind) -> &'static str {
     match kind {
         LayerKind::Global => "global",
+        LayerKind::Reserve => "reserve",
         LayerKind::Project => "project",
         LayerKind::Include => "include",
         LayerKind::Extra => "extra",

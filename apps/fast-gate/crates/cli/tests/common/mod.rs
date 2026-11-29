@@ -28,6 +28,18 @@ impl Sample {
         std::fs::write(s.dir.path().join("fast-gate.toml"), CONFIG).expect("write config");
         std::fs::write(s.dir.path().join(".gitignore"), ".git-fixture-home/\n").expect("write");
         git(s.dir.path(), &["init", "-q", "-b", "main"]);
+        let settings = s.dir.path().join(".fastgate-settings");
+        std::fs::create_dir(&settings).expect("machine settings directory");
+        std::fs::write(
+            settings.join("config.toml"),
+            "[defaults]\nbudget = \"45s\"\n",
+        )
+        .expect("machine settings sample");
+        std::fs::write(
+            s.dir.path().join(".git/info/exclude"),
+            ".fastgate-settings/\n",
+        )
+        .expect("ignore the machine settings sample");
         git(s.dir.path(), &["add", "-A"]);
         git(s.dir.path(), &["commit", "-q", "-m", "sample"]);
         // A second commit, so `--changed HEAD~1` has a change to select from while the work

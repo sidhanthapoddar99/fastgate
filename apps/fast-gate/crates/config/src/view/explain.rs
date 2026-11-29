@@ -62,8 +62,12 @@ pub fn explain(key: &str) -> fast_gate_diag::Result<Explanation> {
     };
     let dotted = first.key.join(".");
     let opt = option(&dotted);
+    let mut files: Vec<_> = found.iter().map(|(f, _)| *f).collect();
+    if dotted == crate::CONFIG_DIR.key {
+        files.push(crate::LOCAL_FILE);
+    }
     Ok(Explanation {
-        files: found.iter().map(|(f, _)| *f).collect(),
+        files,
         description: unwrap(first.description.as_deref().unwrap_or("")),
         kind: first.kind.clone(),
         allowed: first.allowed.clone(),

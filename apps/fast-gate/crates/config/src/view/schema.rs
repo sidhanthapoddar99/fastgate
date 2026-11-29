@@ -23,6 +23,7 @@ pub fn fragment() -> Value {
     }
     if let Some(props) = v.get_mut("properties").and_then(Value::as_object_mut) {
         props.remove("project");
+        props.remove("config-dir");
         props.insert(
             "$schema".into(),
             serde_json::json!({"type": "string", "description": "The schema's URL or path, for editors."}),

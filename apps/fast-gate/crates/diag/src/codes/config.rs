@@ -122,7 +122,7 @@ pub const NOT_IN_INCLUDE: Code = Code {
     exit: ExitClass::Usage,
     title: "this key belongs only in fast-gate.toml",
     explain: "`[project]` names the project and its includes, so only the project file itself may set it. \
-An included file may not include more files, and the extra JSON may not change the includes.",
+Only a project or its local TOML may choose config-dir. Project sections belong in the project files.",
     next: Some("fast-gate help config-files"),
 };
 
@@ -185,6 +185,38 @@ Remove it from the index and keep the file in the checkout.",
     next: Some("fast-gate help config-files"),
 };
 
+pub const BAD_CONFIG_DIR: Code = Code {
+    id: "FG2027",
+    exit: ExitClass::Usage,
+    title: "the machine settings directory is invalid",
+    explain: "An explicit config-dir must name a directory containing a readable config.toml. A relative path starts from the project root, and ~/ starts from the user's home.",
+    next: Some("fast-gate help config-files"),
+};
+
+pub const FILE_CONFIG_DIR: Code = Code {
+    id: "FG2028",
+    exit: ExitClass::Usage,
+    title: "a project file chooses the machine settings folder",
+    explain: "A project file may choose the machine settings folder. The message gives the file and line and the folder in use so you can check it before running a command.",
+    next: Some("fast-gate help config-files"),
+};
+
+pub const MOVED_RESERVE: Code = Code {
+    id: "FG2029",
+    exit: ExitClass::Usage,
+    title: "the moved machine settings contain a reserve",
+    explain: "The reserve that protects the machine comes from the fast-gate home's config.toml. A reserve in another settings directory has no effect.",
+    next: Some("fast-gate help config-files"),
+};
+
+pub const MULTIPLE_FILE_ROLES: Code = Code {
+    id: "FG2031",
+    exit: ExitClass::Usage,
+    title: "one config file was used in more than one layer",
+    explain: "A config file has one role, even when links give it several names. Keep the machine settings, project file, local override, extra JSON and included parts in distinct files.",
+    next: Some("fast-gate help config-files"),
+};
+
 pub const UNKNOWN_OPTION: Code = Code {
     id: "FG2030",
     exit: ExitClass::Usage,
@@ -214,5 +246,9 @@ pub const ALL: &[&Code] = &[
     &UNKNOWN_VARIABLE,
     &SKIPPED_LINK,
     &TRACKED_LOCAL,
+    &BAD_CONFIG_DIR,
+    &FILE_CONFIG_DIR,
+    &MOVED_RESERVE,
     &UNKNOWN_OPTION,
+    &MULTIPLE_FILE_ROLES,
 ];

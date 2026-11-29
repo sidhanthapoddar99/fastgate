@@ -1,7 +1,9 @@
 //! `fast-gate run`: run targets through their runners, judge every case on its own time against its
 //! budget, reconcile the results with what was selected, and keep the times in the home's store.
 
-use super::load_args::{self, BUDGET_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args};
+use super::load_args::{
+    self, BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args,
+};
 use crate::frame::spec::EnvVar;
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
@@ -84,6 +86,7 @@ pub const SPEC: Spec = Spec {
 const RUN_VARS: &[EnvVar] = &[
     HOME_VAR,
     CONFIG_VAR,
+    CONFIG_DIR_VAR,
     TIER_VAR,
     BUDGET_VAR,
     EnvVar {
