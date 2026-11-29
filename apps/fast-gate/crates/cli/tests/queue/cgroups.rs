@@ -187,3 +187,58 @@ fn a_run_cap_is_installed_even_if_the_caller_first_gets_a_limit_during_startup()
         "268435456"
     );
 }
+
+#[test]
+fn a_whole_group_kill_cannot_be_hidden_by_a_wrapper() {
+    systemd();
+    let s = sample();
+    let wrapper = r#"
+own=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+case "${own##*/}" in *fastgate_oomd_proof_*.scope) ;; *) exit 5;; esac
+group=${own%/*}
+status=0
+systemd-run --user --scope --quiet --collect --slice="${group##*/}" -- sh -ec '
+    own=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+    test "${own%/*}" = "$2"
+    case "${own##*/}" in *.scope) ;; *) exit 5;; esac
+    if [ "$1" = whole ]; then
+        test "$(cat "$2/memory.oom.group")" = 1
+        own=$2
+    fi
+    : > "$1-kill-attempted"
+    printf 1 > "$own/cgroup.kill"
+' fixture "$1" "$group" || status=$?
+if [ "$1" = leaf ]; then test "$status" -eq 137; fi
+: > "$1-wrapper-returned-zero"
+"#;
+    for (mode, expected) in [("leaf", 0), ("whole", 3)] {
+        let run = format!("oomd-proof-{mode}");
+        let out = s.run(&[
+            "queue", "exec", "--edit", "--run", &run, "--memory", "64MiB", "--", "sh", "-ec",
+            wrapper, "fixture", mode,
+        ]);
+        assert!(
+            s.dir
+                .path()
+                .join(format!("{mode}-kill-attempted"))
+                .is_file(),
+            "{mode} did not reach the verified cgroup: {}",
+            stderr(&out)
+        );
+        assert_eq!(code(&out), expected, "{mode}: {}", stderr(&out));
+        if mode == "whole" {
+            assert!(
+                stderr(&out).contains("how run oomd-proof-whole ended cannot be told"),
+                "{}",
+                stderr(&out)
+            );
+        }
+        assert_eq!(
+            s.dir
+                .path()
+                .join(format!("{mode}-wrapper-returned-zero"))
+                .is_file(),
+            mode == "leaf",
+        );
+    }
+}
