@@ -197,3 +197,45 @@ fn a_starved_run_that_freed_room_could_not_start_holds_back_no_one() {
     );
     assert_eq!(granted(&p), vec![("small".into(), 1)], "{p:?}");
 }
+
+#[test]
+fn a_lock_blocked_edit_cannot_reserve_half_the_lane() {
+    let mut m = Machine::fixed(8, 64 * GIB, 64 * GIB);
+    m.busy_threads = 8.0;
+    let mut wide = ticket("wide", "p", Class::Edit, (2, 2), 1, 0);
+    wide.seq = 1;
+    wide.ask.locks.insert("schema".into(), LockMode::Exclusive);
+    let mut narrow = ticket("narrow", "q", Class::Edit, (1, 1), 1, 0);
+    narrow.seq = 2;
+    narrow.ask.locks.insert("schema".into(), LockMode::Shared);
+    let mut limits = budget(&m);
+    limits.lane_threads = 2;
+    let p = plan(&limits, &m, &[], &[waiter(wide, 0), waiter(narrow, 0)], 1);
+    assert_eq!(granted(&p), vec![("wide".into(), 2)], "{p:?}");
+}
+
+#[test]
+fn a_sole_run_can_take_its_claim_past_an_outside_waiter() {
+    let m = machine();
+    let mut owner = ticket("owner", "p", Class::Suite, (1, 1), 1, 0);
+    owner.ask.alone = true;
+    owner.seq = 1;
+    let parent = owner.registration();
+    let mut outside = ticket("outside", "q", Class::Suite, (1, 1), 1, 0);
+    outside.seq = 2;
+    outside
+        .ask
+        .locks
+        .insert("schema".into(), LockMode::Exclusive);
+    let mut nested = ticket("nested", "p", Class::Suite, (0, 0), 0, 0);
+    nested.seq = 3;
+    nested.parent = Some(parent);
+    nested.ask.locks.insert("schema".into(), LockMode::Shared);
+    let p = plan_now(
+        &m,
+        &[live(owner, 1)],
+        vec![waiter(outside, 0), waiter(nested, 0)],
+        1,
+    );
+    assert_eq!(granted(&p), vec![("nested".into(), 0)], "{p:?}");
+}

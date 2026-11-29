@@ -3,7 +3,7 @@
 
 use super::room::Room;
 use super::{Live, Reason, Verdict, Waiter};
-use crate::model::{LockMode, Priority, RunId, Ticket};
+use crate::model::{Budget, LockMode, Priority, Registration, RunId, Ticket};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -49,7 +49,12 @@ pub(super) struct Ahead {
 }
 
 /// One waiter's claim on a lock: its registration order, run ID, and mode.
-pub type Claim = ((u64, u64), RunId, LockMode);
+pub(super) struct Claim {
+    arrival: (u64, u64),
+    run: RunId,
+    mode: LockMode,
+    parent: Option<Registration>,
+}
 
 /// Each lock the unheld waiters ask for, with when each asked, its run and its mode.
 pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<Claim>> {
@@ -60,9 +65,12 @@ pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<Claim>> {
         .map(|w| &w.ticket)
     {
         for (name, mode) in &t.ask.locks {
-            out.entry(name.clone())
-                .or_default()
-                .push((lock_arrival(t), t.run.clone(), *mode));
+            out.entry(name.clone()).or_default().push(Claim {
+                arrival: lock_arrival(t),
+                run: t.run.clone(),
+                mode: *mode,
+                parent: t.parent.clone(),
+            });
         }
     }
     out
@@ -149,20 +157,29 @@ impl Walk {
     fn lock_order(&self, t: &Ticket) -> Result<(), Reason> {
         for (name, mode) in &t.ask.locks {
             let me = (lock_arrival(t), &t.run);
-            let earlier = self
-                .claims
-                .get(name)
-                .into_iter()
-                .flatten()
-                .find(|(at, run, m)| {
-                    (*at, run) < me && (*m == LockMode::Exclusive || *mode == LockMode::Exclusive)
+            let earlier = self.claims.get(name).into_iter().flatten().find(|claim| {
+                (claim.arrival, &claim.run) < me
+                    && (claim.mode == LockMode::Exclusive || *mode == LockMode::Exclusive)
+                    && (!self.room.exclusive_owner(t) || claim.parent == t.parent)
+            });
+            if let Some(claim) = earlier {
+                return Err(Reason::BehindLock {
+                    name: name.clone(),
+                    run: claim.run.clone(),
                 });
-            if let Some((_, run, _)) = earlier {
-                let (name, run) = (name.clone(), run.clone());
-                return Err(Reason::BehindLock { name, run });
             }
         }
         Ok(())
+    }
+
+    /// Reserve a lane share only for a peer that can use it under its own limits.
+    pub(super) fn eligible_edit(&self, w: &Waiter, budget: Budget) -> bool {
+        if self.bounds(w).is_err() || self.lock_order(&w.ticket).is_err() {
+            return false;
+        }
+        let mut room = self.room.clone();
+        room.set_budget(budget);
+        room.fits_before_sharing(&w.ticket)
     }
 
     /// Whether every cgroup above the waiter has room for its ask, after what is spent under it.

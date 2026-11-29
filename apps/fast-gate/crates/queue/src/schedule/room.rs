@@ -144,6 +144,18 @@ impl Room {
     /// The threads `t` gets, or why it waits. The floor is checked first, because below it
     /// nothing starts whatever the ledger says.
     pub fn fits(&self, t: &Ticket) -> Result<u32, Reason> {
+        self.fit(t, true)
+    }
+
+    pub fn fits_before_sharing(&self, t: &Ticket) -> bool {
+        !t.ask.claims_only() && self.fit(t, false).is_ok()
+    }
+
+    pub fn exclusive_owner(&self, t: &Ticket) -> bool {
+        self.alone.is_some() && t.parent == self.alone && t.ask.claims_only()
+    }
+
+    fn fit(&self, t: &Ticket, share_lane: bool) -> Result<u32, Reason> {
         if let Some(alone) = &self.alone
             && t.parent.as_ref() != Some(alone)
         {
@@ -168,7 +180,7 @@ impl Room {
                 need: t.ask.memory,
             });
         }
-        let (threads, memory) = self.free_for(t);
+        let (threads, memory) = self.free_for(t, share_lane);
         if threads < i64::from(t.ask.threads_min) {
             return Err(Reason::Threads {
                 need: t.ask.threads_min,
@@ -215,9 +227,9 @@ impl Room {
     /// edit lane for a suite. Load outside fast-gate shrinks a suite's threads, but not the edit
     /// lane's: one more test on a busy machine costs little, and the edit loop must never starve.
     /// Memory has no such exception.
-    fn free_for(&self, t: &Ticket) -> (i64, i64) {
+    fn free_for(&self, t: &Ticket, share_lane: bool) -> (i64, i64) {
         match t.who.class {
-            Class::Edit => (self.edit_threads(t), self.memory),
+            Class::Edit => (self.edit_threads(t, share_lane), self.memory),
             Class::Suite => (
                 self.threads - self.lane_threads.max(0),
                 self.memory - self.lane_memory.max(0),
@@ -249,10 +261,10 @@ impl Room {
     /// The threads an edit run may take: the room outside the lane and the free lane, which load
     /// outside fast-gate does not shrink. While another edit run waits, one takes at most half the
     /// lane, so a wide edit run cannot hold up every one-test run behind it.
-    fn edit_threads(&self, t: &Ticket) -> i64 {
+    fn edit_threads(&self, t: &Ticket, share_lane: bool) -> i64 {
         let lane = self.ledger_threads.min(self.lane_threads);
         let all = self.threads.max(lane);
-        if self.edit_waiting <= 1 {
+        if !share_lane || self.edit_waiting <= 1 {
             return all;
         }
         let outside_lane = (self.threads - self.lane_threads.max(0)).max(0);

@@ -240,7 +240,7 @@ pub fn plan(
     };
     let (mut entries, mut held) = (Vec::new(), Vec::new());
     let mut place = 0;
-    for i in order {
+    for (position, &i) in order.iter().enumerate() {
         let w = &waiters[i];
         if let Some(by) = w.held {
             let reason = Reason::Held { by };
@@ -253,16 +253,17 @@ pub fn plan(
             .map_or(*budget, |p| p.budget(machine))
             .strictest(&kept);
         walk.room.set_budget(candidate);
-        walk.room.set_edit_waiting(
-            waiters
-                .iter()
-                .filter(|edit| {
-                    edit.held.is_none()
-                        && edit.ticket.who.class == Class::Edit
-                        && edit_can_accept(edit, budget, machine, &kept)
-                })
-                .map(|edit| &edit.ticket),
-        );
+        let edits: Vec<_> = order[position..]
+            .iter()
+            .map(|&index| &waiters[index])
+            .filter(|edit| edit.held.is_none() && edit.ticket.who.class == Class::Edit)
+            .filter(|edit| {
+                let policy = edit.ticket.policy.map_or(*budget, |p| p.budget(machine));
+                walk.eligible_edit(edit, policy.strictest(&kept))
+            })
+            .map(|edit| &edit.ticket)
+            .collect();
+        walk.room.set_edit_waiting(edits.into_iter());
         let mut adjusted;
         let w = match w
             .ticket
@@ -306,28 +307,6 @@ pub fn plan(
     }
     entries.append(&mut held);
     Plan { entries }
-}
-
-fn edit_can_accept(
-    w: &Waiter,
-    budget: &Budget,
-    machine: &Machine,
-    keeps: &[crate::model::Kept],
-) -> bool {
-    let budget = w
-        .ticket
-        .policy
-        .map_or(*budget, |p| p.budget(machine))
-        .strictest(keeps);
-    let memory = w.ticket.ask.memory;
-    machine
-        .memory_available
-        .saturating_sub(budget.floor.max(budget.reserve_memory))
-        >= memory
-        && w.ticket.ask.threads_min <= budget.threads
-        && w.bounds
-            .iter()
-            .all(|b| b.read.as_ref().is_ok_and(|m| m.room() >= memory))
 }
 
 /// The most threads and memory a run of `class` under `cap` could ever be granted here, with
