@@ -73,8 +73,9 @@ pub struct ProjectSection {
     /// named by its git common folder, so every worktree of a repository shares one ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<Sourced<String>>,
-    /// Globs, relative to the project root, of more TOML files merged into this one in path
-    /// order, such as `fast-gate.d/*.toml`. Each key may be set in one file only; `[[rule]]`
+    /// Globs of more TOML files merged in path order, such as `fast-gate.d/*.toml`. A path
+    /// starts from the project root, /, or the user's home with ~/. Each key may be set in
+    /// one file only; `[[rule]]`
     /// lists join, this file's rules first.
     #[serde(default)]
     pub include: Vec<Sourced<String>>,

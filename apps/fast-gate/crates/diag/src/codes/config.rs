@@ -111,9 +111,9 @@ pub const BAD_INCLUDE: Code = Code {
     id: "FG2017",
     exit: ExitClass::Usage,
     title: "an include is not valid",
-    explain: "`project.include` lists globs relative to the project root, such as `fast-gate.d/*.toml`. \
-A glob may not leave the root or match the project file itself, and a path with no wildcard must name \
-a file that exists. Included files are merged in path order.",
+    explain: "`project.include` lists paths and globs such as `fast-gate.d/*.toml`. Relative globs stay \
+in the project. An explicit absolute or home-prefixed folder can hold external parts, and a link may \
+not leave the include's root. A literal path must name a file. Parts merge in path order.",
     next: Some("fast-gate help config-files"),
 };
 

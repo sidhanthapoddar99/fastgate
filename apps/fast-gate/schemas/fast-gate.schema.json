@@ -93,7 +93,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of more TOML files merged into this one in path\norder, such as `fast-gate.d/*.toml`. Each key may be set in one file only; `[[rule]]`\nlists join, this file's rules first.",
+          "description": "Globs of more TOML files merged in path order, such as `fast-gate.d/*.toml`. A path\nstarts from the project root, /, or the user's home with ~/. Each key may be set in\none file only; `[[rule]]`\nlists join, this file's rules first.",
           "default": []
         }
       }

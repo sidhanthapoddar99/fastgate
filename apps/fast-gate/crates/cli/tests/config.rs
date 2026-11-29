@@ -392,3 +392,42 @@ fn config_dir_is_global_and_show_reports_its_folder_and_source() {
             .ends_with("/machine")
     );
 }
+
+#[test]
+fn the_local_file_loads_an_absolute_machine_path_and_home_prefixed_includes() {
+    let p = Project::new(&[(
+        "fast-gate.toml",
+        &format!("[project]\ninclude = [\"~/part.toml\"]\n{TARGET}"),
+    )]);
+    std::fs::write(
+        p.home.path().join("part.toml"),
+        "[defaults]\nbudget = \"8s\"\n",
+    )
+    .expect("home include");
+    let settings = p.home.path().join("machine");
+    std::fs::create_dir(&settings).expect("machine folder");
+    std::fs::write(
+        settings.join("config.toml"),
+        "[defaults]\nbudget = \"15s\"\n",
+    )
+    .expect("machine file");
+    std::fs::write(
+        p.dir.path().join("fast-gate.local.toml"),
+        format!("config-dir = {:?}\n", settings.to_str().unwrap()),
+    )
+    .expect("local settings");
+    let (doc, out) = p.json(&["config", "show", "--json"], &[]);
+    assert_eq!(common::code(&out), 0, "{doc:#}");
+    let values = doc["values"].as_array().expect("effective values");
+    let budget = values
+        .iter()
+        .find(|row| row["key"] == "defaults.budget")
+        .expect("budget");
+    assert_eq!(budget["value"], "8s");
+    assert!(
+        budget["source"]["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("/part.toml")
+    );
+}

@@ -215,7 +215,14 @@ fn gather(
         found,
     );
     let mut layers = machine_layers(folder.as_ref(), home, found);
-    layers.extend(project_layers(root, file, project, local, found));
+    layers.extend(project_layers(
+        root,
+        file,
+        project,
+        local,
+        user_home.as_deref(),
+        found,
+    ));
     layers::check_roles(&layers, found);
     layers.extend([Some(env), flags].into_iter().flatten());
     layers.retain(|l| !is_empty(&l.tree));

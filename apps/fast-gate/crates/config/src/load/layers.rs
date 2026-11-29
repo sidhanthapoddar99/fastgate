@@ -83,9 +83,10 @@ pub(super) fn project_layers(
     file: &Path,
     project: Option<Layer>,
     local: Option<Layer>,
+    home: Option<&Path>,
     found: &mut Found,
 ) -> Vec<Layer> {
-    let mut layers = main_and_includes(root, file, project, found);
+    let mut layers = main_and_includes(root, file, project, home, found);
     let extra = file.with_file_name(EXTRA_FILE);
     if found.keep(present(&extra).map_err(|d| vec![*d])) == Some(true)
         && let Some(tree) = read_json(root, &extra, found)
@@ -120,6 +121,7 @@ fn main_and_includes(
     root: &Path,
     file: &Path,
     project: Option<Layer>,
+    home: Option<&Path>,
     found: &mut Found,
 ) -> Vec<Layer> {
     let Some(main) = project else {
@@ -132,7 +134,7 @@ fn main_and_includes(
         .at(&["project", "include"])
         .and_then(|n| read(n, "project.include", &Sink::default()))
         .unwrap_or_default();
-    let (includes, diags) = include::resolve(root, file, &globs);
+    let (includes, diags) = include::resolve(root, file, &globs, home);
     found.add(diags);
     let mut layers = vec![main];
     for inc in includes {
