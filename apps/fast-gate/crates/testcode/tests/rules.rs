@@ -211,3 +211,26 @@ fn a_rule_set_to_fail_gives_errors_and_one_set_off_gives_nothing() {
     };
     assert!(found(w, &src, &off).is_empty());
 }
+
+#[test]
+fn forty_lines_of_code_pass_and_forty_one_are_found() {
+    for w in &WRITERS {
+        // The rows a test takes besides its steps: Rust's and TypeScript's opening and closing
+        // lines, Python's `def` line.
+        let frame = if w.lang == Lang::Python { 1 } else { 2 };
+        let forty = w.test("forty", 40 - frame, w.step);
+        assert!(
+            found(w, &forty, &Policy::default()).is_empty(),
+            "{}",
+            w.lang.name()
+        );
+        let forty_one = w.test("forty_one", 41 - frame, w.step);
+        let f = found(w, &forty_one, &Policy::default());
+        assert_eq!(rules(&f), ["test-length"], "{}", w.lang.name());
+        assert!(
+            f[0].message.contains("has 41 lines of code"),
+            "{}",
+            f[0].message
+        );
+    }
+}

@@ -9,6 +9,7 @@
 pub mod allow;
 pub mod check;
 pub mod complexity;
+pub mod constant;
 pub mod find;
 pub mod lang;
 pub mod measure;

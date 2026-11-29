@@ -1,13 +1,15 @@
 //! Lines of code: rows that hold a token other than a comment, so blank and comment lines never
-//! count. A literal data table, or a long string, is counted apart from the steps, because a
-//! long table of cases is not a long test.
+//! count. A row of proven constant data, such as a row of a table of cases, is counted apart from
+//! the steps, because a long table of cases is not a long test; a row that also holds anything
+//! else is a step.
 
+use crate::constant::is_constant;
 use crate::find::children;
 use crate::lang::Lang;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
-/// A literal spanning at least this many rows is data.
+/// A constant literal spanning at least this many rows is data.
 pub const DATA_ROWS: usize = 3;
 
 /// One part of a file, measured.
@@ -15,19 +17,18 @@ pub const DATA_ROWS: usize = 3;
 pub struct Lines {
     /// Lines of code that are steps.
     pub steps: usize,
-    /// Lines of code inside literal data: sequence literals and strings of at least
-    /// [`DATA_ROWS`] rows, after the row they start on.
+    /// Lines of code that hold only proven constant data: every token on the row lies inside a
+    /// constant literal of at least [`DATA_ROWS`] rows.
     pub data: usize,
 }
 
 impl Lines {
     pub fn of(node: Node<'_>, lang: Lang, src: &[u8]) -> Self {
-        let code = code_rows(node);
-        let mut data_rows = BTreeSet::new();
-        data(node, lang, src, &mut data_rows);
-        let data = code.intersection(&data_rows).count();
+        let mut rows = Rows::default();
+        sort(node, lang, src, false, &mut rows);
+        let data = rows.data.difference(&rows.steps).count();
         Self {
-            steps: code.len() - data,
+            steps: rows.steps.len(),
             data,
         }
     }
@@ -61,34 +62,32 @@ fn leaves(node: Node<'_>, rows: &mut BTreeSet<usize>) {
     }
 }
 
-/// The rows inside the outermost literal data, each after the row the literal starts on.
-fn data(node: Node<'_>, lang: Lang, src: &[u8], rows: &mut BTreeSet<usize>) {
-    let (start, end) = (node.start_position().row, node.end_position().row);
-    if end + 1 - start >= DATA_ROWS && is_data(node, lang, src) {
-        rows.extend(start + 1..=end);
+/// The rows of a part: those any step token covers, and those any data token covers.
+#[derive(Default)]
+struct Rows {
+    steps: BTreeSet<usize>,
+    data: BTreeSet<usize>,
+}
+
+/// Puts each token's rows with the steps or the data: data when it lies inside a constant literal
+/// of at least [`DATA_ROWS`] rows.
+fn sort(node: Node<'_>, lang: Lang, src: &[u8], in_data: bool, rows: &mut Rows) {
+    if is_comment(node) {
+        return;
+    }
+    let span = node.end_position().row + 1 - node.start_position().row;
+    let in_data = in_data || (span >= DATA_ROWS && is_constant(node, lang, src));
+    if node.child_count() == 0 {
+        let target = if in_data {
+            &mut rows.data
+        } else {
+            &mut rows.steps
+        };
+        target.extend(node.start_position().row..=node.end_position().row);
         return;
     }
     for child in children(node) {
-        data(child, lang, src, rows);
-    }
-}
-
-fn is_data(node: Node<'_>, lang: Lang, src: &[u8]) -> bool {
-    match lang {
-        Lang::Rust => match node.kind() {
-            "array_expression" | "string_literal" | "raw_string_literal" => true,
-            "macro_invocation" => node
-                .child_by_field_name("macro")
-                .is_some_and(|m| crate::find::text(m, src) == "vec"),
-            _ => false,
-        },
-        Lang::Python => matches!(
-            node.kind(),
-            "list" | "tuple" | "set" | "string" | "concatenated_string"
-        ),
-        Lang::TypeScript | Lang::Tsx | Lang::JavaScript => {
-            matches!(node.kind(), "array" | "string" | "template_string")
-        }
+        sort(child, lang, src, in_data, rows);
     }
 }
 
@@ -106,15 +105,43 @@ mod tests {
         let src =
             "fn a() {\n\n    // one\n    /* two\n       three */\n    let x = 1; // trailing\n}\n";
         assert_eq!(lines(Lang::Rust, src), Lines { steps: 3, data: 0 });
-        let py = "def a():\n    # one\n    x = 1\n\n    \"\"\"a\n    b\n    c\"\"\"\n";
-        assert_eq!(lines(Lang::Python, py), Lines { steps: 3, data: 2 });
     }
 
     #[test]
-    fn a_table_of_cases_is_data_not_steps() {
-        let src = "fn a() {\n    let cases = vec![\n        (1, 2),\n        (3, 4),\n    ];\n    let short = [1, 2];\n}\n";
-        assert_eq!(lines(Lang::Rust, src), Lines { steps: 4, data: 3 });
-        let ts = "test('a', () => {\n  const cases = [\n    [1, 2],\n    [3, 4],\n  ];\n  run(cases);\n});\n";
-        assert_eq!(lines(Lang::TypeScript, ts), Lines { steps: 4, data: 3 });
+    fn a_table_of_constant_cases_is_data_and_the_rows_around_it_are_steps() {
+        // `let cases = vec![` and `];` hold code beside the table, so they are steps.
+        let rs = "fn a() {\n    let cases = vec![\n        (1, 2),\n        (3, 4),\n    ];\n    let short = [1, 2];\n}\n";
+        assert_eq!(lines(Lang::Rust, rs), Lines { steps: 5, data: 2 });
+        let ts = "test('a', () => {\n  const cases = [\n    { id: 1, name: 'x' },\n    { id: 2, name: 'y' },\n  ];\n  run(cases);\n});\n";
+        assert_eq!(lines(Lang::TypeScript, ts), Lines { steps: 5, data: 2 });
+        let py = "def test_a():\n    cases = {\n        'a': 1,\n        'b': 2,\n    }\n    run(cases)\n";
+        assert_eq!(lines(Lang::Python, py), Lines { steps: 3, data: 3 });
+    }
+
+    #[test]
+    fn a_table_that_calls_or_reads_a_variable_is_steps() {
+        let rs =
+            "fn a() {\n    let cases = vec![\n        (make(1), 2),\n        (3, 4),\n    ];\n}\n";
+        assert_eq!(lines(Lang::Rust, rs), Lines { steps: 6, data: 0 });
+        let ts = "test('a', () => {\n  const cases = [\n    { id: 1, user },\n    { id: 2, at: now() },\n  ];\n});\n";
+        assert_eq!(lines(Lang::TypeScript, ts), Lines { steps: 6, data: 0 });
+        let py = "def test_a():\n    cases = [\n        x * 2,\n        3,\n    ]\n";
+        assert_eq!(lines(Lang::Python, py), Lines { steps: 5, data: 0 });
+    }
+
+    #[test]
+    fn a_long_string_is_data_unless_it_interpolates() {
+        let plain = "test('a', () => {\n  const t = `line one\nline two\nline three`;\n});\n";
+        assert_eq!(lines(Lang::TypeScript, plain), Lines { steps: 4, data: 1 });
+        let interpolated =
+            "test('a', () => {\n  const t = `line ${one}\nline two\nline three`;\n});\n";
+        assert_eq!(
+            lines(Lang::TypeScript, interpolated),
+            Lines { steps: 5, data: 0 }
+        );
+        let doc = "def a():\n    x = 1\n    \"\"\"a\n    b\n    c\"\"\"\n";
+        assert_eq!(lines(Lang::Python, doc), Lines { steps: 2, data: 3 });
+        let f = "def a():\n    x = f\"\"\"a {y}\n    b\n    c\"\"\"\n";
+        assert_eq!(lines(Lang::Python, f), Lines { steps: 4, data: 0 });
     }
 }

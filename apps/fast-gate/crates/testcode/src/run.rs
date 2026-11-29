@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 /// Changes whenever a rule counts differently, so no cached finding outlives its rule.
-pub const RULES_VERSION: &str = "1";
+pub const RULES_VERSION: &str = "2";
 
 /// The checker's name in results and SARIF.
 pub const TOOL: &str = "fast-gate";
