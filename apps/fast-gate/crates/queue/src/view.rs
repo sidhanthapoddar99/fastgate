@@ -88,7 +88,7 @@ impl Queue {
         let machine = self.measured(&admission, &mut scan)?;
         let served = self.store.served(&admission);
         drop(admission);
-        let budget = self.limits.budget(&machine)?;
+        let budget = crate::admit::budget(&self.limits, &machine, &scan.leases)?;
         let mut plan = plan(&self.limits, &machine, &scan, scan.tickets.clone(), &served)?;
         if let Some(d) = scan.damaged.iter().find(|d| d.lease) {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });

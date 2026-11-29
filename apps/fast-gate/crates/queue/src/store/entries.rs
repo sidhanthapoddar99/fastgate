@@ -268,6 +268,7 @@ mod tests {
                 memory,
                 at_ms: 0,
             },
+            kept: None,
         }
     }
 

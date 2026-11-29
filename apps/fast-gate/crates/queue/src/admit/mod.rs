@@ -6,6 +6,7 @@ mod plan;
 mod within;
 
 use plan::above_bound;
+pub(crate) use plan::budget;
 pub use plan::plan;
 
 use crate::lease::{self, Lease};
@@ -298,6 +299,7 @@ impl Queue {
         started: Instant,
         file: Option<TicketFile>,
     ) -> fast_gate_diag::Result<Lease> {
+        let kept = self.limits.budget(&self.machine()?)?.kept();
         let record = model::Lease {
             ticket,
             grant: Grant {
@@ -305,6 +307,7 @@ impl Queue {
                 memory,
                 at_ms: now_ms(),
             },
+            kept: Some(kept),
         };
         let held = self.store.write_lease(admission, &record)?;
         if !record.ticket.ask.claims_only() {

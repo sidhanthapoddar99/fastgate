@@ -4,7 +4,7 @@
 //! as the most cautious one it does.
 
 use fast_gate_queue::model::{
-    Ask, Cap, Class, Grant, Lease, LockMode, Priority, RunId, Slot, Ticket, Who,
+    Ask, Cap, Class, Grant, Kept, Lease, LockMode, Priority, RunId, Slot, Ticket, Who,
 };
 use fast_gate_queue::store::{LaunchRecord, Stage};
 use serde_json::Value;
@@ -63,6 +63,11 @@ fn lease() -> Lease {
             memory: 4 << 30,
             at_ms: 2_000,
         },
+        kept: Some(Kept {
+            threads: 8,
+            memory: 24 << 30,
+            floor: 3 << 29,
+        }),
     }
 }
 
@@ -100,6 +105,10 @@ fn a_lease_a_later_version_wrote_reads_with_cautious_values() {
     later["ask"]["slots"]["db:pg-a"]["weight"] = 3.into();
     later["grant"]["gpu"] = 1.into();
     later["affinity"] = "numa0".into();
+    let mut older = later.clone();
+    older.as_object_mut().expect("an object").remove("kept");
+    let read: Lease = serde_json::from_value(older).expect("an older lease reads");
+    assert_eq!(read.kept, None);
     let read: Lease = serde_json::from_value(later).expect("still reads");
     assert_eq!(read.ticket.who.class, Class::Suite, "never the edit lane");
     assert_eq!(read.ticket.who.priority, Priority::Normal, "passes no one");

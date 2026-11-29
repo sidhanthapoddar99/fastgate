@@ -216,7 +216,9 @@ fn runtime_queue() -> fast_gate_diag::Result<PathBuf> {
         )));
     };
     match std::fs::symlink_metadata(&runtime) {
-        Ok(_) => check_dir(&runtime).map_err(|_| no_runtime(&runtime, "is not this user's folder"))?,
+        Ok(_) => {
+            check_dir(&runtime).map_err(|_| no_runtime(&runtime, "is not this user's folder"))?
+        }
         Err(e) => return Err(no_runtime(&runtime, &e.to_string())),
     }
     let ours = runtime.join("fastgate");

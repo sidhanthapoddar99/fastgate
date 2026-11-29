@@ -206,6 +206,19 @@ pub struct Lease {
     #[serde(flatten)]
     pub ticket: Ticket,
     pub grant: Grant,
+    /// What the admitter's own config keeps free. Every admission keeps the strictest of its own
+    /// and each live lease's, so versions and configs with different reserves never overcommit.
+    /// A lease an older version wrote has none.
+    #[serde(default)]
+    pub kept: Option<Kept>,
+}
+
+/// What one admitter keeps free of the machine: its reserve's threads and memory, and its floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    pub threads: u32,
+    pub memory: u64,
+    pub floor: u64,
 }
 
 impl Lease {

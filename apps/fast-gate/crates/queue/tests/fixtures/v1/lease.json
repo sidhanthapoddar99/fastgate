@@ -28,6 +28,11 @@
     "memory": 4294967296,
     "threads": 6
   },
+  "kept": {
+    "floor": 1610612736,
+    "memory": 25769803776,
+    "threads": 8
+  },
   "run": "19c8f0-3039-0",
   "who": {
     "class": "suite",

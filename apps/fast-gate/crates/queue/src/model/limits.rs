@@ -1,5 +1,6 @@
 //! The limits `[reserve]` in the global config sets, and the budget they leave on one machine.
 
+use super::record::Kept;
 use crate::machine::Machine;
 use fast_gate_config::amount::{self, Amount, Unit};
 use fast_gate_config::global::Reserve;
@@ -116,9 +117,69 @@ pub struct Budget {
     pub starve_after_ms: u64,
 }
 
+impl Budget {
+    /// What this budget keeps free, as a lease records it.
+    pub fn kept(&self) -> Kept {
+        Kept {
+            threads: self.reserve_threads,
+            memory: self.reserve_memory,
+            floor: self.floor,
+        }
+    }
+
+    /// This budget kept to the strictest of its own reserve and `others`: the most threads, memory
+    /// and floor any of them keeps free. The edit lane shrinks with it, and still leaves suites a
+    /// thread when there is one.
+    pub fn strictest<'a>(mut self, others: impl IntoIterator<Item = &'a Kept>) -> Self {
+        for k in others {
+            if k.threads > self.reserve_threads {
+                self.threads = self
+                    .threads
+                    .saturating_sub(k.threads - self.reserve_threads);
+                self.reserve_threads = k.threads;
+            }
+            if k.memory > self.reserve_memory {
+                self.memory = self.memory.saturating_sub(k.memory - self.reserve_memory);
+                self.reserve_memory = k.memory;
+            }
+            self.floor = self.floor.max(k.floor);
+        }
+        self.lane_threads = self.lane_threads.min(self.threads.saturating_sub(1));
+        self.lane_memory = self.lane_memory.min(self.memory);
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_strictest_reserve_and_floor_win() {
+        let limits = Limits::from_config(&Reserve::default()).expect("defaults parse");
+        let own = limits.budget(&machine(32, 100)).expect("budget");
+        let strict = Kept {
+            threads: 30,
+            memory: 90 << 30,
+            floor: 8 << 30,
+        };
+        let lax = Kept {
+            threads: 0,
+            memory: 0,
+            floor: 0,
+        };
+        let b = own.strictest([&lax, &strict]);
+        assert_eq!((b.threads, b.reserve_threads), (2, 30));
+        assert_eq!((b.memory, b.reserve_memory), (10 << 30, 90 << 30));
+        assert_eq!((b.floor, b.lane_threads), (8 << 30, 1));
+        assert!(b.lane_memory <= b.memory);
+        assert_eq!(
+            own.strictest([&lax]),
+            own,
+            "a laxer reserve changes nothing"
+        );
+        assert_eq!(own.strictest([&own.kept()]), own);
+    }
 
     fn machine(threads: u32, gib: u64) -> Machine {
         Machine::fixed(threads, gib << 30, gib << 30)
