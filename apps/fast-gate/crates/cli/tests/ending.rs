@@ -122,19 +122,9 @@ fn a_signal_stops_every_process_of_the_run_and_exits_130() {
             "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"10m\"\n"
         );
         std::fs::write(&path, text).expect("write");
-        let fastgate = s.home.path().join("fastgate");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+        let mut child = s
+            .command()
             .args(["run", "--config", path.to_str().expect("UTF-8")])
-            .current_dir(s.dir.path())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", s.home.path())
-            .envs(
-                ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
-                    .into_iter()
-                    .filter_map(|k| std::env::var_os(k).map(|v| (k, v))),
-            )
-            .env("FASTGATE_HOME", &fastgate)
             .env("FASTGATE_GUARD", guard)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -233,18 +223,9 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
             "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"10m\"\n"
         );
         std::fs::write(&path, text).expect("write");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+        let mut child = s
+            .command()
             .args(["run", "--config", path.to_str().expect("UTF-8")])
-            .current_dir(s.dir.path())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", s.home.path())
-            .envs(
-                ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
-                    .into_iter()
-                    .filter_map(|k| std::env::var_os(k).map(|v| (k, v))),
-            )
-            .env("FASTGATE_HOME", s.home.path().join("fastgate"))
             .env("FASTGATE_GUARD", guard)
             .stdout(Stdio::null())
             .stderr(Stdio::null())

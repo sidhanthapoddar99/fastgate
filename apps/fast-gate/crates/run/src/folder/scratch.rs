@@ -1,6 +1,5 @@
 //! A producer's raw files are private and live only under a locked run scratch directory.
 
-use crate::process::manager::runtime_dir;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use nix::fcntl::{Flock, FlockArg};
 use std::fs::{File, OpenOptions};
@@ -31,18 +30,18 @@ impl Scratch {
         run: &str,
         warnings: &mut Vec<Diagnostic>,
     ) -> fast_gate_diag::Result<Self> {
-        Self::start_with_probe(home, run, warnings, cleanup::probe)
+        Self::start_with_probe(home, &scratch_runtime(), run, warnings, cleanup::probe)
     }
 
     fn start_with_probe(
         home: &Path,
+        runtime: &Path,
         run: &str,
         warnings: &mut Vec<Diagnostic>,
         probe: impl FnOnce(&Path) -> io::Result<()>,
     ) -> fast_gate_diag::Result<Self> {
-        let runtime = runtime_dir();
         let fallback = home.join("scratch");
-        let (root, other) = match runtime_root(&runtime) {
+        let (root, other) = match runtime_root(runtime) {
             Ok(path) => (path, fallback),
             Err(_) => {
                 warnings.push(warning(
@@ -84,7 +83,10 @@ impl Scratch {
 
     /// An empty run can clean stale scratch without claiming a new producer directory.
     pub fn sweep_only(home: &Path, diagnostics: &mut Vec<Diagnostic>) {
-        for root in [runtime_dir().join("fastgate/scratch"), home.join("scratch")] {
+        for root in [
+            scratch_runtime().join("fastgate/scratch"),
+            home.join("scratch"),
+        ] {
             try_sweep(&root, diagnostics);
         }
     }
@@ -102,6 +104,20 @@ impl Scratch {
             .prefix("producer-")
             .tempdir_in(&self.path)
     }
+}
+
+#[cfg(not(feature = "test-scratch"))]
+fn scratch_runtime() -> PathBuf {
+    crate::process::manager::runtime_dir()
+}
+
+// Cargo enables this feature for CLI integration tests through the CLI's dev-dependency.
+#[cfg(feature = "test-scratch")]
+fn scratch_runtime() -> PathBuf {
+    let runtime =
+        PathBuf::from(std::env::var_os("FG_TEST_RUNTIME").expect("fixture runtime required"));
+    assert!(runtime.is_absolute(), "fixture runtime must be absolute");
+    runtime
 }
 
 impl Drop for Scratch {
@@ -309,17 +325,20 @@ mod tests {
     #[test]
     fn missing_openat2_refuses_the_run_before_it_has_scratch() {
         let home = tempfile::tempdir().expect("home");
+        let runtime = tempfile::tempdir().expect("runtime");
         let fallback = private(&home.path().join("scratch")).expect("fallback scratch");
         let stale = private(&fallback.join("previous-claim")).expect("previous run");
         std::fs::write(stale.join(CLAIM), "").expect("previous claim");
         let run = format!("no-openat2-{}", std::process::id());
         let mut warnings = Vec::new();
         let mut scratch = None;
-        let result = Scratch::start_with_probe(home.path(), &run, &mut warnings, |root| {
-            assert!(!stale.exists(), "recovery must precede admission");
-            scratch = Some(root.join(&run));
-            Err(rustix::io::Errno::NOSYS.into())
-        });
+        let result =
+            Scratch::start_with_probe(home.path(), runtime.path(), &run, &mut warnings, |root| {
+                assert!(!stale.exists(), "recovery must precede admission");
+                assert_eq!(root, runtime.path().join("fastgate/scratch"));
+                scratch = Some(root.join(&run));
+                Err(rustix::io::Errno::NOSYS.into())
+            });
         let Err(fault) = result else {
             panic!("scratch was admitted without openat2");
         };

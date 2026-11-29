@@ -228,10 +228,9 @@ fn a_filter_over_several_targets_errs_only_when_no_target_has_the_case() {
 fn a_variable_that_is_not_utf8_does_not_stop_the_run() {
     use std::os::unix::ffi::OsStrExt;
     let s = Sample::new();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+    let out = s
+        .command()
         .args(["run", "t"])
-        .current_dir(s.dir.path())
-        .env("FASTGATE_HOME", s.home.path().join("fastgate"))
         .env(
             "ODD_TOKEN",
             std::ffi::OsStr::from_bytes(b"\xff\xfe-not-text"),

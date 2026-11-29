@@ -7,7 +7,8 @@
 pub mod fixture;
 
 use serde_json::Value;
-use std::path::Path;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
@@ -51,6 +52,13 @@ impl Sample {
         self.run_in(self.dir.path(), args, env)
     }
 
+    pub fn command(&self) -> Command {
+        let mut cmd = command(self.home.path());
+        cmd.current_dir(self.dir.path())
+            .env("FASTGATE_HOME", self.home.path().join("fastgate"));
+        cmd
+    }
+
     /// Runs in `dir`, which may be a folder below the project, with this sample's homes.
     pub fn run_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         let fastgate = self.home.path().join("fastgate");
@@ -77,18 +85,35 @@ impl Sample {
     }
 }
 
-/// The built binary in `dir` with a cleared environment: only PATH, `home` as HOME, and `env`.
+/// The built binary in `dir` with the fixture home and runtime, and the supplied variables.
 pub fn fast_gate(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+    command(home)
         .args(args)
         .current_dir(dir)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home)
-        .envs(guard_env())
         .envs(env.iter().copied())
         .output()
         .expect("the binary runs")
+}
+
+fn command(home: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fast-gate"));
+    cmd.env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .env("FG_TEST_RUNTIME", scratch_runtime(home))
+        .envs(guard_env());
+    cmd
+}
+
+/// Scratch survives a change of login within one fixture and is private to that fixture.
+pub fn scratch_runtime(home: &Path) -> PathBuf {
+    let runtime = home.join("runtime");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&runtime)
+        .expect("fixture runtime");
+    runtime
 }
 
 /// What the memory guard needs from the caller's environment: the variables that reach the user

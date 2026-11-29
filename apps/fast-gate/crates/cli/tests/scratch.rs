@@ -35,7 +35,6 @@ fn recover(guard: &str) {
     } else {
         String::new()
     };
-    let fastgate = s.home.path().join("fastgate");
     let marker = s.dir.path().join("producer");
     let project = s.dir.path().join("producer.toml");
     std::fs::write(
@@ -49,11 +48,10 @@ fn recover(guard: &str) {
     )
     .expect("write config");
     let stderr = s.dir.path().join("recovery-run.stderr");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+    let mut child = s
+        .command()
         .args(["run", "--config", project.to_str().expect("path")])
-        .current_dir(s.dir.path())
         .env("XDG_RUNTIME_DIR", runtime.path())
-        .env("FASTGATE_HOME", &fastgate)
         .env("DBUS_SESSION_BUS_ADDRESS", &address)
         .env("FASTGATE_GUARD", guard)
         .stdout(Stdio::null())
@@ -86,7 +84,8 @@ fn recover(guard: &str) {
     let pid = pid.parse().expect("producer pid");
     let raw = Path::new(path);
     let run = raw.ancestors().nth(3).expect("scratch run");
-    let active = raw.exists() && !run.starts_with(runtime.path());
+    let stable = common::scratch_runtime(s.home.path()).join("fastgate/scratch");
+    let active = raw.exists() && run.parent() == Some(stable.as_path());
     child.kill().expect("SIGKILL");
     child.wait().expect("reap run");
     assert!(

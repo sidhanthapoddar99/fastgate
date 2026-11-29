@@ -155,10 +155,10 @@ fn write() -> PathBuf {
     dir
 }
 
-/// Runs fast-gate in the fixture with the caller's own environment, so Cargo, rustup and mise
-/// find their tools, but with a fast-gate home of its own and no inherited `FASTGATE_` setting
-/// apart from the guard's.
+/// Runs fast-gate with its own home and scratch. Keep the Rust tool directories available for
+/// nextest, and drop inherited `FASTGATE_` settings apart from the guard's.
 pub fn run(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let runtime = tempfile::tempdir().expect("fixture runtime");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fast-gate"));
     cmd.args(args).current_dir(dir);
     for (k, _) in std::env::vars_os() {
@@ -167,7 +167,23 @@ pub fn run(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Outp
             cmd.env_remove(&k);
         }
     }
-    cmd.env("FASTGATE_HOME", home)
+    if let Some(user_home) = std::env::home_dir() {
+        let mise_data = std::env::var_os("XDG_DATA_HOME")
+            .map_or_else(|| user_home.join(".local/share"), PathBuf::from)
+            .join("mise");
+        for (key, default) in [
+            ("CARGO_HOME", user_home.join(".cargo")),
+            ("RUSTUP_HOME", user_home.join(".rustup")),
+            ("MISE_DATA_DIR", mise_data),
+        ] {
+            if std::env::var_os(key).is_none() {
+                cmd.env(key, default);
+            }
+        }
+    }
+    cmd.env("HOME", home)
+        .env("FASTGATE_HOME", home)
+        .env("FG_TEST_RUNTIME", super::scratch_runtime(runtime.path()))
         .envs(env.iter().copied())
         .output()
         .expect("the binary runs")
