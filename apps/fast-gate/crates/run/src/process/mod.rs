@@ -55,6 +55,7 @@ pub struct Launcher {
     forced: AtomicBool,
     /// How many children this launcher has started, which names each one's guard marker.
     starts: AtomicU32,
+    launched: AtomicBool,
     /// What went wrong while the target's children ran that their ends do not show, such as a
     /// child not seen inside its guard or a log line that could not be written.
     faults: Mutex<Vec<Diagnostic>>,
@@ -89,6 +90,8 @@ pub struct Ended {
     pub wall: Duration,
 }
 
+type ChildArgs = (Vec<String>, Option<PathBuf>, Vec<(String, String)>);
+
 impl Launcher {
     /// A launcher whose children log to `log_path` and, when `slice` is given, run in it.
     pub fn new(
@@ -115,10 +118,16 @@ impl Launcher {
             grace: GRACE,
             forced: AtomicBool::new(false),
             starts: AtomicU32::new(0),
+            launched: AtomicBool::new(false),
             faults: Mutex::new(Vec::new()),
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
         })
+    }
+
+    pub fn with_redactor(mut self, redactor: Redactor) -> Self {
+        self.redactor = redactor;
+        self
     }
 
     pub fn log_path(&self) -> &Path {
@@ -160,7 +169,7 @@ impl Launcher {
 
     /// Hides secrets in an XML document, raw or escaped.
     pub fn redact_xml(&self, xml: &str) -> String {
-        self.redactor.apply_xml(xml)
+        self.redactor.apply(xml)
     }
 
     /// Runs `argv` under the target's guard and waits for it. Each stdout line goes to `on_line`
@@ -174,7 +183,7 @@ impl Launcher {
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fast_gate_diag::Result<Ended> {
         let env = self.child_env(extra_env);
-        let (full, marker, env) = self.command_line(argv, env);
+        let (full, marker, env) = self.command_line(argv, env)?;
         let shown: Vec<&str> = self.wrap.iter().chain(argv).map(String::as_str).collect();
         self.note(&format!("$ {}", shown.join(" ")));
         let limits = drain::Limits {
@@ -186,10 +195,12 @@ impl Launcher {
             .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
         let started = Instant::now();
         let child = self.spawn(&full, &env)?;
+        self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
         let mut drained = drain::wait(
             child,
             &limits,
+            started,
             &mut |line| {
                 if on_line(line) {
                     self.note(line);
@@ -228,7 +239,7 @@ impl Launcher {
         let ended = Ended {
             exit: drained.exit,
             killed: drained.capped,
-            wall: started.elapsed(),
+            wall: drained.wall.unwrap_or_else(|| started.elapsed()),
         };
         self.note(&format!(
             "exit {:?} after {:.1}s",
@@ -238,40 +249,50 @@ impl Launcher {
         Ok(ended)
     }
 
-    /// The slice's peak memory, how the tree ended, and every fault met, after the target's last
-    /// child. Processes still running get the grace, then are killed.
-    pub fn finish(&self) -> Finished {
-        let forced = self.forced.load(Ordering::Relaxed);
+    /// Finishes a producer before anything can read its outputs or start a new producer.
+    pub fn freeze(&self) {
+        let retire = self.retire_children();
+        if retire != Retire::Clean {
+            self.forced.store(true, Ordering::Relaxed);
+            self.fault(Diagnostic::error(
+                &code::INTERRUPTED,
+                format!("a producer's tree did not retire cleanly ({retire:?})"),
+            ));
+        }
+    }
+
+    fn retire_children(&self) -> Retire {
+        if !self.launched.load(Ordering::Relaxed) {
+            return Retire::Clean;
+        }
         let reap = || {
             for child in std::mem::take(&mut *lock(&self.exited)) {
-                owned::reap(child);
+                if let Err(why) = owned::reap(child) {
+                    self.fault(Diagnostic::error(&code::INTERRUPTED, why));
+                }
             }
         };
-        // A slice is killed whole by its cgroup, never by a group ID, and an unreaped child stays
-        // in it, so its children are reaped before it retires. With no slice, the children are
-        // reaped only after the tree retired, so no group ID of theirs was free for another
-        // process while the tree could still be killed by it.
-        let slice = lock(&self.slice);
-        let (peak_bytes, retire) = match slice.as_ref() {
+        let (retired, fault) = match lock(&self.slice).as_ref() {
             Some(slice) => {
                 reap();
-                (slice.peak_bytes(), retire::slice(slice, self.grace))
+                retire::slice(slice, self.grace)
             }
-            None => {
-                let r = retire::tree(self.grace);
-                reap();
-                (None, r)
-            }
+            None => retire::tree(self.grace, reap),
         };
-        drop(slice);
-        let retire = match retire {
-            Retire::Clean if forced => Retire::Killed,
+        if let Some(why) = fault {
+            self.fault(Diagnostic::error(&code::INTERRUPTED, why));
+        }
+        retired
+    }
+
+    /// The slice's peak memory, retirement and faults, after the last producer.
+    pub fn finish(&self) -> Finished {
+        let peak_bytes = lock(&self.slice).as_ref().and_then(Slice::peak_bytes);
+        let retire = match self.retire_children() {
+            Retire::Clean if self.forced.load(Ordering::Relaxed) => Retire::Killed,
             r => r,
         };
-        let faults = match self.faults.lock() {
-            Ok(mut f) => std::mem::take(&mut *f),
-            Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
-        };
+        let faults = std::mem::take(&mut *lock(&self.faults));
         Finished {
             peak_bytes,
             retire,
@@ -332,7 +353,7 @@ impl Launcher {
         &self,
         argv: &[String],
         env: Vec<(String, String)>,
-    ) -> (Vec<String>, Option<PathBuf>, Vec<(String, String)>) {
+    ) -> fast_gate_diag::Result<ChildArgs> {
         let mut full = Vec::new();
         let mut marker = None;
         let mut start_env = env;
@@ -340,13 +361,17 @@ impl Launcher {
             let n = self.starts.fetch_add(1, Ordering::Relaxed);
             let m = self.log_path.with_extension(format!("guard{n}"));
             let names: Vec<&str> = start_env.iter().map(|(k, _)| k.as_str()).collect();
-            full.extend(slice.prefix(&m, &names));
+            full.extend(
+                slice
+                    .prefix(&m, &names)
+                    .map_err(|why| crate::guard::unavailable(&why))?,
+            );
             start_env = scope::guard_env(&start_env);
             marker = Some(m);
         }
         full.extend(self.wrap.iter().cloned());
         full.extend(argv.iter().cloned());
-        (full, marker, start_env)
+        Ok((full, marker, start_env))
     }
 
     fn spawn(&self, full: &[String], env: &[(String, String)]) -> fast_gate_diag::Result<Child> {
@@ -373,7 +398,14 @@ impl Launcher {
             nix::unistd::Pid::from_raw(pid as i32),
             nix::sys::signal::Signal::SIGKILL,
         );
-        let _ = tree::kill_all();
+        match tree::kill_all() {
+            Ok(true) => {}
+            Ok(false) => self.fault(Diagnostic::error(
+                &code::INTERRUPTED,
+                "the process tree outlived the kill grace",
+            )),
+            Err(why) => self.fault(Diagnostic::error(&code::INTERRUPTED, why)),
+        }
     }
 }
 

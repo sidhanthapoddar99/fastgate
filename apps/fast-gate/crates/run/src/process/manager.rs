@@ -16,7 +16,11 @@ pub(super) fn manager_dir() -> Result<PathBuf, String> {
 /// cgroup path, from `own`, names it. A process in a login session, such as an SSH or a terminal
 /// shell, lies in a sibling `session-<n>.scope`, so the folder is then found from the user's ID,
 /// and must exist.
-fn find_manager(root: &Path, own: Option<&str>, uid: Option<u32>) -> Result<PathBuf, String> {
+pub(super) fn find_manager(
+    root: &Path,
+    own: Option<&str>,
+    uid: Option<u32>,
+) -> Result<PathBuf, String> {
     if let Some(path) = own.and_then(|t| t.lines().find_map(|l| l.strip_prefix("0::"))) {
         let mut base = root.to_path_buf();
         for part in path.split('/').filter(|p| !p.is_empty()) {
@@ -39,7 +43,7 @@ fn find_manager(root: &Path, own: Option<&str>, uid: Option<u32>) -> Result<Path
 }
 
 /// The real user ID, from `/proc/self/status`.
-fn uid() -> Option<u32> {
+pub(super) fn uid() -> Option<u32> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = status.lines().find_map(|l| l.strip_prefix("Uid:"))?;
     line.split_whitespace().next()?.parse().ok()

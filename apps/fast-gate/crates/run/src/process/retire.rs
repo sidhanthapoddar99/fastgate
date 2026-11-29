@@ -1,41 +1,149 @@
-//! How a target's tree ended after its last child: by itself within the grace, killed after it,
-//! or unknown, with its slice or, with the guard off, through the process table.
+//! Retiring a producer while keeping observation faults through cleanup.
 
 use super::scope::{self, Slice};
 use super::{Retire, tree};
 use std::time::Duration;
 
-pub(super) fn slice(slice: &Slice, grace: Duration) -> Retire {
-    if scope::wait(grace, || slice.retired()) {
-        return Retire::Clean;
+const KILL_WAIT: Duration = Duration::from_secs(5);
+
+pub(super) fn slice(slice: &Slice, grace: Duration) -> (Retire, Option<String>) {
+    let mut fault = None;
+    if scope::wait(grace, || observe(slice.retired(), &mut fault)) {
+        return (Retire::Clean, fault);
     }
-    slice.kill();
-    if scope::wait(Duration::from_secs(5), || slice.retired()) {
-        Retire::Killed
-    } else {
-        Retire::Unknown
+    let gone = scope::wait(KILL_WAIT, || {
+        slice.kill();
+        observe(slice.retired(), &mut fault)
+    });
+    (
+        if gone {
+            Retire::Killed
+        } else {
+            Retire::Unknown
+        },
+        fault,
+    )
+}
+
+fn observe(value: Result<bool, String>, fault: &mut Option<String>) -> bool {
+    match value {
+        Ok(value) => value,
+        Err(why) => {
+            fault.get_or_insert(why);
+            false
+        }
     }
 }
 
-/// How the tree ended with no slice: clean when a scan finds nothing left within the grace,
-/// killed when the kill passes leave nothing, else unknown, as it is whenever the process table
-/// cannot be read, because a scan that failed proves nothing ended.
-pub(super) fn tree(grace: Duration) -> Retire {
-    let mut unreadable = false;
+pub(super) fn tree(grace: Duration, release: impl FnOnce()) -> (Retire, Option<String>) {
+    tree_with(
+        grace,
+        release,
+        tree::leftovers,
+        super::owned::kill_groups,
+        tree::no_children,
+        kill_adopted,
+    )
+}
+
+fn tree_with(
+    grace: Duration,
+    release: impl FnOnce(),
+    mut scan: impl FnMut() -> (Vec<i32>, Option<String>),
+    signal_groups: impl FnOnce(),
+    mut no_children: impl FnMut() -> Result<bool, String>,
+    kill_remaining: impl FnOnce(&mut Option<String>) -> bool,
+) -> (Retire, Option<String>) {
+    let mut release = Some(release);
+    let mut fault = None;
+    let mut read_failed = false;
     let clean = scope::wait(grace, || {
-        tree::reap();
-        match tree::leftovers() {
-            Ok(left) => left.is_empty(),
-            Err(_) => {
-                unreadable = true;
-                true
-            }
+        let (live, error) = scan();
+        if let Some(why) = error {
+            fault.get_or_insert(why);
+            read_failed = true;
+            return true; // Start the kill passes now, including the known groups.
         }
+        if !live.is_empty() {
+            return false;
+        }
+        if let Some(release) = release.take() {
+            release();
+        }
+        observe(no_children(), &mut fault)
     });
-    match (unreadable, clean) {
-        (true, _) => Retire::Unknown,
-        (false, true) => Retire::Clean,
-        (false, false) if tree::kill_all() == Ok(true) => Retire::Killed,
-        (false, false) => Retire::Unknown,
+    if clean && !read_failed {
+        return (Retire::Clean, fault);
+    }
+    signal_groups();
+    if let Some(release) = release.take() {
+        release();
+    }
+    let gone = kill_remaining(&mut fault);
+    (
+        if gone {
+            Retire::Killed
+        } else {
+            Retire::Unknown
+        },
+        fault,
+    )
+}
+
+pub(super) fn kill_adopted(fault: &mut Option<String>) -> bool {
+    scope::wait(KILL_WAIT, || {
+        let (left, error) = tree::leftovers();
+        if let Some(why) = error {
+            fault.get_or_insert(why);
+        }
+        tree::kill_seen(&left);
+        observe(tree::no_children(), fault)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn an_empty_scan_cannot_prove_a_subreaper_has_no_children() {
+        let released = Cell::new(false);
+        let checked = Cell::new(false);
+        let signalled = Cell::new(false);
+        let (retired, fault) = tree_with(
+            Duration::ZERO,
+            || released.set(true),
+            || (Vec::new(), None),
+            || signalled.set(true),
+            || {
+                assert!(released.get());
+                checked.set(true);
+                Ok(false)
+            },
+            |_| true,
+        );
+        assert_eq!(retired, Retire::Killed);
+        assert_eq!(fault, None);
+        assert!(checked.get() && signalled.get());
+    }
+
+    #[test]
+    fn a_scan_error_keeps_the_fault_and_still_signals_the_known_groups() {
+        let signalled = Cell::new(false);
+        let released = Cell::new(false);
+        let result = tree_with(
+            Duration::ZERO,
+            || released.set(true),
+            || (vec![2], Some("partial scan".to_owned())),
+            || signalled.set(true),
+            || panic!("scan failure goes straight to cleanup"),
+            |fault| {
+                assert!(signalled.get() && released.get());
+                assert_eq!(fault.as_deref(), Some("partial scan"));
+                true
+            },
+        );
+        assert_eq!(result, (Retire::Killed, Some("partial scan".into())));
     }
 }

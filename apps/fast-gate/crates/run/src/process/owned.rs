@@ -52,6 +52,7 @@ pub fn install() -> Result<(), String> {
                         // A start under way ends before anything is killed, so its child is seen.
                         drop(LAUNCH.lock());
                         stop_everything();
+                        clean_scratch();
                         std::process::exit(STOPPED_EXIT);
                     }
                 });
@@ -73,6 +74,27 @@ pub fn hold_if_stopping() {
 /// The children fast-gate started and has not reaped, by process ID, each the leader of its own
 /// group. An unreaped child keeps its ID, so its group can be killed by that ID with no chance of
 /// hitting another process, even when the process table cannot be read.
+static SCRATCH: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn own_scratch(path: &std::path::Path) {
+    let mut owned = SCRATCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *owned = Some(path.to_owned());
+}
+
+fn clean_scratch() {
+    let owned = SCRATCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(path) = owned.as_ref()
+        && let Err(e) = std::fs::remove_dir_all(path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("fast-gate: private scratch could not be removed: {e}");
+    }
+}
+
 static CHILDREN: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
 
 /// Starts a child with `start`, unless a stop has begun: then the thread waits here for the signal's
@@ -98,17 +120,36 @@ pub fn children() -> BTreeSet<i32> {
     all
 }
 
-/// Reaps `child` and forgets it. A child whose exit was never seen is killed first, so the wait
-/// cannot hang on it.
-pub fn reap(mut child: Child) {
-    let pid = child.id() as i32;
-    if !matches!(child.try_wait(), Ok(Some(_))) {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-    with_children(|c| {
-        c.remove(&pid);
+/// Signals process groups while their unreaped leaders still own the IDs.
+pub fn kill_groups() {
+    with_children(|children| {
+        for group in children.iter() {
+            let _ = nix::sys::signal::killpg(
+                nix::unistd::Pid::from_raw(*group),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
     });
+}
+
+/// Reaps a known leader. Signalling its group and releasing the PID share the same lock.
+pub fn reap(mut child: Child) -> Result<(), String> {
+    let pid = child.id() as i32;
+    let mut result = Ok(());
+    with_children(|children| {
+        let status = match child.try_wait() {
+            Ok(Some(status)) => Ok(status),
+            Ok(None) => child.kill().and_then(|()| child.wait()),
+            Err(e) => Err(e),
+        };
+        match status {
+            Ok(_) => {
+                children.remove(&pid);
+            }
+            Err(e) => result = Err(format!("child {pid} could not be reaped: {e}")),
+        }
+    });
+    result
 }
 
 fn with_children(f: impl FnOnce(&mut BTreeSet<i32>)) {
@@ -137,12 +178,7 @@ pub fn release() {
 /// read can hide those, then the slice or, with the guard off, every descendant, pass after pass
 /// until none is seen or the deadline passes.
 fn stop_everything() {
-    for group in children() {
-        let _ = nix::sys::signal::killpg(
-            nix::unistd::Pid::from_raw(group),
-            nix::sys::signal::Signal::SIGKILL,
-        );
-    }
+    kill_groups();
     let o = match OWNED.lock() {
         Ok(o) => (o.slice.clone(), o.unguarded),
         Err(poisoned) => {
@@ -152,11 +188,15 @@ fn stop_everything() {
     };
     let ended = match o {
         (Some((name, dir)), _) => scope::stop_named(&name, &dir),
-        (None, true) => match super::tree::kill_all() {
-            Ok(true) => Ok(()),
-            Ok(false) => Err("processes of the run outlived 5s of kills".to_owned()),
-            Err(why) => Err(why),
-        },
+        (None, true) => {
+            let mut fault = None;
+            let gone = super::retire::kill_adopted(&mut fault);
+            match (gone, fault) {
+                (_, Some(why)) => Err(why),
+                (true, None) => Ok(()),
+                (false, None) => Err("processes of the run outlived 5s of kills".to_owned()),
+            }
+        }
         (None, false) => Ok(()),
     };
     match ended {

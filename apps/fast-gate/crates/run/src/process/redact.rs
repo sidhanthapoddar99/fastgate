@@ -28,7 +28,23 @@ impl Redactor {
             values.extend(url_password(v).map(str::to_owned));
         }
         values.retain(|v| v.trim().len() >= SHORTEST);
-        values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+        let escaped: Vec<String> = values
+            .iter()
+            .flat_map(|v| {
+                let json = serde_json::to_string(v).expect("a string always serializes");
+                let json = json[1..json.len() - 1].to_owned();
+                let shell = v.replace('\'', "'\\''");
+                let xml = v
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+                    .replace('"', "&quot;")
+                    .replace('\'', "&apos;");
+                [json, shell, xml]
+            })
+            .collect();
+        values.extend(escaped);
+        values.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
         values.dedup();
         Self { values }
     }
@@ -60,26 +76,6 @@ impl Redactor {
                 .chain(&extra)
                 .map(|(k, v)| (k.as_str(), v.as_str())),
         )
-    }
-
-    /// `xml` with every secret value replaced, as written raw or with XML's escapes, for a report
-    /// kept on disk.
-    pub fn apply_xml(&self, xml: &str) -> String {
-        let mut out = xml.to_owned();
-        for v in &self.values {
-            let escaped = v
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-                .replace('"', "&quot;")
-                .replace('\'', "&apos;");
-            for form in [v.as_str(), escaped.as_str()] {
-                if out.contains(form) {
-                    out = out.replace(form, MASK);
-                }
-            }
-        }
-        out
     }
 
     /// `text` with every secret value replaced.
@@ -130,9 +126,6 @@ mod tests {
             "conn [redacted] and [redacted]"
         );
         assert_eq!(r.apply("line-one-secret"), "[redacted]");
-        assert_eq!(
-            r.apply_xml("<f>tok&lt;&amp;&gt;en99</f>"),
-            "<f>[redacted]</f>"
-        );
+        assert_eq!(r.apply("<f>tok&lt;&amp;&gt;en99</f>"), "<f>[redacted]</f>");
     }
 }

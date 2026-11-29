@@ -37,7 +37,6 @@ struct Scan {
 }
 
 impl Scan {
-    /// Every live process of the targets' trees that this look found.
     fn live(&self) -> Vec<i32> {
         descendants(self.own, &self.procs)
             .into_iter()
@@ -46,12 +45,30 @@ impl Scan {
     }
 }
 
-/// Every live process of the targets' trees, or why the process table could not be read whole.
-pub fn leftovers() -> Result<Vec<i32>, String> {
+/// Every live process seen and the scan's first observation error. A partial scan
+/// still has enough information to signal the processes it did find.
+pub fn leftovers() -> (Vec<i32>, Option<String>) {
     let scan = scan();
-    match scan.errors.first() {
-        Some(why) => Err(why.clone()),
-        None => Ok(scan.live()),
+    (scan.live(), scan.errors.into_iter().next())
+}
+
+/// Once known groups are signalled or seen to have ended, reap adopted children and
+/// confirm there is no live child with the kernel, including an unobserved daemon.
+pub fn no_children() -> Result<bool, String> {
+    loop {
+        match waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG)) {
+            Err(nix::errno::Errno::ECHILD) => return Ok(true),
+            Err(nix::errno::Errno::EINTR) => continue,
+            Err(e) => return Err(format!("the subreaper could not check for children: {e}")),
+            Ok(nix::sys::wait::WaitStatus::StillAlive) => return Ok(false),
+            Ok(_) => {}
+        }
+    }
+}
+
+pub fn kill_seen(pids: &[i32]) {
+    for pid in pids {
+        let _ = kill(Pid::from_raw(*pid), Signal::SIGKILL);
     }
 }
 
@@ -64,9 +81,7 @@ pub fn leftovers() -> Result<Vec<i32>, String> {
 pub fn kill_all() -> Result<bool, String> {
     kill_passes(
         &mut || {
-            for group in super::owned::children() {
-                let _ = nix::sys::signal::killpg(Pid::from_raw(group), Signal::SIGKILL);
-            }
+            super::owned::kill_groups();
             reap();
             scan()
         },
@@ -84,21 +99,19 @@ fn kill_passes(
     kill: &mut dyn FnMut(i32),
     until: &mut dyn FnMut(&mut dyn FnMut() -> bool) -> bool,
 ) -> Result<bool, String> {
-    let mut last_error = None;
+    let mut first_error = None;
     let gone = until(&mut || {
         let scan = look();
         let left = scan.live();
         for pid in &left {
             kill(*pid);
         }
-        last_error = scan.errors.first().cloned();
-        last_error.is_none() && left.is_empty()
+        if let Some(why) = scan.errors.first() {
+            first_error.get_or_insert_with(|| why.clone());
+        }
+        scan.errors.is_empty() && left.is_empty()
     });
-    match (gone, last_error) {
-        (true, _) => Ok(true),
-        (false, Some(why)) => Err(why),
-        (false, None) => Ok(false),
-    }
+    first_error.map_or(Ok(gone), Err)
 }
 
 /// Reaps the targets' processes that ended as fast-gate's own children, so none stays a zombie:
@@ -372,7 +385,7 @@ mod kill_tests {
                 Vec::new()
             },
         });
-        assert_eq!(answer, Ok(true));
+        assert_eq!(answer, Err("a look that failed".into()));
         assert_eq!(killed, [2]);
     }
 }

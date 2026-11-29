@@ -296,3 +296,26 @@ fn a_targets_settings_never_reach_the_guards_own_programs() {
         std::fs::read_to_string(&seen).unwrap_or_default()
     );
 }
+
+#[test]
+fn target_variables_with_guard_local_names_do_not_change_the_command() {
+    if common::guard_off() {
+        return;
+    }
+    let s = Sample::new();
+    let marker = s.dir.path().join("workload-ran");
+    let file = s.dir.path().join("fast-gate.toml");
+    std::fs::write(
+        file,
+        format!(
+            "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \
+             \"test \\\"$n\\\" = 0 && test \\\"$x\\\" = ready && touch '{}'\"]\n\
+             [target.t.env]\nn = \"0\"\nx = \"ready\"\n",
+            marker.display()
+        ),
+    )
+    .expect("config");
+    let (doc, out) = s.json(&["run"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert!(marker.exists(), "the work actually ran");
+}

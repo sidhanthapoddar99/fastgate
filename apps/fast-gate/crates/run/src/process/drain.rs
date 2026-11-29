@@ -13,6 +13,7 @@ use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
 use std::io::{BufRead, BufReader, Read};
 use std::process::Child;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -47,6 +48,7 @@ type Slot = Arc<Mutex<Option<Exit>>>;
 pub struct Drained {
     /// The exit code; `None` when a signal ended the child or its exit was not seen.
     pub exit: Option<i32>,
+    pub wall: Option<Duration>,
     /// Killed at the cap, before the child exited.
     pub capped: bool,
     /// Killed after the child exited, because its leftovers held its output open.
@@ -87,19 +89,22 @@ impl Limits {
 pub fn wait(
     mut child: Child,
     limits: &Limits,
+    started: Instant,
     out: &mut dyn FnMut(&str),
     err: &mut dyn FnMut(&str),
     kill: &mut dyn FnMut(),
 ) -> Drained {
-    let started = Instant::now();
     let (tx, rx) = mpsc::channel();
     let mut open = 0;
+    let physical_open = Arc::new(AtomicUsize::new(
+        usize::from(child.stdout.is_some()) + usize::from(child.stderr.is_some()),
+    ));
     if let Some(o) = child.stdout.take() {
-        read_lines(o, tx.clone(), Msg::Out);
+        read_lines(o, tx.clone(), Msg::Out, Arc::clone(&physical_open));
         open += 1;
     }
     if let Some(e) = child.stderr.take() {
-        read_lines(e, tx.clone(), Msg::Err);
+        read_lines(e, tx.clone(), Msg::Err, Arc::clone(&physical_open));
         open += 1;
     }
     let slot: Slot = Arc::new(Mutex::new(None));
@@ -108,11 +113,14 @@ pub fn wait(
         rx,
         slot,
         open,
+        physical_open,
+        started,
         exited: None,
         deadline: limits.cap.map(|c| later(started, c)),
         killed_at: None,
         d: Drained {
             exit: None,
+            wall: None,
             capped: false,
             leftovers: false,
             abandoned: false,
@@ -169,7 +177,9 @@ fn watch_exit(child: Child, slot: Slot, tx: Sender<Msg>) {
                 Err(poisoned) => poisoned.into_inner().take(),
             };
             if let Some(e) = taken {
-                super::owned::reap(e.child);
+                if let Err(why) = super::owned::reap(e.child) {
+                    eprintln!("fast-gate: {why}");
+                }
             }
         }
     });
@@ -179,6 +189,8 @@ struct Loop {
     rx: Receiver<Msg>,
     slot: Slot,
     open: usize,
+    physical_open: Arc<AtomicUsize>,
+    started: Instant,
     exited: Option<Instant>,
     deadline: Option<Instant>,
     killed_at: Option<Instant>,
@@ -202,6 +214,10 @@ impl Loop {
             {
                 if self.exited.is_none() && self.take_exit(grace, Some(at)) {
                     continue;
+                }
+                if self.exited.is_some() && self.physical_open.load(Ordering::Acquire) == 0 {
+                    self.deadline = None;
+                    continue; // The pipes are closed; only buffered output remains.
                 }
                 if self.killed_at.is_some() {
                     self.d.abandoned = true;
@@ -253,6 +269,7 @@ impl Loop {
         }
         self.d.child = Some(exit.child);
         self.exited = Some(exit.at);
+        self.d.wall = Some(exit.at.saturating_duration_since(self.started));
         if self.killed_at.is_none() {
             self.deadline = Some(later(exit.at, grace));
         }
@@ -274,7 +291,12 @@ impl Loop {
     }
 }
 
-fn read_lines(stream: impl Read + Send + 'static, tx: Sender<Msg>, wrap: fn(String) -> Msg) {
+fn read_lines(
+    stream: impl Read + Send + 'static,
+    tx: Sender<Msg>,
+    wrap: fn(String) -> Msg,
+    physical_open: Arc<AtomicUsize>,
+) {
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stream);
         let mut buf = Vec::new();
@@ -296,6 +318,7 @@ fn read_lines(stream: impl Read + Send + 'static, tx: Sender<Msg>, wrap: fn(Stri
                 }
             }
         }
+        physical_open.fetch_sub(1, Ordering::AcqRel);
         let _ = tx.send(Msg::Closed);
     });
 }

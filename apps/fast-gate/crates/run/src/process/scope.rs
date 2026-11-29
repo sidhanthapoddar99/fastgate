@@ -130,7 +130,7 @@ pub const REFUSED_EXIT: i32 = 125;
 /// cgroup, requires it to lie under the target's slice and the run's slice to read swap off, and
 /// only then leaves the marker and runs the command in its place. A cgroup or a limit it cannot
 /// read refuses the start, so the work never runs outside the guard.
-const CHECK: &str = r#"m=$1 root=$2 want=$3 n=$4; shift 4
+const CHECK: &str = r#"m=$1 root=$2 want=$3; shift 3
 cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
 case "$cg/" in
   "$want"/*) ;;
@@ -141,15 +141,30 @@ if [ "$limit" != 0 ]; then
   echo "fast-gate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
   exit 125
 fi
-i=0
-while [ "$i" -lt "$n" ]; do
-  eval "v=\${FASTGATE_GUARD_V_$i}"
-  unset "FASTGATE_GUARD_V_$i"
-  export "$1=$v" || exit 125
-  i=$((i + 1)); shift
-done
 : > "$m" || exit 125
-exec "$@""#;
+"#;
+
+/// Generates a command whose target assignments take effect only at the final exec.
+/// Carrier variables are removed from the child's exported environment first.
+fn check_script(names: &[&str]) -> Result<String, String> {
+    let mut text = CHECK.to_owned();
+    for i in 0..names.len() {
+        text.push_str(&format!("export -n FASTGATE_GUARD_V_{i} || exit 125\n"));
+    }
+    for (i, name) in names.iter().enumerate() {
+        let mut bytes = name.bytes();
+        let valid = bytes
+            .next()
+            .is_some_and(|c| c == b'_' || c.is_ascii_alphabetic())
+            && bytes.all(|c| c == b'_' || c.is_ascii_alphanumeric());
+        if !valid {
+            return Err(format!("the guard cannot export target variable `{name}`"));
+        }
+        text.push_str(&format!("{name}=${{FASTGATE_GUARD_V_{i}}} "));
+    }
+    text.push_str("exec \"$@\"");
+    Ok(text)
+}
 
 /// The variables that carry `env`'s values through the guard's own programs to the command, under
 /// names no program reads, in the order of `env`'s names in the prefix. The values never go on a
@@ -177,14 +192,14 @@ impl Slice {
     /// runs with fast-gate's own environment, so no setting of the target's can change what the
     /// check runs or reads; the check then sets each of `names` to the value [`guard_env`] gave
     /// it, last, just before the command.
-    pub fn prefix(&self, marker: &Path, names: &[&str]) -> Vec<String> {
+    pub fn prefix(&self, marker: &Path, names: &[&str]) -> Result<Vec<String>, String> {
         let n = self.scopes.fetch_add(1, Ordering::Relaxed);
         let unit = self.name.trim_end_matches(".slice").replace('-', "_");
         let want = self.dir.strip_prefix(CGROUP_ROOT).map_or_else(
             |_| self.dir.to_string_lossy().into_owned(),
             |p| format!("/{}", p.to_string_lossy()),
         );
-        vec![
+        Ok(vec![
             "systemd-run".into(),
             "--user".into(),
             "--scope".into(),
@@ -194,18 +209,14 @@ impl Slice {
             format!("--unit={unit}_{n}"),
             format!("--slice={}", self.name),
             "--".into(),
-            "sh".into(),
+            "bash".into(),
             "-c".into(),
-            CHECK.into(),
+            check_script(names)?,
             "fast-gate-guard".into(),
             marker.to_string_lossy().into_owned(),
             CGROUP_ROOT.into(),
             want,
-            names.len().to_string(),
-        ]
-        .into_iter()
-        .chain(names.iter().map(|n| (*n).to_owned()))
-        .collect()
+        ])
     }
 
     /// The slice's cgroup folder, once a child has made it.
@@ -220,7 +231,7 @@ impl Slice {
 
     /// Whether no process is left in the slice: its count reads 0, or its folder is known not to
     /// exist. A folder that cannot be looked at, or a count that cannot be read, is not retired.
-    pub fn retired(&self) -> bool {
+    pub fn retired(&self) -> Result<bool, String> {
         emptied(&self.dir)
     }
 
@@ -247,12 +258,22 @@ fn stop(dir: &Path, name: &str) {
 /// Stops a run's slice from a signal handler that holds only its name and folder: kills it until
 /// no process is left, then stops it. Whether the slice was seen to empty.
 pub fn stop_named(name: &str, dir: &Path) -> Result<(), String> {
-    let emptied = wait(Duration::from_secs(5), || {
+    let mut fault = None;
+    let gone = wait(Duration::from_secs(5), || {
         let _ = kill_dir(dir);
-        emptied(dir)
+        match emptied(dir) {
+            Ok(gone) => gone,
+            Err(why) => {
+                fault.get_or_insert(why);
+                false
+            }
+        }
     });
     stop(dir, name);
-    if emptied {
+    if let Some(why) = fault {
+        return Err(why);
+    }
+    if gone {
         Ok(())
     } else {
         Err(format!(
@@ -264,16 +285,22 @@ pub fn stop_named(name: &str, dir: &Path) -> Result<(), String> {
 
 /// Whether no process is left in the cgroup at `dir`: its count reads 0, or the folder is gone.
 /// A count that cannot be read in a folder that is there is not empty.
-fn emptied(dir: &Path) -> bool {
-    match read_number(&dir.join("pids.current")) {
-        Some(n) => n == 0,
-        None => absent(dir),
+fn emptied(dir: &Path) -> Result<bool, String> {
+    let path = dir.join("pids.current");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => text
+            .trim()
+            .parse::<u64>()
+            .map(|n| n == 0)
+            .map_err(|e| format!("{} had no valid process count: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            match std::fs::symlink_metadata(dir) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+                _ => Err(format!("{} could not be read: {e}", path.display())),
+            }
+        }
+        Err(e) => Err(format!("{} could not be read: {e}", path.display())),
     }
-}
-
-/// Whether `dir` is known not to exist, as opposed to failing to be looked at.
-fn absent(dir: &Path) -> bool {
-    matches!(std::fs::symlink_metadata(dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 fn clean(run_id: &str) -> String {

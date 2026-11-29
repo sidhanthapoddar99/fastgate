@@ -18,8 +18,8 @@ fn a_target_slice_nests_in_the_runs_and_each_scope_has_its_own_unit() {
         s.dir
             .ends_with("fastgate_20261129_0830_ab.slice/fastgate_20261129_0830_ab-3.slice")
     );
-    let a = s.prefix(Path::new("/m"), &[]);
-    let b = s.prefix(Path::new("/m"), &[]);
+    let a = s.prefix(Path::new("/m"), &[]).expect("prefix");
+    let b = s.prefix(Path::new("/m"), &[]).expect("prefix");
     assert_ne!(a, b, "two scopes never share a unit name");
     assert!(
         a.iter()
@@ -27,20 +27,19 @@ fn a_target_slice_nests_in_the_runs_and_each_scope_has_its_own_unit() {
         "{a:?}"
     );
     assert_eq!(
-        a.iter().rev().nth(1).map(String::as_str),
+        a.last().map(String::as_str),
         Some("/x/fastgate_20261129_0830_ab.slice/fastgate_20261129_0830_ab-3.slice")
     );
-    assert_eq!(a.last().map(String::as_str), Some("0"));
 }
 
 /// Runs the check as a child's scope does, with `root` for the cgroup root and `want` for the
 /// target's slice, then `echo ran`.
 fn check(root: &Path, want: &str, marker: &Path) -> std::process::Output {
-    Command::new("sh")
-        .args(["-c", CHECK, "fast-gate-guard"])
+    Command::new("bash")
+        .args(["-c", &check_script(&[]).expect("check"), "fast-gate-guard"])
         .arg(marker)
         .arg(root)
-        .args([want, "0", "echo", "ran"])
+        .args([want, "echo", "ran"])
         .output()
         .expect("sh runs")
 }
@@ -104,12 +103,19 @@ fn the_check_sets_the_targets_settings_only_after_it_and_for_the_command_alone()
     let env = [
         ("SHOWN".to_owned(), "a b\n$c 'd'".to_owned()),
         ("EMPTY".to_owned(), String::new()),
+        ("n".to_owned(), "0".to_owned()),
+        ("m".to_owned(), "a-target-value".to_owned()),
     ];
-    let out = Command::new("sh")
-        .args(["-c", CHECK, "fast-gate-guard"])
+    let names: Vec<&str> = env.iter().map(|(name, _)| name.as_str()).collect();
+    let out = Command::new("bash")
+        .args([
+            "-c",
+            &check_script(&names).expect("check"),
+            "fast-gate-guard",
+        ])
         .arg(&marker)
         .arg(dir.path())
-        .args([want.as_str(), "2", "SHOWN", "EMPTY"])
+        .arg(&want)
         .args([
             "sh",
             "-c",
@@ -118,9 +124,33 @@ fn the_check_sets_the_targets_settings_only_after_it_and_for_the_command_alone()
         .envs(guard_env(&env))
         .output()
         .expect("sh runs");
+    assert!(
+        marker.is_file(),
+        "the target could not change the marker path"
+    );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "a b\n$c 'd'||gone",
         "{out:?}"
     );
+}
+
+#[test]
+fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
+    if std::env::var("FASTGATE_GUARD").as_deref() == Ok("off") {
+        return;
+    }
+    let uid = manager::uid().expect("the UID");
+    let root = Path::new(CGROUP_ROOT);
+    let session = format!("0::/user.slice/user-{uid}.slice/session-123.scope");
+    let dir = manager::find_manager(root, Some(&session), Some(uid)).expect("real sibling manager");
+    let name = format!("fastgate_login_probe_{}.slice", std::process::id());
+    start_transient(&name).expect("real StartTransientUnit call");
+    let slice = RunSlice {
+        dir: dir.join(&name),
+        name,
+    };
+    let confirmed = slice.confirm();
+    slice.stop();
+    confirmed.expect("the kernel applied the transient slice's swap limit");
 }
