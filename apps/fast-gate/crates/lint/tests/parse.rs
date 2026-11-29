@@ -195,3 +195,31 @@ fn mypy_rejects_bailouts_and_unstructured_progress_on_a_clean_exit() {
         assert!(read(Tool::Mypy, Mode::Check, &output, place()).is_err());
     }
 }
+
+#[test]
+fn typescript_progress_moves_from_diagnostics_to_inventory_once() {
+    let first = "a.ts(1,1): error TS2322: bad type\n  More detail.\n";
+    let inventory = "/p/a.ts\n/p/lib.ts\n";
+    let report = read(
+        Tool::Tsc,
+        Mode::Check,
+        &out(1, &format!("{first}{inventory}"), ""),
+        place(),
+    )
+    .expect("diagnostics then inventory");
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.sources.len(), 2);
+    for late in ["/p/a.ts(1,1): error TS2322: bad type\n", "  Late detail.\n"] {
+        let output = out(0, &format!("{inventory}{late}"), "");
+        assert!(read(Tool::Tsc, Mode::Check, &output, place()).is_err());
+    }
+    assert!(
+        read(
+            Tool::Tsc,
+            Mode::Check,
+            &out(0, "  No diagnostic.\n", ""),
+            place()
+        )
+        .is_err()
+    );
+}

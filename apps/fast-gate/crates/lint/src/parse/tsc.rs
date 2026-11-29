@@ -12,39 +12,65 @@ use super::Report;
 use crate::finding::{Finding, Fix, Level, Place};
 use std::path::Path;
 
-pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Report, String> {
-    let mut found: Vec<Finding> = Vec::new();
-    let mut sources = Vec::new();
-    for line in stdout.lines() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        if let Some(f) = finding(line, place).filter(|_| sources.is_empty()) {
-            found.push(f);
-            continue;
-        }
-        if Path::new(line).is_absolute() && line.len() <= 4096 && !line.contains(['\r', '\0']) {
-            sources.push(line.to_owned());
-            continue;
-        }
-        if line.starts_with(' ') && sources.is_empty() {
-            if finding(line.trim_start(), place).is_some() {
-                return Err("an indented diagnostic cannot be continuation text".into());
+#[derive(Clone, Copy)]
+enum Phase {
+    Start,
+    Diagnostics,
+    Inventory,
+}
+
+enum Record<'a> {
+    Diagnostic(Finding),
+    Continuation(&'a str),
+    Source(&'a str),
+}
+
+impl Phase {
+    fn advance(self, record: Record<'_>, report: &mut Report) -> Result<Self, &'static str> {
+        match (self, record) {
+            (_, Record::Source(path)) => {
+                report.sources.push(path.to_owned());
+                Ok(Self::Inventory)
             }
-            let last = found
-                .last_mut()
-                .ok_or("an indented line with no finding above it")?;
-            last.message.push('\n');
-            last.message.push_str(line.trim());
-            continue;
+            (Self::Inventory, _) => Err("a diagnostic follows the TypeScript inventory"),
+            (_, Record::Diagnostic(finding)) => {
+                report.findings.push(finding);
+                Ok(Self::Diagnostics)
+            }
+            (Self::Diagnostics, Record::Continuation(text)) => {
+                let last = report.findings.last_mut().ok_or("missing diagnostic")?;
+                last.message.push('\n');
+                last.message.push_str(text);
+                Ok(Self::Diagnostics)
+            }
+            (Self::Start, Record::Continuation(_)) => Err("an indented line has no diagnostic"),
         }
-        return Err("an unknown diagnostic line".into());
     }
-    Ok(Report {
-        findings: found,
-        sources,
-        ..Report::default()
-    })
+}
+
+pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Report, String> {
+    let mut report = Report::default();
+    let mut phase = Phase::Start;
+    for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
+        phase = phase.advance(record(line, place)?, &mut report)?;
+    }
+    Ok(report)
+}
+
+fn record<'a>(line: &'a str, place: Place<'_>) -> Result<Record<'a>, &'static str> {
+    if let Some(f) = finding(line, place) {
+        return Ok(Record::Diagnostic(f));
+    }
+    if line.starts_with(' ') {
+        if finding(line.trim_start(), place).is_some() {
+            return Err("an indented diagnostic cannot be continuation text");
+        }
+        return Ok(Record::Continuation(line.trim()));
+    }
+    if Path::new(line).is_absolute() && line.len() <= 4096 && !line.contains(['\r', '\0']) {
+        return Ok(Record::Source(line));
+    }
+    Err("an unknown diagnostic line")
 }
 
 /// One `path(line,col): level TSnnnn: message` or `level TSnnnn: message` line.
