@@ -91,7 +91,7 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         if !self.retain.load(Ordering::Relaxed)
-            && let Err(e) = remove(&self.path)
+            && let Err(e) = remove_owned(&self.path)
         {
             eprintln!("fast-gate: private scratch could not be removed: {e}");
         }
@@ -103,6 +103,23 @@ pub(crate) fn record(path: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     let boot = BootId::current()?;
     std::fs::write(&temp, boot.stamp(bytes))?;
     std::fs::rename(temp, path.join(name))
+}
+
+/// Serializes owner retirement against a sweep. The owner holds the run lock, but the
+/// sweeper must not open a replacement inode after the lock name has been unlinked.
+pub(crate) fn remove_owned(path: &Path) -> io::Result<()> {
+    remove_owned_with(path, remove)
+}
+
+fn remove_owned_with(path: &Path, delete: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    let root = path
+        .parent()
+        .ok_or_else(|| io::Error::other("scratch has no root"))?;
+    let _serial = match lock(&root.join(ROOT_LOCK), FlockArg::LockExclusive) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    delete(path)
 }
 
 pub(super) fn remove(path: &Path) -> io::Result<()> {
@@ -215,4 +232,31 @@ fn cannot(why: io::Error) -> Box<Diagnostic> {
         &code::CANNOT_START,
         format!("private scratch could not be prepared: {why}"),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sweep_cannot_enter_while_the_owner_has_unlinked_the_run_lock() {
+        let fixture = tempfile::tempdir().expect("scratch root");
+        let root = fixture.path();
+        let run = root.join("owned-run");
+        std::fs::create_dir(&run).expect("run folder");
+        let lock_name = run.join(LOCK);
+        let _owner = lock(&lock_name, FlockArg::LockExclusive).expect("owner lock");
+        remove_owned_with(&run, |path| {
+            std::fs::remove_file(&lock_name)?;
+            match lock(&root.join(ROOT_LOCK), FlockArg::LockExclusiveNonblock) {
+                Err(why) if why.kind() == io::ErrorKind::WouldBlock => {}
+                _ => panic!("sweep could enter a half-removed run"),
+            }
+            remove(path)
+        })
+        .expect("retire run");
+        assert!(!run.exists());
+        let _sweeper = lock(&root.join(ROOT_LOCK), FlockArg::LockExclusiveNonblock)
+            .expect("sweep can start once retirement ends");
+    }
 }

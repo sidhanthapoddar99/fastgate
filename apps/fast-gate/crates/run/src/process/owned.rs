@@ -97,12 +97,12 @@ pub fn own_scratch(path: &std::path::Path) {
 }
 
 fn clean_scratch() {
-    let owned = SCRATCH
+    let path = SCRATCH
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(path) = owned.as_ref()
-        && let Err(e) = std::fs::remove_dir_all(path)
-        && e.kind() != std::io::ErrorKind::NotFound
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    if let Some(path) = path
+        && let Err(e) = crate::folder::remove_owned_scratch(&path)
     {
         eprintln!("fast-gate: private scratch could not be removed: {e}");
     }

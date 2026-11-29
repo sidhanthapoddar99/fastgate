@@ -10,7 +10,7 @@ mod producer;
 mod scratch;
 pub use producer::Producer;
 pub use scratch::Scratch;
-pub(crate) use scratch::record as record_scratch;
+pub(crate) use scratch::{record as record_scratch, remove_owned as remove_owned_scratch};
 
 use nix::fcntl::{OFlag, openat, renameat};
 use nix::sys::stat::{FileStat, Mode, fstat};
