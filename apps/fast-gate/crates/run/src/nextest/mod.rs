@@ -1,41 +1,31 @@
 //! The nextest runner: Rust tests, every case of every test program in one pool.
 //!
-//! Prepare is `cargo nextest list`, which builds and lists in one Cargo call; the run step reuses
-//! that build through its binaries metadata. Results stream as libtest JSON for progress, and the
-//! JUnit report at this run's own path is the record that is judged.
+//! One script per target runs the tool's version, `cargo nextest list`, which builds and lists,
+//! and `cargo nextest run`, which finds that build fresh, as one child, so a guard that wraps each
+//! child starts once. Results stream as libtest JSON for progress, and the JUnit report at this
+//! run's own path is the record that is judged.
 
 pub mod args;
 pub mod check;
 mod events;
 mod list;
+mod script;
 
-use crate::case::CaseId;
 use crate::contract::{
-    Capabilities, CaseSelection, DatabaseMode, Grain, Inventory, ResultSink, RunCtx, RunEnd, Runner,
+    Capabilities, DatabaseMode, Executed, Grain, Inventory, ResultSink, RunCtx, RunEnd, Runner,
 };
 use crate::junit;
-use args::Files;
 use events::Line;
 use fast_gate_config::{Nextest, RunKind};
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use list::Listed;
-use std::path::PathBuf;
-use std::process::Command;
+use script::{Files, Stage};
+use std::collections::BTreeMap;
 
 pub use list::Listed as NextestList;
 
 /// The nextest runner for one target.
 pub struct NextestRunner<'a> {
     pub settings: &'a Nextest,
-}
-
-/// What prepare leaves: the list and the files the run step reads.
-pub struct Prepared {
-    pub listed: Listed,
-    binaries: PathBuf,
-    cargo_metadata: PathBuf,
-    tool_config: PathBuf,
-    junit: PathBuf,
 }
 
 impl<'a> NextestRunner<'a> {
@@ -49,8 +39,6 @@ impl<'a> NextestRunner<'a> {
 }
 
 impl Runner for NextestRunner<'_> {
-    type Prepared = Prepared;
-
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             grain: Grain::Case,
@@ -60,157 +48,108 @@ impl Runner for NextestRunner<'_> {
         }
     }
 
-    fn prepare(&self, ctx: &RunCtx<'_>) -> fast_gate_diag::Result<(Prepared, Option<String>)> {
-        let tool = version(ctx)?;
-        let junit = ctx.dir.join("junit.xml");
-        let tool_config = ctx.dir.join("nextest-tool.toml");
-        let text = args::tool_config(ctx.run.budget, &junit, ctx.priorities);
-        write(&tool_config, &text)?;
-        let list_file = ctx.dir.join("list.json");
-        let argv = args::to_file(&list_file, args::list_command(self.settings, &tool_config));
-        let ended = ctx.launcher.run(&argv, &[], None, &mut |_| true)?;
-        if ended.exit != Some(0) {
-            return Err(Box::new(Diagnostic::error(
-                &code::TARGET_FAILED,
-                format!(
-                    "target `{}`: `cargo nextest list` failed to build or list (exit {:?}); see {}",
-                    ctx.target,
-                    ended.exit,
-                    ctx.launcher.log_path().display()
-                ),
-            )));
-        }
-        let out = std::fs::read_to_string(&list_file)
-            .map_err(|e| no_report(ctx, &format!("the list {}: {e}", list_file.display())))?;
-        let listed = list::parse(&out).map_err(|e| no_report(ctx, &format!("the list: {e}")))?;
-        let binaries = ctx.dir.join("binaries.json");
-        write(&binaries, &listed.binaries.to_string())?;
-        let cargo_metadata = ctx.dir.join("cargo-metadata.json");
-        metadata(ctx, &self.settings.manifest, &cargo_metadata)?;
-        let prepared = Prepared {
-            listed,
-            binaries,
-            cargo_metadata,
-            tool_config,
-            junit,
-        };
-        Ok((prepared, Some(tool)))
-    }
-
-    fn list(&self, _ctx: &RunCtx<'_>, p: &Prepared) -> fast_gate_diag::Result<Inventory> {
-        Ok(Inventory {
-            cases: p.listed.selected.clone(),
-        })
-    }
-
-    fn run(
+    fn execute(
         &self,
         ctx: &RunCtx<'_>,
-        p: &Prepared,
-        selection: &CaseSelection,
+        filter: Option<&str>,
         sink: &mut dyn ResultSink,
-    ) -> fast_gate_diag::Result<RunEnd> {
-        let _ = std::fs::remove_file(&p.junit);
-        let files = Files {
-            binaries: &p.binaries,
-            cargo_metadata: &p.cargo_metadata,
-            tool_config: &p.tool_config,
-        };
-        let only: Option<&[CaseId]> = match selection {
-            CaseSelection::All => None,
-            CaseSelection::Only(ids) => Some(ids),
-        };
-        let argv = args::run_command(self.settings, &files, ctx.width, only);
+    ) -> fast_gate_diag::Result<Executed> {
+        let files = Files::in_dir(ctx.dir);
+        for old in [&files.stage, &files.list, &files.version, &files.junit] {
+            let _ = std::fs::remove_file(old);
+        }
+        let config = args::tool_config(ctx.run.budget, &files.junit, ctx.priorities);
+        write(&files.tool_config, &config)?;
+        let list = args::list_command(self.settings, &files.tool_config);
+        let run = args::run_command(self.settings, &files.tool_config, ctx.width, filter);
+        write(&files.script, &script::script(&files, &list, &run))?;
+        let argv = ["sh".to_owned(), files.script.to_string_lossy().into_owned()];
         let env = [(args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned())];
-        let ended = ctx
-            .launcher
-            .run(
-                &argv,
-                &env,
-                None,
-                &mut |line| match events::read(line, &p.listed.suites) {
-                    Line::Case(r) => {
-                        sink.case(r);
-                        false
-                    }
-                    Line::Event => false,
-                    Line::Other => true,
-                },
-            )?;
-        let report = match std::fs::read_to_string(&p.junit) {
-            Ok(xml) => Some(
-                junit::parse(&xml)
-                    .map_err(|e| no_report(ctx, &format!("the JUnit report: {e}")))?,
-            ),
-            Err(_) => None,
-        };
-        Ok(RunEnd {
-            exit: ended.exit,
-            killed: ended.killed,
-            report,
+        // The list is whole once the run step streams, so the first event reads it.
+        let mut suites: Option<BTreeMap<String, String>> = None;
+        let ended = ctx.launcher.run(&argv, &env, None, &mut |line| {
+            if !line.starts_with('{') {
+                return true;
+            }
+            let names = suites
+                .get_or_insert_with(|| read_list(&files).map(|l| l.suites).unwrap_or_default());
+            match events::read(line, names) {
+                Line::Case(r) => {
+                    sink.case(r);
+                    false
+                }
+                Line::Event => false,
+                Line::Other => true,
+            }
+        })?;
+        let stage = Stage::read(&files);
+        if stage != Stage::Run {
+            return Err(stopped_at(ctx, stage, ended.exit));
+        }
+        let listed = read_list(&files).map_err(|e| no_report(ctx, &format!("the list: {e}")))?;
+        Ok(Executed {
+            inventory: Inventory {
+                cases: listed.selected,
+            },
+            end: RunEnd {
+                exit: ended.exit,
+                killed: ended.killed,
+                report: report(ctx, &files)?,
+            },
+            tool: version(&files),
         })
     }
 }
 
-/// `cargo nextest --version`'s first line, which also proves the tool is installed.
-fn version(ctx: &RunCtx<'_>) -> fast_gate_diag::Result<String> {
-    let out = Command::new("cargo")
-        .args(["nextest", "--version"])
-        .current_dir(ctx.root)
-        .envs(&ctx.run.env)
-        .output();
-    match out {
-        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .next()
-            .unwrap_or("cargo-nextest")
-            .to_owned()),
-        Ok(o) => Err(Box::new(
-            Diagnostic::error(
-                &code::CANNOT_START,
-                format!("target `{}`: `cargo nextest --version` failed", ctx.target),
-            )
-            .note(String::from_utf8_lossy(&o.stderr).trim().to_owned())
-            .next("mise install"),
-        )),
-        Err(e) => Err(Box::new(Diagnostic::error(
-            &code::CANNOT_START,
-            format!("target `{}`: `cargo` could not be started: {e}", ctx.target),
-        ))),
+fn read_list(files: &Files) -> Result<list::Listed, String> {
+    let text = std::fs::read_to_string(&files.list)
+        .map_err(|e| format!("{}: {e}", files.list.display()))?;
+    list::parse(&text)
+}
+
+/// The JUnit report, or `None` when the run wrote none.
+fn report(
+    ctx: &RunCtx<'_>,
+    files: &Files,
+) -> fast_gate_diag::Result<Option<Vec<crate::case::CaseResult>>> {
+    match std::fs::read_to_string(&files.junit) {
+        Ok(xml) => junit::parse(&xml)
+            .map(Some)
+            .map_err(|e| no_report(ctx, &format!("the JUnit report: {e}"))),
+        Err(_) => Ok(None),
     }
 }
 
-/// `cargo metadata` for the run step, which reads the workspace from it rather than from Cargo.
-fn metadata(ctx: &RunCtx<'_>, manifest: &str, to: &std::path::Path) -> fast_gate_diag::Result<()> {
-    let out = Command::new("cargo")
-        .args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--no-deps",
-            "--manifest-path",
-            manifest,
-        ])
-        .current_dir(ctx.root)
-        .envs(&ctx.run.env)
-        .output()
-        .map_err(|e| {
-            Diagnostic::error(
-                &code::CANNOT_START,
-                format!("`cargo metadata` could not be started: {e}"),
-            )
-        })?;
-    if !out.status.success() {
-        return Err(Box::new(Diagnostic::error(
+/// The first line of `cargo nextest --version`.
+fn version(files: &Files) -> Option<String> {
+    std::fs::read_to_string(&files.version)
+        .ok()?
+        .lines()
+        .next()
+        .map(str::to_owned)
+}
+
+/// Why a script that never reached its run step stopped.
+fn stopped_at(ctx: &RunCtx<'_>, stage: Stage, exit: Option<i32>) -> Box<Diagnostic> {
+    let log = ctx.launcher.log_path().display();
+    let t = ctx.target;
+    Box::new(match stage {
+        Stage::List => Diagnostic::error(
             &code::TARGET_FAILED,
             format!(
-                "target `{}`: `cargo metadata` failed: {}",
-                ctx.target,
-                String::from_utf8_lossy(&out.stderr).trim()
+                "target `{t}`: `cargo nextest list` failed to build or list (exit {exit:?}); see {log}"
             ),
-        )));
-    }
-    std::fs::write(to, &out.stdout).map_err(|e| write_error(to, &e))
+        ),
+        Stage::Version => Diagnostic::error(
+            &code::CANNOT_START,
+            format!("target `{t}`: `cargo nextest --version` failed (exit {exit:?}); see {log}"),
+        )
+        .next("mise install"),
+        Stage::None | Stage::Run => Diagnostic::error(
+            &code::CANNOT_START,
+            format!("target `{t}`: its steps did not start (exit {exit:?}); see {log}"),
+        ),
+    })
 }
 
 fn write(path: &std::path::Path, text: &str) -> fast_gate_diag::Result<()> {

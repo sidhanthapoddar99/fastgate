@@ -57,53 +57,30 @@ pub fn list_command(n: &Nextest, tool_config: &Path) -> Vec<String> {
     a
 }
 
-/// `argv` with its standard output sent to `file` by a shell inside any wrapper, so a wrapper that
-/// merges standard error into standard output cannot cut into a long JSON line.
-pub fn to_file(file: &Path, argv: Vec<String>) -> Vec<String> {
-    let mut a: Vec<String> = ["sh", "-c", "out=$1; shift; exec \"$@\" > \"$out\"", "sh"]
-        .map(String::from)
-        .to_vec();
-    a.push(path(file));
-    a.extend(argv);
-    a
-}
-
-/// `cargo nextest run` from the list step's build, so Cargo is not called a second time. The
-/// workspace comes from the Cargo metadata the prepare step saved, so no manifest is given.
-pub fn run_command(
-    n: &Nextest,
-    files: &Files<'_>,
-    width: u32,
-    only: Option<&[CaseId]>,
-) -> Vec<String> {
+/// `cargo nextest run`, which finds the list step's build fresh and runs the cases the target
+/// selects and the name filter takes. `--no-tests fail`, so a run that ran nothing never passes.
+pub fn run_command(n: &Nextest, tool_config: &Path, width: u32, text: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = ["cargo", "nextest", "run"].map(String::from).to_vec();
-    a.extend([
-        "--binaries-metadata".into(),
-        path(files.binaries),
-        "--cargo-metadata".into(),
-        path(files.cargo_metadata),
-        "--no-fail-fast".into(),
-        "--retries".into(),
-        "0".into(),
-        "--no-tests".into(),
-        "fail".into(),
-        "--test-threads".into(),
-        width.to_string(),
-        "--message-format".into(),
-        "libtest-json-plus".into(),
-    ]);
-    a.extend(profile_args(files.tool_config));
+    a.extend(build_args(n));
+    a.extend(
+        [
+            "--no-fail-fast",
+            "--retries",
+            "0",
+            "--no-tests",
+            "fail",
+            "--test-threads",
+            &width.to_string(),
+            "--message-format",
+            "libtest-json-plus",
+        ]
+        .map(String::from),
+    );
+    a.extend(profile_args(tool_config));
     let which = case_args(n);
     a.extend(which[..2].iter().cloned());
-    a.extend(["-E".into(), expression(n.filter.as_deref(), only)]);
+    a.extend(["-E".into(), expression(n.filter.as_deref(), text)]);
     a
-}
-
-/// The files a run step reads.
-pub struct Files<'a> {
-    pub binaries: &'a Path,
-    pub cargo_metadata: &'a Path,
-    pub tool_config: &'a Path,
 }
 
 fn profile_args(tool_config: &Path) -> Vec<String> {
@@ -119,16 +96,28 @@ fn path(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// The filterset of the run step: the target's filter, and the chosen cases when there are some.
-pub fn expression(filter: Option<&str>, only: Option<&[CaseId]>) -> String {
+/// The filterset of the run step: the target's filter, and with a name filter only the cases whose
+/// own name holds its text, the rule the driver checks the list with. Not `binary_id`, which
+/// nextest refuses when it matches no test program.
+pub fn expression(filter: Option<&str>, text: Option<&str>) -> String {
     let base = filter.map_or_else(|| "all()".to_owned(), |f| format!("({f})"));
-    match only {
+    match text {
         None => base,
-        Some(ids) => {
-            let cases: Vec<String> = ids.iter().map(case_expr).collect();
-            format!("{base} & ({})", cases.join(" | "))
+        Some(t) => {
+            let holds = format!("/{}/", regex_escape(t));
+            format!("{base} & test({holds})")
         }
     }
+}
+
+/// `text` as a regex that matches it literally, with `/` escaped for the filterset's delimiters.
+fn regex_escape(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| {
+            let meta = "\\.+*?()|[]{}^$/".contains(c);
+            meta.then_some('\\').into_iter().chain([c])
+        })
+        .collect()
 }
 
 /// The filterset for exactly one case.
@@ -203,34 +192,15 @@ mod tests {
         );
         let odd = CaseId("p case(1)".into());
         assert_eq!(case_expr(&odd), "(binary_id(=p) & test(=/^case\\(1\\)$/))");
-        assert_eq!(
-            expression(Some("not test(slow)"), Some(&[id])),
-            "(not test(slow)) & ((binary_id(=probe::my_it) & test(=tests::a_b)))"
-        );
         assert_eq!(expression(None, None), "all()");
     }
 
     #[test]
-    fn to_file_keeps_standard_error_out_of_the_file() {
-        let dir = tempfile::tempdir().expect("temp");
-        let file = dir.path().join("out.json");
-        let argv = to_file(
-            &file,
-            ["sh", "-c", "echo err >&2; echo '{\"a\": 1}'"]
-                .map(String::from)
-                .to_vec(),
-        );
-        let out = std::process::Command::new(&argv[0])
-            .args(&argv[1..])
-            .stderr(std::process::Stdio::piped())
-            .output()
-            .expect("sh runs");
-        assert!(out.status.success());
+    fn a_name_filter_becomes_a_literal_match_on_the_test_name() {
         assert_eq!(
-            std::fs::read_to_string(&file).expect("read"),
-            "{\"a\": 1}\n"
+            expression(Some("not test(slow)"), Some("a.b/c")),
+            "(not test(slow)) & test(/a\\.b\\/c/)"
         );
-        assert_eq!(String::from_utf8_lossy(&out.stderr), "err\n");
     }
 
     #[test]

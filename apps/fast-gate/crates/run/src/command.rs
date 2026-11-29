@@ -3,7 +3,8 @@
 
 use crate::case::{CaseId, CaseResult, Reported};
 use crate::contract::{
-    Capabilities, CaseSelection, DatabaseMode, Grain, Inventory, ResultSink, RunCtx, RunEnd, Runner,
+    Capabilities, DatabaseMode, Executed, Grain, Inventory, ResultSink, RunCtx, RunEnd, Runner,
+    matches,
 };
 use crate::junit;
 use fast_gate_config::RunKind;
@@ -34,8 +35,6 @@ impl<'a> CommandRunner<'a> {
 }
 
 impl Runner for CommandRunner<'_> {
-    type Prepared = ();
-
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             grain: Grain::Whole,
@@ -45,23 +44,40 @@ impl Runner for CommandRunner<'_> {
         }
     }
 
-    fn prepare(&self, _ctx: &RunCtx<'_>) -> fast_gate_diag::Result<((), Option<String>)> {
-        Ok(((), None))
-    }
-
-    fn list(&self, ctx: &RunCtx<'_>, _p: &()) -> fast_gate_diag::Result<Inventory> {
-        Ok(Inventory {
-            cases: vec![Self::whole(ctx.target)],
-        })
-    }
-
-    fn run(
+    fn execute(
         &self,
         ctx: &RunCtx<'_>,
-        _p: &(),
-        _selection: &CaseSelection,
+        filter: Option<&str>,
         sink: &mut dyn ResultSink,
-    ) -> fast_gate_diag::Result<RunEnd> {
+    ) -> fast_gate_diag::Result<Executed> {
+        let inventory = Inventory {
+            cases: vec![Self::whole(ctx.target)],
+        };
+        // The command runs whole or not at all: a filter that misses its one case runs nothing,
+        // and the driver reports the filter.
+        if filter.is_some_and(|f| !matches(&inventory.cases[0], f)) {
+            let end = RunEnd {
+                exit: None,
+                killed: false,
+                report: None,
+            };
+            return Ok(Executed {
+                inventory,
+                end,
+                tool: None,
+            });
+        }
+        let end = self.run(ctx, sink)?;
+        Ok(Executed {
+            inventory,
+            end,
+            tool: None,
+        })
+    }
+}
+
+impl CommandRunner<'_> {
+    fn run(&self, ctx: &RunCtx<'_>, sink: &mut dyn ResultSink) -> fast_gate_diag::Result<RunEnd> {
         let report_path = self.junit.map(|j| ctx.root.join(j));
         if let Some(p) = &report_path {
             let _ = std::fs::remove_file(p);

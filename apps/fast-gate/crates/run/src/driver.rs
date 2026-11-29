@@ -1,9 +1,9 @@
-//! One target through the contract: prepare, list, narrow by the name filter, run with results
-//! streaming to the sink, then judge. Generic over the runner, so every language takes the same
-//! path.
+//! One target through the contract: one call that builds, lists and runs with results streaming to
+//! the sink, then the name filter applied to the list and the judge. Generic over the runner, so
+//! every language takes the same path.
 
 use crate::case::{CaseId, CaseResult};
-use crate::contract::{CaseSelection, Grain, ResultSink, RunCtx, RunEnd, Runner};
+use crate::contract::{Executed, Grain, ResultSink, RunCtx, RunEnd, Runner, matches};
 use crate::verdict::{self, Inputs, TargetStatus, Verdict};
 use fast_gate_diag::{Diagnostic, ExitClass, codes::run as code};
 
@@ -44,47 +44,26 @@ pub fn drive<R: Runner>(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Driven {
     let caps = runner.capabilities();
-    let (prepared, tool) = match runner.prepare(ctx) {
-        Ok(p) => p,
-        Err(d) => return stopped(*d, None),
-    };
-    let inventory = match runner.list(ctx, &prepared) {
-        Ok(i) => i,
-        Err(d) => return stopped(*d, tool),
-    };
-    let selection = match filter {
-        None => CaseSelection::All,
-        // A runner that cannot pick cases runs all of them or none: a filter that matches one of
-        // its listed names, the whole command's included, runs the whole command.
-        Some(text) if !caps.filter => {
-            if inventory.cases.iter().any(|c| c.0.contains(text)) {
-                CaseSelection::All
-            } else {
-                let d = Diagnostic::error(
-                    &code::FILTER_MATCHES_NOTHING,
-                    format!(
-                        "target `{}`: its runner runs the whole command, named `{}`, and --filter `{text}` does not match it",
-                        ctx.target, ctx.target
-                    ),
-                );
-                return stopped(d, tool);
-            }
-        }
-        Some(text) => match narrow(ctx.target, &inventory.cases, text) {
-            Ok(ids) => CaseSelection::Only(ids),
-            Err(d) => return stopped(*d, tool),
-        },
-    };
     let mut sink = Collect {
         target: ctx.target.to_owned(),
         results: Vec::new(),
         progress,
     };
-    let end = match runner.run(ctx, &prepared, &selection, &mut sink) {
-        Ok(end) => end,
-        Err(d) => return stopped(*d, tool),
+    let Executed {
+        inventory,
+        end,
+        tool,
+    } = match runner.execute(ctx, filter, &mut sink) {
+        Ok(e) => e,
+        Err(d) => return stopped(*d, None),
     };
-    let mut selected: Vec<CaseId> = selection.of(&inventory).into_iter().cloned().collect();
+    let mut selected = match filter {
+        None => inventory.cases,
+        Some(text) => match narrow(ctx.target, &inventory.cases, text) {
+            Ok(ids) => ids,
+            Err(d) => return stopped(*d, tool),
+        },
+    };
     if caps.grain == Grain::Whole {
         extend_from_report(&mut selected, &end);
     }
@@ -110,13 +89,9 @@ fn extend_from_report(selected: &mut Vec<CaseId>, end: &RunEnd) {
     }
 }
 
-/// The cases whose ID holds `text`, or an error that names the closest ones.
+/// The cases [`matches`] takes, or an error that names the closest ones.
 fn narrow(target: &str, cases: &[CaseId], text: &str) -> fast_gate_diag::Result<Vec<CaseId>> {
-    let hits: Vec<CaseId> = cases
-        .iter()
-        .filter(|c| c.0.contains(text))
-        .cloned()
-        .collect();
+    let hits: Vec<CaseId> = cases.iter().filter(|c| matches(c, text)).cloned().collect();
     if !hits.is_empty() {
         return Ok(hits);
     }

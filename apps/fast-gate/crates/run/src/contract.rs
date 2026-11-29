@@ -1,4 +1,4 @@
-//! The runner contract every language plugs into: what a runner can do, how it prepares, lists and
+//! The runner contract every language plugs into: what a runner can do, how it builds, lists and
 //! runs cases, and where its results go. Selection, budgets, timings and reports read only these
 //! types, so a new language is one runner, not a new tool.
 
@@ -71,21 +71,11 @@ pub struct Inventory {
     pub cases: Vec<CaseId>,
 }
 
-/// Which listed cases to run: all of them, or the named ones.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CaseSelection {
-    All,
-    Only(Vec<CaseId>),
-}
-
-impl CaseSelection {
-    /// The cases this selection takes from `inventory`, in the inventory's order.
-    pub fn of<'a>(&'a self, inventory: &'a Inventory) -> Vec<&'a CaseId> {
-        match self {
-            Self::All => inventory.cases.iter().collect(),
-            Self::Only(ids) => inventory.cases.iter().filter(|c| ids.contains(c)).collect(),
-        }
-    }
+/// Whether a case's own name, without its group such as a test program, holds `text`. One rule
+/// for every runner, so the cases fast-gate expects are the cases the runner was asked for.
+pub fn matches(id: &CaseId, text: &str) -> bool {
+    let name = id.0.split_once(' ').map_or(id.0.as_str(), |(_, name)| name);
+    name.contains(text)
 }
 
 /// Where results go as each case ends, so a killed run keeps what finished and progress is live.
@@ -105,31 +95,29 @@ pub struct RunEnd {
     pub report: Option<Vec<CaseResult>>,
 }
 
-/// A language's runner. `Prepared` is what its prepare step leaves for the list and run steps,
-/// such as the paths of the built test programs.
-pub trait Runner {
-    type Prepared;
+/// What a runner's one call left.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Executed {
+    /// Every case the target selects, at the runner's grain, before the name filter.
+    pub inventory: Inventory,
+    pub end: RunEnd,
+    /// The runner's tool and version, when it has one.
+    pub tool: Option<String>,
+}
 
+/// A language's runner.
+pub trait Runner {
     fn capabilities(&self) -> Capabilities;
 
-    /// Builds what the cases need. It runs inside the run's share of the machine and the memory
-    /// guard. The runner's tool and version are part of what it returns.
-    fn prepare(&self, ctx: &RunCtx<'_>)
-    -> fast_gate_diag::Result<(Self::Prepared, Option<String>)>;
-
-    /// The cases the target selects, at the runner's grain.
-    fn list(
+    /// Builds, lists and runs the target's cases in one child of the target's launcher, so a
+    /// guard's fixed cost is paid once per target, and sends each result to `sink` as it ends.
+    /// With a filter, it runs only the cases [`matches`] takes, and none when it cannot run part of
+    /// itself and its own case does not match. An error is a step before the cases ran that failed,
+    /// such as a missing tool or a failed build.
+    fn execute(
         &self,
         ctx: &RunCtx<'_>,
-        prepared: &Self::Prepared,
-    ) -> fast_gate_diag::Result<Inventory>;
-
-    /// Runs the selected cases, sending each result to `sink` as it ends.
-    fn run(
-        &self,
-        ctx: &RunCtx<'_>,
-        prepared: &Self::Prepared,
-        selection: &CaseSelection,
+        filter: Option<&str>,
         sink: &mut dyn ResultSink,
-    ) -> fast_gate_diag::Result<RunEnd>;
+    ) -> fast_gate_diag::Result<Executed>;
 }

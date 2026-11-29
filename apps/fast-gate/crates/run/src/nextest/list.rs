@@ -1,8 +1,7 @@
-//! nextest's list document: the cases the target selects, the names its streamed events use, and
-//! the binaries metadata the run step reuses, so listing and running build once.
+//! nextest's list document: the cases the target selects and the names its streamed events use.
 
 use crate::case::CaseId;
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// What one list gives.
@@ -14,8 +13,6 @@ pub struct Listed {
     pub all: Vec<CaseId>,
     /// A streamed event's suite prefix, `<package>::<binary name>`, to the binary ID.
     pub suites: BTreeMap<String, String>,
-    /// The binaries metadata document for `--binaries-metadata`.
-    pub binaries: Value,
 }
 
 /// Reads `cargo nextest list --message-format json` output.
@@ -27,7 +24,6 @@ pub fn parse(text: &str) -> Result<Listed, String> {
         .and_then(Value::as_object)
         .ok_or("the list has no `rust-suites`")?;
     let mut out = Listed::default();
-    let mut binaries = Map::new();
     for suite in suites.values() {
         let s = |k: &str| {
             suite
@@ -44,26 +40,8 @@ pub fn parse(text: &str) -> Result<Listed, String> {
             format!("{}::{}", s("package-name"), s("binary-name")),
             id.clone(),
         );
-        let mut bin = Map::new();
-        for k in [
-            "binary-id",
-            "binary-name",
-            "package-id",
-            "kind",
-            "binary-path",
-            "build-platform",
-        ] {
-            if let Some(v) = suite.get(k) {
-                bin.insert(k.into(), v.clone());
-            }
-        }
-        binaries.insert(id.clone(), Value::Object(bin));
         cases(suite, &id, &mut out)?;
     }
-    let meta = doc
-        .get("rust-build-meta")
-        .ok_or("the list has no `rust-build-meta`")?;
-    out.binaries = json!({ "rust-build-meta": meta, "rust-binaries": binaries });
     Ok(out)
 }
 
@@ -102,22 +80,13 @@ mod tests {
             "it_works":{"kind":"test","ignored":false,"filter-match":{"status":"matches"}}}}}}"#;
 
     #[test]
-    fn the_list_gives_selected_cases_suites_and_binaries() {
+    fn the_list_gives_selected_cases_and_suites() {
         let l = parse(LIST).expect("parses");
         let ids: Vec<&str> = l.selected.iter().map(|c| c.0.as_str()).collect();
         assert_eq!(ids, ["probe-pkg tests::fast", "probe-pkg::my_it it_works"]);
         assert_eq!(l.all.len(), 3);
         assert_eq!(l.suites["probe-pkg::my_it"], "probe-pkg::my_it");
         assert_eq!(l.suites["probe-pkg::probe_pkg"], "probe-pkg");
-        assert_eq!(
-            l.binaries["rust-binaries"]["probe-pkg::my_it"]["binary-path"],
-            "/t/debug/deps/my_it"
-        );
-        assert!(
-            l.binaries["rust-binaries"]["probe-pkg"]
-                .get("testcases")
-                .is_none()
-        );
     }
 
     #[test]
