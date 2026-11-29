@@ -50,6 +50,7 @@ fn lease() -> Lease {
                 priority: Priority::Landing,
                 pid: 4242,
                 pid_start: 99,
+                boot_id: None,
             },
             ask: ask(),
             cap: Cap {

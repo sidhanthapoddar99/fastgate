@@ -93,7 +93,6 @@ pub(super) fn args(
     slice: Option<&Path>,
     own_group: bool,
     seq: u64,
-    recovery: Option<&Path>,
 ) -> Vec<OsString> {
     let tree = match (slice, own_group) {
         (Some(dir), _) => Tree::Slice(dir.to_path_buf()),
@@ -107,7 +106,6 @@ pub(super) fn args(
         watch.map_or_else(|| "-".into(), |w| w.meminfo.clone().into_os_string()),
         tree.arg(),
         seq.to_string().into(),
-        recovery.map_or_else(|| "-".into(), |p| p.as_os_str().to_owned()),
     ]
 }
 
@@ -118,25 +116,13 @@ pub(super) struct Call {
     pub(super) registration: Registration,
     pub(super) watch: Option<Watch>,
     pub(super) tree: Tree,
-    recovery: Option<PathBuf>,
     executable: Vec<OsString>,
     command: Vec<OsString>,
 }
 
 impl Call {
     fn parse(args: &[OsString]) -> Option<Self> {
-        let [
-            ack,
-            cancel,
-            floor,
-            meminfo,
-            tree,
-            seq,
-            recovery,
-            width,
-            rest @ ..,
-        ] = args
-        else {
+        let [ack, cancel, floor, meminfo, tree, seq, width, rest @ ..] = args else {
             return None;
         };
         let width: usize = width.to_str()?.parse().ok()?;
@@ -163,7 +149,6 @@ impl Call {
                 meminfo: meminfo.into(),
             }),
             tree: Tree::parse(tree)?,
-            recovery: (recovery != "-").then(|| PathBuf::from(recovery)),
             executable: executable.to_vec(),
             command: command.to_vec(),
         })
@@ -200,7 +185,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
     let Some(root) = call.ack.parent().and_then(Path::parent) else {
         return 3;
     };
-    let store = match Store::for_launcher(root, call.recovery.clone()) {
+    let store = match Store::for_launcher(root) {
         Ok(store) => store,
         Err(d) => {
             let _ = ack.line(&format!("failed {}", d.cause));
@@ -256,7 +241,7 @@ struct Attached {
 }
 
 impl Call {
-    /// The final launch decision, including spawn, shares the lock with cancel and recovery.
+    /// The final launch decision, including spawn, shares the lock with cancel.
     /// An unattached launcher has no right to start after its starter's lease lock drops.
     fn start(&self, store: &Store, asked: &AtomicBool) -> Result<Option<Attached>, String> {
         let a = store.admission().map_err(|d| d.cause)?;
@@ -336,8 +321,6 @@ impl Call {
             let pid = rustix::process::getpid();
             rustix::process::set_child_subreaper(Some(pid))
                 .map_err(|e| format!("the launcher could not adopt orphaned descendants: {e}"))?;
-            crate::machine::group::tag_supervisor()
-                .map_err(|e| format!("the fallback watcher could not identify itself: {e}"))?;
         }
         let child =
             super::handoff::spawn(cmd, super::handoff::SPAWN_TIMEOUT).map_err(|e| e.to_string())?;
@@ -392,7 +375,6 @@ mod tests {
             Some(Path::new("/sys/x")),
             true,
             1,
-            None,
         );
         v.extend(["1", "/bin/true", "--", "true"].map(Into::into));
         let call = Call::parse(&v).expect("parses");

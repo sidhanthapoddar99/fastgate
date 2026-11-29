@@ -187,41 +187,6 @@ fn manager_root() -> String {
     format!("/user.slice/user-{uid}.slice/user@{uid}.service")
 }
 
-pub(crate) fn manager_cgroup() -> PathBuf {
-    machine::cgroup_dir(&manager_root())
-}
-
-/// The previous login ledger may be gone while its cgroups survive. Observe them before
-/// publishing a fresh production queue.
-pub(crate) fn queue_slices(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let root = root.to_path_buf();
-    crate::bounded_io::with_deadline(move || {
-        let mut found = Vec::new();
-        let mut walking = vec![root];
-        while let Some(dir) = walking.pop() {
-            let entries = match std::fs::read_dir(&dir) {
-                Ok(entries) => entries,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
-            };
-            for item in entries {
-                let item = item?;
-                if !item.file_type()?.is_dir() {
-                    continue;
-                }
-                let path = item.path();
-                if Slice::from_dir(&path).is_some() {
-                    found.push(path);
-                } else if path.extension().is_some_and(|ext| ext == "slice") {
-                    walking.push(path);
-                }
-            }
-        }
-        Ok(found)
-    })
-    .map_err(|e| format!("prior fast-gate scopes could not be observed: {e}"))
-}
-
 fn run_placement(own: Option<&Path>, unit: &str) -> (String, String) {
     let rel = own
         .and_then(|path| path.strip_prefix(machine::CGROUP_ROOT).ok())

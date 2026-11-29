@@ -31,6 +31,8 @@ pub enum Stage {
 pub struct LaunchRecord {
     pub format: u32,
     pub stage: Stage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot_id: Option<String>,
     /// The lease's durable registration sequence. Older records only named the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registered: Option<u64>,
@@ -58,6 +60,7 @@ impl LaunchRecord {
         Self {
             format: FORMAT,
             stage: Stage::Admitted,
+            boot_id: None,
             registered: None,
             ack: None,
             slice: None,
@@ -68,9 +71,21 @@ impl LaunchRecord {
         }
     }
 
+    pub(crate) fn on_this_boot(&self) -> fast_gate_diag::Result<bool> {
+        Ok(match self.boot_id.as_deref() {
+            Some(id) => id == super::boot_id()?,
+            None => true, // Accept format-1 records from before boot IDs were added.
+        })
+    }
+
     /// Whether the run's own processes are still there, apart from its lease's lock: its slice
     /// holds a process, or without systemd its process group still exists.
     pub fn presence(&self) -> Presence {
+        match self.on_this_boot() {
+            Ok(true) => {}
+            Ok(false) => return Presence::Absent,
+            Err(d) => return Presence::Unknown(d.cause),
+        }
         if let Some(dir) = &self.slice_dir {
             return match populated(dir) {
                 Ok(true) => Presence::Present,
@@ -180,16 +195,11 @@ impl Store {
         run: &RunId,
         record: &LaunchRecord,
     ) -> fast_gate_diag::Result<()> {
-        if let Some(path) = self.recovery_path()
-            && record.stage == Stage::Running
-            && let Some((pid, _)) = record.supervisor
-            && pid == std::process::id()
-        {
-            super::recovery::publish(path, run, record)?;
-        }
         let path = self.launch_path(run);
         let tmp = self.dir("leases").join(format!(".launch-{run}"));
-        let bytes = serde_json::to_vec(record).map_err(|e| io(&path, "written", &e.into()))?;
+        let mut record = record.clone();
+        record.boot_id = Some(super::boot_id()?.to_owned());
+        let bytes = serde_json::to_vec(&record).map_err(|e| io(&path, "written", &e.into()))?;
         std::fs::write(&tmp, bytes).map_err(|e| io(&tmp, "written", &e))?;
         std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
     }
@@ -206,7 +216,8 @@ impl Store {
         let record = self.launch_record(run)?;
         match (lease, record) {
             (Some(l), Some(r))
-                if l.ticket.seq == registration.seq
+                if r.on_this_boot()?
+                    && l.ticket.seq == registration.seq
                     && r.registered.is_none_or(|seq| seq == registration.seq) =>
             {
                 Ok(r)
@@ -237,11 +248,6 @@ impl Store {
         }
         record.stage = Stage::Ended;
         self.write_launch(a, &registration.run, &record)?;
-        if let Some(path) = self.recovery_path()
-            && record.presence() == Presence::Absent
-        {
-            super::recovery::forget(path, &record)?;
-        }
         Ok(())
     }
 }

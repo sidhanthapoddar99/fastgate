@@ -19,7 +19,7 @@ pub const QUEUE_IO: Code = Code {
     id: "FG8002",
     exit: ExitClass::CouldNotRun,
     title: "the queue's files could not be read or written",
-    explain: "The queue keeps its state in files under `$XDG_RUNTIME_DIR/fastgate/queue/`: one lease \
+    explain: "The queue keeps its state in files under the account's `.fastgate-queue/`: one lease \
 per running run, one ticket per waiting run, and the holds; and the peaks runs measured under \
 `queue/` in fast-gate's home. One of them could not be created, locked, \
 read or moved. The message names the path and the operating system's reason, such as a full disk or \
@@ -240,23 +240,18 @@ pub const NETWORK_FS: Code = Code {
     title: "the queue is on a network filesystem",
     explain: "The queue keeps every run's lease as a locked file, and a network filesystem such as \
 NFS or SMB does not keep those locks the way the queue needs: a lock may not pass to a run's \
-processes, and two machines would each see their own. Put fast-gate's home on a local disk, with \
-`FASTGATE_HOME`. One home is one queue, so every run on the machine must use the same home.",
+processes, and two machines would each see their own. The account's home directory must be on a \
+local filesystem. `FASTGATE_HOME` does not move the machine queue.",
     next: Some("fast-gate queue --help"),
 };
 
-pub const NO_RUNTIME_DIR: Code = Code {
+pub const QUEUE_LOCATION: Code = Code {
     id: "FG8023",
     exit: ExitClass::CouldNotRun,
-    title: "the user's runtime folder is not set or cannot be used",
-    explain: "There is one machine queue per user, whatever fast-gate home a run uses, so two homes \
-can never each grant the same memory. Its live state, the leases, the tickets and the admission \
-lock, lives in `$XDG_RUNTIME_DIR/fastgate/queue/`, which the login session sets, usually to \
-`/run/user/<uid>`. `XDG_RUNTIME_DIR` is not set, is not an absolute path, or names a folder that is \
-missing or not this user's own, or is not the folder the login manager made for the user, \
-`/run/user/<uid>`, when there is one: a second runtime folder would hold a second queue. Run from a \
-login session, or set `XDG_RUNTIME_DIR` to this user's runtime folder. `FASTGATE_PRIVATE_QUEUE=1` \
-keeps a queue apart under the folder given, on purpose, as a test does.",
+    title: "the user's queue folder could not be located",
+    explain: "The machine queue lives in `.fastgate-queue/` under the account's home from the \
+system password database. That home could not be resolved, or an isolated test queue has no usable \
+`XDG_RUNTIME_DIR`. Check the path named in the message.",
     next: Some("fast-gate queue --help"),
 };
 
@@ -308,7 +303,7 @@ pub const ALL: &[&Code] = &[
     &LEFT_BEHIND,
     &ESTIMATE_ABOVE,
     &NETWORK_FS,
-    &NO_RUNTIME_DIR,
+    &QUEUE_LOCATION,
     &FLOOR_BROKEN,
     &WEIGHT_REFUSED,
 ];

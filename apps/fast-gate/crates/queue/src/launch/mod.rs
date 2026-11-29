@@ -202,7 +202,6 @@ impl Lease {
             dir.as_deref(),
             owns,
             self.record().ticket.seq,
-            self.store.recovery_path(),
         );
         let launcher = launcher_argv(self.launcher.as_deref(), tail, argv)?;
         let mut cmd = match slice {

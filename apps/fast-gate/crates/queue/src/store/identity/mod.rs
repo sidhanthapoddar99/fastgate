@@ -1,7 +1,8 @@
-//! The production runtime location and its machine-wide admission transaction.
+//! The account queue location, boot identity and admission transaction.
 pub(super) mod admission;
-mod runtime;
+mod location;
 
 pub use admission::Admission;
-pub use runtime::PRIVATE_QUEUE_ENV;
-pub(super) use runtime::{no_runtime, private_queue, runtime_queue};
+pub use location::PRIVATE_QUEUE_ENV;
+pub(crate) use location::boot_id;
+pub(super) use location::queue_path;

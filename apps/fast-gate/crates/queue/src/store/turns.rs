@@ -80,7 +80,6 @@ impl Store {
                 .map_err(|e| io(&path, "written", &e.into()))?;
             bytes = encode(turns)?;
         }
-        // The runtime queue is lost on reboot. Once the rename lands, use the new record.
         let _ = fast_gate_home::atomic::write(&path, &bytes)
             .map_err(|d| io(&path, "written", &std::io::Error::other(d.cause)))?;
         Ok(())

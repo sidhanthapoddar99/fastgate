@@ -186,6 +186,8 @@ pub struct Who {
     /// ID is never mistaken for it.
     pub pid: u32,
     pub pid_start: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot_id: Option<String>,
 }
 
 /// A waiting run's ticket, `tickets/<run>.json`.

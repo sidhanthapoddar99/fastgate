@@ -36,6 +36,7 @@ fn ticket(
             priority: Priority::Normal,
             pid: 1,
             pid_start: 1,
+            boot_id: None,
         },
         ask: Ask {
             threads_min: threads.0,

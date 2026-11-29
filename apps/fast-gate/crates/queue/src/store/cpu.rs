@@ -39,13 +39,16 @@ struct Reading {
 struct Ring {
     format: u32,
     readings: Vec<Reading>,
+    boot_id: String,
 }
 
 impl Store {
     /// Measures the CPU over the last window: sets each lease's `cpu_threads`, and returns the
     /// threads the whole machine kept busy.
     pub fn sample_cpu(&self, _: &Admission, leases: &mut [Live]) -> fast_gate_diag::Result<f64> {
-        let mut ring = self.read_ring();
+        let boot = super::boot_id()?;
+        let mut ring = self.read_ring(boot);
+        ring.boot_id = boot.to_owned();
         let mut now = reading(leases)?;
         let reference = match pick(&ring.readings, now.boot_ms) {
             Some(r) => r.clone(),
@@ -65,12 +68,12 @@ impl Store {
 
     /// The readings kept, read without following a link or blocking, and bounded. A file that cannot
     /// be read gives no reading, so a fresh window is measured.
-    fn read_ring(&self) -> Ring {
+    fn read_ring(&self, boot: &str) -> Ring {
         super::open::read_small(&self.root.join(FILE))
             .ok()
             .flatten()
             .and_then(|b| serde_json::from_slice::<Ring>(&b).ok())
-            .filter(|r| r.format == crate::model::FORMAT)
+            .filter(|r| r.format == crate::model::FORMAT && r.boot_id == boot)
             .unwrap_or_default()
     }
 
@@ -80,6 +83,7 @@ impl Store {
         let ring = Ring {
             format: crate::model::FORMAT,
             readings: ring.readings.clone(),
+            boot_id: ring.boot_id.clone(),
         };
         let bytes = serde_json::to_vec(&ring)
             .map_err(|e| io(&path, "written", &std::io::Error::other(e.to_string())))?;

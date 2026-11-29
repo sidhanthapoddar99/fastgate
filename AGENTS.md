@@ -66,7 +66,7 @@ These bind every agent on every change.
 | `git` | `fast-gate-git` | changed paths, merge bases, blob IDs |
 | `select` | `fast-gate-select` | pure: the rule model, the path matcher, selection with reasons |
 | `home` | `fast-gate-home` | the `~/.fastgate` layout, its `VERSION`, atomic writes, the SQLite store |
-| `queue` | `fast-gate-queue` | the machine reserve, leases and the queue: one per user, flock'd files under `$XDG_RUNTIME_DIR/fastgate/queue/v1/`, one plan every waiter computes under the strictest live reserve, a run's command started in its own systemd scope by fast-gate's launcher, which stays its parent, keeps the floor and ends the whole tree on a cancel, a lease alive while its slice holds a process and kept whenever that cannot be told, measured peaks kept in the home |
+| `queue` | `fast-gate-queue` | the machine reserve, leases and the queue: one per user, flock'd files under `.fastgate-queue/v1/` in the account's home from the password database, one plan every waiter computes under the strictest live reserve, a run's command started in its own systemd scope by fast-gate's launcher, which stays its parent, keeps the floor and ends the whole tree on a cancel, a lease alive while its slice holds a process and kept whenever that cannot be told, measured peaks kept in the home |
 
 The workspace sets edition 2024, `rust-version = "1.100"`, `unsafe_code = "forbid"` and clippy `all` as warnings, which the lint rung turns into errors. Every crate takes `[lints] workspace = true`. A dependency is declared once in `[workspace.dependencies]` and taken with `<name>.workspace = true`, so one version serves every crate.
 

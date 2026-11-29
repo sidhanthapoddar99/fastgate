@@ -7,9 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-mod supervisor;
 mod witness;
-pub(crate) use supervisor::{live_supervisor, tag_supervisor};
 pub(crate) use witness::{GroupWitness, anchors};
 
 pub(crate) fn witness_dir(ack: &Path) -> PathBuf {

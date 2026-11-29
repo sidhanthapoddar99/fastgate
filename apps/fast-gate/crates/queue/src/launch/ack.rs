@@ -54,7 +54,7 @@ pub(super) fn reserve_ack(
         let path = parent.join(name);
         match AckFile::create(&path) {
             Ok(mut file) => {
-                file.line(&owner(&path, registration.seq))
+                file.line(&owner(&path, registration.seq)?)
                     .map_err(|e| crate::store::io(&path, "reserved", &e))?;
                 return Ok(path);
             }
@@ -64,8 +64,9 @@ pub(super) fn reserve_ack(
     }
 }
 
-fn owner(path: &Path, seq: u64) -> String {
-    format!("owner {seq} {}", ack_name(path))
+fn owner(path: &Path, seq: u64) -> fast_gate_diag::Result<String> {
+    let boot = crate::store::boot_id()?;
+    Ok(format!("owner {boot} {seq} {}", ack_name(path)))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -133,7 +134,8 @@ impl AckFile {
             }
             Err(e) => return Err(std::io::Error::other(e)),
         }
-        let pending = format!("{}\n", owner(path, seq));
+        let owner = owner(path, seq).map_err(|d| std::io::Error::other(d.cause))?;
+        let pending = format!("{owner}\n");
         let ready = format!("{pending}authorized\n");
         let bytes = crate::bounded_io::bytes(&file, ready.len(), crate::bounded_io::READ_TIMEOUT)?;
         if phase == StartupPhase::Authorized && bytes == pending.as_bytes() {
@@ -167,7 +169,8 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         Err(e) => return Err(format!("{} cannot be read: {e}", path.display())),
     };
     let mut lines = text.lines();
-    if lines.next() != Some(owner(path, seq).as_str()) {
+    let owner = owner(path, seq).map_err(|d| d.cause)?;
+    if lines.next() != Some(owner.as_str()) {
         return Err(format!(
             "{} holds another launch's acknowledgement",
             path.display()
@@ -267,7 +270,7 @@ mod tests {
         assert_eq!(read_ack(&dir.path().join("none.ack"), 1), Ok(None));
         let text = format!(
             "{}\nready\nstarted 1 2\nretired low\nend 3840\n",
-            owner(&odd, 1)
+            owner(&odd, 1).expect("current owner")
         );
         std::fs::write(&odd, text).expect("write");
         let read = read_ack(&odd, 1).expect("reads").expect("written");

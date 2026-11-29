@@ -322,6 +322,7 @@ impl Queue {
                 priority: req.priority,
                 pid,
                 pid_start,
+                boot_id: Some(crate::store::boot_id()?.to_owned()),
             },
             ask,
             cap: req.cap,

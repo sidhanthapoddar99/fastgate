@@ -1,6 +1,6 @@
 //! One machine queue per user, whatever home a run uses.
 
-use crate::common::{code, fast_gate, stderr, stdout};
+use crate::common::{code, stderr, stdout};
 use crate::*;
 
 #[test]
@@ -45,7 +45,7 @@ fn two_homes_share_one_queue_and_one_grant() {
 }
 
 #[test]
-fn no_runtime_folder_is_could_not_run_naming_it() {
+fn an_isolated_test_queue_requires_a_runtime_folder() {
     let s = sample();
     for (value, args) in [
         ("", &["queue"][..]),
@@ -69,37 +69,4 @@ fn no_runtime_folder_is_could_not_run_naming_it() {
     );
     assert_eq!(code(&out), 3, "{}", stderr(&out));
     assert!(stderr(&out).contains("gone"), "{}", stderr(&out));
-}
-
-#[test]
-fn a_second_runtime_folder_of_one_user_is_refused() {
-    let s = sample();
-    let uid = String::from_utf8(
-        std::process::Command::new("id")
-            .arg("-u")
-            .output()
-            .expect("id runs")
-            .stdout,
-    )
-    .expect("UTF-8");
-    let logind = std::path::PathBuf::from(format!("/run/user/{}", uid.trim()));
-    assert!(
-        logind.is_dir(),
-        "this machine has a login manager: {}",
-        logind.display()
-    );
-    std::fs::create_dir_all(s.runtime()).expect("the sample's runtime folder");
-    let runtime = s.runtime();
-    let home = s.home.path().join("fastgate");
-    let env = [
-        ("FASTGATE_HOME", home.to_str().expect("UTF-8")),
-        ("XDG_RUNTIME_DIR", runtime.to_str().expect("UTF-8")),
-    ];
-    let out = fast_gate(s.dir.path(), s.home.path(), &["queue"], &env);
-    assert_eq!(code(&out), 3, "{}", stderr(&out));
-    let err = stderr(&out);
-    assert!(
-        err.contains("FG8023") && err.contains("is not this user's runtime folder"),
-        "{err}"
-    );
 }

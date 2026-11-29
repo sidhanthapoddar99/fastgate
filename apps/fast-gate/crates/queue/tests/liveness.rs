@@ -130,3 +130,31 @@ fn a_record_that_names_another_run_or_cannot_be_opened_is_damaged_and_holds_ever
     );
     drop(lease);
 }
+
+#[test]
+fn a_previous_boot_lease_is_dead_even_if_its_slice_path_is_populated() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let slice = dir.path().join("app-fastgate_old.slice");
+    std::fs::create_dir(&slice).expect("fixture slice");
+    std::fs::write(slice.join("cgroup.events"), "populated 1\n").expect("running fixture");
+    let run = RunId::new("old").expect("id");
+    let mut record = LaunchRecord::admitted();
+    record.stage = Stage::Running;
+    record.slice = Some("app-fastgate_old.slice".to_owned());
+    record.slice_dir = Some(slice);
+    let lease = orphan(&q, run.as_str(), 6, &record);
+    let mut data = serde_json::to_value(record).expect("record");
+    data["boot_id"] = serde_json::json!("00000000-0000-0000-0000-000000000000");
+    std::fs::write(lease.with_extension("run"), data.to_string()).expect("old boot");
+    assert_eq!(q.store.tree(&run).expect("tree"), TreeState::Exited);
+    q.admit(request("next", 6), Wait::No, &mut |_| {})
+        .expect("the previous boot's grant is free");
+    assert!(
+        !q.store
+            .root()
+            .join("cleanup/app-fastgate_old.slice.json")
+            .exists(),
+        "an old boot's slice path is never queued for stop"
+    );
+}

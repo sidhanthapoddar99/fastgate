@@ -10,13 +10,13 @@ const HOME: EnvVar = EnvVar {
 
 const RUNTIME: EnvVar = EnvVar {
     name: "XDG_RUNTIME_DIR",
-    meaning: "this user's runtime folder, set by the login session: the one machine queue lives in fastgate/queue/ there, whatever the home",
+    meaning: "runtime folder for an isolated test queue when FASTGATE_PRIVATE_QUEUE=1",
     default: None,
 };
 
 const PRIVATE: EnvVar = EnvVar {
     name: fast_gate_queue::PRIVATE_QUEUE_ENV,
-    meaning: "1 keeps a queue apart under XDG_RUNTIME_DIR as given, on purpose, as a test does; else XDG_RUNTIME_DIR must be the folder the login manager made, /run/user/<uid>, when there is one",
+    meaning: "1 puts an isolated test queue under XDG_RUNTIME_DIR. The normal queue lives under the account's home from the password database",
     default: None,
 };
 
@@ -54,7 +54,10 @@ pub const ENV: &[EnvVar] = &[
 
 macro_rules! schema {
     ($file:literal) => {
-        Some(include_str!(concat!("../../../../../schemas/commands/", $file)))
+        Some(include_str!(concat!(
+            "../../../../../schemas/commands/",
+            $file
+        )))
     };
 }
 
@@ -199,7 +202,10 @@ pub const EXEC: Doc = Doc {
         (0, "the command exited 0"),
         (1, "the command exited with another code"),
         (2, "bad usage or config, or an ask that can never fit"),
-        (3, "it would wait and --no-wait was given, it was cancelled, or the command could not run to its end"),
+        (
+            3,
+            "it would wait and --no-wait was given, it was cancelled, or the command could not run to its end",
+        ),
     ],
     schema: schema!("queue-exec.json"),
     env: Some(&[HOME, RUNTIME, PRIVATE, LEASE]),

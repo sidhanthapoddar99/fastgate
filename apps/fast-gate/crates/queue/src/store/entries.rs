@@ -143,9 +143,6 @@ impl Store {
                 lease,
             });
         }
-        if let Some(recovery) = self.recovery_path() {
-            super::recovery::reconcile(recovery, &self.root, &scan.leases, false)?;
-        }
         for (_, ticket, touched) in self.entries::<Ticket>("tickets", &mut scan)? {
             let clock = if ticket.registered_tick.is_some() {
                 SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(crate::model::boot_ms())
@@ -384,6 +381,7 @@ mod tests {
                     priority: Priority::Normal,
                     pid: 1,
                     pid_start: 1,
+                    boot_id: None,
                 },
                 ask: Ask {
                     threads_min: threads,

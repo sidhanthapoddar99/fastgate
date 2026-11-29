@@ -40,7 +40,18 @@ struct Placed {
     at_ms: u64,
     by_pid: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    boot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     registered: Option<u64>,
+}
+
+impl Placed {
+    fn on_this_boot(&self) -> fast_gate_diag::Result<bool> {
+        Ok(match self.boot_id.as_deref() {
+            Some(id) => id == super::boot_id()?,
+            None => true,
+        })
+    }
 }
 
 impl Store {
@@ -73,7 +84,7 @@ impl Store {
 
     /// Whether a cancel for `run` is placed.
     pub fn is_cancelled(&self, run: &RunId) -> bool {
-        self.cancel_path(run).exists()
+        current_mark(&self.cancel_path(run)).unwrap_or(true)
     }
 
     /// A failed mark lookup says nothing about whether the command may start.
@@ -93,7 +104,7 @@ impl Store {
             ));
         }
         // A numberless older mark was protected by the same lock and cleared on registration.
-        Ok(placed.registered.is_none_or(|seq| seq == registration.seq))
+        Ok(placed.on_this_boot()? && placed.registered.is_none_or(|seq| seq == registration.seq))
     }
 
     /// Removes any hold or cancel left for `run` by an earlier run with its ID, which was killed
@@ -112,6 +123,9 @@ impl Store {
     pub(crate) fn holds(&self) -> fast_gate_diag::Result<Holds> {
         let mut holds = Holds::default();
         for path in list(&self.dir("holds"))? {
+            if !super::entries::is_json(&path) || !current_mark(&path)? {
+                continue;
+            }
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
@@ -125,12 +139,18 @@ impl Store {
     }
 
     pub(crate) fn cancels(&self) -> fast_gate_diag::Result<BTreeSet<RunId>> {
-        let names = list(&self.dir("cancel"))?;
-        Ok(names
-            .iter()
-            .filter_map(|p| p.file_stem()?.to_str())
-            .filter_map(|s| RunId::new(s).ok())
-            .collect())
+        let mut runs = BTreeSet::new();
+        for path in list(&self.dir("cancel"))? {
+            if let Some(run) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| RunId::new(s).ok())
+                && current_mark(&path)?
+            {
+                runs.insert(run);
+            }
+        }
+        Ok(runs)
     }
 
     /// Removes run holds and cancels whose run is in the queue no longer. Project holds stay
@@ -158,10 +178,19 @@ impl Store {
             format: crate::model::FORMAT,
             at_ms: now_ms(),
             by_pid: std::process::id(),
+            boot_id: Some(super::boot_id()?.to_owned()),
             registered,
         };
         let text = serde_json::to_vec(&placed).map_err(|e| io(&path, "written", &e.into()))?;
         std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
         std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
     }
+}
+
+fn current_mark(path: &std::path::Path) -> fast_gate_diag::Result<bool> {
+    let Some(bytes) = super::open::read_small(path)? else {
+        return Ok(false);
+    };
+    let placed: Placed = serde_json::from_slice(&bytes).map_err(|e| io(path, "read", &e.into()))?;
+    placed.on_this_boot()
 }

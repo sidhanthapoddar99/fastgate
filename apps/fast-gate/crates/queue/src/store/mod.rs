@@ -1,5 +1,5 @@
 //! The queue's files. There is one queue per user, whatever home a run uses, so its live state is
-//! in the user's runtime folder, `$XDG_RUNTIME_DIR/fastgate/queue/`, which no home setting moves:
+//! under the account's password-database home, in `.fastgate-queue/`:
 //!
 //! ```text
 //! admit.lock             one admission at a time, for every format
@@ -15,8 +15,7 @@
 //! v1/turns.json          when each project last got a grant, for taking turns
 //! ```
 //!
-//! What a run leaves for later stays in `queue/` in the home, because it is history, and the
-//! runtime folder is small and emptied at logout:
+//! Per-home history stays in `queue/` in the selected fast-gate home:
 //!
 //! ```text
 //! v1/peaks/<project>/<target>.<class>.json  the measured peaks of recent runs, and its `.lock`
@@ -39,20 +38,20 @@ mod open;
 
 pub(crate) use open::read_small;
 mod reclaim;
-mod recovery;
 mod turns;
 
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
+pub(crate) use identity::boot_id;
+use identity::queue_path;
 pub use identity::{Admission, PRIVATE_QUEUE_ENV};
-use identity::{no_runtime, private_queue, runtime_queue};
 pub use launch::{LaunchRecord, Presence, Stage, populated};
 pub use marks::{Holds, Mark};
 
 use crate::model::{RunId, now_ms};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_home::{Area, Home};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 /// The admission lock inside `queue/`, outside every format's folder.
@@ -61,7 +60,7 @@ const LOCK: &str = "admit.lock";
 /// The folder of format 1 inside `queue/`.
 pub const GENERATION: &str = "v1";
 
-/// The folders of live state, in the runtime folder.
+/// The folders of live state, in the account home queue.
 const LIVE: [&str; 7] = [
     "tickets", "leases", "launch", "retired", "cleanup", "holds", "cancel",
 ];
@@ -75,7 +74,6 @@ pub struct Store {
     root: PathBuf,
     lock: PathBuf,
     kept: PathBuf,
-    recovery: Option<PathBuf>,
     /// The device and inode of the format's folder and of every live folder in it, in the order of
     /// [`LIVE`], when the queue was opened. A scan checks them again, so a folder moved or replaced
     /// since is an error, never an empty queue, and a prune works only in the folders pinned.
@@ -87,25 +85,25 @@ pub struct Store {
 impl Store {
     /// The user's queue, keeping what its runs leave in `home`, its folders created.
     pub fn open(home: &Home) -> fast_gate_diag::Result<Self> {
-        let live = runtime_queue()?;
-        let recovery = recovery::production_path()?;
-        Self::open_split(&live, &home.path(Area::Queue), recovery)
+        let live = queue_path()?;
+        if std::env::var_os(PRIVATE_QUEUE_ENV).is_some_and(|v| v == "1")
+            && let Some(parent) = live.parent()
+        {
+            make_dir(parent)?;
+        }
+        Self::split(&live, &home.path(Area::Queue))
     }
 
     /// The user's queue for a command that only reads, or `None` when it has none yet; `kept` is
     /// the home's `queue/` folder, which may not exist. Nothing is created; a folder that is there
     /// must be a real folder of this user.
     pub fn existing(kept: &Path) -> fast_gate_diag::Result<Option<Self>> {
-        let queue = runtime_queue()?;
+        let queue = queue_path()?;
         let root = queue.join(GENERATION);
         for dir in [&queue, &root] {
             match std::fs::symlink_metadata(dir) {
                 Ok(_) => check_dir(dir)?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    if let Some(recovery) = recovery::production_path()? {
-                        recovery::observe_existing(&recovery, &root)?;
-                        check_for_surviving_scopes(&root)?;
-                    }
                     return Ok(None);
                 }
                 Err(e) => return Err(io(dir, "read", &e)),
@@ -113,13 +111,10 @@ impl Store {
         }
         local(&queue)?;
         layout(&root)?;
-        let recovery = recovery::production_path()?;
-        let _recovery_lock = recovery.as_deref().map(recovery::prepare).transpose()?;
         Ok(Some(Self {
             lock: queue.join(LOCK),
             pinned: pin(&root)?,
             kept_pin: None,
-            recovery,
             root,
             kept: kept.join(GENERATION),
         }))
@@ -127,10 +122,7 @@ impl Store {
 
     /// Attach a launcher to existing live state. An old launcher may never recreate a queue
     /// that disappeared before it could attach.
-    pub(crate) fn for_launcher(
-        root: &Path,
-        recovery: Option<PathBuf>,
-    ) -> fast_gate_diag::Result<Self> {
+    pub(crate) fn for_launcher(root: &Path) -> fast_gate_diag::Result<Self> {
         let queue = root
             .parent()
             .filter(|_| root.file_name().is_some_and(|n| n == GENERATION))
@@ -145,7 +137,6 @@ impl Store {
             root: root.to_path_buf(),
             kept: root.to_path_buf(),
             kept_pin: None,
-            recovery,
         })
     }
 
@@ -158,19 +149,10 @@ impl Store {
     /// Every folder must be a real folder of this user, never a link, so no write or removal in
     /// the queue can land elsewhere.
     pub fn split(live: &Path, kept: &Path) -> fast_gate_diag::Result<Self> {
-        Self::open_split(live, kept, None)
-    }
-
-    fn open_split(
-        live: &Path,
-        kept: &Path,
-        recovery: Option<PathBuf>,
-    ) -> fast_gate_diag::Result<Self> {
         let root = live.join(GENERATION);
         make_dir(live)?;
         local(live)?;
-        let _recovery_lock = recovery.as_deref().map(recovery::prepare).transpose()?;
-        make_format(live, recovery.as_deref())?;
+        make_format(live)?;
         let kept = kept.join(GENERATION);
         for dir in [kept.parent().unwrap_or(&kept).to_path_buf(), kept.clone()]
             .into_iter()
@@ -182,7 +164,6 @@ impl Store {
             lock: live.join(LOCK),
             pinned: pin(&root)?,
             kept_pin: Some(identity(&kept)?),
-            recovery,
             root,
             kept,
         })
@@ -228,10 +209,6 @@ impl Store {
         }
     }
 
-    pub(crate) fn recovery_path(&self) -> Option<&Path> {
-        self.recovery.as_deref()
-    }
-
     /// Where `run`'s lease is, whether or not it exists.
     pub fn lease_path(&self, run: &RunId) -> PathBuf {
         self.dir("leases").join(format!("{run}.json"))
@@ -271,7 +248,7 @@ impl Store {
 
 /// Creates `dir` if it is missing, and checks it is a real folder this user owns.
 pub(crate) fn make_dir(dir: &Path) -> fast_gate_diag::Result<()> {
-    match std::fs::create_dir(dir) {
+    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(io(dir, "created", &e)),
@@ -283,63 +260,31 @@ pub(crate) fn make_dir(dir: &Path) -> fast_gate_diag::Result<()> {
 /// a hidden name and renamed into place, so no reader ever sees a format folder with a live folder
 /// missing. One that is there must hold every live folder; a missing one is an error, never made
 /// again, because the live entries it held may still be held where it went.
-fn make_format(live: &Path, recovery: Option<&Path>) -> fast_gate_diag::Result<()> {
+fn make_format(live: &Path) -> fast_gate_diag::Result<()> {
     let root = live.join(GENERATION);
     match std::fs::symlink_metadata(&root) {
         Ok(_) => return layout(&root),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(io(&root, "read", &e)),
     }
-    if let Some(recovery) = recovery {
-        recovery::observe(recovery, &root, true)?;
-        check_for_surviving_scopes(&root)?;
+    let tmp = tempfile::Builder::new()
+        .prefix(".v1-new-")
+        .tempdir_in(live)
+        .map_err(|e| io(live, "created", &e))?;
+    for dir in LIVE {
+        make_dir(&tmp.path().join(dir))?;
     }
-    let tmp = live.join(format!(
-        ".{GENERATION}-new-{}-{}",
-        std::process::id(),
-        now_ms()
-    ));
-    let built = std::iter::once(tmp.clone())
-        .chain(LIVE.iter().map(|d| tmp.join(d)))
-        .try_for_each(|d| make_dir(&d));
-    let placed = built.and_then(|()| {
-        let flags = rustix::fs::RenameFlags::NOREPLACE;
-        match rustix::fs::renameat_with(rustix::fs::CWD, &tmp, rustix::fs::CWD, &root, flags) {
-            Ok(()) => Ok(()),
-            // Another process made it first.
-            Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => Ok(()),
-            Err(e) => Err(io(&root, "created", &e.into())),
-        }
-    });
-    for d in LIVE
-        .iter()
-        .map(|d| tmp.join(d))
-        .chain(std::iter::once(tmp.clone()))
-    {
-        let _ = std::fs::remove_dir(d);
+    match rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        tmp.path(),
+        rustix::fs::CWD,
+        &root,
+        rustix::fs::RenameFlags::NOREPLACE,
+    ) {
+        Ok(()) | Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => {}
+        Err(e) => return Err(io(&root, "created", &e.into())),
     }
-    placed?;
     layout(&root)
-}
-
-fn check_for_surviving_scopes(root: &Path) -> fast_gate_diag::Result<()> {
-    let unknown = |why: &str| no_runtime(root, why);
-    if crate::machine::group::live_supervisor().map_err(|d| unknown(&d))? {
-        return Err(unknown(
-            "a fallback launcher from the prior queue is still active",
-        ));
-    }
-    let dir = crate::scope::manager_cgroup();
-    let paths = crate::scope::queue_slices(&dir).map_err(|d| unknown(&d))?;
-    for path in paths {
-        if populated(&path).map_err(|d| unknown(&d))? {
-            return Err(unknown(&format!(
-                "the prior queue's slice {} still has processes",
-                path.display()
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// Checks that the format's folder at `root` holds every live folder.

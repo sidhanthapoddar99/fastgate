@@ -25,6 +25,7 @@ const LEFTOVER_KEEP_MS: u64 = 3_600_000;
 struct Pending {
     slice: String,
     dir: PathBuf,
+    boot_id: String,
 }
 
 impl Store {
@@ -52,13 +53,14 @@ impl Store {
             let record = self.launch_record(&run)?.ok_or_else(|| {
                 super::unknown(&run, "the launch record disappeared before cleanup")
             })?;
-            if let Some(recovery) = self.recovery_path()
-                && record.presence() == super::Presence::Absent
+            if record.on_this_boot()?
+                && let (Some(slice), Some(dir)) = (record.slice, record.slice_dir)
             {
-                super::recovery::forget(recovery, &record)?;
-            }
-            if let (Some(slice), Some(dir)) = (record.slice, record.slice_dir) {
-                self.pend(&Pending { slice, dir })?;
+                self.pend(&Pending {
+                    slice,
+                    dir,
+                    boot_id: super::boot_id()?.to_owned(),
+                })?;
             }
             let to = self.dir("retired").join(name);
             std::fs::rename(path, &to).map_err(|e| io(path, "retired", &e))?;
@@ -136,6 +138,13 @@ impl Store {
         let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) else {
             return;
         };
+        let Ok(boot) = super::boot_id() else {
+            return;
+        };
+        if pending.boot_id != boot {
+            let _ = std::fs::remove_file(path);
+            return;
+        }
         if let Some(slice) = Slice::from_dir(&pending.dir).filter(|s| s.name == pending.slice)
             && slice.stop_now()
         {
@@ -451,6 +460,7 @@ mod tests {
         store
             .pend(&Pending {
                 dir: parent.join(&slice),
+                boot_id: crate::store::boot_id().expect("boot ID").to_owned(),
                 slice: slice.clone(),
             })
             .expect("pending");
