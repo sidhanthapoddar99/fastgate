@@ -60,6 +60,7 @@ fn checked(
     let mut evidence = Evidence::files(result.clone(), &paths.tree);
     evidence
         .record_invocation(Invocation {
+            unit: (&unit.name, unit.tool.name()),
             exit: observed.exit,
             supplied: &paths.tree,
             checked: &observed.files,

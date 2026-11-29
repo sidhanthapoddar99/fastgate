@@ -119,6 +119,7 @@ mod tests {
         let mut evidence = Evidence::files(ran, &files);
         evidence
             .record_invocation(Invocation {
+                unit: ("api-ruff", "ruff"),
                 exit: InvocationExit::Findings,
                 supplied: &files,
                 checked: &files,

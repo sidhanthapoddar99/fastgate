@@ -423,3 +423,22 @@ fn a_linked_config_in_an_extends_chain_cannot_certify_a_check() {
     );
     assert!(p.calls().is_empty());
 }
+
+#[test]
+fn a_mypy_glob_cannot_pass_when_the_report_omits_a_supplied_file() {
+    let p = Project::new(
+        Tool::Mypy,
+        &[("app/pkg/a.py", "pass\n"), ("app/pkg/b.py", "pass\n")],
+    );
+    let result = p.run(&p.unit(Tool::Mypy, &["pkg/*.py"], &[]));
+    assert!(
+        p.calls().contains("pkg/a.py pkg/b.py"),
+        "both operands must reach the checker"
+    );
+    assert_eq!(result.status(), Status::NotRun);
+    assert!(
+        result.problems()[0]
+            .cause
+            .contains("omitted a supplied operand")
+    );
+}

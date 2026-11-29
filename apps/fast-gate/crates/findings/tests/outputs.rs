@@ -29,6 +29,7 @@ fn sarif_locations_are_encoded_uris() {
     let mut evidence = Evidence::files(r, &files);
     evidence
         .record_invocation(Invocation {
+            unit: ("u", "ruff"),
             exit: InvocationExit::Findings,
             supplied: &files,
             checked: &files,
@@ -59,6 +60,7 @@ fn a_sarif_log_meets_the_sarif_schema() {
     let mut evidence = Evidence::files(ran, &files);
     evidence
         .record_invocation(Invocation {
+            unit: ("api-ruff", "ruff"),
             exit: InvocationExit::Clean,
             supplied: &files,
             checked: &files,
@@ -92,6 +94,7 @@ fn external_evidence_needs_a_check_or_explicit_exclusion_for_every_operand() {
         assert_eq!(
             evidence
                 .record_invocation(Invocation {
+                    unit: ("a", "ruff"),
                     exit,
                     supplied: &paths,
                     checked,

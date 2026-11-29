@@ -100,6 +100,7 @@ pub enum InvocationExit {
 
 /// Coverage and findings from a tool invocation or a set of checked chunks.
 pub struct Invocation<'a> {
+    pub unit: (&'a str, &'a str),
     pub exit: InvocationExit,
     pub supplied: &'a [String],
     pub checked: &'a [String],
@@ -167,6 +168,9 @@ impl Evidence {
 
     /// A tool batch needs checked operands and a native exit that agrees with its findings.
     pub fn record_invocation(&mut self, invocation: Invocation<'_>) -> Result<(), &'static str> {
+        if invocation.unit != (self.unit.name(), self.unit.tool()) {
+            return Err("the invocation belongs to another unit");
+        }
         let errors = invocation.findings.iter().any(|f| f.level == Level::Error);
         if self.scan || errors != (invocation.exit == InvocationExit::Findings) {
             return Err("the invocation exit disagrees with the unit or findings");

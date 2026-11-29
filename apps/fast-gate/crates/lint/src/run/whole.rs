@@ -31,7 +31,7 @@ fn checked(
     result: &UnitResult,
 ) -> invoke::Result<Evidence> {
     match unit.tool {
-        Tool::Mypy => return mypy(unit, ctx, argv, paths, result),
+        Tool::Mypy => return super::mypy::run(unit, ctx, argv, paths, result),
         Tool::Tsc => return tsc(unit, ctx, argv, watch, result),
         _ => {}
     }
@@ -129,40 +129,7 @@ fn tsc_preflight(
     inputs::tsc_inventory(out.stdout.lines(), place).map_err(|why| invoke::unreadable(unit, why))
 }
 
-fn mypy(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    argv: &Argv,
-    paths: &Paths,
-    result: &UnitResult,
-) -> invoke::Result<Evidence> {
-    let report = invoke::check(unit, ctx, argv, &paths.given)?;
-    let cwd = unit.cwd(ctx.root);
-    let place = Place {
-        root: ctx.root,
-        cwd: &cwd,
-    };
-    let files = inputs::listed(unit.tool, &report.report.sources.join("\n"), place)
-        .map_err(|why| invoke::unreadable(unit, &why))?;
-    paths
-        .ensure_covered(unit, &files)
-        .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
-    if files
-        .iter()
-        .any(|file| paths.tree.binary_search(file).is_err())
-    {
-        return Err(invoke::unreadable(
-            unit,
-            "reported a source outside the observed inputs",
-        ));
-    }
-    let deps =
-        inputs::diagnostic_paths(&report.report.dependencies, &report.report.findings, place)
-            .map_err(|why| invoke::unreadable(unit, why))?;
-    verified(unit, result, files, report, &deps)
-}
-
-fn verified(
+pub(super) fn verified(
     unit: &Unit,
     result: &UnitResult,
     files: Vec<String>,
@@ -179,6 +146,7 @@ fn verified(
     let mut evidence = Evidence::files(result.clone(), &files);
     evidence
         .record_invocation(Invocation {
+            unit: (&unit.name, unit.tool.name()),
             exit: checked.exit,
             supplied: &files,
             checked: &files,

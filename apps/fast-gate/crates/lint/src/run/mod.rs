@@ -2,6 +2,7 @@
 
 mod by_file;
 mod invoke;
+mod mypy;
 mod whole;
 
 use crate::inputs::{self, snapshot::Snapshot};

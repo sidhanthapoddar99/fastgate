@@ -169,6 +169,7 @@ mod tests {
         let files = ["a.py".into(), "b.py".into(), "c.py".into(), "d.py".into()];
         let mut ruff = Evidence::files(UnitResult::new("api-ruff", "ruff"), &files);
         ruff.record_invocation(Invocation {
+            unit: ("api-ruff", "ruff"),
             exit: InvocationExit::Findings,
             supplied: &files,
             checked: &files,
@@ -184,6 +185,7 @@ mod tests {
         let files = ["b.py".into()];
         let mut mypy = Evidence::files(UnitResult::new("api-mypy", "mypy"), &files);
         mypy.record_invocation(Invocation {
+            unit: ("api-mypy", "mypy"),
             exit: InvocationExit::Findings,
             supplied: &files,
             checked: &files,
