@@ -162,3 +162,30 @@ fn a_group_with_work_in_a_selects_list_is_refused_and_an_empty_marker_is_kept() 
         .target("api");
     assert!(validate(&m.0).is_empty());
 }
+
+/// One glob with so many alternatives that it compiles alone but not into a set.
+fn huge_glob() -> String {
+    let alts: Vec<String> = (0..20_000).map(|i| format!("d{i}/**/*x*y*z")).collect();
+    format!("{{{}}}", alts.join(","))
+}
+
+#[test]
+fn a_set_too_large_to_build_names_the_set_and_points_at_its_longest_glob() {
+    let big = huge_glob();
+    let faults = M::new().owner(&["a/**", &big], "t").target("t").faults();
+    assert_eq!(ids(&faults), ["FG4001"]);
+    assert!(
+        faults[0].cause.contains("the `paths` of every rule"),
+        "{}",
+        faults[0].cause
+    );
+    assert!(faults[0].location.is_some(), "it points at a glob");
+    let faults = M::new()
+        .target_with("t", SelectionKind::Default, &[], &[&big], &[])
+        .faults();
+    assert!(
+        faults[0].cause.contains("the `reads` of target `t`"),
+        "{}",
+        faults[0].cause
+    );
+}

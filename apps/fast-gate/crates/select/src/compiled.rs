@@ -29,13 +29,18 @@ impl Compiled {
         let rules = RuleMatcher::new(&model.rules, &mut faults);
         let mut reads = BTreeMap::new();
         for (name, target) in &model.targets {
-            if let Some(set) = PatternSet::new(&target.reads, &mut faults)
+            let what = format!("the `reads` of target `{name}`");
+            if let Some(set) = PatternSet::new(&target.reads, &what, &mut faults)
                 && !set.is_empty()
             {
                 reads.insert(name.clone(), set);
             }
         }
-        let ignore_untracked = PatternSet::new(&model.ignore_untracked, &mut faults);
+        let ignore_untracked = PatternSet::new(
+            &model.ignore_untracked,
+            "`selection.ignore-untracked`",
+            &mut faults,
+        );
         match (rules, ignore_untracked) {
             (Some(rules), Some(ignore_untracked)) if faults.is_empty() => Ok(Self {
                 model,

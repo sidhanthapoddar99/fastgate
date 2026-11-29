@@ -44,6 +44,26 @@ fn compile(pattern: &Pattern) -> fast_gate_diag::Result<Glob> {
         .map_err(|e| bad(format!("`{glob}` is not a valid glob: {}", e.kind())))
 }
 
+/// A set whose globs compiled one by one but not together, which happens only past a size limit.
+/// It names the set and points at its longest glob, the likeliest cause.
+fn too_large<'a>(
+    what: &str,
+    patterns: impl Iterator<Item = &'a Pattern>,
+    e: &globset::Error,
+) -> Diagnostic {
+    let mut d = Diagnostic::error(
+        &codes::select::BAD_GLOB,
+        format!("{what} cannot be compiled together: {}", e.kind()),
+    );
+    if let Some(longest) = patterns.max_by_key(|p| p.glob.len()) {
+        d = d.at(longest.source.clone()).note(format!(
+            "the longest glob in it has {} characters",
+            longest.glob.len()
+        ));
+    }
+    d
+}
+
 /// A list of globs compiled into one set. It keeps the patterns, so a match can name its glob.
 #[derive(Debug, Clone)]
 pub struct PatternSet {
@@ -53,7 +73,8 @@ pub struct PatternSet {
 
 impl PatternSet {
     /// Compiles every glob, pushing one diagnostic per bad glob. A set with a bad glob is `None`.
-    pub fn new(patterns: &[Pattern], faults: &mut Vec<Diagnostic>) -> Option<Self> {
+    /// `what` names the set in a diagnostic, such as "the `reads` of target `api`".
+    pub fn new(patterns: &[Pattern], what: &str, faults: &mut Vec<Diagnostic>) -> Option<Self> {
         let mut builder = GlobSetBuilder::new();
         let mut ok = true;
         for pattern in patterns {
@@ -78,14 +99,7 @@ impl PatternSet {
                 set,
             }),
             Err(e) => {
-                let mut d = Diagnostic::error(
-                    &codes::select::BAD_GLOB,
-                    format!("these globs cannot be compiled together: {}", e.kind()),
-                );
-                if let Some(first) = patterns.first() {
-                    d = d.at(first.source.clone());
-                }
-                faults.push(d);
+                faults.push(too_large(what, patterns.iter(), &e));
                 None
             }
         }
@@ -144,7 +158,8 @@ impl RuleMatcher {
                     Err(d) => faults.push(*d),
                 }
             }
-            if let Some(set) = PatternSet::new(&rule.except, faults) {
+            let what = format!("the `except` of rule {index}");
+            if let Some(set) = PatternSet::new(&rule.except, &what, faults) {
                 except.push(set);
             }
         }
@@ -154,10 +169,8 @@ impl RuleMatcher {
         let paths = match builder.build() {
             Ok(set) => set,
             Err(e) => {
-                faults.push(Diagnostic::error(
-                    &codes::select::BAD_GLOB,
-                    format!("the rules' globs cannot be compiled together: {}", e.kind()),
-                ));
+                let patterns = owners.iter().map(|(_, p)| p);
+                faults.push(too_large("the `paths` of every rule", patterns, &e));
                 return None;
             }
         };
@@ -211,7 +224,7 @@ mod tests {
     fn set(globs: &[&str]) -> PatternSet {
         let patterns: Vec<Pattern> = globs.iter().map(|g| pat(g)).collect();
         let mut faults = Vec::new();
-        let set = PatternSet::new(&patterns, &mut faults).expect("valid globs");
+        let set = PatternSet::new(&patterns, "test", &mut faults).expect("valid globs");
         assert!(faults.is_empty());
         set
     }
@@ -250,7 +263,7 @@ mod tests {
         for bad in ["", "/abs", "./x", "a/../b", "a**b", "[z-a]"] {
             let mut faults = Vec::new();
             assert!(
-                PatternSet::new(&[pat(bad)], &mut faults).is_none(),
+                PatternSet::new(&[pat(bad)], "test", &mut faults).is_none(),
                 "{bad:?}"
             );
             assert_eq!(faults.len(), 1, "{bad:?}");
