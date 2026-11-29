@@ -49,6 +49,7 @@ pub struct TargetRow {
     pub target: String,
     /// `passed`, `failed`, `not_run` or `no_tests`.
     pub status: String,
+    pub completion: Completion,
     /// The target's wall time, from prepare to the end of its run.
     pub wall: Duration,
     /// The runner's tool and version, such as `cargo-nextest 0.9.152`.
@@ -59,6 +60,13 @@ pub struct TargetRow {
     pub peak_scope: Option<String>,
     /// The target's log file.
     pub log: Option<String>,
+}
+
+/// Whether fail fast cut this target's selection short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Completion {
+    Complete,
+    Stopped,
 }
 
 /// One attempt of one test case.

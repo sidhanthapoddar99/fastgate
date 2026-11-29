@@ -1,11 +1,10 @@
 //! The store's schema: forward-only steps, each applied once, in order, in one write transaction.
 //!
 //! The store carries two numbers: `user_version`, the schema written, and the `meta` row
-//! [`OLDEST_KEY`], the oldest schema that can still use it, which stays 1. An additive step raises
-//! only the first, so an older build keeps reading and writing the store. A breaking step never
-//! happens inside one file: it starts a new store file with a higher generation (see
-//! `STORE_GENERATION`), so each build keeps its own. A build still refuses a store whose oldest
-//! usable schema is newer than the last step it knows, so a store changed by hand is never guessed.
+//! [`OLDEST_KEY`], the minimum schema a build must know to use the store. An additive step only
+//! raises the written schema. A step can also raise the minimum when older builds would misread
+//! existing data after the migration. A build whose last known step is below that minimum refuses
+//! to open the store or start a write.
 
 use super::open_error;
 use fast_gate_diag::{Diagnostic, Location, codes::home as code};
@@ -21,8 +20,8 @@ pub struct Migration {
     /// The schema version after this step: 1 for the first, then one more each.
     pub version: u32,
     pub sql: &'static str,
-    /// The oldest schema that can use the store after this step. Within one store file it never
-    /// rises above the file's first schema, because a breaking step starts a new file.
+    /// The oldest schema that can use the store after this step. It may rise up to this step's
+    /// version.
     pub oldest_usable: u32,
 }
 
@@ -42,6 +41,12 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 3,
         sql: CASE_KEYS,
         oldest_usable: 1,
+    },
+    Migration {
+        version: 4,
+        sql: "ALTER TABLE target_run ADD COLUMN completion TEXT NOT NULL DEFAULT 'complete'
+              CHECK (completion IN ('complete', 'stopped'));",
+        oldest_usable: 4,
     },
 ];
 
@@ -199,18 +204,18 @@ pub fn migrate(
     tx.commit().map_err(|e| open_error(path, &e))
 }
 
-/// The last step's version, or an error when the steps are not numbered 1, 2, 3 and so on, or a
-/// step raises the oldest usable schema. A step never does: a breaking change never alters an
-/// existing file in place, but starts a new store file with a higher `STORE_GENERATION`, so every
-/// older build keeps using this one.
+/// The last step's version, or an error if the steps are out of order or their minimum usable
+/// schema goes backwards or names a future step.
 pub fn check_steps(steps: &[Migration]) -> fast_gate_diag::Result<u32> {
+    let mut oldest = 1;
     for (i, step) in steps.iter().enumerate() {
         let in_order = usize::try_from(step.version).ok() == Some(i + 1);
         let why = if !in_order {
             "is out of order"
-        } else if step.oldest_usable != 1 {
-            "raises the oldest usable schema; a breaking step starts a new store file instead"
+        } else if step.oldest_usable < oldest || step.oldest_usable > step.version {
+            "has an invalid minimum usable schema"
         } else {
+            oldest = step.oldest_usable;
             continue;
         };
         return Err(Box::new(Diagnostic::error(
@@ -301,14 +306,27 @@ mod tests {
             ..STEPS[0]
         }];
         assert!(check_steps(&too_new).is_err());
-        let breaking = [
+    }
+
+    #[test]
+    fn the_minimum_can_rise_and_cannot_fall() {
+        let bumped = [
             STEPS[0],
             Migration {
                 oldest_usable: 2,
                 ..STEPS[1]
             },
         ];
-        let d = check_steps(&breaking).expect_err("a breaking step in one file");
-        assert!(d.cause.contains("new store file"), "{}", d.cause);
+        assert_eq!(check_steps(&bumped).expect("raised minimum"), 2);
+        let lowered = [
+            bumped[0],
+            bumped[1],
+            Migration {
+                version: 3,
+                ..STEPS[1]
+            },
+        ];
+        let d = check_steps(&lowered).expect_err("the minimum fell");
+        assert!(d.cause.contains("invalid minimum usable schema"));
     }
 }

@@ -3,6 +3,8 @@
 mod common;
 
 use common::{Sample, code, fixture, stdout};
+use fast_gate_home::{Home, Located, Source, Store};
+use fast_gate_timings::{KEEP_RUNS, case_stats, open_reader, open_reader_at, target_stats};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -173,6 +175,114 @@ fn assert_stopped_report(doc: &Value, parallel: bool) {
         stopped["rerun"],
         "fast-gate run --no-fail-fast --filter selected rust zz-selected"
     );
+}
+
+#[test]
+fn an_unfiltered_stop_keeps_full_target_history_and_verified_case_results() {
+    let sample = Sample::new();
+    let dir = sample.dir.path();
+    write_fixture(dir, 1);
+    fs::write(
+        dir.join("fast-gate.toml"),
+        format!("[project]\nid = 'fail-fast-history'\n{NEXT}"),
+    )
+    .expect("known project ID");
+    let home = Home::open(&Located {
+        path: sample.home.path().join("fastgate"),
+        source: Source::Variable,
+    })
+    .expect("fixture home");
+    seed_full_history(&home);
+
+    let out = fixture::run(dir, home.root(), &["run", "rust", "--json"], &[]);
+    assert_eq!(code(&out), 1, "{}", stdout(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("report");
+    assert!(
+        doc["stopped"]["not_run"]
+            .as_array()
+            .is_some_and(|ids| !ids.is_empty())
+    );
+    assert_full_history(&home);
+}
+
+fn seed_full_history(home: &Home) {
+    let mut store = Store::open(home).expect("fixture store");
+    store
+        .batch(|tx| {
+            for i in 0..KEEP_RUNS {
+                let id = format!("full-{i}");
+                let started = i64::try_from(i).expect("small index");
+                tx.execute(
+                "INSERT INTO run (id, project, started_ms, worktree, width, over_full, fast_gate)
+                 VALUES (?1, 'fail-fast-history', ?2, 'w', 1, 0, 'previous')",
+                (&id, started),
+            )?;
+                tx.execute(
+                    "INSERT INTO target_run (run_id, target, status, wall_ns)
+                 VALUES (?1, 'rust', 'passed', 60000000000)",
+                    [&id],
+                )?;
+            }
+            tx.execute(
+                "INSERT INTO keyed_case_run
+               (run_id, target, whole, case_key, case_id, attempt, status, duration_ns)
+             VALUES ('full-0', 'rust', 0, 'oldest', 'oldest', 1, 'passed', 1000000)",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("seed full history");
+}
+
+fn assert_full_history(home: &Home) {
+    let reader = open_reader(home).unwrap().expect("history");
+    let stats = target_stats(&reader, "fail-fast-history", "rust")
+        .unwrap()
+        .unwrap();
+    assert_eq!((stats.runs, stats.last_ms), (KEEP_RUNS, 60_000.0));
+    let cases = case_stats(&reader, "fail-fast-history", Some("rust")).unwrap();
+    assert!(cases.iter().any(|case| case.case_id == "oldest"));
+    assert!(cases.iter().any(|case| {
+        case.case_id.ends_with(" section::extra_neighbour") && case.last_status == "passed"
+    }));
+    let saved: (String, String) = reader
+        .connection()
+        .query_row(
+            "SELECT t.completion, c.status FROM target_run t JOIN keyed_case_run c
+           ON t.run_id = c.run_id AND t.target = c.target
+         WHERE t.target = 'rust' AND c.case_id LIKE '%section::a_selected_failure'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("stored failure");
+    assert_eq!(saved, ("stopped".into(), "failed".into()));
+}
+
+#[test]
+fn a_complete_failed_command_still_contributes_a_full_timing() {
+    let sample = Sample::new();
+    fs::write(
+        sample.dir.path().join("fast-gate.toml"),
+        r#"
+[project]
+id = "fail-fast-history"
+
+[target.a]
+runner = "command"
+command = ["false"]
+"#,
+    )
+    .expect("command config");
+    let (doc, out) = sample.json(&["run", "a"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    assert_eq!(doc["stopped"]["target"], "a");
+    let reader = open_reader_at(&sample.home.path().join("fastgate"))
+        .unwrap()
+        .expect("history");
+    let stats = target_stats(&reader, "fail-fast-history", "a")
+        .unwrap()
+        .expect("the command ran to completion");
+    assert_eq!(stats.runs, 1);
 }
 
 #[test]

@@ -1,8 +1,8 @@
 //! Keeping a finished run in the home's store.
 
 use fast_gate_home::{Home, ProjectId};
-use fast_gate_run::session::{Report, TargetReport};
-use fast_gate_timings::{CaseRow, KEEP_RUNS, RunRow, TargetRow};
+use fast_gate_run::session::{Report, Stopped, TargetCompletion, TargetReport};
+use fast_gate_timings::{CaseRow, Completion, KEEP_RUNS, RunRow, TargetRow};
 use std::path::Path;
 
 /// Keeps the run's times in the home's store.
@@ -30,7 +30,11 @@ pub fn record(
         fast_gate: env!("CARGO_PKG_VERSION").to_owned(),
         filter: report.filter.clone(),
     };
-    let targets: Vec<TargetRow> = report.targets.iter().map(target_row).collect();
+    let targets: Vec<_> = report
+        .targets
+        .iter()
+        .map(|t| target_row(t, report.stopped.as_ref()))
+        .collect();
     let cases: Vec<CaseRow> = report
         .targets
         .iter()
@@ -40,10 +44,17 @@ pub fn record(
     fast_gate_timings::record(&mut store, &run, &targets, &cases, KEEP_RUNS)
 }
 
-fn target_row(t: &TargetReport) -> TargetRow {
+fn target_row(t: &TargetReport, stopped: Option<&Stopped>) -> TargetRow {
     TargetRow {
         target: t.name.clone(),
         status: t.status.name().to_owned(),
+        completion: if stopped.is_some_and(|stop| {
+            stop.target == t.name && stop.target_completion == TargetCompletion::Stopped
+        }) {
+            Completion::Stopped
+        } else {
+            Completion::Complete
+        },
         wall: t.wall,
         tool: t.tool.clone(),
         peak_bytes: t.peak_bytes,

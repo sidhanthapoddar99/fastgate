@@ -41,7 +41,7 @@ fn the_store_is_private_in_wal_mode_at_the_last_schema() {
     assert_eq!(mode, "wal");
     let last = Schema {
         written: LAST,
-        oldest: 1,
+        oldest: MIGRATIONS.last().expect("last migration").oldest_usable,
     };
     assert_eq!(store.schema().expect("schema"), last);
     assert_eq!(
@@ -100,6 +100,39 @@ fn a_stale_handle_stops_writing_once_a_newer_build_breaks_the_store() {
         .expect_err("refused");
     assert_eq!(d.code.id, code::NEWER_STORE.id);
     assert!(Reader::open(&path, MIGRATIONS).is_err());
+}
+
+#[test]
+fn target_completion_migration_refuses_pre_completion_readers_and_writers() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    let older = &MIGRATIONS[..3];
+    let mut stale = Store::open_at(&path, older).expect("pre-completion writer");
+    Reader::open(&path, older).expect("pre-completion reader");
+
+    let writer = Store::open_at(&path, MIGRATIONS).expect("migrated store");
+    let schema = writer.schema().expect("migrated schema");
+    assert_eq!((schema.written, schema.oldest), (4, 4));
+    assert_eq!(
+        Reader::open(&path, older)
+            .err()
+            .expect("old reader")
+            .code
+            .id,
+        code::NEWER_STORE.id
+    );
+    assert_eq!(
+        Store::open_at(&path, older)
+            .err()
+            .expect("old writer")
+            .code
+            .id,
+        code::NEWER_STORE.id
+    );
+    let d = stale
+        .batch(|tx| tx.execute("INSERT INTO meta VALUES ('late', 'v')", []))
+        .expect_err("old writer already open before migration");
+    assert_eq!(d.code.id, code::NEWER_STORE.id);
 }
 
 #[test]

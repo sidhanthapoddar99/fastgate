@@ -7,7 +7,9 @@ use crate::driver::Event;
 use crate::judge::evidence::Evidence;
 use crate::machine::LoadWatch;
 use crate::nextest::{NextestRunner, Schedule};
-use crate::session::fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, neighbours};
+use crate::session::fail_fast::{
+    CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion, neighbours,
+};
 use crate::verdict::{CaseStatus, TargetStatus, Verdict};
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,15 +50,15 @@ pub(super) fn after(
     if matches!(phase, Phase::Running) && primary.first_failed.is_none() {
         return;
     }
-    let native = match phase {
-        Phase::Reconciled(evidence) => Some(&*evidence),
+    let native = match &*phase {
+        Phase::Reconciled(evidence) => Some(evidence),
         _ => None,
     };
     let first = native
         .and_then(|stop| stop.first.clone())
         .or_else(|| primary.first_failed.clone());
     move_first(primary, first.as_ref());
-    let stop = stopped(ctx, filter, primary, native, first.as_ref());
+    let stop = stopped(ctx, filter, primary, phase, first.as_ref());
     let cases = match first {
         Some(first)
             if can_investigate(primary, native) && (native.is_some() || filter.is_some()) =>
@@ -99,22 +101,29 @@ fn stopped(
     ctx: &RunCtx<'_>,
     filter: Option<&Filter>,
     primary: &Pass,
-    native: Option<&NativeStop>,
+    phase: &Phase,
     first: Option<&CaseId>,
 ) -> Stopped {
-    let not_run = match native {
-        Some(stop) => stop.remaining.as_ref().map(|cases| {
+    let not_run = match phase {
+        Phase::Reconciled(stop) => stop.remaining.as_ref().map(|cases| {
             cases
                 .iter()
                 .filter(|id| filter.is_none_or(|f| f.matches(id)))
                 .cloned()
                 .collect()
         }),
-        None if primary.verdict.status == TargetStatus::Failed => Some(Vec::new()),
-        None => None,
+        Phase::Running if primary.verdict.status == TargetStatus::Failed => Some(Vec::new()),
+        _ => None,
     };
+    let target_completion =
+        if matches!(phase, Phase::Running) || not_run.as_ref().is_some_and(Vec::is_empty) {
+            TargetCompletion::Complete
+        } else {
+            TargetCompletion::Stopped
+        };
     Stopped {
         target: ctx.target.to_owned(),
+        target_completion,
         first_case: first.cloned(),
         neighbourhood: Vec::new(),
         not_run,

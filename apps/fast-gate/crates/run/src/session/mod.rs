@@ -13,7 +13,7 @@ mod target;
 mod watchers;
 
 pub(crate) use fail_fast::Move;
-pub use fail_fast::{CaseOutcome, NativeStop, Phase, Stopped};
+pub use fail_fast::{CaseOutcome, NativeStop, Phase, Stopped, TargetCompletion};
 
 use crate::case::CaseId;
 use crate::contract::Filter;

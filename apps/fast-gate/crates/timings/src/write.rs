@@ -1,6 +1,6 @@
 //! Writing a run's times in one batch, and pruning each target's history to its last runs.
 
-use super::{CaseRow, RunRow, TargetRow};
+use super::{CaseRow, Completion, RunRow, TargetRow};
 use fast_gate_home::Store;
 use rusqlite::{Transaction, params};
 use std::time::Duration;
@@ -57,9 +57,14 @@ fn insert_run(tx: &Transaction<'_>, run: &RunRow) -> rusqlite::Result<usize> {
 }
 
 fn insert_target(tx: &Transaction<'_>, run_id: &str, t: &TargetRow) -> rusqlite::Result<usize> {
+    let completion = match t.completion {
+        Completion::Complete => "complete",
+        Completion::Stopped => "stopped",
+    };
     tx.execute(
-        "INSERT INTO target_run (run_id, target, status, wall_ns, tool, peak_bytes, peak_scope, log)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO target_run
+           (run_id, target, status, wall_ns, tool, peak_bytes, peak_scope, log, completion)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             run_id,
             t.target,
@@ -69,6 +74,7 @@ fn insert_target(tx: &Transaction<'_>, run_id: &str, t: &TargetRow) -> rusqlite:
             t.peak_bytes.map(clamp),
             t.peak_scope,
             t.log,
+            completion,
         ],
     )
 }
@@ -94,20 +100,24 @@ fn insert_case(tx: &Transaction<'_>, run_id: &str, c: &CaseRow) -> rusqlite::Res
 }
 
 /// Keeps the target's rows in the project's newest `keep` whole runs of it, and in its newest `keep`
-/// filtered runs that are not older than those; drops the rest. A filtered rerun so never pushes a
-/// whole run out of the history.
+/// partial runs that are not older than those. Filtered and stopped runs keep their case history
+/// under that separate limit, so they never push a whole run out.
 fn prune(tx: &Transaction<'_>, project: &str, target: &str, keep: usize) -> rusqlite::Result<()> {
+    let partial = "(r.filter IS NOT NULL OR t.completion = 'stopped')";
     let whole = "SELECT r.started_ms FROM target_run t JOIN run r ON r.id = t.run_id
                  WHERE r.project = ?1 AND t.target = ?2 AND r.filter IS NULL
+                 AND t.completion = 'complete'
                  ORDER BY r.started_ms DESC, r.id DESC LIMIT 1 OFFSET ?3 - 1";
-    let filtered = "SELECT t.run_id FROM target_run t JOIN run r ON r.id = t.run_id
-                    WHERE r.project = ?1 AND t.target = ?2 AND r.filter IS NOT NULL
-                    ORDER BY r.started_ms DESC, r.id DESC LIMIT ?3";
+    let partial_runs = format!(
+        "SELECT t.run_id FROM target_run t JOIN run r ON r.id = t.run_id
+         WHERE r.project = ?1 AND t.target = ?2 AND {partial}
+         ORDER BY r.started_ms DESC, r.id DESC LIMIT ?3"
+    );
     let old = format!(
         "SELECT t.run_id FROM target_run t JOIN run r ON r.id = t.run_id
          WHERE r.project = ?1 AND t.target = ?2
          AND (r.started_ms < COALESCE(({whole}), -1)
-              OR (r.filter IS NOT NULL AND t.run_id NOT IN ({filtered})))"
+              OR ({partial} AND t.run_id NOT IN ({partial_runs})))"
     );
     let keep = i64::try_from(keep).unwrap_or(i64::MAX);
     tx.execute(

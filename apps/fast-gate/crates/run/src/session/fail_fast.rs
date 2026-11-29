@@ -8,12 +8,21 @@ use serde::Serialize;
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Stopped {
     pub target: String,
+    #[serde(skip)]
+    pub target_completion: TargetCompletion,
     pub first_case: Option<CaseId>,
     pub neighbourhood: Vec<CaseOutcome>,
     /// None means the stopped target's full selection could not be verified.
     pub not_run: Option<Vec<CaseId>>,
     /// Their case counts are unknown because these targets were never started.
     pub untouched_targets: Vec<String>,
+}
+
+/// Whether the primary pass completed its selection when the run stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetCompletion {
+    Complete,
+    Stopped,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -88,6 +97,7 @@ mod tests {
     fn stopped() -> Stopped {
         Stopped {
             target: "rust".into(),
+            target_completion: TargetCompletion::Stopped,
             first_case: Some(CaseId("bin tree::one".into())),
             neighbourhood: Vec::new(),
             not_run: Some(Vec::new()),
