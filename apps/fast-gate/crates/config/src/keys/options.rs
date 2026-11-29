@@ -79,10 +79,7 @@ pub fn flag_layer(flags: &[FlagValue]) -> Result<Node, Diagnostic> {
 }
 
 fn empty() -> Node {
-    Node {
-        value: Value::Table(Table::default()),
-        source: Source::Default,
-    }
+    Node::new(Value::Table(Table::default()), Source::Default)
 }
 
 /// Puts a string at a dotted key, making the tables on the way.
@@ -99,16 +96,10 @@ fn insert(root: &mut Node, key: &str, value: &str, source: Source) {
             .entry(part.to_owned())
             .or_insert_with(|| Entry {
                 key_source: source.clone(),
-                node: Node {
-                    value: Value::Table(Table::default()),
-                    source: source.clone(),
-                },
+                node: Node::new(Value::Table(Table::default()), source.clone()),
             });
         if leaf {
-            entry.node = Node {
-                value: Value::String(value.to_owned()),
-                source: source.clone(),
-            };
+            entry.node = Node::new(Value::String(value.to_owned()), source.clone());
             return;
         }
         node = &mut entry.node;

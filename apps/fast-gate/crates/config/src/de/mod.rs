@@ -61,6 +61,31 @@ pub fn read<T: DeserializeOwned>(node: &Node, key: &str, sink: &Sink) -> Option<
     }
 }
 
+/// Checks one key at a time of a table as a `T`, keeping every fault but a missing key. A layer
+/// is a fragment, so a key it leaves out may come from another layer; and reading each key on
+/// its own means one bad value never hides the next.
+pub fn check_fields<T: DeserializeOwned>(node: &Node, key: &str, sink: &Sink) {
+    let Some(table) = node.table() else {
+        let _ = read::<T>(node, key, sink);
+        return;
+    };
+    for (name, entry) in &table.entries {
+        let mut one = crate::tree::Table::default();
+        one.entries.insert(name.clone(), entry.clone());
+        let part = Node {
+            value: crate::tree::Value::Table(one),
+            ..node.clone_shallow()
+        };
+        let scratch = Sink::default();
+        let _ = read::<T>(&part, key, &scratch);
+        for e in scratch.errors.into_inner() {
+            if e.kind != Kind::MissingKey {
+                sink.push(e);
+            }
+        }
+    }
+}
+
 /// Records an unknown key at the place the key was written.
 pub fn unknown_key(sink: &Sink, key_source: &Source, key: String, allowed: &[&str]) {
     let mut e = DeError::new(

@@ -186,7 +186,8 @@ ownz = ["u/**"]
 runner = "command"
 command = ["x"]
 "#;
-    // Read faults come first; a file with read faults is not resolved, so fix them and reload.
+    // Every read fault comes in one pass; a file with read faults is not resolved, so fix them
+    // and reload for the faults only the resolved model shows.
     let read = errors(&[("fast-gate.toml", text)]);
     assert_eq!(
         places(&read),
@@ -203,6 +204,12 @@ command = ["x"]
                 "fast-gate.toml".into(),
                 26,
                 "target.u.ownz".into()
+            ),
+            (
+                "FG2014",
+                "fast-gate.toml".into(),
+                2,
+                "defaults.budget".into()
             ),
         ]
     );

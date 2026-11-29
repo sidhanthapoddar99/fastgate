@@ -75,12 +75,18 @@ impl<F: Fn(usize, String) -> Diagnostic> Reader<'_, F> {
             ast::Value::Array(a) => Value::Array(
                 a.elements
                     .into_iter()
-                    .map(|e| self.node(e))
+                    .enumerate()
+                    .map(|(i, e)| {
+                        self.node(e).map(|n| Node {
+                            local_index: Some(i),
+                            ..n
+                        })
+                    })
                     .collect::<Result<_, _>>()?,
             ),
             ast::Value::Object(o) => Value::Table(self.table(o)?),
         };
-        Ok(Node { value, source })
+        Ok(Node::new(value, source))
     }
 
     fn table(&self, o: ast::Object<'_>) -> Result<Table, Diagnostic> {

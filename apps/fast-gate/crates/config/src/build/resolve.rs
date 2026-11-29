@@ -77,11 +77,8 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
 }
 
 fn budget_of(budget: &Sourced<String>, faults: &mut Vec<Diagnostic>) -> Duration {
-    duration::parse(&budget.value).unwrap_or_else(|why| {
-        faults.push(budget.diagnostic(
-            &codes::config::BAD_DURATION,
-            format!("`{}` is not a duration: {why}", budget.value),
-        ));
+    duration::parse(&budget.value).unwrap_or_else(|_| {
+        faults.extend(duration::fault(&budget.value, &budget.source, &budget.key));
         Duration::ZERO
     })
 }

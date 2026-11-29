@@ -146,7 +146,7 @@ impl<'de, 'a, I: Iterator<Item = (usize, &'a Node)>> SeqAccess<'de> for Seq<'a, 
         };
         seed.deserialize(NodeDe {
             node,
-            key: join_index(self.key, i),
+            key: join_index(self.key, node.local_index.unwrap_or(i)),
             sink: self.sink,
         })
         .map(Some)

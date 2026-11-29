@@ -16,6 +16,9 @@ pub struct GlobalFile {
     pub defaults: Defaults,
 }
 
+/// The top-level keys of [`GlobalFile`].
+pub const GLOBAL_KEYS: &[&str] = &["defaults"];
+
 /// The sections a global config shares with project files. They are the lowest file layer
 /// under the project's own values.
 pub const SHARED_SECTIONS: &[&str] = &["defaults"];

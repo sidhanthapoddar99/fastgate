@@ -172,7 +172,8 @@ fn includes_merge_in_path_order_and_their_rules_follow_the_project_files() {
     assert_eq!(globs, ["main/**", "a/**", "b/**"]);
     let a = &l.config.model.rules[1];
     assert_eq!(a.source.file, Path::new("fast-gate.d/a.toml"));
-    assert_eq!(a.source.key.as_deref(), Some("rule[1]"));
+    // A rule's key is its place in its own file, not in the joined list.
+    assert_eq!(a.source.key.as_deref(), Some("rule[0]"));
     assert_eq!(
         l.config.model.targets["u"].source.file,
         Path::new("fast-gate.d/a.toml")
@@ -493,4 +494,61 @@ fn a_global_config_that_cannot_be_looked_up_is_an_error() {
         return; // Running as root: permissions do not stop the lookup.
     }
     assert_eq!(result.expect_err("unreadable home")[0].code.id, "FG2002");
+}
+
+#[test]
+fn an_override_does_not_hide_a_bad_value_below_it() {
+    // A bad budget in the global config, and a bad tier in the project file, each under a good
+    // override, still fail, each at its own file.
+    let s = Setup::new(
+        &[(
+            "fast-gate.toml",
+            &format!("[defaults]\ntier = \"warm\"\n{TARGET}"),
+        )],
+        &[("config.toml", "[defaults]\nbudget = \"soon\"\n")],
+    );
+    let err = s
+        .load(&[("FASTGATE_BUDGET", "5s")], &[("defaults.tier", "heavy")])
+        .expect_err("hidden faults");
+    let got: Vec<_> = err
+        .iter()
+        .map(|d| {
+            (
+                d.code.id,
+                d.location.as_ref().map(|l| l.file.display().to_string()),
+            )
+        })
+        .collect();
+    assert!(
+        got.contains(&("FG2013", Some("fast-gate.toml".into()))),
+        "{got:?}"
+    );
+    assert!(
+        got.iter().any(
+            |(c, f)| *c == "FG2014" && f.as_deref().is_some_and(|f| f.ends_with("config.toml"))
+        ),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn a_fault_in_an_included_rule_names_its_place_in_that_file() {
+    let s = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                &format!(
+                    "[project]\ninclude = [\"part.toml\"]\n[[rule]]\npaths = [\"a/**\"]\nowner = \"t\"\n{TARGET}"
+                ),
+            ),
+            ("part.toml", "[[rule]]\npaths = \"b/**\"\nowner = \"t\"\n"),
+        ],
+        &[],
+    );
+    let err = s.load(&[], &[]).expect_err("bad paths");
+    let loc = err[0].location.as_ref().expect("located");
+    assert_eq!(
+        (err[0].code.id, loc.file.as_path(), loc.key.as_deref()),
+        ("FG2011", Path::new("part.toml"), Some("rule[0].paths"))
+    );
 }

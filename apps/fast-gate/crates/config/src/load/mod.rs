@@ -5,10 +5,11 @@
 
 mod include;
 
+use crate::build::check;
 use crate::build::read::read_project;
 use crate::build::resolve::{Config, resolve};
 use crate::de::{Sink, read};
-use crate::keys::global::{GLOBAL_FILE, GlobalFile, SHARED_SECTIONS};
+use crate::keys::global::{GLOBAL_FILE, SHARED_SECTIONS};
 use crate::keys::options::{CONFIG_ENV, FlagValue, env_layer, flag_layer};
 use crate::keys::project::{ProjectFile, ProjectSection};
 use crate::tree::merge::{Policy, merge};
@@ -122,30 +123,9 @@ pub struct Loaded {
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     let (root, file) = find(&options.find).map_err(|d| vec![d])?;
     let mut warnings = Vec::new();
-    let mut layers = Vec::new();
-    if let Some(home) = &options.home {
-        layers.extend(global_layer(&home.join(GLOBAL_FILE))?);
-    }
-    layers.extend(project_layers(&root, &file, &mut warnings)?);
-    layers.push(Layer {
-        kind: LayerKind::Env,
-        file: None,
-        tree: env_layer(&options.env),
-    });
-    layers.push(Layer {
-        kind: LayerKind::Flags,
-        file: None,
-        tree: flag_layer(&options.flags).map_err(|d| vec![d])?,
-    });
-    layers.retain(|l| !is_empty(&l.tree));
-    let tree = stack(&layers, &warnings)?;
-    let sink = Sink::default();
-    let project = read_project(&tree, &sink);
-    fail_if_any(sink.into_diagnostics(), &warnings)?;
-    let config = resolve(&project).map_err(|mut e| {
-        e.extend(warnings.iter().cloned());
-        e
-    })?;
+    let layers = gather(options, &root, &file, &mut warnings)?;
+    let (tree, project, config) =
+        check_and_resolve(&layers).map_err(|faults| with_warnings(faults, &warnings))?;
     Ok(Loaded {
         root,
         file,
@@ -157,22 +137,88 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     })
 }
 
+/// Every layer that sets something, lowest first.
+fn gather(
+    options: &LoadOptions,
+    root: &Path,
+    file: &Path,
+    warnings: &mut Vec<Diagnostic>,
+) -> Result<Vec<Layer>, Vec<Diagnostic>> {
+    let mut layers = Vec::new();
+    if let Some(home) = &options.home {
+        layers.extend(global_layer(&home.join(GLOBAL_FILE))?);
+    }
+    layers.extend(project_layers(root, file, warnings)?);
+    layers.push(Layer {
+        kind: LayerKind::Env,
+        file: None,
+        tree: env_layer(&options.env),
+    });
+    layers.push(Layer {
+        kind: LayerKind::Flags,
+        file: None,
+        tree: flag_layer(&options.flags).map_err(|d| vec![d])?,
+    });
+    layers.retain(|l| !is_empty(&l.tree));
+    Ok(layers)
+}
+
+/// Checks each layer on its own, so an override never hides a bad value below it, then reads
+/// the merged tree for what only the whole shows: required keys and names. A faulty entry is
+/// left out of the read, so resolving it would report false faults; only a clean read is
+/// resolved. Every fault comes back once.
+fn check_and_resolve(layers: &[Layer]) -> Result<(Node, ProjectFile, Config), Vec<Diagnostic>> {
+    let mut faults: Vec<Diagnostic> = layers.iter().flat_map(check_layer).collect();
+    let tree = stack(layers, &mut faults);
+    let sink = Sink::default();
+    let project = read_project(&tree, &sink);
+    let read_faults = sink.into_diagnostics();
+    let resolved = if read_faults.is_empty() {
+        resolve(&project)
+    } else {
+        Err(read_faults)
+    };
+    match resolved {
+        Ok(config) if faults.is_empty() => Ok((tree, project, config)),
+        Ok(_) => Err(faults),
+        Err(more) => {
+            add_new(&mut faults, more);
+            Err(faults)
+        }
+    }
+}
+
+fn check_layer(layer: &Layer) -> Vec<Diagnostic> {
+    match layer.kind {
+        LayerKind::Global => check::global_layer(&layer.tree),
+        _ => check::project_layer(&layer.tree),
+    }
+}
+
+/// Adds each diagnostic not already in `all`. A fault in the top layer is found both by the
+/// layer's own check and by the merged read.
+fn add_new(all: &mut Vec<Diagnostic>, more: Vec<Diagnostic>) {
+    for d in more {
+        if !all.contains(&d) {
+            all.push(d);
+        }
+    }
+}
+
+fn with_warnings(mut faults: Vec<Diagnostic>, warnings: &[Diagnostic]) -> Vec<Diagnostic> {
+    faults.extend(warnings.iter().cloned());
+    faults
+}
+
 /// Merges the layers into one tree. The project file and its includes first become one part,
-/// where a key set twice is an error; the other layers then stack over or under it.
-fn stack(layers: &[Layer], warnings: &[Diagnostic]) -> Result<Node, Vec<Diagnostic>> {
-    let mut faults = Vec::new();
+/// where a key set twice is a fault; the other layers then stack over or under it.
+fn stack(layers: &[Layer], faults: &mut Vec<Diagnostic>) -> Node {
     let mut project = empty_table();
     for layer in layers {
         if matches!(layer.kind, LayerKind::Project | LayerKind::Include) {
-            merge(
-                &mut project,
-                layer.tree.clone(),
-                Policy::Disjoint,
-                &mut faults,
-            );
+            merge(&mut project, layer.tree.clone(), Policy::Disjoint, faults);
         }
     }
-    fail_if_any(faults, warnings)?;
     let mut tree = empty_table();
     let mut over = |top: Node| merge(&mut tree, top, Policy::Over, &mut Vec::new());
     for layer in layers {
@@ -183,7 +229,7 @@ fn stack(layers: &[Layer], warnings: &[Diagnostic]) -> Result<Node, Vec<Diagnost
             LayerKind::Extra | LayerKind::Env | LayerKind::Flags => over(layer.tree.clone()),
         }
     }
-    Ok(tree)
+    tree
 }
 
 /// The project file and its root.
@@ -236,17 +282,12 @@ fn upward(start: &Path) -> Result<(PathBuf, PathBuf), Diagnostic> {
     ))
 }
 
-/// The global config, checked against its own keys. A missing file is no layer.
+/// The global config. A missing file is no layer.
 fn global_layer(file: &Path) -> Result<Option<Layer>, Vec<Diagnostic>> {
     if !present(file).map_err(|d| vec![d])? {
         return Ok(None);
     }
     let tree = read_toml(Path::new(""), file).map_err(|d| vec![d])?;
-    let sink = Sink::default();
-    let _ = read::<GlobalFile>(&tree, "", &sink);
-    if !sink.is_empty() {
-        return Err(sink.into_diagnostics());
-    }
     Ok(Some(Layer {
         kind: LayerKind::Global,
         file: Some(file.to_path_buf()),
@@ -372,10 +413,7 @@ fn shared(global: &Node) -> Node {
 }
 
 fn empty_table() -> Node {
-    Node {
-        value: Value::Table(Table::default()),
-        source: Source::Default,
-    }
+    Node::new(Value::Table(Table::default()), Source::Default)
 }
 
 fn is_empty(tree: &Node) -> bool {

@@ -15,6 +15,29 @@ pub mod toml_doc;
 pub struct Node {
     pub value: Value,
     pub source: Source,
+    /// For an element of an array, its index in the file that wrote it. Merging joins `rule`
+    /// lists, so an error about a rule names its place in its own file, not in the joined list.
+    pub local_index: Option<usize>,
+}
+
+impl Node {
+    /// This node's place, without its value.
+    pub fn clone_shallow(&self) -> Self {
+        Self {
+            value: Value::Bool(false),
+            source: self.source.clone(),
+            local_index: self.local_index,
+        }
+    }
+
+    /// A node that is no array element.
+    pub fn new(value: Value, source: Source) -> Self {
+        Self {
+            value,
+            source,
+            local_index: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1,6 +1,21 @@
 //! Durations written as text: whole numbers with units, such as `30s`, `500ms` or `1m30s`.
 
+use crate::tree::source::Source;
+use fast_gate_diag::{Diagnostic, codes};
 use std::time::Duration;
+
+/// The fault for a text at a key that is not a duration, or `None` when it is one.
+pub fn fault(text: &str, source: &Source, key: &str) -> Option<Diagnostic> {
+    let why = parse(text).err()?;
+    let diag = Diagnostic::error(
+        &codes::config::BAD_DURATION,
+        format!("`{key}`: `{text}` is not a duration: {why}"),
+    );
+    Some(match source.location(key) {
+        Some(loc) => diag.at(loc),
+        None => diag,
+    })
+}
 
 /// Parses a duration. The error says what is wrong with the text.
 pub fn parse(text: &str) -> Result<Duration, String> {

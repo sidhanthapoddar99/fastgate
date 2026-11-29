@@ -44,7 +44,9 @@ fn each_in_array<T: DeserializeOwned>(top: &Table, key: &str, sink: &Sink) -> Ve
         }) => items
             .iter()
             .enumerate()
-            .filter_map(|(i, item)| read(item, &join_index(key, i), sink))
+            .filter_map(|(i, item)| {
+                read(item, &join_index(key, item.local_index.unwrap_or(i)), sink)
+            })
             .collect(),
         Some(other) => read(other, key, sink).unwrap_or_default(),
     }

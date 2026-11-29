@@ -1,0 +1,98 @@
+//! Checks one layer on its own, before any merge: its keys, the type of each value and the
+//! values with a fixed form. A higher layer that overrides a key must not hide a bad value
+//! below it. Required keys and names are checked after the merge, because a layer is a
+//! fragment and another layer may supply them.
+
+use super::duration;
+use crate::de::{Sink, check_fields, read, unknown_key};
+use crate::keys::global::GLOBAL_KEYS;
+use crate::keys::project::{
+    Defaults, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef, SelectionSection, TargetDef,
+};
+use crate::tree::{Node, Value, join_index, join_key};
+use fast_gate_diag::Diagnostic;
+use serde::de::DeserializeOwned;
+
+/// Every fault in one project-shaped layer: a project file, an include, the extra JSON, the
+/// variables or the flags.
+pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
+    let sink = Sink::default();
+    let mut faults = Vec::new();
+    let Some(top) = tree.table() else {
+        return vec![];
+    };
+    known_keys(tree, PROJECT_KEYS, &sink);
+    for (name, entry) in &top.entries {
+        let node = &entry.node;
+        match name.as_str() {
+            "project" => check_fields::<ProjectSection>(node, name, &sink),
+            "defaults" => defaults(node, &sink, &mut faults),
+            "selection" => check_fields::<SelectionSection>(node, name, &sink),
+            "rule" => each_element::<RuleDef>(node, name, &sink),
+            "group" => each_entry::<GroupDef>(node, name, &sink),
+            "target" => each_entry::<TargetDef>(node, name, &sink),
+            _ => {}
+        }
+    }
+    let mut all = sink.into_diagnostics();
+    all.append(&mut faults);
+    all
+}
+
+/// Every fault in the global config.
+pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
+    let sink = Sink::default();
+    let mut faults = Vec::new();
+    known_keys(tree, GLOBAL_KEYS, &sink);
+    if let Some(node) = tree.at(&["defaults"]) {
+        defaults(node, &sink, &mut faults);
+    }
+    let mut all = sink.into_diagnostics();
+    all.append(&mut faults);
+    all
+}
+
+fn known_keys(tree: &Node, allowed: &[&str], sink: &Sink) {
+    for (name, entry) in tree.table().map(|t| &t.entries).into_iter().flatten() {
+        if !allowed.contains(&name.as_str()) {
+            unknown_key(sink, &entry.key_source, join_key("", name), allowed);
+        }
+    }
+}
+
+fn defaults(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+    check_fields::<Defaults>(node, "defaults", sink);
+    if let Some(budget) = node.at(&["budget"])
+        && let Value::String(text) = &budget.value
+        && let Some(d) = duration::fault(text, &budget.source, "defaults.budget")
+    {
+        faults.push(d);
+    }
+}
+
+fn each_element<T: DeserializeOwned>(node: &Node, key: &str, sink: &Sink) {
+    match &node.value {
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                let at = join_index(key, item.local_index.unwrap_or(i));
+                check_fields::<T>(item, &at, sink);
+            }
+        }
+        _ => {
+            let _ = read::<Vec<T>>(node, key, sink);
+        }
+    }
+}
+
+fn each_entry<T: DeserializeOwned>(node: &Node, key: &str, sink: &Sink) {
+    match &node.value {
+        Value::Table(t) => {
+            for (name, entry) in &t.entries {
+                check_fields::<T>(&entry.node, &join_key(key, name), sink);
+            }
+        }
+        _ => {
+            let _ = read::<std::collections::BTreeMap<String, T>>(node, key, sink);
+        }
+    }
+}

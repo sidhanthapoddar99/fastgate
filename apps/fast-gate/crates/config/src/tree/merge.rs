@@ -52,6 +52,7 @@ fn merge_at(base: &mut Node, top: Node, policy: Policy, key: &str, faults: &mut 
             let top = Node {
                 value,
                 source: top.source,
+                local_index: top.local_index,
             };
             merge_leaf(base, top, policy, key, faults);
         }

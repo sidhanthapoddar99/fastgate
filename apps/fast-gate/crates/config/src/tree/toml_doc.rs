@@ -23,10 +23,10 @@ pub fn parse(text: &str, file: &Path) -> Result<Node, Diagnostic> {
         }
     })?;
     let start = doc.span().start;
-    Ok(Node {
-        value: Value::Table(table(doc.into_inner(), &index, file)),
-        source: index.source(file, start),
-    })
+    Ok(Node::new(
+        Value::Table(table(doc.into_inner(), &index, file)),
+        index.source(file, start),
+    ))
 }
 
 fn table(t: DeTable<'_>, index: &LineIndex<'_>, file: &Path) -> Table {
@@ -63,12 +63,16 @@ fn node(v: Spanned<DeValue<'_>>, index: &LineIndex<'_>, file: &Path) -> Node {
             items
                 .iter()
                 .cloned()
-                .map(|item| node(item, index, file))
+                .enumerate()
+                .map(|(i, item)| Node {
+                    local_index: Some(i),
+                    ..node(item, index, file)
+                })
                 .collect(),
         ),
         DeValue::Table(t) => Value::Table(table(t, index, file)),
     };
-    Node { value, source }
+    Node::new(value, source)
 }
 
 #[cfg(test)]
