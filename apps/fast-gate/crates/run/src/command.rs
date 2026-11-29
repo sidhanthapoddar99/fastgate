@@ -109,6 +109,11 @@ impl CommandRunner<'_> {
         let report = junit::read_kept(&path, &|xml| ctx.launcher.redact_xml(xml))
             .map_err(|e| unreadable(ctx, &shown, &e))?;
         for c in report.iter().flatten() {
+            // A command's report is the only place its failures are told, so each goes to the
+            // log the failure view points at.
+            if !matches!(c.reported, Reported::Passed | Reported::Skipped) {
+                ctx.launcher.note(&c.log_block());
+            }
             sink.case(c.clone());
         }
         Ok(RunEnd {

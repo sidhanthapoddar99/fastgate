@@ -72,7 +72,72 @@ fn every_case_keeps_its_own_binary_and_a_second_run_with_priorities_passes() {
         let mut want: Vec<String> = CASES.iter().map(|c| (*c).to_owned()).collect();
         want.sort();
         assert_eq!(ids, want, "{run}");
+        // The second run used the slow-first order, and nextest took it: no fallback.
+        let all = format!("{}{}", stdout(&out), common::stderr(&out));
+        assert!(!all.contains("FG6034"), "{run}: {all}");
+        let tool = std::path::Path::new(json(&out)["run_dir"].as_str().expect("run_dir"))
+            .join("all/nextest-tool.toml");
+        let tool = std::fs::read_to_string(tool).expect("the tool config");
+        assert_eq!(
+            tool.contains("priority ="),
+            run.starts_with("second"),
+            "{run}: {tool}"
+        );
     }
+}
+
+/// A folder holding a `cargo` that refuses, as nextest refuses a config, any run whose tool config
+/// holds a priority, and runs the real `cargo` otherwise.
+fn refusing_priorities(folder: &std::path::Path) -> String {
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|d| d.join("cargo"))
+        .find(|p| p.is_file())
+        .expect("a cargo on PATH");
+    let bin = folder.join("bin");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    let script = format!(
+        "#!/bin/sh\nprev=\nfor a in \"$@\"; do\n  if [ \"$prev\" = --tool-config-file ] && grep -q '^priority' \"${{a#*:}}\"; then\n    echo 'error: the config was refused' >&2; exit 96\n  fi\n  prev=$a\ndone\nexec '{}' \"$@\"\n",
+        real.display()
+    );
+    let cargo = bin.join("cargo");
+    std::fs::write(&cargo, script).expect("write");
+    std::fs::set_permissions(&cargo, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    let path = std::env::var("PATH").unwrap_or_default();
+    format!("{}:{path}", bin.display())
+}
+
+#[test]
+fn a_refused_slow_first_order_warns_and_runs_once_without_it() {
+    let dir = fixture::workspace();
+    let home = tempfile::tempdir().expect("temp");
+    let tools = tempfile::tempdir().expect("temp");
+    let path = refusing_priorities(tools.path());
+    let first = fixture::run(
+        &dir,
+        home.path(),
+        &["run", "all", "--json"],
+        &[("PATH", &path)],
+    );
+    assert_eq!(code(&first), 0, "{}", stdout(&first));
+    let out = fixture::run(
+        &dir,
+        home.path(),
+        &["run", "all", "--json"],
+        &[("PATH", &path)],
+    );
+    let doc = json(&out);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert!(
+        doc.to_string().contains("FG6034"),
+        "the fallback is said: {doc}"
+    );
+    assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
+    let log = std::fs::read_to_string(doc["targets"][0]["log"].as_str().expect("a log"))
+        .expect("the log");
+    let runs = log.lines().filter(|l| l.contains("nextest-run.sh")).count();
+    assert_eq!(runs, 2, "one refused run and one without the order: {log}");
+    assert_eq!(doc["cases"]["passed"], CASES.len(), "{doc}");
 }
 
 #[test]

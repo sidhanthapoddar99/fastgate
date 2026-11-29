@@ -75,8 +75,10 @@ fn failure(t: &TargetReport, c: &Judged, run: &str) -> Failure {
         c.result.output
     );
     let (location, cause, cause_cut) = cause(&text, c.why);
-    // A runner that can run one case reruns exactly this one; a command reruns whole.
-    let rerun = if t.filterable {
+    // A runner that can run one case reruns exactly this one; a command reruns whole, and so
+    // does a case whose shown ID is masked, because the mask selects nothing.
+    let masked = c.result.id.0.contains(fast_gate_config::secret::MASK);
+    let rerun = if t.filterable && !masked {
         format!("{run} {} --case {}", t.name, quote(&c.result.id.0))
     } else {
         format!("{run} {}", t.name)
@@ -105,8 +107,7 @@ fn cause(text: &str, why: Option<Why>) -> (Option<String>, Vec<String>, bool) {
     let (location, rest): (Option<String>, &[&str]) = match panic {
         Some(i) => {
             let at = lines[i].split("panicked at ").nth(1).unwrap_or_default();
-            let place = at.trim_end_matches(':').to_owned();
-            (Some(place), &lines[i + 1..])
+            (Some(at.trim_end_matches(':').to_owned()), &lines[i + 1..])
         }
         None => (None, &lines[..]),
     };
@@ -117,7 +118,12 @@ fn cause(text: &str, why: Option<Why>) -> (Option<String>, Vec<String>, bool) {
         .filter(|l| !is_harness_noise(l))
         .copied()
         .collect();
-    let (mut cause, cut) = bounded(&said);
+    let (mut cause, mut cut) = bounded(&said);
+    let location = location.map(|l| {
+        let (l, long) = cut_line(&l);
+        cut |= long;
+        l
+    });
     if cause.is_empty() {
         cause.push(
             match why {
@@ -139,15 +145,21 @@ fn bounded(said: &[&str]) -> (Vec<String>, bool) {
     let lines = said
         .iter()
         .take(CAUSE_LINES)
-        .map(|l| match l.char_indices().nth(LINE_CHARS) {
-            Some((at, _)) => {
-                cut = true;
-                format!("{}…", &l[..at])
-            }
-            None => (*l).to_owned(),
+        .map(|l| {
+            let (l, long) = cut_line(l);
+            cut |= long;
+            l
         })
         .collect();
     (lines, cut)
+}
+
+/// `line` cut at `LINE_CHARS` characters, and whether it was.
+fn cut_line(line: &str) -> (String, bool) {
+    match line.char_indices().nth(LINE_CHARS) {
+        Some((at, _)) => (format!("{}…", &line[..at]), true),
+        None => (line.to_owned(), false),
+    }
 }
 
 /// The line after a panic's message: the backtrace hint or the backtrace itself.
@@ -170,18 +182,33 @@ fn is_harness_noise(line: &str) -> bool {
 }
 
 /// The failures as text, at most `max` lines, and whether some were cut. A failure is shown whole
-/// or not at all, so its rerun line is never cut off; the first is always shown.
+/// or not at all, so its rerun line is never cut off. When some are left out, the last line says
+/// how many and where they are, and still fits within `max`.
 pub fn text(failures: &[Failure], max: usize) -> (String, bool) {
     let mut lines: Vec<String> = Vec::new();
     let mut truncated = false;
-    for (n, f) in failures.iter().enumerate() {
+    let mut shown = 0;
+    for f in failures {
         let block = block(f);
-        if n > 0 && lines.len() + block.len() > max {
-            truncated = true;
+        let last = shown + 1 == failures.len();
+        // Room is kept for the line that says what was left out, unless this is the last.
+        let room = if last { max } else { max.saturating_sub(1) };
+        if lines.len() + block.len() > room {
             break;
         }
         truncated |= f.cause_cut;
         lines.extend(block);
+        shown += 1;
+    }
+    if shown < failures.len() {
+        truncated = true;
+        if lines.len() < max {
+            lines.push(format!(
+                "… {} failure(s) not shown; `--json` lists them, and {} holds the first",
+                failures.len() - shown,
+                failures[shown].log
+            ));
+        }
     }
     let mut out = lines.join("\n");
     if !out.is_empty() {

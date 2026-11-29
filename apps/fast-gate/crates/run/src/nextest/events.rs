@@ -88,6 +88,11 @@ impl Stream {
         whole.then(|| self.cases.clone())
     }
 
+    /// Whether the stream showed case `id` end.
+    pub fn ended(&self, id: &CaseId) -> bool {
+        self.seen.contains(id)
+    }
+
     /// Whether any suite started: nextest built the test programs and began the run.
     pub fn started(&self) -> bool {
         !self.suites.is_empty()

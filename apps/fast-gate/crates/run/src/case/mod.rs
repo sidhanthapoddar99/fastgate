@@ -70,6 +70,19 @@ pub struct CaseResult {
 }
 
 impl CaseResult {
+    /// The block a failing case gets in its target's log: its ID and outcome, the runner's
+    /// message and its whole output, because the failure view shows only the first lines.
+    pub fn log_block(&self) -> String {
+        let mut text = format!("---- {} ({:?}) ----", self.id, self.reported);
+        for part in [self.message.as_deref().unwrap_or_default(), &self.output] {
+            if !part.trim().is_empty() {
+                text.push('\n');
+                text.push_str(part.trim_end());
+            }
+        }
+        text
+    }
+
     pub fn new(id: CaseId, reported: Reported, duration: Option<Duration>) -> Self {
         Self {
             id,

@@ -90,6 +90,13 @@ impl Runner for NextestRunner<'_> {
             Ok(r) => (r, None),
             Err(why) => (None, Some(why)),
         };
+        // A failure the stream never showed, such as a case stopped at its cap, is known only from
+        // the report, so its details go to the log the failure view points at.
+        for r in report.iter().flatten() {
+            if !matches!(r.reported, Reported::Passed | Reported::Skipped) && !stream.ended(&r.id) {
+                ctx.launcher.note(&r.log_block());
+            }
+        }
         Ok(Executed {
             inventory: Inventory { cases },
             end: RunEnd {
@@ -235,12 +242,7 @@ fn take_line(ctx: &RunCtx<'_>, stream: &mut Stream, sink: &mut dyn ResultSink, l
     match stream.read(line) {
         Line::Case(r) => {
             if !matches!(r.reported, Reported::Passed | Reported::Skipped) {
-                ctx.launcher.note(&format!(
-                    "---- {} ({:?}) ----\n{}",
-                    r.id,
-                    r.reported,
-                    r.output.trim_end()
-                ));
+                ctx.launcher.note(&r.log_block());
             }
             sink.case(r);
             false
