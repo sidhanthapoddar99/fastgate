@@ -40,8 +40,9 @@ pub struct Report {
     pub fallback_fast_gate: usize,
     /// The cases fast-gate ran every default target for, by label.
     pub fallback_cases: Vec<String>,
-    /// Cases whose status differs, by (oracle, fast-gate).
-    pub status_differences: BTreeMap<(Status, Status), usize>,
+    /// Cases whose status differs: the case, the oracle's status and fast-gate's. Each fails, because
+    /// two statuses with the same empty target set can still give a run different exits.
+    pub status_differences: Vec<(String, Status, Status)>,
 }
 
 fn is_fallback(s: Status) -> bool {
@@ -58,7 +59,7 @@ impl Report {
             fallback_oracle: 0,
             fallback_fast_gate: 0,
             fallback_cases: Vec::new(),
-            status_differences: BTreeMap::new(),
+            status_differences: Vec::new(),
         }
     }
 
@@ -71,10 +72,8 @@ impl Report {
             self.fallback_cases.push(case.label.clone());
         }
         if oracle.status != fast_gate.status {
-            *self
-                .status_differences
-                .entry((oracle.status, fast_gate.status))
-                .or_default() += 1;
+            self.status_differences
+                .push((case.label.clone(), oracle.status, fast_gate.status));
         }
         for t in oracle.targets.difference(&fast_gate.targets) {
             self.missing.push(Missing {
@@ -103,8 +102,8 @@ impl Report {
         self.extras.iter().filter(|e| e.explanation.is_none())
     }
 
-    /// The report as Markdown.
-    pub fn render(&self) -> String {
+    /// The counts, as the terminal shows them.
+    pub fn summary(&self) -> String {
         let mut out = format!("# Parity: {}\n\n", self.name);
         let unexplained = self.unexplained().count();
         let _ = writeln!(out, "- cases: {}", self.cases);
@@ -116,17 +115,26 @@ impl Report {
         );
         let _ = writeln!(
             out,
+            "- status differences (fail): {}",
+            self.status_differences.len()
+        );
+        let _ = writeln!(
+            out,
             "- every-default fallback: oracle {}, fast-gate {}",
             self.fallback_oracle, self.fallback_fast_gate
         );
-        for ((o, f), n) in &self.status_differences {
-            let _ = writeln!(
-                out,
-                "- status differs, oracle {o:?} and fast-gate {f:?}: {n} case(s)"
-            );
+        out
+    }
+
+    /// The whole report as Markdown: every case and every reason, with no limit.
+    pub fn render(&self) -> String {
+        let mut out = self.summary();
+        out.push_str("\n## Status differences\n\n");
+        for (case, o, f) in &self.status_differences {
+            let _ = writeln!(out, "- {case}: oracle {o:?}, fast-gate {f:?}");
         }
         out.push_str("\n## Every-default fallback in fast-gate\n\n");
-        for c in self.fallback_cases.iter().take(50) {
+        for c in &self.fallback_cases {
             let _ = writeln!(out, "- {c}");
         }
         out.push_str("\n## Missing\n\n");
@@ -146,14 +154,11 @@ impl Report {
         }
         for (why, extras) in by {
             let _ = writeln!(out, "### {why} ({} target(s))\n", extras.len());
-            for e in extras.iter().take(50) {
+            for e in extras {
                 let _ = writeln!(out, "- `{}` in {}", e.target, e.case);
-                for r in e.reasons.iter().take(3) {
+                for r in &e.reasons {
                     let _ = writeln!(out, "  - {r}");
                 }
-            }
-            if extras.len() > 50 {
-                let _ = writeln!(out, "- and {} more", extras.len() - 50);
             }
             out.push('\n');
         }
@@ -172,18 +177,15 @@ impl Report {
     /// Prints the summary, writes the report, and fails on a missing or unexplained target.
     pub fn assert_passes(&self) {
         let file = self.write();
-        let summary: String = self
-            .render()
-            .lines()
-            .take_while(|l| !l.starts_with("## "))
-            .collect::<Vec<_>>()
-            .join("\n");
-        println!("{summary}\nreport: {}", file.display());
+        println!("{}report: {}", self.summary(), file.display());
         assert!(
-            self.missing.is_empty() && self.unexplained().next().is_none(),
-            "{} missing, {} unexplained extra; see {}",
+            self.missing.is_empty()
+                && self.unexplained().next().is_none()
+                && self.status_differences.is_empty(),
+            "{} missing, {} unexplained extra, {} status differences; see {}",
             self.missing.len(),
             self.unexplained().count(),
+            self.status_differences.len(),
             file.display()
         );
     }

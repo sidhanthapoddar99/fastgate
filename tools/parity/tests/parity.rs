@@ -162,40 +162,63 @@ fn check_4_git_fixtures() {
     let studio = Studio::locate();
     let compiled = side::load(&studio.root);
     type Setup = fn(&Path);
-    let scenarios: &[(&str, Setup)] = &[
-        ("a clean tree", |_| {}),
-        ("a rename across owners", |d| {
-            fs::create_dir_all(d.join("apps/web-admin/src")).expect("a folder");
-            fixture_git(
-                d,
-                &[
-                    "mv",
-                    "apps/document-service/src/a.rs",
-                    "apps/web-admin/src/a.rs",
-                ],
-            );
-            commit_all(d);
-        }),
-        ("a deletion, unstaged", |d| {
-            fs::remove_file(d.join("apps/platform-api/app.py")).expect("rm")
-        }),
-        ("only ignored untracked files", |d| {
-            write(d, "debug.log");
-            write(d, "Binary/setup.exe");
-            write(d, "ISSetupFile/x/y.bin");
-        }),
-        ("ignored untracked files beside a real change", |d| {
-            write(d, "debug.log");
-            write(d, "Binary/setup.exe");
-            write(d, "apps/web-admin/src/new.ts");
-        }),
-        ("only documentation", |d| {
-            write(d, "docs/guide.md");
-            write(d, "apps/web-admin/README.md");
-        }),
+    // Each scenario, and for one that selects nothing, the outcome and the exit a run takes.
+    let scenarios: &[(&str, Setup, Option<(Outcome, Option<u8>)>)] = &[
+        (
+            "a clean tree",
+            |_| {},
+            Some((Outcome::NothingChanged, Some(3))),
+        ),
+        (
+            "a rename across owners",
+            |d| {
+                fs::create_dir_all(d.join("apps/web-admin/src")).expect("a folder");
+                fixture_git(
+                    d,
+                    &[
+                        "mv",
+                        "apps/document-service/src/a.rs",
+                        "apps/web-admin/src/a.rs",
+                    ],
+                );
+                commit_all(d);
+            },
+            None,
+        ),
+        (
+            "a deletion, unstaged",
+            |d| fs::remove_file(d.join("apps/platform-api/app.py")).expect("rm"),
+            None,
+        ),
+        (
+            "only ignored untracked files",
+            |d| {
+                write(d, "debug.log");
+                write(d, "Binary/setup.exe");
+                write(d, "ISSetupFile/x/y.bin");
+            },
+            Some((Outcome::NothingChanged, Some(3))),
+        ),
+        (
+            "ignored untracked files beside a real change",
+            |d| {
+                write(d, "debug.log");
+                write(d, "Binary/setup.exe");
+                write(d, "apps/web-admin/src/new.ts");
+            },
+            None,
+        ),
+        (
+            "only documentation",
+            |d| {
+                write(d, "docs/guide.md");
+                write(d, "apps/web-admin/README.md");
+            },
+            Some((Outcome::AllIgnored, Some(0))),
+        ),
     ];
     let mut report = Report::new("4-git-fixtures");
-    for (name, setup) in scenarios {
+    for (name, setup, expected) in scenarios {
         let tmp = tempfile::tempdir().expect("a temporary folder");
         let dir = tmp.path().join("repo");
         fixture(&dir);
@@ -211,6 +234,14 @@ fn check_4_git_fixtures() {
         );
         let c = case(*name, changed.paths);
         let (answer, plan) = side::answer(&compiled, &c.changes);
+        if let Some((outcome, exit)) = expected {
+            assert_eq!(plan.outcome, *outcome, "{name}");
+            assert_eq!(
+                plan.outcome.run_exit(),
+                *exit,
+                "{name}: the exit a run takes"
+            );
+        }
         report.add(&c, &oracle_answer, &answer, &plan);
     }
     report.assert_passes();
@@ -403,4 +434,25 @@ fn dropping_either_review_edge_is_caught() {
         [explained::PROJECT_EVENTS_SELECTS_API],
         "a read wider than the one fixture is not the reviewed edge"
     );
+}
+
+#[test]
+fn two_empty_plans_with_different_run_exits_are_a_failure() {
+    use fast_gate_parity::compare::Report;
+    use fast_gate_parity::oracle::{Answer, Status};
+    let studio = Studio::locate();
+    let compiled = side::load(&studio.root);
+    let c = case("docs only", vec!["README.md".into()]);
+    let (answer, plan) = side::answer(&compiled, &c.changes);
+    assert_eq!(answer.status, Status::Docs);
+    // An oracle that said "nothing changed" selects the same empty set, but a run exits 3, not 0.
+    let swapped = Answer {
+        status: Status::Empty,
+        targets: answer.targets.clone(),
+    };
+    let mut report = Report::new("mutation-status");
+    report.add(&c, &swapped, &answer, &plan);
+    assert_eq!(report.status_differences.len(), 1);
+    let passed = std::panic::catch_unwind(|| report.assert_passes()).is_ok();
+    assert!(!passed, "a status difference fails the check");
 }
