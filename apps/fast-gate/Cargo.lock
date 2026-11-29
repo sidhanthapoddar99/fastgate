@@ -368,6 +368,7 @@ version = "0.1.5"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-findings",
+ "fast-gate-home",
  "globset",
  "jsonc-parser",
  "rustix",
