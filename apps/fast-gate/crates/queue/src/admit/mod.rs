@@ -327,10 +327,20 @@ impl Queue {
         tickets.push(own.clone());
         let machine = self.measured(a, &mut scan)?;
         let served = self.store.served(a)?;
-        let mut plan = plan(&self.limits, &machine, &scan, tickets, &served)?;
         if let Some(d) = scan.damaged.iter().find(|d| d.lease) {
-            plan.wait_all(&Reason::Damaged { run: d.run.clone() });
+            return Err(Box::new(Diagnostic::error(
+                &code::UNREADABLE_ENTRY,
+                format!("run {} cannot be read: {}", d.run, d.why),
+            )));
         }
+        let plan = plan::plan_for(
+            &self.limits,
+            &machine,
+            &scan,
+            tickets,
+            &served,
+            Some(&own.run),
+        )?;
         Ok((scan, plan))
     }
 

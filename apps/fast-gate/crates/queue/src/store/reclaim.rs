@@ -143,8 +143,9 @@ impl Store {
         let Ok(root) = open_pinned(rustix::fs::CWD, &self.root, self.pinned("")) else {
             return;
         };
-        let leases = self.dir("leases");
+        let leases = open_pinned(&root, Path::new("leases"), self.pinned("leases"));
         let run_gone = |name: &[u8]| {
+            let Ok(leases) = &leases else { return false };
             let Some(run) = name
                 .split(|b| *b == b'+')
                 .next()
@@ -153,9 +154,12 @@ impl Store {
                 // A name from before runs were named in it: kept until it is old.
                 return true;
             };
-            let lease = leases.join(format!("{}.json", String::from_utf8_lossy(run)));
-            // Only a lease known to be gone lets its run's files go.
-            matches!(std::fs::symlink_metadata(&lease), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+            let lease = format!("{}.json", String::from_utf8_lossy(run));
+            // Only absence in the verified lease directory permits deleting evidence.
+            matches!(
+                rustix::fs::statat(leases, lease.as_str(), AtFlags::SYMLINK_NOFOLLOW),
+                Err(rustix::io::Errno::NOENT)
+            )
         };
         for (dir, keep_json) in [
             ("retired", false),
@@ -382,6 +386,39 @@ mod tests {
             "a live run's evidence stays, however old"
         );
         assert!(!done_ack.exists() && !done_log.exists());
+    }
+
+    #[test]
+    fn missing_leases_keep_aged_acknowledgements_and_logs() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let (ack, log) = (
+            store.root().join("launch/live+1-2.ack"),
+            store.dir("output").join("live+1-2-0.log"),
+        );
+        old_file(&ack);
+        old_file(&log);
+        std::fs::rename(store.dir("leases"), dir.path().join("moved")).expect("lost leases");
+        store.prune();
+        assert!(ack.exists() && log.exists());
+    }
+
+    #[test]
+    fn failed_slice_lookup_keeps_pending_cleanup() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let parent = dir.path().join("parent");
+        std::fs::write(&parent, "no longer a directory").expect("failed lookup");
+        let slice = "app-fastgate_x.slice".to_owned();
+        store
+            .pend(&Pending {
+                dir: parent.join(&slice),
+                slice: slice.clone(),
+            })
+            .expect("pending");
+        let record = store.dir("cleanup").join(format!("{slice}.json"));
+        store.cleanup();
+        assert!(record.exists(), "a failed lookup cannot prove absence");
     }
 
     #[test]

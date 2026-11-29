@@ -1,7 +1,7 @@
 //! The plan as one process reads the queue: the waiters with their holds, and the limits of the
 //! cgroups above each read now.
 
-use super::{Bound, HoldBy, Limits, Machine, Plan, Scan, Ticket, Waiter, now_ms};
+use super::{Bound, HoldBy, Limits, Machine, Plan, RunId, Scan, Ticket, Waiter, now_ms};
 use crate::machine;
 use crate::schedule;
 use std::collections::BTreeMap;
@@ -66,8 +66,23 @@ pub fn plan(
     tickets: Vec<Ticket>,
     served: &BTreeMap<String, u64>,
 ) -> fast_gate_diag::Result<Plan> {
+    plan_for(limits, machine, scan, tickets, served, None)
+}
+
+/// As above, but the caller must know its own bounds even if its ticket is held.
+pub(super) fn plan_for(
+    limits: &Limits,
+    machine: &Machine,
+    scan: &Scan,
+    tickets: Vec<Ticket>,
+    served: &BTreeMap<String, u64>,
+    caller: Option<&RunId>,
+) -> fast_gate_diag::Result<Plan> {
     let budget = budget(limits, machine, &scan.leases)?;
     let bounds = read_bounds(&tickets);
+    if let Some(ticket) = tickets.iter().find(|t| Some(&t.run) == caller) {
+        check_planning_bounds(ticket, &bounds)?;
+    }
     let waiters: Vec<Waiter> = tickets
         .into_iter()
         .map(|ticket| {
@@ -99,6 +114,32 @@ pub fn plan(
         &waiters,
         now_ms(),
     ))
+}
+
+fn check_planning_bounds(
+    ticket: &Ticket,
+    bounds: &BTreeMap<PathBuf, Option<Bound>>,
+) -> fast_gate_diag::Result<()> {
+    use fast_gate_diag::{Diagnostic, codes::queue as code};
+    for bound in ticket.bounds.iter().filter_map(|d| bounds.get(d)?.as_ref()) {
+        let m = bound.read.as_ref().map_err(|why| {
+            Diagnostic::error(
+                &code::MACHINE_UNREADABLE,
+                format!("run {}: {why}", ticket.run),
+            )
+        })?;
+        if ticket.ask.memory > m.max {
+            let why = format!(
+                "run {} needs {}, and the cgroup {} above it holds at most {}",
+                ticket.run,
+                crate::bytes(ticket.ask.memory),
+                bound.dir.display(),
+                crate::bytes(m.max),
+            );
+            return Err(Box::new(Diagnostic::error(&code::NEVER_FITS, why)));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -144,6 +185,37 @@ mod tests {
             },
             cap: Cap::default(),
         }
+    }
+
+    #[test]
+    fn a_failed_planning_read_of_the_callers_bound_is_an_error_even_when_held() {
+        use crate::model::Ticket;
+        let dir = tempfile::tempdir().expect("temp");
+        let q = queue(dir.path(), 0);
+        let bound = dir.path().join("caller");
+        std::fs::create_dir(&bound).expect("cgroup");
+        std::fs::write(bound.join("memory.max"), "4294967296").expect("limit");
+        std::fs::write(bound.join("memory.current"), "0").expect("usage");
+        let stat = bound.join("memory.stat");
+        std::fs::write(&stat, "inactive_file 0").expect("cache");
+        let mut ticket: Ticket = q.ticket(request("r", 1, dir.path())).expect("registered");
+        ticket.bounds.push(bound);
+        assert!(super::above_bound(&ticket).expect("first read").is_none());
+        std::fs::remove_file(stat).expect("the second read fails");
+        let mut scan = super::Scan::default();
+        scan.holds.runs.insert(ticket.run.clone());
+        let run = ticket.run.clone();
+        let diagnostic = super::plan_for(
+            &q.limits,
+            &q.machine().expect("machine"),
+            &scan,
+            vec![ticket],
+            &Default::default(),
+            Some(&run),
+        )
+        .expect_err("a failed observation cannot turn into a wait");
+        assert_eq!(diagnostic.code.id, code::MACHINE_UNREADABLE.id);
+        assert!(diagnostic.cause.contains("memory.stat"));
     }
 
     #[test]

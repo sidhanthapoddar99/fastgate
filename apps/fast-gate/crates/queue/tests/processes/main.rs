@@ -185,9 +185,11 @@ fn a_live_lease_that_cannot_be_read_holds_every_waiter_and_is_listed() {
     let file = std::fs::File::open(&path).expect("open");
     file.lock().expect("lock");
     let d = q
-        .admit(request("a", "q", Class::Suite, 1), Wait::No, &mut |_| {})
+        .admit(request("a", "q", Class::Suite, 1), Wait::yes(), &mut |_| {
+            panic!("unknown cannot be a wait")
+        })
         .expect_err("the room it holds is unknown");
-    assert_eq!(d.code.id, code::WOULD_WAIT.id);
+    assert_eq!(d.code.id, code::UNREADABLE_ENTRY.id);
     assert!(d.cause.contains("cannot be read"), "{}", d.cause);
     let snap = q.snapshot().expect("the queue still reads");
     assert_eq!(snap.damaged.len(), 1);
@@ -235,9 +237,13 @@ fn an_unlocked_lease_whose_processes_cannot_be_told_keeps_its_room() {
             std::fs::remove_file(path.with_extension("run")).expect("rm");
         }
         let d = q
-            .admit(request("next", "p", Class::Suite, 1), Wait::No, &mut |_| {})
+            .admit(
+                request("next", "p", Class::Suite, 1),
+                Wait::yes(),
+                &mut |_| panic!("unknown cannot be a wait"),
+            )
             .expect_err(what);
-        assert_eq!(d.code.id, code::WOULD_WAIT.id, "{what}: {d:?}");
+        assert_eq!(d.code.id, code::UNREADABLE_ENTRY.id, "{what}: {d:?}");
         assert!(path.exists(), "{what}: the lease is not set aside");
         assert_eq!(
             q.store.tree(&id("big")).expect("an answer"),

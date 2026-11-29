@@ -124,17 +124,23 @@ impl Slice {
         let _ = std::fs::remove_dir(&self.dir);
     }
 
-    /// Asks systemd to stop the slice and drop its weight, without waiting, and removes the
-    /// slice's cgroup if it is already empty. Says whether the slice is gone; a later call finishes
-    /// what systemd had not done yet.
+    /// Asks systemd to stop the slice and drop its weight, without waiting for its processes.
+    /// Keep the cleanup record unless a subsequent lookup proves the slice's cgroup is gone.
     pub fn stop_now(&self) -> bool {
-        if self.dir.exists() {
-            quiet(user_command("systemctl").args(["--user", "stop", "--no-block", &self.name]));
-            quiet(user_command("systemctl").args(["--user", "revert", &self.name]));
-            let _ = std::fs::remove_dir(&self.dir);
+        match self.dir.symlink_metadata() {
+            Ok(_) => {}
+            Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
         }
-        !self.dir.exists()
+        quiet(user_command("systemctl").args(["--user", "stop", "--no-block", &self.name]));
+        quiet(user_command("systemctl").args(["--user", "revert", &self.name]));
+        let _ = std::fs::remove_dir(&self.dir);
+        missing(&self.dir)
     }
+}
+
+fn missing(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// The slice fast-gate starts shared servers and build daemons in: outside every run's slice, so

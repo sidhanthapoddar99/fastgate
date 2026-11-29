@@ -136,7 +136,7 @@ impl Store {
 
     /// The live entries in `dir`, read, with when each was last touched. Dead ones go into
     /// `scan.dead`. Live ones that cannot be read, and any whose liveness cannot be told, go into
-    /// `scan.damaged` unless they read: an entry is set aside only when it is known to be dead.
+    /// `scan.damaged`: an entry is set aside only when it is known to be dead.
     fn entries<T: DeserializeOwned + Format + Named>(
         &self,
         dir: &str,
@@ -149,11 +149,11 @@ impl Store {
                 Ok(Some(opened)) => opened,
                 Ok(None) => continue,
                 Err(d) if is_new(&path) => {
-                    scan.damaged.push(damaged(&path, false, &d));
+                    scan.damaged.push(damaged(&path, false, &d.cause));
                     continue;
                 }
                 Err(d) => {
-                    scan.damaged.push(damaged(&path, leases, &d));
+                    scan.damaged.push(damaged(&path, leases, &d.cause));
                     continue;
                 }
             };
@@ -165,10 +165,11 @@ impl Store {
             };
             match alive {
                 Liveness::Dead => scan.dead.push(path),
+                Liveness::Unknown(ref why) => scan.damaged.push(damaged(&path, leases, why)),
                 _ if is_new(&path) => {}
                 _ => match read_entry::<T>(&opened, &path) {
                     Ok(record) => out.push((path, record, opened.modified)),
-                    Err(d) => scan.damaged.push(damaged(&path, leases, &d)),
+                    Err(d) => scan.damaged.push(damaged(&path, leases, &d.cause)),
                 },
             }
         }
@@ -176,7 +177,7 @@ impl Store {
     }
 }
 
-fn damaged(path: &Path, lease: bool, d: &Diagnostic) -> Damaged {
+fn damaged(path: &Path, lease: bool, why: &str) -> Damaged {
     let run = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -184,7 +185,7 @@ fn damaged(path: &Path, lease: bool, d: &Diagnostic) -> Damaged {
     Damaged {
         run,
         lease,
-        why: d.cause.clone(),
+        why: why.to_owned(),
     }
 }
 

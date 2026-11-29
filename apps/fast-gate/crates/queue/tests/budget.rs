@@ -112,7 +112,7 @@ fn a_live_lease_that_needs_what_this_version_does_not_know_holds_every_waiter() 
         .expect_err("this version cannot keep a rule it does not know");
     assert_eq!(
         d.code.id,
-        fast_gate_diag::codes::queue::WOULD_WAIT.id,
+        fast_gate_diag::codes::queue::UNREADABLE_ENTRY.id,
         "{}",
         d.cause
     );
