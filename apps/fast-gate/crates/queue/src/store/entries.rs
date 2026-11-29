@@ -317,6 +317,7 @@ mod tests {
                 cap: Cap::default(),
                 bounds: Vec::new(),
                 asked_at_ms: 0,
+                seq: 0,
             },
             grant: Grant {
                 threads,

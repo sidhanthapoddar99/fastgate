@@ -216,17 +216,38 @@ impl Store {
     }
 
     /// Takes the machine-wide admission lock, waiting for it. Every change to tickets, leases and
-    /// marks happens under it. The lock is taken on the file that has the lock's name once it is
-    /// held: a waiter that locked a file since replaced takes the new one, so two processes never
-    /// both hold the admission.
+    /// marks happens under it. Two locks make it: the lock file, which every writer of this format
+    /// takes, and then the format's own folder, which the queue pinned when it opened, so a lock
+    /// file removed or replaced while one process holds it never lets a second process in, and a
+    /// folder replaced since is an error. Both are opened without following a link or blocking.
     pub fn admission(&self) -> fast_gate_diag::Result<Admission> {
+        let file = self.lock_file()?;
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let dir = rustix::fs::open(&self.root, flags, rustix::fs::Mode::empty())
+            .map_err(|e| io(&self.root, "opened", &e.into()))?;
+        let stat = rustix::fs::fstat(&dir).map_err(|e| io(&self.root, "read", &e.into()))?;
+        if Some((stat.st_dev, stat.st_ino)) != self.pinned("") {
+            let why = "it was moved or replaced since this fast-gate opened the queue";
+            return Err(io(&self.root, "locked", &std::io::Error::other(why)));
+        }
+        rustix::fs::flock(&dir, rustix::fs::FlockOperation::LockExclusive)
+            .map_err(|e| io(&self.root, "locked", &e.into()))?;
+        Ok(Admission {
+            _file: file,
+            _dir: dir,
+        })
+    }
+
+    /// The lock file, locked: the file that has the lock's name once it is held, so a waiter that
+    /// locked a file since replaced takes the new one.
+    fn lock_file(&self) -> fast_gate_diag::Result<File> {
         let path = &self.lock;
         loop {
             let file = File::options()
                 .create(true)
                 .truncate(false)
                 .write(true)
-                .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+                .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC).bits() as i32)
                 .open(path)
                 .map_err(|e| io(path, "opened", &e))?;
             let held = file.metadata().map_err(|e| io(path, "read", &e))?;
@@ -236,12 +257,13 @@ impl Store {
             file.lock().map_err(|e| io(path, "locked", &e))?;
             let named = std::fs::symlink_metadata(path).ok();
             if named.is_some_and(|m| m.dev() == held.dev() && m.ino() == held.ino()) {
-                return Ok(Admission { _file: file });
+                return Ok(file);
             }
         }
     }
 }
 
+use rustix::fs::OFlags;
 use std::os::unix::fs::OpenOptionsExt;
 
 /// Creates `dir` if it is missing, and checks it is a real folder this user owns.
@@ -415,6 +437,7 @@ pub enum RunState {
 #[derive(Debug)]
 pub struct Admission {
     _file: File,
+    _dir: rustix::fd::OwnedFd,
 }
 
 pub(crate) fn io(path: &Path, verb: &str, e: &std::io::Error) -> Box<Diagnostic> {
@@ -452,12 +475,34 @@ mod tests {
     }
 
     #[test]
-    fn a_replaced_admission_lock_is_taken_afresh() {
+    fn a_replaced_admission_lock_never_lets_a_second_process_in() {
         let dir = tempfile::tempdir().expect("temp");
         let store = Store::at(&dir.path().join("queue")).expect("store");
         let first = store.admission().expect("lock");
         std::fs::remove_file(&store.lock).expect("remove");
-        let second = store.admission().expect("a new lock file is taken");
-        drop((first, second));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let other = store.clone();
+        let waiter = std::thread::spawn(move || {
+            let second = other.admission().expect("a new lock file is taken");
+            tx.send(()).expect("sent");
+            drop(second);
+        });
+        let early = rx.recv_timeout(std::time::Duration::from_millis(300));
+        assert!(early.is_err(), "the second admission waits for the first");
+        drop(first);
+        rx.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("then it is let in");
+        waiter.join().expect("the waiter");
+    }
+
+    #[test]
+    fn a_fifo_in_the_admission_locks_place_is_refused_at_once() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&store.lock)
+            .status();
+        assert!(made.expect("mkfifo runs").success());
+        assert!(store.admission().is_err(), "refused, not waited on");
     }
 }

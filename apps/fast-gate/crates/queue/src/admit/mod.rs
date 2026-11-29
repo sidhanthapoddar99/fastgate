@@ -157,10 +157,13 @@ impl Queue {
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<Lease> {
         let started = Instant::now();
-        let own = self.ticket(req)?;
+        let mut own = self.ticket(req)?;
         let mut file: Option<TicketFile> = None;
         let admission = self.store.admission()?;
         self.register(&admission, &own.run)?;
+        // The run arrives now, under the lock, in the order every run arrives in.
+        own.seq = self.store.next_seq(&admission)?;
+        own.asked_at_ms = now_ms();
         let (mut ticket, mut admission) = (Some(own), Some(admission));
         loop {
             let a = match admission.take() {
@@ -268,6 +271,7 @@ impl Queue {
             cap: req.cap,
             bounds: self.bounds()?,
             asked_at_ms: now_ms(),
+            seq: 0,
         };
         match never_starts(too_wide, &budget, &machine, &ticket)? {
             Some(why) => Err(Box::new(
@@ -285,9 +289,16 @@ impl Queue {
     fn plan_with(&self, a: &Admission, own: &Ticket) -> fast_gate_diag::Result<(Scan, Plan)> {
         let mut scan = self.store.scan()?;
         self.store.reclaim(a, &scan.dead)?;
-        let mut present: std::collections::BTreeSet<RunId> =
-            scan.tickets.iter().map(|t| t.run.clone()).collect();
+        // A stalled waiter, and an entry that cannot be read, are still in the queue: their
+        // holds and cancels stay for when they check again.
+        let mut present: std::collections::BTreeSet<RunId> = scan
+            .tickets
+            .iter()
+            .chain(&scan.stalled)
+            .map(|t| t.run.clone())
+            .collect();
         present.extend(scan.leases.iter().map(|l| l.lease.run().clone()));
+        present.extend(scan.damaged.iter().filter_map(|d| RunId::new(&d.run).ok()));
         present.insert(own.run.clone());
         self.store.forget_marks(&present)?;
         let mut tickets: Vec<Ticket> = scan
@@ -298,7 +309,7 @@ impl Queue {
             .collect();
         tickets.push(own.clone());
         let machine = self.measured(a, &mut scan)?;
-        let served = self.store.served(a);
+        let served = self.store.served(a)?;
         let mut plan = plan(&self.limits, &machine, &scan, tickets, &served)?;
         if let Some(d) = scan.damaged.iter().find(|d| d.lease) {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });

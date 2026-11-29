@@ -1,0 +1,164 @@
+//! The order waiting runs go in: projects take turns by when each last got a grant, as the queue
+//! records it on a real grant, and runs go in the order they registered. And a waiting run's
+//! marks last while it waits, even while it is stopped.
+
+use fast_gate_diag::codes::queue as code;
+use fast_gate_queue::machine::Machine;
+use fast_gate_queue::model::Amount;
+use fast_gate_queue::{
+    Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Store, Wait,
+};
+use std::path::Path;
+use std::sync::mpsc;
+use std::time::Duration;
+
+const GIB: u64 = 1 << 30;
+
+fn queue(dir: &Path) -> Queue {
+    let limits = Limits {
+        reserve_cpu: Amount::Count(0),
+        reserve_memory: Amount::Count(0),
+        memory_floor: Amount::Count(GIB),
+        edit_lane: 25,
+        starve_after: Duration::from_secs(600),
+    };
+    let mut q = Queue::new(Store::at(&dir.join("queue")).expect("store"), limits);
+    q.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
+    q
+}
+
+fn request(run: &str, project: &str) -> Request {
+    Request {
+        run: RunId::new(run).expect("id"),
+        project: project.into(),
+        worktree: "/w".into(),
+        target: "t".into(),
+        class: Class::Suite,
+        priority: Priority::Normal,
+        ask: Ask {
+            threads_min: 6,
+            threads_max: 6,
+            memory: GIB,
+            slots: Default::default(),
+            locks: Default::default(),
+        },
+        cap: Cap::default(),
+    }
+}
+
+#[test]
+fn after_a_real_grant_and_exit_the_other_project_goes_first() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let first = q
+        .admit(request("a1", "a"), Wait::No, &mut |_| {})
+        .expect("a's first run");
+    drop(first);
+    let blocker = q
+        .admit(request("x", "x"), Wait::No, &mut |_| {})
+        .expect("the blocker");
+    let (tx, rx) = mpsc::channel();
+    let mut waiters = Vec::new();
+    // Project a's second run waits first, so its ticket is the older one.
+    for (run, project) in [("a2", "a"), ("b1", "b")] {
+        let (q, tx) = (q.clone(), tx.clone());
+        waiters.push(std::thread::spawn(move || {
+            let wait = Wait::Yes {
+                poll: Duration::from_millis(20),
+            };
+            let lease = q
+                .admit(request(run, project), wait, &mut |_| {})
+                .expect("granted");
+            tx.send(run).expect("sent");
+            std::thread::sleep(Duration::from_millis(50));
+            drop(lease);
+        }));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    drop(blocker);
+    let order: Vec<&str> = (0..2)
+        .map(|_| rx.recv_timeout(Duration::from_secs(10)).expect("a grant"))
+        .collect();
+    assert_eq!(order, ["b1", "a2"], "a was served last, so b goes first");
+    for w in waiters {
+        w.join().expect("a waiter");
+    }
+}
+
+#[test]
+fn turns_that_cannot_be_read_are_an_error_never_a_first_use() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    std::fs::write(q.store.root().join("turns.json"), "{not json").expect("write");
+    let d = q
+        .admit(request("r", "p"), Wait::No, &mut |_| {})
+        .expect_err("the turns are not known");
+    assert_eq!(d.code.id, code::UNREADABLE_ENTRY.id);
+    assert!(d.cause.contains("turns.json"), "{}", d.cause);
+}
+
+/// A waiting run's ticket as another process wrote it, locked while the returned file lives.
+fn ticket(q: &Queue, run: &str, at_ms: u64, seq: u64) -> std::fs::File {
+    let doc = serde_json::json!({
+        "format": 1, "run": run,
+        "who": {"project": run, "worktree": "/w", "target": "t", "class": "suite",
+                "priority": "normal", "pid": 1, "pid_start": 1},
+        "ask": {"threads_min": 6, "threads_max": 6, "memory": GIB, "slots": {}, "locks": {}},
+        "cap": {"threads": null, "memory": null}, "bounds": [], "asked_at_ms": at_ms, "seq": seq,
+    });
+    let path = q.store.root().join(format!("tickets/{run}.json"));
+    std::fs::write(&path, serde_json::to_vec(&doc).expect("JSON")).expect("write");
+    let file = std::fs::File::open(&path).expect("open");
+    file.lock().expect("lock");
+    file
+}
+
+#[test]
+fn two_runs_that_asked_in_one_millisecond_go_in_the_order_they_registered() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let _blocker = q
+        .admit(request("x", "x"), Wait::No, &mut |_| {})
+        .expect("the blocker");
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time")
+        .as_millis() as u64;
+    // `zz` registered first, `aa` after it, in the same millisecond.
+    let _first = ticket(&q, "zz", at, 1);
+    let _second = ticket(&q, "aa", at, 2);
+    let snap = q.snapshot().expect("the queue");
+    let place = |run: &str| {
+        snap.waiting
+            .iter()
+            .find(|w| w.run.as_str() == run)
+            .expect("waits")
+            .place
+    };
+    assert_eq!((place("zz"), place("aa")), (1, 2), "{:?}", snap.waiting);
+}
+
+#[test]
+fn a_stalled_waiters_cancel_outlasts_another_admission() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let _blocker = q
+        .admit(request("x", "x"), Wait::No, &mut |_| {})
+        .expect("the blocker");
+    let file = ticket(&q, "stopped", 1, 0);
+    // Stopped: it has not checked for a minute.
+    let then = std::time::SystemTime::now() - Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(q.store.root().join("tickets/stopped.json"))
+        .and_then(|f| f.set_modified(then))
+        .expect("aged");
+    q.cancel(&RunId::new("stopped").expect("id"))
+        .expect("cancelled");
+    let _ = q.admit(request("other", "o"), Wait::No, &mut |_| {});
+    assert!(
+        q.store.is_cancelled(&RunId::new("stopped").expect("id")),
+        "the cancel waits for the run to check again"
+    );
+    drop(file);
+}

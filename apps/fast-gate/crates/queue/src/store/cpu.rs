@@ -74,9 +74,12 @@ impl Store {
         }
     }
 
+    /// The readings kept, read without following a link or blocking, and bounded. A file that cannot
+    /// be read gives no reading, so the plan counts each unmeasured run's whole grant.
     fn read_ring(&self) -> Ring {
-        std::fs::read(self.root.join(FILE))
+        super::open::read_small(&self.root.join(FILE))
             .ok()
+            .flatten()
             .and_then(|b| serde_json::from_slice::<Ring>(&b).ok())
             .filter(|r| r.format == crate::model::FORMAT)
             .unwrap_or_default()

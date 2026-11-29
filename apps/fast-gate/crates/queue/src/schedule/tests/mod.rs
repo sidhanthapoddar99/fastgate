@@ -47,6 +47,7 @@ fn ticket(
         cap: Cap::default(),
         bounds: Vec::new(),
         asked_at_ms: at,
+        seq: 0,
     }
 }
 

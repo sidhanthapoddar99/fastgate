@@ -86,7 +86,7 @@ impl Queue {
         let admission = self.store.admission()?;
         let mut scan = self.store.scan()?;
         let machine = self.measured(&admission, &mut scan)?;
-        let served = self.store.served(&admission);
+        let served = self.store.served(&admission)?;
         drop(admission);
         let budget = crate::admit::budget(&self.limits, &machine, &scan.leases)?;
         let mut plan = plan(&self.limits, &machine, &scan, scan.tickets.clone(), &served)?;

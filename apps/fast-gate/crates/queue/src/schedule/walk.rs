@@ -37,7 +37,7 @@ pub(super) struct Walk {
     /// What each waiter's cgroup has spent: the leases under it, then the grants of this pass.
     pub spent: BTreeMap<PathBuf, u64>,
     /// Each lock the waiters ask for, with when each asked, its run and its mode.
-    pub claims: BTreeMap<String, Vec<(u64, RunId, LockMode)>>,
+    pub claims: BTreeMap<String, Vec<Claim>>,
 }
 
 /// The run the lane passes, and the slots and locks it asks for, which no run passing it takes.
@@ -48,8 +48,12 @@ pub(super) struct Ahead {
     locks: Vec<String>,
 }
 
+/// One waiter's claim on a lock: when it arrived, as its time and its place in the count, its run,
+/// and the mode it asks for.
+pub type Claim = ((u64, u64), RunId, LockMode);
+
 /// Each lock the unheld waiters ask for, with when each asked, its run and its mode.
-pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<(u64, RunId, LockMode)>> {
+pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<Claim>> {
     let mut out: BTreeMap<String, Vec<_>> = BTreeMap::new();
     for t in waiters
         .iter()
@@ -57,9 +61,11 @@ pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<(u64, RunId, Lo
         .map(|w| &w.ticket)
     {
         for (name, mode) in &t.ask.locks {
-            out.entry(name.clone())
-                .or_default()
-                .push((t.asked_at_ms, t.run.clone(), *mode));
+            out.entry(name.clone()).or_default().push((
+                (t.asked_at_ms, t.seq),
+                t.run.clone(),
+                *mode,
+            ));
         }
     }
     out
@@ -133,7 +139,7 @@ impl Walk {
     /// readers.
     fn lock_order(&self, t: &Ticket) -> Result<(), Reason> {
         for (name, mode) in &t.ask.locks {
-            let me = (t.asked_at_ms, &t.run);
+            let me = ((t.asked_at_ms, t.seq), &t.run);
             let earlier = self
                 .claims
                 .get(name)

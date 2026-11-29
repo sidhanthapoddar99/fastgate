@@ -23,6 +23,7 @@ struct Key {
     turn: usize,
     served: u64,
     asked_at: u64,
+    seq: u64,
     run: String,
 }
 
@@ -49,6 +50,7 @@ pub fn order(
                 turn: turns[i],
                 served: w.served_ms,
                 asked_at: t.asked_at_ms,
+                seq: t.seq,
                 run: t.run.to_string(),
             };
             (key, i)
@@ -75,7 +77,12 @@ fn turns(waiters: &[Waiter], running: &BTreeMap<&str, usize>) -> Vec<usize> {
     }
     let mut turns = vec![0; waiters.len()];
     for ((project, ..), mut members) in by_group {
-        members.sort_by_key(|&i| (waiters[i].ticket.asked_at_ms, waiters[i].ticket.run.clone()));
+        members.sort_by(|&i, &j| {
+            waiters[i]
+                .ticket
+                .arrival()
+                .cmp(&waiters[j].ticket.arrival())
+        });
         let base = running.get(project).copied().unwrap_or(0);
         for (n, i) in members.into_iter().enumerate() {
             turns[i] = base + n;

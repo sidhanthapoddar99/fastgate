@@ -189,6 +189,18 @@ pub struct Ticket {
     #[serde(default)]
     pub bounds: Vec<PathBuf>,
     pub asked_at_ms: u64,
+    /// Where the run registered among all runs, counted under the admission lock, so two runs that
+    /// asked in one millisecond go in the order they arrived. `0` from a writer that did not count.
+    #[serde(default)]
+    pub seq: u64,
+}
+
+impl Ticket {
+    /// When the run arrived: its time, then its place in the count, then its ID for runs neither
+    /// tells apart.
+    pub fn arrival(&self) -> (u64, u64, &RunId) {
+        (self.asked_at_ms, self.seq, &self.run)
+    }
 }
 
 /// What a run was granted.
