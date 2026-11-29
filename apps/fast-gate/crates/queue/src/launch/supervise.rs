@@ -2,7 +2,7 @@
 //! A supervision failure takes precedence over any later direct-child status.
 
 use super::ack::AckFile;
-use super::launcher::{Call, Tree};
+use super::launcher::{Call, Resources, Tree};
 use super::{GRACE, POLL};
 use crate::machine::{group, group::GroupWitness, members, procs};
 use crate::store::Store;
@@ -18,7 +18,7 @@ pub(super) fn run(
     child: &mut Child,
     ack: &mut AckFile,
     asked: &AtomicBool,
-    temp: Option<super::temp::TempRun>,
+    resources: Resources,
     unknown: bool,
 ) -> i32 {
     let mut supervisor = Supervisor {
@@ -27,7 +27,7 @@ pub(super) fn run(
         child,
         ack,
         asked,
-        temp,
+        resources,
         troubled: false,
         witness: GroupWitness::new(&call.ack),
     };
@@ -45,7 +45,7 @@ struct Supervisor<'a> {
     child: &'a mut Child,
     ack: &'a mut AckFile,
     asked: &'a AtomicBool,
-    temp: Option<super::temp::TempRun>,
+    resources: Resources,
     troubled: bool,
     witness: GroupWitness,
 }
@@ -171,7 +171,7 @@ impl Supervisor<'_> {
         {
             return Ok(Some(Signal::KILL));
         }
-        if let Some(temp) = &mut self.temp {
+        if let Some(temp) = &mut self.resources.temp {
             let over = temp
                 .sample()
                 .map_err(|e| format!("tmpfs use could not be measured: {e}"))?;
@@ -228,12 +228,21 @@ impl Supervisor<'_> {
                 return 3;
             }
         };
-        if let Some(temp) = self.temp.take() {
+        if let Some(temp) = self.resources.temp.take() {
             match temp.finish() {
                 Ok(usage) => self.note(&usage.line()),
                 Err(e) => self.trouble(&format!(
                     "private RAM temporary space could not be cleaned: {e}"
                 )),
+            }
+        }
+        if let Some(units) = self.resources.units.take() {
+            for unit in units {
+                match unit.killed() {
+                    Ok(true) => self.note("retired systemd recorded an OOM kill in the run"),
+                    Ok(false) => {}
+                    Err(why) => self.trouble(&why),
+                }
             }
         }
         let _admission = match self.store.admission() {

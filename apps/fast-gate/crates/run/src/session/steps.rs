@@ -77,7 +77,8 @@ fn one(
     let launcher = match Launcher::new(req.root, &step.wrap, &step.env, &log, slice) {
         Ok(l) => l
             .with_redactor(super::run_redactor(req.config, req.filter))
-            .with_work_check(share.work_check()),
+            .with_work_check(share.work_check())
+            .with_unit_evidence(share.hold_unit()),
         Err(d) => return failed(log, d.cause.clone()),
     };
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);

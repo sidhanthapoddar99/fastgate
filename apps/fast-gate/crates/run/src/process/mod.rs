@@ -60,6 +60,8 @@ pub struct Launcher {
     /// child not seen inside its guard or a log line that could not be written.
     faults: Mutex<Vec<Diagnostic>>,
     work_check: Option<crate::machine::WorkCheck>,
+    hold_unit: Option<crate::machine::HoldUnit>,
+    unit_checks: Mutex<Vec<crate::machine::UnitCheck>>,
     /// A log write failed, so the log the output points at is not whole.
     log_failed: AtomicBool,
     /// The children that exited, not yet reaped.
@@ -122,6 +124,8 @@ impl Launcher {
             launched: AtomicBool::new(false),
             faults: Mutex::new(Vec::new()),
             work_check: None,
+            hold_unit: None,
+            unit_checks: Mutex::new(Vec::new()),
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
         })
@@ -134,6 +138,11 @@ impl Launcher {
 
     pub fn with_work_check(mut self, check: Option<crate::machine::WorkCheck>) -> Self {
         self.work_check = check;
+        self
+    }
+
+    pub fn with_unit_evidence(mut self, hold: Option<crate::machine::HoldUnit>) -> Self {
+        self.hold_unit = hold;
         self
     }
 
@@ -324,6 +333,11 @@ impl Launcher {
         if let Some(why) = fault {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
         }
+        for check in std::mem::take(&mut *lock(&self.unit_checks)) {
+            if let Err(why) = check() {
+                self.fault(Diagnostic::error(&code::INTERRUPTED, why));
+            }
+        }
         if retired == Retire::Unknown {
             owned::block_launches();
         }
@@ -448,7 +462,21 @@ impl Launcher {
         if let Some(check) = &self.work_check {
             check()?;
         }
-        owned::launch(|| cmd.spawn()).map_err(|e| start_error(&full[0], &e))
+        owned::launch(|| cmd.spawn(), |pid| self.hold_producer(pid))
+            .map_err(|e| start_error(&full[0], &e))
+    }
+
+    fn hold_producer(&self, pid: u32) -> std::io::Result<()> {
+        let slice = lock(&self.slice);
+        if let (Some(hold), Some(slice)) = (self.hold_unit, slice.as_ref()) {
+            let scope = slice.producer_scope(pid).map_err(std::io::Error::other)?;
+            let parent = scope.parent().expect("verified producer slice");
+            let units = [hold(parent), hold(&scope)];
+            for unit in units {
+                lock(&self.unit_checks).push(unit.map_err(std::io::Error::other)?);
+            }
+        }
+        Ok(())
     }
 
     /// Kills the tree of the child `pid`: every process in the slice, or with no slice the

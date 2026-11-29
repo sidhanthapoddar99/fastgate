@@ -119,7 +119,10 @@ static CHILDREN: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
 /// Starts a child with `start`, unless a stop has begun: then the thread waits here for the signal's
 /// thread to end the process, and starts nothing. The child is known from the moment it starts,
 /// so a stop that follows kills its group.
-pub fn launch(start: impl FnOnce() -> std::io::Result<Child>) -> std::io::Result<Child> {
+pub fn launch(
+    start: impl FnOnce() -> io::Result<Child>,
+    before_work: impl FnOnce(u32) -> io::Result<()>,
+) -> io::Result<Child> {
     let held = LAUNCH.lock();
     if STOPPING.load(Ordering::SeqCst) {
         drop(held);
@@ -136,7 +139,9 @@ pub fn launch(start: impl FnOnce() -> std::io::Result<Child>) -> std::io::Result
         c.insert(pid);
     });
     if let Some(mut pipe) = child.stdin.take()
-        && let Err(why) = record_group(pid).and_then(|()| pipe.write_all(b"start\n"))
+        && let Err(why) = record_group(pid)
+            .and_then(|()| before_work(child.id()))
+            .and_then(|()| pipe.write_all(b"start\n"))
     {
         drop(pipe);
         if let Err(cleanup) = reap(child) {

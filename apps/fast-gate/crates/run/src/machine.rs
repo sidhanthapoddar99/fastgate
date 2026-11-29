@@ -26,6 +26,10 @@ pub trait Machine {
 /// Checks whether the queue can still start work for a held share.
 pub type WorkCheck = std::rc::Rc<dyn Fn() -> fast_gate_diag::Result<()>>;
 
+/// Pin a unit before allowing work, then read its kill evidence after retirement.
+pub type UnitCheck = Box<dyn FnOnce() -> Result<(), String>>;
+pub type HoldUnit = fn(&std::path::Path) -> Result<UnitCheck, String>;
+
 /// A held share. The run drops it only after its process trees retire.
 pub trait Share {
     /// How many test processes the run may start at once.
@@ -34,6 +38,10 @@ pub trait Share {
     fn queue(&self) -> &str;
     /// The memory check to make before each producer or prepare command is started.
     fn work_check(&self) -> Option<WorkCheck> {
+        None
+    }
+    /// The evidence collector for the run's own systemd units.
+    fn hold_unit(&self) -> Option<HoldUnit> {
         None
     }
     /// The cgroup the queue owns around the runner and all of its producer slices.

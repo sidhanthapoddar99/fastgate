@@ -17,6 +17,7 @@ use super::temp::{self, Owner, TempRun};
 use super::{Watch, ack_name};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
+use crate::scope::{HeldUnit, Slice};
 use crate::store::{Stage, Store};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -209,7 +210,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
     let Attached {
         mut child,
         proof,
-        temp,
+        resources,
     } = match call.start(&store, &asked, temp_root.as_deref()) {
         Ok(Some(attached)) => attached,
         Ok(None) => {
@@ -249,7 +250,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         &mut child,
         &mut ack,
         &asked,
-        temp,
+        resources,
         troubled || !written,
     )
 }
@@ -257,7 +258,12 @@ pub fn launcher(args: &[OsString]) -> i32 {
 struct Attached {
     child: Child,
     proof: ExecProof,
-    temp: Option<TempRun>,
+    resources: Resources,
+}
+
+pub(super) struct Resources {
+    pub(super) temp: Option<TempRun>,
+    pub(super) units: Option<[HeldUnit; 2]>,
 }
 
 impl Call {
@@ -320,7 +326,15 @@ impl Call {
             }
             _ => return Err("private RAM temporary space was not prepared".into()),
         };
-        let attached = self.spawn_payload(temp)?;
+        let units = match &self.tree {
+            Tree::Slice(dir) => Some(
+                Slice::from_dir(dir)
+                    .ok_or("invalid launch slice")?
+                    .hold_launcher_units()?,
+            ),
+            _ => None,
+        };
+        let attached = self.spawn_payload(Resources { temp, units })?;
         drop(a);
         Ok(Some(attached))
     }
@@ -355,14 +369,6 @@ impl Call {
             .map_err(|d| d.cause)?;
         if let Tree::Slice(dir) = &self.tree {
             crate::scope::verify_memory_cap(dir, lease.grant.memory)?;
-            let slice = crate::scope::Slice::from_dir(dir).ok_or("the launch slice is invalid")?;
-            if record.slice.as_deref() != Some(slice.name.as_str()) {
-                return Err("the launch record names another slice".into());
-            }
-            // Scope placement may have realized more controllers on this slice. This is
-            // the last write, before anyone starts. Losing the group after this is a fault.
-            crate::scope::set_oom_group(dir)?;
-            slice.verify_oom_group()?;
         }
         // Publish the attached tree before forking the command. If this process dies
         // between the write and spawn, recovery will observe an empty tree.
@@ -371,10 +377,10 @@ impl Call {
         Ok(lease.grant.memory)
     }
 
-    fn spawn_payload(&self, temp: Option<TempRun>) -> Result<Attached, String> {
+    fn spawn_payload(&self, resources: Resources) -> Result<Attached, String> {
         let handoff = Handoff::prepare(&self.ack).map_err(|e| e.to_string())?;
         let mut cmd = handoff.command(&self.executable, &self.command);
-        if let Some(temp) = &temp {
+        if let Some(temp) = &resources.temp {
             temp.env(&mut cmd);
         }
         if self.tree == Tree::Group {
@@ -393,7 +399,11 @@ impl Call {
                 return Err(e.to_string());
             }
         };
-        Ok(Attached { child, proof, temp })
+        Ok(Attached {
+            child,
+            proof,
+            resources,
+        })
     }
 
     fn confirm_inherited(record: &crate::store::LaunchRecord) -> Result<(), String> {

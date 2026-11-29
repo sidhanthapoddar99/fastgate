@@ -259,7 +259,18 @@ fn guarded(
                     }
                 })
             })?;
-            Ok(Some(OwnedSlice(Some(slice))))
+            let evidence = match share.hold_unit().map(|hold| hold(&slice.dir)).transpose() {
+                Ok(evidence) => evidence,
+                Err(why) => {
+                    if slice.stop().is_ok() {
+                        owned::release();
+                    } else {
+                        req.scratch.retain_for_recovery();
+                    }
+                    return Err(guard::unavailable(&why));
+                }
+            };
+            Ok(Some(OwnedSlice(Some(slice), evidence)))
         }
         Guard::Off => {
             let verified = guard::verify_no_swap()?;
@@ -272,15 +283,16 @@ fn guarded(
 }
 
 /// The run's slice, stopped when the run ends on any path.
-pub(crate) struct OwnedSlice(Option<scope::RunSlice>);
+pub(crate) struct OwnedSlice(Option<scope::RunSlice>, Option<crate::machine::UnitCheck>);
 
 impl OwnedSlice {
     fn close(mut self) -> Result<(), String> {
+        let evidence = self.1.take().map_or(Ok(()), |check| check());
         let out = self.0.take().expect("owned slice").stop();
         if out.is_ok() {
             owned::release();
         }
-        out
+        out.and(evidence)
     }
 }
 

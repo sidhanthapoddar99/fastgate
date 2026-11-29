@@ -30,7 +30,9 @@ pub fn weight(class: crate::model::Class) -> u32 {
 const PREFIX: &str = "fastgate_";
 /// Start monitoring a test's own descendants before the default global 60% threshold.
 const OOMD_PRESSURE: &str = "40%";
-const WORKLOAD: &str = "-fastgate_work.slice";
+mod oom;
+pub use oom::HeldUnit;
+pub(crate) use oom::{memory_kills, scope_killed};
 
 /// A run's slice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,21 +69,12 @@ impl Slice {
             std::process::id(),
             crate::model::now_ms()
         );
-        let (monitor, rel) = run_placement(own, &unit);
-        let name = format!("{}{WORKLOAD}", monitor.trim_end_matches(".slice"));
+        let (name, rel) = run_placement(own, &unit);
         Self {
             scope: format!("{}.scope", name.trim_end_matches(".slice")),
-            dir: machine::cgroup_dir(&format!("{}/{rel}/{name}", manager_root())),
+            dir: machine::cgroup_dir(&format!("{}/{rel}", manager_root())),
             name,
         }
-    }
-
-    fn monitor(&self) -> Option<String> {
-        let stem = self.name.strip_suffix(WORKLOAD)?;
-        let name = format!("{stem}.slice");
-        (stem.rsplit('-').next()?.starts_with(PREFIX)
-            && self.dir.parent()?.file_name()? == name.as_str())
-        .then_some(name)
     }
 
     /// The slice whose cgroup folder is `dir`, when it is one fast-gate made.
@@ -102,7 +95,7 @@ impl Slice {
     /// scope's memory limit.
     pub fn command(&self, launcher: &[OsString], memory_max: Option<u64>) -> Command {
         let mut cmd = user_command("systemd-run");
-        cmd.args(["--user", "--scope", "--quiet", "--collect"])
+        cmd.args(["--user", "--scope", "--quiet"])
             .arg("--expand-environment=no")
             .arg(format!("--slice={}", self.name))
             .arg(format!("--unit={}", self.scope))
@@ -131,16 +124,11 @@ impl Slice {
     /// shares a busy CPU between sibling cgroups by weight, so a lighter suite yields to an edit run
     /// beside it. Returns whether systemd took it.
     pub fn weigh(&self, weight: u32) -> bool {
-        let set = |unit: &str| {
-            quiet(
-                user_command("systemctl")
-                    .args(["--user", "set-property", "--runtime", unit])
-                    .arg(format!("CPUWeight={weight}")),
-            )
-        };
-        // The monitor competes with the other runs at their common sibling level.
-        // The workload also keeps its weight for the slice's existing usage contract.
-        set(&self.name) && self.monitor().is_none_or(|monitor| set(&monitor))
+        quiet(
+            user_command("systemctl")
+                .args(["--user", "set-property", "--runtime", &self.name])
+                .arg(format!("CPUWeight={weight}")),
+        )
     }
 
     /// Enforce the grant and start reclaim a little below it, before any work starts.
@@ -148,6 +136,7 @@ impl Slice {
         let dir = self.dir();
         let property = format!("MemoryMax={bytes}");
         let high = format!("MemoryHigh={}", high_for(bytes));
+        let pressure = format!("ManagedOOMMemoryPressureLimit={OOMD_PRESSURE}");
         if !quiet(user_command("systemctl").args([
             "--user",
             "set-property",
@@ -158,45 +147,28 @@ impl Slice {
             "MemorySwapMax=0",
             "MemoryAccounting=yes",
             "TasksAccounting=yes",
+            "ManagedOOMMemoryPressure=kill",
+            &pressure,
         ])) {
             return Err(format!(
-                "systemd did not configure the memory cap for {} at {bytes} bytes",
+                "systemd did not configure the memory and oomd policy for {} at {bytes} bytes",
                 self.name
             ));
         }
-        verify_memory_cap(&dir, bytes)?;
-        if let Some(monitor) = self.monitor() {
-            let pressure = format!("ManagedOOMMemoryPressureLimit={OOMD_PRESSURE}");
-            // In systemd 261 oomd treats memory.oom.group=1 as a single candidate and
-            // does not look beneath it. Keep the runner, targets, and their own scopes
-            // in that group. Oomd monitors the dedicated parent and kills its one child
-            // recursively; a wrapper cannot outlive a killed sibling and return zero.
-            set_oom_group(&dir)?;
-            if !quiet(user_command("systemctl").args([
-                "--user",
-                "set-property",
-                "--runtime",
-                &monitor,
-                "MemoryAccounting=yes",
-                "ManagedOOMMemoryPressure=kill",
-                &pressure,
-            ])) {
-                return Err(format!(
-                    "systemd did not configure the oomd policy for {monitor}"
-                ));
-            }
-        }
-        Ok(())
+        verify_memory_cap(&dir, bytes)
     }
 
-    pub(crate) fn verify_oom_group(&self) -> Result<(), String> {
-        if self.monitor().is_some() && read_memory_limit(&self.dir, "memory.oom.group")? != 1 {
+    /// Verify the manager's policy once, with the launcher in the direct child scope.
+    pub(crate) fn hold_launcher_units(&self) -> Result<[HeldUnit; 2], String> {
+        let scope = self.dir.join(&self.scope);
+        if machine::cgroup::own().map_err(|d| d.cause)? != scope {
             return Err(format!(
-                "{} lost its whole-run oomd group",
-                self.dir.display()
+                "the launcher is not in its direct scope {}",
+                scope.display()
             ));
         }
-        Ok(())
+        oom::verify_monitor(&self.name)?;
+        Ok([HeldUnit::hold(&self.dir)?, HeldUnit::hold(&scope)?])
     }
 
     /// Stops the slice, waiting for it, removes its cgroup, and drops the weight given to it. Read
@@ -204,7 +176,6 @@ impl Slice {
     pub fn stop(&self) {
         quiet(user_command("systemctl").args(["--user", "stop", &self.name]));
         self.revert();
-        self.stop_monitor(false);
         // systemd can leave the cgroup of a slice that went inactive before the stop. The kernel
         // removes only an empty cgroup with no children, so this takes nothing that still runs.
         let _ = std::fs::remove_dir(&self.dir);
@@ -215,43 +186,18 @@ impl Slice {
     pub fn stop_now(&self) -> bool {
         match self.dir.symlink_metadata() {
             Ok(_) => {}
-            Err(e) => return e.kind() == std::io::ErrorKind::NotFound && self.stop_monitor(true),
+            Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
         }
         quiet(user_command("systemctl").args(["--user", "stop", "--no-block", &self.name]));
         self.revert();
         let _ = std::fs::remove_dir(&self.dir);
-        missing(&self.dir) && self.stop_monitor(true)
-    }
-
-    fn stop_monitor(&self, now: bool) -> bool {
-        let Some(name) = self.monitor() else {
-            return true;
-        };
-        let dir = self.dir.parent().expect("monitor directory");
-        let mut cmd = user_command("systemctl");
-        cmd.arg("--user");
-        if now {
-            cmd.arg("--no-block");
-        }
-        quiet(cmd.args(["stop", &name]));
-        revert(&name);
-        let _ = std::fs::remove_dir(dir);
-        missing(dir)
+        missing(&self.dir)
     }
 
     fn revert(&self) {
-        revert(&self.name);
+        // Slice names are unique. Removing one unit's overrides needs no manager reload.
+        quiet(user_command("systemctl").args(["--user", "--no-reload", "revert", &self.name]));
     }
-}
-
-fn revert(name: &str) {
-    // Names are unique. Remove the unit's overrides without reloading other runs.
-    quiet(user_command("systemctl").args(["--user", "--no-reload", "revert", name]));
-}
-
-pub(crate) fn set_oom_group(dir: &Path) -> Result<(), String> {
-    let path = dir.join("memory.oom.group");
-    std::fs::write(&path, "1").map_err(|e| format!("{} could not be set: {e}", path.display()))
 }
 
 /// Throttle after nine tenths of the grant. Round down without overflowing.
@@ -272,16 +218,6 @@ pub(crate) fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<(), String> {
         dir.display(),
         high_for(bytes)
     ))
-}
-
-/// The slice's recursive OOM kill count. A wrapper can catch a child's exit and return zero,
-/// so its status alone cannot show that the whole run stayed inside its cap.
-pub(crate) fn memory_kills(dir: &Path) -> Result<u64, String> {
-    let file = dir.join("memory.events");
-    let text = crate::bounded_io::text(&file)
-        .map_err(|e| format!("{} could not be read: {e}", file.display()))?;
-    crate::machine::parse::keyed(&text, "oom_kill")
-        .ok_or_else(|| format!("{} has no oom_kill counter", file.display()))
 }
 
 fn read_memory_limit(dir: &Path, field: &str) -> Result<u64, String> {
@@ -435,8 +371,7 @@ mod tests {
     fn a_slice_name_never_nests() {
         let s = Slice::for_run(&RunId::new("19c8f0-3039-0.x").expect("id"));
         // Only the parent slice's name comes before the last `-`; the run's own part has none.
-        let monitor = s.monitor().expect("owned monitor");
-        let own = monitor.rsplit('-').next().expect("a name");
+        let own = s.name.rsplit('-').next().expect("a name");
         assert!(own.starts_with("fastgate_19c8f0_3039_0_x_"), "{}", s.name);
         assert_eq!(Slice::from_dir(&s.dir()), Some(s.clone()));
         assert!(
@@ -536,7 +471,7 @@ mod tests {
         assert!(available(), "the test needs the user manager");
         let (slice, mut child) = occupied_slice();
         let configured = slice.cap(64 << 20);
-        let group = slice.verify_oom_group();
+        let group = read_memory_limit(&slice.dir().join(&slice.scope), "memory.oom.group");
         let output = user_command("systemctl")
             .args([
                 "--user",
@@ -545,13 +480,13 @@ mod tests {
                 "ManagedOOMMemoryPressure",
                 "-p",
                 "ManagedOOMMemoryPressureLimit",
-                &slice.monitor().expect("owned monitor"),
+                &slice.name,
             ])
             .output();
         slice.stop();
         child.wait().expect("reap the fixture");
         configured.expect("the pressure policy was installed");
-        group.expect("its single workload child is the whole-run candidate");
+        assert_eq!(group.expect("kernel's launcher group"), 1);
         let output = output.expect("query the unit");
         assert!(output.status.success(), "{output:?}");
         let output = String::from_utf8(output.stdout).expect("properties");
@@ -615,15 +550,8 @@ mod tests {
         );
         let dir = slice.dir();
         let used = usage(&dir).expect("the slice outlives the command");
-        for weighted in [&dir, dir.parent().expect("monitor folder")] {
-            let weight = std::fs::read_to_string(weighted.join("cpu.weight")).expect("cpu.weight");
-            assert_eq!(
-                weight.trim(),
-                SUITE_WEIGHT.to_string(),
-                "{}",
-                weighted.display()
-            );
-        }
+        let weight = std::fs::read_to_string(dir.join("cpu.weight")).expect("cpu.weight");
+        assert_eq!(weight.trim(), SUITE_WEIGHT.to_string());
         assert!(used.peak.expect("memory.peak") > 1 << 20, "{used:?}");
         slice.stop();
         assert!(usage(&dir).is_none(), "stopping removes the slice");

@@ -213,7 +213,6 @@ impl Slice {
             "--user".into(),
             "--scope".into(),
             "--quiet".into(),
-            "--collect".into(),
             "-p".into(),
             "OOMPolicy=kill".into(),
             "--expand-environment=no".into(),
@@ -229,6 +228,29 @@ impl Slice {
             CGROUP_ROOT.into(),
             want,
         ])
+    }
+
+    /// The startup shell is still gated while the parent pins its direct scope and slice.
+    pub(super) fn producer_scope(&self, pid: u32) -> Result<PathBuf, String> {
+        let proc = format!("/proc/{pid}/cgroup");
+        let read = || {
+            let text = std::fs::read_to_string(&proc).ok()?;
+            let rel = text.lines().find_map(|line| line.strip_prefix("0::"))?;
+            let dir = Path::new(CGROUP_ROOT).join(rel.trim_start_matches('/'));
+            (dir.parent() == Some(&self.dir) && dir.extension().is_some_and(|ext| ext == "scope"))
+                .then_some(dir)
+        };
+        let mut placed = None;
+        wait_every(APPEAR, Duration::from_millis(2), || {
+            placed = read();
+            placed.is_some()
+        });
+        placed.ok_or_else(|| {
+            format!(
+                "producer {pid} did not enter a scope under {}",
+                self.dir.display()
+            )
+        })
     }
 
     /// The slice's cgroup folder, once a child has made it.

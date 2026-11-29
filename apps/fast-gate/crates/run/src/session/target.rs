@@ -107,7 +107,8 @@ fn launcher(
     let slice = t.slice.map(|s| s.target(t.index));
     let launcher = Launcher::new(req.root, &t.run.wrap, &t.run.env, log, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter))
-        .with_work_check(t.share.work_check());
+        .with_work_check(t.share.work_check())
+        .with_unit_evidence(t.share.hold_unit());
     Ok((folder, launcher))
 }
 

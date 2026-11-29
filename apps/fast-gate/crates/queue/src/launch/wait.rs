@@ -56,12 +56,18 @@ impl Started {
             }
         };
         let wall_ms = self.began.elapsed().as_millis() as u64;
-        let (used, kills) = self.settle(status.success())?;
+        let (used, kills, scope_oom) = self.settle()?;
         let ack = read_ack(&self.ack, self.registration.seq).map_err(|why| self.unknown(&why))?;
         let a = self.store.admission()?;
         let _registration = self.store.registered_launch(&self.registration)?;
-        let ended = ended(ack.as_ref(), status, |why| self.unknown(why))?;
-        let ended = memory_outcome(ended, kills);
+        let result = ended(ack.as_ref(), status, |why| self.unknown(why));
+        let ended = if scope_oom {
+            Ended::Retired("systemd recorded an OOM kill in the launcher scope".into())
+        } else if kills != 0 && result.is_err() {
+            memory_outcome(Ended::Exited(status), kills)
+        } else {
+            memory_outcome(result?, kills)
+        };
         if self.owns {
             self.store
                 .end_launch(&a, &self.registration, ack_name(&self.ack))?;
@@ -156,7 +162,7 @@ impl Started {
 
     /// Confirms the run's slice empty, giving it [`GRACE`] and then systemd's stop, and reads its
     /// usage first. A slice that still holds a process, or cannot be read, is an error.
-    fn settle(&self, could_pass: bool) -> fast_gate_diag::Result<(Option<machine::Usage>, u64)> {
+    fn settle(&self) -> fast_gate_diag::Result<(Option<machine::Usage>, u64, bool)> {
         let Some(slice) = &self.slice else {
             if self.owns {
                 let a = self.store.admission()?;
@@ -169,7 +175,7 @@ impl Started {
                     Presence::Unknown(why) => return Err(self.unknown(&why)),
                 }
             }
-            return Ok((None, 0));
+            return Ok((None, 0, false));
         };
         let dir = slice.dir();
         let end = Instant::now() + GRACE;
@@ -189,19 +195,17 @@ impl Started {
         }
         let used = machine::usage(&dir);
         let kills = crate::scope::memory_kills(&dir);
-        // A changed oomd group prevents a pass. A known nonzero exit keeps its own diagnostic.
-        let group = if could_pass {
-            slice.verify_oom_group()
-        } else {
-            Ok(())
-        };
+        let scope_oom = crate::scope::scope_killed(&slice.scope);
         slice.stop();
         if let Some(why) = observation_error {
             return Err(self.unknown(&why));
         }
-        group.map_err(|why| self.unknown(&why))?;
         match crate::store::populated(&dir) {
-            Ok(false) => Ok((used, kills.map_err(|why| self.unknown(&why))?)),
+            Ok(false) => Ok((
+                used,
+                kills.map_err(|why| self.unknown(&why))?,
+                scope_oom.map_err(|why| self.unknown(&why))?,
+            )),
             Ok(true) => Err(self.unknown("its slice still holds a process after it was stopped")),
             Err(why) => Err(self.unknown(&why)),
         }

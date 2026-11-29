@@ -196,18 +196,20 @@ fn a_whole_group_kill_cannot_be_hidden_by_a_wrapper() {
 own=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
 case "${own##*/}" in *fastgate_oomd_proof_*.scope) ;; *) exit 5;; esac
 group=${own%/*}
+launcher_scope=$own
 status=0
 systemd-run --user --scope --quiet --collect --expand-environment=no --slice="${group##*/}" -- sh -ec '
     own=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
     test "${own%/*}" = "$2"
     case "${own##*/}" in *.scope) ;; *) exit 5;; esac
     if [ "$1" = whole ]; then
-        test "$(cat "$2/memory.oom.group")" = 1
-        own=$2
+        test "${3%/*}" = "$2"
+        test "$(cat "$3/memory.oom.group")" = 1
+        own=$3
     fi
     : > "$1-kill-attempted"
     printf 1 > "$own/cgroup.kill"
-' fixture "$1" "$group" || status=$?
+' fixture "$1" "$group" "$launcher_scope" || status=$?
 if [ "$1" = leaf ]; then test "$status" -eq 137; fi
 : > "$1-wrapper-returned-zero"
 "#;

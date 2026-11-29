@@ -572,20 +572,16 @@ fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
 }
 
 #[test]
-fn losing_the_whole_run_oomd_group_cannot_leave_a_green_result() {
+fn a_successful_run_needs_the_scope_policy_at_start_and_can_finish_with_a_plain_slice() {
     let s = sample();
     let script = r#"
 d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
 case "$d" in */*fastgate_*.scope) ;; *) exit 5;; esac
-printf 0 > "${d%/*}/memory.oom.group"
+test "$(cat "$d/memory.oom.group")" = 1
+test "$(cat "${d%/*}/memory.oom.group")" = 0
 "#;
     let out = s.run(&[
         "queue", "exec", "--edit", "--memory", "64MiB", "--", "sh", "-ec", script,
     ]);
-    assert_eq!(code(&out), 3, "{}", stderr(&out));
-    assert!(
-        stderr(&out).contains("lost its whole-run oomd group"),
-        "{}",
-        stderr(&out)
-    );
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
 }
