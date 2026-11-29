@@ -1,6 +1,6 @@
 //! Collect the kill evidence while a run still owns the units that can receive it.
 
-use super::{read_memory_limit, user_command};
+use super::{client, quiet, read_memory_limit, user_command};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fgetxattr, open};
 use rustix::io::Errno;
@@ -91,16 +91,12 @@ fn properties(unit: &str, names: &[&str]) -> Result<String, String> {
     for name in names {
         cmd.args(["-p", name]);
     }
-    let out = cmd
-        .args(["--", unit])
-        .output()
+    cmd.args(["--", unit]);
+    let (status, stdout) = client::run(&mut cmd, true, client::TIMEOUT)
         .map_err(|e| format!("systemctl for {unit}: {e}"))?;
-    let text = String::from_utf8(out.stdout).map_err(|e| format!("systemctl for {unit}: {e}"))?;
-    if !out.status.success() && !text.lines().any(|l| l == "LoadState=not-found") {
-        return Err(format!(
-            "cannot read {unit} from systemd: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+    let text = String::from_utf8(stdout).map_err(|e| format!("systemctl for {unit}: {e}"))?;
+    if !status.success() && !text.lines().any(|l| l == "LoadState=not-found") {
+        return Err(format!("cannot read {unit} from systemd: {status}"));
     }
     Ok(text)
 }
@@ -138,9 +134,9 @@ pub(crate) fn scope_killed(unit: &str) -> Result<bool, String> {
         .ok_or_else(|| format!("{unit} has no readable systemd result"))?;
     if output.lines().any(|l| l == "ActiveState=failed") {
         // The name belongs to this run. Retire only our own failed unit after reading its result.
-        let _ = user_command("systemctl")
-            .args(["--user", "reset-failed", "--", unit])
-            .output();
+        if !quiet(user_command("systemctl").args(["--user", "reset-failed", "--", unit])) {
+            return Err(format!("systemd did not reset the failed unit {unit}"));
+        }
     }
     Ok(result == "oom-kill")
 }

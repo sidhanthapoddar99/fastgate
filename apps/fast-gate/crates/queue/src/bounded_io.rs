@@ -60,14 +60,18 @@ pub(crate) fn within<T>(end: Option<Instant>, work: impl FnOnce() -> T) -> T {
     work()
 }
 
+pub(crate) fn remaining(cap: Duration) -> Duration {
+    CALL_DEADLINE.get().map_or(cap, |end| {
+        end.saturating_duration_since(Instant::now()).min(cap)
+    })
+}
+
 pub(crate) fn with_deadline<T: Send + 'static>(
     read: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
     let (send, receive) = mpsc::sync_channel(1);
     let start = Instant::now();
-    let cap = CALL_DEADLINE.get().map_or(READ_TIMEOUT, |end| {
-        end.saturating_duration_since(start).min(READ_TIMEOUT)
-    });
+    let cap = remaining(READ_TIMEOUT);
     let job = Box::new(move || {
         if start.elapsed() < cap {
             let _ = send.send(read());

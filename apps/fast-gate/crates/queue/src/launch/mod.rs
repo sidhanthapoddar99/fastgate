@@ -110,6 +110,7 @@ pub struct Started {
     slice: Option<Slice>,
     ack: PathBuf,
     began: Instant,
+    start_window: StartWindow,
     /// What the starter could not do and the run goes on without, such as a CPU weight systemd
     /// refused.
     pub warnings: Vec<String>,
@@ -207,6 +208,7 @@ impl Lease {
             slice,
             ack,
             began: Instant::now(),
+            start_window: wait,
             warnings,
         })))
     }

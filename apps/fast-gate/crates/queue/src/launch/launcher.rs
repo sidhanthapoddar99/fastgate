@@ -386,6 +386,8 @@ impl Call {
         let Some((a, record)) = check.map_err(|d| d.cause)? else {
             return Ok(None);
         };
+        ack.line("authorizing")
+            .map_err(|e| format!("cannot record payload authorization: {e}"))?;
         if self.tree != Tree::Child {
             self.attach(store, &a, record)?;
         }

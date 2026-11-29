@@ -7,8 +7,8 @@ use crate::machine::{self, Usage};
 use crate::model::RunId;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 /// The CPU weight of an edit run's slice: systemd's default, so an edit run takes no CPU from work
 /// outside fast-gate, which keeps the same default.
@@ -30,6 +30,7 @@ pub fn weight(class: crate::model::Class) -> u32 {
 const PREFIX: &str = "fastgate_";
 /// Start monitoring a test's own descendants before the default global 60% threshold.
 const OOMD_PRESSURE: &str = "40%";
+mod client;
 mod oom;
 pub use oom::HeldUnit;
 pub(crate) use oom::{memory_kills, scope_killed};
@@ -282,31 +283,12 @@ pub fn available() -> bool {
     manager_dir().join("systemd/private").exists() && on_path("systemd-run")
 }
 
-/// Commands waiting for a systemd reply get a deadline even when the user manager stalls.
-const CLIENT_TIMEOUT: Duration = Duration::from_secs(15);
-
 fn quiet(cmd: &mut Command) -> bool {
-    quiet_until(cmd, CLIENT_TIMEOUT)
+    quiet_until(cmd, client::TIMEOUT)
 }
 
 fn quiet_until(cmd: &mut Command, timeout: Duration) -> bool {
-    let end = Instant::now() + timeout;
-    let mut command = std::mem::replace(cmd, Command::new("/bin/false"));
-    command.stdout(Stdio::null()).stderr(Stdio::null());
-    let Ok(mut child) = crate::launch::spawn_bounded(command, timeout) else {
-        return false;
-    };
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
-            _ => break,
-        }
-    }
-    let _ = child.kill();
-    // SIGKILL does not wake an uninterruptible kernel wait. Reap off the callers' path.
-    let _ = std::thread::Builder::new().spawn(move || child.wait());
-    false
+    client::run(cmd, false, timeout).is_ok_and(|(status, _)| status.success())
 }
 
 /// `program`, able to reach the user manager. systemd's tools find the manager only through
@@ -357,6 +339,7 @@ pub fn usage(dir: &Path) -> Option<Usage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     #[test]
     fn an_unresponsive_systemd_client_has_a_deadline() {
