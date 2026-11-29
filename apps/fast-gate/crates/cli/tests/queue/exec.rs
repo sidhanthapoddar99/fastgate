@@ -387,9 +387,18 @@ fn a_nested_secret_stays_redacted_across_stdout_and_stderr() {
     assert!(!text.contains("fixture-nested-"));
 }
 
-#[test]
-fn a_joined_authorization_header_masks_the_bare_token_in_the_log() {
+fn assert_authorization_header_values_are_masked(prefix: &str) {
     let s = sample();
+    let script = r#"token=${1#*token=}; token=${token%%,*}
+        note=${1#*note=\"}; note=${note%%\"*}
+        third=${1##*third=}
+        padded=${2##* }
+        printf 'key: %s\n' "$token" "$note" "$third" "$padded"
+        printf 'progress=complete\n'"#;
+    let token = r#"Authorization: Token token=synthetic-bare, note="synthetic quoted, token", third=synthetic-third"#;
+    let padded = "Authorization: Bearer synthetic-padded-token==";
+    let token = format!("{prefix}{token}");
+    let padded = format!("{prefix}{padded}");
     let out = s.run(&[
         "queue",
         "exec",
@@ -400,12 +409,10 @@ fn a_joined_authorization_header_masks_the_bare_token_in_the_log() {
         "--",
         "sh",
         "-c",
-        r#"quoted=${2##*=}; quoted=${quoted#\"}; quoted=${quoted%\"}
-           printf 'key: %s\n' "${1##*=}" "$quoted"; printf 'progress=complete\n'"#,
+        script,
         "echo-token",
-        "--header=Authorization: Token token=synthetic-joined-token",
-        r#"--header=Authorization: Token token="synthetic-quoted-token""#,
-        "--header=Authorization: Bearer synthetic-padded-token==",
+        &token,
+        &padded,
     ]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
@@ -413,8 +420,19 @@ fn a_joined_authorization_header_masks_the_bare_token_in_the_log() {
     let text = std::fs::read_to_string(log).expect("output");
     assert_eq!(
         text,
-        "key: [redacted]\nkey: [redacted]\nprogress=complete\n"
+        "key: [redacted]\nkey: [redacted]\nkey: [redacted]\nkey: [redacted]\nprogress=complete\n",
+        "header prefix: {prefix:?}",
     );
+}
+
+#[test]
+fn separate_authorization_header_values_are_masked() {
+    assert_authorization_header_values_are_masked("");
+}
+
+#[test]
+fn joined_authorization_header_values_are_masked() {
+    assert_authorization_header_values_are_masked("--header=");
 }
 
 #[test]

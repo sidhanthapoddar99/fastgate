@@ -1,4 +1,7 @@
 //! Stream captured output through a filter before any of its bytes reach the retained file.
+mod credentials;
+
+use credentials::secrets;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
@@ -108,107 +111,6 @@ impl Drain {
         }
         Ok(())
     }
-}
-
-fn sensitive(key: &[u8]) -> bool {
-    let normalized: Vec<_> = key
-        .iter()
-        .map(|b| match b {
-            b'-' => b'_',
-            other => other.to_ascii_uppercase(),
-        })
-        .collect();
-    [
-        b"TOKEN".as_slice(),
-        b"PASSWORD",
-        b"PASSWD",
-        b"SECRET",
-        b"API_KEY",
-        b"PRIVATE_KEY",
-        b"CREDENTIAL",
-        b"AUTHORIZATION",
-        b"DATABASE_URL",
-    ]
-    .iter()
-    .any(|part| normalized.windows(part.len()).any(|key| key == *part))
-}
-
-fn header(arg: &[u8]) -> Option<&[u8]> {
-    let colon = arg.iter().position(|&b| b == b':')?;
-    let key = arg[..colon].trim_ascii();
-    (!key.is_empty()
-        && key
-            .iter()
-            .all(|&b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        && sensitive(key))
-    .then(|| arg[colon + 1..].trim_ascii())
-}
-
-fn credential(value: &[u8]) -> &[u8] {
-    let value = value.trim_ascii();
-    let separator = value.iter().position(u8::is_ascii_whitespace);
-    if let Some(at) = separator
-        && [b"Bearer".as_slice(), b"Basic"]
-            .iter()
-            .any(|kind| value[..at].eq_ignore_ascii_case(kind))
-    {
-        return value[at..].trim_ascii();
-    }
-    value
-}
-
-fn assignment(arg: &[u8]) -> Option<(&[u8], &[u8])> {
-    let eq = arg.iter().position(|&b| b == b'=')?;
-    Some((&arg[..eq], &arg[eq + 1..]))
-}
-
-fn unquote(value: &[u8]) -> &[u8] {
-    match value.trim_ascii() {
-        [b'"', inner @ .., b'"'] => inner,
-        value => value,
-    }
-}
-
-fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
-    let mut secrets: Vec<_> = std::env::vars_os()
-        .filter(|(key, _)| sensitive(key.as_encoded_bytes()))
-        .flat_map(|(_, value)| {
-            let raw = value.into_encoded_bytes();
-            let token = credential(&raw).to_vec();
-            [raw, token]
-        })
-        .collect();
-    let mut value_next = false;
-    for arg in argv.iter().skip(1).map(|arg| arg.as_encoded_bytes()) {
-        if value_next {
-            secrets.push(credential(arg).to_vec());
-        }
-        value_next = false;
-        if let Some(value) = header(arg) {
-            secrets.push(credential(value).to_vec());
-        }
-        if let Some((label, value)) = assignment(arg) {
-            if let Some(value) = header(value) {
-                let token = credential(value);
-                secrets.push(token.to_vec());
-                // Bearer and Basic supply the value directly, possibly with padding.
-                if token == value
-                    && let Some((_, inner)) = assignment(value)
-                {
-                    secrets.push(unquote(inner).to_vec());
-                }
-            }
-            if sensitive(label) {
-                secrets.push(credential(value).to_vec());
-            }
-        } else if arg.starts_with(b"-") && sensitive(arg) {
-            value_next = true;
-        }
-    }
-    secrets.retain(|value| !value.is_empty());
-    secrets.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    secrets.dedup();
-    secrets
 }
 
 fn filter(

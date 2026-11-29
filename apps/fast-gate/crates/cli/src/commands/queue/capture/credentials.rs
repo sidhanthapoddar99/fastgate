@@ -1,0 +1,188 @@
+use std::ffi::OsString;
+
+fn sensitive(key: &[u8]) -> bool {
+    let normalized: Vec<_> = key
+        .iter()
+        .map(|b| match b {
+            b'-' => b'_',
+            other => other.to_ascii_uppercase(),
+        })
+        .collect();
+    [
+        b"TOKEN".as_slice(),
+        b"PASSWORD",
+        b"PASSWD",
+        b"SECRET",
+        b"API_KEY",
+        b"PRIVATE_KEY",
+        b"CREDENTIAL",
+        b"AUTHORIZATION",
+        b"DATABASE_URL",
+    ]
+    .iter()
+    .any(|part| normalized.windows(part.len()).any(|key| key == *part))
+}
+
+fn header(arg: &[u8]) -> Option<(&[u8], &[u8])> {
+    let colon = arg.iter().position(|&b| b == b':')?;
+    let key = arg[..colon].trim_ascii();
+    (!key.is_empty()
+        && key
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        && sensitive(key))
+    .then(|| (key, arg[colon + 1..].trim_ascii()))
+}
+
+fn credential(value: &[u8]) -> &[u8] {
+    let value = value.trim_ascii();
+    let separator = value.iter().position(u8::is_ascii_whitespace);
+    if let Some(at) = separator
+        && [b"Bearer".as_slice(), b"Basic"]
+            .iter()
+            .any(|kind| value[..at].eq_ignore_ascii_case(kind))
+    {
+        return value[at..].trim_ascii();
+    }
+    value
+}
+
+fn assignment(arg: &[u8]) -> Option<(&[u8], &[u8])> {
+    let eq = arg.iter().position(|&b| b == b'=')?;
+    Some((&arg[..eq], &arg[eq + 1..]))
+}
+
+/// Header words end at whitespace or a comma outside a quoted string.
+fn word_end(word: &[u8]) -> usize {
+    let mut quoted = false;
+    let mut bytes = word.iter().enumerate();
+    while let Some((index, &byte)) = bytes.next() {
+        match byte {
+            b'\\' if quoted => {
+                bytes.next();
+            }
+            b'"' => quoted = !quoted,
+            b',' if !quoted => return index,
+            byte if byte.is_ascii_whitespace() && !quoted => return index,
+            _ => {}
+        }
+    }
+    word.len()
+}
+
+fn add_value(secrets: &mut Vec<Vec<u8>>, value: &[u8]) {
+    if value.iter().all(|&b| b == b'=') {
+        return;
+    }
+    secrets.push(value.to_vec());
+    if let [b'"', inner @ .., b'"'] = value {
+        secrets.push(inner.to_vec());
+        if inner.contains(&b'\\') {
+            let mut decoded = Vec::new();
+            let mut bytes = inner.iter().copied();
+            while let Some(byte) = bytes.next() {
+                decoded.push(if byte == b'\\' {
+                    bytes.next().unwrap_or(byte)
+                } else {
+                    byte
+                });
+            }
+            secrets.push(decoded);
+        }
+    }
+}
+
+fn header_values(secrets: &mut Vec<Vec<u8>>, key: &[u8], value: &[u8]) {
+    let mut words = value;
+    if key.eq_ignore_ascii_case(b"Authorization")
+        || key.eq_ignore_ascii_case(b"Proxy-Authorization")
+    {
+        let (first, tail) = value.split_at(word_end(value));
+        let tail = tail.trim_ascii_start();
+        if !tail.is_empty()
+            && !tail.starts_with(b"=")
+            && !tail.starts_with(b",")
+            && !first.contains(&b'"')
+            && !first.contains(&b'=')
+        {
+            words = tail;
+        }
+    }
+
+    secrets.push(words.to_vec());
+    while !words.is_empty() {
+        let start = words
+            .iter()
+            .position(|&b| !b.is_ascii_whitespace() && b != b',')
+            .unwrap_or(words.len());
+        words = &words[start..];
+        let (word, rest) = words.split_at(word_end(words));
+        add_value(secrets, word);
+        if word.first() != Some(&b'"')
+            && let Some((_, value)) = assignment(word)
+        {
+            add_value(secrets, value);
+        }
+        words = rest;
+    }
+}
+
+pub(super) fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
+    let mut secrets: Vec<_> = std::env::vars_os()
+        .filter(|(key, _)| sensitive(key.as_encoded_bytes()))
+        .flat_map(|(_, value)| {
+            let raw = value.into_encoded_bytes();
+            let token = credential(&raw).to_vec();
+            [raw, token]
+        })
+        .collect();
+    let mut value_next = false;
+    for arg in argv.iter().skip(1).map(|arg| arg.as_encoded_bytes()) {
+        let joined = assignment(arg);
+        if let Some((key, value)) =
+            header(arg).or_else(|| joined.and_then(|(_, value)| header(value)))
+        {
+            header_values(&mut secrets, key, value);
+            value_next = false;
+            continue;
+        }
+        if value_next {
+            secrets.push(credential(arg).to_vec());
+        }
+        value_next = false;
+        if let Some((label, value)) = joined {
+            if sensitive(label) {
+                secrets.push(credential(value).to_vec());
+            }
+        } else if arg.starts_with(b"-") && sensitive(arg) {
+            value_next = true;
+        }
+    }
+    secrets.retain(|value| !value.is_empty());
+    secrets.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    secrets.dedup();
+    secrets
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_words_preserve_padding_and_decode_quoted_values() {
+        let mut values = Vec::new();
+        header_values(
+            &mut values,
+            b"Authorization",
+            br#"Custom padded== "quoted \"word\", with spaces", parameter = "a=b""#,
+        );
+        for value in [
+            b"padded==".as_slice(),
+            br#"quoted "word", with spaces"#,
+            b"a=b",
+        ] {
+            assert!(values.iter().any(|known| known == value), "{value:?}");
+        }
+        assert!(!values.iter().any(|value| value == b"=" || value == b"=="));
+    }
+}
