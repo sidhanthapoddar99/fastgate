@@ -326,8 +326,13 @@ impl Store {
             .max()
             .unwrap_or(0)
             .max(watch.floor);
-        let available = watch.available().map_err(memory_wait)?;
-        let pressure = self.start_pressure(std::path::Path::new(crate::machine::MEMORY_PSI))?;
+        let (available, pressure) = match watch.fixed_reading() {
+            Some(reading) => (reading.available, reading.full10),
+            None => (
+                watch.available().map_err(memory_wait)?,
+                self.start_pressure(std::path::Path::new(crate::machine::MEMORY_PSI))?,
+            ),
+        };
         crate::launch::start_block(available, reserve, pressure)
             .map_or(Ok(()), |why| Err(memory_wait(why)))
     }

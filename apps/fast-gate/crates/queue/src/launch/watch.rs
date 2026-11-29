@@ -128,7 +128,24 @@ impl Watch {
         })
     }
 
+    // Reuse the private CLI queue's probe inside the launcher and runner processes. Explicit
+    // meminfo fixtures still supply their own readings for floor and recovery tests.
+    pub(crate) fn fixed_reading(&self) -> Option<Reading> {
+        if self.meminfo == std::path::Path::new(machine::MEMINFO)
+            && let crate::Probe::Fixed(machine) = crate::Probe::configured()
+        {
+            return Some(Reading {
+                available: machine.memory_available,
+                full10: machine.memory_full10,
+            });
+        }
+        None
+    }
+
     pub(crate) fn sample(&self) -> Result<Reading, String> {
+        if let Some(reading) = self.fixed_reading() {
+            return Ok(reading);
+        }
         let available = self.available()?;
         let full10 = machine::memory_pressure().map_err(|d| d.cause)?;
         Ok(Reading { available, full10 })
