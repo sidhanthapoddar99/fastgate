@@ -39,31 +39,32 @@ fn url_password_ranges(text: &str) -> impl Iterator<Item = Range<usize>> {
         if scheme.is_empty() {
             return None;
         }
-        // Shell expansions can put a modifier such as `:-` straight before the scheme.
-        let before_scheme = &text[..scheme_end - scheme.len()];
         let start = scheme_end + 3;
-        let authority = text[start..]
-            .split(|c: char| {
-                c.is_whitespace() || matches!(c, '/' | '?' | '#' | '<' | '>' | '"' | '`' | '|')
-            })
-            .next()?;
-        // A shell separator after the userinfo ends this URL before any adjacent assignment.
-        // Inside userinfo, semicolons, ampersands and apostrophes can belong to the password.
-        let (first_userinfo, host_and_tail) = authority.split_once('@')?;
-        let quoted = before_scheme.ends_with(['\'', '"']);
-        let host_end = host_and_tail.find(|c| {
-            c == '='
-                || (!quoted && matches!(c, ';' | '&' | '(' | ')'))
-                || (before_scheme.ends_with('\'') && c == '\'')
-        });
-        let authority = host_end.map_or(authority, |end| {
-            &authority[..first_userinfo.len() + 1 + end]
-        });
-        let (userinfo, _) = authority.rsplit_once('@')?;
+        let userinfo = url_userinfo(&text[start..])?;
         let (user, password) = userinfo.split_once(':')?;
         let password_start = start + user.len() + 1;
         (!password.is_empty()).then_some(password_start..password_start + password.len())
     })
+}
+
+/// RFC 3986 userinfo is unreserved characters, percent escapes, sub-delimiters and a colon.
+/// Its first raw @ separates it from the host. An email beyond this authority cannot extend it.
+fn url_userinfo(authority: &str) -> Option<&str> {
+    let bytes = authority.as_bytes();
+    let mut end = 0;
+    loop {
+        match *bytes.get(end)? {
+            b'@' => return Some(&authority[..end]),
+            b'%' if bytes
+                .get(end + 1..end + 3)
+                .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit)) =>
+            {
+                end += 3
+            }
+            byte if byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:".contains(&byte) => end += 1,
+            _ => return None,
+        }
+    }
 }
 
 /// Masks URL passwords and each occurrence of the nonempty values, ordered longest first.

@@ -444,3 +444,24 @@ command = ["sh", "-c", "echo https://user:configuredPass71@configured.invalid;EM
     assert!(kept.contains("https://build.example:[redacted]@example.test"));
     assert!(kept.contains("https://user:[redacted]@produced.invalid"));
 }
+
+#[test]
+fn a_shell_default_ending_at_a_brace_cannot_hide_a_bare_password() {
+    let sample = Sample::new();
+    let settings = r#"
+[target.t]
+runner = "command"
+command = ["sh", "-c", "printf '%s' \"$1\" >/dev/null; cat bare-output.txt", "probe", "${UPSTREAM:-https://u:sample@db},${CONTACT:-ops@example.invalid}"]
+"#;
+    std::fs::write(sample.dir.path().join("fast-gate.toml"), settings).expect("config");
+    std::fs::write(sample.dir.path().join("bare-output.txt"), "sample\n").expect("bare password");
+    let (doc, out) = sample.json(&["run"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let log = doc["targets"][0]["log"].as_str().expect("log");
+    let kept = std::fs::read_to_string(log).expect("read");
+    assert!(
+        !kept.lines().any(|line| line == "sample"),
+        "the log retained the bare password"
+    );
+    assert!(kept.lines().any(|line| line == "[redacted]"));
+}
