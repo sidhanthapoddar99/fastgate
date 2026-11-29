@@ -20,6 +20,29 @@ pub struct GlobalFile {
     /// queue until its share fits.
     #[serde(default)]
     pub reserve: Reserve,
+    /// Retained native build output on tmpfs, across all checkouts on this machine.
+    #[serde(default)]
+    pub builds: Builds,
+}
+
+/// `[builds]`: optional capacity for verified RAM-backed native build targets.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Builds {
+    /// Total RAM cache budget. An absent or zero value keeps native targets on disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = crate::build::amount::MEMORY_PATTERN))]
+    pub ram_budget: Option<Sourced<String>>,
+}
+
+impl Builds {
+    pub fn budget_bytes(&self, memory_total: u64) -> Option<u64> {
+        self.ram_budget
+            .as_ref()
+            .and_then(|value| crate::amount::parse(&value.value, crate::amount::Unit::Memory).ok())
+            .map(|amount| amount.of(memory_total))
+            .filter(|bytes| *bytes > 0)
+    }
 }
 
 /// `[reserve]`: the machine's reserve and the queue's rules.
@@ -86,7 +109,7 @@ fn default_starve_after() -> Sourced<String> {
 }
 
 /// The top-level keys of [`GlobalFile`].
-pub const GLOBAL_KEYS: &[&str] = &["defaults", "reserve"];
+pub const GLOBAL_KEYS: &[&str] = &["defaults", "reserve", "builds"];
 
 /// The sections a global config shares with project files. They are the lowest file layer
 /// under the project's own values.

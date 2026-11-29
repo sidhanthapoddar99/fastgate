@@ -7,7 +7,7 @@ use super::amount::{self, Unit};
 use super::duration;
 use super::values::{command_fault, owns_fault};
 use crate::de::{Sink, Sourced, check_fields, read, unknown_key};
-use crate::keys::global::{GLOBAL_KEYS, Reserve};
+use crate::keys::global::{Builds, GLOBAL_KEYS, Reserve};
 use crate::keys::project::{
     Defaults, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef, SelectionSection, ShareSection,
     StepDef, TargetDef,
@@ -61,6 +61,10 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     }
     if let Some(node) = tree.at(&["reserve"]) {
         reserve(node, &sink, &mut faults);
+    }
+    if let Some(node) = tree.at(&["builds"]) {
+        check_fields::<Builds>(node, "builds", &sink);
+        amounts(node, "builds", &[("ram-budget", Unit::Memory)], &mut faults);
     }
     let mut all = sink.into_diagnostics();
     all.append(&mut faults);
