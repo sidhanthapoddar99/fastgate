@@ -1,8 +1,8 @@
 //! The command catalog, read from the built parser and the registered docs: every command with its
-//! usage, summary, examples and related commands, and every flag with its default, variable and
+//! usage, summary, examples, related commands and variables, and every flag with its default and
 //! allowed values as fields.
 
-use super::spec::Example;
+use super::spec::{Doc, EnvVar, Example};
 use super::{exits, tree};
 use clap::{Arg, ArgAction, Command};
 use serde::Serialize;
@@ -12,7 +12,12 @@ pub struct Catalog {
     pub program: &'static str,
     pub version: &'static str,
     pub exit_codes: &'static [exits::ExitCode],
+    /// Flags every command takes, such as `--json`.
     pub global_flags: Vec<Flag>,
+    /// Flags only `fast-gate` itself takes, such as `--version`.
+    pub root_flags: Vec<Flag>,
+    /// Every `FASTGATE_*` variable any command reads.
+    pub environment: Vec<EnvVar>,
     pub commands: Vec<Entry>,
     pub topics: Vec<TopicEntry>,
 }
@@ -35,6 +40,8 @@ pub struct Entry {
     /// Command lines that fail; each may start with `NAME=value` words.
     pub failing: Vec<Example>,
     pub related: Vec<String>,
+    /// The `FASTGATE_*` variables the command reads.
+    pub environment: Vec<EnvVar>,
     pub exit_codes: Vec<ExitPair>,
     pub flags: Vec<Flag>,
     pub arguments: Vec<Flag>,
@@ -59,7 +66,6 @@ pub struct Flag {
     pub takes_value: bool,
     pub help: String,
     pub default: Option<String>,
-    pub env: Option<String>,
     pub values: Vec<String>,
     pub required: bool,
     pub repeatable: bool,
@@ -67,15 +73,29 @@ pub struct Flag {
 
 /// The whole catalog of the built tree `root`.
 pub fn catalog(root: &Command) -> Catalog {
+    let mut environment: Vec<EnvVar> = Vec::new();
+    for spec in crate::commands::ALL {
+        for v in spec.env {
+            if !environment.iter().any(|e| e.name == v.name) {
+                environment.push(*v);
+            }
+        }
+    }
     Catalog {
         program: "fast-gate",
         version: env!("CARGO_PKG_VERSION"),
         exit_codes: exits::EXIT_CODES,
         global_flags: root
             .get_arguments()
-            .filter(|a| !a.is_hide_set())
+            .filter(|a| a.is_global_set() && !a.is_hide_set())
             .map(flag)
             .collect(),
+        root_flags: root
+            .get_arguments()
+            .filter(|a| !a.is_global_set() && !a.is_hide_set() && !is_help(a))
+            .map(flag)
+            .collect(),
+        environment,
         commands: tree::paths(root)
             .iter()
             .filter_map(|p| {
@@ -93,17 +113,14 @@ pub fn catalog(root: &Command) -> Catalog {
     }
 }
 
-/// One command's entry.
+/// One command's entry: what the parser knows, then what its doc adds.
 pub fn entry(cmd: &Command, path: &str) -> Entry {
     let doc = tree::doc_of(path);
-    let codes = match doc.map(|d| d.exit_codes) {
-        Some(c) if !c.is_empty() => c.to_vec(),
-        _ => exits::pairs(),
-    };
+    let spec = tree::spec_of(path);
     Entry {
         path: path.to_owned(),
         group: (!path.contains(' '))
-            .then(|| tree::spec_of(path).map(|s| s.group))
+            .then(|| spec.map(|s| s.group))
             .flatten(),
         summary: cmd.get_about().map(|a| a.to_string()).unwrap_or_default(),
         description: cmd
@@ -117,13 +134,8 @@ pub fn entry(cmd: &Command, path: &str) -> Entry {
         related: doc
             .map(|d| d.related.iter().map(|r| (*r).to_owned()).collect())
             .unwrap_or_default(),
-        exit_codes: codes
-            .into_iter()
-            .map(|(code, meaning)| ExitPair {
-                code,
-                meaning: meaning.to_owned(),
-            })
-            .collect(),
+        environment: spec.map(|s| s.env.to_vec()).unwrap_or_default(),
+        exit_codes: exit_pairs(doc),
         flags: cmd
             .get_arguments()
             .filter(|a| own_flag(a))
@@ -143,15 +155,35 @@ pub fn entry(cmd: &Command, path: &str) -> Entry {
     }
 }
 
+/// The doc's own exit codes, else the shared table.
+fn exit_pairs(doc: Option<&Doc>) -> Vec<ExitPair> {
+    let codes = match doc.map(|d| d.exit_codes) {
+        Some(c) if !c.is_empty() => c.to_vec(),
+        _ => exits::pairs(),
+    };
+    codes
+        .into_iter()
+        .map(|(code, meaning)| ExitPair {
+            code,
+            meaning: meaning.to_owned(),
+        })
+        .collect()
+}
+
+fn is_help(a: &Arg) -> bool {
+    matches!(
+        a.get_action(),
+        ArgAction::Help | ArgAction::HelpShort | ArgAction::HelpLong
+    )
+}
+
 /// A flag this command defines: not a positional, not hidden, not global, not `--help`.
 pub fn own_flag(a: &Arg) -> bool {
     !a.is_positional()
         && !a.is_hide_set()
         && !a.is_global_set()
-        && !matches!(
-            a.get_action(),
-            ArgAction::Help | ArgAction::HelpShort | ArgAction::HelpLong | ArgAction::Version
-        )
+        && !is_help(a)
+        && !matches!(a.get_action(), ArgAction::Version)
 }
 
 fn usage(cmd: &Command) -> String {
@@ -168,7 +200,7 @@ fn flag(a: &Arg) -> Flag {
         .or(a.get_help())
         .map(|h| h.to_string())
         .unwrap_or_default();
-    let (help, env, default) = lift_markers(&raw);
+    let (help, default) = lift_default(&raw);
     let clap_default: Vec<String> = a
         .get_default_values()
         .iter()
@@ -189,7 +221,6 @@ fn flag(a: &Arg) -> Flag {
         } else {
             Some(clap_default.join(","))
         },
-        env,
         values: a
             .get_possible_values()
             .iter()
@@ -202,16 +233,14 @@ fn flag(a: &Arg) -> Flag {
     }
 }
 
-/// Help text with its `[env: NAME]` and `[default: TEXT]` markers lifted out. A flag whose value
-/// comes from a `FASTGATE_*` variable, or whose default is computed, names them this way in its
-/// help, because the config layers read variables themselves and clap must not.
-pub fn lift_markers(help: &str) -> (String, Option<String>, Option<String>) {
+/// Help text with its `[default: TEXT]` marker lifted out. A flag whose default is computed names it
+/// this way, because clap's own default would be applied as a value. A variable is never marked by
+/// hand: each command declares the variables it reads, and help generates their markers.
+pub fn lift_default(help: &str) -> (String, Option<String>) {
     let mut text = help.to_owned();
-    let env = take_marker(&mut text, "[env: ");
     let default = take_marker(&mut text, "[default: ");
     (
         text.split_whitespace().collect::<Vec<_>>().join(" "),
-        env,
         default,
     )
 }
@@ -229,17 +258,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn markers_become_fields() {
-        let (help, env, default) = lift_markers(
-            "The project file [env: FASTGATE_CONFIG] [default: the first fast-gate.toml]",
-        );
+    fn a_default_marker_becomes_a_field() {
+        let (help, default) = lift_default("The project file [default: the first fast-gate.toml]");
         assert_eq!(help, "The project file");
-        assert_eq!(env.as_deref(), Some("FASTGATE_CONFIG"));
         assert_eq!(default.as_deref(), Some("the first fast-gate.toml"));
-    }
-
-    #[test]
-    fn help_without_markers_is_unchanged() {
-        assert_eq!(lift_markers("Plain"), ("Plain".to_owned(), None, None));
+        assert_eq!(lift_default("Plain"), ("Plain".to_owned(), None));
     }
 }

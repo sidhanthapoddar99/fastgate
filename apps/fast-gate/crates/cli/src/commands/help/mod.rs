@@ -5,7 +5,7 @@ pub mod topics;
 
 use crate::frame::catalog;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
-use crate::frame::tree;
+use crate::frame::{suggest, tree};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::cli as code};
 
@@ -38,6 +38,7 @@ pub const SPEC: Spec = Spec {
         schema: Some(include_str!("../../../../../schemas/commands/help.json")),
         ..Doc::EMPTY
     }],
+    env: &[],
 };
 
 fn command() -> Command {
@@ -57,23 +58,17 @@ fn command() -> Command {
         )
 }
 
-fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
-    let root = tree::tree();
+fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let words: Vec<String> = m
         .get_many::<String>("name")
         .map(|v| v.cloned().collect())
         .unwrap_or_default();
-    for_path(&root, &words)
+    for_path(ctx.root, &words)
 }
 
-/// Help for these words: none, a topic or a command path.
+/// `fast-gate help <words>`: none, a topic or a command path. No topic shares a command's name, so
+/// the order of the two lookups never matters.
 pub fn for_path(root: &Command, words: &[String]) -> Result<Outcome, Failure> {
-    if words.is_empty() {
-        return Ok(Outcome::new()
-            .text(root.clone().render_long_help().to_string())
-            .field("catalog", catalog::catalog(root))
-            .next("fast-gate help <topic>"));
-    }
     let joined = words.join(" ");
     if let Some(topic) = topics::find(&joined) {
         return Ok(Outcome::new().text(topic.body()).field(
@@ -82,27 +77,42 @@ pub fn for_path(root: &Command, words: &[String]) -> Result<Outcome, Failure> {
         ));
     }
     let path: Vec<&str> = words.iter().map(String::as_str).collect();
-    match tree::find(root, &path) {
-        Some(cmd) => Ok(Outcome::new()
-            .text(cmd.clone().render_long_help().to_string())
-            .field("entry", catalog::entry(cmd, &joined))),
-        None => Err(unknown(root, &joined).into()),
+    if words.is_empty() || tree::find(root, &path).is_some() {
+        return entry_for(root, words);
     }
+    Err(unknown(root, &joined).into())
+}
+
+/// The help the parser asked for, `fast-gate <path> --help --json`: the entry of the command where
+/// parsing stopped, or the whole catalog for `fast-gate` itself. Never a topic.
+pub fn entry_for(root: &Command, path: &[String]) -> Result<Outcome, Failure> {
+    let words: Vec<&str> = path.iter().map(String::as_str).collect();
+    let Some(cmd) = tree::find(root, &words).filter(|_| !path.is_empty()) else {
+        return Ok(Outcome::new()
+            .text(root.clone().render_long_help().to_string())
+            .field("catalog", catalog::catalog(root))
+            .next("fast-gate help selection"));
+    };
+    Ok(Outcome::new()
+        .text(cmd.clone().render_long_help().to_string())
+        .field("entry", catalog::entry(cmd, &path.join(" "))))
 }
 
 fn unknown(root: &Command, name: &str) -> Diagnostic {
     let mut names: Vec<String> = topics::ALL.iter().map(|t| t.name.to_owned()).collect();
     names.extend(tree::paths(root));
-    let d = Diagnostic::error(
+    let d = suggest::unknown(
         &code::UNKNOWN_TOPIC,
         format!("no help topic or command is named `{name}`"),
+        name,
+        &names,
+        |c| format!("fast-gate help {c}"),
+        "fast-gate help",
     );
-    match closest(name, &names) {
-        Some(c) => d
-            .note(format!("the closest match is `{c}`"))
-            .next(format!("fast-gate help {c}")),
-        None => d.note(format!("topics: {}", topics_list())),
+    if suggest::closest(name, &names).is_some() {
+        return d;
     }
+    d.note(format!("topics: {}", topics_list()))
 }
 
 fn topics_list() -> String {
@@ -111,29 +121,4 @@ fn topics_list() -> String {
         .map(|t| t.name)
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-/// The candidate closest to `word`, when one is close enough to be a typo.
-pub fn closest<'a>(word: &str, candidates: &'a [String]) -> Option<&'a str> {
-    candidates
-        .iter()
-        .map(|c| {
-            let score = strsim::normalized_levenshtein(&word.to_lowercase(), &c.to_lowercase());
-            (score, c)
-        })
-        .filter(|(score, _)| *score >= 0.6)
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, c)| c.as_str())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_typo_finds_the_closest_name() {
-        let names = vec!["exit-codes".to_owned(), "selection".to_owned()];
-        assert_eq!(closest("exit-code", &names), Some("exit-codes"));
-        assert_eq!(closest("zzzz", &names), None);
-    }
 }

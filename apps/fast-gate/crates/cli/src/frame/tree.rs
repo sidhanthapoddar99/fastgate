@@ -2,8 +2,8 @@
 //! Help, the catalog and the parser all come from this one tree, so help cannot drift from the
 //! commands.
 
-use super::exits;
-use super::spec::{Doc, Group, Spec};
+use super::spec::{Doc, EnvVar, Group, Spec};
+use super::{crash, exits};
 use crate::commands;
 use clap::{Arg, ArgAction, Command};
 use std::fmt::Write;
@@ -25,6 +25,7 @@ pub fn json_arg() -> Arg {
         .long("json")
         .global(true)
         .action(ArgAction::SetTrue)
+        .overrides_with("json")
         .help("Print one JSON document on stdout instead of text")
         .long_help(
             "Print one JSON document on stdout instead of text. It carries schema_version, ok, \
@@ -48,6 +49,7 @@ pub fn tree() -> Command {
     for spec in commands::ALL {
         root = root.subcommand(decorate((spec.command)(), spec, spec.name));
     }
+    root = root.subcommand(crash::command());
     root.build();
     root
 }
@@ -113,7 +115,7 @@ fn decorate(mut cmd: Command, spec: &Spec, path: &str) -> Command {
             .after_help(format!(
                 "Run fast-gate {path} --help for the exit codes and related commands."
             ))
-            .after_long_help(after(doc)),
+            .after_long_help(after(doc, spec.env)),
         None => cmd,
     }
 }
@@ -126,7 +128,7 @@ fn examples(doc: &Doc) -> String {
     out.trim_end().to_owned()
 }
 
-fn after(doc: &Doc) -> String {
+fn after(doc: &Doc, env: &[EnvVar]) -> String {
     let codes = if doc.exit_codes.is_empty() {
         exits::pairs()
     } else {
@@ -138,6 +140,24 @@ fn after(doc: &Doc) -> String {
         for r in doc.related {
             let _ = writeln!(out, "  fast-gate {r}");
         }
+    }
+    if !env.is_empty() {
+        out.push_str("\nEnvironment:\n");
+        out.push_str(&environment(env));
+    }
+    out
+}
+
+/// One line per variable, with its marker: `  NAME  meaning [env: NAME] [default: x]`.
+pub fn environment(env: &[EnvVar]) -> String {
+    let width = env.iter().map(|v| v.name.len()).max().unwrap_or(0);
+    let mut out = String::new();
+    for v in env {
+        let _ = write!(out, "  {:<width$}  {} [env: {}]", v.name, v.meaning, v.name);
+        if let Some(d) = v.default {
+            let _ = write!(out, " [default: {d}]");
+        }
+        out.push('\n');
     }
     out
 }
@@ -178,24 +198,104 @@ pub fn doc_of(path: &str) -> Option<&'static Doc> {
 }
 
 /// The command path an argument list names: each word that names a subcommand of the one before,
-/// skipping flags, until a word that names none.
+/// skipping flags and the values of flags that take one, until a word that names none.
 pub fn path_in_args(root: &Command, args: &[String]) -> Vec<String> {
     let mut cmd = root;
     let mut path = Vec::new();
-    for arg in args.iter().skip(1) {
-        if arg == "--" {
+    let mut words = args.iter().skip(1);
+    while let Some(word) = words.next() {
+        if word == "--" {
             break;
         }
-        if arg.starts_with('-') {
+        if word.starts_with('-') {
+            if takes_separate_value(cmd, word) {
+                words.next();
+            }
             continue;
         }
-        match cmd.find_subcommand(arg) {
+        match cmd.find_subcommand(word) {
             Some(sub) => {
-                path.push(arg.clone());
+                path.push(word.clone());
                 cmd = sub;
             }
             None => break,
         }
     }
     path
+}
+
+/// Whether `word`, a flag of `cmd`, takes its value as the next word: `--name value` or `-n value`,
+/// not `--name=value` or `-nvalue`.
+fn takes_separate_value(cmd: &Command, word: &str) -> bool {
+    let arg = if let Some(long) = word.strip_prefix("--") {
+        if long.contains('=') {
+            return false;
+        }
+        cmd.get_arguments().find(|a| a.get_long() == Some(long))
+    } else {
+        let mut chars = word.chars().skip(1);
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => cmd.get_arguments().find(|a| a.get_short() == Some(c)),
+            _ => None,
+        }
+    };
+    arg.is_some_and(|a| a.get_action().takes_values())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(s: &str) -> Vec<String> {
+        s.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_flag_value_is_not_a_command_word() {
+        let root = Command::new("fast-gate")
+            .arg(Arg::new("config").long("config").short('c'))
+            .subcommand(Command::new("home").subcommand(Command::new("status")))
+            .subcommand(Command::new("status"));
+        let at = |s: &str| path_in_args(&root, &words(s));
+        assert_eq!(at("fg --config status home status"), ["home", "status"]);
+        assert_eq!(at("fg -c status home"), ["home"]);
+        assert_eq!(at("fg --config=x home status"), ["home", "status"]);
+        assert_eq!(at("fg -- home"), Vec::<String>::new());
+    }
+
+    /// Every argument in a module's own definition, before the frame adds anything.
+    fn own_args(cmd: &Command, out: &mut Vec<(String, String)>) {
+        for a in cmd.get_arguments() {
+            out.push((cmd.get_name().to_owned(), a.get_id().to_string()));
+            if let Some(long) = a.get_long() {
+                out.push((cmd.get_name().to_owned(), format!("--{long}")));
+            }
+        }
+        for sub in cmd.get_subcommands() {
+            own_args(sub, out);
+        }
+    }
+
+    #[test]
+    fn no_module_defines_a_flag_the_frame_owns() {
+        for spec in commands::ALL {
+            let mut args = Vec::new();
+            own_args(&(spec.command)(), &mut args);
+            for (cmd, name) in args {
+                assert!(
+                    !["json", "--json", "--version", "--help"].contains(&name.as_str()),
+                    "`{cmd}` defines `{name}`, which the frame owns"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn json_may_repeat_and_is_read_from_the_parse() {
+        let m = tree()
+            .try_get_matches_from(["fast-gate", "--json", "explain", "--json"])
+            .expect("parses");
+        let (_, sub) = m.subcommand().expect("explain");
+        assert!(sub.get_flag("json"));
+    }
 }

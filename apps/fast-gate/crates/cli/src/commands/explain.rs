@@ -1,7 +1,7 @@
 //! `fast-gate explain [<code>]`: the long form of one error code, or every code with its title.
 
-use crate::commands::help::closest;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use crate::frame::suggest;
 use clap::{Arg, ArgMatches, Command};
 use fast_gate_diag::{Code, Diagnostic, codes, codes::cli as code};
 use serde::Serialize;
@@ -32,6 +32,7 @@ pub const SPEC: Spec = Spec {
         schema: Some(include_str!("../../../../schemas/commands/explain.json")),
         ..Doc::EMPTY
     }],
+    env: &[],
 };
 
 fn command() -> Command {
@@ -103,16 +104,17 @@ fn list() -> Outcome {
     Outcome::new()
         .text(text)
         .field("codes", all.into_iter().map(Entry::of).collect::<Vec<_>>())
-        .next("fast-gate explain <code>")
+        .next("fast-gate explain FG1001")
 }
 
 fn unknown(id: &str) -> Diagnostic {
     let ids: Vec<String> = codes::all().iter().map(|c| c.id.to_owned()).collect();
-    let d = Diagnostic::error(&code::UNKNOWN_CODE, format!("no error code is `{id}`"));
-    match closest(id, &ids) {
-        Some(c) => d
-            .note(format!("the closest code is `{c}`"))
-            .next(format!("fast-gate explain {c}")),
-        None => d,
-    }
+    suggest::unknown(
+        &code::UNKNOWN_CODE,
+        format!("no error code is `{id}`"),
+        id,
+        &ids,
+        |c| format!("fast-gate explain {c}"),
+        "fast-gate explain",
+    )
 }

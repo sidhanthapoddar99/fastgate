@@ -1,6 +1,6 @@
 //! `fast-gate home status`: where the home is, its state format, and each entry with its owner.
 
-use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::cli as cli_code, codes::home as code};
 use fast_gate_home::{State, Status};
@@ -24,7 +24,7 @@ pub const SPEC: Spec = Spec {
                     does: "List the home's subcommands",
                 },
             ],
-            related: &["help home"],
+            related: &["help home-folder"],
             ..Doc::EMPTY
         },
         Doc {
@@ -43,11 +43,16 @@ pub const SPEC: Spec = Spec {
                 run: "FASTGATE_HOME= fast-gate home status",
                 does: "Exit 2: FASTGATE_HOME is set but empty",
             }],
-            related: &["help home"],
+            related: &["help home-folder"],
             schema: Some(include_str!("../../../../schemas/commands/home-status.json")),
             ..Doc::EMPTY
         },
     ],
+    env: &[EnvVar {
+        name: fast_gate_home::HOME_ENV,
+        meaning: "the home folder; an empty value is an error, a relative one is taken from the start folder",
+        default: Some(fast_gate_home::DEFAULT_TEXT),
+    }],
 };
 
 fn command() -> Command {

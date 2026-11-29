@@ -1,11 +1,12 @@
 //! The exit codes every command uses. Root help, `help exit-codes` and the catalog all print this
 //! one table.
 
+use fast_gate_diag::ExitClass;
 use serde::Serialize;
 
 /// The process exit code for a panic, `EX_SOFTWARE` in `sysexits.h`. Never 1, so a crash is not a
 /// failing check, and never 101, so it is not a cargo failure.
-pub const PANIC_EXIT: u8 = 70;
+pub const PANIC_EXIT: u8 = ExitClass::Crashed.code();
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct ExitCode {
@@ -21,17 +22,17 @@ pub const EXIT_CODES: &[ExitCode] = &[
         meaning: "everything asked for ran and passed",
     },
     ExitCode {
-        code: 1,
+        code: ExitClass::Failed.code(),
         name: "failed",
         meaning: "a check ran and failed",
     },
     ExitCode {
-        code: 2,
+        code: ExitClass::Usage.code(),
         name: "usage",
         meaning: "bad usage or config: fix the command line or a config file",
     },
     ExitCode {
-        code: 3,
+        code: ExitClass::CouldNotRun.code(),
         name: "could-not-run",
         meaning: "a check could not run or could not be judged, so nothing is known about it",
     },
@@ -53,4 +54,32 @@ pub fn text(codes: &[(u8, &str)]) -> String {
 /// The shared table as `(code, meaning)` pairs.
 pub fn pairs() -> Vec<(u8, &'static str)> {
     EXIT_CODES.iter().map(|e| (e.code, e.meaning)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether the table lists `class`. The match has no wildcard, so a new class fails to compile
+    /// until it is listed here and in the table.
+    fn listed(class: ExitClass) -> bool {
+        match class {
+            ExitClass::Failed | ExitClass::Usage | ExitClass::CouldNotRun | ExitClass::Crashed => {
+                EXIT_CODES.iter().any(|e| e.code == class.code())
+            }
+        }
+    }
+
+    #[test]
+    fn the_table_lists_every_exit_class_and_passed() {
+        for class in [
+            ExitClass::Failed,
+            ExitClass::Usage,
+            ExitClass::CouldNotRun,
+            ExitClass::Crashed,
+        ] {
+            assert!(listed(class), "{class:?}");
+        }
+        assert_eq!(EXIT_CODES[0].code, 0);
+    }
 }

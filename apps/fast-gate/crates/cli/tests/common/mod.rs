@@ -103,3 +103,47 @@ pub fn catalog() -> Value {
     assert_eq!(code(&out), 0);
     doc["catalog"].clone()
 }
+
+/// Splits `NAME=value … fast-gate <args>` into the variables and the arguments after `fast-gate`.
+pub fn split(line: &str) -> (Vec<(&str, &str)>, Vec<&str>) {
+    let mut words = line.split(' ');
+    let mut env = Vec::new();
+    for w in words.by_ref() {
+        if w == "fast-gate" {
+            break;
+        }
+        let (name, value) = w
+            .split_once('=')
+            .unwrap_or_else(|| panic!("`{line}`: `{w}` is neither NAME=value nor fast-gate"));
+        env.push((name, value));
+    }
+    (env, words.collect())
+}
+
+impl Sample {
+    /// Runs a documented command line, such as `FASTGATE_HOME= fast-gate home status`.
+    pub fn run_line(&self, line: &str) -> Output {
+        let (env, args) = split(line);
+        self.run_env(&args, &env)
+    }
+
+    /// Checks that `line`, a next step or a related command, holds no placeholder and, when it is a
+    /// fast-gate command, runs in this sample without a usage error or a crash. Running it is the
+    /// only way to know the real parser and the command accept it.
+    pub fn assert_runs(&self, line: &str, what: &str) {
+        assert!(
+            !line.contains(['<', '>', '|', ';', '&']),
+            "{what}: `{line}` is not a command line a shell runs as it stands"
+        );
+        if !line.starts_with("fast-gate ") && !line.contains(" fast-gate ") {
+            return;
+        }
+        let out = self.run_line(line);
+        let c = code(&out);
+        assert!(
+            c != 2 && c != 70,
+            "{what}: `{line}` exits {c}:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

@@ -6,7 +6,7 @@
 //! command's output has one shape.
 
 use clap::{ArgMatches, Command};
-use fast_gate_diag::{Diagnostic, codes::cli as code};
+use fast_gate_diag::{Diagnostic, ExitClass, Severity, codes::cli as code};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -52,6 +52,17 @@ pub struct Example {
     pub does: &'static str,
 }
 
+/// A `FASTGATE_*` variable a command reads. The name and the default come from the owning crate's
+/// constants, so help, the catalog and the code name the same variable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct EnvVar {
+    pub name: &'static str,
+    /// What it sets, in one line.
+    pub meaning: &'static str,
+    /// The value when it is unset, or `None` when unset means "not given".
+    pub default: Option<&'static str>,
+}
+
 /// The help sections of one command path, such as `config show`.
 #[derive(Debug, Clone, Copy)]
 pub struct Doc {
@@ -87,7 +98,7 @@ impl Doc {
 }
 
 /// What `run` returns: the outcome to print, or the diagnostics that stopped the command.
-pub type Run = fn(&Ctx, &ArgMatches) -> Result<Outcome, Failure>;
+pub type Run = fn(&Ctx<'_>, &ArgMatches) -> Result<Outcome, Failure>;
 
 /// One command module's definition.
 #[derive(Debug, Clone, Copy)]
@@ -102,6 +113,8 @@ pub struct Spec {
     pub run: Run,
     /// One entry per command path this module defines, the top level and every subcommand.
     pub docs: &'static [Doc],
+    /// Every `FASTGATE_*` variable the command reads. Help prints them, and the catalog lists them.
+    pub env: &'static [EnvVar],
 }
 
 impl Spec {
@@ -112,19 +125,48 @@ impl Spec {
 }
 
 /// What every command may read about this invocation.
-#[derive(Debug, Clone, Default)]
-pub struct Ctx {
+#[derive(Debug, Clone)]
+pub struct Ctx<'a> {
     /// `--json` was given: the frame prints one JSON document.
     pub json: bool,
     /// The command path that runs, such as `["config", "show"]`.
     pub path: Vec<String>,
+    /// The built parser, for commands that describe other commands, such as `help`.
+    pub root: &'a Command,
+}
+
+/// The exit a command that ran can claim beyond its diagnostics. A crash is not here: only the
+/// frame's panic handling exits 70.
+// The failing variants are used by commands that run checks, such as `check`.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Exit {
+    #[default]
+    Passed,
+    /// A check ran and failed.
+    Failed,
+    /// The command line or a config file is wrong.
+    Usage,
+    /// A check could not run or could not be judged.
+    CouldNotRun,
+}
+
+impl Exit {
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Passed => 0,
+            Self::Failed => ExitClass::Failed.code(),
+            Self::Usage => ExitClass::Usage.code(),
+            Self::CouldNotRun => ExitClass::CouldNotRun.code(),
+        }
+    }
 }
 
 /// What a command produced. The frame prints `text` for a person, or `fields` inside the JSON
 /// document, and the diagnostics on stderr or inside the document.
 #[derive(Debug, Default)]
 pub struct Outcome {
-    exit: u8,
+    exit: Exit,
     text: String,
     fields: Map<String, Value>,
     /// Fields JSON cannot hold. They count only when a JSON document is printed.
@@ -196,27 +238,31 @@ impl Outcome {
         self
     }
 
-    /// An exit code the diagnostics alone do not give, such as 1 when a check ran and failed.
+    /// An exit the diagnostics alone do not give, such as [`Exit::Failed`] when a check ran and
+    /// failed.
     // Used by commands that run a check that can fail.
     #[allow(dead_code)]
-    pub fn exit(mut self, code: u8) -> Self {
-        self.exit = code;
+    pub fn exit(mut self, exit: Exit) -> Self {
+        self.exit = exit;
         self
     }
 
-    /// The worse of the set exit code and the diagnostics' exit code.
     /// The diagnostics a reader sees: the command's own, and under JSON the fields JSON cannot hold.
     pub fn all_diagnostics(&self, json: bool) -> Vec<Diagnostic> {
         let mut all = self.diagnostics.clone();
         if json {
             all.extend(self.field_errors.iter().cloned());
         }
+        if self.exit.code() >= ExitClass::Usage.code() && !has_error(&all) {
+            all.push(unexplained());
+        }
         all
     }
 
-    /// The worse of the set exit code and the diagnostics' exit code, in this output mode.
+    /// The worse of the set exit and the diagnostics' exit code, in this output mode.
     pub fn exit_code(&self, json: bool) -> u8 {
         self.exit
+            .code()
             .max(fast_gate_diag::exit_code(&self.all_diagnostics(json)))
     }
 
@@ -248,14 +294,32 @@ impl From<Vec<Diagnostic>> for Failure {
 }
 
 impl Failure {
-    /// The diagnostics' exit code. A failure that holds no error is a bug in the command, and a
-    /// command that stopped without saying why proved nothing, so it exits 3.
-    pub fn exit_code(&self) -> u8 {
-        match fast_gate_diag::exit_code(&self.0) {
-            0 => fast_gate_diag::ExitClass::CouldNotRun.code(),
-            c => c,
+    /// The diagnostics to print. A failure that holds no error is a bug in the command, and a
+    /// command that stopped without saying why proved nothing, so the frame adds `FG1999`.
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        let mut all = self.0.clone();
+        if !has_error(&all) {
+            all.push(unexplained());
         }
+        all
     }
+
+    /// The exit code of [`Failure::diagnostics`]: never 0.
+    pub fn exit_code(&self) -> u8 {
+        fast_gate_diag::exit_code(&self.diagnostics())
+    }
+}
+
+fn has_error(ds: &[Diagnostic]) -> bool {
+    ds.iter().any(|d| d.severity == Severity::Error)
+}
+
+/// The error the frame adds when a command stopped, or claimed a failing exit, without one.
+fn unexplained() -> Diagnostic {
+    Diagnostic::error(
+        &code::INTERNAL,
+        "the command stopped without an error that says why",
+    )
 }
 
 #[cfg(test)]
@@ -270,15 +334,27 @@ mod tests {
 
     #[test]
     fn the_set_exit_and_the_diagnostics_take_the_worse() {
-        let o = Outcome::new().exit(1);
+        let o = Outcome::new().exit(Exit::Failed);
         assert_eq!(o.exit_code(false), 1);
         let o = o.diagnostic(Diagnostic::error(&code::USAGE, "u"));
         assert_eq!(o.exit_code(false), 2);
     }
 
     #[test]
-    fn a_failure_with_only_warnings_exits_3() {
-        let f = Failure::from(Diagnostic::warning(&code::USAGE, "w"));
-        assert_eq!(f.exit_code(), 3);
+    fn a_failing_exit_with_no_error_gets_fg1999() {
+        let o = Outcome::new().exit(Exit::Usage);
+        assert_eq!(o.exit_code(false), 3);
+        assert_eq!(o.all_diagnostics(false)[0].code.id, "FG1999");
+    }
+
+    #[test]
+    fn a_failure_with_no_error_gets_fg1999_and_exits_3() {
+        for f in [
+            Failure::from(Diagnostic::warning(&code::USAGE, "w")),
+            Failure::from(Vec::new()),
+        ] {
+            assert_eq!(f.exit_code(), 3);
+            assert!(f.diagnostics().iter().any(|d| d.code.id == "FG1999"));
+        }
     }
 }

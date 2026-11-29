@@ -1,13 +1,38 @@
-//! Every command's real output against its schema: each example in the catalog runs under `--json`
-//! in a sample project, and its document must pass the schema `fast-gate schema <command>` prints.
-//! At least one example of each command must succeed, so the success shape is checked too.
+//! Every command's real output against its schema. Each example and failing example in the catalog
+//! runs in a sample project and must exit as it says: an example exits 0, a failing example exits
+//! the code its `Exit N:` names. Under `--json` its document must pass the schema
+//! `fast-gate schema <command>` prints, stderr must stay empty, and every next step it names must
+//! run. The frame's own documents (a parser error, a bare `fast-gate`, a crash, `--version`) are
+//! checked against the envelope and the version schema.
 
 mod common;
 
-use common::{Sample, code};
+use common::{Sample, code, split};
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+fn schemas_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/commands")
+}
+
+fn read_schema(name: &str) -> Value {
+    let text = std::fs::read_to_string(schemas_dir().join(name)).expect("read schema");
+    serde_json::from_str(&text).expect("schema is JSON")
+}
+
+/// A schema file with the envelope under `$defs`, as `fast-gate schema` bundles it.
+fn bundled(name: &str) -> Value {
+    let mut schema = read_schema(name);
+    let mut envelope = read_schema("envelope.json");
+    envelope.as_object_mut().expect("object").remove("$schema");
+    envelope["$id"] = Value::from("envelope.json");
+    if schema.get("$defs").is_none() {
+        schema["$defs"] = Value::Object(Default::default());
+    }
+    schema["$defs"]["envelope"] = envelope;
+    schema
+}
 
 fn validator(schema: &Value) -> jsonschema::Validator {
     jsonschema::validator_for(schema).unwrap_or_else(|e| panic!("not a valid schema: {e}"))
@@ -21,81 +46,138 @@ fn check(v: &jsonschema::Validator, doc: &Value, what: &str) {
     assert!(errors.is_empty(), "{what}: {errors:#?}\n{doc:#}");
 }
 
-/// Splits `NAME=value … fast-gate <args>` into the variables and the arguments after `fast-gate`.
-fn split(run: &str) -> (Vec<(&str, &str)>, Vec<&str>) {
-    let mut words = run.split(' ');
-    let mut env = Vec::new();
-    for w in words.by_ref() {
-        if w == "fast-gate" {
-            break;
-        }
-        let (name, value) = w
-            .split_once('=')
-            .unwrap_or_else(|| panic!("`{run}`: `{w}`"));
-        env.push((name, value));
+/// The exit an example promises: 0, or the `N` of a failing example's `Exit N: …`.
+fn promised(does: &str, failing: bool) -> i32 {
+    if !failing {
+        return 0;
     }
-    (env, words.filter(|w| *w != "--json").collect())
+    does.strip_prefix("Exit ")
+        .and_then(|r| r.split(':').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("a failing example must say `Exit N: …`: {does}"))
 }
 
-/// Runs one example under `--json`, checks it against `v`, and returns whether it succeeded.
-fn run_example(sample: &Sample, v: &jsonschema::Validator, path: &str, run: &str) -> bool {
+/// Runs one example under `--json`: it exits as promised, stderr is empty, the document passes `v`
+/// and names `path`, and every next step in it runs.
+fn run_json(sample: &Sample, v: &jsonschema::Validator, path: &str, run: &str, exit: i32) {
     let (env, mut args) = split(run);
-    args.push("--json");
+    if !args.contains(&"--json") {
+        args.push("--json");
+    }
     let out = sample.run_env(&args, &env);
+    assert_eq!(code(&out), exit, "`{run} --json` exits {exit}");
+    assert!(out.stderr.is_empty(), "`{run} --json` wrote to stderr");
     let doc: Value = serde_json::from_slice(&out.stdout)
         .unwrap_or_else(|e| panic!("`{run}` printed no JSON document: {e}"));
     check(v, &doc, run);
-    assert_eq!(doc["command"], path, "{run}");
+    if !args.contains(&"--help") {
+        assert_eq!(doc["command"], path, "{run}");
+    }
     assert_eq!(
         i64::from(code(&out)),
-        doc["exit_code"].as_i64().unwrap_or(-1),
-        "{run}"
+        doc["exit_code"].as_i64().unwrap_or(-1)
     );
-    doc["ok"] == true
+    for next in doc["next"].as_array().into_iter().flatten() {
+        sample.assert_runs(next.as_str().expect("a string"), run);
+    }
+    for d in doc["diagnostics"].as_array().into_iter().flatten() {
+        sample.assert_runs(d["next"].as_str().expect("a next step"), run);
+    }
+}
+
+fn examples(c: &Value, key: &str) -> Vec<(String, String)> {
+    c[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| {
+            let get = |k: &str| e[k].as_str().expect("a string").to_owned();
+            (get("run"), get("does"))
+        })
+        .collect()
 }
 
 #[test]
-fn every_example_and_failing_example_passes_its_commands_schema() {
+fn every_example_exits_as_it_says_and_passes_its_commands_schema() {
     let sample = Sample::new();
     let catalog = common::catalog();
+    let help = validator(&bundled("help.json"));
     for c in catalog["commands"].as_array().expect("commands") {
         let path = c["path"].as_str().expect("path");
-        if !c["has_schema"].as_bool().unwrap_or(false) {
+        let schema = if c["has_schema"].as_bool().unwrap_or(false) {
+            let words: Vec<&str> = path.split(' ').collect();
+            let (doc, out) = sample.json(&[&["schema"], words.as_slice()].concat());
+            assert_eq!(code(&out), 0, "schema {path}");
+            Some(validator(&doc["schema"]))
+        } else {
             assert!(
                 !c["subcommands"].as_array().expect("subs").is_empty(),
                 "`{path}` runs alone but has no schema"
             );
-            continue;
-        }
-        let words: Vec<&str> = path.split(' ').collect();
-        let (schema_doc, out) = sample.json(&[&["schema"], words.as_slice()].concat());
-        assert_eq!(code(&out), 0, "schema {path}");
-        let v = validator(&schema_doc["schema"]);
-        let runs = |key: &str| -> Vec<String> {
-            c[key]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|e| e["run"].as_str().map(str::to_owned))
-                .collect()
+            None
         };
-        let passed = runs("examples")
-            .iter()
-            .filter(|run| run_example(&sample, &v, path, run))
-            .count();
-        assert!(passed > 0, "no example of `{path}` succeeds");
-        let failing = runs("failing");
-        assert!(!failing.is_empty(), "`{path}` has no failing example");
-        for run in &failing {
-            assert!(!run_example(&sample, &v, path, run), "`{run}` succeeded");
+        let failing = examples(c, "failing");
+        if schema.is_some() {
+            assert!(!failing.is_empty(), "`{path}` has no failing example");
+        }
+        let all = examples(c, "examples").into_iter().map(|e| (e, false));
+        for ((run, does), fails) in all.chain(failing.into_iter().map(|e| (e, true))) {
+            let exit = promised(&does, fails);
+            assert_eq!(code(&sample.run_line(&run)), exit, "`{run}` exits {exit}");
+            let v = if run.contains(" --help") {
+                Some(&help)
+            } else {
+                schema.as_ref()
+            };
+            if let Some(v) = v {
+                run_json(&sample, v, path, &run, exit);
+            }
         }
     }
 }
 
 #[test]
-fn every_schema_file_belongs_to_a_command() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/commands");
-    let files: BTreeSet<String> = std::fs::read_dir(&dir)
+fn the_frames_own_documents_pass_the_envelope() {
+    let s = Sample::new();
+    let envelope = validator(&read_schema("envelope.json"));
+    for (args, exit) in [
+        (&["explian"][..], 2),
+        (&["explain", "FG1001", "FG1002"], 2),
+        (&[], 2),
+        (&["__crash"], 70),
+        (&["__crash", "thread"], 70),
+        (&["__crash", "late"], 70),
+    ] {
+        let mut all = args.to_vec();
+        all.push("--json");
+        let out = s.run(&all);
+        assert_eq!(code(&out), exit, "{all:?}");
+        assert!(out.stderr.is_empty(), "{all:?} wrote to stderr");
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
+        check(&envelope, &doc, &format!("{all:?}"));
+    }
+}
+
+#[test]
+fn version_is_a_document_in_every_spelling() {
+    let s = Sample::new();
+    let v = validator(&bundled("version.json"));
+    for args in [
+        &["--version", "--json"][..],
+        &["--json", "--version"],
+        &["-V", "--json"],
+    ] {
+        let out = s.run(args);
+        assert_eq!(code(&out), 0, "{args:?}");
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
+        check(&v, &doc, &format!("{args:?}"));
+        assert_eq!(doc["version"], env!("CARGO_PKG_VERSION"));
+    }
+}
+
+#[test]
+fn every_schema_file_belongs_to_a_command_or_the_frame() {
+    let files: BTreeSet<String> = std::fs::read_dir(schemas_dir())
         .expect("schemas/commands")
         .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
         .collect();
@@ -107,22 +189,22 @@ fn every_schema_file_belongs_to_a_command() {
         .map(|p| format!("{}.json", p.as_str().expect("path").replace(' ', "-")))
         .collect();
     expected.insert("envelope.json".into());
+    expected.insert("version.json".into());
     assert_eq!(
         files, expected,
-        "each schema file is <command path with dashes>.json"
+        "each schema file is <command path with dashes>.json, or the frame's envelope.json and version.json"
     );
 }
 
 #[test]
 fn every_command_schema_refers_to_the_envelope() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/commands");
-    for entry in std::fs::read_dir(&dir).expect("schemas/commands") {
+    for entry in std::fs::read_dir(schemas_dir()).expect("schemas/commands") {
         let path = entry.expect("entry").path();
-        let schema: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("JSON");
         if path.file_name().is_some_and(|n| n == "envelope.json") {
             continue;
         }
+        let schema: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("JSON");
         let refs = schema["allOf"]
             .as_array()
             .is_some_and(|all| all.iter().any(|s| s["$ref"] == "envelope.json"));

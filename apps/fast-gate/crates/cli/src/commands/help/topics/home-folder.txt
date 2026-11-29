@@ -1,0 +1,14 @@
+The home: ~/.fastgate
+
+One folder per machine that every fast-gate process shares. FASTGATE_HOME moves it; a relative
+path is taken from the folder fast-gate starts in, and an empty one is an error. It is created on
+first use.
+
+{HOME_LAYOUT}
+Each entry has one owner crate, named in parentheses, and only it writes there. Files are written to a
+temporary name, flushed, then renamed, so a reader never sees half a file. A project's ID is
+`project.id`, else one derived from the repository's git common folder, so every worktree of a repo
+shares it. Build folders stay beside each project, because the build tools expect them there.
+
+Related:
+  fast-gate home status    where the home is and what it holds

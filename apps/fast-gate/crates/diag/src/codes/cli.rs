@@ -7,9 +7,10 @@ pub const USAGE: Code = Code {
     exit: ExitClass::Usage,
     title: "the command line is wrong",
     explain: "A flag is missing its value, a required argument is missing, a value is not one the flag \
-accepts, or two flags conflict. The message names the problem, and the command's own help lists every \
-flag with its default and an example.\n\nExample: `fast-gate explain` takes one code, so \
-`fast-gate explain FG1001 FG1002` fails with this code.",
+accepts, two flags conflict, or there are more arguments than the command takes. The message names \
+the problem and its notes keep the parser's details, such as the allowed values; the command's own \
+help lists every flag with its default and an example.\n\nExample: `fast-gate explain` takes one \
+code, so `fast-gate explain FG1001 FG1002` fails with this code.",
     next: Some("fast-gate --help"),
 };
 
@@ -29,7 +30,8 @@ pub const UNKNOWN_FLAG: Code = Code {
     title: "the command has no flag with this name",
     explain: "The flag is not one this command takes. When a flag with a close name exists, the message \
 names it. `fast-gate <command> --help` lists every flag the command takes.\n\nExample: \
-`fast-gate help --jsn` suggests `--json`.",
+`fast-gate help --jsn` suggests `--json`. A word that does not start with `-` and that the command \
+has no place for is FG1001.",
     next: Some("fast-gate --help"),
 };
 
@@ -77,8 +79,9 @@ pub const OUTPUT: Code = Code {
     title: "fast-gate could not write its output",
     explain: "Writing to stdout failed for a reason other than a closed pipe, such as a full disk. The \
 result was not delivered, so nothing it reported is known. A reader that closes the pipe early, such \
-as `head`, is not an error.",
-    next: None,
+as `head`, is not an error. Free the space or fix where the output goes, then run the command again; \
+`fast-gate --version` shows whether fast-gate can write at all.",
+    next: Some("fast-gate --version"),
 };
 
 pub const CURRENT_DIR: Code = Code {
@@ -86,8 +89,9 @@ pub const CURRENT_DIR: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "the current folder could not be read",
     explain: "fast-gate finds the project from the current folder. The folder was deleted or cannot be \
-read, so no project can be found. Change to a folder that exists and run the command again.",
-    next: None,
+read, so no project can be found. `pwd -P` shows whether the folder still exists; change to the \
+project's folder and run the command again.",
+    next: Some("pwd -P"),
 };
 
 pub const NOT_JSON: Code = Code {
@@ -117,8 +121,11 @@ pub const INTERNAL: Code = Code {
     id: "FG1999",
     exit: ExitClass::CouldNotRun,
     title: "fast-gate hit an internal error",
-    explain: "fast-gate reached a state its code does not expect. Nothing it was asked to check is known to pass.",
-    next: None,
+    explain: "fast-gate reached a state its code does not expect. This is a bug in fast-gate, not a \
+result of your checks, and nothing it was asked to check is known to pass. Report the message, the \
+command line and the output of `fast-gate --version` to the fast-gate maintainers, then run the \
+command again.",
+    next: Some("fast-gate --version"),
 };
 
 pub const ALL: &[&Code] = &[

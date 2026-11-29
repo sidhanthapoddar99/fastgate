@@ -7,7 +7,7 @@ A check that could not run is never reported as passed: any part that did not ru
 even when the rest passed. Warnings never change the exit code.
 
 Under --json the document carries the same number as `exit_code`, and `ok` is true only for 0. Each
-error also has a stable code, such as FG1001; fast-gate explain <code> prints what it means.
+error also has a stable code, such as FG1001; `fast-gate explain FG1001` prints what it means.
 
 Related:
   fast-gate explain       every error code and its title

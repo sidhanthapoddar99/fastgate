@@ -5,9 +5,8 @@
 //! schema carries the envelope under `$defs` with `$id: "envelope.json"`, so the reference resolves
 //! inside the one document and a reader needs no second file.
 
-use crate::commands::help::closest;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
-use crate::frame::tree;
+use crate::frame::{suggest, tree};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::cli as code};
 use serde_json::Value;
@@ -40,6 +39,7 @@ pub const SPEC: Spec = Spec {
         schema: Some(include_str!("../../../../schemas/commands/schema.json")),
         ..Doc::EMPTY
     }],
+    env: &[],
 };
 
 fn command() -> Command {
@@ -54,21 +54,21 @@ fn command() -> Command {
 }
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
-    let root = tree::tree();
+    let root = ctx.root;
     let words: Vec<&str> = m
         .get_many::<String>("command")
         .map(|v| v.map(String::as_str).collect())
         .unwrap_or_default();
     if words.is_empty() {
-        let paths = with_schema(&root);
+        let paths = with_schema(root);
         return Ok(Outcome::new()
             .text(paths.join("\n"))
             .field("commands", paths)
-            .next("fast-gate schema <command>"));
+            .next("fast-gate schema explain"));
     }
     let path = words.join(" ");
-    if tree::find(&root, &words).is_none() {
-        return Err(unknown(&root, &path).into());
+    if tree::find(root, &words).is_none() {
+        return Err(unknown(root, &path).into());
     }
     let schema = tree::doc_of(&path)
         .and_then(|d| d.schema)
@@ -124,15 +124,12 @@ fn internal(why: &str) -> Failure {
 }
 
 fn unknown(root: &Command, path: &str) -> Diagnostic {
-    let paths = tree::paths(root);
-    let d = Diagnostic::error(
+    suggest::unknown(
         &code::UNKNOWN_COMMAND,
         format!("`fast-gate` has no command `{path}`"),
-    );
-    match closest(path, &paths) {
-        Some(c) => d
-            .note(format!("the closest match is `{c}`"))
-            .next(format!("fast-gate schema {c}")),
-        None => d.next("fast-gate schema"),
-    }
+        path,
+        &tree::paths(root),
+        |c| format!("fast-gate schema {c}"),
+        "fast-gate schema",
+    )
 }

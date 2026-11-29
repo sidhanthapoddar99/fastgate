@@ -22,10 +22,7 @@ pub struct Printed {
 pub fn result(json: bool, command: &str, result: Result<Outcome, Failure>) -> Printed {
     match result {
         Ok(outcome) => outcome_output(json, command, &outcome),
-        Err(failure) => {
-            let exit = failure.exit_code();
-            failed(json, command, &failure.0, exit)
-        }
+        Err(failure) => failed(json, command, &failure.diagnostics(), failure.exit_code()),
     }
 }
 
@@ -92,27 +89,30 @@ pub fn document(
     let diags: Vec<_> = diags.iter().map(render::json).collect();
     doc.insert("diagnostics".into(), json!(diags));
     doc.insert("next".into(), json!(next));
-    let mut text = serde_json::to_string_pretty(&Value::Object(doc))
-        .unwrap_or_else(|e| fallback_document(command, &e.to_string()));
+    // A `Value` with string keys always serializes; a failure here is a bug, and the panic handling
+    // reports it as one.
+    let mut text =
+        serde_json::to_string_pretty(&Value::Object(doc)).expect("a JSON value serializes");
     text.push('\n');
     text
 }
 
-/// A document built by hand, for the one case where serializing the real one failed.
-fn fallback_document(command: &str, why: &str) -> String {
-    let d = Diagnostic::error(
-        &code::INTERNAL,
-        format!("the JSON document could not be written: {why}"),
-    );
-    json!({
-        "schema_version": SCHEMA_VERSION,
-        "command": command,
-        "ok": false,
-        "exit_code": 3,
-        "diagnostics": [render::json(&d)],
-        "next": [],
-    })
-    .to_string()
+/// `fast-gate --version`: `fast-gate <version>`, or a document with the program and its version.
+pub fn version(json: bool) -> Printed {
+    let version = env!("CARGO_PKG_VERSION");
+    let stdout = if json {
+        let mut fields = Map::new();
+        fields.insert("program".into(), json!("fast-gate"));
+        fields.insert("version".into(), json!(version));
+        document("--version", 0, &fields, &[], &[])
+    } else {
+        format!("fast-gate {version}\n")
+    };
+    Printed {
+        stdout,
+        stderr: String::new(),
+        exit: 0,
+    }
 }
 
 /// Writes the output. A closed pipe, such as `| head`, is not an error: the reader chose to stop.

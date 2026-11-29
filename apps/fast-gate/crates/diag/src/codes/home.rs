@@ -11,7 +11,7 @@ It is set to nothing, which is most often a variable a script meant to fill, so 
 guess between the default and some other folder. Set it to a folder, such as \
 `FASTGATE_HOME=/var/tmp/fastgate`, or unset it to use `~/.fastgate`. A relative path is taken \
 from the folder fast-gate starts in.",
-    next: Some("fast-gate help home"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const NO_HOME: Code = Code {
@@ -21,7 +21,7 @@ pub const NO_HOME: Code = Code {
     explain: "fast-gate keeps its home in `$FASTGATE_HOME`, else in `$HOME/.fastgate`. `FASTGATE_HOME` \
 is unset and `HOME` is unset or relative, or `FASTGATE_HOME` is relative and the current folder cannot \
 be read, so there is no place to keep shared state. Set `FASTGATE_HOME` to an absolute path.",
-    next: Some("fast-gate help home"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const NEWER_HOME: Code = Code {
@@ -74,7 +74,7 @@ pub const BAD_PROJECT_ID: Code = Code {
     explain: "A project ID names the project's folders in the home, `cache/<id>/` and `runs/<id>/`. It \
 is 1 to 64 ASCII letters, digits, `-`, `_` and `.`, starts with a letter or a digit, and is not `.` or \
 `..`, so it is one folder name on every system.",
-    next: Some("fast-gate help home"),
+    next: Some("fast-gate help home-folder"),
 };
 
 pub const WRONG_KIND: Code = Code {
@@ -115,7 +115,7 @@ pub const STORE_WRITE: Code = Code {
     explain: "A batch of writes to `store.sqlite` failed and was rolled back whole, so the store holds \
 none of it. The message names SQLite's reason. A lock held past the wait means many processes wrote \
 at once; run the command again.",
-    next: None,
+    next: Some("fast-gate home status"),
 };
 
 pub const ALL: &[&Code] = &[

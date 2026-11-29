@@ -1,7 +1,8 @@
 The config: one fast-gate.toml per project
 
 fast-gate.toml sits at the project root, which is the root of every path in it. fast-gate finds it
-by walking up from the current folder, or reads the file --config or FASTGATE_CONFIG names.
+by walking up from the current folder, or reads the file the --config flag or the FASTGATE_CONFIG
+variable names.
 
 It names the targets (the checks fast-gate can run), the groups, and the ordered [[rule]] list that
 gives each changed path an owner. `project.include` merges more TOML files in path order, and
@@ -15,6 +16,5 @@ An unknown key, a wrong type, a missing required key, a bad glob or duration, an
 to nothing all fail with exit 2 and the place of the bad value.
 
 Related:
-  fast-gate check             validate the config
-  fast-gate config show       every value and where it came from
-  fast-gate config explain    what one key does and its default
+  fast-gate help selection      how the rules pick targets for a change
+  fast-gate help home-folder    where the global config lives

@@ -12,6 +12,9 @@ pub const HOME_ENV: &str = "FASTGATE_HOME";
 /// The home's folder name under `$HOME` when `FASTGATE_HOME` is unset.
 pub const DEFAULT_DIR: &str = ".fastgate";
 
+/// The default as help prints it. A test ties it to [`DEFAULT_DIR`].
+pub const DEFAULT_TEXT: &str = "$HOME/.fastgate";
+
 /// What chose the home's path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -97,6 +100,11 @@ pub fn locate_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_text_names_the_default_folder() {
+        assert_eq!(DEFAULT_TEXT, format!("$HOME/{DEFAULT_DIR}"));
+    }
 
     fn os(s: &str) -> Option<OsString> {
         Some(OsString::from(s))

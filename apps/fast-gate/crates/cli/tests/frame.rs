@@ -5,16 +5,73 @@ mod common;
 use common::{Sample, code, stderr, stdout};
 
 #[test]
-fn bare_fast_gate_prints_the_groups_on_one_screen() {
+fn bare_fast_gate_prints_the_short_help_and_exits_2() {
     let out = Sample::new().run(&[]);
-    assert_eq!(code(&out), 0);
+    assert_eq!(
+        code(&out),
+        2,
+        "a gate that calls fast-gate with no command must fail"
+    );
     let text = stdout(&out);
     assert!(text.contains("Start here:"), "{text}");
+    assert!(
+        stderr(&out).starts_with("error[FG1006]: "),
+        "{}",
+        stderr(&out)
+    );
+    let short = Sample::new().run(&["-h"]);
+    assert_eq!(code(&short), 0);
+    assert_eq!(text, stdout(&short));
     assert!(
         text.lines().count() <= 40,
         "-h is longer than one screen:\n{text}"
     );
-    assert_eq!(text, stdout(&Sample::new().run(&["-h"])));
+}
+
+#[test]
+fn version_prints_in_every_spelling() {
+    let s = Sample::new();
+    for flag in ["--version", "-V"] {
+        let out = s.run(&[flag]);
+        assert_eq!(code(&out), 0);
+        assert_eq!(
+            stdout(&out),
+            format!("fast-gate {}\n", env!("CARGO_PKG_VERSION"))
+        );
+    }
+}
+
+#[test]
+fn json_may_be_given_twice() {
+    let (doc, out) = Sample::new().json(&["explain", "FG1001", "--json"]);
+    assert_eq!(code(&out), 0);
+    assert_eq!(doc["code"]["code"], "FG1001");
+}
+
+#[test]
+fn parser_help_on_a_command_never_prints_a_topic() {
+    let (doc, out) = Sample::new().json(&["home", "--help"]);
+    assert_eq!(code(&out), 0);
+    assert_eq!(doc["entry"]["path"], "home");
+    assert!(doc.get("topic").is_none(), "{doc:#}");
+}
+
+#[test]
+fn an_extra_argument_is_fg1001_as_its_long_form_says() {
+    let out = Sample::new().run(&["explain", "FG1001", "FG1002"]);
+    assert_eq!(code(&out), 2);
+    let err = stderr(&out);
+    assert!(err.starts_with("error[FG1001]: "), "{err}");
+    assert!(err.contains("`FG1002` is extra"), "{err}");
+    assert!(err.contains("= note: usage: fast-gate explain"), "{err}");
+}
+
+#[test]
+fn a_bad_value_keeps_the_allowed_values() {
+    let (doc, out) = Sample::new().json(&["__crash", "nowhere"]);
+    assert_eq!(code(&out), 2);
+    let notes = doc["diagnostics"][0]["notes"].to_string();
+    assert!(notes.contains("main, thread, late"), "{notes}");
 }
 
 #[test]
@@ -87,7 +144,7 @@ fn json_is_never_chosen_because_output_is_piped() {
 }
 
 #[test]
-fn help_json_on_a_command_prints_its_catalog_entry() {
+fn help_json_on_a_command_prints_its_catalog_entry_with_its_variables() {
     let (doc, out) = Sample::new().json(&["explain", "--help"]);
     assert_eq!(code(&out), 0);
     assert_eq!(doc["entry"]["path"], "explain");
@@ -114,20 +171,51 @@ fn every_topic_prints() {
 }
 
 #[test]
-fn a_panic_is_reported_and_exits_70() {
+fn a_panic_anywhere_is_reported_and_exits_70() {
     let s = Sample::new();
-    let out = s.run_env(&["help"], &[("FASTGATE_TEST_PANIC", "1")]);
+    for place in ["main", "thread", "late"] {
+        let out = s.run(&["__crash", place]);
+        assert_eq!(code(&out), 70, "{place}");
+        let err = stderr(&out);
+        assert!(
+            err.starts_with("error[FG1900]: fast-gate "),
+            "{place}: {err}"
+        );
+        assert!(err.contains("report it"), "{place}: {err}");
+        assert!(!err.contains("RUST_BACKTRACE"), "{place}: {err}");
+    }
+    let err = stderr(&s.run(&["__crash", "thread"]));
+    assert!(err.contains("on thread `crash`"), "{err}");
+}
+
+#[test]
+fn under_json_a_panic_is_one_document_with_backtraces_on_or_off() {
+    let s = Sample::new();
+    for backtrace in ["0", "1", "full"] {
+        for place in ["main", "thread", "late"] {
+            let out = s.run_env(
+                &["__crash", place, "--json"],
+                &[("RUST_BACKTRACE", backtrace)],
+            );
+            let what = format!("{place} with RUST_BACKTRACE={backtrace}");
+            assert_eq!(code(&out), 70, "{what}");
+            assert!(out.stderr.is_empty(), "{what}: {}", stderr(&out));
+            let doc: serde_json::Value =
+                serde_json::from_slice(&out.stdout).expect("one JSON document");
+            assert_eq!(doc["exit_code"], 70, "{what}");
+            assert_eq!(doc["diagnostics"][0]["code"], "FG1900", "{what}");
+            assert_eq!(doc["diagnostics"][0]["exit_class"], "crashed", "{what}");
+        }
+    }
+}
+
+#[test]
+fn text_mode_with_backtraces_on_adds_rusts_own_report() {
+    let out = Sample::new().run_env(&["__crash"], &[("RUST_BACKTRACE", "1")]);
     assert_eq!(code(&out), 70);
     let err = stderr(&out);
-    assert!(err.starts_with("error[FG1900]: fast-gate "), "{err}");
-    assert!(err.contains("report it"), "{err}");
-    assert!(!err.contains("RUST_BACKTRACE"), "{err}");
-
-    let out = s.run_env(&["help", "--json"], &[("FASTGATE_TEST_PANIC", "1")]);
-    assert_eq!(code(&out), 70);
-    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("a JSON document");
-    assert_eq!(doc["exit_code"], 70);
-    assert_eq!(doc["diagnostics"][0]["code"], "FG1900");
+    assert!(err.contains("panicked at"), "{err}");
+    assert!(err.contains("error[FG1900]"), "{err}");
 }
 
 #[test]

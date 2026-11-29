@@ -128,9 +128,16 @@ mod tests {
 
     #[test]
     fn a_code_without_next_hints_at_explain() {
-        let d = Diagnostic::warning(&codes::cli::INTERNAL, "odd");
-        assert_eq!(hint(&d), "fast-gate explain FG1999");
-        assert!(text(&d).starts_with("warning[FG1999]: odd\n"));
+        static NO_NEXT: crate::Code = crate::Code {
+            id: "FG1998",
+            exit: ExitClass::CouldNotRun,
+            title: "t",
+            explain: "e",
+            next: None,
+        };
+        let d = Diagnostic::warning(&NO_NEXT, "odd");
+        assert_eq!(hint(&d), "fast-gate explain FG1998");
+        assert!(text(&d).starts_with("warning[FG1998]: odd\n"));
     }
 
     #[test]

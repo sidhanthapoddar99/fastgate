@@ -24,6 +24,13 @@ pub fn diagnostic(err: &clap::Error, path: &[String], args: &[String]) -> Diagno
         }
         ErrorKind::UnknownArgument => {
             let word = context(err, ContextKind::InvalidArg).unwrap_or_default();
+            if !word.starts_with('-') {
+                let d = Diagnostic::error(
+                    &code::USAGE,
+                    format!("`{at}` takes no more arguments: `{word}` is extra"),
+                );
+                return with_details(d, err).next(help);
+            }
             with_suggestion(
                 Diagnostic::error(&code::UNKNOWN_FLAG, format!("`{at}` has no flag `{word}`")),
                 suggestions(err, ContextKind::SuggestedArg),
@@ -35,7 +42,7 @@ pub fn diagnostic(err: &clap::Error, path: &[String], args: &[String]) -> Diagno
             Diagnostic::error(&code::MISSING_COMMAND, format!("`{at}` needs a subcommand"))
                 .next(help)
         }
-        _ => Diagnostic::error(&code::USAGE, first_line(err)).next(help),
+        _ => with_details(Diagnostic::error(&code::USAGE, first_line(err)), err).next(help),
     }
 }
 
@@ -116,6 +123,26 @@ fn first_line(err: &clap::Error) -> String {
     line.strip_prefix("error: ").unwrap_or(line).to_owned()
 }
 
+fn with_details(d: Diagnostic, err: &clap::Error) -> Diagnostic {
+    details(err).into_iter().fold(d, Diagnostic::note)
+}
+
+/// The lines of clap's message after the first: the missing argument, the allowed values, a tip,
+/// and the usage line. Only the `For more information` line goes, because the hint replaces it.
+fn details(err: &clap::Error) -> Vec<String> {
+    err.render()
+        .to_string()
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("For more information"))
+        .map(|l| match l.strip_prefix("Usage: ") {
+            Some(usage) => format!("usage: {usage}"),
+            None => l.to_owned(),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +158,53 @@ mod tests {
             corrected(&args, "explian", "explain").as_deref(),
             Some("fast-gate explain FG1001")
         );
+    }
+
+    fn error_of(cmd: clap::Command, args: &[&str]) -> Diagnostic {
+        let err = cmd.try_get_matches_from(args).expect_err("a usage error");
+        diagnostic(
+            &err,
+            &[],
+            &args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn allowed_values_stay_in_the_notes() {
+        let cmd = clap::Command::new("x").arg(
+            clap::Arg::new("mode")
+                .long("mode")
+                .value_parser(["fast", "slow"]),
+        );
+        let d = error_of(cmd, &["x", "--mode", "medium"]);
+        assert_eq!(d.code.id, "FG1001");
+        assert!(d.cause.contains("medium"), "{}", d.cause);
+        assert!(
+            d.notes.iter().any(|n| n.contains("fast, slow")),
+            "{:?}",
+            d.notes
+        );
+    }
+
+    #[test]
+    fn a_missing_argument_is_named_in_the_notes() {
+        let cmd = clap::Command::new("x").arg(clap::Arg::new("name").required(true));
+        let d = error_of(cmd, &["x"]);
+        assert_eq!(d.code.id, "FG1001");
+        assert!(
+            d.notes.iter().any(|n| n.contains("<name>")),
+            "{:?}",
+            d.notes
+        );
+    }
+
+    #[test]
+    fn an_extra_operand_is_usage_and_a_bad_flag_is_unknown_flag() {
+        let cmd = || clap::Command::new("x").arg(clap::Arg::new("one"));
+        let d = error_of(cmd(), &["x", "a", "b"]);
+        assert_eq!(d.code.id, "FG1001");
+        assert!(d.cause.contains("`b` is extra"), "{}", d.cause);
+        assert_eq!(error_of(cmd(), &["x", "--nope"]).code.id, "FG1003");
     }
 
     #[test]

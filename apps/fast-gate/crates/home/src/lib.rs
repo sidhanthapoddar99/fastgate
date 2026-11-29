@@ -12,7 +12,7 @@ mod version;
 
 pub use home::Home;
 pub use layout::{Area, Kind, VERSION_FILE};
-pub use locate::{DEFAULT_DIR, HOME_ENV, Located, Source, locate, locate_from};
+pub use locate::{DEFAULT_DIR, DEFAULT_TEXT, HOME_ENV, Located, Source, locate, locate_from};
 pub use project::ProjectId;
 pub use status::{Entry, State, Status, status};
 pub use store::Store;
