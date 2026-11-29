@@ -99,21 +99,21 @@ fn check_stability(
     evidence: &mut Evidence,
 ) {
     for ((path, before), after) in files.iter().zip(previous).zip(inventory(root, files)) {
-        if let Ok(before) = before {
-            if after.as_ref().ok() != Some(before) {
-                evidence.problem(Diagnostic::error(
-                    &code::INPUT_CHANGED,
-                    format!("`{path}` changed while scanning test code"),
-                ));
-                return;
-            }
+        if let Ok(before) = before
+            && after.as_ref().ok() != Some(before)
+        {
+            evidence.problem(Diagnostic::error(
+                &code::INPUT_CHANGED,
+                format!("`{path}` changed while scanning test code"),
+            ));
+            return;
         }
     }
     let after = input::directories(root, files);
-    if let Ok(before) = dirs {
-        if after.as_ref().ok() == Some(&before) {
-            return;
-        }
+    if let Ok(before) = dirs
+        && after.as_ref().ok() == Some(&before)
+    {
+        return;
     }
     evidence.problem(Diagnostic::error(
         &code::INPUT_CHANGED,

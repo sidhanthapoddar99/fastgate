@@ -96,11 +96,9 @@ fn kill(pid: Pid) -> io::Result<()> {
 
 /// Hold the leader's ID even when cleanup needs longer than the synchronous grace period.
 pub(super) fn finish(group: Group, child: Child, stopped: bool) -> io::Result<Option<i32>> {
-    if stopped {
-        if let Err(e) = group.shutdown(super::GRACE) {
-            defer(group, child);
-            return Err(e);
-        }
+    if stopped && let Err(e) = group.shutdown(super::GRACE) {
+        defer(group, child);
+        return Err(e);
     }
     reap(group, child)
 }

@@ -8,10 +8,10 @@ use std::path::{Component, Path};
 pub fn listed(tool: Tool, stdout: &str, place: Place<'_>) -> Result<Vec<String>, String> {
     let mut files = BTreeSet::new();
     for line in stdout.lines().filter(|line| !line.is_empty()) {
-        if let Some(file) = one(tool, line, place)? {
-            if !files.insert(file) {
-                return Err(format!("{} listed an input more than once", tool.name()));
-            }
+        if let Some(file) = one(tool, line, place)?
+            && !files.insert(file)
+        {
+            return Err(format!("{} listed an input more than once", tool.name()));
         }
     }
     Ok(files.into_iter().collect())
