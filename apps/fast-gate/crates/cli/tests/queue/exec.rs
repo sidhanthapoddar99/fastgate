@@ -541,7 +541,7 @@ fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
     let s = sample();
     let mut outer = s.command()
         .args(["queue", "exec", "--edit", "--run", "parent-reserve", "--memory", "64MiB", "--",
-            "sh", "-c", r#"echo ready; read go || exit 4; exec "$1" queue exec --memory 64MiB -- touch nested-started"#,
+            "sh", "-c", r#"echo ready; read go || exit 4; exec "$1" queue exec --no-wait --memory 64MiB -- touch nested-started"#,
             "fixture", env!("CARGO_BIN_EXE_fast-gate")])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().expect("outer run");
@@ -561,6 +561,14 @@ fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
     doc["kept"]["memory"] = Value::from(u64::MAX);
     std::fs::write(path, serde_json::to_vec(&doc).expect("encoded lease")).expect("change reserve");
     a.release().expect("release admission");
+    let (why, out) = s.json(&["queue", "why", "parent-reserve"]);
+    assert_eq!(code(&out), 0, "{why}");
+    assert!(
+        why["why"][0]["memory_start_block"]
+            .as_str()
+            .is_some_and(|why| why.contains("below the reserve")),
+        "{why}"
+    );
     writeln!(outer.stdin.take().expect("stdin"), "go").expect("release the nested command");
     let out = outer.wait_with_output().expect("wait");
     assert_eq!(code(&out), 3, "{}", stderr(&out));

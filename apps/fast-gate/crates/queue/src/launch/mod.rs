@@ -25,7 +25,8 @@ mod watch;
 
 use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use launcher::launcher;
-pub use watch::Watch;
+pub(crate) use watch::start_block;
+pub use watch::{StartWait, Watch};
 
 use crate::history::Measured;
 use crate::lease::Lease;
@@ -149,6 +150,16 @@ impl Lease {
         argv: &[OsString],
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<Launch> {
+        self.launch_with_memory_wait(argv, StartWait::No, setup)
+    }
+
+    /// Starts the command while allowing a temporary memory block to clear within `wait`.
+    pub fn launch_with_memory_wait(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        setup: impl FnOnce(&mut Command),
+    ) -> fast_gate_diag::Result<Launch> {
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
@@ -162,7 +173,7 @@ impl Lease {
             let _ = std::fs::remove_file(&ack);
             return Ok(Launch::Cancelled);
         }
-        let starter = self.start_launcher(slice.as_ref(), cap, &ack, argv, setup);
+        let starter = self.start_launcher(slice.as_ref(), cap, &ack, argv, wait, setup);
         let (child, warnings) = match starter {
             Ok(launched) => launched,
             Err(d) => {
@@ -193,6 +204,7 @@ impl Lease {
         cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
+        wait: StartWait,
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<(Child, Vec<String>)> {
         let mut warnings = Vec::new();
@@ -209,7 +221,7 @@ impl Lease {
                     .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why))?;
             }
         }
-        let mut cmd = self.command(slice, cap, ack, argv)?;
+        let mut cmd = self.command(slice, cap, ack, argv, wait)?;
         setup(&mut cmd);
         let program = cmd.get_program().to_owned();
         let mut child =
@@ -229,6 +241,7 @@ impl Lease {
         cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
+        wait: StartWait,
     ) -> fast_gate_diag::Result<Command> {
         let cancel = std::path::absolute(self.store.cancel_path(self.run()))
             .map_err(|e| crate::store::io(self.store.root(), "resolved", &e))?;
@@ -242,6 +255,7 @@ impl Lease {
             dir.as_deref(),
             owns,
             self.record().ticket.seq,
+            wait,
         );
         let launcher = launcher_argv(self.launcher.as_deref(), tail, argv)?;
         let mut cmd = match slice {

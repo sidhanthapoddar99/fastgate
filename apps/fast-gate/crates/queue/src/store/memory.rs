@@ -328,17 +328,8 @@ impl Store {
             .max(watch.floor);
         let available = watch.available().map_err(memory_wait)?;
         let pressure = self.start_pressure(std::path::Path::new(crate::machine::MEMORY_PSI))?;
-        if available < reserve {
-            return Err(memory_wait(format!(
-                "available memory is {}, below the reserve of {}",
-                crate::bytes(available),
-                crate::bytes(reserve)
-            )));
-        }
-        if let Some(p) = pressure.filter(|p| *p >= crate::schedule::PRESSURE_STOP) {
-            return Err(memory_wait(format!("memory PSI full avg10 is {p:.2}%")));
-        }
-        Ok(())
+        crate::launch::start_block(available, reserve, pressure)
+            .map_or(Ok(()), |why| Err(memory_wait(why)))
     }
 
     fn start_pressure(&self, file: &std::path::Path) -> Result<Option<f64>> {

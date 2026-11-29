@@ -205,7 +205,8 @@ impl Launcher {
             .check()
             .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
         let started = Instant::now();
-        let child = self.spawn(&full, &env)?;
+        let deadline = cap.and_then(|cap| started.checked_add(cap));
+        let child = self.spawn(&full, &env, deadline)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
         let drained = drain::wait(
@@ -427,7 +428,12 @@ impl Launcher {
         Ok((full, marker, env))
     }
 
-    fn spawn(&self, full: &[String], env: &[(String, String)]) -> fast_gate_diag::Result<Child> {
+    fn spawn(
+        &self,
+        full: &[String],
+        env: &[(String, String)],
+        deadline: Option<Instant>,
+    ) -> fast_gate_diag::Result<Child> {
         let mut cmd = Command::new(&full[0]);
         cmd.args(&full[1..]);
         cmd.current_dir(&self.root)
@@ -437,7 +443,7 @@ impl Launcher {
             .stderr(Stdio::piped())
             .process_group(0);
         if let Some(check) = &self.work_check {
-            check()?;
+            check(deadline)?;
         }
         owned::launch(|| cmd.spawn(), |pid| self.hold_producer(pid))
             .map_err(|e| start_error(&full[0], &e))

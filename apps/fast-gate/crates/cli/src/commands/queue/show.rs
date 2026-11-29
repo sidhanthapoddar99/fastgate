@@ -158,6 +158,8 @@ struct Why<'a> {
     ahead: Vec<&'a RunId>,
     waiting: Option<&'a Waiting>,
     running: Option<&'a Running>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memory_start_block: Option<String>,
 }
 
 pub fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -206,6 +208,7 @@ fn one<'a>(snap: &'a Snapshot, run: &'a RunId) -> Result<Why<'a>, Failure> {
             ahead: vec![],
             waiting: None,
             running: Some(r),
+            memory_start_block: snap.memory_start_block(),
         });
     }
     let Some(w) = snap.waiting.iter().find(|w| &w.run == run) else {
@@ -227,6 +230,7 @@ fn one<'a>(snap: &'a Snapshot, run: &'a RunId) -> Result<Why<'a>, Failure> {
         ahead,
         waiting: Some(w),
         running: None,
+        memory_start_block: None,
     })
 }
 
@@ -239,13 +243,18 @@ fn damaged(run: &str, reason: &str) -> Diagnostic {
 
 fn why_text(w: &Why) -> String {
     if let Some(r) = w.running {
-        return format!(
-            "run {} runs: {} threads and {}, for {}\n",
+        let mut text = format!(
+            "run {} runs: {} threads and {}, for {}",
             w.run,
             r.threads,
             bytes(r.memory),
             duration(r.running_ms)
         );
+        if let Some(why) = &w.memory_start_block {
+            let _ = write!(text, "; new work must wait: {why}");
+        }
+        text.push('\n');
+        return text;
     }
     let Some(wait) = w.waiting else {
         return String::new();

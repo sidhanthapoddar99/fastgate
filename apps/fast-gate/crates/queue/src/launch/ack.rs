@@ -16,6 +16,8 @@ const RECEIPT_POLL: Duration = Duration::from_millis(10);
 /// How the command's start went, the acknowledgement's first line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Start {
+    /// No payload yet. The launcher is waiting within the command's memory deadline.
+    WaitingForMemory,
     /// The command started, as process `pid` with start time `start`.
     Started(u32, u64),
     Cancelled,
@@ -198,11 +200,14 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         None => return Ok(None),
         _ => return Err(format!("{} was not claimed by a launcher", path.display())),
     }
-    let Some(first) = lines.next() else {
-        return Ok(None);
+    let first = match lines.next() {
+        Some("waiting-memory") => lines.next().unwrap_or("waiting-memory"),
+        Some(first) => first,
+        None => return Ok(None),
     };
     let odd = |line: &str| format!("{} holds `{line}`", path.display());
     let start = match first.split_once(' ') {
+        None if first == "waiting-memory" => Start::WaitingForMemory,
         None if first == "cancelled" => Start::Cancelled,
         None if first == "unknown" => Start::Uncertain,
         Some(("failed", why)) => Start::Failed(why.to_owned()),

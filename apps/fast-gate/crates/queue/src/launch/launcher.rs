@@ -14,16 +14,18 @@
 use super::ack::AckFile;
 use super::handoff::{ExecProof, Handoff};
 use super::temp::{self, Owner, TempRun};
-use super::{Watch, ack_name};
+use super::{StartWait, Watch, ack_name};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
 use crate::scope::{HeldUnit, Slice};
-use crate::store::{Stage, Store};
+use crate::store::{Admission, LaunchRecord, Stage, Store};
+use fast_gate_diag::{Diagnostic, codes::queue as code};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// Where the run's processes are, which decides what the launcher signals.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +97,7 @@ pub(super) fn args(
     slice: Option<&Path>,
     own_group: bool,
     seq: u64,
+    wait: StartWait,
 ) -> Vec<OsString> {
     let tree = match (slice, own_group) {
         (Some(dir), _) => Tree::Slice(dir.to_path_buf()),
@@ -108,6 +111,11 @@ pub(super) fn args(
         watch.map_or_else(|| "-".into(), |w| w.meminfo.clone().into_os_string()),
         tree.arg(),
         seq.to_string().into(),
+        match wait {
+            StartWait::No => "-".into(),
+            StartWait::For(cap) => format!("{}:{}", cap.as_secs(), cap.subsec_nanos()).into(),
+            StartWait::Unlimited => "+".into(),
+        },
     ]
 }
 
@@ -118,13 +126,25 @@ pub(super) struct Call {
     pub(super) registration: Registration,
     pub(super) watch: Option<Watch>,
     pub(super) tree: Tree,
+    wait: StartWait,
     executable: Vec<OsString>,
     command: Vec<OsString>,
 }
 
 impl Call {
     fn parse(args: &[OsString]) -> Option<Self> {
-        let [ack, cancel, floor, meminfo, tree, seq, width, rest @ ..] = args else {
+        let [
+            ack,
+            cancel,
+            floor,
+            meminfo,
+            tree,
+            seq,
+            wait,
+            width,
+            rest @ ..,
+        ] = args
+        else {
             return None;
         };
         let width: usize = width.to_str()?.parse().ok()?;
@@ -151,10 +171,26 @@ impl Call {
                 meminfo: meminfo.into(),
             }),
             tree: Tree::parse(tree)?,
+            wait: start_wait(wait.to_str()?)?,
             executable: executable.to_vec(),
             command: command.to_vec(),
         })
     }
+}
+
+fn start_wait(arg: &str) -> Option<StartWait> {
+    Some(match arg {
+        "-" => StartWait::No,
+        "+" => StartWait::Unlimited,
+        cap => {
+            let (seconds, nanos) = cap.split_once(':')?;
+            let nanos = nanos.parse().ok()?;
+            if nanos >= 1_000_000_000 {
+                return None;
+            }
+            StartWait::For(Duration::new(seconds.parse().ok()?, nanos))
+        }
+    })
 }
 
 /// `fast-gate __launch …`: runs the command under watch and returns the launcher's exit: the
@@ -211,7 +247,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         mut child,
         proof,
         resources,
-    } = match call.start(&store, &asked, temp_root.as_deref()) {
+    } = match call.start(&store, &asked, temp_root.as_deref(), &mut ack) {
         Ok(Some(attached)) => attached,
         Ok(None) => {
             let _ = ack.line("cancelled");
@@ -267,45 +303,25 @@ pub(super) struct Resources {
 }
 
 impl Call {
-    /// The final launch decision, including spawn, shares the lock with cancel.
-    /// An unattached launcher has no right to start after its starter's lease lock drops.
+    /// Recheck cancellation, ownership and RAM under one lock on each poll. Keep that
+    /// transaction through spawn only once memory allows the command to start.
     fn start(
         &self,
         store: &Store,
         asked: &AtomicBool,
         temp_root: Option<&Path>,
+        ack: &mut AckFile,
     ) -> Result<Option<Attached>, String> {
-        let a = store.admission().map_err(|d| d.cause)?;
-        store.check_pinned().map_err(|d| d.cause)?;
-        let run = &self.registration.run;
-        if store.cancel_path(run) != self.cancel {
-            return Err("the cancel path does not belong to this registration".into());
-        }
-        let record = store
-            .registered_launch(&self.registration)
-            .map_err(|d| d.cause)?;
-        if store.cancelled(&self.registration).map_err(|d| d.cause)?
-            || asked.load(Ordering::Relaxed)
-        {
+        let check = self.wait.check(
+            || self.check_start(store, asked),
+            || {
+                ack.line("waiting-memory")
+                    .map_err(|e| crate::store::io(&self.ack, "marked as waiting for memory", &e))
+            },
+        );
+        let Some((a, record)) = check.map_err(|d| d.cause)? else {
             return Ok(None);
-        }
-        self.tree.confirm()?;
-        let inherited_watch = if self.tree == Tree::Child {
-            Self::confirm_inherited(&record)?;
-            let parent = store
-                .read_lease(&store.lease_path(run))
-                .map_err(|d| d.cause)?
-                .filter(|lease| lease.ticket.registration() == self.registration)
-                .ok_or("the enclosing lease disappeared")?;
-            Some(Watch::for_lease(&parent))
-        } else {
-            None
         };
-        if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref()) {
-            store
-                .memory_allows_start(&self.registration, watch)
-                .map_err(|d| d.cause)?;
-        }
         let temp = match (&self.tree, temp_root) {
             (Tree::Child, None) => None,
             (tree, Some(root)) => {
@@ -337,6 +353,53 @@ impl Call {
         let attached = self.spawn_payload(Resources { temp, units })?;
         drop(a);
         Ok(Some(attached))
+    }
+
+    fn check_start(
+        &self,
+        store: &Store,
+        asked: &AtomicBool,
+    ) -> fast_gate_diag::Result<Option<(Admission, LaunchRecord)>> {
+        let a = store.admission()?;
+        store.check_pinned()?;
+        let run = &self.registration.run;
+        let fault = |why: String| Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why));
+        if store.cancel_path(run) != self.cancel {
+            return Err(fault(
+                "the cancel path does not belong to this registration".into(),
+            ));
+        }
+        let record = store.registered_launch(&self.registration)?;
+        if store.cancelled(&self.registration)? || asked.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        self.tree.confirm().map_err(fault)?;
+        let inherited_watch = self.inherited_watch(store, &record).map_err(fault)?;
+        if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref())
+            && let Err(fault) = store.memory_allows_start(&self.registration, watch)
+        {
+            a.release()
+                .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
+            return Err(fault);
+        }
+        Ok(Some((a, record)))
+    }
+
+    fn inherited_watch(
+        &self,
+        store: &Store,
+        record: &LaunchRecord,
+    ) -> Result<Option<Watch>, String> {
+        if self.tree != Tree::Child {
+            return Ok(None);
+        }
+        Self::confirm_inherited(record)?;
+        let parent = store
+            .read_lease(&store.lease_path(&self.registration.run))
+            .map_err(|d| d.cause)?
+            .filter(|lease| lease.ticket.registration() == self.registration)
+            .ok_or("the enclosing lease disappeared")?;
+        Ok(Some(Watch::for_lease(&parent)))
     }
 
     fn attach(
@@ -447,6 +510,7 @@ mod tests {
             Some(Path::new("/sys/x")),
             true,
             1,
+            StartWait::No,
         );
         v.extend(["1", "/bin/true", "--", "true"].map(Into::into));
         let call = Call::parse(&v).expect("parses");

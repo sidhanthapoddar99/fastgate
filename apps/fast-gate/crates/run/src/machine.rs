@@ -24,7 +24,7 @@ pub trait Machine {
 }
 
 /// Checks whether the queue can still start work for a held share.
-pub type WorkCheck = std::rc::Rc<dyn Fn() -> fast_gate_diag::Result<()>>;
+pub type WorkCheck = std::rc::Rc<dyn Fn(Option<std::time::Instant>) -> fast_gate_diag::Result<()>>;
 
 /// Pin a unit before allowing work, then read its kill evidence after retirement.
 pub type UnitCheck = Box<dyn FnOnce() -> Result<(), String>>;

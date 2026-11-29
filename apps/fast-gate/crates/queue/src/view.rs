@@ -86,6 +86,15 @@ pub struct Waiting {
 }
 
 impl Snapshot {
+    /// Why a run holding a lease cannot start new work under the current memory reading.
+    pub fn memory_start_block(&self) -> Option<String> {
+        crate::launch::start_block(
+            self.machine.memory_available,
+            self.budget.floor.max(self.budget.reserve_memory),
+            self.machine.memory_full10,
+        )
+    }
+
     /// The machine with no queue in it yet, for a reader that creates nothing.
     pub fn idle(limits: &crate::Limits) -> fast_gate_diag::Result<Self> {
         let probe = crate::Probe::configured();

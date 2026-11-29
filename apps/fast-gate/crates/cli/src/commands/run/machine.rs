@@ -8,6 +8,7 @@ use crate::runview::Picked;
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_home::{Home, ProjectId};
+use fast_gate_queue::launch::StartWait;
 use fast_gate_queue::{Ask, Class, Ended, Launch, Lease, Priority, Queue, Request, RunId, Wait};
 use fast_gate_run::contract::Filter;
 use fast_gate_run::machine::{Machine, Need, Share};
@@ -202,7 +203,13 @@ fn supervised(
         .collect();
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
-    let Launch::Started(started) = lease.launch(&args, |cmd| {
+    let timeout = work
+        .picked
+        .targets
+        .first()
+        .and_then(|name| work.loaded.config.runs.get(name))
+        .map_or(fast_gate_config::DEFAULT_TIMEOUT, |run| run.timeout);
+    let Launch::Started(started) = lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
         cmd.stdout(out);
         if ctx.json {
             cmd.stderr(std::process::Stdio::null());
