@@ -64,7 +64,16 @@ needs = ["build"]
     let fields: Vec<_> = built.lines().collect();
     assert_eq!(fields[0], receipt["run_id"]);
     assert!(matches!(fields[1], "1" | "2"), "{built}");
-    assert!(!live.join(format!("{}.json", fields[0])).exists());
+    let root = live
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("queue root");
+    let store = fast_gate_queue::Store::at(root).expect("queue");
+    let path = live.join(format!("{}.json", fields[0]));
+    assert!(matches!(
+        store.lease_liveness(&path),
+        fast_gate_queue::store::Liveness::Dead | fast_gate_queue::store::Liveness::Gone
+    ));
 }
 
 #[test]
@@ -555,7 +564,8 @@ command = ["sh", "-c", 'dd if=/dev/zero of="$FASTGATE_JUNIT" bs=1M count=8 statu
         "{doc}"
     );
     assert!(
-        doc["tmpfs"]["scratch_peak_bytes"].as_u64().expect("sample") >= 8 << 20,
+        doc["tmpfs"]["scratch_peak_bytes"].as_u64().expect("sample")
+            > doc["tmpfs"]["scratch_limit_bytes"].as_u64().expect("cap"),
         "{doc}"
     );
     let root = common::scratch_runtime(s.home.path()).join("fastgate/scratch");

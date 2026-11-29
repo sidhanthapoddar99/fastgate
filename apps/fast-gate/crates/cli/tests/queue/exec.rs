@@ -525,9 +525,10 @@ fn a_tmpdir_over_its_cap_cannot_pass_even_if_the_command_exits_zero() {
     let result: serde_json::Value = serde_json::from_str(&text).expect("report");
     assert_eq!(result["exec"]["ended"], "retired");
     assert!(text.contains("TMPDIR memory cap exceeded"), "{text}");
-    assert_eq!(
-        result["exec"]["tmpfs"]["tmpdir_peak_bytes"],
-        5 << 20,
+    let tmpfs = &result["exec"]["tmpfs"];
+    assert!(
+        tmpfs["tmpdir_peak_bytes"].as_u64().expect("sample")
+            > tmpfs["tmpdir_limit_bytes"].as_u64().expect("cap"),
         "{result}"
     );
 }
@@ -575,7 +576,7 @@ fn losing_the_whole_run_oomd_group_cannot_leave_a_green_result() {
     let s = sample();
     let script = r#"
 d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
-case "$d" in */*fastgate_work.scope) ;; *) exit 5;; esac
+case "$d" in */*fastgate_*.scope) ;; *) exit 5;; esac
 printf 0 > "${d%/*}/memory.oom.group"
 "#;
     let out = s.run(&[

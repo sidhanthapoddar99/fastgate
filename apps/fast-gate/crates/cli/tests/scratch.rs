@@ -91,7 +91,7 @@ fn recover(guard: &str) {
         .and_then(|name| name.to_str())
         .expect("run ID");
     let launcher_files = s.runtime().join("fastgate/queue/v1/launch");
-    let worker = std::fs::read_dir(launcher_files)
+    let (worker, birth) = std::fs::read_dir(launcher_files)
         .expect("launch acknowledgements")
         .flatten()
         .find_map(|entry| {
@@ -103,17 +103,13 @@ fn recover(guard: &str) {
                 return None;
             }
             let text = std::fs::read_to_string(entry.path()).ok()?;
-            text.lines()
-                .find_map(|line| Some(line.strip_prefix("started ")?.split_once(' ')?.0.to_owned()))
+            text.lines().find_map(|line| {
+                let (pid, start) = line.strip_prefix("started ")?.split_once(' ')?;
+                Some((pid.parse().ok()?, start.parse().ok()?))
+            })
         })
-        .expect("the runner's acknowledged process");
-    assert!(
-        Command::new("kill")
-            .args(["-KILL", &worker])
-            .status()
-            .expect("SIGKILL")
-            .success()
-    );
+        .expect("the runner's acknowledged identity");
+    kill_worker(worker, birth).expect("signal the pinned, acknowledged runner");
     assert!(!child.wait().expect("reap starter").success());
     assert!(
         raw.is_file(),
@@ -143,6 +139,37 @@ fn recover(guard: &str) {
     assert!(active, "{raw:?} did not use stable scratch");
     assert!(!still_alive, "the first producer survived the sweep");
     assert!(!run.exists(), "the next run left {run:?} behind");
+}
+
+fn kill_worker(pid: u32, birth: u64) -> Result<(), String> {
+    use fast_gate_queue::machine::procs;
+    let pinned = procs::pin(pid)?;
+    if !procs::same_process(pid, birth) {
+        return Err(format!("process {pid} has a different start time"));
+    }
+    rustix::process::pidfd_send_signal(&pinned, rustix::process::Signal::KILL)
+        .map_err(|e| format!("could not signal the pinned worker: {e}"))
+}
+
+#[test]
+fn the_recovery_fixture_refuses_to_kill_a_pid_with_a_different_start_time() {
+    use fast_gate_queue::machine::procs;
+    let mut child = Command::new("sleep")
+        .arg("15")
+        .spawn()
+        .expect("owned fixture");
+    let pid = child.id();
+    let birth = procs::start_of(pid).expect("start time");
+    let result = kill_worker(pid, birth + 1);
+    let survived = child.try_wait().expect("observe child").is_none();
+    let _ = child.kill();
+    child.wait().expect("reap fixture");
+    assert!(
+        result
+            .expect_err("wrong birth")
+            .contains("different start time")
+    );
+    assert!(survived);
 }
 
 #[test]
