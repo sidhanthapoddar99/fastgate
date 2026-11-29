@@ -248,7 +248,7 @@ fn user_command(program: &str) -> Command {
 /// [`user_command`] replaced it for systemd.
 fn keep_runtime(cmd: &mut Command) {
     if let Some(own) = std::env::var_os("XDG_RUNTIME_DIR")
-        && PathBuf::from(&own) != manager_dir()
+        && Path::new(&own) != manager_dir()
     {
         let mut set = OsString::from("--setenv=XDG_RUNTIME_DIR=");
         set.push(own);
