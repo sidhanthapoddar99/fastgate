@@ -208,8 +208,7 @@ mod tests {
         let id = child.id();
         let group = Group::new(&child);
         let job = try_start((group, child), |_| Err(io::Error::other("thread limit")))
-            .err()
-            .expect("caller still owns the group");
+            .expect_err("caller still owns the group");
         assert_eq!(job.1.id(), id);
         assert_eq!(reap(job.0, job.1).expect("wait"), Some(0));
     }
