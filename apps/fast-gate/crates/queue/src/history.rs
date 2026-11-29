@@ -33,16 +33,18 @@ pub struct Measured {
 struct Peaks {
     format: u32,
     /// Each run as it was written, so a field this version does not know is kept.
-    runs: Vec<Value>,
+    runs: Vec<Sample>,
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
 
-impl Peaks {
-    fn measured(&self) -> Vec<Measured> {
-        let each = |v: &Value| serde_json::from_value(v.clone()).ok();
-        self.runs.iter().filter_map(each).collect()
-    }
+/// Validate the v1 fields even when a writer has added fields we need to preserve.
+#[derive(Debug, Serialize, Deserialize)]
+struct Sample {
+    #[serde(flatten)]
+    measured: Measured,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
 }
 
 /// What the history says about a target's next run.
@@ -71,8 +73,10 @@ impl Store {
         let _lock = lock(&path.with_extension("lock"))?;
         let mut peaks = read(&path)?.unwrap_or_default();
         peaks.format = FORMAT;
-        let new = serde_json::to_value(m).map_err(|e| io(&path, "written", &e.into()))?;
-        peaks.runs.push(new);
+        peaks.runs.push(Sample {
+            measured: m,
+            rest: Map::new(),
+        });
         let excess = peaks.runs.len().saturating_sub(KEEP);
         peaks.runs.drain(..excess);
         let tmp = temp_beside(&path);
@@ -90,7 +94,10 @@ impl Store {
         class: Class,
     ) -> fast_gate_diag::Result<Option<Estimate>> {
         let peaks = read(&self.peaks_file(project, target, class))?;
-        Ok(peaks.and_then(|p| estimate(&p.measured())))
+        Ok(peaks.and_then(|p| {
+            let samples: Vec<_> = p.runs.into_iter().map(|s| s.measured).collect();
+            estimate(&samples)
+        }))
     }
 
     fn peaks_file(&self, project: &str, target: &str, class: Class) -> PathBuf {
@@ -155,7 +162,10 @@ fn read(path: &Path) -> fast_gate_diag::Result<Option<Peaks>> {
 pub fn estimate(runs: &[Measured]) -> Option<Estimate> {
     let top = runs.iter().map(|m| m.peak).max()?;
     let mib = 1u64 << 20;
-    let memory = (top + top / 4).div_ceil(mib) * mib;
+    let memory = top
+        .saturating_add(top / 4)
+        .div_ceil(mib)
+        .saturating_mul(mib);
     let mut walls: Vec<u64> = runs.iter().map(|m| m.wall_ms).collect();
     walls.sort_unstable();
     Some(Estimate {
@@ -196,6 +206,22 @@ mod tests {
             cpu_usec: None,
             wall_ms,
         }
+    }
+
+    #[test]
+    fn an_invalid_sample_is_neither_skipped_nor_overwritten() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let path = store.peaks_file("p", "t", Class::Edit);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("history dir");
+        let text = br#"{"format":1,"runs":[{"at_ms":1,"peak":"bad","wall_ms":3}]}"#;
+        std::fs::write(&path, text).expect("damaged sample");
+        let d = store
+            .estimate("p", "t", Class::Edit)
+            .expect_err("invalid v1 sample");
+        assert_eq!(d.code.id, code::UNREADABLE_ENTRY.id);
+        assert!(store.record_run("p", "t", Class::Edit, m(2, 3)).is_err());
+        assert_eq!(std::fs::read(path).expect("history"), text);
     }
 
     #[test]
@@ -257,8 +283,8 @@ mod tests {
         let peaks = read(&store.peaks_file("p", "t", Class::Suite))
             .expect("reads")
             .expect("peaks");
-        assert_eq!(peaks.measured().len(), 20, "no sample was lost");
-        assert_eq!(peaks.measured().iter().map(|m| m.peak).max(), Some(35));
+        assert_eq!(peaks.runs.len(), 20, "no sample was lost");
+        assert_eq!(peaks.runs.iter().map(|s| s.measured.peak).max(), Some(35));
     }
 
     #[test]
@@ -323,7 +349,7 @@ mod tests {
             let peaks = read(&store.peaks_file("p", &format!("t{t}"), Class::Suite))
                 .expect("reads")
                 .expect("peaks");
-            let mine: Vec<u64> = peaks.measured().iter().map(|m| m.peak).collect();
+            let mine: Vec<u64> = peaks.runs.iter().map(|s| s.measured.peak).collect();
             assert_eq!(
                 mine,
                 vec![t + 1; KEEP],

@@ -123,6 +123,11 @@ impl Lease {
                 ));
             }
         }
+        if let (Some(slice), Some(bytes)) = (&slice, cap) {
+            slice
+                .cap(bytes)
+                .map_err(|why| Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why)))?;
+        }
         // `+` is in no run ID, so the run's name is what comes before it.
         let name = format!("{run}+{:x}-{:x}.ack", std::process::id(), now_ms());
         let ack = store.dir("launch").join(name);

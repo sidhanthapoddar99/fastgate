@@ -1,13 +1,11 @@
 //! The room left on the machine for new runs, and whether one ask fits in it.
 //!
 //! Two ledgers, and an ask must fit both:
-//! - fast-gate's own: what its leases hold, against the budget the reserve leaves. Work outside
-//!   fast-gate first uses the reserve; once it needs more than the reserve, the budget shrinks by
-//!   the excess, so a browser or another agent shrinks what is admitted. Outside CPU is measured
-//!   over the last few seconds, as the sampler sets it.
-//! - the live floor: available memory now, less what granted runs have not taken yet, must stay
-//!   at or above the floor and the memory reserve after the ask, because the reserve is memory
-//!   that stays free for work outside fast-gate.
+//! - fast-gate's own: what its leases hold against the budget the reserve leaves. Outside CPU
+//!   past the reserve shrinks the thread budget, using the sampler's recent window.
+//! - the live floor: available memory now, less every existing grant, must stay at or above
+//!   the floor and the memory reserve after the ask. Independent usage reads cannot credit a
+//!   grant: the kernel may already have returned those bytes to available memory.
 
 use super::{Live, Reason};
 use crate::machine::Machine;
@@ -25,7 +23,7 @@ pub struct Room {
     /// Threads left after fast-gate's leases alone.
     ledger_threads: i64,
     memory: i64,
-    /// Available memory now, less grants not yet taken up.
+    /// Available memory now, less outstanding grants.
     live: i64,
     floor: i64,
     lane_threads: i64,
@@ -54,23 +52,18 @@ impl Room {
             .iter()
             .map(|l| i64::from(l.lease.grant.threads))
             .sum();
-        let measured: i64 = leases.iter().filter_map(|l| l.memory_now).map(as_i64).sum();
-        let held_memory: i64 = leases.iter().map(Live::charged).map(as_i64).sum();
-        let unstarted: i64 = leases.iter().map(Live::unstarted).map(as_i64).sum();
+        let held_memory = leases
+            .iter()
+            .map(Live::charged)
+            .map(as_i64)
+            .fold(0_i64, i64::saturating_add);
         let others_threads = others_threads(machine, leases);
-        let in_use = as_i64(
-            machine
-                .memory_total
-                .saturating_sub(machine.memory_available),
-        );
-        let others_memory = (in_use - measured).max(0);
         let over_threads = (others_threads - i64::from(budget.reserve_threads)).max(0);
-        let over_memory = (others_memory - as_i64(budget.reserve_memory)).max(0);
         let mut room = Self {
             threads: i64::from(budget.threads) - held_threads - over_threads,
             ledger_threads: i64::from(budget.threads) - held_threads,
-            memory: as_i64(budget.memory) - held_memory - over_memory,
-            live: as_i64(machine.memory_available) - unstarted,
+            memory: as_i64(budget.memory) - held_memory,
+            live: as_i64(machine.memory_available) - held_memory,
             floor: as_i64(budget.floor.max(budget.reserve_memory)),
             lane_threads: i64::from(budget.lane_threads),
             lane_total: i64::from(budget.lane_threads),
@@ -272,8 +265,8 @@ impl Room {
         Ok(())
     }
 
-    /// Takes a grant out of the room. A new grant also counts against the live floor; a lease
-    /// already running is counted there by its measured use.
+    /// Takes a grant out of the room. Existing grants were already charged against both ledgers
+    /// when this room was made.
     pub fn take(&mut self, t: &Ticket, threads: u32, memory: u64, new: bool) {
         self.busy = true;
         if t.ask.alone {

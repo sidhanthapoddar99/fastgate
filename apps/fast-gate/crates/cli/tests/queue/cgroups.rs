@@ -1,4 +1,4 @@
-//! A caller under a cgroup limit: its run's scope is capped at the run's own grant, and a limit
+//! A caller under a cgroup limit: its run's slice is capped at the run's own grant, and a limit
 //! lowered below a waiting run's ask ends the wait.
 
 use crate::common::{Sample, stderr};
@@ -20,23 +20,29 @@ impl Capped {
     /// `fast-gate args` inside this scope, under `max`, with the sample's environment.
     fn command(&self, s: &Sample, max: &str, args: &[&str]) -> Command {
         let mut cmd = Command::new("systemd-run");
-        cmd.args(["--user", "--scope", "--quiet", "--collect"])
-            .arg(format!("--unit={}", self.0))
-            .args(["-p", &format!("MemoryMax={max}"), "--", "env", "-i"])
-            .arg(format!(
-                "PATH={}",
-                std::env::var("PATH").unwrap_or_default()
-            ))
-            .arg(format!("HOME={}", s.home.path().display()))
-            .arg(format!(
-                "FASTGATE_HOME={}",
-                s.home.path().join("fastgate").display()
-            ))
-            .arg(format!("XDG_RUNTIME_DIR={}", s.runtime().display()))
-            .arg("FASTGATE_PRIVATE_QUEUE=1")
-            .arg(env!("CARGO_BIN_EXE_fast-gate"))
-            .args(args)
-            .current_dir(s.dir.path());
+        cmd.args([
+            "--user",
+            "--scope",
+            "--quiet",
+            "--collect",
+            "--expand-environment=no",
+        ])
+        .arg(format!("--unit={}", self.0))
+        .args(["-p", &format!("MemoryMax={max}"), "--", "env", "-i"])
+        .arg(format!(
+            "PATH={}",
+            std::env::var("PATH").unwrap_or_default()
+        ))
+        .arg(format!("HOME={}", s.home.path().display()))
+        .arg(format!(
+            "FASTGATE_HOME={}",
+            s.home.path().join("fastgate").display()
+        ))
+        .arg(format!("XDG_RUNTIME_DIR={}", s.runtime().display()))
+        .arg("FASTGATE_PRIVATE_QUEUE=1")
+        .arg(env!("CARGO_BIN_EXE_fast-gate"))
+        .args(args)
+        .current_dir(s.dir.path());
         cmd
     }
 
@@ -73,7 +79,7 @@ fn a_run_under_a_callers_limit_gets_a_slice_capped_at_its_own_grant() {
     systemd();
     let s = sample();
     let cap = Capped::new();
-    let line = "d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); echo $d; cat $d/memory.max; \
+    let line = "d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); echo $d; cat $(dirname \"$d\")/memory.max; \
                 sleep 0.3";
     let args = [
         "queue", "exec", "--json", "--edit", "--run", "c", "--memory", "256MiB", "--", "sh", "-c",
@@ -92,7 +98,7 @@ fn a_run_under_a_callers_limit_gets_a_slice_capped_at_its_own_grant() {
     assert_eq!(
         lines[1],
         (256u64 << 20).to_string(),
-        "its scope's limit is its grant, not the caller's room"
+        "its slice enforces the grant across all its scopes"
     );
     assert!(
         doc["exec"]["measured"]["peak"].is_u64(),

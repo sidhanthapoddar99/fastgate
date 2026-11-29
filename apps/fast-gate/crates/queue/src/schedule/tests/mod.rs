@@ -218,12 +218,12 @@ fn grants_not_yet_used_fill_fast_gates_own_ledger() {
     // Enough is available that the reserve stays free; only the ledger stops the ask.
     let m = Machine::fixed(32, 128 * GIB, 128 * GIB);
     let mut held = live(suite("x", "q", 0), 4);
-    held.lease.grant.memory = 100 * GIB;
+    held.lease.grant.memory = 96 * GIB;
     held.memory_now = Some(10 * GIB);
     let p = run(
         &m,
         &[held],
-        vec![ticket("a", "p", Class::Edit, (1, 1), 4, 0)],
+        vec![ticket("a", "p", Class::Suite, (1, 1), 4, 0)],
     );
     assert!(matches!(reason(&p, "a"), Reason::Memory { .. }));
 }

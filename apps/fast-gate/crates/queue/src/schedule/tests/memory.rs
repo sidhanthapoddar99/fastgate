@@ -50,14 +50,15 @@ fn a_running_lease_under_a_cgroup_counts_against_its_limit() {
     inside.lease.ticket.bounds = vec![PathBuf::from(CG)];
     inside.memory_now = Some(GIB);
     inside.slice = Some(PathBuf::from(CG).join("app-fastgate_x.slice"));
-    // The cgroup counts the 1 GiB the lease uses; the 5 GiB it has not taken up yet are spent too.
+    // The two measurements are independent. Keep the whole grant charged even when use is
+    // visible in both readings.
     let w = || under(ticket("a", "q", Class::Edit, (1, 1), 3, 0), 8, 1);
     let p = plan_at(&[inside.clone()], &[w()], 1_000);
     assert_eq!(
         reason(&p, "a"),
         Reason::Cgroup {
             need: 3 * GIB,
-            room: 2 * GIB
+            room: GIB
         }
     );
     // A lease whose slice sits outside the cgroup counts whole: the cgroup sees none of it.
@@ -73,6 +74,38 @@ fn a_running_lease_under_a_cgroup_counts_against_its_limit() {
             room: 2 * GIB
         }
     );
+}
+
+#[test]
+fn old_run_usage_cannot_credit_new_ancestor_room() {
+    let mut inside = live(ticket("x", "p", Class::Edit, (1, 1), 6, 0), 1);
+    inside.lease.ticket.bounds = vec![PathBuf::from(CG)];
+    inside.memory_now = Some(6 * GIB);
+    inside.slice = Some(PathBuf::from(CG).join("app-fastgate_x.slice"));
+    // Six GiB were seen in the run, then it freed all of them before the ancestor read.
+    let w = under(ticket("a", "q", Class::Edit, (1, 1), 6, 1), 8, 0);
+    let p = plan_at(&[inside], &[w], 1_000);
+    assert_eq!(
+        reason(&p, "a"),
+        Reason::Cgroup {
+            need: 6 * GIB,
+            room: 2 * GIB
+        }
+    );
+}
+
+#[test]
+fn old_run_usage_cannot_credit_a_new_host_read() {
+    let m = Machine::fixed(32, 128 * GIB, 42 * GIB);
+    let mut live = live(suite("x", "q", 0), 4);
+    live.lease.grant.memory = 16 * GIB;
+    live.memory_now = Some(16 * GIB);
+    let p = run(
+        &m,
+        &[live],
+        vec![ticket("a", "p", Class::Edit, (1, 1), 16, 0)],
+    );
+    assert!(matches!(reason(&p, "a"), Reason::Floor { .. }), "{p:?}");
 }
 
 #[test]

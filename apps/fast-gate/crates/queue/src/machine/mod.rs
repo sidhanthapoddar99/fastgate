@@ -131,10 +131,10 @@ pub struct Usage {
 /// Reads the usage of the cgroup at `dir`.
 pub fn usage(dir: &Path) -> Option<Usage> {
     let current = parse::count(&crate::bounded_io::text(&dir.join("memory.current")).ok()?)?;
-    let inactive = crate::bounded_io::text(&dir.join("memory.stat"))
-        .ok()
-        .and_then(|t| parse::keyed(&t, "inactive_file"))
-        .unwrap_or(0);
+    let inactive = parse::keyed(
+        &crate::bounded_io::text(&dir.join("memory.stat")).ok()?,
+        "inactive_file",
+    )?;
     let memory = current.saturating_sub(inactive);
     let peak = crate::bounded_io::text(&dir.join("memory.peak"))
         .ok()
@@ -163,6 +163,21 @@ pub(crate) fn unreadable(file: &Path, why: &str) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_memory_sample_needs_both_current_and_reclaimable_cache() {
+        let dir = tempfile::tempdir().expect("temp");
+        let current = dir.path().join("memory.current");
+        let stat = dir.path().join("memory.stat");
+        std::fs::write(&current, "1234").expect("current");
+        assert!(usage(dir.path()).is_none());
+        std::fs::write(&stat, "file 100").expect("incomplete cache stats");
+        assert!(usage(dir.path()).is_none());
+        std::fs::write(&stat, "inactive_file 100").expect("complete cache stats");
+        assert_eq!(usage(dir.path()).expect("sample").memory, 1134);
+        std::fs::remove_file(current).expect("gone");
+        assert!(usage(dir.path()).is_none());
+    }
 
     #[test]
     fn this_machine_probes() {

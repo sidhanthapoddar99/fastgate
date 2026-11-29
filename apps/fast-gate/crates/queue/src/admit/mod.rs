@@ -12,7 +12,7 @@ pub use plan::plan;
 use crate::lease::{self, Lease};
 use crate::machine::{self, Machine};
 use crate::model::{self, Ask, Cap, Class, Grant, Limits, Priority, RunId, Ticket, Who, now_ms};
-use crate::schedule::{self, Bound, HoldBy, Plan, Reason, Verdict, Waiter};
+use crate::schedule::{self, Bound, HoldBy, Plan, Verdict, Waiter};
 use crate::store::{Admission, Scan, Store, TicketFile};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use std::path::PathBuf;

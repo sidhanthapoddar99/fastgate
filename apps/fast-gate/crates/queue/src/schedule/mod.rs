@@ -17,7 +17,7 @@ use crate::model::{Budget, Cap, Class, Lease, RunId, Ticket};
 use room::Room;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use walk::{Walk, spent_under};
 
 /// A lease that is alive, with what its cgroup measures now when it names one.
@@ -40,26 +40,6 @@ impl Live {
     /// What the lease counts for in fast-gate's ledger: its grant, or more if it uses more.
     pub fn charged(&self) -> u64 {
         self.lease.grant.memory.max(self.memory_now.unwrap_or(0))
-    }
-
-    /// The part of its grant the run has not taken up yet, which available memory does not show.
-    /// Unmeasured, the whole grant counts until the run ends: nothing shows how much of it the
-    /// run has taken, and counting it twice only makes the next run wait.
-    pub fn unstarted(&self) -> u64 {
-        match self.memory_now {
-            Some(now) => self.lease.grant.memory.saturating_sub(now),
-            None => self.lease.grant.memory,
-        }
-    }
-
-    /// What the lease counts for against the limit of the cgroup at `bound`: what it has not
-    /// taken up yet when its slice is inside that cgroup, which counts the rest; all it is charged
-    /// when its slice sits outside, where the cgroup counts none of it.
-    pub fn charged_under(&self, bound: &Path) -> u64 {
-        match &self.slice {
-            Some(slice) if !slice.starts_with(bound) => self.charged(),
-            _ => self.unstarted(),
-        }
     }
 }
 

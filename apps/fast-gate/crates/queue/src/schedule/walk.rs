@@ -21,8 +21,8 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
         let sum = leases
             .iter()
             .filter(under)
-            .map(|l| l.charged_under(&b.dir))
-            .sum();
+            .map(Live::charged)
+            .fold(0_u64, u64::saturating_add);
         spent.insert(b.dir.clone(), sum);
     }
     spent

@@ -115,6 +115,33 @@ impl Slice {
         )
     }
 
+    /// Enforce a capped caller's grant on the whole run slice before any work starts.
+    pub(crate) fn cap(&self, bytes: u64) -> Result<(), String> {
+        let dir = self.dir();
+        let property = format!("MemoryMax={bytes}");
+        if !quiet(user_command("systemctl").args([
+            "--user",
+            "set-property",
+            "--runtime",
+            &self.name,
+            &property,
+            "MemorySwapMax=0",
+        ])) {
+            return Err(format!(
+                "systemd did not cap {} at {bytes} bytes",
+                self.name
+            ));
+        }
+        let path = dir.join("memory.max");
+        let text = crate::bounded_io::text(&path)
+            .map_err(|e| format!("{} could not be read: {e}", path.display()))?;
+        let actual = text.trim().parse::<u64>().ok();
+        if actual.is_some_and(|n| n <= bytes && n > 0) {
+            return Ok(());
+        }
+        Err(format!("{} does not enforce {property}", self.name))
+    }
+
     /// Stops the slice, waiting for it, removes its cgroup, and drops the weight given to it. Read
     /// its usage first.
     pub fn stop(&self) {
