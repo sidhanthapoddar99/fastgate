@@ -93,10 +93,19 @@ pub enum Why {
         rule: RuleRef,
         owner: Option<String>,
     },
+    /// An input cannot be compared with a previous run, so its consumers must run.
+    UnverifiedInput,
     /// No change set was given: the full run is every default target.
     FullRun,
     /// The target is a check unit that follows `name`, which the changes selected or reached.
     Follows { name: String },
+}
+
+/// A path or input label with no earlier state and the targets that consume it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnverifiedInput {
+    pub label: String,
+    pub targets: BTreeSet<String>,
 }
 
 /// One reason: a changed path, when there is one, and why it led here.

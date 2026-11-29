@@ -199,6 +199,7 @@
             "outside-root",
             "no-target-reached",
             "full-run",
+            "unverified-input",
             "follows"
           ]
         },
