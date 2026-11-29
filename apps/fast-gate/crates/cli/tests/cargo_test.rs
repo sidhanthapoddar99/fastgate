@@ -1,0 +1,188 @@
+//! Real Cargo, libtest and rustdoc through the guarded runner.
+
+mod common;
+
+use common::{Sample, code, fixture, stdout};
+use serde_json::Value;
+use std::fs;
+
+const CONFIG: &str = "[target.rust]\nrunner = 'cargo-test'\n";
+
+fn project() -> Sample {
+    let sample = Sample::new();
+    let folder = sample.dir.path();
+    for child in ["src", "tests"] {
+        fs::create_dir(folder.join(child)).expect("source folder");
+    }
+    fs::write(folder.join("fast-gate.toml"), CONFIG).expect("config");
+    fs::write(
+        folder.join("Cargo.toml"),
+        "[package]\nname = 'cargo-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
+    )
+    .expect("manifest");
+    fs::write(
+        folder.join("build.rs"),
+        r#"fn main() {
+    println!("cargo:rerun-if-env-changed=RUSTC_BOOTSTRAP");
+    assert!(std::env::var_os("RUSTC_BOOTSTRAP").is_none());
+}
+"#,
+    )
+    .expect("build script");
+    fs::write(folder.join("src/lib.rs"), LIB).expect("library");
+    fs::write(
+        folder.join("src/main.rs"),
+        r#"
+fn main() {}
+#[test]
+fn duplicate() {
+    assert!(std::env::var_os("FIXTURE_BIN_FAIL").is_none(), "wrong test binary ran");
+}
+"#,
+    )
+    .expect("binary");
+    fs::write(
+        folder.join("tests/integration.rs"),
+        "#[test]\nfn outside() {}\n",
+    )
+    .expect("integration");
+    sample
+}
+
+const LIB: &str = r#"
+/// A documentation test.
+///
+/// ```
+/// assert_eq!(4, 2 + 2);
+/// ```
+///
+/// ```compile_fail
+/// let invalid: u32 = "text";
+/// ```
+pub fn doc() {}
+
+#[test]
+fn duplicate() {}
+
+#[test]
+#[ignore]
+fn ignored_case() {}
+"#;
+
+fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
+    let command = ["run", "rust", "--json"]
+        .into_iter()
+        .chain(args.iter().copied())
+        .collect::<Vec<_>>();
+    let out = fixture::run(
+        sample.dir.path(),
+        &sample.home.path().join("fastgate"),
+        &command,
+        env,
+    );
+    let doc =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|err| panic!("{err}: {}", stdout(&out)));
+    (doc, code(&out))
+}
+
+#[test]
+fn cargo_runs_binary_and_documentation_tests_with_stable_ids_and_counts() {
+    let sample = project();
+    let (doc, exit) = run(&sample, &[], &[("RUSTC_BOOTSTRAP", "0")]);
+    assert_eq!(exit, 0, "{doc}");
+    let target = &doc["targets"][0]["cases"];
+    assert_eq!(
+        (target["passed"].as_u64(), target["skipped"].as_u64()),
+        (Some(5), Some(1)),
+        "{doc}"
+    );
+    let out = fixture::run(
+        sample.dir.path(),
+        &sample.home.path().join("fastgate"),
+        &["times", "rust", "--slowest", "20", "--json"],
+        &[],
+    );
+    let times: Value = serde_json::from_slice(&out.stdout).expect("history");
+    let cases = times["cases"].as_array().expect("case rows");
+    for id in [
+        "cargo-fixture duplicate",
+        "cargo-fixture::bin/cargo-fixture duplicate",
+        "cargo-fixture::integration outside",
+    ] {
+        assert!(cases.iter().any(|c| c["case_id"] == id), "{times}");
+    }
+    assert_eq!(
+        cases
+            .iter()
+            .filter(|r| r["case_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("cargo-fixture::doctest src/lib.rs - doc")))
+            .count(),
+        2,
+        "{times}"
+    );
+}
+
+#[test]
+fn one_case_runs_in_only_its_binary_and_a_miss_names_nearby_cases() {
+    let sample = project();
+    let (doc, exit) = run(
+        &sample,
+        &["--case", "cargo-fixture duplicate"],
+        &[("FIXTURE_BIN_FAIL", "1")],
+    );
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["targets"][0]["cases"]["passed"], 1, "{doc}");
+    let (doc, exit) = run(&sample, &["--filter", "outsside"], &[]);
+    assert_eq!(exit, 2, "{doc}");
+    assert!(doc.to_string().contains("integration outside"), "{doc}");
+}
+
+#[test]
+fn ignored_only_and_reported_failures_use_the_common_verdict() {
+    let sample = project();
+    let config = sample.dir.path().join("fast-gate.toml");
+    fs::write(&config, format!("{CONFIG}run-ignored = 'only'\n")).expect("ignore policy");
+    let (doc, exit) = run(&sample, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["targets"][0]["cases"]["passed"], 1);
+    fs::write(config, CONFIG).expect("restore normal selection");
+    let (doc, exit) = run(
+        &sample,
+        &["--filter", "duplicate"],
+        &[("FIXTURE_BIN_FAIL", "1")],
+    );
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(
+        doc["failures"][0]["case"],
+        "cargo-fixture::bin/cargo-fixture duplicate"
+    );
+}
+
+#[test]
+fn an_early_exit_with_status_zero_leaves_the_selected_cases_unrun() {
+    let sample = project();
+    fs::write(
+        sample.dir.path().join("src/lib.rs"),
+        "#[test]\nfn a_short() { std::process::exit(0); }\n#[test]\nfn b_missing() {}\n",
+    )
+    .expect("tests");
+    fs::write(
+        sample.dir.path().join("fast-gate.toml"),
+        format!("{CONFIG}threads = 1\nlib = true\n"),
+    )
+    .expect("config");
+    let (doc, exit) = run(&sample, &[], &[]);
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(doc["cases"]["selected"], 2, "{doc}");
+    assert_eq!(doc["cases"]["not_run"], 2, "{doc}");
+}
+
+#[test]
+fn a_compiler_build_failure_is_red() {
+    let sample = project();
+    fs::write(sample.dir.path().join("src/lib.rs"), "invalid Rust code").expect("bad source");
+    let (doc, exit) = run(&sample, &[], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert!(doc.to_string().contains("Cargo's build failed"), "{doc}");
+}

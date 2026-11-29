@@ -4,6 +4,7 @@
 
 use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted};
 use crate::CaseId;
+use crate::cargo_test::CargoTestRunner;
 use crate::command::CommandRunner;
 use crate::contract::{Filter, RunCtx};
 use crate::driver::{self, Driven, Event};
@@ -154,6 +155,8 @@ fn drive(
 ) -> Driven {
     if let Some(r) = NextestRunner::of(&ctx.run.kind) {
         driver::drive(&r.scheduled(schedule), ctx, filter, phase, progress)
+    } else if let Some(r) = CargoTestRunner::of(&ctx.run.kind) {
+        driver::drive(&r, ctx, filter, phase, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
         driver::drive(&r, ctx, filter, phase, progress)
     } else {

@@ -1,0 +1,163 @@
+//! Keep Cargo in charge of running tests while enabling JSON only inside the harnesses.
+
+use super::trace::Program;
+use crate::contract::RunCtx;
+use crate::folder::Folder;
+use fast_gate_diag::{Diagnostic, codes::run as code};
+use serde_json::json;
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::os::unix::process::CommandExt;
+use std::process::{Command, ExitCode};
+
+const INTERNAL: &str = "__fastgate-libtest";
+const PICK: &str = "FASTGATE_LIBTEST_PICK";
+const RUSTDOC: &str = "FASTGATE_LIBTEST_RUSTDOC";
+const DOCTEST: &str = "FASTGATE_LIBTEST_IN_RUSTDOC";
+
+/// Both wrappers re-enter fast-gate so paths and identifiers can be JSON-escaped before exec.
+pub fn dispatch() -> Option<ExitCode> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next()?.as_os_str() != INTERNAL {
+        return None;
+    }
+    let result = match args
+        .next()
+        .and_then(|role| role.into_string().ok())
+        .as_deref()
+    {
+        Some("binary") => binary(args.collect()),
+        Some("rustdoc") => rustdoc(args.collect()),
+        _ => Err(io::Error::other("missing libtest wrapper role")),
+    };
+    Some(match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("fast-gate libtest wrapper: {err}");
+            ExitCode::from(125)
+        }
+    })
+}
+
+fn binary(mut args: Vec<OsString>) -> io::Result<()> {
+    if args.is_empty() {
+        return Err(io::Error::other("Cargo passed no test binary"));
+    }
+    let path = args.remove(0);
+    // Cargo also gives its runner to rustdoc's inner test executables. Their results belong
+    // to the surrounding rustdoc marker, with the same package and selection.
+    if std::env::var_os(DOCTEST).is_some() {
+        return Err(Command::new(path).args(args).exec());
+    }
+    let id = path
+        .to_str()
+        .ok_or_else(|| io::Error::other("the test binary path is not UTF-8"))?;
+    let selected = selected(&Program::Binary(id.to_owned()))?;
+    marker(json!({"fast_gate_binary": id, "selected": selected}))?;
+    if selected {
+        return Err(Command::new(path)
+            .args(args)
+            .env("RUSTC_BOOTSTRAP", "1")
+            .exec());
+    }
+    Ok(())
+}
+
+fn rustdoc(args: Vec<OsString>) -> io::Result<()> {
+    let rustdoc = std::env::var_os(RUSTDOC).unwrap_or_else(|| "rustdoc".into());
+    let mut cmd = Command::new(rustdoc);
+    cmd.args(&args);
+    if args.iter().any(|arg| arg == "--test") {
+        let package = std::env::var("CARGO_PKG_NAME")
+            .map_err(|_| io::Error::other("Cargo named no package for its doctests"))?;
+        let selected = selected(&Program::Doc(package.clone()))?;
+        marker(json!({"fast_gate_doctests": package, "selected": selected}))?;
+        if !selected {
+            return Ok(());
+        }
+        cmd.env("RUSTC_BOOTSTRAP", "1").env(DOCTEST, "1");
+    }
+    Err(cmd.exec())
+}
+
+fn selected(program: &Program) -> io::Result<bool> {
+    let value = std::env::var(PICK).map_err(io::Error::other)?;
+    let pick: Option<Program> = serde_json::from_str(&value).map_err(io::Error::other)?;
+    Ok(pick.as_ref().is_none_or(|pick| pick == program))
+}
+
+fn marker(value: serde_json::Value) -> io::Result<()> {
+    writeln!(io::stdout().lock(), "{value}")
+}
+
+pub(super) fn command(
+    ctx: &RunCtx<'_>,
+    folder: &Folder,
+    mut cargo: Vec<String>,
+    harness: Vec<String>,
+    pick: Option<&Program>,
+) -> fast_gate_diag::Result<Vec<String>> {
+    let error = |why: &str| {
+        Box::new(Diagnostic::error(
+            &code::CANNOT_START,
+            format!("target `{}`: {why}", ctx.target),
+        ))
+    };
+    let exe = std::env::current_exe().map_err(|e| error(&e.to_string()))?;
+    let exe = exe
+        .to_str()
+        .ok_or_else(|| error("fast-gate's path is not UTF-8"))?;
+    let rustdoc_name = "rustdoc.sh";
+    folder
+        .replace_executable(
+            rustdoc_name,
+            format!("#!/bin/sh\nexec {} {INTERNAL} rustdoc \"$@\"\n", quote(exe)).as_bytes(),
+        )
+        .map_err(|why| error(&why))?;
+    let runner = json!([exe, INTERNAL, "binary"]);
+    cargo.extend([
+        "--config".into(),
+        format!("target.\"cfg(all())\".runner={runner}"),
+        "--".into(),
+    ]);
+    cargo.extend(harness);
+    let rustdoc_path = folder.path().join(rustdoc_name);
+    let script = run_script(
+        &cargo,
+        &rustdoc_path.to_string_lossy(),
+        &serde_json::to_string(&pick).expect("a program is serializable"),
+    );
+    folder
+        .replace("cargo-test.sh", script.as_bytes())
+        .map_err(|why| error(&why))?;
+    Ok(vec![
+        "sh".into(),
+        folder
+            .path()
+            .join("cargo-test.sh")
+            .to_string_lossy()
+            .into_owned(),
+    ])
+}
+
+fn run_script(cargo: &[String], rustdoc: &str, pick: &str) -> String {
+    let cmd = cargo
+        .iter()
+        .map(|arg| quote(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let rustdoc = quote(rustdoc);
+    let pick = quote(pick);
+    format!(
+        "# fast-gate: enable unstable libtest JSON only in the test wrappers.\n\
+         set -eu\nunset RUSTC_BOOTSTRAP {DOCTEST}\n\
+         version=$(cargo --version)\nprintf 'fast-gate-cargo-version %s\\n' \"$version\"\n\
+         export {PICK}={pick}\n\
+         export {RUSTDOC}=\"${{RUSTDOC:-${{CARGO_BUILD_RUSTDOC:-rustdoc}}}}\"\n\
+         export RUSTDOC={rustdoc}\nexec {cmd}\n"
+    )
+}
+
+fn quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
+}

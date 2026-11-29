@@ -77,13 +77,22 @@ impl Folder {
     /// Puts `bytes` at `name` in a new file renamed over the name, so the name is replaced, never
     /// written through.
     pub fn replace(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.replace_mode(name, bytes, 0o600)
+    }
+
+    /// Writes an input script that a producer will execute.
+    pub(crate) fn replace_executable(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.replace_mode(name, bytes, 0o700)
+    }
+
+    fn replace_mode(&self, name: &str, bytes: &[u8], mode: u32) -> Result<(), String> {
         let dir = self.open()?;
         let shown = self.path.join(name);
         let fresh = format!(".{name}.fast-gate-new");
         let _ = unlinkat(&dir, fresh.as_str(), UnlinkatFlags::NoRemoveDir);
         let flags =
             OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        let fd = openat(&dir, fresh.as_str(), flags, Mode::from_bits_truncate(0o600))
+        let fd = openat(&dir, fresh.as_str(), flags, Mode::from_bits_truncate(mode))
             .map_err(|e| format!("{} could not be written: {e}", shown.display()))?;
         let mut file = std::fs::File::from(fd);
         file.write_all(bytes)
