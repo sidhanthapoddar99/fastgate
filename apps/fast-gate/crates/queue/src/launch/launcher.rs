@@ -207,11 +207,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     };
-    let Attached {
-        mut child,
-        _markers,
-        proof,
-    } = match call.start(&store, &asked) {
+    let Attached { mut child, proof } = match call.start(&store, &asked) {
         Ok(Some(attached)) => attached,
         Ok(None) => {
             let _ = ack.line("cancelled");
@@ -256,7 +252,6 @@ pub fn launcher(args: &[OsString]) -> i32 {
 
 struct Attached {
     child: Child,
-    _markers: Option<std::fs::File>,
     proof: ExecProof,
 }
 
@@ -280,7 +275,7 @@ impl Call {
         }
         self.tree.confirm()?;
         if self.tree == Tree::Child {
-            self.confirm_inherited(store, &record)?;
+            Self::confirm_inherited(&record)?;
         } else {
             self.attach(store, &a, record)?;
         }
@@ -334,20 +329,16 @@ impl Call {
 
     fn spawn_payload(&self) -> Result<Attached, String> {
         let handoff = Handoff::prepare(&self.ack).map_err(|e| e.to_string())?;
-        let mut cmd = handoff.command(&self.executable, &self.command);
-        let markers = if self.tree == Tree::Group {
-            let path = crate::machine::group::markers(&self.ack);
-            std::fs::create_dir(&path).map_err(|e| format!("shared marker folder: {e}"))?;
+        let cmd = handoff.command(&self.executable, &self.command);
+        if self.tree == Tree::Group {
+            let path = crate::machine::group::witness_dir(&self.ack);
+            std::fs::create_dir(&path).map_err(|e| format!("group witness folder: {e}"))?;
             let pid = rustix::process::getpid();
             rustix::process::set_child_subreaper(Some(pid))
                 .map_err(|e| format!("the launcher could not adopt orphaned descendants: {e}"))?;
-            let pinned = crate::machine::group::tag_supervisor(&path)
+            crate::machine::group::tag_supervisor()
                 .map_err(|e| format!("the fallback watcher could not identify itself: {e}"))?;
-            cmd.env(crate::machine::group::SHARED_MARKERS, path);
-            Some(pinned)
-        } else {
-            None
-        };
+        }
         let child =
             super::handoff::spawn(cmd, super::handoff::SPAWN_TIMEOUT).map_err(|e| e.to_string())?;
         let proof = match handoff.authorize(child.id()) {
@@ -357,22 +348,14 @@ impl Call {
                 return Err(e.to_string());
             }
         };
-        Ok(Attached {
-            child,
-            _markers: markers,
-            proof,
-        })
+        Ok(Attached { child, proof })
     }
 
-    fn confirm_inherited(
-        &self,
-        store: &Store,
-        record: &crate::store::LaunchRecord,
-    ) -> Result<(), String> {
+    fn confirm_inherited(record: &crate::store::LaunchRecord) -> Result<(), String> {
         if let Some(dir) = &record.slice_dir {
             return Tree::Slice(dir.clone()).confirm();
         }
-        if crate::machine::group::within(store, record)? {
+        if crate::machine::group::within(record)? {
             return Ok(());
         }
         Err("the launcher is outside its enclosing run".into())

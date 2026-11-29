@@ -216,7 +216,7 @@ pub const LEFT_BEHIND: Code = Code {
     explain: "A run's command runs in a systemd slice of its own, and the run's lease lasts while \
 the slice holds a process. When the command exited, processes it started were still running a few \
 seconds later, so fast-gate stopped the slice, which ended them. A server or build daemon meant to \
-outlive one run belongs in fast-gate's shared slice, where no run's end stops it. This is a warning; \
+outlive one run must be started outside fast-gate's process tree. This is a warning; \
 the run's result stands.",
     next: Some("fast-gate queue exec --help"),
 };

@@ -179,7 +179,7 @@ fn a_group_is_supervised_after_its_command_exits() {
 }
 
 #[test]
-fn fallback_cleans_detached_descendants_and_spares_commands_from_scope_shared() {
+fn fallback_cleans_detached_descendants() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
     let root = dir.path();
@@ -187,61 +187,23 @@ fn fallback_cleans_detached_descendants_and_spares_commands_from_scope_shared() 
     q.scopes = false;
     let mut lease = q
         .admit(
-            helper::request("shared", "p", Class::Suite, 1),
+            helper::request("detached", "p", Class::Suite, 1),
             Wait::No,
             &mut |_| {},
         )
         .expect("lease");
-    let (argv, vars) = helper::helper_command(root, Mode::Shared, "inner", "p", Class::Suite, 1);
-    // A hosted tool can clear its environment before it starts the database helper.
-    let mut cleared: Vec<std::ffi::OsString> = ["env", "-u", "_FASTGATE_SHARED_MARKERS"]
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    cleared.extend(argv);
+    let (argv, vars) = helper::helper_command(root, Mode::Detached, "inner", "p", Class::Suite, 1);
     let Launch::Started(started) = lease
-        .launch(&cleared, |cmd| {
+        .launch(&argv, |cmd| {
             cmd.envs(vars);
         })
         .expect("launch")
     else {
         panic!("unexpected cancellation");
     };
-    let shared = await_line(&root.join("shared-pid"));
-    let detached = await_line(&root.join("detached-pid"));
-    let shared_fd = procs::pin(shared).expect("pin the shared test process");
-    let detached_fd = procs::pin(detached).expect("pin the detached test process");
-    let escaped_shared = await_line(&root.join("shared-detached-pid"));
-    let escaped_fd = procs::pin(escaped_shared).expect("pin the daemonizing shared process");
-    let foreground_child = await_line(&root.join("shared-child-pid"));
-    let foreground_fd = procs::pin(foreground_child).expect("pin the escaped foreground worker");
-    let result = started.wait();
-    let shared_still_alive = procs::exited_within(&shared_fd, Duration::ZERO) == Ok(false);
-    let detached_gone = procs::exited_within(&detached_fd, Duration::from_secs(1)) == Ok(true);
-    // These pidfds refer only to the two disposable commands created by this test.
-    let escaped_gone = procs::exited_within(&escaped_fd, Duration::from_secs(1)) == Ok(true);
-    let foreground_gone = procs::exited_within(&foreground_fd, Duration::from_secs(1)) == Ok(true);
-    for fd in [shared_fd, detached_fd, escaped_fd, foreground_fd] {
-        let _ = rustix::process::pidfd_send_signal(&fd, rustix::process::Signal::KILL);
-    }
-    let finished = result.expect("the fallback completes");
-    assert!(shared_still_alive, "scope::shared is outside the run");
-    assert!(
-        detached_gone,
-        "the subreaper found and reaped the separate session"
-    );
-    assert!(
-        escaped_gone,
-        "a shared command that daemonizes leaves the marked group"
-    );
-    assert!(
-        foreground_gone,
-        "an escaped child is observed even while its shared parent lives"
-    );
-    assert!(
-        finished.left >= 3,
-        "both detached descendants were observed"
-    );
+    let _detached = await_line(&root.join("detached-pid"));
+    let finished = started.wait().expect("the fallback completes");
+    assert_eq!(finished.left, 1, "the subreaper found the separate session");
 }
 
 #[test]

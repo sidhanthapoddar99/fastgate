@@ -3,9 +3,6 @@
 //! run's lease lives, a cancel ends what is in it, and its usage is the run's. It outlives the
 //! command until it is stopped, so its CPU time is read whole after the command exits.
 
-mod shared;
-pub use shared::{SHARED_SLICE, shared};
-
 use crate::machine::{self, Usage};
 use crate::model::RunId;
 use std::ffi::OsString;
@@ -195,7 +192,7 @@ pub(crate) fn manager_cgroup() -> PathBuf {
 }
 
 /// The previous login ledger may be gone while its cgroups survive. Observe them before
-/// publishing a fresh production queue. The shared service slice is outside this set.
+/// publishing a fresh production queue.
 pub(crate) fn queue_slices(root: &Path) -> Result<Vec<PathBuf>, String> {
     let root = root.to_path_buf();
     crate::bounded_io::with_deadline(move || {
@@ -213,9 +210,7 @@ pub(crate) fn queue_slices(root: &Path) -> Result<Vec<PathBuf>, String> {
                     continue;
                 }
                 let path = item.path();
-                if Slice::from_dir(&path).is_some()
-                    && path.file_name().is_some_and(|n| n != SHARED_SLICE)
-                {
+                if Slice::from_dir(&path).is_some() {
                     found.push(path);
                 } else if path.extension().is_some_and(|ext| ext == "slice") {
                     walking.push(path);

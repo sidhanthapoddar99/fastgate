@@ -1,22 +1,19 @@
 //! Process-group fallback. The live launcher acts as a subreaper, so an orphan that starts a
-//! new session returns to the launcher. Explicitly shared processes receive a separate group
-//! marker before exec and survive the launch that created them.
+//! new session returns to the launcher.
 
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use std::collections::BTreeMap;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-mod shared;
+mod supervisor;
 mod witness;
-pub(crate) use shared::{
-    SHARED_ARGV0, SHARED_MARKERS, live_supervisor, shared_markers, tag_supervisor,
-};
+pub(crate) use supervisor::{live_supervisor, tag_supervisor};
 pub(crate) use witness::{GroupWitness, anchors};
 
-pub(crate) fn markers(ack: &Path) -> PathBuf {
-    ack.with_extension("shared")
+pub(crate) fn witness_dir(ack: &Path) -> PathBuf {
+    ack.with_extension("members")
 }
 
 pub(crate) fn leader_running(pid: u32, start: u64) -> Result<bool, String> {
@@ -24,24 +21,16 @@ pub(crate) fn leader_running(pid: u32, start: u64) -> Result<bool, String> {
 }
 
 /// Identifies a descendant by its live ancestor, even when it has a different group.
-pub(crate) fn within(
-    store: &crate::store::Store,
-    record: &crate::store::LaunchRecord,
-) -> Result<bool, String> {
+pub(crate) fn within(record: &crate::store::LaunchRecord) -> Result<bool, String> {
     let Some((leader, started)) = record.group else {
         return Ok(false);
     };
-    let markers = record
-        .ack
-        .as_ref()
-        .ok_or("the fallback run has no acknowledgement")?;
-    let root = self::markers(&store.dir("launch").join(markers));
     let mut pid = std::process::id();
     while let Some(task) = task_of(pid)? {
         if pid == leader {
             return Ok(!task.zombie && task.started == started);
         }
-        if task.parent < 2 || shared(pid, &task, leader, &root, &BTreeMap::new())? {
+        if task.parent < 2 {
             break;
         }
         pid = task.parent;
@@ -53,7 +42,7 @@ pub(crate) fn leader_reused(pid: u32, start: u64) -> Result<bool, String> {
     task_of(pid).map(|task| start != 0 && task.is_some_and(|t| t.started != start))
 }
 
-pub(crate) fn members(markers: &Path, direct: u32) -> Result<BTreeMap<u32, u64>, String> {
+pub(crate) fn members(direct: u32) -> Result<BTreeMap<u32, u64>, String> {
     let me = std::process::id();
     let group = rustix::process::getpgrp().as_raw_nonzero().get();
     let processes = processes()?;
@@ -66,7 +55,7 @@ pub(crate) fn members(markers: &Path, direct: u32) -> Result<BTreeMap<u32, u64>,
             if task.parent == me && pid != direct {
                 reap_adopted(pid);
             }
-        } else if !shared(pid, task, me, markers, &processes)? {
+        } else {
             out.insert(pid, task.started);
         }
     }
@@ -96,8 +85,8 @@ fn reap_adopted(pid: u32) {
     }
 }
 
-pub(crate) fn signal(markers: &Path, direct: u32, sig: Signal) -> Result<(), String> {
-    for (pid, started) in members(markers, direct)? {
+pub(crate) fn signal(direct: u32, sig: Signal) -> Result<(), String> {
+    for (pid, started) in members(direct)? {
         let p = Pid::from_raw(pid as i32).ok_or("no process ID")?;
         let fd = match pidfd_open(p, PidfdFlags::empty()) {
             Ok(fd) => fd,
@@ -105,9 +94,7 @@ pub(crate) fn signal(markers: &Path, direct: u32, sig: Signal) -> Result<(), Str
             Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
         };
         let Some(task) = task_of(pid)? else { continue };
-        if task.started != started
-            || shared(pid, &task, std::process::id(), markers, &BTreeMap::new())?
-        {
+        if task.started != started {
             continue;
         }
         match pidfd_send_signal(&fd, sig) {
@@ -234,60 +221,4 @@ fn task_with(
     parse()
         .map(Some)
         .ok_or_else(|| format!("{}: malformed process identity", path.display()))
-}
-
-/// Before exec, the wrapper has an identifiable argv[0]. After exec its PID/start-time marker
-/// identifies the same running program and the group it created.
-fn shared(
-    pid: u32,
-    task: &Task,
-    run_group: u32,
-    markers: &Path,
-    tasks: &BTreeMap<u32, Task>,
-) -> Result<bool, String> {
-    let group = task.group as u32;
-    if group == 0 || group == run_group {
-        return Ok(false);
-    }
-    let text = match crate::bounded_io::text(&markers.join(format!("{group}.share"))) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => {
-            return Err(format!(
-                "the marker of shared group {group} could not be read: {e}"
-            ));
-        }
-    };
-    if let Some(text) = text {
-        // A new process using a recycled group leader ID will have a different start time.
-        let leader = match tasks.get(&group) {
-            Some(leader) => Some(*leader),
-            None if group == pid => Some(*task),
-            None => task_of(group)?,
-        };
-        let start = text.trim().parse::<u64>().ok();
-        return match leader {
-            Some(leader) => Ok(start.is_none() || start == Some(leader.started)),
-            None => Ok(true),
-        };
-    }
-    handoff_argv0(group)
-}
-
-fn handoff_argv0(pid: u32) -> Result<bool, String> {
-    // Inspect only the fixed argv[0] prefix of a candidate. Do not read its arguments.
-    let result = crate::bounded_io::with_deadline(move || {
-        let file = std::fs::File::open(format!("/proc/{pid}/cmdline"))?;
-        let mut bytes = Vec::with_capacity(SHARED_ARGV0.len() + 1);
-        file.take((SHARED_ARGV0.len() + 1) as u64)
-            .read_to_end(&mut bytes)?;
-        Ok(bytes.last() == Some(&0) && bytes[..bytes.len() - 1] == *SHARED_ARGV0.as_bytes())
-    });
-    match result {
-        Ok(matches) => Ok(matches),
-        Err(e) if super::procs::vanished(&e) => Ok(false),
-        Err(e) => Err(format!(
-            "the shared handoff of process {pid} cannot be read: {e}"
-        )),
-    }
 }

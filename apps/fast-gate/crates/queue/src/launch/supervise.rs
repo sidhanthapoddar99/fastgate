@@ -182,7 +182,7 @@ impl Supervisor<'_> {
     fn others(&self) -> Result<usize, String> {
         let ours = match &self.call.tree {
             Tree::Slice(dir) => members::members(dir)?,
-            Tree::Group => group::members(&group::markers(&self.call.ack), self.child.id())?
+            Tree::Group => group::members(self.child.id())?
                 .into_keys()
                 .collect(),
             Tree::Child => return Ok(0),
@@ -197,7 +197,7 @@ impl Supervisor<'_> {
         let me = std::process::id();
         let sent = match &self.call.tree {
             Tree::Slice(dir) => members::signal(dir, sig, Some(me)).map(drop),
-            Tree::Group => group::signal(&group::markers(&self.call.ack), self.child.id(), sig),
+            Tree::Group => group::signal(self.child.id(), sig),
             Tree::Child => match self.child.try_wait() {
                 Ok(Some(_)) => Ok(()),
                 Ok(None) => signal_child(self.child.id(), sig),

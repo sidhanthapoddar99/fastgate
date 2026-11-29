@@ -178,7 +178,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
         Some(dir) => crate::machine::cgroup::own()?.starts_with(dir),
         None => false,
     };
-    let in_group = crate::machine::group::within(store, &launch).map_err(|why| {
+    let in_group = crate::machine::group::within(&launch).map_err(|why| {
         fast_gate_diag::Diagnostic::error(&fast_gate_diag::codes::queue::UNREADABLE_ENTRY, why)
     })?;
     if !in_slice && !in_group {

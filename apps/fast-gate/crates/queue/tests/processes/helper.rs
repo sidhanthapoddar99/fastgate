@@ -94,8 +94,8 @@ pub enum Mode {
     /// Inside a run: claim 2 connections per thread of the pool `pg`, which holds 4, without
     /// waiting; write the exit code, and stay while `FGQ_STAY` is set.
     Claim,
-    /// Start one explicit shared command and one ordinary detached descendant.
-    Shared,
+    /// Start a descendant in its own session.
+    Detached,
     ManagerAppears,
 }
 
@@ -243,20 +243,15 @@ pub fn run_helper() {
             assert!(matches!(started.wait().expect("settled").ended,
                 fast_gate_queue::Ended::Exited(s) if s.success()));
         }
-        "Shared" => {
-            let (shared, detached) = start_shared_pair(&root);
-            let cmd = [
-                "sh".into(),
-                "-c".into(),
-                "setsid sh -c 'echo $$ > shared-detached-pid; exec sleep 60' &".into(),
-            ];
-            let status = fast_gate_queue::scope::shared(&cmd)
+        "Detached" => {
+            // The launcher's subreaper owns this child after the helper exits.
+            #[allow(clippy::zombie_processes)]
+            let _detached = Command::new("setsid")
+                .args(["sh", "-c", "echo $$ > detached-pid; exec sleep 60"])
                 .current_dir(&root)
-                .status()
-                .expect("shared command forks");
-            assert!(status.success());
-            write("shared-pid", &format!("{shared}\n"));
-            write("detached-pid", &format!("{detached}\n"));
+                .spawn()
+                .expect("detached process");
+            await_file(&root, "detached-pid");
         }
         "Claim" => claim(&q, req, &root, &run),
         "NoWait" => {
@@ -340,23 +335,4 @@ fn claim(q: &Queue, req: Request, root: &Path, run: &str) {
     };
     std::fs::write(root.join(format!("claim-{run}")), code.to_string()).expect("signal");
     std::process::exit(code);
-}
-
-#[allow(clippy::zombie_processes)]
-fn start_shared_pair(root: &Path) -> (u32, u32) {
-    // Intentionally leave children to the subreaper and the test's pinned cleanup.
-    let command = [
-        "sh".into(),
-        "-c".into(),
-        "setsid sh -c 'echo $$ > shared-child-pid; exec sleep 60' & exec sleep 60".into(),
-    ];
-    let shared = fast_gate_queue::scope::shared(&command)
-        .current_dir(root)
-        .spawn()
-        .expect("shared process");
-    let detached = Command::new("setsid")
-        .args(["sleep", "60"])
-        .spawn()
-        .expect("detached process");
-    (shared.id(), detached.id())
 }

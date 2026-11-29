@@ -52,7 +52,7 @@ impl Started {
         // Keep the acknowledgement when the command's outcome is uncertain.
         let _ = std::fs::remove_file(&self.ack);
         if self.owns && self.slice.is_none() {
-            let _ = std::fs::remove_dir_all(machine::group::markers(&self.ack));
+            let _ = std::fs::remove_dir_all(machine::group::witness_dir(&self.ack));
         }
         let measured = used
             .filter(|_| matches!(ended, Ended::Exited(_)))

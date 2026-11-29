@@ -14,7 +14,7 @@ pub(crate) struct GroupWitness {
 impl GroupWitness {
     pub(crate) fn new(ack: &Path) -> Self {
         Self {
-            markers: super::markers(ack),
+            markers: super::witness_dir(ack),
             observed: BTreeMap::new(),
             next: Instant::now(),
         }
@@ -25,7 +25,7 @@ impl GroupWitness {
             return Ok(());
         }
         self.next = Instant::now() + Duration::from_millis(250);
-        let now = super::members(&self.markers, child)?;
+        let now = super::members(child)?;
         if now == self.observed {
             return Ok(());
         }
@@ -44,7 +44,7 @@ impl GroupWitness {
 }
 
 pub(crate) fn anchors(ack: &Path) -> Result<BTreeMap<u32, u64>, String> {
-    let file = super::markers(ack).join("members.json");
+    let file = super::witness_dir(ack).join("members.json");
     let raw = crate::store::read_small(&file).map_err(|e| e.cause)?;
     raw.map_or_else(
         || Ok(BTreeMap::new()),
