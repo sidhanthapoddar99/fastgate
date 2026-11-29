@@ -158,7 +158,7 @@ fn write() -> PathBuf {
 /// Runs fast-gate with its own home and scratch. Keep the Rust tool directories available for
 /// nextest, and drop inherited `FASTGATE_` settings apart from the guard's.
 pub fn run(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-    let runtime = tempfile::tempdir().expect("fixture runtime");
+    let runtime = tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fast-gate"));
     cmd.args(args).current_dir(dir);
     for (k, _) in std::env::vars_os() {

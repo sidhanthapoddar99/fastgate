@@ -363,9 +363,9 @@ fn remove_owned(root: &OwnedFd, name: &OsStr, directory: &OwnedFd) -> io::Result
 
 /// The runner registers the actual scratch directory, which may differ across logins and fixtures.
 pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::Result<()> {
-    let Some(control) = std::env::var_os(CONTROL_ENV).map(PathBuf::from) else {
-        return Ok(());
-    };
+    let control = std::env::var_os(CONTROL_ENV)
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::other("the enclosing run has no RAM temporary claim"))?;
     let root = TempRun::root()?;
     let name = control
         .file_name()
@@ -385,7 +385,7 @@ pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::
     }
     let anchor = tree::open_dir(path)?;
     if !is_tmpfs(&anchor)? {
-        return Ok(());
+        return Err(io::Error::other("runner scratch is not RAM-backed tmpfs"));
     }
     if open_small(&anchor, OsStr::new(CLAIM))?.is_none() {
         return Err(io::Error::other("runner scratch has no claim"));

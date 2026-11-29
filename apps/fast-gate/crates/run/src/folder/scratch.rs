@@ -24,7 +24,7 @@ pub struct Scratch {
 }
 
 impl Scratch {
-    /// Selects runtime storage when available, then sweeps and claims one exclusive run folder.
+    /// Sweeps and claims an exclusive run folder in the user runtime tmpfs.
     pub fn start(
         home: &Path,
         run: &str,
@@ -40,20 +40,8 @@ impl Scratch {
         warnings: &mut Vec<Diagnostic>,
         open_run: OpenRun,
     ) -> fast_gate_diag::Result<Self> {
-        let fallback = home.join("scratch");
-        let (root, other) = match runtime_root(runtime) {
-            Ok(path) => (path, fallback),
-            Err(_) => {
-                warnings.push(warning(
-                    "no usable runtime directory; private scratch is in the fast-gate home",
-                ));
-                (
-                    private(&fallback).map_err(cannot)?,
-                    runtime.join("fastgate/scratch"),
-                )
-            }
-        };
-        try_sweep(&other, warnings, open_run);
+        try_sweep(&home.join("scratch"), warnings, open_run);
+        let root = runtime_root(runtime).map_err(cannot)?;
         let _serial = lock(&root.join(ROOT_LOCK), FlockArg::LockExclusive).map_err(cannot)?;
         sweep(&root, warnings, open_run).map_err(cannot)?;
         cleanup::probe(&root, open_run).map_err(|why| {
@@ -200,9 +188,28 @@ fn check_private(path: &Path) -> io::Result<()> {
 }
 
 fn runtime_root(path: &Path) -> io::Result<PathBuf> {
-    check_private(path)?;
+    let ram_directory = |path: &Path| -> io::Result<()> {
+        check_private(path)?;
+        use rustix::fs::{Mode, OFlags, fstatfs, open};
+        let fd = open(
+            path,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        if fstatfs(&fd)?.f_type != 0x0102_1994 {
+            return Err(io::Error::other(format!(
+                "{} is not RAM-backed tmpfs",
+                path.display()
+            )));
+        }
+        Ok(())
+    };
+    ram_directory(path)?;
     let root = private(&path.join("fastgate"))?;
-    private(&root.join("scratch"))
+    ram_directory(&root)?;
+    let scratch = private(&root.join("scratch"))?;
+    ram_directory(&scratch)?;
+    Ok(scratch)
 }
 
 fn try_sweep(path: &Path, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) {
@@ -335,7 +342,7 @@ mod tests {
 
     #[test]
     fn missing_openat2_refuses_the_run_before_it_has_scratch() {
-        let home = tempfile::tempdir().expect("home");
+        let home = tempfile::tempdir_in("/dev/shm").expect("tmpfs home");
         let runtime = private(&home.path().join("runtime")).expect("fixture runtime");
         let fallback = private(&home.path().join("scratch")).expect("fallback scratch");
         let stale = private(&fallback.join("previous-claim")).expect("previous run");
@@ -364,7 +371,7 @@ mod tests {
 
     #[test]
     fn no_openat2_keeps_the_old_claim_for_retry_and_refuses_a_new_claim() {
-        let home = tempfile::tempdir().expect("home");
+        let home = tempfile::tempdir_in("/dev/shm").expect("tmpfs home");
         let runtime = private(&home.path().join("runtime")).expect("fixture runtime");
         let root = runtime_root(&runtime).expect("fixture scratch root");
         let stale = private(&root.join("old-claim")).expect("old run");

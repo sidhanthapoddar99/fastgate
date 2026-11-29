@@ -419,3 +419,36 @@ fn clear_locked_output(mode: u32) {
     assert!(outside.join("keep").is_file());
     assert_eq!(outside_mode & 0o777, 0o555);
 }
+
+#[test]
+fn an_unavailable_ram_runtime_refuses_the_run_before_producers() {
+    let sample = Sample::new();
+    // An ordinary file under the fixture root cannot be a private RAM runtime directory.
+    let unavailable = sample.dir.path().join("unavailable-runtime");
+    let expected = sample.dir.path().join("producer-was-started");
+    std::fs::write(&unavailable, "").expect("fixture blocks runtime directory");
+    std::fs::write(
+        sample.dir.path().join("fast-gate.toml"),
+        r#"[target.t]
+runner = "command"
+command = ["touch", "producer-was-started"]
+"#,
+    )
+    .expect("config");
+    let out = sample.run_env(
+        &["run", "--json"],
+        &[
+            ("FASTGATE_GUARD", "off"),
+            ("FG_TEST_RUNTIME", unavailable.to_str().expect("path")),
+        ],
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("report");
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(
+        doc.to_string()
+            .contains("private scratch could not be prepared"),
+        "{doc}"
+    );
+    assert!(!expected.exists());
+    assert!(!sample.home.path().join("fastgate/scratch").exists());
+}

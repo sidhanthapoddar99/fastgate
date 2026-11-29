@@ -22,7 +22,7 @@ impl Sample {
     pub fn new() -> Self {
         let s = Self {
             dir: tempfile::tempdir().expect("temp"),
-            home: tempfile::tempdir().expect("temp"),
+            home: tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture home"),
         };
         std::fs::create_dir(s.runtime()).expect("a runtime folder");
         std::fs::write(s.dir.path().join("fast-gate.toml"), CONFIG).expect("write config");
