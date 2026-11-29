@@ -152,8 +152,9 @@ pub fn shared(argv: &[OsString]) -> Command {
             .args(argv);
         cmd
     } else {
-        let mut cmd = Command::new(&argv[0]);
-        cmd.args(&argv[1..]);
+        // An empty `argv` names no program, so spawning it fails instead of running something.
+        let mut cmd = Command::new(argv.first().cloned().unwrap_or_default());
+        cmd.args(argv.get(1..).unwrap_or_default());
         cmd
     }
 }
