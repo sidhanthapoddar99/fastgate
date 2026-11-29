@@ -223,3 +223,22 @@ fn typescript_progress_moves_from_diagnostics_to_inventory_once() {
         .is_err()
     );
 }
+
+#[test]
+fn mypy_graph_receipt_freezes_roots_and_agrees_with_the_summary() {
+    let graph = "LOG:  Loaded graph with 1 nodes (0.001 sec)\n";
+    let source = "LOG:  Found source: BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\n";
+    let summary = "LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\n";
+    let valid = out(0, "", &format!("{source}{graph}{summary}"));
+    assert!(read(Tool::Mypy, Mode::Check, &valid, place()).is_ok());
+    for text in [
+        format!("{source}{graph}{graph}{summary}"),
+        format!("{graph}{source}{summary}"),
+        format!(
+            "{source}{graph}{}",
+            summary.replace("1 modules", "2 modules")
+        ),
+    ] {
+        assert!(read(Tool::Mypy, Mode::Check, &out(0, "", &text), place()).is_err());
+    }
+}

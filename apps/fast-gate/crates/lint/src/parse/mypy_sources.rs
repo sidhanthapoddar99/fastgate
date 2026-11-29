@@ -7,91 +7,45 @@ pub(super) struct Inventory {
     pub imports: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
-    Reading,
-    Stopped,
-    Finished,
-}
-
-#[derive(Clone, Copy)]
-enum Record {
-    Progress,
-    Stopped,
-    Summary,
-}
-
-impl Record {
-    fn kind(words: &str) -> Self {
-        if words.starts_with("Build finished in ") {
-            Self::Summary
-        } else if matches!(
-            words,
-            "Bailing due to parse errors" | "Bailing due to blocking errors"
-        ) {
-            Self::Stopped
-        } else {
-            Self::Progress
-        }
-    }
-}
-
-impl Phase {
-    fn advance(self, record: Record, matching_failure: bool) -> Result<Self, &'static str> {
-        match (self, record) {
-            (Self::Finished, _) => Err("unexpected mypy output after its build summary"),
-            (_, Record::Summary) => Ok(Self::Finished),
-            (Self::Stopped, _) => Err("unexpected mypy progress after it stopped the build"),
-            (Self::Reading, Record::Progress) => Ok(Self::Reading),
-            (Self::Reading, Record::Stopped) if matching_failure => Ok(Self::Stopped),
-            (Self::Reading, Record::Stopped) => {
-                Err("mypy stopped the build without a matching failure")
-            }
-        }
-    }
-}
+mod phase;
+use phase::{Phase, Record};
 
 pub(super) fn read(stderr: &str, findings: usize, exit: i32) -> Result<Inventory, String> {
     let mut inventory = Inventory::default();
-    let mut graph = None;
     let mut phase = Phase::Reading;
     for line in stderr.lines().filter(|line| !line.is_empty()) {
         let words = line
             .strip_prefix("LOG:  ")
             .ok_or("unexpected mypy stderr output")?;
-        let record = Record::kind(words);
+        let record = Record::read(words)?;
         phase = phase.advance(record, exit == 2 && findings > 0)?;
-        if matches!(record, Record::Stopped) {
-            continue;
-        }
-        if let Some(summary) = words.strip_prefix("Build finished in ") {
-            let (modules, errors) = summary_counts(summary).ok_or("invalid mypy build summary")?;
-            if errors != findings
-                || graph.is_some_and(|n| modules != n)
-                || (exit != 2 && modules < inventory.sources.len())
-            {
-                return Err("mypy’s build summary disagrees with its inventory or findings".into());
+        match record {
+            Record::Summary(modules, errors) => {
+                if errors != findings || (exit != 2 && modules < inventory.sources.len()) {
+                    return Err(
+                        "mypy’s build summary disagrees with its inventory or findings".into(),
+                    );
+                }
             }
-        } else if let Some(record) = words.strip_prefix("Found source:") {
-            inventory.sources.push(source(record.trim_start())?);
-        } else if let Some(record) = words.strip_prefix("Parsing ") {
-            let path = module_path(record).ok_or("invalid mypy parsing record")?;
-            inventory.imports.push(path.to_owned());
-        } else if let Some(record) = words.strip_prefix("Loaded graph with ") {
-            if graph
-                .replace(graph_size(record).ok_or("invalid mypy graph record")?)
-                .is_some()
-            {
-                return Err("repeated mypy graph record".into());
-            }
-        } else if !progress(words) {
-            return Err("an unknown mypy progress record".into());
+            Record::Source(source_record) => inventory.sources.push(source(source_record)?),
+            Record::Progress => read_progress(words, &mut inventory)?,
+            Record::Graph(_) | Record::Stopped => {}
         }
     }
     if !inventory.sources.is_empty() && phase != Phase::Finished {
         return Err("mypy’s source inventory has no final build summary".into());
     }
     Ok(inventory)
+}
+
+fn read_progress(words: &str, inventory: &mut Inventory) -> Result<(), &'static str> {
+    if let Some(record) = words.strip_prefix("Parsing ") {
+        let path = module_path(record).ok_or("invalid mypy parsing record")?;
+        inventory.imports.push(path.to_owned());
+    } else if !progress(words) {
+        return Err("an unknown mypy progress record");
+    }
+    Ok(())
 }
 
 fn progress(words: &str) -> bool {
@@ -238,28 +192,4 @@ fn codepoint(chars: &mut std::str::Chars<'_>, width: usize) -> Option<char> {
         Some(value * 16 + chars.next()?.to_digit(16)?)
     })?;
     char::from_u32(value)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Phase, Record};
-
-    #[test]
-    fn the_mypy_protocol_has_one_transition_for_each_record() {
-        use Phase::{Finished, Reading, Stopped};
-        for (phase, record, failure, expected) in [
-            (Reading, Record::Progress, false, Some(Reading)),
-            (Reading, Record::Summary, false, Some(Finished)),
-            (Reading, Record::Stopped, true, Some(Stopped)),
-            (Reading, Record::Stopped, false, None),
-            (Stopped, Record::Summary, true, Some(Finished)),
-            (Stopped, Record::Progress, true, None),
-            (Stopped, Record::Stopped, true, None),
-            (Finished, Record::Progress, false, None),
-            (Finished, Record::Summary, false, None),
-            (Finished, Record::Stopped, true, None),
-        ] {
-            assert_eq!(phase.advance(record, failure).ok(), expected);
-        }
-    }
 }
