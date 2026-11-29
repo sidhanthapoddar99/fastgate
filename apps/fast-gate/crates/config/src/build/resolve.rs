@@ -291,3 +291,22 @@ fn check_name<T>(name: &str, at: &Sourced<T>, what: &str, faults: &mut Vec<Diagn
         format!("`{name}` is not a valid {what} name: {why}"),
     ));
 }
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+    use crate::keys::project::NAME_PATTERN;
+
+    #[test]
+    fn the_name_pattern_and_the_name_check_agree() {
+        let pattern = regex::Regex::new(NAME_PATTERN).expect("pattern");
+        let at = Sourced::default_value(());
+        for name in [
+            "web", "a-b_c", "9x", "", "-a", "@default", "a.b", "a b", "é",
+        ] {
+            let mut faults = Vec::new();
+            check_name(name, &at, "target", &mut faults);
+            assert_eq!(pattern.is_match(name), faults.is_empty(), "{name}");
+        }
+    }
+}

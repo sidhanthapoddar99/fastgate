@@ -21,6 +21,18 @@
     "GroupDef": {
       "additionalProperties": false,
       "description": "An owner that is not a target. It needs exactly one of `reaches` and `selects`.",
+      "oneOf": [
+        {
+          "required": [
+            "reaches"
+          ]
+        },
+        {
+          "required": [
+            "selects"
+          ]
+        }
+      ],
       "properties": {
         "description": {
           "description": "What the group stands for.",
@@ -64,6 +76,18 @@
     "RuleDef": {
       "additionalProperties": false,
       "description": "One ownership rule. It needs exactly one of `owner` and `ignore`.",
+      "oneOf": [
+        {
+          "required": [
+            "owner"
+          ]
+        },
+        {
+          "required": [
+            "ignore"
+          ]
+        }
+      ],
       "properties": {
         "except": {
           "default": [],
@@ -74,6 +98,7 @@
           "type": "array"
         },
         "ignore": {
+          "const": true,
           "description": "`true`: a matching path is read by no check, such as documentation. A target's `reads`\nstill select it.",
           "type": "boolean"
         },
@@ -86,6 +111,7 @@
           "items": {
             "type": "string"
           },
+          "minItems": 1,
           "type": "array"
         }
       },
@@ -157,6 +183,7 @@
           "items": {
             "type": "string"
           },
+          "minItems": 1,
           "type": "array"
         },
         "covered-by": {
@@ -176,6 +203,7 @@
           "items": {
             "type": "string"
           },
+          "minItems": 1,
           "type": "array"
         },
         "reaches": {
@@ -214,7 +242,8 @@
         }
       },
       "required": [
-        "runner"
+        "runner",
+        "command"
       ],
       "type": "object"
     },
@@ -245,6 +274,9 @@
       },
       "default": {},
       "description": "Owners that are not targets, by name. A group reaches other names or selects targets.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      },
       "type": "object"
     },
     "project": {
@@ -275,6 +307,9 @@
       },
       "default": {},
       "description": "The checks fast-gate can run, by name.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      },
       "type": "object"
     }
   },

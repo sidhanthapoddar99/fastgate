@@ -52,6 +52,10 @@ pub const EXAMPLES: &[(&str, &[Example])] = &[
                 run: &["config", "schema", "--global"],
                 does: "The JSON Schema of the global config.toml",
             },
+            Example {
+                run: &["config", "schema", "--fragment"],
+                does: "The JSON Schema of an included file or fast-gate.extra.json",
+            },
         ],
     ),
 ];
@@ -163,6 +167,13 @@ fn schema_command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("The global config.toml's schema instead"),
         )
+        .arg(
+            Arg::new("fragment")
+                .long("fragment")
+                .action(ArgAction::SetTrue)
+                .conflicts_with("global")
+                .help("The schema of a part: an included file or fast-gate.extra.json"),
+        )
         .after_help(examples_help(EXAMPLES, "config schema"))
 }
 
@@ -181,6 +192,8 @@ pub fn reply(m: &ArgMatches, home: Option<PathBuf>) -> Reply {
 fn schema(m: &ArgMatches) -> Reply {
     let schema = if m.get_flag("global") {
         fast_gate_config::schema::global()
+    } else if m.get_flag("fragment") {
+        fast_gate_config::schema::fragment()
     } else {
         fast_gate_config::schema::project()
     };

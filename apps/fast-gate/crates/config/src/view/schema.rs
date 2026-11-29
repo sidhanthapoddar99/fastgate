@@ -5,9 +5,40 @@ use crate::keys::global::GlobalFile;
 use crate::keys::project::ProjectFile;
 use serde_json::Value;
 
-/// The schema of `fast-gate.toml` and `fast-gate.extra.json`.
+/// The schema of `fast-gate.toml` as the merged config must be: every required key, exactly one
+/// action per rule and one edge kind per group.
 pub fn project() -> Value {
     clean(schemars::schema_for!(ProjectFile).to_value())
+}
+
+/// The schema of an included file and of `fast-gate.extra.json`: parts that merge into the
+/// project file, so a key another layer may supply is never required here. A rule is whole in
+/// the file that writes it, because rules join and never merge, so it keeps every rule of
+/// [`project`]. `project` is the project file's own, and the extra JSON may name its `$schema`.
+pub fn fragment() -> Value {
+    let mut v = project();
+    if let Some(top) = v.as_object_mut() {
+        top.remove("required");
+        top.insert("title".into(), Value::from("fast-gate.toml part"));
+    }
+    if let Some(props) = v.get_mut("properties").and_then(Value::as_object_mut) {
+        props.remove("project");
+        props.insert(
+            "$schema".into(),
+            serde_json::json!({"type": "string", "description": "The schema's URL or path, for editors."}),
+        );
+    }
+    if let Some(defs) = v.get_mut("$defs").and_then(Value::as_object_mut) {
+        for (name, def) in defs.iter_mut() {
+            if name != "RuleDef"
+                && let Some(def) = def.as_object_mut()
+            {
+                def.remove("required");
+                def.remove("oneOf");
+            }
+        }
+    }
+    v
 }
 
 /// The schema of the global `config.toml`.

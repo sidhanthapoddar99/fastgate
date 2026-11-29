@@ -31,6 +31,7 @@ fast-gate-diag = { path = "crates/diag" }
 fast-gate-select = { path = "crates/select" }
 globset = "0.4.22"
 jsonc-parser = "0.34.0"
+jsonschema = { version = "0.63.2", default-features = false }
 regex = "1.13.2"
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }

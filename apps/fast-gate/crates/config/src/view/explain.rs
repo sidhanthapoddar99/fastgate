@@ -208,7 +208,9 @@ fn into_items<'a>(v: &'a Value, defs: Option<&'a Map<String, Value>>) -> &'a Val
 }
 
 fn kind(v: &Value, defs: Option<&Map<String, Value>>) -> String {
-    if v.get("enum").is_some() || v.get("oneOf").is_some() {
+    // A `oneOf` of constants lists the allowed values; a `oneOf` of required keys, as a rule's
+    // action has, only says which keys go together, so the value is still a table.
+    if v.get("enum").is_some() || !allowed(v).is_empty() {
         return "one of".into();
     }
     match v.get("type").and_then(Value::as_str) {

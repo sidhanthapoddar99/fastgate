@@ -28,11 +28,17 @@ pub struct ProjectFile {
     pub rule: Vec<Sourced<RuleDef>>,
     /// Owners that are not targets, by name. A group reaches other names or selects targets.
     #[serde(default)]
+    #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
     pub group: BTreeMap<String, Sourced<GroupDef>>,
     /// The checks fast-gate can run, by name.
     #[serde(default)]
+    #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
     pub target: BTreeMap<String, Sourced<TargetDef>>,
 }
+
+/// The form of a target or group name: ASCII letters, digits, `-` and `_`, starting with a letter
+/// or a digit. Names that start with `@` are reserved for fast-gate's own sets.
+pub const NAME_PATTERN: &str = "^[A-Za-z0-9][A-Za-z0-9_-]*$";
 
 /// The top-level keys of [`ProjectFile`], in file order.
 pub const PROJECT_KEYS: &[&str] = &[
@@ -95,9 +101,11 @@ pub struct SelectionSection {
 /// One ownership rule. It needs exactly one of `owner` and `ignore`.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
+#[schemars(extend("oneOf" = [{"required": ["owner"]}, {"required": ["ignore"]}]))]
 pub struct RuleDef {
     /// Globs, relative to the project root, that this rule matches. `*` stays inside one folder
     /// and `**` is a whole path component. At least one.
+    #[schemars(length(min = 1))]
     pub paths: Vec<Sourced<String>>,
     /// Globs a path must not match for this rule to take it.
     #[serde(default)]
@@ -108,12 +116,14 @@ pub struct RuleDef {
     /// `true`: a matching path is read by no check, such as documentation. A target's `reads`
     /// still select it.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("const" = true))]
     pub ignore: Option<Sourced<bool>>,
 }
 
 /// An owner that is not a target. It needs exactly one of `reaches` and `selects`.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
+#[schemars(extend("oneOf" = [{"required": ["reaches"]}, {"required": ["selects"]}]))]
 pub struct GroupDef {
     /// Targets or groups this group's changes reach, followed until nothing new is added.
     /// `@default` stands for every default target.
@@ -130,6 +140,7 @@ pub struct GroupDef {
 /// One check fast-gate can run.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
+#[schemars(extend("required" = ["runner", "command"]))]
 pub struct TargetDef {
     /// The gate rung this target belongs to.
     #[serde(default)]
@@ -139,6 +150,7 @@ pub struct TargetDef {
     /// For `runner = "command"`: the program and its arguments, run from the project root.
     /// Required for that runner.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
     pub command: Option<Sourced<Vec<String>>>,
     /// Which runs include this target.
     #[serde(default)]
@@ -149,6 +161,7 @@ pub struct TargetDef {
     /// Globs of paths this target owns. Each target's `owns` becomes a rule after every
     /// `[[rule]]`; a path that two targets' `owns` match is an error.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
     pub owns: Option<Sourced<Vec<Sourced<String>>>>,
     /// Targets or groups this target's own changes reach, followed until nothing new is added.
     #[serde(default)]

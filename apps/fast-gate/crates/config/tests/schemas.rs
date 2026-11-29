@@ -1,6 +1,7 @@
 //! The committed JSON Schemas match the ones the types generate. To refresh them after a change
 //! to the config types, run `fast-gate config schema > apps/fast-gate/schemas/fast-gate.schema.json`
-//! and `fast-gate config schema --global > apps/fast-gate/schemas/global-config.schema.json`.
+//! and `fast-gate config schema --global > apps/fast-gate/schemas/global-config.schema.json`,
+//! and `fast-gate config schema --fragment > apps/fast-gate/schemas/fast-gate.fragment.schema.json`.
 
 use std::path::Path;
 
@@ -18,6 +19,14 @@ fn the_project_schema_is_current() {
     assert!(
         committed("fast-gate.schema.json") == fast_gate_config::schema::project(),
         "apps/fast-gate/schemas/fast-gate.schema.json is stale; regenerate it with `fast-gate config schema`"
+    );
+}
+
+#[test]
+fn the_fragment_schema_is_current() {
+    assert!(
+        committed("fast-gate.fragment.schema.json") == fast_gate_config::schema::fragment(),
+        "apps/fast-gate/schemas/fast-gate.fragment.schema.json is stale; regenerate it with `fast-gate config schema --fragment`"
     );
 }
 
