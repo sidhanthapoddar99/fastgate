@@ -290,6 +290,7 @@ fn make_format(live: &Path) -> fast_gate_diag::Result<()> {
 /// Checks that the format's folder at `root` holds every live folder.
 fn layout(root: &Path) -> fast_gate_diag::Result<()> {
     check_dir(root)?;
+    local(root)?;
     for dir in LIVE.iter().map(|d| root.join(d)) {
         match std::fs::symlink_metadata(&dir) {
             Ok(_) => check_dir(&dir)?,
@@ -329,33 +330,73 @@ fn unknown(run: &RunId, why: &str) -> Box<Diagnostic> {
     ))
 }
 
-/// Filesystems whose locks do not hold the way the queue needs, by `statfs` type: NFS, SMB, CIFS,
-/// SMB2, AFS, Ceph, Coda and NCP.
-const NETWORK: [i64; 8] = [
-    0x6969,
-    0x517b,
-    0xff53_4d42,
-    0xfe53_4d42,
-    0x5346_414f,
-    0x00c3_6400,
-    0x7375_7245,
-    0x564c,
+// Linux reports the same magic for ext2, ext3 and ext4.
+const EXT_MAGIC: i64 = 0xef53;
+
+/// The filesystem kinds allowed to hold the machine queue.
+const LOCAL_FS: [i64; 7] = [
+    EXT_MAGIC,   // ext4, after checking the mount type
+    0x5846_5342, // XFS
+    0x9123_683e, // Btrfs
+    0x0102_1994, // tmpfs
+    0x2fc1_2fc1, // ZFS
+    0xf2f5_2010, // F2FS
+    0xca45_1a4e, // bcachefs
 ];
 
-/// Refuses a queue on a network filesystem.
+/// Prove the filesystem is local before any operation that relies on boot IDs or file locks.
 fn local(dir: &Path) -> fast_gate_diag::Result<()> {
     let fs = rustix::fs::statfs(dir).map_err(|e| io(dir, "read", &e.into()))?;
-    if is_network(fs.f_type as i64) {
-        return Err(Box::new(Diagnostic::error(
-            &code::NETWORK_FS,
-            format!("{} is on a network filesystem", dir.display()),
-        )));
+    let kind = fs.f_type as i64 & 0xffff_ffff;
+    require_known_kind(dir, kind)?;
+    if kind == EXT_MAGIC && !ext4_mount(dir)? {
+        return Err(filesystem_refused(
+            dir,
+            "the ext-family mount is not verified as ext4",
+        ));
     }
     Ok(())
 }
 
-fn is_network(f_type: i64) -> bool {
-    NETWORK.contains(&(f_type & 0xffff_ffff))
+fn ext4_mount(dir: &Path) -> fast_gate_diag::Result<bool> {
+    use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
+    let mount = statx(CWD, dir, AtFlags::SYMLINK_NOFOLLOW, StatxFlags::MNT_ID)
+        .map_err(|e| filesystem_refused(dir, &format!("its mount ID could not be read: {e}")))?;
+    if mount.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
+        return Ok(false);
+    }
+    let table = read_small(Path::new("/proc/self/mountinfo"))
+        .map_err(|e| filesystem_refused(dir, &e.cause))?;
+    Ok(table.is_some_and(|table| is_ext4_mount(&table, mount.stx_mnt_id)))
+}
+
+fn is_ext4_mount(table: &[u8], mount: u64) -> bool {
+    let id = mount.to_string();
+    table.split(|&byte| byte == b'\n').any(|line| {
+        line.strip_prefix(id.as_bytes())
+            .is_some_and(|rest| rest.starts_with(b" "))
+            && line
+                .windows(3)
+                .position(|field| field == b" - ")
+                .is_some_and(|offset| line[offset + 3..].starts_with(b"ext4 "))
+    })
+}
+
+fn require_known_kind(dir: &Path, kind: i64) -> fast_gate_diag::Result<()> {
+    if !LOCAL_FS.contains(&kind) {
+        return Err(filesystem_refused(
+            dir,
+            &format!("filesystem kind {kind:#x} is not proven local"),
+        ));
+    }
+    Ok(())
+}
+
+fn filesystem_refused(dir: &Path, cause: &str) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::NETWORK_FS,
+        format!("{}: {cause}", dir.display()),
+    ))
 }
 
 /// Whether `dir` is a real folder of this user, never a link.
@@ -389,13 +430,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_network_filesystem_is_told_from_a_local_one() {
-        assert!(is_network(0x6969), "NFS");
-        assert!(is_network(0xff53_4d42), "CIFS");
-        assert!(!is_network(0xef53), "ext4");
-        assert!(!is_network(0x0102_1994), "tmpfs");
+    fn a_filesystem_must_be_proven_local() {
         let dir = tempfile::tempdir().expect("temp");
+        for kind in [0x0102_1997, 0x6969, 0xff53_4d42, 0] {
+            let error = require_known_kind(dir.path(), kind).expect_err("refused");
+            assert_eq!(error.code.id, "FG8022", "{kind:#x}");
+        }
+        for kind in [
+            0xef53,
+            0x5846_5342,
+            0x9123_683e,
+            0x0102_1994,
+            0x2fc1_2fc1,
+            0xf2f5_2010,
+            0xca45_1a4e,
+        ] {
+            require_known_kind(dir.path(), kind).expect("verified kind");
+        }
         local(dir.path()).expect("a local folder");
+    }
+
+    #[test]
+    fn an_ext_mount_must_use_ext4() {
+        let table = b"10 1 0:5 / / rw - ext2 /dev/part1 rw\n11 1 0:5 / /other rw - ext3 /dev/part1 rw\n12 1 0:6 / /path\\040here rw shared:2 - ext4 /dev/part2 rw\n";
+        for id in [1, 10, 11] {
+            assert!(!is_ext4_mount(table, id), "mount {id}");
+        }
+        assert!(is_ext4_mount(table, 12));
+    }
+
+    #[test]
+    fn the_queue_refuses_a_real_mount_of_an_unlisted_kind() {
+        let error = local(Path::new("/proc")).expect_err("procfs cannot hold the ledger");
+        assert_eq!(error.code.id, "FG8022");
     }
 
     #[test]

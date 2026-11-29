@@ -237,11 +237,10 @@ config, or the target less to do.",
 pub const NETWORK_FS: Code = Code {
     id: "FG8022",
     exit: ExitClass::CouldNotRun,
-    title: "the queue is on a network filesystem",
-    explain: "The queue keeps every run's lease as a locked file, and a network filesystem such as \
-NFS or SMB does not keep those locks the way the queue needs: a lock may not pass to a run's \
-processes, and two machines would each see their own. The account's home directory must be on a \
-local filesystem. `FASTGATE_HOME` does not move the machine queue.",
+    title: "the queue requires a proven local filesystem",
+    explain: "The machine queue uses file locks and kernel boot IDs to track runs on one host. \
+Ext4, XFS, Btrfs, tmpfs, ZFS, F2FS and bcachefs can hold the queue. Every other filesystem kind \
+is refused. `FASTGATE_HOME` does not move the machine queue.",
     next: Some("fast-gate queue --help"),
 };
 
