@@ -1,10 +1,36 @@
 //! The arguments every command that loads the config takes, and the load options they give with
 //! the process's environment, so a flag means the same thing in every command.
 
+use crate::frame::spec::{EnvVar, Failure};
 use clap::{Arg, ArgMatches};
-use fast_gate_config::{FlagValue, LoadOptions, OPTIONS};
+use fast_gate_config::{CONFIG_ENV, FlagValue, LoadOptions, OPTIONS};
 use fast_gate_diag::{Diagnostic, codes};
 use std::path::PathBuf;
+
+/// The variables every command that loads the config reads: the home, `FASTGATE_CONFIG`, and one
+/// per option. A test checks this list against the config crate's own.
+pub const CONFIG_VARS: &[EnvVar] = &[
+    EnvVar {
+        name: fast_gate_home::HOME_ENV,
+        meaning: "the home folder, which holds the global config.toml",
+        default: Some(fast_gate_home::DEFAULT_TEXT),
+    },
+    EnvVar {
+        name: CONFIG_ENV,
+        meaning: "the project file to read, as --config does",
+        default: None,
+    },
+    EnvVar {
+        name: OPTIONS[0].env,
+        meaning: "defaults.tier over every config file, as --tier does",
+        default: None,
+    },
+    EnvVar {
+        name: OPTIONS[1].env,
+        meaning: "defaults.budget over every config file, as --budget does",
+        default: None,
+    },
+];
 
 /// `--config` and one flag per option a flag can set. Every command that loads the config takes
 /// these, so a flag means the same thing everywhere.
@@ -14,7 +40,7 @@ pub fn load_args() -> Vec<Arg> {
             .long("config")
             .value_name("PATH")
             .value_parser(clap::value_parser!(PathBuf))
-            .help("The project file to read [env: FASTGATE_CONFIG] [default: the first fast-gate.toml in this folder or above]"),
+            .help("The project file to read [default: the first fast-gate.toml in this folder or above, up to the checkout root]"),
     ];
     for opt in OPTIONS {
         let name = opt.flag.trim_start_matches("--");
@@ -23,29 +49,31 @@ pub fn load_args() -> Vec<Arg> {
                 .long(name)
                 .value_name("VALUE")
                 .help(format!(
-                    "Sets `{}` over every config file [env: {}] [default: from the config files]",
-                    opt.key, opt.env
+                    "Sets `{}` over every config file [default: from the config files]",
+                    opt.key
                 )),
         );
     }
     args
 }
 
-/// The `FASTGATE_*` variables the program reads outside the config crate. The frame replaces
-/// this with the union of every command's declared variables.
-const OTHER_VARS: &[&str] = &["FASTGATE_HOME"];
+/// Every `FASTGATE_*` variable some command declares, so a variable none reads gets a warning.
+fn known_vars() -> Vec<&'static str> {
+    super::ALL
+        .iter()
+        .flat_map(|spec| spec.env.iter().map(|e| e.name))
+        .collect()
+}
 
 /// The load options these arguments, the process's environment and fast-gate's home give, and
-/// the warnings reading the environment raised. A failure is a list, as a failed load is.
-pub fn load_options(
-    m: &ArgMatches,
-    home: Option<PathBuf>,
-) -> Result<(LoadOptions, Vec<Diagnostic>), Vec<Diagnostic>> {
+/// the warnings reading the environment raised.
+pub fn load_options(m: &ArgMatches) -> Result<(LoadOptions, Vec<Diagnostic>), Failure> {
+    let home = fast_gate_home::locate()?.path;
     let cwd = std::env::current_dir().map_err(|e| {
-        vec![Diagnostic::error(
+        Failure(vec![Diagnostic::error(
             &codes::cli::INTERNAL,
             format!("the current folder could not be read: {e}"),
-        )]
+        )])
     })?;
     let flags = OPTIONS
         .iter()
@@ -56,11 +84,28 @@ pub fn load_options(
             })
         })
         .collect();
-    LoadOptions::from_process(
+    let options = LoadOptions::from_process(
         cwd,
         m.get_one::<PathBuf>("config").cloned(),
-        home,
+        Some(home),
         flags,
-        OTHER_VARS,
-    )
+        &known_vars(),
+    )?;
+    Ok(options)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_declared_variables_are_the_ones_the_config_reads() {
+        let declared: Vec<_> = CONFIG_VARS.iter().map(|e| e.name).collect();
+        for name in fast_gate_config::env_vars() {
+            assert!(declared.contains(&name), "{name} is read but not declared");
+        }
+        for opt in OPTIONS {
+            assert!(declared.contains(&opt.env), "{}", opt.env);
+        }
+    }
 }

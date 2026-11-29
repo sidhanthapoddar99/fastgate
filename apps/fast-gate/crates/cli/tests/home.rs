@@ -1,0 +1,96 @@
+//! `fast-gate home status` on a missing, a relative and a newer home.
+
+mod common;
+
+use common::{Sample, code, stderr};
+
+#[test]
+fn a_missing_home_is_reported_and_not_created() {
+    let s = Sample::new();
+    let (doc, out) = s.json(&["home", "status"]);
+    assert_eq!(code(&out), 0);
+    assert_eq!(doc["home"]["exists"], false);
+    assert_eq!(doc["home"]["source"], "variable");
+    assert!(
+        !s.home.path().join("fastgate").exists(),
+        "status must not create the home"
+    );
+}
+
+#[test]
+fn an_empty_fastgate_home_exits_2() {
+    let out = Sample::new().run_env(&["home", "status"], &[("FASTGATE_HOME", "")]);
+    assert_eq!(code(&out), 2);
+    assert!(
+        stderr(&out).starts_with("error[FG5001]: "),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn a_relative_fastgate_home_is_taken_from_the_start_folder() {
+    let s = Sample::new();
+    let out = s.run_env(
+        &["home", "status", "--json"],
+        &[("FASTGATE_HOME", "rel/fg")],
+    );
+    assert_eq!(code(&out), 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let path = std::path::PathBuf::from(doc["home"]["path"].as_str().expect("path"));
+    assert!(path.is_absolute(), "{}", path.display());
+    assert!(path.ends_with("rel/fg"), "{}", path.display());
+}
+
+#[test]
+fn a_newer_home_is_a_warning_in_status() {
+    let s = Sample::new();
+    let root = s.home.path().join("fastgate");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    std::fs::write(root.join("VERSION"), "99\n").expect("write");
+    let (doc, out) = s.json(&["home", "status"]);
+    assert_eq!(code(&out), 0);
+    assert_eq!(doc["home"]["version"], 99);
+    assert_eq!(doc["diagnostics"][0]["code"], "FG5003");
+    assert_eq!(doc["diagnostics"][0]["severity"], "warning");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_home_path_json_cannot_hold_is_fg1012_and_errors_render_lossily() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let s = Sample::new();
+    let root = s.home.path().join(OsStr::from_bytes(b"fg-\xff"));
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+            .args(args)
+            .current_dir(s.dir.path())
+            .env_clear()
+            .env("HOME", s.home.path())
+            .env("FASTGATE_HOME", &root)
+            .output()
+            .expect("runs")
+    };
+
+    let out = run(&["home", "status", "--json"]);
+    assert_eq!(code(&out), 3, "{}", String::from_utf8_lossy(&out.stdout));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG1012");
+    assert_eq!(
+        code(&run(&["home", "status"])),
+        0,
+        "the text form shows the path"
+    );
+
+    std::fs::write(root.join("VERSION"), "nope\n").expect("write");
+    let out = run(&["home", "status", "--json"]);
+    assert_eq!(code(&out), 3);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG5004");
+    let file = doc["diagnostics"][0]["location"]["file"]
+        .as_str()
+        .expect("file");
+    assert!(file.contains('\u{fffd}'), "{file}");
+}

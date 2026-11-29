@@ -17,7 +17,7 @@ pub mod tree;
 pub mod view;
 
 pub use build::resolve::{Config, Run};
-pub use keys::options::{FlagValue, OPTIONS, OptionDef};
+pub use keys::options::{CONFIG_ENV, FlagValue, OPTIONS, OptionDef};
 pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{EXTRA_FILE, Find, Layer, LayerKind, LoadOptions, Loaded, PROJECT_FILE, find, load};

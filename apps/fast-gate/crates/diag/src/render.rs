@@ -1,0 +1,148 @@
+//! A diagnostic as a person reads it on stderr, and as a JSON object inside a command's document.
+//!
+//! The text form is `error[FG….]: <cause>`, then the location, the notes and `hint: run <next>`.
+//! Every diagnostic gets a hint: when neither the occurrence nor its code names a next command,
+//! the hint is `fast-gate explain <code>`, whose long form says how to fix it.
+
+use crate::{Diagnostic, ExitClass, Location, Severity};
+use serde::Serialize;
+use std::fmt::Write;
+
+/// The next command this diagnostic's hint names: the occurrence's, else the code's, else
+/// `fast-gate explain <code>`.
+pub fn hint(d: &Diagnostic) -> String {
+    d.next_command()
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("fast-gate explain {}", d.code.id))
+}
+
+/// The word a severity prints as.
+pub fn severity_word(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+    }
+}
+
+/// `file:line:column (key)`, with each part present only when known.
+pub fn location(loc: &Location) -> String {
+    let mut out = loc.file.display().to_string();
+    if let Some(line) = loc.line {
+        let _ = write!(out, ":{line}");
+        if let Some(column) = loc.column {
+            let _ = write!(out, ":{column}");
+        }
+    }
+    if let Some(key) = &loc.key {
+        let _ = write!(out, " ({key})");
+    }
+    out
+}
+
+/// The full text form, ending in a newline.
+pub fn text(d: &Diagnostic) -> String {
+    let mut out = format!(
+        "{}[{}]: {}\n",
+        severity_word(d.severity),
+        d.code.id,
+        d.cause
+    );
+    if let Some(loc) = &d.location {
+        let _ = writeln!(out, "  --> {}", location(loc));
+    }
+    for note in &d.notes {
+        let _ = writeln!(out, "  = note: {note}");
+    }
+    let _ = writeln!(out, "  hint: run {}", hint(d));
+    out
+}
+
+/// The JSON form of one diagnostic. Fields are only ever added, never renamed or removed.
+#[derive(Debug, Serialize)]
+pub struct Json<'a> {
+    pub code: &'static str,
+    pub severity: Severity,
+    pub exit_class: ExitClass,
+    /// The code's one-line title.
+    pub title: &'static str,
+    pub cause: &'a str,
+    pub location: Option<JsonLocation>,
+    /// The command to run next, never empty: see [`hint`].
+    pub next: String,
+    pub notes: &'a [String],
+    /// The same diagnostic as [`text`] prints it, so a reader needs no second call.
+    pub rendered: String,
+}
+
+/// A location in JSON. The path is rendered lossily, so an error always reaches its reader; a byte
+/// that is not UTF-8 shows as the replacement mark, which shows the loss.
+#[derive(Debug, Serialize)]
+pub struct JsonLocation {
+    pub file: String,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+    pub key: Option<String>,
+}
+
+impl From<&Location> for JsonLocation {
+    fn from(l: &Location) -> Self {
+        Self {
+            file: l.file.to_string_lossy().into_owned(),
+            line: l.line,
+            column: l.column,
+            key: l.key.clone(),
+        }
+    }
+}
+
+/// The JSON view of one diagnostic.
+pub fn json(d: &Diagnostic) -> Json<'_> {
+    Json {
+        code: d.code.id,
+        severity: d.severity,
+        exit_class: d.code.exit,
+        title: d.code.title,
+        cause: &d.cause,
+        location: d.location.as_ref().map(JsonLocation::from),
+        next: hint(d),
+        notes: &d.notes,
+        rendered: text(d),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codes;
+
+    #[test]
+    fn text_has_cause_location_notes_and_hint() {
+        let d = Diagnostic::error(&codes::cli::USAGE, "bad flag")
+            .at(Location::file("fast-gate.toml").at(3, 7).key("target.x"))
+            .note("one fact");
+        assert_eq!(
+            text(&d),
+            "error[FG1001]: bad flag\n  --> fast-gate.toml:3:7 (target.x)\n  = note: one fact\n  hint: run fast-gate --help\n"
+        );
+    }
+
+    #[test]
+    fn a_code_without_next_hints_at_explain() {
+        static NO_NEXT: crate::Code = crate::Code {
+            id: "FG1998",
+            exit: ExitClass::CouldNotRun,
+            title: "t",
+            explain: "e",
+            next: None,
+        };
+        let d = Diagnostic::warning(&NO_NEXT, "odd");
+        assert_eq!(hint(&d), "fast-gate explain FG1998");
+        assert!(text(&d).starts_with("warning[FG1998]: odd\n"));
+    }
+
+    #[test]
+    fn the_occurrence_next_beats_the_code_next() {
+        let d = Diagnostic::error(&codes::cli::USAGE, "x").next("fast-gate check");
+        assert_eq!(json(&d).next, "fast-gate check");
+    }
+}

@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate home status --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "home": {
+          "type": "object",
+          "required": [
+            "path",
+            "source",
+            "exists",
+            "version",
+            "known_version",
+            "entries",
+            "store_schema"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "variable",
+                "default"
+              ]
+            },
+            "exists": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "known_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "kind",
+                  "owner",
+                  "holds",
+                  "state"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "file",
+                      "dir",
+                      "per-project"
+                    ]
+                  },
+                  "owner": {
+                    "type": "string",
+                    "pattern": "^fast-gate-"
+                  },
+                  "holds": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "enum": [
+                      "absent",
+                      "present",
+                      "wrong-kind",
+                      "dangling-link"
+                    ]
+                  }
+                }
+              },
+              "minItems": 1
+            },
+            "store_schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "home"
+        ]
+      }
+    }
+  ]
+}

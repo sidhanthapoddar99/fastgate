@@ -1,67 +1,116 @@
 //! `fast-gate config show|explain|schema`: every option and where it came from, what a key
-//! means, and the JSON Schemas. Also the arguments every command that loads the config takes.
+//! means, and the JSON Schemas.
 
-use super::load_args::{load_args, load_options};
-use super::{Example, Reply, examples_help};
+use super::load_args::{CONFIG_VARS, load_args, load_options};
+use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_config::explain::{Explanation, explain};
 use fast_gate_config::show::{Row, effective, set_values};
 use fast_gate_config::{LayerKind, load};
 use fast_gate_diag::{Diagnostic, codes};
-use serde_json::{Map, Value};
-use std::path::PathBuf;
+use serde::Serialize;
+use serde_json::Value;
 
-pub const EXAMPLES: &[(&str, &[Example])] = &[
-    (
-        "config show",
-        &[
-            Example {
-                run: &["config", "show"],
-                does: "Every value set, with its file and line, variable or flag",
-            },
-            Example {
-                run: &["config", "show", "--effective"],
-                does: "Every key in force, built-in defaults included",
-            },
-            Example {
-                run: &["config", "show", "--tier", "heavy"],
-                does: "What the config is when a flag sets the default tier",
-            },
-        ],
-    ),
-    (
-        "config explain",
-        &[
-            Example {
-                run: &["config", "explain", "defaults.budget"],
-                does: "What the time budget is, its default and its variable",
-            },
-            Example {
-                run: &["config", "explain", "target.<name>.covered-by"],
-                does: "What a target's covered-by key does",
-            },
-        ],
-    ),
-    (
-        "config schema",
-        &[
-            Example {
-                run: &["config", "schema"],
-                does: "The JSON Schema of fast-gate.toml, for an editor",
-            },
-            Example {
-                run: &["config", "schema", "--global"],
-                does: "The JSON Schema of the global config.toml",
-            },
-            Example {
-                run: &["config", "schema", "--fragment"],
-                does: "The JSON Schema of an included file or fast-gate.extra.json",
-            },
-        ],
-    ),
-];
+const SHOW: Doc = Doc {
+    path: "config show",
+    examples: &[
+        Example {
+            run: "fast-gate config show",
+            does: "Every value set, with its file and line, variable or flag",
+        },
+        Example {
+            run: "fast-gate config show --effective --config fast-gate.toml",
+            does: "Every key in force in one named file, built-in defaults included",
+        },
+        Example {
+            run: "fast-gate config show --tier heavy --budget 1m",
+            does: "What the config is when flags set the default tier and budget",
+        },
+    ],
+    failing: &[Example {
+        run: "fast-gate config show --config missing.toml",
+        does: "Exit 2: the named project file does not exist",
+    }],
+    related: &["config schema", "check"],
+    schema: Some(include_str!("../../../../schemas/commands/config-show.json")),
+    ..Doc::EMPTY
+};
 
-pub fn command() -> Command {
+const EXPLAIN: Doc = Doc {
+    path: "config explain",
+    examples: &[
+        Example {
+            run: "fast-gate config explain defaults.budget",
+            does: "What the time budget is, its default and its variable",
+        },
+        Example {
+            run: "fast-gate config explain target.web.covered-by",
+            does: "What a target's covered-by key does",
+        },
+    ],
+    failing: &[Example {
+        run: "fast-gate config explain defaults.tieer",
+        does: "Exit 2: no config key has this name",
+    }],
+    related: &["config show"],
+    schema: Some(include_str!("../../../../schemas/commands/config-explain.json")),
+    ..Doc::EMPTY
+};
+
+const SCHEMA: Doc = Doc {
+    path: "config schema",
+    examples: &[
+        Example {
+            run: "fast-gate config schema",
+            does: "The JSON Schema of fast-gate.toml, for an editor",
+        },
+        Example {
+            run: "fast-gate config schema --global",
+            does: "The JSON Schema of the global config.toml",
+        },
+        Example {
+            run: "fast-gate config schema --fragment",
+            does: "The JSON Schema of an included file or fast-gate.extra.json",
+        },
+    ],
+    failing: &[Example {
+        run: "fast-gate config schema --global --fragment",
+        does: "Exit 2: the two flags name different schemas",
+    }],
+    related: &["config show"],
+    schema: Some(include_str!("../../../../schemas/commands/config-schema.json")),
+    ..Doc::EMPTY
+};
+
+pub const SPEC: Spec = Spec {
+    name: "config",
+    group: Group::Setup,
+    command,
+    run,
+    docs: &[
+        Doc {
+            path: "config",
+            examples: &[
+                Example {
+                    run: "fast-gate config show",
+                    does: "Every value set, with its source",
+                },
+                Example {
+                    run: "fast-gate config --help",
+                    does: "List the config subcommands",
+                },
+            ],
+            related: &["check", "help config-files"],
+            ..Doc::EMPTY
+        },
+        SHOW,
+        EXPLAIN,
+        SCHEMA,
+    ],
+    env: CONFIG_VARS,
+};
+
+fn command() -> Command {
     Command::new("config")
         .about("Show the config in force and where each value came from")
         .subcommand_required(true)
@@ -86,7 +135,6 @@ fn show_command() -> Command {
                 .help("Show every key in force, with built-in defaults and inherited values too"),
         )
         .args(load_args())
-        .after_help(examples_help(EXAMPLES, "config show"))
 }
 
 fn explain_command() -> Command {
@@ -97,7 +145,6 @@ fn explain_command() -> Command {
                 .required(true)
                 .help("A dotted key, such as defaults.tier, rule.paths or target.<name>.reaches"),
         )
-        .after_help(examples_help(EXAMPLES, "config explain"))
 }
 
 fn schema_command() -> Command {
@@ -116,22 +163,22 @@ fn schema_command() -> Command {
                 .conflicts_with("global")
                 .help("The schema of a part: an included file or fast-gate.extra.json"),
         )
-        .after_help(examples_help(EXAMPLES, "config schema"))
 }
 
-pub fn reply(m: &ArgMatches, home: Option<PathBuf>) -> Reply {
+fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
-        Some(("show", sub)) => show(sub, home),
+        Some(("show", sub)) => show(sub),
         Some(("explain", sub)) => explain_key(sub),
-        Some(("schema", sub)) => schema(sub),
-        _ => Reply::failed(vec![Diagnostic::error(
-            &codes::cli::USAGE,
-            "`config` needs a subcommand: show, explain or schema",
-        )]),
+        Some(("schema", sub)) => Ok(schema(sub)),
+        _ => Err(Diagnostic::error(
+            &codes::cli::MISSING_COMMAND,
+            "`fast-gate config` needs a subcommand: show, explain or schema",
+        )
+        .into()),
     }
 }
 
-fn schema(m: &ArgMatches) -> Reply {
+fn schema(m: &ArgMatches) -> Outcome {
     let schema = if m.get_flag("global") {
         fast_gate_config::schema::global()
     } else if m.get_flag("fragment") {
@@ -139,62 +186,69 @@ fn schema(m: &ArgMatches) -> Reply {
     } else {
         fast_gate_config::schema::project()
     };
-    let mut r = Reply {
-        text: format!("{}\n", pretty(&schema)),
-        ..Reply::default()
-    };
-    r.fields.insert("schema".into(), schema);
-    r
+    Outcome::new()
+        .text(format!("{}\n", pretty(&schema)))
+        .field("schema", &schema)
 }
 
-fn show(m: &ArgMatches, home: Option<PathBuf>) -> Reply {
-    let (options, mut warnings) = match load_options(m, home) {
-        Ok(o) => o,
-        Err(diags) => return Reply::failed(diags),
-    };
+fn show(m: &ArgMatches) -> Result<Outcome, Failure> {
+    let (options, mut diagnostics) = load_options(m)?;
     let loaded = match load(&options) {
         Ok(l) => l,
-        Err(diags) => return Reply::failed([diags, warnings].concat()),
+        Err(d) => {
+            diagnostics.extend(d);
+            return Err(Failure(diagnostics));
+        }
     };
-    warnings.extend(loaded.warnings.iter().cloned());
+    diagnostics.extend(loaded.warnings.iter().cloned());
     let is_effective = m.get_flag("effective");
     let rows = if is_effective {
         effective(&loaded)
     } else {
         set_values(&loaded)
     };
-    let files: Vec<_> = loaded
+    let files: Vec<FileRow<'_>> = loaded
         .layers
         .iter()
-        .filter_map(|l| Some((layer_name(&l.kind), l.file.clone()?)))
+        .filter_map(|l| {
+            Some(FileRow {
+                layer: layer_name(&l.kind),
+                file: l.file.as_deref()?,
+            })
+        })
         .collect();
     let mut text = format!("root: {}\n", loaded.root.display());
-    for (layer, file) in &files {
-        text.push_str(&format!("{layer:<8} {}\n", file.display()));
+    for f in &files {
+        text.push_str(&format!("{:<8} {}\n", f.layer, f.file.display()));
     }
     text.push('\n');
     rows.iter().for_each(|row| text.push_str(&row_text(row)));
-    let mut r = Reply {
-        text,
-        diagnostics: warnings,
-        next: vec!["fast-gate config explain <key>".into()],
-        ..Reply::default()
-    };
-    let files: Vec<_> = files
-        .iter()
-        .map(|(layer, file)| FileRow { layer, file })
-        .collect();
-    r.field("root", &loaded.root);
-    r.field("files", &files);
-    r.field("effective", &is_effective);
-    r.field("values", &rows);
-    r
+    Ok(Outcome::new()
+        .text(text)
+        .field("root", &loaded.root)
+        .field("files", &files)
+        .field("effective", is_effective)
+        .field("values", &rows)
+        .diagnostics(diagnostics)
+        .next("fast-gate config explain defaults.tier"))
 }
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 struct FileRow<'a> {
     layer: &'a str,
     file: &'a std::path::Path,
+}
+
+fn explain_key(m: &ArgMatches) -> Result<Outcome, Failure> {
+    let key = m.get_one::<String>("key").map_or("", String::as_str);
+    let e = explain(key)?;
+    let mut out = Outcome::new().text(explanation_text(&e));
+    if let Ok(Value::Object(map)) = serde_json::to_value(&e) {
+        for (k, v) in map {
+            out = out.field(&k, v);
+        }
+    }
+    Ok(out)
 }
 
 fn row_text(row: &Row) -> String {
@@ -217,21 +271,6 @@ fn layer_name(kind: &LayerKind) -> &'static str {
         LayerKind::Extra => "extra",
         LayerKind::Env => "env",
         LayerKind::Flags => "flags",
-    }
-}
-
-fn explain_key(m: &ArgMatches) -> Reply {
-    let key = m.get_one::<String>("key").map_or("", String::as_str);
-    match explain(key) {
-        Ok(e) => Reply {
-            text: explanation_text(&e),
-            fields: match serde_json::to_value(&e) {
-                Ok(Value::Object(map)) => map,
-                _ => Map::new(),
-            },
-            ..Reply::default()
-        },
-        Err(d) => Reply::failed(vec![d]),
     }
 }
 

@@ -82,7 +82,7 @@ fn check_exits_3_on_a_clean_config_and_2_on_errors() {
     let (doc, out) = bad.json(&["check", "--json"], &[]);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(doc["ok"], false);
-    assert_eq!(doc["diagnostics"][0]["code"]["id"], "FG2010");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG2010");
     assert_eq!(doc["diagnostics"][0]["location"]["line"], 3);
 }
 
@@ -267,13 +267,12 @@ fn a_path_json_cannot_hold_is_an_error_not_a_panic() {
             .output()
             .expect("the binary runs")
     };
-    // The diagnostic still reaches the reader, in text and in JSON.
+    // Text shows the path with the bad bytes replaced; JSON cannot hold it, so it fails.
     let text = run(&["config", "show"]);
-    assert_eq!(text.status.code(), Some(3), "{}", stderr(&text));
-    assert!(stderr(&text).contains("error[FG2024]"), "{}", stderr(&text));
+    assert_eq!(text.status.code(), Some(0), "{}", stderr(&text));
     let json = run(&["--json", "config", "show"]);
     assert_eq!(json.status.code(), Some(3), "{}", stderr(&json));
     let doc: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON");
-    assert_eq!(doc["diagnostics"][0]["code"]["id"], "FG2024");
+    assert_eq!(doc["diagnostics"][0]["exit_class"], "could-not-run", "{doc}");
     assert!(doc.get("root").is_none());
 }

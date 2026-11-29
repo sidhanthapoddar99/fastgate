@@ -1,9 +1,19 @@
-//! Owns the `~/.fastgate` home folder: its layout, its `VERSION`, atomic writes and the SQLite store.
+//! Owns the `~/.fastgate` home folder: where it is, its layout, its `VERSION`, atomic writes and the
+//! SQLite store.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn package_name_is_wired() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "fast-gate-home");
-    }
-}
+pub mod atomic;
+mod home;
+mod layout;
+mod locate;
+mod project;
+mod status;
+pub mod store;
+mod version;
+
+pub use home::Home;
+pub use layout::{Area, Kind, VERSION_FILE};
+pub use locate::{DEFAULT_DIR, DEFAULT_TEXT, HOME_ENV, Located, Source, locate, locate_from};
+pub use project::ProjectId;
+pub use status::{Entry, State, Status, status};
+pub use store::Store;
+pub use version::STATE_FORMAT;

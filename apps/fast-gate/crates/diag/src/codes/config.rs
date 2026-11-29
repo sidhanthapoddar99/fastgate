@@ -11,7 +11,7 @@ pub const NOT_FOUND: Code = Code {
     explain: "fast-gate looks for `fast-gate.toml` in the current folder and each folder above it, or reads \
 the file `--config <path>` or `FASTGATE_CONFIG` names. The folder that holds it is the project root, the \
 root of every path in it. Create one at the project root, or pass `--config`.",
-    next: Some("fast-gate help config"),
+    next: Some("fast-gate help config-files"),
 };
 
 pub const UNREADABLE: Code = Code {
@@ -20,7 +20,7 @@ pub const UNREADABLE: Code = Code {
     title: "a config file could not be read",
     explain: "fast-gate found a config file but could not read it, or it is not UTF-8 text. The message \
 names the file and the operating system's reason.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const TOML_SYNTAX: Code = Code {
@@ -48,7 +48,7 @@ pub const UNKNOWN_KEY: Code = Code {
     explain: "Every key in a config file must be one fast-gate reads, because a misspelt key would \
 otherwise be ignored and its setting silently lost. The message lists the keys allowed at that place. \
 `fast-gate config explain <key>` describes each one.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const WRONG_TYPE: Code = Code {
@@ -57,7 +57,7 @@ pub const WRONG_TYPE: Code = Code {
     title: "a config value has the wrong type",
     explain: "The value is a different kind of value from the one the key takes, such as a string where \
 a list of strings belongs. The message names both.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const MISSING_KEY: Code = Code {
@@ -66,7 +66,7 @@ pub const MISSING_KEY: Code = Code {
     title: "a required config key is missing",
     explain: "The table needs this key and has no default for it, such as `paths` in a `[[rule]]` or \
 `runner` in a target. The location points at the table.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const BAD_VALUE: Code = Code {
@@ -76,7 +76,7 @@ pub const BAD_VALUE: Code = Code {
     explain: "The value has the right type but is not one the key accepts, such as an unknown `rung` or \
 an empty list where at least one entry is needed. The message lists the allowed values when there is \
 a fixed set.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const BAD_DURATION: Code = Code {
@@ -85,7 +85,7 @@ pub const BAD_DURATION: Code = Code {
     title: "a duration is not valid",
     explain: "A duration is one or more whole numbers, each with a unit: `ms`, `s`, `m` or `h`, such as \
 `30s`, `500ms` or `1m30s`. It must be more than zero.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const RULE_ACTION: Code = Code {
@@ -94,7 +94,7 @@ pub const RULE_ACTION: Code = Code {
     title: "a rule needs exactly one of `owner` and `ignore`",
     explain: "A `[[rule]]` says what a matching path does: `owner = \"<name>\"` gives it to a target or a \
 group, `ignore = true` says no check reads it. A rule with both, or with neither, does not say which.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const GROUP_EDGES: Code = Code {
@@ -104,7 +104,7 @@ pub const GROUP_EDGES: Code = Code {
     explain: "A group either reaches names, which selection follows until nothing new is added, or \
 selects targets directly, which it does not follow further. A group with both, or with neither, does \
 not say which.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const BAD_INCLUDE: Code = Code {
@@ -114,7 +114,7 @@ pub const BAD_INCLUDE: Code = Code {
     explain: "`project.include` lists globs relative to the project root, such as `fast-gate.d/*.toml`. \
 A glob may not leave the root or match the project file itself, and a path with no wildcard must name \
 a file that exists. Included files are merged in path order.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const NOT_IN_INCLUDE: Code = Code {
@@ -123,7 +123,7 @@ pub const NOT_IN_INCLUDE: Code = Code {
     title: "this key belongs only in fast-gate.toml",
     explain: "`[project]` names the project and its includes, so only the project file itself may set it. \
 An included file may not include more files, and the extra JSON may not change the includes.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const SET_TWICE: Code = Code {
@@ -134,7 +134,7 @@ pub const SET_TWICE: Code = Code {
 one of them only; which one should win is not written down. `[[rule]]` lists are the exception: they \
 join, the project file's rules first. To override a value on purpose, use `fast-gate.extra.json`, a \
 `FASTGATE_*` variable or a flag.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const BAD_NAME: Code = Code {
@@ -143,7 +143,7 @@ pub const BAD_NAME: Code = Code {
     title: "a target or group name is not valid",
     explain: "A target or group name is ASCII letters, digits, `-` and `_`, and starts with a letter or a \
 digit. Names that start with `@` are reserved for sets fast-gate defines, such as `@default`.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const EMPTY_INCLUDE: Code = Code {
@@ -152,7 +152,7 @@ pub const EMPTY_INCLUDE: Code = Code {
     title: "an include glob matches no file",
     explain: "A glob in `project.include` matched no file, so it adds nothing. This is a warning: an \
 empty folder of parts can be on purpose. Remove the glob if it is a leftover.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const NOT_VALIDATED: Code = Code {
@@ -163,7 +163,7 @@ pub const NOT_VALIDATED: Code = Code {
 that every name in `owner`, `reaches`, `selects` and `covered-by` is a real target or group, that every \
 glob compiles, and that no two targets' `owns` match one path. A check that could not run never \
 reports a pass, so `check` exits 3 until they do.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const UNKNOWN_VARIABLE: Code = Code {
@@ -173,18 +173,7 @@ pub const UNKNOWN_VARIABLE: Code = Code {
     explain: "A variable whose name starts with `FASTGATE_` is set, but no command reads it, so it \
 changes nothing. It is most likely a misspelling, such as `FASTGATE_TEIR` for `FASTGATE_TIER`. \
 `fast-gate config explain <key>` names the variable of each option. This is a warning.",
-    next: None,
-};
-
-pub const NOT_JSON: Code = Code {
-    id: "FG2024",
-    exit: ExitClass::CouldNotRun,
-    title: "a value JSON cannot hold",
-    explain: "A command's result must hold every field exactly, and this value cannot be written \
-as JSON, most often a path that is not valid UTF-8. The field is left out and the command fails, \
-because a field that is wrong or missing would look like a real answer. Rename the folder or \
-file to a UTF-8 name.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const SKIPPED_LINK: Code = Code {
@@ -195,7 +184,7 @@ pub const SKIPPED_LINK: Code = Code {
 so a link loop cannot trap the walk and no link leads outside the project, and the files under it \
 are not included. Name the real folder in the glob, or replace the link with the folder. This is a \
 warning.",
-    next: None,
+    next: Some("fast-gate help config-files"),
 };
 
 pub const UNKNOWN_OPTION: Code = Code {
@@ -226,7 +215,6 @@ pub const ALL: &[&Code] = &[
     &EMPTY_INCLUDE,
     &NOT_VALIDATED,
     &UNKNOWN_VARIABLE,
-    &NOT_JSON,
     &SKIPPED_LINK,
     &UNKNOWN_OPTION,
 ];
