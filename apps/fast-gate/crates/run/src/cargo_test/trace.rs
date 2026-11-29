@@ -4,7 +4,7 @@ mod suite;
 #[cfg(test)]
 mod tests;
 
-use crate::case::{CaseId, CaseResult, Reported, rust_binary_id};
+use crate::case::{CaseId, CaseResult, rust_binary_id};
 use fast_gate_config::project::RunIgnored;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -223,14 +223,6 @@ impl Trace {
                 .binaries
                 .keys()
                 .all(|path| self.marked.contains(&Program::Binary(path.clone())))
-    }
-
-    pub fn cases(&self) -> Vec<CaseId> {
-        self.rows
-            .values()
-            .filter(|row| row.reported != Reported::Skipped)
-            .map(|row| row.id.clone())
-            .collect()
     }
 
     fn case_id(&self, program: &Program, name: &str) -> CaseId {

@@ -6,16 +6,15 @@ mod wrap;
 
 pub use wrap::dispatch;
 
+use crate::Reported;
 use crate::contract::{
     Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
     RunEnd, Runner, ToolObservation,
 };
 use crate::folder::Producer;
 use crate::process::Ended;
-use crate::{CaseId, Reported};
 use fast_gate_config::{CargoTest, RunKind};
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use std::collections::BTreeMap;
 use trace::{Line, Program, Trace};
 
 pub struct CargoTestRunner<'a>(&'a CargoTest);
@@ -72,65 +71,31 @@ impl CargoTestRunner<'_> {
         filter: Option<&Filter>,
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<Executed> {
-        let discovery = match filter {
-            Some(Filter::Case(id)) => {
-                let listed = self.discover(ctx)?;
-                if !listed.trace.listed.contains_key(id) {
-                    return Ok(listed.miss(ctx));
-                }
-                Some(listed.trace.listed)
-            }
-            _ => None,
-        };
-        let pick = match (filter, &discovery) {
-            (Some(Filter::Case(case)), Some(programs)) => programs.get(case),
+        let listed = self.observe(ctx, Action::Discover, &mut |_| {})?;
+        if listed.trace.built_failed() && !listed.ended.killed {
+            let unbuilt =
+                Listing::Unbuilt(issue(ctx, &code::TARGET_FAILED, "Cargo's build failed"));
+            return Ok(listed.executed(ctx, unbuilt));
+        }
+        listed.check_discovery(ctx)?;
+        if let Some(filter) = filter
+            && !listed.trace.listed.keys().any(|id| filter.matches(id))
+        {
+            return Ok(listed.miss(ctx));
+        }
+        let pick = match filter {
+            Some(Filter::Case(case)) => listed.trace.listed.get(case),
             _ => None,
         };
         let primary = self.observe(ctx, Action::Run { filter, pick }, &mut |case| {
             sink.case(case)
         })?;
-        let inventory = self.inventory(ctx, &primary, filter, discovery);
-        Ok(primary.executed(ctx, inventory))
-    }
-
-    fn discover(&self, ctx: &RunCtx<'_>) -> fast_gate_diag::Result<Observation> {
-        let listing = self.observe(ctx, Action::Discover, &mut |_| {})?;
-        if listing.ended.exit == Some(0) && !listing.ended.killed && listing.trace.complete() {
-            Ok(listing)
+        let inventory = if primary.trace.built_failed() && !primary.ended.killed {
+            Listing::Unbuilt(issue(ctx, &code::TARGET_FAILED, "Cargo's build failed"))
         } else {
-            Err(Box::new(issue(
-                ctx,
-                &code::NOT_RUN,
-                listing
-                    .trace
-                    .fault
-                    .as_deref()
-                    .unwrap_or("Cargo did not finish listing its tests"),
-            )))
-        }
-    }
-
-    fn inventory(
-        &self,
-        ctx: &RunCtx<'_>,
-        primary: &Observation,
-        filter: Option<&Filter>,
-        discovery: Option<BTreeMap<CaseId, Program>>,
-    ) -> Listing {
-        if primary.trace.built_failed() && !primary.ended.killed {
-            return Listing::Unbuilt(issue(ctx, &code::TARGET_FAILED, "Cargo's build failed"));
-        }
-        let cases = primary.trace.cases();
-        if primary.trace.complete() && (filter.is_none() || !cases.is_empty()) {
-            return Listing::Cases(cases);
-        }
-        if let Some(listed) = discovery {
-            return Listing::Cases(listed.into_keys().collect());
-        }
-        match self.discover(ctx) {
-            Ok(listed) => Listing::Cases(listed.trace.listed.into_keys().collect()),
-            Err(d) => Listing::Unknown(*d),
-        }
+            Listing::Cases(listed.trace.listed.into_keys().collect())
+        };
+        Ok(primary.executed(ctx, inventory))
     }
 
     fn observe(
@@ -182,6 +147,20 @@ impl CargoTestRunner<'_> {
 }
 
 impl Observation {
+    fn check_discovery(&self, ctx: &RunCtx<'_>) -> fast_gate_diag::Result<()> {
+        if self.ended.exit == Some(0) && !self.ended.killed && self.trace.complete() {
+            return Ok(());
+        }
+        Err(Box::new(issue(
+            ctx,
+            &code::NOT_RUN,
+            self.trace
+                .fault
+                .as_deref()
+                .unwrap_or("Cargo did not finish listing its tests"),
+        )))
+    }
+
     fn tool(&self, ctx: &RunCtx<'_>) -> ToolObservation {
         match &self.trace.version {
             Some(version) => ToolObservation::Read(version.clone()),

@@ -160,6 +160,37 @@ fn ignored_only_and_reported_failures_use_the_common_verdict() {
 }
 
 #[test]
+fn an_ignored_case_selected_by_policy_needs_an_outcome() {
+    let sample = project();
+    fs::write(
+        sample.dir.path().join("fast-gate.toml"),
+        format!("{CONFIG}run-ignored = 'all'\nlib = true\n"),
+    )
+    .unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let path = fixture::cargo_shim(
+        tools.path(),
+        r#"
+if [ "$1" = test ]; then
+    left=$#
+    while [ "$left" -gt 0 ]; do
+        word=$1
+        shift
+        [ "$word" = --include-ignored ] || set -- "$@" "$word"
+        left=$((left - 1))
+    done
+fi
+"#,
+    );
+    for selection in [&[][..], &["--case", "cargo-fixture ignored_case"][..]] {
+        let (doc, exit) = run(&sample, selection, &[("PATH", &path)]);
+        assert_eq!(exit, 3, "{doc}");
+        assert_eq!(doc["cases"]["not_run"], 1, "{doc}");
+        assert_eq!(doc["failures"][0]["case"], "cargo-fixture ignored_case");
+    }
+}
+
+#[test]
 fn an_early_exit_with_status_zero_leaves_the_selected_cases_unrun() {
     let sample = project();
     fs::write(
