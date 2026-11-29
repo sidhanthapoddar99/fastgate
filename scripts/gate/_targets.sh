@@ -18,6 +18,9 @@
 GATE_TARGETS=(
   # name     folder          ecosystem  rungs
   "fast-gate apps/fast-gate     rust       lint typecheck test"
+  # The Studio parity harness: linted and typechecked here; its tests need a Studio checkout, so
+  # `ctl parity` runs them by name.
+  "parity    tools/parity       rust       lint typecheck"
 )
 
 # gate_target_rows <rung> — "name folder ecosystem", one line per row that lists <rung>

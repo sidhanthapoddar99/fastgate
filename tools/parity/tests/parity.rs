@@ -1,0 +1,309 @@
+//! The four parity checks against Studio's own selection. Each fails on any target Studio selects
+//! that fast-gate does not, and on any extra target without an accepted explanation. Each writes
+//! its report to target/parity/<check>.md.
+
+use fast_gate_parity::compare::{Case, Report, compare};
+use fast_gate_parity::studio::{Studio, read_only_git};
+use fast_gate_parity::{arms, oracle, side};
+use fast_gate_select::{Changes, Outcome, Why};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+fn case(label: impl Into<String>, paths: Vec<String>) -> Case {
+    Case {
+        label: label.into(),
+        changes: Changes {
+            paths,
+            outside: Vec::new(),
+        },
+    }
+}
+
+#[test]
+fn check_1_every_tracked_file_alone() {
+    let studio = Studio::locate();
+    let compiled = side::load(&studio.root);
+    let cases: Vec<Case> = studio
+        .tracked()
+        .into_iter()
+        .map(|p| case(format!("`{p}`"), vec![p]))
+        .collect();
+    assert!(
+        cases.len() > 5000,
+        "the testbed tracks {} files",
+        cases.len()
+    );
+    compare("1-every-tracked-file", &studio.root, &compiled, &cases).assert_passes();
+}
+
+#[test]
+fn check_2_a_nested_path_per_crossing_arm() {
+    let studio = Studio::locate();
+    let compiled = side::load(&studio.root);
+    let sh = fs::read_to_string(studio.root.join("scripts/common/targets.sh")).expect("targets.sh");
+    let patterns = arms::star_patterns(&sh);
+    assert!(
+        patterns.len() > 40,
+        "found {} arms with a star",
+        patterns.len()
+    );
+    let cases: Vec<Case> = patterns
+        .iter()
+        .map(|p| {
+            let path = arms::nested_path(p);
+            case(format!("`{path}` for arm `{p}`"), vec![path])
+        })
+        .collect();
+    compare("2-nested-path-per-arm", &studio.root, &compiled, &cases).assert_passes();
+}
+
+#[test]
+fn check_3_two_hundred_commits_of_main() {
+    let studio = Studio::locate();
+    let compiled = side::load(&studio.root);
+    let history = studio.history("main", 200);
+    assert_eq!(history.len(), 200);
+    let cases: Vec<Case> = history
+        .into_iter()
+        .map(|(commit, paths)| {
+            case(
+                format!("commit {} ({} paths)", &commit[..10], paths.len()),
+                paths,
+            )
+        })
+        .collect();
+    let report = compare("3-history-of-main", &studio.root, &compiled, &cases);
+    println!(
+        "fallback to every default target: oracle {} of 200, fast-gate {} of 200",
+        report.fallback_oracle, report.fallback_fast_gate
+    );
+    report.assert_passes();
+}
+
+// ── check 4: git fixtures ──────────────────────────────────────────────────────────────────
+
+/// git in a fixture repo, with no user or system config, so the machine cannot change a fixture.
+fn fixture_git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn write(dir: &Path, path: &str) {
+    let file = dir.join(path);
+    fs::create_dir_all(file.parent().expect("a parent")).expect("folders");
+    fs::write(file, format!("{path}\n")).expect("a file");
+}
+
+const START: &[&str] = &[
+    ".gitignore",
+    "README.md",
+    "apps/document-service/src/a.rs",
+    "apps/platform-api/app.py",
+    "apps/web-admin/src/b.ts",
+];
+
+/// A repo under `root/<sub>` with START committed on `main`, and HEAD on branch `work`.
+fn fixture(root: &Path) {
+    fs::create_dir_all(root).expect("the fixture folder");
+    fixture_git(root, &["init", "-q"]);
+    for f in START {
+        write(root, f);
+    }
+    fs::write(root.join(".gitignore"), "*.log\n").expect(".gitignore");
+    fixture_git(root, &["add", "-A"]);
+    fixture_git(root, &["commit", "-q", "-m", "start"]);
+    fixture_git(root, &["checkout", "-q", "-b", "work"]);
+}
+
+fn commit_all(dir: &Path) {
+    fixture_git(dir, &["add", "-A"]);
+    fixture_git(dir, &["commit", "-q", "-m", "change"]);
+}
+
+#[test]
+fn check_4_git_fixtures() {
+    let studio = Studio::locate();
+    let compiled = side::load(&studio.root);
+    type Setup = fn(&Path);
+    let scenarios: &[(&str, Setup)] = &[
+        ("a clean tree", |_| {}),
+        ("a rename across owners", |d| {
+            fs::create_dir_all(d.join("apps/web-admin/src")).expect("a folder");
+            fixture_git(
+                d,
+                &[
+                    "mv",
+                    "apps/document-service/src/a.rs",
+                    "apps/web-admin/src/a.rs",
+                ],
+            );
+            commit_all(d);
+        }),
+        ("a deletion, unstaged", |d| {
+            fs::remove_file(d.join("apps/platform-api/app.py")).expect("rm")
+        }),
+        ("only ignored untracked files", |d| {
+            write(d, "debug.log");
+            write(d, "Binary/setup.exe");
+            write(d, "ISSetupFile/x/y.bin");
+        }),
+        ("ignored untracked files beside a real change", |d| {
+            write(d, "debug.log");
+            write(d, "Binary/setup.exe");
+            write(d, "apps/web-admin/src/new.ts");
+        }),
+        ("only documentation", |d| {
+            write(d, "docs/guide.md");
+            write(d, "apps/web-admin/README.md");
+        }),
+    ];
+    let mut report = Report::new("4-git-fixtures");
+    for (name, setup) in scenarios {
+        let tmp = tempfile::tempdir().expect("a temporary folder");
+        let dir = tmp.path().join("repo");
+        fixture(&dir);
+        setup(&dir);
+        let (oracle_answer, oracle_paths) = oracle::run_repo(&studio.root, &dir, "main");
+        let repo = fast_gate_git::Repo::open(&dir).expect("the fixture is a repo");
+        let changed = repo
+            .changed("main", |p| compiled.ignores_untracked(p))
+            .expect("changed paths");
+        assert_eq!(
+            changed.paths, oracle_paths,
+            "{name}: both tools count the same paths"
+        );
+        let c = case(*name, changed.paths);
+        let (answer, plan) = side::answer(&compiled, &c.changes);
+        report.add(&c, &oracle_answer, &answer, &plan);
+    }
+    report.assert_passes();
+}
+
+#[test]
+fn check_4_a_project_below_the_git_root() {
+    let studio = Studio::locate();
+    let compiled = side::load(&studio.root);
+    let tmp = tempfile::tempdir().expect("a temporary folder");
+    let top = tmp.path().join("repo");
+    fs::create_dir_all(&top).expect("a folder");
+    fixture_git(&top, &["init", "-q"]);
+    write(&top, "elsewhere/tool.sh");
+    for f in START {
+        write(&top.join("studio"), f);
+    }
+    fixture_git(&top, &["add", "-A"]);
+    fixture_git(&top, &["commit", "-q", "-m", "start"]);
+    fixture_git(&top, &["checkout", "-q", "-b", "work"]);
+    let root = top.join("studio");
+    let repo = fast_gate_git::Repo::open(&root).expect("a repo");
+    assert_eq!(repo.prefix, "studio/");
+
+    write(&root, "apps/web-admin/src/new.ts");
+    let changed = repo
+        .changed("main", |p| compiled.ignores_untracked(p))
+        .expect("changed");
+    let changes = Changes {
+        paths: changed.paths,
+        outside: changed.outside,
+    };
+    let (answer, _) = side::answer(&compiled, &changes);
+    assert_eq!(
+        answer.targets.into_iter().collect::<Vec<_>>(),
+        ["web-admin"]
+    );
+
+    write(&top, "elsewhere/tool.sh");
+    fs::write(top.join("elsewhere/tool.sh"), "changed\n").expect("an edit");
+    let changed = repo
+        .changed("main", |p| compiled.ignores_untracked(p))
+        .expect("changed");
+    assert_eq!(changed.outside, ["elsewhere/tool.sh"]);
+    let changes = Changes {
+        paths: changed.paths,
+        outside: changed.outside,
+    };
+    let (_, plan) = side::answer(&compiled, &changes);
+    assert_eq!(plan.outcome, Outcome::Unowned);
+    assert!(
+        plan.run
+            .iter()
+            .all(|t| t.reasons.iter().any(|r| r.why == Why::OutsideRoot))
+    );
+    // The tracked-file reader reads the fixture, never Studio.
+    assert!(!read_only_git(&root, &["ls-files"]).is_empty());
+}
+
+// ── the checks can fail ──────────────────────────────────────────────────────────────────────
+
+/// Studio's fast-gate.toml with one edit, loaded from a temporary file.
+fn mutated(studio: &Studio, from: &str, to: &str) -> fast_gate_select::Compiled {
+    let text = fs::read_to_string(studio.root.join("fast-gate.toml")).expect("fast-gate.toml");
+    let wrong = text.replacen(from, to, 1);
+    assert_ne!(wrong, text, "the mutation `{from}` applies");
+    let tmp = tempfile::tempdir().expect("a temporary folder");
+    let file = tmp.path().join("fast-gate.toml");
+    fs::write(&file, wrong).expect("the mutated file");
+    side::load_file(&file)
+}
+
+#[test]
+fn a_wrong_owner_is_caught_as_a_missing_target() {
+    let studio = Studio::locate();
+    let wrong = mutated(
+        &studio,
+        "paths = [\"apps/web-admin/**\"]\nowner = \"web-admin\"",
+        "paths = [\"apps/web-admin/**\"]\nowner = \"web-workspace\"",
+    );
+    let cases = [case(
+        "web-admin",
+        vec!["apps/web-admin/src/main.tsx".into()],
+    )];
+    let report = compare("mutation-owner", &studio.root, &wrong, &cases);
+    assert!(report.missing.iter().any(|m| m.target == "web-admin"));
+    assert!(report.unexplained().any(|e| e.target == "web-workspace"));
+}
+
+#[test]
+fn a_star_ported_as_one_folder_is_caught_by_a_nested_path() {
+    let studio = Studio::locate();
+    let wrong = mutated(
+        &studio,
+        "paths = [\"apps/platform-api/**\"]",
+        "paths = [\"apps/platform-api/*\"]",
+    );
+    let path = arms::nested_path("apps/platform-api/*");
+    let report = compare(
+        "mutation-star",
+        &studio.root,
+        &wrong,
+        &[case("nested", vec![path])],
+    );
+    // The nested path is unowned in the wrong port, so fast-gate runs every default target: the
+    // check sees the status change, and the extras have no accepted explanation.
+    assert_eq!(report.status_differences.len(), 1);
+    assert!(report.unexplained().next().is_some());
+}

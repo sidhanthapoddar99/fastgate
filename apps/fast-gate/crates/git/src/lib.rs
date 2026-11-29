@@ -4,14 +4,10 @@
 //! checkout. Changed paths are counted as Studio's `ctl test --changed` counts them: from the merge
 //! base of the ref and HEAD, committed, staged, unstaged and untracked, with both ends of a rename.
 
-// A diagnostic is large, and it travels only on the cold path of a failed git call, where its
-// size costs nothing that matters.
-#![allow(clippy::result_large_err)]
-
 mod run;
 
 use fast_gate_diag::{Diagnostic, codes};
-use run::{git, line, nul_paths};
+use run::{fail, git, line, nul_paths};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -39,21 +35,21 @@ pub struct Changed {
 
 impl Repo {
     /// The git work tree that holds `root`.
-    pub fn open(root: &Path) -> Result<Self, Diagnostic> {
+    pub fn open(root: &Path) -> Result<Self, Box<Diagnostic>> {
         let out = git(
             root,
             &["rev-parse", "--show-toplevel", "--show-prefix"],
             &[],
         )?;
         let text = String::from_utf8(out.stdout).map_err(|_| {
-            Diagnostic::error(
+            fail(
                 &codes::git::PATH_NOT_UTF8,
                 "the work tree's path is not UTF-8",
             )
         })?;
         let mut lines = text.lines();
         let top = lines.next().filter(|t| !t.is_empty()).ok_or_else(|| {
-            Diagnostic::error(
+            fail(
                 &codes::git::NOT_A_REPO,
                 format!("{} has no work tree", root.display()),
             )
@@ -65,7 +61,7 @@ impl Repo {
     }
 
     /// The merge base of `reference` and HEAD.
-    pub fn merge_base(&self, reference: &str) -> Result<String, Diagnostic> {
+    pub fn merge_base(&self, reference: &str) -> Result<String, Box<Diagnostic>> {
         let spec = format!("{reference}^{{commit}}");
         let resolved = git(
             &self.top,
@@ -79,7 +75,7 @@ impl Repo {
             &[1, 128],
         )?;
         if resolved.code != Some(0) {
-            return Err(Diagnostic::error(
+            return Err(fail(
                 &codes::git::UNKNOWN_REF,
                 format!("`{reference}` names no commit here"),
             ));
@@ -87,7 +83,7 @@ impl Repo {
         let commit = line(&resolved.stdout);
         let base = git(&self.top, &["merge-base", &commit, "HEAD"], &[1])?;
         if base.code != Some(0) {
-            return Err(Diagnostic::error(
+            return Err(fail(
                 &codes::git::NO_MERGE_BASE,
                 format!("`{reference}` and HEAD share no commit"),
             ));
@@ -102,7 +98,7 @@ impl Repo {
         &self,
         reference: &str,
         skip_untracked: impl Fn(&str) -> bool,
-    ) -> Result<Changed, Diagnostic> {
+    ) -> Result<Changed, Box<Diagnostic>> {
         let base = self.merge_base(reference)?;
         let diff = [
             "diff",
@@ -146,7 +142,7 @@ impl Repo {
     }
 
     /// Every file git tracks under the project root, relative to it, sorted.
-    pub fn tracked(&self) -> Result<Vec<String>, Diagnostic> {
+    pub fn tracked(&self) -> Result<Vec<String>, Box<Diagnostic>> {
         let all = nul_paths(&git(&self.top, &["ls-files", "-z"], &[])?.stdout)?;
         let mut paths: Vec<String> = all
             .iter()

@@ -1,0 +1,105 @@
+//! Studio's own selection, run through `studio-oracle.sh`.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+
+/// Which case of the selection an answer came from. fast-gate's outcomes map onto the same words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Status {
+    Selected,
+    /// A path had no owner, so every default target runs.
+    Unowned,
+    /// The change reached no target, so every default target runs.
+    NoReach,
+    /// Only ignored paths changed: nothing runs.
+    Docs,
+    /// Nothing changed.
+    Empty,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub status: Status,
+    pub targets: BTreeSet<String>,
+}
+
+const ORACLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/studio-oracle.sh");
+
+fn parse(line: &str) -> Answer {
+    let (status, rest) = line.split_once('\t').unwrap_or((line, ""));
+    let status = match status {
+        "selected" => Status::Selected,
+        "unowned" => Status::Unowned,
+        "noreach" => Status::NoReach,
+        "docs" => Status::Docs,
+        "empty" => Status::Empty,
+        _ => panic!("the oracle failed: {line}"),
+    };
+    Answer {
+        status,
+        targets: rest
+            .split(' ')
+            .filter(|t| !t.is_empty())
+            .map(String::from)
+            .collect(),
+    }
+}
+
+fn oracle(args: &[&std::ffi::OsStr]) -> String {
+    let out = Command::new("bash")
+        .arg(ORACLE)
+        .args(args)
+        .output()
+        .expect("bash runs");
+    assert!(
+        out.status.success(),
+        "the oracle failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).expect("the oracle prints UTF-8")
+}
+
+/// Studio's answer for each case, in order. A path holding a tab or a newline cannot be passed to
+/// the oracle, so it fails the check instead of being split.
+pub fn run_cases(studio: &Path, cases: &[Vec<String>]) -> Vec<Answer> {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let file = dir.path().join("cases.txt");
+    let mut text = String::new();
+    for case in cases {
+        for p in case {
+            assert!(
+                !p.contains(['\t', '\n']),
+                "the oracle cannot take the path {p:?}"
+            );
+        }
+        text.push_str(&case.join("\t"));
+        text.push('\n');
+    }
+    std::fs::write(&file, text).expect("the cases file is written");
+    let out = oracle(&[studio.as_os_str(), file.as_os_str()]);
+    let answers: Vec<Answer> = out.lines().map(parse).collect();
+    assert_eq!(answers.len(), cases.len(), "the oracle answered every case");
+    answers
+}
+
+/// Studio's answer in a real git repo, with Studio's own changed_paths, and the paths it counted.
+pub fn run_repo(studio: &Path, repo: &Path, reference: &str) -> (Answer, Vec<String>) {
+    let out = oracle(&[
+        "--repo".as_ref(),
+        studio.as_os_str(),
+        repo.as_os_str(),
+        reference.as_ref(),
+    ]);
+    let mut lines = out.lines();
+    let answer = parse(lines.next().expect("a case line"));
+    let paths = lines
+        .next()
+        .and_then(|l| l.strip_prefix("paths"))
+        .expect("a paths line")
+        .split('\t')
+        .filter(|p| !p.is_empty())
+        .map(String::from)
+        .collect();
+    (answer, paths)
+}

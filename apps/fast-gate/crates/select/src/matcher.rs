@@ -9,9 +9,10 @@ use fast_gate_diag::{Diagnostic, codes};
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 
 /// Compiles one glob, or explains why it cannot match a project path.
-fn compile(pattern: &Pattern) -> Result<Glob, Diagnostic> {
-    let bad =
-        |why: String| Diagnostic::error(&codes::select::BAD_GLOB, why).at(pattern.source.clone());
+fn compile(pattern: &Pattern) -> Result<Glob, Box<Diagnostic>> {
+    let bad = |why: String| {
+        Box::new(Diagnostic::error(&codes::select::BAD_GLOB, why).at(pattern.source.clone()))
+    };
     let glob = &pattern.glob;
     if glob.is_empty() {
         return Err(bad("the glob is empty".into()));
@@ -61,7 +62,7 @@ impl PatternSet {
                     builder.add(glob);
                 }
                 Err(d) => {
-                    faults.push(d);
+                    faults.push(*d);
                     ok = false;
                 }
             }
@@ -140,7 +141,7 @@ impl RuleMatcher {
                         builder.add(glob);
                         owners.push((index, pattern.clone()));
                     }
-                    Err(d) => faults.push(d),
+                    Err(d) => faults.push(*d),
                 }
             }
             if let Some(set) = PatternSet::new(&rule.except, faults) {

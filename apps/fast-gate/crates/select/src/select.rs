@@ -31,7 +31,7 @@ pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagno
     for path in &changes.paths {
         match trace(compiled, path) {
             Ok(t) => traces.push(t),
-            Err(d) => faults.push(d),
+            Err(d) => faults.push(*d),
         }
     }
     if !faults.is_empty() {
@@ -95,7 +95,7 @@ pub fn explain(compiled: &Compiled, path: &str) -> Result<Plan, Vec<Diagnostic>>
 
 /// One path's fate and readers. Two `owns` rules matching the path is an error, because the order
 /// between them was never written down.
-pub fn trace(compiled: &Compiled, path: &str) -> Result<PathTrace, Diagnostic> {
+pub fn trace(compiled: &Compiled, path: &str) -> Result<PathTrace, Box<Diagnostic>> {
     let model = compiled.model();
     let readers = compiled
         .readers(path)
@@ -109,7 +109,9 @@ pub fn trace(compiled: &Compiled, path: &str) -> Result<PathTrace, Diagnostic> {
             if let RuleOrigin::Owns { target } = &rule.origin
                 && let Some(other) = hits[1..].iter().find_map(|h| owns_target(model, h.rule))
             {
-                return Err(owns_overlap(model, path, target, other, first.rule));
+                return Err(Box::new(owns_overlap(
+                    model, path, target, other, first.rule,
+                )));
             }
             let rule_ref = RuleRef {
                 index: first.rule,

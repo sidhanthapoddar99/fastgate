@@ -39,6 +39,7 @@ ctl_help() {
   row "stop [--dry-run]"                "stop owned host processes, then project containers; keep data"
   printf '\n%sTest%s\n' "$C_B" "$C_RESET"
   row "test [app…]"                     "run test suites under the TESTING settings of .env"
+  row "parity [filter]"                 "fast-gate's selection against Studio's own targets.sh (tools/parity)"
   printf '\n%sGates%s (the ladder — a repo without CI runs it here; with CI, CI runs it)\n' "$C_B" "$C_RESET"
   row "gate [--changed] [--dry-run]"    "the default: the listed rungs and targets the uncommitted changes reach; check always runs"
   row "gate --delta <base> [--dry-run]" "the same for the changes since a branch, a commit or a date-time (YYYY-MM-DD [HH:MM])"
@@ -77,7 +78,7 @@ cmd="${1:-help}"; shift || true
 # WORKTREE_ONLY, on unless 0, keeps the main tree for git, ctl up, ctl setup and ctl worktree: the verbs
 # that write build outputs into a checkout refuse there (worktree_guard). setup is never guarded, because a new
 # checkout must always be able to set itself up.
-case "$cmd" in dev|test|gate) source "$CTL_ROOT/scripts/worktree/_pool.sh"; worktree_guard "$cmd" "$@" ;; esac
+case "$cmd" in dev|test|gate|parity) source "$CTL_ROOT/scripts/worktree/_pool.sh"; worktree_guard "$cmd" "$@" ;; esac
 case "$cmd" in
   # ── development ──────────────────────────────────────────
   # `dev` splits on the subverb: db = the data core alone; stop = the dev apps; anything else runs apps.
@@ -90,6 +91,7 @@ case "$cmd" in
   stop)     run dev/stop      "$@" ;;
   # ── test ─────────────────────────────────────────────────
   test)     run test/test "$@" ;;
+  parity)   run test/parity "$@" ;;
   # ── gates ────────────────────────────────────────────────
   # `ctl gate` (what the uncommitted changes reach), `--delta <base>`, `--all` or `all`, `static`,
   # `dynamic` and every gate flag run the ladder or a part of it (gate/all.sh), which refuses an

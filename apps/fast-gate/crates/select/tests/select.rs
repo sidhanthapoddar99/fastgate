@@ -251,7 +251,11 @@ fn explain_names_the_rules_a_path_matched_but_lost() {
     let p = explain(&c, "apps/web/src/layout/nav.tsx").unwrap();
     let t = &p.paths[0];
     assert!(matches!(&t.fate, Fate::Owned { owner, .. } if owner == "web-editor"));
-    let lost: Vec<_> = t.shadowed.iter().map(|r| (r.index, r.pattern.glob.as_str())).collect();
+    let lost: Vec<_> = t
+        .shadowed
+        .iter()
+        .map(|r| (r.index, r.pattern.glob.as_str()))
+        .collect();
     assert_eq!(lost, [(5, "apps/web/**")]);
 }
 

@@ -1,0 +1,27 @@
+# The Studio parity harness: proves fast-gate selects every test target Studio's own
+# scripts/common/targets.sh selects. Not shipped, and not in the fast-gate workspace, because its
+# tests read a Studio checkout that CI does not have. `ctl parity` runs it.
+[package]
+name = "fast-gate-parity"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+fast-gate-config = { path = "../../apps/fast-gate/crates/config" }
+fast-gate-diag = { path = "../../apps/fast-gate/crates/diag" }
+fast-gate-select = { path = "../../apps/fast-gate/crates/select" }
+tempfile = "3.27.0"
+
+[dev-dependencies]
+fast-gate-git = { path = "../../apps/fast-gate/crates/git" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
