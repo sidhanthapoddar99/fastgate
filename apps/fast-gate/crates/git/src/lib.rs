@@ -170,8 +170,10 @@ impl Repo {
     /// A temporary folder holding a copy of the index in use, as `index`. `git diff` refreshes the
     /// file times in the index it reads and writes it back, even with optional locks off, so the
     /// changes are read from the copy and the checkout's own index is never written or locked. git
-    /// replaces an index by renaming a new file over it, so the copy is always a whole index. With no
-    /// index yet the copy is absent, which git reads as an empty index, as it reads the checkout's.
+    /// replaces an index by renaming a new file over it, so the copy is always a whole index. The
+    /// copy keeps the index's modification time, because git compares a file no older than its index
+    /// by content: with a newer time, a same-size edit in the second the index was written would
+    /// look unchanged. With no index yet the copy is absent, which git reads as an empty index.
     fn scratch_index(&self) -> fast_gate_diag::Result<tempfile::TempDir> {
         let failed =
             |what: &str, e: std::io::Error| fail(&codes::git::GIT_FAILED, format!("{what}: {e}"));
@@ -181,8 +183,16 @@ impl Repo {
             .index
             .clone()
             .unwrap_or_else(|| self.git_dir.join("index"));
-        match std::fs::copy(&source, dir.path().join("index")) {
-            Ok(_) => Ok(dir),
+        let copy = dir.path().join("index");
+        let copied = std::fs::copy(&source, &copy).and_then(|_| {
+            let time = std::fs::metadata(&source)?.modified()?;
+            std::fs::File::options()
+                .write(true)
+                .open(&copy)?
+                .set_modified(time)
+        });
+        match copied {
+            Ok(()) => Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(dir),
             Err(e) => Err(failed(
                 &format!("{} could not be copied", source.display()),

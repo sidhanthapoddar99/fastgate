@@ -304,6 +304,28 @@ child_tests! {
         assert!(fs::read(d.join(".git/index")).unwrap() == before, "the index was written");
     }
 
+    fn a_same_size_edit_as_old_as_the_index_still_counts() {
+        let tmp = repo(&["a.txt"]);
+        let d = tmp.path();
+        let file = d.join("a.txt");
+        let time = fs::metadata(&file).unwrap().modified().unwrap();
+        // The same size and time as the index entry: only git's racy check, which reads the
+        // content of a file no older than the index, can see the edit.
+        write(d, "a.txt", "two\n");
+        let set = |path: &Path| {
+            let f = fs::File::options().write(true).open(path).unwrap();
+            f.set_modified(time).unwrap();
+        };
+        set(&file);
+        set(&d.join(".git/index"));
+        // A second later, a copy of the index stamped with the time it was made would be newer
+        // than the file, so git would trust the equal stat data and miss the edit. This sets up
+        // that condition; it waits for nothing.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let changed = Repo::open(d).unwrap().changed("main", none).unwrap();
+        assert_eq!(changed.paths, ["a.txt"]);
+    }
+
     fn a_moved_submodule_counts_even_when_the_config_ignores_submodules() {
         let tmp = repo(&["a.txt"]);
         let d = tmp.path();
