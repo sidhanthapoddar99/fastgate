@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "clap",
  "fast-gate-config",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-config"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-select",
@@ -323,18 +323,18 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-diag"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "fast-gate-git"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "fast-gate-home"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "fast-gate-diag",
  "libc",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-select"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "fast-gate-diag",
 ]
