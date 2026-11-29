@@ -5,7 +5,6 @@ pub mod drain;
 pub mod guard;
 pub mod manager;
 pub mod owned;
-mod reaper;
 pub mod retire;
 pub mod scope;
 pub mod tree;

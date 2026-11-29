@@ -243,10 +243,13 @@ changed_test_targets() {
 "#,
         );
         let dir = f.0.path();
-        let made = Command::new("mkfifo")
-            .args([dir.join("release"), dir.join("finished")])
-            .status()
-            .expect("fixture FIFOs");
+        let made = fast_gate_process::process::tree::with_parallel_children(|| {
+            Command::new("mkfifo")
+                .args([dir.join("release"), dir.join("finished")])
+                .status()
+                .expect("fixture FIFOs")
+        })
+        .expect("fixture FIFOs can start");
         assert!(made.success());
         let oracle = Oracle::new();
         let error = f

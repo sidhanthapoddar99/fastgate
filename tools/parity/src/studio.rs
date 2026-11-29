@@ -1,5 +1,6 @@
 //! The Studio checkout the harness reads, through read-only git commands only.
 
+use fast_gate_process::process::tree::with_parallel_children;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -108,12 +109,15 @@ pub fn isolated(program: &str, home: &Path) -> Command {
 /// `git -C <dir> <args>`, isolated, with a HOME of its own that nothing can write into the checkout.
 pub fn read_only_git(dir: &Path, args: &[&str]) -> Vec<u8> {
     let home = tempfile::tempdir().expect("a temporary folder");
-    let out = isolated("git", home.path())
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .expect("git runs");
+    let out = with_parallel_children(|| {
+        isolated("git", home.path())
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("git runs")
+    })
+    .expect("read-only Git can start");
     let operation = match args.first().copied() {
         Some("rev-parse") => "git rev-parse",
         Some("diff") => "git diff",

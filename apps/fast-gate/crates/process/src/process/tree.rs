@@ -2,15 +2,84 @@
 //! subreaper, so a process its children leave behind is re-parented to fast-gate instead of to
 //! init, and the tree can still be found by walking `/proc` from fast-gate's own ID.
 //!
-//! While a target's tree is looked at, fast-gate starts no process of its own beside it: `git`
+//! While a tree is looked at, fast-gate starts no unrelated process of its own beside it: `git`
 //! runs before the targets, never beside them. So a target's tree is every live descendant of
 //! fast-gate, whatever its process group, because a process can join fast-gate's own group and
 //! must not escape by it. A process table that cannot be read whole gives no answer, never an
 //! empty tree.
 
-use nix::sys::wait::{WaitPidFlag, waitpid};
+use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid, waitpid};
 use nix::unistd::Pid;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::RwLock;
+
+static CHILD_OWNERSHIP: RwLock<()> = RwLock::new(());
+
+/// Runs unrelated children alongside scoped captures, or waits for an exclusive fallback
+/// capture to finish. The callback starts and reaps its own children before returning.
+pub fn with_parallel_children<R>(run: impl FnOnce() -> R) -> Result<R, String> {
+    let _lease = CHILD_OWNERSHIP
+        .read()
+        .map_err(|_| "a previous exclusive capture did not finish".to_owned())?;
+    super::owned::hold_if_stopping();
+    require_launches_open()?;
+    Ok(run())
+}
+
+pub(super) fn with_exclusive_children<R>(run: impl FnOnce() -> R) -> Result<R, String> {
+    let _lease = CHILD_OWNERSHIP
+        .write()
+        .map_err(|_| "a previous exclusive capture did not finish".to_owned())?;
+    require_launches_open()?;
+    require_no_children()?;
+    let was_subreaper = nix::sys::prctl::get_child_subreaper()
+        .map_err(|e| format!("the child subreaper setting could not be read: {e}"))?;
+    become_subreaper()?;
+    super::owned::launching(|| super::owned::own(None));
+    let _ownership = ExclusiveChildren { was_subreaper };
+    Ok(run())
+}
+
+fn require_launches_open() -> Result<(), String> {
+    if super::owned::launches_blocked() {
+        return Err("an earlier producer's retirement could not be confirmed".into());
+    }
+    Ok(())
+}
+
+struct ExclusiveChildren {
+    was_subreaper: bool,
+}
+
+impl Drop for ExclusiveChildren {
+    fn drop(&mut self) {
+        // A stuck tree remains owned for signal cleanup. Both lock paths refuse further launches.
+        if super::owned::launches_blocked() {
+            return;
+        }
+        super::owned::release();
+        if !self.was_subreaper {
+            let _ = nix::sys::prctl::set_child_subreaper(false);
+        }
+    }
+}
+
+/// Check kernel ownership without consuming a child status another thread may still need.
+fn require_no_children() -> Result<(), String> {
+    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOHANG | WaitPidFlag::WNOWAIT;
+    loop {
+        match waitid(Id::All, flags) {
+            Err(nix::errno::Errno::ECHILD) => return Ok(()),
+            Err(nix::errno::Errno::EINTR) => continue,
+            Err(e) => {
+                return Err(format!(
+                    "exclusive child ownership could not be checked: {e}"
+                ));
+            }
+            Ok(_) => return Err("fallback capture requires exclusive child ownership".into()),
+        }
+    }
+}
 
 /// Makes fast-gate the reaper of every process its children leave behind.
 pub fn become_subreaper() -> Result<(), String> {
@@ -67,7 +136,6 @@ pub(super) fn leftovers() -> (Vec<Live>, Option<String>) {
 /// Once known groups are signalled or seen to have ended, reap adopted children and
 /// confirm there is no live child with the kernel, including an unobserved daemon.
 pub fn no_children() -> Result<bool, String> {
-    use nix::sys::wait::WaitStatus;
     super::owned::with_children(|tracked| {
         for _ in 0..64 {
             match waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG)) {
@@ -83,18 +151,6 @@ pub fn no_children() -> Result<bool, String> {
         }
         Ok(false)
     })
-}
-
-/// Checks a capture's group while its unreaped leader keeps the ID reserved.
-pub(super) fn group_idle(group: i32) -> Result<bool, String> {
-    let observed = scan();
-    match observed.errors.into_iter().next() {
-        Some(error) => Err(error),
-        None => Ok(observed
-            .procs
-            .values()
-            .all(|p| p.group != group || p.zombie)),
-    }
 }
 
 pub(super) fn kill_seen(pids: &[Live], fault: &mut Option<String>) {

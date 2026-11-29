@@ -1,6 +1,6 @@
 //! Captures complete native reports privately, within the runner's process supervisor.
 
-use super::{Retire, drain, guard, lock, manager, owned, reaper, retire, scope};
+use super::{Retire, drain, guard, lock, manager, owned, retire, scope, tree};
 use crate::scratch::Scratch;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -13,7 +13,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
-pub(super) const GRACE: Duration = Duration::from_secs(2);
+const GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub enum Failed {
@@ -42,6 +42,10 @@ static SLICES: Mutex<BTreeMap<String, PathBuf>> = Mutex::new(BTreeMap::new());
 
 impl Session {
     pub fn new() -> Result<Self, Failed> {
+        tree::with_parallel_children(Self::prepare).map_err(Failed::Start)?
+    }
+
+    fn prepare() -> Result<Self, Failed> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -68,7 +72,24 @@ impl Session {
     }
 
     /// Isolated commands use only the explicit entries of their prepared environment.
+    /// Callers that launch other children concurrently must use [tree::with_parallel_children].
     pub fn run(
+        &self,
+        command: &Command,
+        isolated: bool,
+        input: Vec<u8>,
+        limit: Duration,
+        bytes: usize,
+    ) -> Result<Output, Failed> {
+        let run = || self.run_owned(command, isolated, input, limit, bytes);
+        if self.slice.is_some() {
+            tree::with_parallel_children(run).map_err(Failed::Start)?
+        } else {
+            tree::with_exclusive_children(run).map_err(Failed::Start)?
+        }
+    }
+
+    fn run_owned(
         &self,
         command: &Command,
         isolated: bool,
@@ -86,15 +107,13 @@ impl Session {
         let marker = self.scratch.path().join(format!("ready-{index}"));
         let mut command = wrapped(command, slice.as_ref(), &marker, isolated)?;
         let started = Instant::now();
-        let mut child = reaper::before_launch(|| {
-            owned::launch_in(|| command.spawn(), Some(self.scratch.path()))
-        })
-        .map_err(|error| {
-            if owned::launches_blocked() {
-                self.scratch.retain_for_recovery();
-            }
-            start(error)
-        })?;
+        let mut child =
+            owned::launch_in(|| command.spawn(), Some(self.scratch.path())).map_err(|error| {
+                if owned::launches_blocked() {
+                    self.scratch.retain_for_recovery();
+                }
+                start(error)
+            })?;
         let pid = child.id() as i32;
         let writer = match write_input(&mut child, input, started + limit) {
             Ok(writer) => writer,
@@ -105,7 +124,11 @@ impl Session {
         };
         let captured = drain::capture(child, &limits, started, bytes.min(MAX_OUTPUT), &mut || {
             let observed = scope::workload_observed(pid as u32, &marker);
-            retire::kill_capture(pid, slice.as_ref());
+            if let Some(slice) = &slice {
+                retire::kill_capture(pid, slice);
+            } else {
+                let _ = tree::kill_all();
+            }
             observed
         });
         self.finish(captured, slice, &marker, writer, limit)
@@ -128,6 +151,12 @@ impl Session {
         };
         let Some(child) = seen.child.take() else {
             self.scratch.retain_for_recovery();
+            if slice.is_none() {
+                // The exit watcher still owns the leader. Kill the tree without reaping
+                // that registered PID, and keep later launches away from this handoff.
+                owned::block_launches();
+                let _ = tree::kill_all();
+            }
             return Err(Failed::Incomplete(
                 "the child's exit could not be confirmed".into(),
             ));
@@ -177,26 +206,18 @@ impl Session {
         stopped: bool,
     ) -> Result<Retire, Failed> {
         let pid = child.id() as i32;
-        let result = match slice {
+        let grace = if stopped { Duration::ZERO } else { GRACE };
+        let (retired, fault) = match slice {
             Some(slice) => {
                 if stopped {
-                    retire::kill_capture(pid, Some(&slice));
+                    retire::kill_capture(pid, &slice);
                 }
                 // The kernel still counts the waitable leader in the scope until it is reaped.
                 self.reap(child)?;
-                retire::slice(&slice, if stopped { Duration::ZERO } else { GRACE })
+                retire::slice(&slice, grace)
             }
-            None => {
-                let result = retire::capture_group(pid, stopped);
-                if result.0 == Retire::Unknown {
-                    reaper::defer(child);
-                } else {
-                    self.reap(child)?;
-                }
-                result
-            }
+            None => self.retire_tree(child, grace),
         };
-        let (retired, fault) = result;
         if retired == Retire::Unknown {
             self.scratch.retain_for_recovery();
             return Err(Failed::Incomplete(fault.unwrap_or_else(|| {
@@ -206,6 +227,15 @@ impl Session {
         let record = self.scratch.path().join(format!("group-{pid}"));
         std::fs::remove_file(record).map_err(incomplete)?;
         fault.map_or(Ok(retired), |why| Err(Failed::Incomplete(why)))
+    }
+
+    fn retire_tree(&self, child: Child, grace: Duration) -> (Retire, Option<String>) {
+        let mut reap_fault = None;
+        let (retired, fault) = retire::tree(grace, || reap_fault = owned::reap(child).err());
+        if retired == Retire::Unknown {
+            owned::block_launches();
+        }
+        (retired, fault.or(reap_fault))
     }
 
     fn reap(&self, child: Child) -> Result<(), Failed> {
@@ -219,7 +249,8 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         if let Some(slice) = &self.slice {
-            if slice.stop().is_ok() {
+            let stopped = tree::with_parallel_children(|| slice.stop().is_ok());
+            if stopped == Ok(true) {
                 lock(&SLICES).remove(&slice.name);
             } else {
                 self.scratch.retain_for_recovery();
