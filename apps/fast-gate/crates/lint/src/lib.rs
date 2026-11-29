@@ -14,6 +14,7 @@ pub mod parse;
 mod process;
 pub mod result;
 pub mod run;
+pub mod sarif;
 pub mod tool;
 pub mod unit;
 
