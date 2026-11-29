@@ -116,3 +116,71 @@ fn recover(guard: &str) {
     assert!(!still_alive, "the first producer survived the sweep");
     assert!(!run.exists(), "the next run left {run:?} behind");
 }
+
+#[test]
+fn a_previous_boot_record_cannot_signal_an_identical_live_process_identity() {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::process::CommandExt;
+
+    let sample = Sample::new();
+    let prepare = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    assert_eq!(code(&prepare), 0, "{}", common::stdout(&prepare));
+    let home = sample.home.path().join("fastgate");
+    let stale = home.join("scratch/prior-boot-fixture");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&stale)
+        .expect("private prior-boot record");
+    let mut child = Command::new("sleep")
+        .arg("60")
+        .process_group(0)
+        .spawn()
+        .expect("live group");
+    let pid = child.id();
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("stat");
+    let started = stat
+        .rsplit_once(')')
+        .expect("name")
+        .1
+        .split_whitespace()
+        .nth(19)
+        .expect("start");
+    let this_boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("boot ID");
+    let prior_boot = if this_boot.trim().starts_with('1') {
+        "22222222-2222-2222-2222-222222222222"
+    } else {
+        "11111111-1111-1111-1111-111111111111"
+    };
+    std::fs::write(
+        stale.join(format!("group-{pid}")),
+        format!("boot {prior_boot}\n{pid} {pid} {started}\n"),
+    )
+    .expect("previous boot group");
+    std::fs::write(
+        stale.join("scope"),
+        format!("boot {prior_boot}\nfastgate_prior_boot_fixture.slice"),
+    )
+    .expect("previous boot slice");
+    let legacy = home.join("scratch/legacy-fixture");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&legacy)
+        .expect("legacy folder");
+    std::fs::write(
+        legacy.join(format!("group-{pid}")),
+        format!("{pid} {pid} {started}\n"),
+    )
+    .expect("unversioned group record");
+    let out = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    let survived = child.try_wait().expect("observe child").is_none();
+    let _ = child.kill();
+    child.wait().expect("reap fixture");
+    assert!(survived, "stale recovery signalled an unrelated group");
+    assert_eq!(code(&out), 0, "{}", common::stdout(&out));
+    assert!(
+        legacy.exists(),
+        "an unversioned record cannot prove retirement"
+    );
+    assert!(!stale.exists(), "stale identity did not retire");
+}
