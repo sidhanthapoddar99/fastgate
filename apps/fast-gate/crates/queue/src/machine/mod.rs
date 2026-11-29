@@ -28,8 +28,6 @@ pub struct Machine {
     /// The CPU the whole machine kept busy over the queue's last sampling window, in threads.
     /// The probe leaves it 0; the queue's CPU sampler sets it before a plan is made.
     pub busy_threads: f64,
-    /// `some avg10` of CPU pressure, as a percentage, when the kernel reports pressure.
-    pub cpu_some10: Option<f64>,
     /// `full avg10` of memory pressure: the share of time every task stalled on memory.
     pub memory_full10: Option<f64>,
 }
@@ -43,7 +41,6 @@ impl Machine {
             memory_available,
             load1: 0.0,
             busy_threads: 0.0,
-            cpu_some10: None,
             memory_full10: None,
         }
     }
@@ -67,12 +64,22 @@ pub fn probe() -> fast_gate_diag::Result<Machine> {
         load1: parse::load1(&loadavg)
             .ok_or_else(|| unreadable(Path::new(LOADAVG), "no load average"))?,
         busy_threads: 0.0,
-        cpu_some10: pressure(Path::new("/proc/pressure/cpu"), "some")?,
         memory_full10: pressure(Path::new("/proc/pressure/memory"), "full")?,
     })
 }
 
 const STAT: &str = "/proc/stat";
+
+/// The threads the whole machine kept busy over the next `window`, for a reader with no queue to
+/// keep readings in.
+pub fn busy_threads(window: std::time::Duration) -> fast_gate_diag::Result<f64> {
+    let first = cpu_ticks()?;
+    std::thread::sleep(window);
+    let then = cpu_ticks()?;
+    let total = then.total.saturating_sub(first.total).max(1) as f64;
+    let busy = then.busy.saturating_sub(first.busy) as f64;
+    Ok(busy / total * f64::from(then.cpus))
+}
 
 /// The threads this process may run on, which honours its CPU affinity and a cgroup CPU quota.
 pub fn own_threads() -> fast_gate_diag::Result<u32> {

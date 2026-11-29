@@ -21,6 +21,15 @@ fn a_full_budget_makes_the_next_run_wait_and_why_says_so() {
         text.contains("running (1):") && text.contains("waiting (1):"),
         "{text}"
     );
+    let folder = q["waiting"][0]["worktree"].as_str().expect("a worktree");
+    let folder = folder.rsplit('/').next().expect("a name");
+    let rows = text
+        .lines()
+        .filter(|l| l.contains(" full ") || l.contains(" next "));
+    assert!(
+        rows.clone().count() == 2 && rows.clone().all(|l| l.contains(folder)),
+        "{text}"
+    );
 }
 
 #[test]
@@ -79,5 +88,31 @@ fn a_run_id_already_in_the_queue_is_refused() {
         stderr(&out).starts_with("error[FG8016]"),
         "{}",
         stderr(&out)
+    );
+}
+
+#[test]
+fn listing_the_queue_creates_nothing() {
+    let s = common::Sample::new();
+    let home = s.home.path().join("fastgate");
+    for args in [&["queue", "--json"][..], &["queue", "why", "--json"]] {
+        let out = s.run(args);
+        assert_eq!(code(&out), 0, "{}", stderr(&out));
+        assert!(!home.exists(), "{args:?} made the home");
+    }
+    let doc: serde_json::Value =
+        serde_json::from_slice(&s.run(&["queue", "--json"]).stdout).expect("one document");
+    assert_eq!(doc["queue"]["running"], serde_json::json!([]));
+    assert!(doc["queue"]["machine"]["threads"].as_u64() > Some(0));
+    let made = s.run(&["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"]);
+    assert_eq!(code(&made), 0, "{}", stderr(&made));
+    let leases = home.join("queue/v1/leases");
+    assert!(leases.is_dir(), "a run makes the queue");
+    std::fs::remove_dir(home.join("queue/v1/output")).expect("an empty folder");
+    let out = s.run(&["queue", "--json"]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert!(
+        !home.join("queue/v1/output").exists(),
+        "listing makes no folder"
     );
 }

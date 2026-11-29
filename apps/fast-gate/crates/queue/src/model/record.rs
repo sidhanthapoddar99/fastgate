@@ -15,7 +15,7 @@ pub const FORMAT: u32 = 1;
 
 /// What kind of run asks: the edit loop goes ahead of a suite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case", from = "String")]
 pub enum Class {
     /// One test or a name filter: an agent waits on it while it edits.
     Edit,
@@ -25,7 +25,7 @@ pub enum Class {
 
 /// A landing gate may be given a higher priority than everything else that waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case", from = "String")]
 pub enum Priority {
     Landing,
     Normal,
@@ -33,10 +33,39 @@ pub enum Priority {
 
 /// How a run holds a named lock: many readers, or one writer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case", from = "String")]
 pub enum LockMode {
     Shared,
     Exclusive,
+}
+
+// A value a later version wrote reads as the most cautious one this version knows: a suite,
+// which never uses the edit lane; normal priority, which passes no one; and an exclusive lock,
+// which shares with no one.
+impl From<String> for Class {
+    fn from(s: String) -> Self {
+        if s == "edit" { Self::Edit } else { Self::Suite }
+    }
+}
+
+impl From<String> for Priority {
+    fn from(s: String) -> Self {
+        if s == "landing" {
+            Self::Landing
+        } else {
+            Self::Normal
+        }
+    }
+}
+
+impl From<String> for LockMode {
+    fn from(s: String) -> Self {
+        if s == "shared" {
+            Self::Shared
+        } else {
+            Self::Exclusive
+        }
+    }
 }
 
 /// A claim on a counted resource, such as database connections: how many this run takes, and how
@@ -170,15 +199,13 @@ pub struct Grant {
     pub at_ms: u64,
 }
 
-/// A running run's lease, `leases/<run>.json`: its ticket, what it was granted, and the cgroup that
-/// measures it once the holder names one.
+/// A running run's lease, `leases/<run>.json`: its ticket and what it was granted. Where its
+/// command runs is in its launch record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lease {
     #[serde(flatten)]
     pub ticket: Ticket,
     pub grant: Grant,
-    #[serde(default)]
-    pub cgroup: Option<PathBuf>,
 }
 
 impl Lease {

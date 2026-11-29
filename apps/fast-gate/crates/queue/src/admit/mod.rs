@@ -305,7 +305,6 @@ impl Queue {
                 memory,
                 at_ms: now_ms(),
             },
-            cgroup: None,
         };
         let held = self.store.write_lease(admission, &record)?;
         if !record.ticket.ask.claims_only() {

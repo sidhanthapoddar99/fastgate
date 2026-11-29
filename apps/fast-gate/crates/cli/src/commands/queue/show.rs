@@ -1,6 +1,6 @@
 //! `fast-gate queue` and `fast-gate queue why`: the queue as it stands, and why a run waits.
 
-use super::open;
+use super::observe;
 use crate::frame::spec::{Failure, Outcome};
 use clap::ArgMatches;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -9,9 +9,18 @@ use fast_gate_queue::{Class, RunId, bytes};
 use serde::Serialize;
 use std::fmt::Write;
 
+/// The queue as it stands; the machine alone when there is no queue yet.
+fn snapshot() -> Result<(Snapshot, Vec<Diagnostic>), Failure> {
+    let (queue, limits, warnings) = observe()?;
+    let snap = match queue {
+        Some(q) => q.snapshot()?,
+        None => Snapshot::idle(&limits)?,
+    };
+    Ok((snap, warnings))
+}
+
 pub fn list() -> Result<Outcome, Failure> {
-    let (_home, queue, warnings) = open()?;
-    let snap = queue.snapshot()?;
+    let (snap, warnings) = snapshot()?;
     let mut out = Outcome::new().text(text(&snap)).diagnostics(warnings);
     if !snap.waiting.is_empty() {
         out = out.next("fast-gate queue why");
@@ -63,9 +72,10 @@ fn running_line(r: &Running) -> String {
     let used = r.memory_now.map(|n| format!(", using {}", bytes(n))).unwrap_or_default();
     let orphan = if r.holder_alive { "" } else { ", its starter gone" };
     format!(
-        "  {}  {}  {} ({})  {} threads, {}{used}  for {}{orphan}\n",
+        "  {}  {}  {}  {} ({})  {} threads, {}{used}  for {}{orphan}\n",
         r.run,
         r.project,
+        folder(&r.worktree),
         r.target,
         class(r.class),
         r.threads,
@@ -81,14 +91,23 @@ fn waiting_line(w: &Waiting) -> String {
         .map(|e| format!(" (about {} more)", duration(e)))
         .unwrap_or_default();
     format!(
-        "  {place} {}  {}  {} ({})  waited {}{eta}: {}\n",
+        "  {place} {}  {}  {}  {} ({})  waited {}{eta}: {}\n",
         w.run,
         w.project,
+        folder(&w.worktree),
         w.target,
         class(w.class),
         duration(w.waited_ms),
         w.why
     )
+}
+
+/// A worktree by its folder's name, which tells a project's worktrees apart; the JSON has the
+/// whole path.
+fn folder(worktree: &std::path::Path) -> std::borrow::Cow<'_, str> {
+    worktree
+        .file_name()
+        .map_or_else(|| worktree.to_string_lossy(), |n| n.to_string_lossy())
 }
 
 /// A class as the JSON spells it.
@@ -121,8 +140,7 @@ struct Why<'a> {
 }
 
 pub fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (_home, queue, warnings) = open()?;
-    let snap = queue.snapshot()?;
+    let (snap, warnings) = snapshot()?;
     let wanted = match m.get_one::<String>("run") {
         Some(r) => Some(RunId::new(r)?),
         None => None,

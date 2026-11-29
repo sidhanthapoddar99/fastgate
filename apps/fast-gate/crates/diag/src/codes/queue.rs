@@ -230,6 +230,17 @@ config, or the target less to do.",
     next: Some("fast-gate queue"),
 };
 
+pub const NETWORK_FS: Code = Code {
+    id: "FG8022",
+    exit: ExitClass::CouldNotRun,
+    title: "the queue is on a network filesystem",
+    explain: "The queue keeps every run's lease as a locked file, and a network filesystem such as \
+NFS or SMB does not keep those locks the way the queue needs: a lock may not pass to a run's \
+processes, and two machines would each see their own. Put fast-gate's home on a local disk, with \
+`FASTGATE_HOME`. One home is one queue, so every run on the machine must use the same home.",
+    next: Some("fast-gate queue --help"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -252,4 +263,5 @@ pub const ALL: &[&Code] = &[
     &ASKS_MORE,
     &LEFT_BEHIND,
     &ESTIMATE_ABOVE,
+    &NETWORK_FS,
 ];

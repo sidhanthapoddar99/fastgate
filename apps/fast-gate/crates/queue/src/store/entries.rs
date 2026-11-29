@@ -203,7 +203,12 @@ pub(crate) fn is_new(path: &Path) -> bool {
 
 /// The JSON files in `dir`, and records still being written, sorted.
 pub(crate) fn list(dir: &Path) -> fast_gate_diag::Result<Vec<PathBuf>> {
-    let entries = std::fs::read_dir(dir).map_err(|e| io(dir, "listed", &e))?;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        // A folder a read-only open did not make holds nothing yet.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(io(dir, "listed", &e)),
+    };
     let mut out = Vec::new();
     for entry in entries {
         let path = entry.map_err(|e| io(dir, "listed", &e))?.path();
@@ -263,7 +268,6 @@ mod tests {
                 memory,
                 at_ms: 0,
             },
-            cgroup: None,
         }
     }
 

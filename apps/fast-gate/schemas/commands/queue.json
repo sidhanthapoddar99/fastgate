@@ -27,7 +27,6 @@
                 "memory_available",
                 "load1",
                 "busy_threads",
-                "cpu_some10",
                 "memory_full10"
               ],
               "properties": {
@@ -49,16 +48,6 @@
                 "busy_threads": {
                   "type": "number",
                   "minimum": 0
-                },
-                "cpu_some10": {
-                  "oneOf": [
-                    {
-                      "type": "null"
-                    },
-                    {
-                      "type": "number"
-                    }
-                  ]
                 },
                 "memory_full10": {
                   "oneOf": [

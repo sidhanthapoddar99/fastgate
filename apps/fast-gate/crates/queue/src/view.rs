@@ -64,8 +64,24 @@ pub struct Waiting {
     pub estimate_ms: Option<u64>,
 }
 
+impl Snapshot {
+    /// The machine with no queue in it yet, for a reader that creates nothing.
+    pub fn idle(limits: &crate::Limits) -> fast_gate_diag::Result<Self> {
+        let mut machine = crate::machine::probe()?;
+        machine.busy_threads = crate::machine::busy_threads(std::time::Duration::from_millis(250))?;
+        Ok(Self {
+            budget: limits.budget(&machine)?,
+            machine,
+            running: Vec::new(),
+            waiting: Vec::new(),
+            holds: Holds::default(),
+            damaged: Vec::new(),
+        })
+    }
+}
+
 impl Queue {
-    /// The queue as it stands. Nothing is written.
+    /// The queue as it stands. Nothing is written but the CPU sampler's readings.
     pub fn snapshot(&self) -> fast_gate_diag::Result<Snapshot> {
         let admission = self.store.admission()?;
         let mut scan = self.store.scan()?;
@@ -209,6 +225,21 @@ fn time_to_free(ends: &[(Option<u64>, u32, u64)], threads: u64, memory: u64) -> 
 }
 
 /// Why a run waits, in one line.
+/// The text of a reason that names a run ahead.
+fn behind_text(r: &Reason) -> String {
+    match r {
+        Reason::BehindLock { name, run } => format!("run {run} waits for the lock `{name}` first"),
+        Reason::BehindStarved { run } => format!(
+            "run {run} has waited past the bound, and nothing passes it outside the edit lane"
+        ),
+        Reason::BehindLanding { run } => format!(
+            "run {run} is a landing gate that waits for room, and nothing passes it outside the \
+             edit lane"
+        ),
+        _ => reason_text(r),
+    }
+}
+
 pub fn reason_text(r: &Reason) -> String {
     match r {
         Reason::Memory { .. }
@@ -234,14 +265,9 @@ pub fn reason_text(r: &Reason) -> String {
             format!("it needs {need} of `{name}` and {free} are free")
         }
         Reason::Lock { name } => format!("another run holds the lock `{name}`"),
-        Reason::BehindLock { name, run } => format!("run {run} waits for the lock `{name}` first"),
-        Reason::BehindStarved { run } => format!(
-            "run {run} has waited past the bound, and nothing passes it outside the edit lane"
-        ),
-        Reason::BehindLanding { run } => format!(
-            "run {run} is a landing gate that waits for room, and nothing passes it outside the \
-             edit lane"
-        ),
+        Reason::BehindLock { .. } | Reason::BehindStarved { .. } | Reason::BehindLanding { .. } => {
+            behind_text(r)
+        }
         Reason::Damaged { run } => format!(
             "the lease of run {run} cannot be read, so the room it holds is unknown; \
              `fast-gate queue cancel {run}` ends it"

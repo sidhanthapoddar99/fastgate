@@ -45,6 +45,9 @@ use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+/// The admission lock inside `queue/`, outside every format's folder.
+const LOCK: &str = "admit.lock";
+
 /// The folder of format 1 inside `queue/`.
 pub const GENERATION: &str = "v1";
 
@@ -65,19 +68,37 @@ impl Store {
         Self::at(&home.path(Area::Queue))
     }
 
+    /// The queue in `home` for a command that only reads, or `None` when it has none yet. Nothing
+    /// is created; a folder that is there must be a real folder of this user.
+    pub fn existing(home: &Home) -> fast_gate_diag::Result<Option<Self>> {
+        let queue = home.path(Area::Queue);
+        let root = queue.join(GENERATION);
+        for dir in [&queue, &root] {
+            match std::fs::symlink_metadata(dir) {
+                Ok(_) => check_dir(dir)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(io(dir, "read", &e)),
+            }
+        }
+        local(&queue)?;
+        Ok(Some(Self {
+            lock: queue.join(LOCK),
+            root,
+        }))
+    }
+
     /// The queue in the folder `queue`, its folders created: for tests, and for a home opened
     /// elsewhere. Every folder must be a real folder of this user, never a link, so no write or
     /// removal in the queue can land elsewhere.
     pub fn at(queue: &Path) -> fast_gate_diag::Result<Self> {
         let root = queue.join(GENERATION);
-        for dir in [queue.to_path_buf(), root.clone()]
-            .into_iter()
-            .chain(DIRS.iter().map(|d| root.join(d)))
-        {
+        make_dir(queue)?;
+        local(queue)?;
+        for dir in std::iter::once(root.clone()).chain(DIRS.iter().map(|d| root.join(d))) {
             make_dir(&dir)?;
         }
         Ok(Self {
-            lock: queue.join("admit.lock"),
+            lock: queue.join(LOCK),
             root,
         })
     }
@@ -150,6 +171,40 @@ pub(crate) fn make_dir(dir: &Path) -> fast_gate_diag::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(io(dir, "created", &e)),
     }
+    check_dir(dir)
+}
+
+/// Filesystems whose locks do not hold the way the queue needs, by `statfs` type: NFS, SMB, CIFS,
+/// SMB2, AFS, Ceph, Coda and NCP.
+const NETWORK: [i64; 8] = [
+    0x6969,
+    0x517b,
+    0xff53_4d42,
+    0xfe53_4d42,
+    0x5346_414f,
+    0x00c3_6400,
+    0x7375_7245,
+    0x564c,
+];
+
+/// Refuses a queue on a network filesystem.
+fn local(dir: &Path) -> fast_gate_diag::Result<()> {
+    let fs = rustix::fs::statfs(dir).map_err(|e| io(dir, "read", &e.into()))?;
+    if is_network(fs.f_type as i64) {
+        return Err(Box::new(Diagnostic::error(
+            &code::NETWORK_FS,
+            format!("{} is on a network filesystem", dir.display()),
+        )));
+    }
+    Ok(())
+}
+
+fn is_network(f_type: i64) -> bool {
+    NETWORK.contains(&(f_type & 0xffff_ffff))
+}
+
+/// Whether `dir` is a real folder of this user, never a link.
+fn check_dir(dir: &Path) -> fast_gate_diag::Result<()> {
     let meta = std::fs::symlink_metadata(dir).map_err(|e| io(dir, "read", &e))?;
     let own = meta.uid() == rustix::process::geteuid().as_raw();
     if meta.file_type().is_symlink() || !meta.is_dir() || !own {
@@ -183,6 +238,16 @@ pub(crate) fn io(path: &Path, verb: &str, e: &std::io::Error) -> Box<Diagnostic>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_network_filesystem_is_told_from_a_local_one() {
+        assert!(is_network(0x6969), "NFS");
+        assert!(is_network(0xff53_4d42), "CIFS");
+        assert!(!is_network(0xef53), "ext4");
+        assert!(!is_network(0x0102_1994), "tmpfs");
+        let dir = tempfile::tempdir().expect("temp");
+        local(dir.path()).expect("a local folder");
+    }
 
     #[test]
     fn a_linked_queue_folder_is_refused() {

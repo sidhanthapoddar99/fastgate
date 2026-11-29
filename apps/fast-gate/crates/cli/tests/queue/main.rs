@@ -185,6 +185,8 @@ pub(crate) fn fill(s: &Sample) -> Bg {
 }
 
 pub(crate) fn wait_one(s: &Sample, run: &str) -> Bg {
+    // Two threads: with the lane full, at most one is left outside it, so the run waits whatever
+    // the machine's other load, and whether or not the full run's CPU was sampled yet.
     Bg::start(
         s,
         &[
@@ -194,7 +196,7 @@ pub(crate) fn wait_one(s: &Sample, run: &str) -> Bg {
             "--run",
             run,
             "--threads",
-            "1",
+            "2",
             "--memory",
             "8MiB",
             "--",

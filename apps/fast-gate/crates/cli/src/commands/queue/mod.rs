@@ -35,8 +35,9 @@ fn command() -> Command {
         .long_about(
             "Every fast-gate run on the machine, from every project and worktree, takes a lease \
              on threads and memory before it builds or tests, and waits its turn while the \
-             machine is full, so the reserve in the global config stays free. Alone, `queue` \
-             lists what runs and what waits. Reads only.",
+             machine is full, so the reserve in the global config stays free. One home is one \
+             queue: every run on the machine must use the same home, on a local disk. Alone, \
+             `queue` lists what runs and what waits. Reads only.",
         )
         .subcommand(
             Command::new("why")
@@ -82,6 +83,23 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         )
         .into()),
     }
+}
+
+/// For a command that only reads: the queue in the home with the global config's limits, or
+/// `None` with the limits alone when there is no home or no queue yet, and the warnings. Nothing is
+/// created.
+fn observe() -> Result<(Option<Queue>, Limits, Vec<Diagnostic>), Failure> {
+    let located = fast_gate_home::locate()?;
+    let home = Home::existing(&located)?;
+    let root = home.as_ref().map_or(located.path.as_path(), Home::root);
+    let global = fast_gate_config::load_global(root).map_err(Failure)?;
+    let limits = Limits::from_config(&global.global.reserve)?;
+    let store = match &home {
+        Some(h) => Store::existing(h)?,
+        None => None,
+    };
+    let queue = store.map(|s| Queue::new(s, limits));
+    Ok((queue, limits, global.warnings))
 }
 
 /// The home, opened, and the queue in it with the global config's limits, and the warnings both
