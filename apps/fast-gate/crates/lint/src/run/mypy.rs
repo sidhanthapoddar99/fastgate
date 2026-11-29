@@ -22,8 +22,12 @@ pub(super) fn run(
         root: ctx.root,
         cwd: &cwd,
     };
-    let files = inputs::listed(unit.tool, &report.report.sources.join("\n"), place)
-        .map_err(|why| invoke::unreadable(unit, &why))?;
+    let files = inputs::listed_records(
+        unit.tool,
+        report.report.sources.iter().map(String::as_str),
+        place,
+    )
+    .map_err(|why| invoke::unreadable(unit, &why))?;
     paths
         .ensure_covered(unit, &files)
         .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;

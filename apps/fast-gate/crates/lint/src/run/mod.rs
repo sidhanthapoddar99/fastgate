@@ -7,7 +7,7 @@ mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
 use crate::result::UnitResult;
-use crate::tool::{Argv, Mode, Tool, refused};
+use crate::tool::{Argv, Mode, Tool, refused, refused_unit_args};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 use std::collections::BTreeSet;
@@ -96,7 +96,8 @@ fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
         )
     })?;
     let launcher_args = unit.launcher.get(1..).unwrap_or_default();
-    if let Some(why) = refused(unit.tool, &unit.args).or_else(|| refused(unit.tool, launcher_args))
+    if let Some(why) =
+        refused_unit_args(unit.tool, &unit.args).or_else(|| refused(unit.tool, launcher_args))
     {
         return Err(invoke::error(
             &code::BAD_UNIT,

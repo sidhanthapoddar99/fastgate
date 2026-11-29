@@ -8,7 +8,7 @@ mod args;
 mod exits;
 mod version;
 
-pub use args::{Argv, refused};
+pub use args::{Argv, refused, refused_unit_args};
 pub use exits::{Exit, meaning};
 pub(crate) use version::is_version;
 pub use version::version_in;

@@ -18,7 +18,7 @@ use crate::unit::Unit;
 use fast_gate_findings::input;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 pub use listed::listed;
-pub(crate) use listed::{diagnostic_paths, tsc_inventory};
+pub(crate) use listed::{diagnostic_paths, listed_records, tsc_inventory};
 use std::path::{Component, Path};
 
 /// A unit's paths, resolved against the project's files.

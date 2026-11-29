@@ -6,8 +6,16 @@ use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
 pub fn listed(tool: Tool, stdout: &str, place: Place<'_>) -> Result<Vec<String>, String> {
+    listed_records(tool, stdout.lines().filter(|line| !line.is_empty()), place)
+}
+
+pub(crate) fn listed_records<'a>(
+    tool: Tool,
+    records: impl IntoIterator<Item = &'a str>,
+    place: Place<'_>,
+) -> Result<Vec<String>, String> {
     let mut files = BTreeSet::new();
-    for line in stdout.lines().filter(|line| !line.is_empty()) {
+    for line in records {
         if let Some(file) = one(tool, line, place)?
             && !files.insert(file)
         {
@@ -20,7 +28,8 @@ pub fn listed(tool: Tool, stdout: &str, place: Place<'_>) -> Result<Vec<String>,
 fn one(tool: Tool, line: &str, place: Place<'_>) -> Result<Option<String>, String> {
     let joined = place.cwd.join(line);
     if line.len() > 4096
-        || line.contains('\r')
+        || line.is_empty()
+        || line.contains(['\r', '\n', '\0'])
         || joined.components().any(|p| p == Component::ParentDir)
     {
         return Err(format!("{} listed an invalid input path", tool.name()));

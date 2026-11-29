@@ -247,6 +247,81 @@ pub fn refused(tool: Tool, args: &[String]) -> Option<String> {
     ))
 }
 
+/// Checks the unit's option list separately from its launcher and generated operands.
+pub fn refused_unit_args(tool: Tool, args: &[String]) -> Option<String> {
+    if let Some(reason) = refused(tool, args) {
+        return Some(reason);
+    }
+    let mut words = args.iter().enumerate().peekable();
+    while let Some((index, word)) = words.next() {
+        if word == "-" || !word.starts_with('-') {
+            return Some(format!(
+                "args[{}] is a positional operand; put operands in paths",
+                index + 1
+            ));
+        }
+        if takes_separate_value(tool, word) {
+            if !words
+                .peek()
+                .is_some_and(|(_, value)| !value.starts_with('-'))
+            {
+                return Some(format!("args[{}] needs an option value", index + 1));
+            }
+            words.next();
+        }
+    }
+    None
+}
+
+fn takes_separate_value(tool: Tool, flag: &str) -> bool {
+    if flag.contains('=') {
+        return false;
+    }
+    match tool {
+        Tool::Ruff => matches!(
+            flag,
+            "--config"
+                | "--line-length"
+                | "--target-version"
+                | "--select"
+                | "--extend-select"
+                | "--ignore"
+                | "--extend-ignore"
+                | "--exclude"
+                | "--extend-exclude"
+                | "--per-file-ignores"
+                | "--extend-per-file-ignores"
+        ),
+        Tool::Mypy => {
+            (flag.len() > 2 && "--config-file".starts_with(flag))
+                || matches!(
+                    flag,
+                    "--exclude"
+                        | "--python-version"
+                        | "--platform"
+                        | "--follow-imports"
+                        | "--enable-error-code"
+                        | "--disable-error-code"
+                )
+        }
+        Tool::Oxlint => matches!(
+            flag,
+            "-c" | "--config"
+                | "--ignore-path"
+                | "--tsconfig"
+                | "--max-warnings"
+                | "-A"
+                | "-D"
+                | "-W"
+                | "--allow"
+                | "--deny"
+                | "--warn"
+        ),
+        Tool::Oxfmt => matches!(flag, "-c" | "--config" | "--ignore-path"),
+        Tool::Tsc => flag.eq_ignore_ascii_case("--project") || flag.eq_ignore_ascii_case("-p"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
