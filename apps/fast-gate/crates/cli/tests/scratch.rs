@@ -226,6 +226,10 @@ fn an_unretirable_scope_record_warns_and_both_guard_modes_start() {
         assert_eq!(doc["targets"][0]["status"], "passed", "{guard}: {doc}");
         assert!(scope.is_file(), "{guard}: the record was lost");
         assert!(
+            !doc.to_string().contains("rm -r"),
+            "{guard}: a warning suggested deletion"
+        );
+        assert!(
             doc["diagnostics"]
                 .as_array()
                 .expect("diagnostics")
@@ -234,8 +238,7 @@ fn an_unretirable_scope_record_warns_and_both_guard_modes_start() {
                     d["severity"] == "warning"
                         && d["cause"]
                             .as_str()
-                            .is_some_and(|s| s.contains("unretirable-scope/scope"))
-                        && d["next"].as_str().is_some_and(|s| s.contains("rm -r"))
+                            .is_some_and(|s| s.contains("run `unretirable-scope`"))
                 }),
             "{guard}: {doc}"
         );

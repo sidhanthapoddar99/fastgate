@@ -278,10 +278,13 @@ fn claimed(path: &Path) -> bool {
 }
 
 fn kept_warning(path: &Path, record: &Path, why: &io::Error) -> Diagnostic {
-    let quoted = path.to_string_lossy().replace('\'', "'\\''");
-    warning(&format!("scratch record {} could not be retired: {why}", record.display()))
-        .next(format!("rm -r -- '{quoted}'"))
-        .note("Remove the folder only after confirming its producer has stopped. The next run will retry retirement.")
+    let run = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = record.file_name().unwrap_or_default().to_string_lossy();
+    warning(&format!(
+        "scratch run `{run}` could not retire record `{name}`: {why}"
+    ))
+    .next("fast-gate help home-folder")
+    .note("The next sweep will retry retirement.")
 }
 
 fn lock(path: &Path, how: FlockArg) -> io::Result<Flock<File>> {
