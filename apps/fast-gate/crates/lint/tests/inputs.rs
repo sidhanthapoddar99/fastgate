@@ -442,3 +442,34 @@ fn a_mypy_glob_cannot_pass_when_the_report_omits_a_supplied_file() {
             .contains("omitted a supplied operand")
     );
 }
+
+#[test]
+fn an_incomplete_config_watch_cannot_certify_a_check() {
+    for config in [
+        r#"{"extends":"@missing/project-config"}"#,
+        r#"{"extends":"./absent"}"#,
+        r#"{"extends":"./broken"}"#,
+    ] {
+        let p = Project::new(
+            Tool::Tsc,
+            &[
+                ("app/a.ts", "const a = 1;"),
+                ("app/tsconfig.json", config),
+                ("app/broken.json", "{"),
+            ],
+        );
+        let result = p.run(&p.unit(Tool::Tsc, &[], &[]));
+        assert_eq!(
+            result.status(),
+            Status::NotRun,
+            "{config}: {:?}",
+            result.problems()
+        );
+        assert!(
+            result.problems()[0]
+                .cause
+                .contains("config watch is incomplete")
+        );
+        assert!(p.calls().is_empty());
+    }
+}

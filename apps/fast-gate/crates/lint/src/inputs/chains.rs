@@ -21,7 +21,12 @@ pub fn extended(tool: Tool, config: &Path, chain: &mut Vec<PathBuf>) -> Result<(
         if chain.len() > MAX_CHAIN {
             return Err(format!("more than {MAX_CHAIN} configs extend each other"));
         }
-        let Some(text) = read(&path)? else { continue };
+        let Some(text) = read(&path)? else {
+            if path == config {
+                continue;
+            }
+            return Err("an inherited config is missing".into());
+        };
         let next = match tool {
             Tool::Ruff => ruff(&path, &text)?,
             Tool::Oxlint if is_json(&path) => oxlint(&path, &text)?,
@@ -98,12 +103,18 @@ fn tsc(path: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
     };
     let out = match doc.get("extends") {
         Some(JsonValue::String(s)) => vec![s.to_string()],
-        Some(JsonValue::Array(values)) => strings(values),
-        _ => Vec::new(),
+        Some(JsonValue::Array(values)) if strings(values).len() == values.len() => strings(values),
+        Some(_) => return Err("invalid TypeScript extends".into()),
+        None => Vec::new(),
     };
+    if out
+        .iter()
+        .any(|name| !(name.starts_with("./") || name.starts_with("../") || name.starts_with('/')))
+    {
+        return Err("a package-form TypeScript extends could not be verified".into());
+    }
     Ok(out
         .iter()
-        .filter(|name| name.starts_with(['.', '/']))
         .map(|name| beside(path, name))
         .map(|p| {
             if p.extension().is_none() {
@@ -191,6 +202,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let c = dir.path().join(".oxlintrc.json");
         std::fs::write(&c, "{ // a comment\n \"extends\": [\"./base.json\"] }").expect("c");
+        std::fs::write(dir.path().join("base.json"), "{}").expect("base");
         assert_eq!(
             paths(Tool::Oxlint, &c).expect("chain"),
             [dir.path().join("./base.json")]

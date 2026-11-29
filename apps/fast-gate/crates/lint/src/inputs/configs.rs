@@ -37,7 +37,7 @@ fn names(tool: Tool) -> &'static [&'static str] {
 }
 
 /// The candidates for `unit` over `files`, project-root paths of the files it checks.
-pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> BTreeSet<String> {
+pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<String>, String> {
     let mut watched = BTreeSet::new();
     let defaults = folders(root, &unit.cwd(root), files)
         .into_iter()
@@ -46,14 +46,19 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> BTreeSet<String> {
         .chain(user_configs(unit.tool))
         .chain(named_files(unit, root));
     for path in candidates {
-        watched.insert(shown(root, &path));
-        // Keep known dependency names even when one cannot be read. Snapshot validation
-        // handles its file kind, and the native tool diagnoses its contents.
-        let mut extended = Vec::new();
-        let _ = chains::extended(unit.tool, &path, &mut extended);
-        watched.extend(extended.iter().map(|path| shown(root, path)));
+        let candidate = shown(root, &path);
+        let mut chain = Vec::new();
+        let complete = chains::extended(unit.tool, &path, &mut chain);
+        let chain = chain.iter().map(|path| shown(root, path));
+        if complete.is_err() {
+            let known: Vec<_> = std::iter::once(candidate.clone()).chain(chain).collect();
+            super::snapshot::check_configs(root, &known)?;
+            return Err(format!("the config watch is incomplete for `{candidate}`"));
+        }
+        watched.insert(candidate);
+        watched.extend(chain);
     }
-    watched
+    Ok(watched)
 }
 
 /// Every folder from each file's own up to the filesystem root, and from the tool's folder up.
@@ -173,7 +178,8 @@ mod tests {
             &unit(Tool::Ruff, &["--config", "rules.toml"]),
             root,
             &["app/pkg/a.py".into()],
-        );
+        )
+        .expect("complete config watch");
         for p in [
             "app/pkg/ruff.toml",
             "app/pyproject.toml",

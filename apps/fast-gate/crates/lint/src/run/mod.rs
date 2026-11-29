@@ -167,7 +167,8 @@ fn observed_configs(
     ctx: &Ctx<'_>,
     files: &[String],
 ) -> invoke::Result<std::collections::BTreeSet<String>> {
-    let configs = inputs::configs::resolve(unit, ctx.root, files);
+    let configs = inputs::configs::resolve(unit, ctx.root, files)
+        .map_err(|why| invoke::unreadable(unit, &why))?;
     inputs::snapshot::check_configs(ctx.root, &configs)
         .map_err(|why| invoke::unreadable(unit, &why))?;
     Ok(configs)
