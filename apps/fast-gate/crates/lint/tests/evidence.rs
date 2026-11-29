@@ -223,3 +223,57 @@ esac
         "{masks}"
     );
 }
+
+#[test]
+fn report_writing_arguments_are_refused_before_any_tool_phase() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "x = 1\n")]);
+    for args in [
+        &["--junit-xml", "pkg/a.py"][..],
+        &["--html-report=pkg"],
+        &["--output=pkg/a.py"],
+        &["--junit-xm=pkg/a.py"],
+    ] {
+        let r = p.run(&p.unit(Tool::Mypy, &["pkg"], args));
+        assert_eq!(r.status, Status::NotRun, "{args:?}");
+        assert_eq!(codes(&r), ["FG9008"], "{args:?}");
+        assert_eq!(p.calls(), "");
+    }
+}
+
+#[test]
+fn restoring_bytes_or_replacing_with_identical_bytes_cannot_certify_a_check() {
+    for state in ["restored", "replaced"] {
+        let p = ruff_project();
+        p.set(
+            "fake.sh",
+            r#"
+if [ "$1" = --version ]; then echo 'ruff 0.17.6'; exit 0; fi
+case "$*" in
+  *--show-files*) echo pkg/a.py ;;
+  *)
+    cp -p pkg/a.py saved.py
+    case "$(cat state)" in
+      restored)
+        printf 'temporary clean input\n' > pkg/a.py
+        cat saved.py > pkg/a.py
+        touch -r saved.py pkg/a.py
+        ;;
+      replaced)
+        mv saved.py pkg/a.py
+        ;;
+    esac
+    echo '[]'
+    ;;
+esac
+"#,
+        );
+        p.set("state", state);
+        let r = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+        assert_eq!(r.status, Status::NotRun, "{state}: {:?}", r.problems);
+        assert_eq!(codes(&r), ["FG9013"], "{state}");
+        assert_eq!(
+            std::fs::read_to_string(p.root().join("app/pkg/a.py")).expect("file"),
+            "x = 1\n"
+        );
+    }
+}

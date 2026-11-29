@@ -76,7 +76,9 @@ impl Tool {
 
     pub const fn discovery(self) -> Discovery {
         match self {
-            Self::Ruff => Discovery::Lists(&["check", "--show-files"]),
+            Self::Ruff => {
+                Discovery::Lists(&["check", "--show-files", "--no-cache", "--force-exclude"])
+            }
             Self::Oxlint => Discovery::Lists(&["--debug=files"]),
             Self::Oxfmt => Discovery::GivenFiles,
             Self::Mypy => Discovery::Walks,

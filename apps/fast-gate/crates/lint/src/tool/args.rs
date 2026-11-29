@@ -33,21 +33,7 @@ impl Argv {
             return None;
         }
         let n = threads.max(1).to_string();
-        let (head, tail): (&[&str], &[&str]) = match (tool, mode) {
-            (Tool::Ruff, Mode::Check) => (&["check", "--output-format", "json"], &["--no-fix"]),
-            (Tool::Ruff, Mode::Fix) => (&["check", "--output-format", "json"], &["--fix"]),
-            (Tool::Ruff, Mode::FixUnsafe) => (
-                &["check", "--output-format", "json"],
-                &["--fix", "--unsafe-fixes"],
-            ),
-            (Tool::Mypy, _) => (&["-O", "json"], &[]),
-            (Tool::Oxlint, Mode::Check) => (&["-f", "json"], &[]),
-            (Tool::Oxlint, Mode::Fix) => (&["-f", "json"], &["--fix"]),
-            (Tool::Oxlint, Mode::FixUnsafe) => (&["-f", "json"], &["--fix", "--fix-suggestions"]),
-            (Tool::Oxfmt, Mode::Check) => (&[], &["--check"]),
-            (Tool::Oxfmt, _) => (&[], &["--write"]),
-            (Tool::Tsc, _) => (&["--pretty", "false"], &["--noEmit"]),
-        };
+        let (head, tail) = command(tool, mode);
         let (threads, env) = match tool {
             Tool::Oxlint | Tool::Oxfmt => (vec!["--threads".to_owned(), n], Vec::new()),
             Tool::Tsc => (vec!["--checkers".to_owned(), n], Vec::new()),
@@ -74,6 +60,46 @@ impl Argv {
     }
 }
 
+fn command(tool: Tool, mode: Mode) -> (&'static [&'static str], &'static [&'static str]) {
+    match (tool, mode) {
+        (Tool::Ruff, Mode::Check) => (
+            &["check", "--output-format", "json"],
+            &["--no-fix", "--no-fix-only", "--no-cache", "--force-exclude"],
+        ),
+        (Tool::Ruff, Mode::Fix) => (
+            &["check", "--output-format", "json"],
+            &[
+                "--fix",
+                "--no-unsafe-fixes",
+                "--no-fix-only",
+                "--force-exclude",
+            ],
+        ),
+        (Tool::Ruff, Mode::FixUnsafe) => (
+            &["check", "--output-format", "json"],
+            &[
+                "--fix",
+                "--unsafe-fixes",
+                "--no-fix-only",
+                "--force-exclude",
+            ],
+        ),
+        (Tool::Mypy, _) => (
+            &["-O", "json"],
+            &["--no-incremental", "--cache-dir=/dev/null", "--junit-xml="],
+        ),
+        (Tool::Oxlint, Mode::Check) => (&["-f", "json"], &[]),
+        (Tool::Oxlint, Mode::Fix) => (&["-f", "json"], &["--fix"]),
+        (Tool::Oxlint, Mode::FixUnsafe) => (&["-f", "json"], &["--fix", "--fix-suggestions"]),
+        (Tool::Oxfmt, Mode::Check) => (&[], &["--check"]),
+        (Tool::Oxfmt, _) => (&[], &["--write"]),
+        (Tool::Tsc, _) => (
+            &["--pretty", "false"],
+            &["--noEmit", "--incremental", "false", "--noCheck", "false"],
+        ),
+    }
+}
+
 // The long flags each tool keeps for fast-gate, because they change what it writes, where its
 // report goes or whether it exits by its findings, and its short ones as single letters.
 const RUFF_LONG: &[&str] = &[
@@ -93,12 +119,38 @@ const RUFF_LONG: &[&str] = &[
     "--show-settings",
     "--statistics",
     "--add-noqa",
+    "--add-ignore",
+    "--cache-dir",
+    "--stdin-filename",
     "--quiet",
     "--silent",
 ];
-const RUFF_SHORT: &[char] = &['w', 'o', 'e', 'q', 's'];
-const MYPY_LONG: &[&str] = &["--output", "--install-types"];
-const MYPY_SHORT: &[char] = &['O'];
+const RUFF_SHORT: &[char] = &['w', 'o', 'e', 'q', 's', 'v'];
+const MYPY_LONG: &[&str] = &[
+    "--install-types",
+    "--junit-xml",
+    "--cache-dir",
+    "--shadow-file",
+    "--find-occurrences",
+    "--scripts-are-modules",
+    "--command",
+    "--module",
+    "--package",
+];
+const MYPY_REPORTS: &[&str] = &[
+    "--linecount-report",
+    "--any-exprs-report",
+    "--linecoverage-report",
+    "--memory-xml-report",
+    "--cobertura-xml-report",
+    "--xml-report",
+    "--xslt-html-report",
+    "--xslt-txt-report",
+    "--html-report",
+    "--txt-report",
+    "--lineprecision-report",
+];
+const MYPY_SHORT: &[char] = &['O', 'c', 'm', 'p'];
 const OXLINT_LONG: &[&str] = &[
     "--fix",
     "--fix-suggestions",
@@ -127,6 +179,14 @@ const OXFMT_LONG: &[&str] = &[
 const OXFMT_SHORT: &[char] = &[];
 const TSC_LONG: &[&str] = &[
     "--noEmit",
+    "--noCheck",
+    "--incremental",
+    "--tsBuildInfoFile",
+    "--generateTrace",
+    "--generateCpuProfile",
+    "--out",
+    "--outFile",
+    "--outDir",
     "--build",
     "--watch",
     "--pretty",
@@ -155,14 +215,18 @@ fn reserved(tool: Tool) -> (&'static [&'static str], &'static [char]) {
 /// Why one of the project's `args` is refused, or `None` when none is fast-gate's.
 pub fn refused(tool: Tool, args: &[String]) -> Option<String> {
     let (long, short) = reserved(tool);
-    let hit = args.iter().find(|a| {
+    args.iter().any(|a| {
         let name = a.split('=').next().unwrap_or(a);
         let short_flag = a.starts_with('-') && !a.starts_with("--");
-        long.contains(&name)
+        let long_flag = long.iter().any(|flag| flag.eq_ignore_ascii_case(name));
+        let output = name.to_ascii_lowercase().starts_with("--output");
+        // mypy uses argparse, which can accept unambiguous abbreviations of long arguments.
+        let mypy_reserved = tool == Tool::Mypy && name.len() > 2
+            && long.iter().chain(MYPY_REPORTS).any(|flag| flag.starts_with(name));
+        long_flag || output || mypy_reserved || a == "--" || tool == Tool::Tsc && a.starts_with('@')
             || (short_flag && a[1..].chars().next().is_some_and(|c| short.contains(&c)))
-    })?;
-    Some(format!(
-        "the argument `{hit}` decides edits, the report, the exit code or the threads, which fast-gate sets for {}",
+    }).then(|| format!(
+        "an argument controls edits, reporting, exit or threads, which fast-gate sets for {}",
         tool.name()
     ))
 }
@@ -188,6 +252,9 @@ mod tests {
                 "--line-length",
                 "90",
                 "--no-fix",
+                "--no-fix-only",
+                "--no-cache",
+                "--force-exclude",
                 "pkg"
             ])
         );
@@ -195,7 +262,17 @@ mod tests {
         let t = Argv::new(Tool::Tsc, Mode::Check, 2).expect("tsc checks");
         assert_eq!(
             t.words(&[], &[]),
-            s(&["--pretty", "false", "--noEmit", "--checkers", "2"])
+            s(&[
+                "--pretty",
+                "false",
+                "--noEmit",
+                "--incremental",
+                "false",
+                "--noCheck",
+                "false",
+                "--checkers",
+                "2"
+            ])
         );
         assert!(Argv::new(Tool::Mypy, Mode::Fix, 1).is_none());
     }

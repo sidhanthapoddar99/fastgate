@@ -1,36 +1,62 @@
 //! Records file contents before and after a check to catch edits during the run.
 
+use fast_gate_home::regular;
 use sha2::{Digest, Sha256};
-
 use std::collections::BTreeMap;
-use std::os::unix::fs::PermissionsExt;
+use std::fs::Metadata;
+use std::io::{self, Read};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-type Hash = [u8; 32];
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Identity {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+    mode: u32,
+}
 
-/// Each path's digest, or `None` for a path with nothing there.
+impl From<&Metadata> for Identity {
+    fn from(meta: &Metadata) -> Self {
+        Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            size: meta.size(),
+            modified: (meta.mtime(), meta.mtime_nsec()),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+            mode: meta.mode(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stamp {
+    identity: Identity,
+    digest: [u8; 32],
+}
+
+/// Each known path, with absence recorded for optional config files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Snapshot(BTreeMap<String, Option<Hash>>);
+pub struct Snapshot(BTreeMap<String, Option<Stamp>>);
 
 impl Snapshot {
-    /// The digest of each of `paths`, relative to `root` or absolute. A file is its content and its
-    /// executable bit, a link its target, a folder its name alone. `Err` when a path is there but
-    /// cannot be read.
     pub fn take<'a>(
         root: &Path,
         paths: impl IntoIterator<Item = &'a String>,
     ) -> Result<Self, String> {
-        let mut out = BTreeMap::new();
-        for p in paths {
-            out.insert(
-                p.clone(),
-                digest_of(&root.join(p)).map_err(|e| format!("`{p}` could not be read: {e}"))?,
-            );
-        }
-        Ok(Self(out))
+        paths
+            .into_iter()
+            .map(|path| {
+                stamp(root, Path::new(path))
+                    .map(|stamp| (path.clone(), stamp))
+                    .map_err(|e| format!("`{path}` could not be read: {e}"))
+            })
+            .collect::<Result<_, _>>()
+            .map(Self)
     }
 
-    /// Every path whose digest differs from `earlier`'s.
     pub fn changed_since(&self, earlier: &Snapshot) -> Vec<&str> {
         self.0
             .iter()
@@ -40,28 +66,62 @@ impl Snapshot {
     }
 }
 
-fn digest_of(path: &Path) -> std::io::Result<Option<Hash>> {
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
+fn stamp(root: &Path, path: &Path) -> io::Result<Option<Stamp>> {
+    let full = root.join(path);
+    let listed = match full.strip_prefix(root) {
+        Ok(relative) => fast_gate_findings::input::metadata(root, relative)?,
+        Err(_) => outside_config(&full)?,
     };
-    let mut digest = Sha256::new();
-    if meta.file_type().is_symlink() {
-        digest.update(b"link");
-        digest.update(std::fs::read_link(path)?.as_os_str().as_encoded_bytes());
-    } else if meta.is_dir() {
-        digest.update(b"folder");
-    } else {
-        digest.update([u8::from(meta.permissions().mode() & 0o111 != 0)]);
-        digest.update(std::fs::read(path)?);
+    let Some(listed) = listed else {
+        return Ok(None);
+    };
+    let identity = Identity::from(&listed);
+    let mut file = regular::open(&full).map_err(refused)?.ok_or_else(changed)?;
+    if Identity::from(&file.metadata()?) != identity {
+        return Err(changed());
     }
-    Ok(Some(digest.finalize().into()))
+    let digest = digest(&mut file)?;
+    if Identity::from(&file.metadata()?) != identity {
+        return Err(changed());
+    }
+    Ok(Some(Stamp { identity, digest }))
+}
+
+fn outside_config(path: &Path) -> io::Result<Option<Metadata>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn digest(reader: &mut impl Read) -> io::Result<[u8; 32]> {
+    let mut digest = Sha256::new();
+    let mut buf = [0; 16 * 1024];
+    loop {
+        let bytes = reader.read(&mut buf)?;
+        if bytes == 0 {
+            return Ok(digest.finalize().into());
+        }
+        digest.update(&buf[..bytes]);
+    }
+}
+
+fn refused(e: regular::Refused) -> io::Error {
+    match e {
+        regular::Refused::Failed(e) => e,
+        _ => io::Error::other("expected a regular file"),
+    }
+}
+
+fn changed() -> io::Error {
+    io::Error::other("the file changed while recording it")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn content_the_executable_bit_and_absence_each_change_a_snapshot() {

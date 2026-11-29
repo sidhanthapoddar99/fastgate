@@ -78,3 +78,16 @@ fn a_sarif_log_marks_a_run_that_could_not_finish() {
         "{log:#}"
     );
 }
+
+#[test]
+fn sarif_cannot_replace_a_file_the_command_checks() {
+    let s = sample();
+    let source = s.dir.path().join("tests/test_a.py");
+    let out = s.run(&["lint-tests", "--sarif", "tests/../tests/test_a.py"]);
+    assert_eq!(code(&out), 3, "{}", common::stderr(&out));
+    assert!(common::stderr(&out).contains("names a check input"));
+    assert_eq!(
+        fs::read_to_string(source).expect("the input survives"),
+        LONG_TEST
+    );
+}

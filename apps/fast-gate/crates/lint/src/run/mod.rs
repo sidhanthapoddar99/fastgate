@@ -58,7 +58,9 @@ fn run_timed(unit: &Unit, ctx: &Ctx<'_>) -> UnitResult {
         );
         return result.not_run(Diagnostic::error(&code::BAD_UNIT, why));
     };
-    if let Some(why) = refused(unit.tool, &unit.args) {
+    let launcher_args = unit.launcher.get(1..).unwrap_or_default();
+    if let Some(why) = refused(unit.tool, &unit.args).or_else(|| refused(unit.tool, launcher_args))
+    {
         return result.not_run(Diagnostic::error(
             &code::BAD_UNIT,
             format!("{}: {why}", unit.name),

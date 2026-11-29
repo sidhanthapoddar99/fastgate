@@ -103,6 +103,10 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         }
         None => (repo.files()?, None),
     };
+    let sarif = m.get_one::<PathBuf>("sarif");
+    if let Some(output) = sarif {
+        refuse_input_destination(output, &loaded.root, &files)?;
+    }
     let threads = m.get_one::<u16>("threads").map_or_else(
         || std::thread::available_parallelism().map_or(1, usize::from),
         |n| usize::from(*n),
@@ -115,7 +119,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         threads,
     });
     let results = [result];
-    if let Some(file) = m.get_one::<PathBuf>("sarif") {
+    if let Some(file) = sarif {
         write_sarif(file, &results)?;
     }
     Ok(outcome(&results)
@@ -146,6 +150,36 @@ fn outcome(results: &[fast_gate_findings::UnitResult]) -> Outcome {
         .field("units", results)
         .exit(exit)
         .diagnostics(failed)
+}
+
+/// The report may replace an existing report, but never a source file selected for this run.
+fn refuse_input_destination(file: &Path, root: &Path, files: &[String]) -> Result<(), Failure> {
+    let failed = |why: &str| {
+        Failure::from(Diagnostic::error(
+            &cli_code::OUTPUT,
+            format!("--sarif {} {why}", file.display()),
+        ))
+    };
+    let full = match file.canonicalize() {
+        Ok(path) => path,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(failed("could not be inspected")),
+    };
+    let root = root
+        .canonicalize()
+        .map_err(|_| failed("could not be compared to the project root"))?;
+    let input = files
+        .iter()
+        .filter(|path| {
+            fast_gate_testcode::Lang::of(path).is_some_and(|lang| lang.is_test_code(path))
+        })
+        .any(|path| {
+            root.join(path) == full || root.join(path).canonicalize().ok().as_ref() == Some(&full)
+        });
+    if input {
+        return Err(failed("names a check input"));
+    }
+    Ok(())
 }
 
 /// Writes the log whole or not at all, so a reader never takes part of one for the run.
