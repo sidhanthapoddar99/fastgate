@@ -76,8 +76,22 @@ pub fn resolve(
         } else if resolved == real_main {
             let why = format!("`{shown}` is the project file itself");
             errors.push(g.diagnostic(&codes::config::BAD_INCLUDE, why));
-        } else if resolved.is_file() && seen.insert(resolved) {
-            files.push(path);
+        } else {
+            match resolved.metadata() {
+                Ok(meta) if meta.is_file() => {
+                    if seen.insert(resolved) {
+                        files.push(path);
+                    }
+                }
+                Ok(_) => errors.push(g.diagnostic(
+                    &codes::config::BAD_INCLUDE,
+                    format!("`{shown}` is not a regular configuration file"),
+                )),
+                Err(error) => errors.push(g.diagnostic(
+                    &codes::config::BAD_INCLUDE,
+                    format!("`{shown}` could not be read: {error}"),
+                )),
+            }
         }
     }
     errors.extend(warnings);
@@ -265,8 +279,8 @@ fn walk(
             walk(&path, depth - 1, out, links)?;
         } else if kind.is_symlink() && path.is_dir() {
             links.push(path);
-        } else if kind.is_file() || kind.is_symlink() {
-            // A link to a file, or to nothing, is matched like a file and resolved later.
+        } else {
+            // Match each leaf before validating its file type or resolving its link.
             out.push(path);
         }
     }

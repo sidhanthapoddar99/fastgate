@@ -333,3 +333,50 @@ fn external_include_globs_may_not_follow_a_file_link_beyond_their_folder() {
         .expect_err("outside the named include folder");
     assert!(faults.iter().any(|fault| fault.code.id == "FG2017"));
 }
+
+#[test]
+fn a_glob_refuses_each_matching_special_file_even_beside_a_regular_include() {
+    let p = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
+            ),
+            ("parts/valid.toml", "# a regular matching file\n"),
+        ],
+        &[],
+    );
+    let parts = p.project.path().join("parts");
+    let fifo = parts.join("pipe.toml");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::os::unix::fs::symlink(&fifo, parts.join("linked.toml")).expect("matching FIFO link");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(parts.join("unmatched"))
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let errors = p
+        .load(&[], &[])
+        .expect_err("part of the include would be lost");
+    for path in ["parts/pipe.toml", "parts/linked.toml"] {
+        assert!(
+            errors.iter().any(|d| {
+                d.cause.contains(path)
+                    && d.cause.contains("regular configuration file")
+                    && d.location.as_ref().and_then(|loc| loc.key.as_deref())
+                        == Some("project.include[0]")
+            }),
+            "{errors:?}"
+        );
+    }
+    assert!(errors.iter().all(|d| !d.cause.contains("unmatched")));
+}
