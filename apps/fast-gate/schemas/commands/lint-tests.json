@@ -128,7 +128,18 @@
         "line": { "type": ["integer", "null"], "minimum": 1 },
         "column": { "type": ["integer", "null"], "minimum": 1 },
         "rule": {
-          "enum": ["test-length", "test-file-length", "test-logic", "test-sleep", "test-real-clock", "allow"]
+          "enum": [
+            "test-length",
+            "test-file-length",
+            "test-logic",
+            "test-sleep",
+            "test-real-clock",
+            "test-fixed-port",
+            "test-shared-path",
+            "test-global-env",
+            "test-shared-database",
+            "allow"
+          ]
         },
         "level": { "enum": ["error", "warning", "note"] },
         "message": { "type": "string" },

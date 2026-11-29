@@ -7,6 +7,7 @@ use crate::find::{Test, TestModule, find};
 use crate::lang::Lang;
 use crate::measure::{Lines, code_rows};
 use crate::policy::{ALLOW, Policy, Rule};
+use crate::shared::{self, Share};
 use crate::wait::{self, Wait};
 use fast_gate_lint::{Finding, Fix, Level};
 use tree_sitter::Node;
@@ -28,6 +29,8 @@ pub struct Checked {
     pub tests: Vec<Measured>,
     /// Every wait on the real clock in its test code, reported or not.
     pub waits: Vec<Wait>,
+    /// Every use of state shared between runs in its test code.
+    pub shares: Vec<Share>,
     /// Where the syntax tree first holds an error, 1-based line and column, so a test may be
     /// missed.
     pub broken: Option<(u32, u32)>,
@@ -76,14 +79,14 @@ pub fn check_file(path: &str, lang: Lang, text: &str, policy: &Policy) -> Result
     for part in &parts {
         file.judge_part(part, lang, src, &mut out.findings);
     }
-    out.waits = wait::find(
-        lang,
-        src,
-        &test_code(lang, path, root, &tests, &modules),
-        &tests,
-    );
+    let code = test_code(lang, path, root, &tests, &modules);
+    out.waits = wait::find(lang, src, &code, &tests);
     for w in &out.waits {
         file.judge_wait(w, &mut out.findings);
+    }
+    out.shares = shared::find(lang, src, &code, &tests);
+    for s in &out.shares {
+        file.judge_share(s, &mut out.findings);
     }
     file.judge_allows(&mut out.findings);
     Ok(out)
@@ -169,6 +172,16 @@ impl Place<'_> {
         f.rule = Some(rule.to_owned());
         f.fix = Fix::None;
         f
+    }
+
+    /// A use of shared state, unless allowed on its line or its test.
+    fn judge_share(&self, s: &Share, out: &mut Vec<Finding>) {
+        let on_test = s
+            .test_rows
+            .is_some_and(|(head, body)| self.allows.allows(s.rule, head, body));
+        if let Some(level) = self.level(s.rule, s.row, s.row).filter(|_| !on_test) {
+            out.push(self.finding_at(s.rule.id(), level, (s.line, s.column), s.message()));
+        }
     }
 
     /// A wait a fake clock does not already make free, unless allowed on its line or its test.

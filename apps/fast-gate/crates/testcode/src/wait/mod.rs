@@ -12,7 +12,7 @@ mod rust;
 
 pub use advice::{Instead, Timers};
 
-use crate::find::{Test, children, text};
+use crate::find::{Test, children, innermost, text};
 use crate::lang::Lang;
 use crate::policy::Rule;
 use tree_sitter::Node;
@@ -156,16 +156,6 @@ fn place(hit: Hit<'_>, ctx: &Ctx<'_>, tests: &[Test<'_>]) -> Wait {
         row: at.row,
         test_rows: test.map(|t| (t.head_row, t.body.start_position().row)),
     }
-}
-
-/// The smallest test whose source holds the node.
-fn innermost<'a, 't>(tests: &'a [Test<'t>], node: Node<'_>) -> Option<&'a Test<'t>> {
-    tests
-        .iter()
-        .filter(|t| {
-            t.node.start_byte() <= node.start_byte() && node.end_byte() <= t.node.end_byte()
-        })
-        .min_by_key(|t| t.node.end_byte() - t.node.start_byte())
 }
 
 /// Whether a Rust test runs on tokio's paused clock.

@@ -21,18 +21,31 @@ pub enum Rule {
     /// An assertion that real time passed, so the test waits for a real timer. A heuristic, so
     /// it warns at most.
     TestRealClock,
+    /// A fixed port bound or connected to. The four rules on shared state are heuristics, so
+    /// they warn at most.
+    TestFixedPort,
+    /// A file written at a fixed path outside a temporary folder the test owns.
+    TestSharedPath,
+    /// A change to the process's environment or working directory that nothing restores.
+    TestGlobalEnv,
+    /// A fixed database name changed or connected to on a shared server.
+    TestSharedDatabase,
 }
 
 /// The rule id of a finding about an allow comment itself, such as one with no reason.
 pub const ALLOW: &str = "allow";
 
 impl Rule {
-    pub const ALL: [Rule; 5] = [
+    pub const ALL: [Rule; 9] = [
         Self::TestLength,
         Self::TestFileLength,
         Self::TestLogic,
         Self::TestSleep,
         Self::TestRealClock,
+        Self::TestFixedPort,
+        Self::TestSharedPath,
+        Self::TestGlobalEnv,
+        Self::TestSharedDatabase,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -42,6 +55,10 @@ impl Rule {
             Self::TestLogic => "test-logic",
             Self::TestSleep => "test-sleep",
             Self::TestRealClock => "test-real-clock",
+            Self::TestFixedPort => "test-fixed-port",
+            Self::TestSharedPath => "test-shared-path",
+            Self::TestGlobalEnv => "test-global-env",
+            Self::TestSharedDatabase => "test-shared-database",
         }
     }
 
@@ -92,6 +109,10 @@ pub struct Policy {
     pub test_logic_level: Enforce,
     pub test_sleep_level: Enforce,
     pub test_real_clock_level: Enforce,
+    pub test_fixed_port_level: Enforce,
+    pub test_shared_path_level: Enforce,
+    pub test_global_env_level: Enforce,
+    pub test_shared_database_level: Enforce,
 }
 
 impl Default for Policy {
@@ -106,6 +127,10 @@ impl Default for Policy {
             test_logic_level: Enforce::Warn,
             test_sleep_level: Enforce::Warn,
             test_real_clock_level: Enforce::Warn,
+            test_fixed_port_level: Enforce::Warn,
+            test_shared_path_level: Enforce::Warn,
+            test_global_env_level: Enforce::Warn,
+            test_shared_database_level: Enforce::Warn,
         }
     }
 }
@@ -118,6 +143,10 @@ impl Policy {
             Rule::TestLogic => self.test_logic_level,
             Rule::TestSleep => self.test_sleep_level,
             Rule::TestRealClock => self.test_real_clock_level,
+            Rule::TestFixedPort => self.test_fixed_port_level,
+            Rule::TestSharedPath => self.test_shared_path_level,
+            Rule::TestGlobalEnv => self.test_global_env_level,
+            Rule::TestSharedDatabase => self.test_shared_database_level,
         }
     }
 
@@ -139,6 +168,10 @@ pub struct Patch {
     pub test_logic_level: Option<Enforce>,
     pub test_sleep_level: Option<Enforce>,
     pub test_real_clock_level: Option<Enforce>,
+    pub test_fixed_port_level: Option<Enforce>,
+    pub test_shared_path_level: Option<Enforce>,
+    pub test_global_env_level: Option<Enforce>,
+    pub test_shared_database_level: Option<Enforce>,
 }
 
 impl Patch {
@@ -156,6 +189,14 @@ impl Patch {
         p.test_real_clock_level = self
             .test_real_clock_level
             .unwrap_or(p.test_real_clock_level);
+        let keep = |new: Option<Enforce>, old: Enforce| new.unwrap_or(old);
+        p.test_fixed_port_level = keep(self.test_fixed_port_level, p.test_fixed_port_level);
+        p.test_shared_path_level = keep(self.test_shared_path_level, p.test_shared_path_level);
+        p.test_global_env_level = keep(self.test_global_env_level, p.test_global_env_level);
+        p.test_shared_database_level = keep(
+            self.test_shared_database_level,
+            p.test_shared_database_level,
+        );
     }
 }
 
@@ -294,6 +335,11 @@ mod tests {
             ..Policy::default()
         };
         assert_eq!(Settings::new(sleep).expect_err("sleep").code.id, "FG9011");
+        let port = Policy {
+            test_fixed_port_level: Enforce::Fail,
+            ..Policy::default()
+        };
+        assert_eq!(Settings::new(port).expect_err("port").code.id, "FG9011");
         let patch = Patch {
             test_real_clock_level: Some(Enforce::Fail),
             ..Patch::default()

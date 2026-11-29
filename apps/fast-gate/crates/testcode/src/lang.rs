@@ -48,6 +48,11 @@ impl Lang {
 
     /// The file's syntax tree, or why there is none. A tree with syntax errors is still returned:
     /// tree-sitter recovers, and the caller decides what an error inside a test means.
+    /// JavaScript or TypeScript, with JSX or not.
+    pub const fn is_js(self) -> bool {
+        matches!(self, Self::TypeScript | Self::Tsx | Self::JavaScript)
+    }
+
     pub fn parse(self, text: &str) -> Result<Tree, String> {
         let mut parser = Parser::new();
         parser

@@ -118,8 +118,8 @@ pub const TEST_RULE_SETTING: Code = Code {
     title: "a test-code rule's setting is wrong",
     explain: "Each test-code rule takes a limit and a level, `off`, `warn` or `fail`, for the \
 project and for the paths an override names. An override's glob does not compile, a limit is zero, \
-or a heuristic is set to fail: test-logic, test-sleep and test-real-clock only suggest a problem, \
-so they warn at most, and only test-length and test-file-length may fail. Correct the setting.",
+or a heuristic is set to fail: test-logic, test-sleep, test-real-clock, test-fixed-port, \
+test-shared-path, test-global-env and test-shared-database only suggest a problem, so they warn at most, and only test-length and test-file-length may fail. Correct the setting.",
     next: Some("fast-gate check"),
 };
 

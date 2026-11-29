@@ -50,6 +50,57 @@ pub(crate) fn text<'s>(node: Node<'_>, src: &'s [u8]) -> &'s str {
     node.utf8_text(src).unwrap_or("")
 }
 
+/// The smallest test whose source holds the node.
+pub(crate) fn innermost<'a, 't>(tests: &'a [Test<'t>], node: Node<'_>) -> Option<&'a Test<'t>> {
+    tests
+        .iter()
+        .filter(|t| {
+            t.node.start_byte() <= node.start_byte() && node.end_byte() <= t.node.end_byte()
+        })
+        .min_by_key(|t| t.node.end_byte() - t.node.start_byte())
+}
+
+/// The function a node is in: the nearest Rust `fn`, Python `def`, or JavaScript function,
+/// arrow or method.
+pub(crate) fn function_of(node: Node<'_>) -> Option<Node<'_>> {
+    const KINDS: [&str; 8] = [
+        "function_item",
+        "function_definition",
+        "function_declaration",
+        "function_expression",
+        "function",
+        "arrow_function",
+        "method_definition",
+        "closure_expression",
+    ];
+    let mut at = node.parent();
+    while let Some(n) = at {
+        if KINDS.contains(&n.kind()) {
+            return Some(n);
+        }
+        at = n.parent();
+    }
+    None
+}
+
+/// The text of a string literal with no interpolation, without its quotes and prefix.
+pub(crate) fn literal(node: Node<'_>, src: &[u8]) -> Option<String> {
+    let interpolates = children(node)
+        .iter()
+        .any(|c| matches!(c.kind(), "interpolation" | "template_substitution"));
+    let raw = text(node, src);
+    let ok = matches!(
+        node.kind(),
+        "string_literal" | "raw_string_literal" | "string" | "template_string"
+    );
+    if !ok || interpolates {
+        return None;
+    }
+    let body = raw.trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '#');
+    let quotes: &[char] = &['"', '\'', '`', '#'];
+    Some(body.trim_matches(quotes).to_owned())
+}
+
 /// The node's children, named or not, in order.
 pub(crate) fn children(node: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = node.walk();
