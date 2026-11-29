@@ -26,6 +26,7 @@ commands! {
     check,
     lint_tests,
     config,
+    doctor,
     home,
     queue,
 }

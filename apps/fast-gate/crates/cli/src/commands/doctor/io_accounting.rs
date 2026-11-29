@@ -1,0 +1,210 @@
+use serde::Serialize;
+use std::collections::BTreeSet;
+use std::io;
+use std::path::Path;
+use std::process::Command;
+
+const CGROUP: &str = "/sys/fs/cgroup";
+const DROP_IN: &str = "60-fastgate-io-accounting.conf";
+
+#[derive(Debug, Serialize)]
+pub(super) struct Report {
+    pub source: &'static str,
+    pub reason: Option<String>,
+    pub proposal: Option<Proposal>,
+    pub applied: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct Proposal {
+    path: String,
+    content: String,
+    reload: &'static str,
+    takes_effect: &'static str,
+}
+
+impl Report {
+    pub(super) fn inspect() -> Self {
+        let uid = rustix::process::getuid().as_raw();
+        let unit = format!("user@{uid}.service");
+        let manager = format!("{CGROUP}/user.slice/user-{uid}.slice/{unit}");
+        let delegated = controllers(Path::new(&manager).join("cgroup.controllers").as_path());
+        if delegated.as_ref().is_ok_and(|list| list.contains("io")) {
+            return Self {
+                source: "io.stat",
+                reason: None,
+                proposal: None,
+                applied: false,
+            };
+        }
+        let result = propose(&unit);
+        let (proposal, reason) = match result {
+            Ok(proposal) => (
+                proposal,
+                "the live user manager does not expose io".to_owned(),
+            ),
+            Err(why) => (None, why),
+        };
+        Self {
+            source: "getrusage",
+            reason: Some(reason),
+            proposal,
+            applied: false,
+        }
+    }
+
+    pub(super) fn fix(
+        &mut self,
+        confirm: impl FnOnce(&str) -> io::Result<bool>,
+        install: impl FnOnce(&Proposal) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if let Some(proposal) = &self.proposal
+            && confirm(&proposal.preview())?
+        {
+            install(proposal)?;
+            self.applied = true;
+        }
+        Ok(())
+    }
+}
+
+fn controllers(path: &Path) -> Result<BTreeSet<String>, String> {
+    std::fs::read_to_string(path)
+        .map_err(|error| format!("{}: {error}", path.display()))
+        .and_then(|value| parse(&value))
+}
+
+fn parse(value: &str) -> Result<BTreeSet<String>, String> {
+    let names: BTreeSet<_> = value.split_whitespace().map(str::to_owned).collect();
+    if names.iter().all(|name| {
+        name.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    }) {
+        Ok(names)
+    } else {
+        Err("systemd returned an invalid controller name".into())
+    }
+}
+
+fn propose(unit: &str) -> Result<Option<Proposal>, String> {
+    let path = Path::new(CGROUP).join("cgroup.controllers");
+    if !controllers(&path)?.contains("io") {
+        return Err("the kernel's root cgroup does not provide io".into());
+    }
+    let out = Command::new("systemctl")
+        .args([
+            "show",
+            "--property=DelegateControllers",
+            "--value",
+            "--",
+            unit,
+        ])
+        .output()
+        .map_err(|error| format!("systemctl: {error}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "systemctl could not read the controllers of {unit}"
+        ));
+    }
+    let configured = std::str::from_utf8(&out.stdout)
+        .map_err(|_| "systemd did not return controller names as UTF-8")?;
+    let names = parse(configured)?;
+    if names.is_empty() {
+        return Err(format!("systemd reported no controllers for {unit}"));
+    }
+    Ok(Proposal::from_controllers(unit, names))
+}
+
+impl Proposal {
+    fn from_controllers(unit: &str, mut names: BTreeSet<String>) -> Option<Self> {
+        if !names.insert("io".to_owned()) {
+            // A restart or an ancestor of the user manager may be all that needs attention.
+            return None;
+        }
+        let names = names.into_iter().collect::<Vec<_>>().join(" ");
+        Some(Self {
+            path: format!("/etc/systemd/system/{unit}.d/{DROP_IN}"),
+            content: format!("[Service]\nDelegate={names}\n"),
+            reload: "sudo systemctl daemon-reload",
+            takes_effect: "After the next clean start of the user manager.",
+        })
+    }
+
+    pub(super) fn preview(&self) -> String {
+        format!(
+            "Create {} with these contents:\n{}\nRun {}. {}",
+            self.path, self.content, self.reload, self.takes_effect
+        )
+    }
+
+    pub(super) fn install(&self) -> io::Result<()> {
+        // A new drop-in is published atomically without replacing an existing one.
+        const SCRIPT: &str = r#"
+            set -eu
+            dir=${1%/*}
+            /usr/bin/mkdir -p -- "$dir"
+            temp=$(/usr/bin/mktemp "$dir/.fastgate-io-XXXXXXXX")
+            trap '/usr/bin/rm -f -- "$temp"' EXIT
+            printf '%s' "$2" > "$temp"
+            /usr/bin/chmod 0644 -- "$temp"
+            /usr/bin/ln -T -- "$temp" "$1"
+            /usr/bin/systemctl daemon-reload
+        "#;
+        let code = Command::new("/usr/bin/sudo")
+            .args([
+                "/bin/sh",
+                "-c",
+                SCRIPT,
+                "fast-gate",
+                &self.path,
+                &self.content,
+            ])
+            .status()?;
+        if code.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!(
+                "systemd fix exited {code}; inspect {} and the system manager reload",
+                self.path
+            )))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn the_proposal_preserves_controllers_and_requires_a_yes() {
+        let proposal =
+            Proposal::from_controllers("user@1000.service", parse("cpu memory pids").unwrap())
+                .expect("proposal");
+        assert_eq!(proposal.content, "[Service]\nDelegate=cpu io memory pids\n");
+        assert_eq!(
+            proposal.path,
+            "/etc/systemd/system/user@1000.service.d/60-fastgate-io-accounting.conf"
+        );
+        let mut report = Report {
+            source: "getrusage",
+            reason: None,
+            proposal: Some(proposal),
+            applied: false,
+        };
+        let writes = Cell::new(0);
+        let install = |_: &Proposal| {
+            writes.set(writes.get() + 1);
+            Ok(())
+        };
+        report.fix(|_| Ok(false), install).expect("decline");
+        assert_eq!(writes.get(), 0);
+        assert!(!report.applied);
+        report.fix(|_| Ok(true), install).expect("accept");
+        assert_eq!(writes.get(), 1);
+        assert!(report.applied);
+        assert!(
+            Proposal::from_controllers("user@1000.service", parse("io memory").unwrap()).is_none()
+        );
+    }
+}

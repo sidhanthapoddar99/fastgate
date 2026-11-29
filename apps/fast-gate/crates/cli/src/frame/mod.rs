@@ -2,6 +2,7 @@
 //! outcome as text or one JSON document, maps it to the exit code, and catches panics.
 
 pub mod catalog;
+pub(crate) mod confirm;
 mod crash;
 pub mod emit;
 pub mod exits;

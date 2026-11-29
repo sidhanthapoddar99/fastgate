@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate doctor --json",
+  "allOf": [
+    { "$ref": "envelope.json" },
+    {
+      "properties": {
+        "io": {
+          "type": "object",
+          "required": ["source", "reason", "proposal", "applied"],
+          "additionalProperties": false,
+          "properties": {
+            "source": { "enum": ["io.stat", "getrusage"] },
+            "reason": { "type": ["string", "null"] },
+            "applied": { "type": "boolean" },
+            "proposal": {
+              "type": ["object", "null"],
+              "required": ["path", "content", "reload", "takes_effect"],
+              "additionalProperties": false,
+              "properties": {
+                "path": { "type": "string" },
+                "content": { "type": "string" },
+                "reload": { "type": "string" },
+                "takes_effect": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "ok": { "const": true } } },
+      "then": { "required": ["io"] }
+    }
+  ]
+}

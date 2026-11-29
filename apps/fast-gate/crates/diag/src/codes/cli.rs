@@ -109,6 +109,15 @@ with bytes that are not UTF-8 makes `fast-gate home status --json` fail with thi
     next: Some("fast-gate help json"),
 };
 
+pub const DOCTOR_FIX: Code = Code {
+    id: "FG1013",
+    exit: ExitClass::CouldNotRun,
+    title: "doctor could not complete a requested repair",
+    explain: "The machine repair stopped. Its cause names the system command or step. Read the \
+proposal and inspect the current setting before running the repair again.",
+    next: Some("fast-gate doctor"),
+};
+
 pub const PANIC: Code = Code {
     id: "FG1900",
     exit: ExitClass::Crashed,
@@ -142,6 +151,7 @@ pub const ALL: &[&Code] = &[
     &OUTPUT,
     &CURRENT_DIR,
     &NOT_JSON,
+    &DOCTOR_FIX,
     &PANIC,
     &INTERNAL,
 ];
