@@ -136,6 +136,11 @@ impl Default for Policy {
 }
 
 impl Policy {
+    /// Validates the limits and supported enforcement levels.
+    pub fn validate(&self) -> fast_gate_diag::Result<()> {
+        check_limits(self)
+    }
+
     pub const fn enforce(&self, rule: Rule) -> Enforce {
         match rule {
             Rule::TestLength => self.test_length_level,
@@ -215,7 +220,7 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(base: Policy) -> fast_gate_diag::Result<Self> {
-        check_limits(&base)?;
+        base.validate()?;
         Ok(Self {
             base,
             overrides: Vec::new(),
@@ -231,7 +236,7 @@ impl Settings {
             .map_err(|e| setting(format!("the override glob `{glob}` does not compile: {e}")))?;
         let mut probe = self.base;
         patch.apply(&mut probe);
-        check_limits(&probe)?;
+        probe.validate()?;
         self.overrides.push(Override { matcher, patch });
         Ok(self)
     }

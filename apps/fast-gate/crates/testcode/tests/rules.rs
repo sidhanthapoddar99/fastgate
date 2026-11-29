@@ -234,3 +234,21 @@ fn forty_lines_of_code_pass_and_forty_one_are_found() {
         );
     }
 }
+
+#[test]
+fn a_public_policy_cannot_make_a_heuristic_fail() {
+    let policy = Policy {
+        test_sleep_level: Enforce::Fail,
+        ..Policy::default()
+    };
+    let invalid = policy.validate().expect_err("warning-only rule");
+    assert_eq!(invalid.code.id, "FG9011");
+    let cause = check_file(
+        "test_a.py",
+        Lang::Python,
+        "def test_a():\n    time.sleep(1)\n",
+        &policy,
+    )
+    .expect_err("direct caller must validate the same policy");
+    assert_eq!(cause, invalid.cause);
+}

@@ -36,8 +36,9 @@ pub struct Checked {
     pub broken: Option<(u32, u32)>,
 }
 
-/// Measures and judges one file's tests. `Err` when the file's language cannot be parsed at all.
+/// Measures and judges one file's tests with a valid policy.
 pub fn check_file(path: &str, lang: Lang, text: &str, policy: &Policy) -> Result<Checked, String> {
+    policy.validate().map_err(|d| d.cause.clone())?;
     let tree = lang.parse(text)?;
     let src = text.as_bytes();
     let root = tree.root_node();
