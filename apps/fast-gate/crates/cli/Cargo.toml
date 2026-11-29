@@ -16,6 +16,7 @@ fast-gate-config.workspace = true
 fast-gate-diag.workspace = true
 fast-gate-git.workspace = true
 fast-gate-home.workspace = true
+fast-gate-queue.workspace = true
 fast-gate-select.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }

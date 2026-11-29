@@ -129,6 +129,12 @@ impl Queue {
     /// The ticket for `req`, checked against the whole budget once: an ask that can never fit
     /// fails now rather than wait forever.
     fn ticket(&self, req: Request) -> fast_gate_diag::Result<Ticket> {
+        if self.store.state(&req.run)?.is_some() {
+            return Err(Box::new(Diagnostic::error(
+                &code::RUN_IN_QUEUE,
+                format!("run {} already waits or runs", req.run),
+            )));
+        }
         let machine = self.machine()?;
         let budget = self.limits.budget(&machine)?;
         let (pid, pid_start) = machine::procs::this_process();

@@ -193,8 +193,8 @@ fn time_to_free(ends: &[(Option<u64>, u32, u64)], threads: u64, memory: u64) -> 
 
 /// Why a run waits, in one line.
 pub fn reason_text(r: &Reason) -> String {
-    use crate::bytes;
     match r {
+        Reason::Memory { .. } | Reason::Floor { .. } | Reason::Cgroup { .. } => memory_text(r),
         Reason::Held { by: HoldBy::Run } => {
             "it is held; `fast-gate queue release` lets it start".into()
         }
@@ -206,6 +206,21 @@ pub fn reason_text(r: &Reason) -> String {
             crate::schedule::PRESSURE_STOP
         ),
         Reason::Threads { need, free } => format!("it needs {need} threads and {free} are free"),
+        Reason::Slot { name, need, free } => {
+            format!("it needs {need} of `{name}` and {free} are free")
+        }
+        Reason::Lock { name } => format!("another run holds the lock `{name}`"),
+        Reason::BehindLock { name, run } => format!("run {run} waits for the lock `{name}` first"),
+        Reason::BehindStarved { run } => format!(
+            "run {run} has waited past the bound, and nothing passes it outside the edit lane"
+        ),
+    }
+}
+
+/// What a run that waits for memory waits for.
+fn memory_text(r: &Reason) -> String {
+    use crate::bytes;
+    match r {
         Reason::Memory { need, free } => format!(
             "it needs {} and {} of fast-gate's budget is free",
             bytes(*need),
@@ -226,13 +241,6 @@ pub fn reason_text(r: &Reason) -> String {
             bytes(*need),
             bytes(*room)
         ),
-        Reason::Slot { name, need, free } => {
-            format!("it needs {need} of `{name}` and {free} are free")
-        }
-        Reason::Lock { name } => format!("another run holds the lock `{name}`"),
-        Reason::BehindLock { name, run } => format!("run {run} waits for the lock `{name}` first"),
-        Reason::BehindStarved { run } => format!(
-            "run {run} has waited past the bound, and nothing passes it outside the edit lane"
-        ),
+        _ => String::new(),
     }
 }

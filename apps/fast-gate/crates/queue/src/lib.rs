@@ -20,9 +20,9 @@ pub mod tree;
 pub mod view;
 
 pub use admit::{Probe, Queue, Request, Wait};
-pub use lease::{LEASE_ENV, LEASE_FD_ENV, Lease};
+pub use lease::{LEASE_ENV, LEASE_FD_ENV, Lease, MEMORY_ENV, SLOTS_ENV, THREADS_ENV};
 pub use model::{Ask, Cap, Class, Limits, Priority, RunId};
-pub use store::{Mark, Store};
+pub use store::{Mark, RunState, Store};
 pub use tree::TreeState;
 pub use view::Snapshot;
 

@@ -1,0 +1,191 @@
+//! `fast-gate queue` and `fast-gate queue why`: the queue as it stands, and why a run waits.
+
+use super::open;
+use crate::frame::spec::{Failure, Outcome};
+use clap::ArgMatches;
+use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_queue::view::{Running, Snapshot, Waiting};
+use fast_gate_queue::{Class, RunId, bytes};
+use serde::Serialize;
+use std::fmt::Write;
+
+pub fn list() -> Result<Outcome, Failure> {
+    let (_home, queue, warnings) = open()?;
+    let snap = queue.snapshot()?;
+    let mut out = Outcome::new().text(text(&snap)).diagnostics(warnings);
+    if !snap.waiting.is_empty() {
+        out = out.next("fast-gate queue why");
+    }
+    Ok(out.field("queue", &snap))
+}
+
+fn text(s: &Snapshot) -> String {
+    let m = &s.machine;
+    let b = &s.budget;
+    let mut out = format!(
+        "machine: {} threads, {} ({} available), load {:.1}\n\
+         budget: {} threads and {}; the reserve keeps {} threads and {} free; floor {}; \
+         edit lane {} threads and {}\n",
+        m.threads,
+        bytes(m.memory_total),
+        bytes(m.memory_available),
+        m.load1,
+        b.threads,
+        bytes(b.memory),
+        b.reserve_threads,
+        bytes(b.reserve_memory),
+        bytes(b.floor),
+        b.lane_threads,
+        bytes(b.lane_memory),
+    );
+    if s.running.is_empty() && s.waiting.is_empty() {
+        out.push_str("\nnothing runs or waits\n");
+    }
+    if !s.running.is_empty() {
+        let _ = writeln!(out, "\nrunning ({}):", s.running.len());
+        for r in &s.running {
+            out.push_str(&running_line(r));
+        }
+    }
+    if !s.waiting.is_empty() {
+        let _ = writeln!(out, "\nwaiting ({}):", s.waiting.len());
+        for w in &s.waiting {
+            out.push_str(&waiting_line(w));
+        }
+    }
+    for p in &s.holds.projects {
+        let _ = writeln!(out, "\nheld: every run of project {p}");
+    }
+    out
+}
+
+fn running_line(r: &Running) -> String {
+    let used = r.memory_now.map(|n| format!(", using {}", bytes(n))).unwrap_or_default();
+    let orphan = if r.holder_alive { "" } else { ", its starter gone" };
+    format!(
+        "  {}  {}  {} ({})  {} threads, {}{used}  for {}{orphan}\n",
+        r.run,
+        r.project,
+        r.target,
+        class(r.class),
+        r.threads,
+        bytes(r.memory),
+        duration(r.running_ms)
+    )
+}
+
+fn waiting_line(w: &Waiting) -> String {
+    let place = if w.place > 0 { format!("{}.", w.place) } else { "-".into() };
+    let eta = w
+        .estimate_ms
+        .map(|e| format!(" (about {} more)", duration(e)))
+        .unwrap_or_default();
+    format!(
+        "  {place} {}  {}  {} ({})  waited {}{eta}: {}\n",
+        w.run,
+        w.project,
+        w.target,
+        class(w.class),
+        duration(w.waited_ms),
+        w.why
+    )
+}
+
+/// A class as the JSON spells it.
+fn class(c: Class) -> &'static str {
+    match c {
+        Class::Edit => "edit",
+        Class::Suite => "suite",
+    }
+}
+
+/// A duration such as `4s`, `1m02s` or `2h05m`.
+pub fn duration(ms: u64) -> String {
+    let s = ms / 1000;
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m{:02}s", s / 60, s % 60),
+        _ => format!("{}h{:02}m", s / 3600, (s % 3600) / 60),
+    }
+}
+
+/// What `queue why` says about one run.
+#[derive(Debug, Serialize)]
+struct Why<'a> {
+    run: &'a RunId,
+    state: &'static str,
+    /// The runs ahead of it, in order.
+    ahead: Vec<&'a RunId>,
+    waiting: Option<&'a Waiting>,
+    running: Option<&'a Running>,
+}
+
+pub fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
+    let (_home, queue, warnings) = open()?;
+    let snap = queue.snapshot()?;
+    let wanted = match m.get_one::<String>("run") {
+        Some(r) => Some(RunId::new(r)?),
+        None => None,
+    };
+    let whys: Vec<Why> = match &wanted {
+        Some(run) => vec![one(&snap, run)?],
+        None => snap.waiting.iter().map(|w| one(&snap, &w.run)).collect::<Result<_, _>>()?,
+    };
+    let mut text = String::new();
+    for w in &whys {
+        text.push_str(&why_text(w));
+    }
+    if whys.is_empty() {
+        text.push_str("nothing waits in the queue\n");
+    }
+    Ok(Outcome::new()
+        .text(text)
+        .diagnostics(warnings)
+        .field("why", &whys)
+        .next("fast-gate queue"))
+}
+
+fn one<'a>(snap: &'a Snapshot, run: &'a RunId) -> Result<Why<'a>, Failure> {
+    if let Some(r) = snap.running.iter().find(|r| &r.run == run) {
+        return Ok(Why { run, state: "running", ahead: vec![], waiting: None, running: Some(r) });
+    }
+    let Some(w) = snap.waiting.iter().find(|w| &w.run == run) else {
+        return Err(Diagnostic::error(&code::NO_SUCH_RUN, format!("no run in the queue has the ID `{run}`")).into());
+    };
+    let ahead = snap
+        .waiting
+        .iter()
+        .filter(|o| o.place > 0 && w.place > 0 && o.place < w.place)
+        .map(|o| &o.run)
+        .collect();
+    Ok(Why { run, state: "waiting", ahead, waiting: Some(w), running: None })
+}
+
+fn why_text(w: &Why) -> String {
+    if let Some(r) = w.running {
+        return format!(
+            "run {} runs: {} threads and {}, for {}\n",
+            w.run,
+            r.threads,
+            bytes(r.memory),
+            duration(r.running_ms)
+        );
+    }
+    let Some(wait) = w.waiting else {
+        return String::new();
+    };
+    let mut out = format!("run {} waits", w.run);
+    if wait.place > 0 {
+        let _ = write!(out, " at place {}", wait.place);
+    }
+    let _ = write!(out, ": {}", wait.why);
+    if !w.ahead.is_empty() {
+        let names: Vec<String> = w.ahead.iter().map(ToString::to_string).collect();
+        let _ = write!(out, "; ahead of it: {}", names.join(", "));
+    }
+    if let Some(e) = wait.estimate_ms {
+        let _ = write!(out, "; about {} more", duration(e));
+    }
+    out.push('\n');
+    out
+}

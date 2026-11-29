@@ -22,6 +22,7 @@ pub use entries::{Liveness, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
 pub use marks::{Holds, Mark};
 
+use crate::model::RunId;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_home::{Area, Home};
 use std::fs::File;
@@ -65,6 +66,20 @@ impl Store {
         self.root.join(name)
     }
 
+    /// Where `run`'s lease is, whether or not it exists.
+    pub fn lease_path(&self, run: &RunId) -> PathBuf {
+        self.dir("leases").join(format!("{run}.json"))
+    }
+
+    /// Whether `run` waits, runs, or is not in the queue.
+    pub fn state(&self, run: &RunId) -> fast_gate_diag::Result<Option<RunState>> {
+        if liveness(&self.lease_path(run))? == Liveness::Alive {
+            return Ok(Some(RunState::Running));
+        }
+        let ticket = self.dir("tickets").join(format!("{run}.json"));
+        Ok((liveness(&ticket)? == Liveness::Alive).then_some(RunState::Waiting))
+    }
+
     /// Takes the machine-wide admission lock, waiting for it. Every change to tickets and leases
     /// happens under it; reading does not need it.
     pub fn admission(&self) -> fast_gate_diag::Result<Admission> {
@@ -78,6 +93,14 @@ impl Store {
         file.lock().map_err(|e| io(&path, "locked", &e))?;
         Ok(Admission { _file: file })
     }
+}
+
+/// Where a run is in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunState {
+    Waiting,
+    Running,
 }
 
 /// Proof that the admission lock is held. Dropping it releases the lock.

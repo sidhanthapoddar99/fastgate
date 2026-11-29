@@ -10,6 +10,15 @@ use std::time::Duration;
 /// takes no second share of the machine.
 pub const LEASE_ENV: &str = "FASTGATE_LEASE";
 
+/// The variable that lists the lease's slots, as `name=count` joined by `,`.
+pub const SLOTS_ENV: &str = "FASTGATE_LEASE_SLOTS";
+
+/// The variable that gives the lease's threads.
+pub const THREADS_ENV: &str = "FASTGATE_LEASE_THREADS";
+
+/// The variable that gives the lease's memory in bytes.
+pub const MEMORY_ENV: &str = "FASTGATE_LEASE_MEMORY";
+
 /// The variable that gives the number of the descriptor that holds the lease, in every process
 /// of the run.
 pub const LEASE_FD_ENV: &str = "FASTGATE_LEASE_FD";
@@ -84,8 +93,13 @@ impl Lease {
             use std::os::fd::AsRawFd;
             env.push((LEASE_FD_ENV.to_owned(), file.file().as_raw_fd().to_string()));
         }
-        for (name, slot) in &self.record.ticket.ask.slots {
-            env.push((slot_var(name), slot.count.to_string()));
+        let slots = &self.record.ticket.ask.slots;
+        if !slots.is_empty() {
+            let list: Vec<String> = slots
+                .iter()
+                .map(|(n, s)| format!("{n}={}", s.count))
+                .collect();
+            env.push((SLOTS_ENV.to_owned(), list.join(",")));
         }
         env
     }
@@ -124,22 +138,6 @@ impl Lease {
         set(rustix::io::FdFlags::empty())?;
         Ok(out)
     }
-}
-
-/// `FASTGATE_SLOT_<NAME>`: the slot's name in capitals, with each character outside letters and
-/// digits as `_`.
-pub fn slot_var(name: &str) -> String {
-    let name: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_uppercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    format!("FASTGATE_SLOT_{name}")
 }
 
 /// The lease this process already runs under: the one `FASTGATE_LEASE` names, when it is alive

@@ -24,6 +24,7 @@ commands! {
     check,
     config,
     home,
+    queue,
 }
 
 pub(crate) mod load_args;

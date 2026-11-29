@@ -56,7 +56,7 @@ These bind every agent on every change.
 
 ## Skeletons
 
-`apps/fast-gate/crates/` holds one crate per job. Dependencies point one way: `select` depends only on `diag` and its matcher; `config` builds `select`'s model.
+`apps/fast-gate/crates/` holds one crate per job. Dependencies point one way: `select` depends only on `diag` and its matcher; `config` builds `select`'s model; `queue` depends on `config`, `diag` and `home`, and the binary on it.
 
 | Folder | Package | Job |
 |---|---|---|
@@ -66,6 +66,7 @@ These bind every agent on every change.
 | `git` | `fast-gate-git` | changed paths, merge bases, blob IDs |
 | `select` | `fast-gate-select` | pure: the rule model, the path matcher, selection with reasons |
 | `home` | `fast-gate-home` | the `~/.fastgate` layout, its `VERSION`, atomic writes, the SQLite store |
+| `queue` | `fast-gate-queue` | the machine reserve, leases and the queue: flock'd files under `queue/v1/`, one plan every waiter computes, measured peaks |
 
 The workspace sets edition 2024, `rust-version = "1.100"`, `unsafe_code = "forbid"` and clippy `all` as warnings, which the lint rung turns into errors. Every crate takes `[lints] workspace = true`. A dependency is declared once in `[workspace.dependencies]` and taken with `<name>.workspace = true`, so one version serves every crate.
 
@@ -110,7 +111,7 @@ None: the product has no frontend.
 | Config | `.env` from `.env.template` |
 | Dev | mise, jq 1.8.2 |
 
-Additions to the stack list, with the reason: clap, because the binary needs an argument parser from its first line; cargo-nextest, the runner fast-gate itself drives for Rust. Crates added with the command line and the home, each declared once in `[workspace.dependencies]`: serde_json, for every `--json` document; strsim, for the closest name to a typo; rusqlite with bundled SQLite, for the home's store, so no system library version matters; sha2, for derived project IDs; tempfile, for atomic writes in the home's own folders; libc, for opening `VERSION` without following a link or blocking on a pipe; jsonschema, a test-only dependency that checks each document against its schema. Crates added with the config: toml and jsonc-parser, because every error must name its line and column; globset, so includes and rules match paths the same way; schemars, so the committed schemas cannot drift from the types; regex, test-only, which checks the duration and name patterns against their checks.
+Additions to the stack list, with the reason: clap, because the binary needs an argument parser from its first line; cargo-nextest, the runner fast-gate itself drives for Rust. Crates added with the command line and the home, each declared once in `[workspace.dependencies]`: serde_json, for every `--json` document; strsim, for the closest name to a typo; rusqlite with bundled SQLite, for the home's store, so no system library version matters; sha2, for derived project IDs; tempfile, for atomic writes in the home's own folders; libc, for opening `VERSION` without following a link or blocking on a pipe; jsonschema, a test-only dependency that checks each document against its schema. Crates added with the config: toml and jsonc-parser, because every error must name its line and column; globset, so includes and rules match paths the same way; schemars, so the committed schemas cannot drift from the types; regex, test-only, which checks the duration and name patterns against their checks. Crate added with the queue: rustix, to keep a lease's descriptor open across `exec` into every child, so the lease lasts until the run's last process exits, and to send SIGTERM, with no `unsafe`.
 
 `apps/fast-gate/schemas/` holds the committed JSON Schemas: `fast-gate.schema.json` for the merged project config, `fast-gate.fragment.schema.json` for an included file or `fast-gate.extra.json`, and `global-config.schema.json`, which `fast-gate config schema`, `--fragment` and `--global` print and a test compares; and `commands/`, one schema per command's `--json` document, each `allOf` the shared `envelope.json`.
 

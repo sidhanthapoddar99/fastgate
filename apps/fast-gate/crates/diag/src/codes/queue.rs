@@ -144,8 +144,8 @@ pub const NO_BUDGET: Code = Code {
     exit: ExitClass::Usage,
     title: "the reserve leaves fast-gate nothing to run with",
     explain: "`[reserve]` in the global config keeps so much of the machine free that no thread or no \
-memory is left for fast-gate's own runs, so every run would wait forever. Lower `reserve-cpu` or \
-`reserve-memory`. `fast-gate queue` shows the machine's size and the budget the reserve leaves.",
+memory is left for fast-gate's own runs, so every run would wait forever. Lower `reserve.cpu` or \
+`reserve.memory`. `fast-gate queue` shows the machine's size and the budget the reserve leaves.",
     next: Some("fast-gate queue"),
 };
 
@@ -156,6 +156,16 @@ pub const SIGNAL_FAILED: Code = Code {
     explain: "`fast-gate queue cancel` sends SIGTERM to every process that still holds the run's \
 lease, which is the run's whole process tree. One of them could not be signalled, most often \
 because another user owns it. The message names the process. The lease stays held until it exits.",
+    next: Some("fast-gate queue"),
+};
+
+pub const RUN_IN_QUEUE: Code = Code {
+    id: "FG8016",
+    exit: ExitClass::Usage,
+    title: "a run with this ID is already in the queue",
+    explain: "Each run in the queue has its own ID, because its ticket and lease files are named by \
+it. A run with this ID already waits or runs. Leave `--run` out to get a new ID, or wait until that \
+run ends.",
     next: Some("fast-gate queue"),
 };
 
@@ -175,4 +185,5 @@ pub const ALL: &[&Code] = &[
     &BAD_AMOUNT,
     &NO_BUDGET,
     &SIGNAL_FAILED,
+    &RUN_IN_QUEUE,
 ];

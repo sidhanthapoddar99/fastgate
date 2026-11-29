@@ -30,12 +30,8 @@ impl Limits {
         };
         let starve = &r.starve_after.value;
         Ok(Self {
-            reserve_cpu: parse(&r.reserve_cpu.value, Unit::Threads, "reserve.reserve-cpu")?,
-            reserve_memory: parse(
-                &r.reserve_memory.value,
-                Unit::Memory,
-                "reserve.reserve-memory",
-            )?,
+            reserve_cpu: parse(&r.cpu.value, Unit::Threads, "reserve.cpu")?,
+            reserve_memory: parse(&r.memory.value, Unit::Memory, "reserve.memory")?,
             memory_floor: parse(&r.memory_floor.value, Unit::Memory, "reserve.memory-floor")?,
             edit_lane: lane,
             starve_after: fast_gate_config::build::duration::parse(starve)
@@ -123,11 +119,11 @@ mod tests {
     #[test]
     fn a_reserve_that_leaves_nothing_is_an_error() {
         let mut r = Reserve::default();
-        r.reserve_cpu.value = "100%".into();
+        r.cpu.value = "100%".into();
         let limits = Limits::from_config(&r).expect("parses");
         let d = limits.budget(&machine(8, 16)).expect_err("nothing left");
         assert_eq!(d.code.id, code::NO_BUDGET.id);
-        r.reserve_cpu.value = "64".into();
+        r.cpu.value = "64".into();
         let d = Limits::from_config(&r)
             .expect("parses")
             .budget(&machine(8, 16))

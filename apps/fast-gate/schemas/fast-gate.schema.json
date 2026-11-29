@@ -174,6 +174,22 @@
       },
       "type": "object"
     },
+    "ShareSection": {
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "description": "Threads: a count, such as `8`, or a percentage of fast-gate's thread budget, such as `50%`.",
+          "pattern": "^((100|[1-9]?[0-9])%|0|[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "memory": {
+          "description": "Memory: a size, such as `32GiB`, or a percentage of fast-gate's memory budget.",
+          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "TargetDef": {
       "additionalProperties": false,
       "description": "One check fast-gate can run.",
@@ -306,6 +322,11 @@
         "ignore-untracked": []
       },
       "description": "How changed paths are found."
+    },
+    "share": {
+      "$ref": "#/$defs/ShareSection",
+      "default": {},
+      "description": "The most of fast-gate's machine budget this project's runs may hold at once, across all\nits worktrees. Without it, a project may use the whole budget."
     },
     "target": {
       "additionalProperties": {

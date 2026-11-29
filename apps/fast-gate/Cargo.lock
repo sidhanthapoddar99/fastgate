@@ -298,6 +298,7 @@ dependencies = [
  "fast-gate-diag",
  "fast-gate-git",
  "fast-gate-home",
+ "fast-gate-queue",
  "fast-gate-select",
  "jsonschema",
  "serde",

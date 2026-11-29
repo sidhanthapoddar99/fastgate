@@ -62,3 +62,7 @@ covered-by = ["web-browser"]
 runner = "command"
 command = ["./ctl", "test", "web-browser"]
 selection = "opt-in"
+
+[share]
+cpu = "50%"
+memory = "32GiB"

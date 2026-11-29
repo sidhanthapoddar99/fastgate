@@ -109,12 +109,25 @@ impl Store {
                     .write(true)
                     .open(&to)
                     .and_then(|f| f.set_modified(SystemTime::now()));
+                self.stop_slice(path);
                 let _ = std::fs::remove_file(path.with_extension("cgroup"));
             } else {
                 remove(path)?;
             }
         }
         self.prune_retired()
+    }
+
+    /// Stops the slice a dead lease's run left, when its starter was killed before it could.
+    /// Every process of the run has exited, so the slice is empty.
+    fn stop_slice(&self, lease: &Path) {
+        let slice = self.cgroup_of(lease).and_then(|dir| {
+            let slice = crate::scope::Slice::from_dir(&dir)?;
+            dir.exists().then_some(slice)
+        });
+        if let Some(slice) = slice {
+            slice.stop();
+        }
     }
 
     fn prune_retired(&self) -> fast_gate_diag::Result<()> {

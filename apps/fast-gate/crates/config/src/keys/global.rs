@@ -30,12 +30,12 @@ pub struct Reserve {
     /// machine's threads, such as `25%`.
     #[serde(default = "default_reserve_cpu")]
     #[schemars(regex(pattern = crate::build::amount::THREADS_PATTERN))]
-    pub reserve_cpu: Sourced<String>,
+    pub cpu: Sourced<String>,
     /// Memory left free for everything else: a size, such as `16GiB`, or a percentage of the
     /// machine's memory, such as `20%`.
     #[serde(default = "default_reserve_memory")]
     #[schemars(regex(pattern = crate::build::amount::MEMORY_PATTERN))]
-    pub reserve_memory: Sourced<String>,
+    pub memory: Sourced<String>,
     /// No new run starts while the machine's available memory is below this, whatever the
     /// ledger says: a size, such as `1.5GiB`, or a percentage of the machine's memory.
     #[serde(default = "default_memory_floor")]
@@ -56,8 +56,8 @@ pub struct Reserve {
 impl Default for Reserve {
     fn default() -> Self {
         Self {
-            reserve_cpu: default_reserve_cpu(),
-            reserve_memory: default_reserve_memory(),
+            cpu: default_reserve_cpu(),
+            memory: default_reserve_memory(),
             memory_floor: default_memory_floor(),
             edit_lane: default_edit_lane(),
             starve_after: default_starve_after(),

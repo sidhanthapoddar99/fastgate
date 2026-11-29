@@ -182,6 +182,11 @@ fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl
     write(&format!("started-{run}"), &lease.threads().to_string());
     match mode {
         "Hold" => std::thread::sleep(Duration::from_secs(600)),
+        // The child must outlive this helper, so it is never waited on.
+        #[expect(
+            clippy::zombie_processes,
+            reason = "the child outlives the helper on purpose"
+        )]
         "HoldChild" => {
             let child = Command::new("sleep").arg("600").spawn().expect("sleep");
             write(&format!("child-{run}"), &child.id().to_string());

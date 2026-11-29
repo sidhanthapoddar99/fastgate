@@ -9,7 +9,8 @@ use super::values::{command_fault, owns_fault};
 use crate::de::{Sink, Sourced, check_fields, read, unknown_key};
 use crate::keys::global::{GLOBAL_KEYS, Reserve};
 use crate::keys::project::{
-    Defaults, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef, SelectionSection, TargetDef,
+    Defaults, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef, SelectionSection, ShareSection,
+    TargetDef,
 };
 use crate::tree::{Node, Value, join_index, join_key};
 use fast_gate_diag::Diagnostic;
@@ -30,6 +31,11 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "project" => check_fields::<ProjectSection>(node, name, &sink),
             "defaults" => defaults(node, &sink, &mut faults),
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
+            "share" => {
+                check_fields::<ShareSection>(node, name, &sink);
+                let forms = [("cpu", Unit::Threads), ("memory", Unit::Memory)];
+                amounts(node, name, &forms, &mut faults);
+            }
             "rule" => each_element::<RuleDef>(node, name, &sink),
             "group" => each_entry::<GroupDef>(node, name, &sink),
             "target" => {
@@ -64,25 +70,29 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
 fn reserve(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     check_fields::<Reserve>(node, "reserve", sink);
     let forms = [
-        ("reserve-cpu", Some(Unit::Threads)),
-        ("reserve-memory", Some(Unit::Memory)),
-        ("memory-floor", Some(Unit::Memory)),
-        ("edit-lane", Some(Unit::Percent)),
-        ("starve-after", None),
+        ("cpu", Unit::Threads),
+        ("memory", Unit::Memory),
+        ("memory-floor", Unit::Memory),
+        ("edit-lane", Unit::Percent),
     ];
+    amounts(node, "reserve", &forms, faults);
+    if let Some(value) = node.at(&["starve-after"])
+        && let Value::String(text) = &value.value
+    {
+        let key = join_key("reserve", "starve-after");
+        faults.extend(duration::fault(text, &value.source, &key));
+    }
+}
+
+/// The form of each amount in a section. A value of the wrong type was reported already.
+fn amounts(node: &Node, section: &str, forms: &[(&str, Unit)], faults: &mut Vec<Diagnostic>) {
     for (name, unit) in forms {
-        let key = join_key("reserve", name);
-        let Some(value) = node.at(&[name]) else {
-            continue;
-        };
-        let Value::String(text) = &value.value else {
-            continue;
-        };
-        let fault = match unit {
-            Some(unit) => amount::fault(text, unit, &value.source, &key),
-            None => duration::fault(text, &value.source, &key),
-        };
-        faults.extend(fault);
+        if let Some(value) = node.at(&[name])
+            && let Value::String(text) = &value.value
+        {
+            let key = join_key(section, name);
+            faults.extend(amount::fault(text, *unit, &value.source, &key));
+        }
     }
 }
 

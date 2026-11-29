@@ -21,6 +21,12 @@
     "GroupDef": {
       "additionalProperties": false,
       "description": "An owner that is not a target. It needs exactly one of `reaches` and `selects`.",
+      "not": {
+        "required": [
+          "reaches",
+          "selects"
+        ]
+      },
       "properties": {
         "description": {
           "description": "What the group stands for.",
@@ -41,13 +47,7 @@
           "type": "array"
         }
       },
-      "type": "object",
-      "not": {
-        "required": [
-          "reaches",
-          "selects"
-        ]
-      }
+      "type": "object"
     },
     "ProjectSection": {
       "additionalProperties": false,
@@ -164,6 +164,22 @@
             "type": "string"
           },
           "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ShareSection": {
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "description": "Threads: a count, such as `8`, or a percentage of fast-gate's thread budget, such as `50%`.",
+          "pattern": "^((100|[1-9]?[0-9])%|0|[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "memory": {
+          "description": "Memory: a size, such as `32GiB`, or a percentage of fast-gate's memory budget.",
+          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
+          "type": "string"
         }
       },
       "type": "object"
@@ -293,6 +309,11 @@
         "ignore-untracked": []
       },
       "description": "How changed paths are found."
+    },
+    "share": {
+      "$ref": "#/$defs/ShareSection",
+      "default": {},
+      "description": "The most of fast-gate's machine budget this project's runs may hold at once, across all\nits worktrees. Without it, a project may use the whole budget."
     },
     "target": {
       "additionalProperties": {

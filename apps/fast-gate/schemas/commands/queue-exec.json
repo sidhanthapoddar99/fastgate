@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate queue exec --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "exec": {
+          "type": "object",
+          "required": [
+            "run",
+            "project",
+            "target",
+            "class",
+            "priority",
+            "threads",
+            "memory",
+            "waited_ms",
+            "wall_ms",
+            "exit_code",
+            "signal",
+            "measured"
+          ],
+          "properties": {
+            "run": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "class": {
+              "enum": [
+                "edit",
+                "suite"
+              ]
+            },
+            "priority": {
+              "enum": [
+                "landing",
+                "normal"
+              ]
+            },
+            "threads": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "memory": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "waited_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wall_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "exit_code": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "signal": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "measured": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "at_ms",
+                    "peak",
+                    "cpu_usec",
+                    "wall_ms"
+                  ],
+                  "properties": {
+                    "at_ms": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "peak": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "cpu_usec": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      ]
+                    },
+                    "wall_ms": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}
