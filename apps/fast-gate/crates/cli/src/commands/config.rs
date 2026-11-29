@@ -54,6 +54,7 @@ const EXPLAIN: Doc = Doc {
     }],
     related: &["config show"],
     schema: Some(include_str!("../../../../schemas/commands/config-explain.json")),
+    env: Some(&[]),
     ..Doc::EMPTY
 };
 
@@ -79,6 +80,7 @@ const SCHEMA: Doc = Doc {
     }],
     related: &["config show"],
     schema: Some(include_str!("../../../../schemas/commands/config-schema.json")),
+    env: Some(&[]),
     ..Doc::EMPTY
 };
 

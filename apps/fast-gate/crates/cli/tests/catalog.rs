@@ -156,6 +156,36 @@ fn the_variables_a_command_reads_are_listed() {
 }
 
 #[test]
+fn a_leaf_lists_only_the_variables_it_reads() {
+    let catalog = common::catalog();
+    let names = |path: &str| -> Vec<String> {
+        find(&catalog, path).expect(path)["environment"]
+            .as_array()
+            .expect("environment")
+            .iter()
+            .filter_map(|v| v["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    assert!(names("config show").contains(&"FASTGATE_CONFIG".to_owned()));
+    assert!(
+        names("config explain").is_empty(),
+        "{:?}",
+        names("config explain")
+    );
+    assert!(
+        names("config schema").is_empty(),
+        "{:?}",
+        names("config schema")
+    );
+    // The whole list still names every variable a command reads, for the typo warning.
+    let all = catalog["environment"].as_array().expect("environment");
+    assert!(all.iter().any(|v| v["name"] == "FASTGATE_CONFIG"));
+    let s = Sample::new();
+    let text = common::stdout(&s.run(&["config", "explain", "--help"]));
+    assert!(!text.contains("FASTGATE_"), "{text}");
+}
+
+#[test]
 fn every_error_code_has_a_title_a_long_form_and_a_next_step_that_runs() {
     let s = Sample::new();
     let (doc, _) = s.json(&["explain"]);

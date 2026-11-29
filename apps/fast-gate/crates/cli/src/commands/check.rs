@@ -44,6 +44,7 @@ pub const SPEC: Spec = Spec {
             (3, "a check could not run, as the name and glob checks do not yet"),
         ],
         schema: Some(include_str!("../../../../schemas/commands/check.json")),
+        env: None,
     }],
     env: CONFIG_VARS,
 };
