@@ -8,50 +8,10 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-pub(crate) const SHARED_MARKERS: &str = "_FASTGATE_SHARED_MARKERS";
-pub(crate) const SHARED_ARGV0: &str = "fastgate-shared-handoff";
-
-const SUPERVISOR_TAG: &std::ffi::CStr = c"fastgate-watch";
-
-pub(crate) fn tag_supervisor() -> io::Result<()> {
-    rustix::thread::set_name(SUPERVISOR_TAG).map_err(Into::into)
-}
-
-/// The runtime ledger may be removed at logout, but the fallback launcher can survive.
-pub(crate) fn live_supervisor() -> Result<bool, String> {
-    use std::os::unix::fs::MetadataExt;
-    let uid = rustix::process::geteuid().as_raw();
-    crate::bounded_io::with_deadline(move || {
-        for entry in std::fs::read_dir("/proc")? {
-            let entry = entry?;
-            if !entry
-                .file_name()
-                .as_encoded_bytes()
-                .iter()
-                .all(u8::is_ascii_digit)
-            {
-                continue;
-            }
-            let tag = entry.path().join("comm");
-            let result = (|| {
-                if tag.metadata()?.uid() != uid {
-                    return Ok(false);
-                }
-                let mut text = [0_u8; 16];
-                let size = std::fs::File::open(&tag)?.read(&mut text)?;
-                Ok(text[..size].strip_suffix(b"\n") == Some(SUPERVISOR_TAG.to_bytes()))
-            })();
-            match result {
-                Ok(true) => return Ok(true),
-                Ok(false) => {}
-                Err(e) if super::procs::vanished(&e) => {}
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(false)
-    })
-    .map_err(|e| format!("fallback launchers could not be observed: {e}"))
-}
+mod shared;
+pub(crate) use shared::{
+    SHARED_ARGV0, SHARED_MARKERS, live_supervisor, shared_markers, tag_supervisor,
+};
 
 pub(crate) fn markers(ack: &Path) -> PathBuf {
     ack.with_extension("shared")

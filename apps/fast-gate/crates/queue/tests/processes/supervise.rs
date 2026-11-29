@@ -193,8 +193,14 @@ fn fallback_cleans_detached_descendants_and_spares_commands_from_scope_shared() 
         )
         .expect("lease");
     let (argv, vars) = helper::helper_command(root, Mode::Shared, "inner", "p", Class::Suite, 1);
+    // A hosted tool can clear its environment before it starts the database helper.
+    let mut cleared: Vec<std::ffi::OsString> = ["env", "-u", "_FASTGATE_SHARED_MARKERS"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    cleared.extend(argv);
     let Launch::Started(started) = lease
-        .launch(&argv, |cmd| {
+        .launch(&cleared, |cmd| {
             cmd.envs(vars);
         })
         .expect("launch")

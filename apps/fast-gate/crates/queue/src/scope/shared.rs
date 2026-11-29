@@ -11,10 +11,21 @@ pub const SHARED_SLICE: &str = "fastgate_shared.slice";
 /// run that starts it. Without systemd it runs in a process group of its own. It gets no lease
 /// descriptor either way, because lease descriptors are closed to new programs.
 pub fn shared(argv: &[OsString]) -> Command {
-    if let Some(markers) = std::env::var_os(crate::machine::group::SHARED_MARKERS)
-        && !argv.is_empty()
-    {
-        return shared_fallback(argv, &markers);
+    if !argv.is_empty() {
+        match crate::machine::group::shared_markers() {
+            Ok(Some(markers)) => return shared_fallback(argv, &markers),
+            Ok(None) => {}
+            Err(why) => {
+                let mut refused = Command::new("/bin/sh");
+                refused.args([
+                    "-c",
+                    r#"printf '%s\n' "$1" >&2; exit 3"#,
+                    "fastgate-shared",
+                    &why,
+                ]);
+                return refused;
+            }
+        }
     }
     if available() {
         let mut cmd = user_command("systemd-run");

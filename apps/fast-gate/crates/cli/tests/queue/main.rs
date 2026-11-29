@@ -73,6 +73,7 @@ impl Bg {
     }
 
     /// Its exit code once it ends within `limit`; `None` for a signal.
+    #[track_caller]
     pub(crate) fn ends(&mut self, limit: Duration) -> Option<i32> {
         let end = Instant::now() + limit;
         while Instant::now() < end {

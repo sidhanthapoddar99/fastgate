@@ -180,8 +180,11 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     };
-    let mut child = match call.start(&store, &asked) {
-        Ok(Some(child)) => child,
+    let Attached {
+        mut child,
+        _markers,
+    } = match call.start(&store, &asked) {
+        Ok(Some(attached)) => attached,
         Ok(None) => {
             let _ = ack.line("cancelled");
             return 3;
@@ -207,10 +210,15 @@ pub fn launcher(args: &[OsString]) -> i32 {
     )
 }
 
+struct Attached {
+    child: Child,
+    _markers: Option<std::fs::File>,
+}
+
 impl Call {
     /// The final launch decision, including spawn, shares the lock with cancel and recovery.
     /// An unattached launcher has no right to start after its starter's lease lock drops.
-    fn start(&self, store: &Store, asked: &AtomicBool) -> Result<Option<Child>, String> {
+    fn start(&self, store: &Store, asked: &AtomicBool) -> Result<Option<Attached>, String> {
         let a = store.admission().map_err(|d| d.cause)?;
         store.check_pinned().map_err(|d| d.cause)?;
         let run = &self.registration.run;
@@ -259,17 +267,24 @@ impl Call {
         }
         let mut cmd = Command::new(&self.command[0]);
         cmd.args(&self.command[1..]);
-        if self.tree == Tree::Group {
-            let markers = crate::machine::group::markers(&self.ack);
-            std::fs::create_dir(&markers).map_err(|e| format!("shared marker folder: {e}"))?;
+        let markers = if self.tree == Tree::Group {
+            let path = crate::machine::group::markers(&self.ack);
+            std::fs::create_dir(&path).map_err(|e| format!("shared marker folder: {e}"))?;
             let pid = rustix::process::getpid();
             rustix::process::set_child_subreaper(Some(pid))
                 .map_err(|e| format!("the launcher could not adopt orphaned descendants: {e}"))?;
-            crate::machine::group::tag_supervisor()
+            let pinned = crate::machine::group::tag_supervisor(&path)
                 .map_err(|e| format!("the fallback watcher could not identify itself: {e}"))?;
-            cmd.env(crate::machine::group::SHARED_MARKERS, markers);
-        }
-        cmd.spawn().map(Some).map_err(|e| e.to_string())
+            cmd.env(crate::machine::group::SHARED_MARKERS, path);
+            Some(pinned)
+        } else {
+            None
+        };
+        let child = cmd.spawn().map_err(|e| e.to_string())?;
+        Ok(Some(Attached {
+            child,
+            _markers: markers,
+        }))
     }
 
     fn confirm_inherited(&self, record: &crate::store::LaunchRecord) -> Result<(), String> {
