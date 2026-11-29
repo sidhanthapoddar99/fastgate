@@ -11,8 +11,9 @@ source "$CTL_ROOT/scripts/common/_test-settings.sh"
 usage() { print_help "parity" "Compare fast-gate's selection and lint findings with Studio's own." \
   "parity [filter] [-h]" \
 "Checks  (tools/parity/tests/: parity.rs holds checks 1 to 3, git_fixtures.rs check 4,
-         faults.rs the lint and typecheck checks, testcode_inventory.rs the test-code report;
-         mutations.rs proves a wrong port fails, port.rs checks Studio's file on its own)
+         faults.rs the lint and typecheck checks, testcode_inventory.rs and
+         testcode_shared.rs the test-code reports; mutations.rs proves a wrong port fails,
+         port.rs checks Studio's file on its own)
   check_1   every tracked file of the Studio checkout alone
   check_2   a path for each targets.sh case arm with a star that only that arm decides,
             and each literal arm as a path of its own
@@ -32,6 +33,10 @@ usage() { print_help "parity" "Compare fast-gate's selection and lint findings w
             already makes free, and the costliest by literal duration, in
             tools/parity/target/parity/testcode-waits-studio.md; fails unless it finds the
             85-second deadline case
+  studios_shared_state_through_the_test_code_rules
+            Studio's fixed ports, fixed paths, unrestored environment changes and fixed
+            database names by language, the worst ten and every database finding, in
+            tools/parity/target/parity/testcode-shared-studio.md
 
 A filter runs the tests whose names contain it, as cargo test does, and lists them first; a
 filter that matches no test fails, because a run of nothing proves nothing.
