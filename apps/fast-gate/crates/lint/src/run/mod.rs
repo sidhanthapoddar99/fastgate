@@ -5,11 +5,12 @@ mod invoke;
 mod mypy;
 mod whole;
 
-use crate::inputs::{self, snapshot::Snapshot};
+use crate::inputs::{self, Paths, snapshot::Snapshot};
 use crate::result::UnitResult;
 use crate::tool::{Argv, Mode, Tool, refused};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -65,7 +66,7 @@ fn run_timed(unit: &Unit, ctx: &Ctx<'_>) -> UnitResult {
             ));
         }
     };
-    let mut watched = match Watch::start(unit, ctx, &paths.tree) {
+    let mut watched = match Watch::start(unit, ctx, &paths) {
         Ok(watch) => watch,
         Err(d) => return result.not_run(*d),
     };
@@ -105,41 +106,56 @@ fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
     Ok(argv)
 }
 
-struct Watch(Snapshot);
+#[derive(Default)]
+struct Watch {
+    before: Snapshot,
+    observed: BTreeSet<String>,
+}
 
 impl Watch {
-    fn start(unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<Self> {
+    fn start(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths) -> invoke::Result<Self> {
         if ctx.mode != Mode::Check {
-            return Ok(Self(Snapshot::default()));
+            return Ok(Self::default());
         }
-        let configs = observed_configs(unit, ctx, files)?;
-        let paths: Vec<String> = ctx
+        let candidates = inputs::baseline::candidates(unit, ctx.root, paths)
+            .map_err(|why| invoke::unreadable(unit, &why))?;
+        let config_sources: Vec<_> = paths.tree.iter().chain(&candidates).cloned().collect();
+        let configs = observed_configs(unit, ctx, &config_sources)?;
+        let observed: BTreeSet<_> = ctx
             .tracked_files
             .iter()
-            .chain(files)
+            .chain(&paths.tree)
             .chain(&configs)
             .cloned()
             .collect();
-        let before = snapshot(unit, ctx, &paths)?;
+        let before = Snapshot::take(ctx.root, observed.iter().chain(&candidates))
+            .map_err(|why| invoke::unreadable(unit, &why))?;
         if unit.tool == Tool::Mypy {
             inputs::writes::check_mypy(ctx.root, &configs)
                 .map_err(|why| invoke::error(&code::BAD_UNIT, format!("{}: {why}", unit.name)))?;
         }
-        Ok(Self(before))
+        Ok(Self { before, observed })
     }
 
     fn extend(&mut self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {
         if ctx.mode == Mode::Check {
             let configs = observed_configs(unit, ctx, files)?;
-            self.0
-                .extend(ctx.root, files.iter().chain(&configs).cloned())
-                .map_err(|why| invoke::unreadable(unit, &why))?;
+            if files.iter().any(|file| !self.before.has_file(file))
+                || configs.iter().any(|config| !self.before.contains(config))
+            {
+                return Err(invoke::unreadable(
+                    unit,
+                    "a native input had no pre-launch observation",
+                ));
+            }
+            self.observed.extend(files.iter().cloned());
+            self.observed.extend(configs);
         }
         Ok(())
     }
 
     fn verify(self, unit: &Unit, ctx: &Ctx<'_>, result: UnitResult) -> UnitResult {
-        match unchanged(unit, ctx, &self.0) {
+        match unchanged(unit, ctx, &self) {
             Ok(()) => result,
             Err(d) => result.not_run(*d),
         }
@@ -157,25 +173,14 @@ fn observed_configs(
     Ok(configs)
 }
 
-/// Every input as it is before the tool runs, or `Err` when one cannot be read, because a change
-/// to it could then not be seen.
-fn snapshot(unit: &Unit, ctx: &Ctx<'_>, watched: &[String]) -> invoke::Result<Snapshot> {
-    Snapshot::take(ctx.root, watched).map_err(|why| {
-        Box::new(Diagnostic::error(
-            &code::TOOL_OUTPUT,
-            format!("{}: {why}", unit.name),
-        ))
-    })
-}
-
 /// `Err` when a check's inputs changed while the tool ran. A fix changes them on purpose.
-fn unchanged(unit: &Unit, ctx: &Ctx<'_>, before: &Snapshot) -> invoke::Result<()> {
+fn unchanged(unit: &Unit, ctx: &Ctx<'_>, watch: &Watch) -> invoke::Result<()> {
     if ctx.mode != Mode::Check {
         return Ok(());
     }
-    let after = Snapshot::take(ctx.root, before.paths())
+    let after = Snapshot::take(ctx.root, &watch.observed)
         .map_err(|why| invoke::error(&code::INPUT_CHANGED, format!("{}: {why}", unit.name)))?;
-    let changed = after.changed_since(before);
+    let changed = after.changed_since(&watch.before);
     let Some(first) = changed.first() else {
         return Ok(());
     };

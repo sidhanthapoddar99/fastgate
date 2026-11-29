@@ -35,8 +35,12 @@ impl Snapshot {
         Ok(())
     }
 
-    pub fn paths(&self) -> impl Iterator<Item = &String> {
-        self.0.keys()
+    pub fn contains(&self, path: &str) -> bool {
+        self.0.contains_key(path)
+    }
+
+    pub fn has_file(&self, path: &str) -> bool {
+        self.0.get(path).is_some_and(Option::is_some)
     }
 
     pub fn changed_since(&self, earlier: &Snapshot) -> Vec<&str> {

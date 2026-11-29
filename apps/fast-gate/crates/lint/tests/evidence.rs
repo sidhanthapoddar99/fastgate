@@ -466,3 +466,21 @@ fn an_in_place_edit_to_a_tracked_import_outside_the_operands_is_not_run() {
     assert_eq!(result.status(), Status::NotRun, "{:?}", result.problems());
     assert_eq!(codes(&result), ["FG9013"]);
 }
+
+#[test]
+fn a_version_probe_cannot_change_a_native_only_selected_input() {
+    let p = ruff_project();
+    p.set("ignored.py", "bad = 1\n");
+    let fake = common::fake(Tool::Ruff).replace(
+        "then cat version.txt",
+        "then printf 'x = 1\\n' > ignored.py; cat version.txt",
+    );
+    p.set("fake.sh", &fake);
+    let result = p.run(&p.unit(Tool::Ruff, &["ignored.py"], &[]));
+    assert_eq!(
+        std::fs::read_to_string(p.root().join("app/ignored.py")).expect("file"),
+        "x = 1\n"
+    );
+    assert_eq!(result.status(), Status::NotRun, "{:?}", result.problems());
+    assert_eq!(codes(&result), ["FG9013"]);
+}

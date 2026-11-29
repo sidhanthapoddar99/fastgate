@@ -6,6 +6,7 @@
 //! Every file comes from the project's file list, the files git tracks or would add, and is on
 //! disk: a name git still lists after its file was deleted is never handed to a tool.
 
+pub(crate) mod baseline;
 mod chains;
 pub mod configs;
 mod listed;
