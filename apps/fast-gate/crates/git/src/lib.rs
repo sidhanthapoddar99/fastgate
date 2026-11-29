@@ -167,6 +167,27 @@ impl Repo {
         Ok(paths)
     }
 
+    /// Every file under the project root that git tracks or would add, the untracked files its
+    /// ignore rules do not exclude, relative to the root and sorted. This is the set a linter
+    /// walking the folders finds, because linters skip ignored files too.
+    pub fn files(&self) -> fast_gate_diag::Result<Vec<String>> {
+        let args = [
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ];
+        let all = nul_paths(&self.git(&args, &[])?.stdout)?;
+        let mut paths: Vec<String> = all
+            .iter()
+            .filter_map(|p| self.relative(p).map(String::from))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+
     /// A temporary folder holding a copy of the index in use, as `index`. `git diff` refreshes the
     /// file times in the index it reads and writes it back, even with optional locks off, so the
     /// changes are read from the copy and the checkout's own index is never written or locked. git

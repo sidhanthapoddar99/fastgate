@@ -4,7 +4,7 @@
 use crate::atomic::{self, Written};
 use crate::fault;
 use crate::first_use;
-use crate::layout::{Area, Kind, VERSION_FILE};
+use crate::layout::{Area, CacheShare, Kind, VERSION_FILE};
 use crate::locate::Located;
 use crate::project::{self, ProjectId};
 use crate::regular;
@@ -89,6 +89,19 @@ impl Home {
         let dir = self.path(area).join(project.folder_name());
         let written = written.and(entry_dir(&dir)?);
         let written = written.and(claim(&dir, project)?);
+        Ok((dir, written))
+    }
+
+    /// One owner's subfolder of the project's cache folder, created when missing, with how durable
+    /// its creation was. Every worktree of a project shares it.
+    pub fn cache_dir(
+        &self,
+        share: CacheShare,
+        project: &ProjectId,
+    ) -> fast_gate_diag::Result<(PathBuf, Written)> {
+        let (dir, written) = self.project_dir(Area::Cache, project)?;
+        let dir = dir.join(share.name());
+        let written = written.and(entry_dir(&dir)?);
         Ok((dir, written))
     }
 }
@@ -246,6 +259,18 @@ mod tests {
             .project_dir(Area::Cache, &id)
             .expect("again, the same project");
         assert!(home.project_dir(Area::Queue, &id).is_err());
+    }
+
+    #[test]
+    fn a_cache_share_is_its_owners_subfolder_of_the_project_folder() {
+        let dir = tempfile::tempdir().expect("temp");
+        let home = Home::open(&located(dir.path())).expect("open");
+        let id = ProjectId::explicit("p").expect("id");
+        let (lint, _) = home.cache_dir(CacheShare::Lint, &id).expect("lint dir");
+        let (project, _) = home.project_dir(Area::Cache, &id).expect("project dir");
+        assert_eq!(lint, project.join("lint"));
+        assert!(lint.is_dir());
+        let _ = home.cache_dir(CacheShare::Lint, &id).expect("again");
     }
 
     fn v(written: u32, oldest: u32) -> Version {

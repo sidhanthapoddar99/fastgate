@@ -219,6 +219,21 @@ child_tests! {
         );
     }
 
+    fn files_are_the_tracked_and_the_untracked_that_are_not_ignored() {
+        let tmp = repo(&["b.txt", ".gitignore", "sub/proj/in.txt"]);
+        write(tmp.path(), ".gitignore", "*.log\n");
+        write(tmp.path(), "fresh.txt", "x\n");
+        write(tmp.path(), "noise.log", "x\n");
+        write(tmp.path(), "sub/proj/new.txt", "x\n");
+        let r = Repo::open(tmp.path()).unwrap();
+        assert_eq!(
+            r.files().unwrap(),
+            [".gitignore", "b.txt", "fresh.txt", "sub/proj/in.txt", "sub/proj/new.txt"]
+        );
+        let below = Repo::open(&tmp.path().join("sub/proj")).unwrap();
+        assert_eq!(below.files().unwrap(), ["in.txt", "new.txt"]);
+    }
+
     fn an_unknown_ref_is_a_usage_error() {
         let tmp = repo(&["a.txt"]);
         let r = Repo::open(tmp.path()).unwrap();

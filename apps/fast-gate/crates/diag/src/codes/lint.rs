@@ -1,0 +1,99 @@
+//! Codes for the lint area, `fast-gate lint`, `fix`, `format` and `typecheck`: `FG9000` to `FG9999`.
+//! Add each new code to `ALL`.
+//!
+//! A tool that could not run, or whose output could not be read, exits 3, because a check that
+//! could not run never passes. Findings exit 1.
+
+use crate::{Code, ExitClass};
+
+pub const FINDINGS: Code = Code {
+    id: "FG9001",
+    exit: ExitClass::Failed,
+    title: "a lint, format or typecheck tool found problems",
+    explain: "The tools ran and reported findings that fail the check: a lint error, a file the \
+formatter would change, or a type error. Each finding names its file, line, column, rule and tool. \
+Each tool's safe fixes and its formatter clear some of them; the rest need a person.",
+    next: Some("fast-gate config show"),
+};
+
+pub const TOOL_MISSING: Code = Code {
+    id: "FG9002",
+    exit: ExitClass::CouldNotRun,
+    title: "a tool's program could not be started",
+    explain: "fast-gate runs each unit's tool from the unit's `tool` launcher, in the unit's root \
+folder. The program was not found or could not start, so the unit was not checked. Install the \
+project's tools, such as with its own setup command, and run again.",
+    next: Some("fast-gate config show"),
+};
+
+pub const TOOL_VERSION: Code = Code {
+    id: "FG9003",
+    exit: ExitClass::CouldNotRun,
+    title: "a tool's version is not the one the unit pins",
+    explain: "A linter upgrade changes findings, so each unit pins the version it accepts, and \
+fast-gate reads the tool's own version before it runs it. The version found differs from the pin, \
+or could not be read, so the unit was not checked: fast-gate never falls back to another version. \
+Install the pinned version, or change the pin on purpose.",
+    next: Some("fast-gate config show"),
+};
+
+pub const TOOL_OUTPUT: Code = Code {
+    id: "FG9004",
+    exit: ExitClass::CouldNotRun,
+    title: "a tool's output could not be read",
+    explain: "fast-gate reads each tool's report, its JSON where it has one, and judges the unit from \
+it. The tool printed something fast-gate could not read, or exited with a code its report does not \
+explain, such as a crash, a bad config or a failure with no finding. The unit is reported as not \
+checked; the message holds the tool's exit code and the start of what it printed.",
+    next: Some("fast-gate config show"),
+};
+
+pub const TOOL_TIMEOUT: Code = Code {
+    id: "FG9005",
+    exit: ExitClass::CouldNotRun,
+    title: "a tool ran past its time limit and was stopped",
+    explain: "Each tool run has a time limit, so a hung tool cannot hold the gate. The tool was \
+stopped before it finished, so the unit was not checked.",
+    next: Some("fast-gate config show"),
+};
+
+pub const CACHE: Code = Code {
+    id: "FG9006",
+    exit: ExitClass::CouldNotRun,
+    title: "the lint cache could not be read or written",
+    explain: "fast-gate keeps each file's lint result under the home's `cache/<project>/lint/`, keyed \
+by the file's content, the tool, its version, its arguments and its config files. An entry could not \
+be written, or an entry is damaged. A damaged entry is never trusted: the file is checked again.",
+    next: Some("fast-gate home status"),
+};
+
+pub const NO_FILES: Code = Code {
+    id: "FG9007",
+    exit: ExitClass::CouldNotRun,
+    title: "a unit's paths hold no file its tool checks",
+    explain: "A unit names the folders or globs its tool checks. None of them holds a file of a kind \
+the tool reads, so the unit would check nothing, and a check of nothing is not a pass. Fix the unit's \
+`paths` or `root`.",
+    next: Some("fast-gate check"),
+};
+
+pub const BAD_UNIT: Code = Code {
+    id: "FG9008",
+    exit: ExitClass::Usage,
+    title: "a unit's settings are not valid",
+    explain: "A lint, format or typecheck unit names its tool, the folder it runs in, the paths it \
+checks, its launcher and the version it pins. One of them is wrong, such as a glob that does not \
+compile or an empty launcher. The message names the unit and the setting.",
+    next: Some("fast-gate check"),
+};
+
+pub const ALL: &[&Code] = &[
+    &FINDINGS,
+    &TOOL_MISSING,
+    &TOOL_VERSION,
+    &TOOL_OUTPUT,
+    &TOOL_TIMEOUT,
+    &CACHE,
+    &NO_FILES,
+    &BAD_UNIT,
+];

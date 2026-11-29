@@ -86,7 +86,9 @@ impl Area {
                 "machine settings: the reserve, cache and log sizes, default tool versions"
             }
             Self::Store => "timings, the cache index and audits, in SQLite (WAL mode)",
-            Self::Cache => "cached result records and logs, one folder per project",
+            Self::Cache => {
+                "cached result records and logs, one folder per project, one subfolder per owner"
+            }
             Self::Queue => "reserve tokens and queue state",
             Self::Runs => "run records and logs, one folder per project",
             Self::Tools => "the runners and linters fast-gate installs",
@@ -102,6 +104,34 @@ impl Area {
     /// The entry's path in the home at `root`.
     pub fn path(self, root: &Path) -> PathBuf {
         root.join(self.name())
+    }
+}
+
+/// One owner's share of a project's folder in [`Area::Cache`]. Each owner writes only its own
+/// subfolder, so two caches never share a file name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CacheShare {
+    /// Each file's lint, format and typecheck findings, keyed by its content, the tool, its
+    /// version, its arguments and its config files.
+    Lint,
+}
+
+impl CacheShare {
+    pub const ALL: [CacheShare; 1] = [Self::Lint];
+
+    /// The subfolder's name inside the project's cache folder.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Lint => "lint",
+        }
+    }
+
+    /// The crate that writes this subfolder.
+    pub const fn owner(self) -> &'static str {
+        match self {
+            Self::Lint => "fast-gate-lint",
+        }
     }
 }
 
@@ -126,6 +156,15 @@ mod tests {
             assert!(area.owner().starts_with("fast-gate-"));
             assert!(!area.holds().is_empty());
             assert_ne!(area.name(), VERSION_FILE);
+        }
+    }
+
+    #[test]
+    fn every_cache_share_has_one_unique_name_and_an_owner() {
+        let mut names = BTreeSet::new();
+        for share in CacheShare::ALL {
+            assert!(names.insert(share.name()), "{} twice", share.name());
+            assert!(share.owner().starts_with("fast-gate-"));
         }
     }
 }

@@ -1,0 +1,127 @@
+//! Runs many units at once within a core budget, and gives each tool with a thread flag its share.
+//!
+//! Until the machine's queue gives a lease, the budget is the cores the caller names. A unit whose
+//! tool has no thread flag counts as the whole budget, as each tool's [`crate::Tool::cores`] says,
+//! so such units run one at a time beside nothing heavier.
+
+use crate::result::UnitResult;
+use crate::run::{Ctx, run};
+use crate::unit::Unit;
+use std::sync::{Condvar, Mutex};
+
+/// Every unit's result, in the order of `units`. `ctx.threads` is ignored: each tool's thread
+/// share comes from `cores`.
+pub fn run_all(units: &[Unit], ctx: Ctx<'_>, cores: usize) -> Vec<UnitResult> {
+    let cores = cores.max(1);
+    let lanes = units.len().clamp(1, cores);
+    let share = (cores / lanes).max(1);
+    let ctx = Ctx {
+        threads: share,
+        ..ctx
+    };
+    let next = Mutex::new(0usize);
+    let budget = Budget::new(cores);
+    let results: Mutex<Vec<Option<UnitResult>>> = Mutex::new(vec![None; units.len()]);
+    std::thread::scope(|s| {
+        for _ in 0..lanes {
+            s.spawn(|| {
+                while let Some(i) = take(&next, units.len()) {
+                    let need = units[i].tool.cores(share).min(cores);
+                    budget.acquire(need);
+                    let r = run(&units[i], ctx);
+                    budget.release(need);
+                    if let Ok(mut all) = results.lock() {
+                        all[i] = Some(r);
+                    }
+                }
+            });
+        }
+    });
+    results
+        .into_inner()
+        .unwrap_or_default()
+        .into_iter()
+        .zip(units)
+        .map(|(r, u)| r.unwrap_or_else(|| lost(u)))
+        .collect()
+}
+
+/// The cores not yet taken. A unit waits until its tool's cores are free.
+struct Budget {
+    free: Mutex<usize>,
+    freed: Condvar,
+}
+
+impl Budget {
+    fn new(cores: usize) -> Self {
+        Self {
+            free: Mutex::new(cores),
+            freed: Condvar::new(),
+        }
+    }
+
+    fn acquire(&self, need: usize) {
+        let Ok(mut free) = self.free.lock() else {
+            return;
+        };
+        while *free < need {
+            match self.freed.wait(free) {
+                Ok(f) => free = f,
+                Err(_) => return,
+            }
+        }
+        *free -= need;
+    }
+
+    fn release(&self, need: usize) {
+        if let Ok(mut free) = self.free.lock() {
+            *free += need;
+        }
+        self.freed.notify_all();
+    }
+}
+
+/// The next unit to run, or `None` when every unit has been taken.
+fn take(next: &Mutex<usize>, len: usize) -> Option<usize> {
+    let mut n = next.lock().ok()?;
+    (*n < len).then(|| {
+        *n += 1;
+        *n - 1
+    })
+}
+
+/// A unit left with no result, which only a poisoned lock can cause: not run, never passed.
+fn lost(unit: &Unit) -> UnitResult {
+    UnitResult::new(&unit.name, unit.tool).not_run(fast_gate_diag::Diagnostic::error(
+        &fast_gate_diag::codes::lint::TOOL_OUTPUT,
+        format!("{}: the unit's run stopped without a result", unit.name),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn the_budget_never_lends_more_than_it_has() {
+        let budget = Arc::new(Budget::new(4));
+        let used = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            for need in [4, 1, 2, 3, 4, 1, 1] {
+                let (budget, used, peak) = (&budget, &used, &peak);
+                s.spawn(move || {
+                    budget.acquire(need);
+                    let now = used.fetch_add(need, Ordering::SeqCst) + need;
+                    peak.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    used.fetch_sub(need, Ordering::SeqCst);
+                    budget.release(need);
+                });
+            }
+        });
+        assert!(peak.load(Ordering::SeqCst) <= 4);
+    }
+}

@@ -66,6 +66,7 @@ These bind every agent on every change.
 | `git` | `fast-gate-git` | changed paths, merge bases, blob IDs |
 | `select` | `fast-gate-select` | pure: the rule model, the path matcher, selection with reasons |
 | `home` | `fast-gate-home` | the `~/.fastgate` layout, its `VERSION`, atomic writes, the SQLite store |
+| `lint` | `fast-gate-lint` | lint, format and typecheck units: runs each project's own tool at its pinned version, reads its report into one finding format, caches each file's findings under the home's `cache/<project>/lint/` |
 
 The workspace sets edition 2024, `rust-version = "1.100"`, `unsafe_code = "forbid"` and clippy `all` as warnings, which the lint rung turns into errors. Every crate takes `[lints] workspace = true`. A dependency is declared once in `[workspace.dependencies]` and taken with `<name>.workspace = true`, so one version serves every crate.
 

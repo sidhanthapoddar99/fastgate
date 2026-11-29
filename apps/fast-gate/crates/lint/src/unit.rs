@@ -1,0 +1,73 @@
+//! One lint, format or typecheck unit: one tool, run in one folder over some of its files.
+
+use crate::tool::Tool;
+use std::path::PathBuf;
+
+/// What one unit runs. The config builds it from a target whose runner is a tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unit {
+    /// The target's name.
+    pub name: String,
+    pub tool: Tool,
+    /// The folder the tool runs in, relative to the project root with `/` between folders, or empty
+    /// for the root itself. The tool finds its config from here, as when a person runs it here.
+    pub root: String,
+    /// What the tool checks, relative to `root`: folders, files, or globs such as
+    /// `apps/web/**/*.{ts,tsx}`. Empty means the whole of `root`. A typechecker that reads its
+    /// own project file, such as `tsc`, takes none.
+    pub paths: Vec<String>,
+    /// The program and its first arguments, run from `root`, such as
+    /// `["bun", "--bun", "node_modules/.bin/oxlint"]` or `[".venv/bin/ruff"]`.
+    pub launcher: Vec<String>,
+    /// The version the unit accepts, exactly as the tool prints it.
+    pub version: String,
+    /// Arguments added after fast-gate's own and before the files.
+    pub args: Vec<String>,
+}
+
+impl Unit {
+    /// The folder the tool runs in, absolute.
+    pub fn cwd(&self, project_root: &std::path::Path) -> PathBuf {
+        if self.root.is_empty() {
+            project_root.to_path_buf()
+        } else {
+            project_root.join(&self.root)
+        }
+    }
+
+    /// A project-root path as the tool sees it from `root`, or `None` when it is outside `root`.
+    pub fn from_root<'a>(&self, path: &'a str) -> Option<&'a str> {
+        if self.root.is_empty() {
+            return Some(path);
+        }
+        path.strip_prefix(self.root.as_str())?.strip_prefix('/')
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(root: &str) -> Unit {
+        Unit {
+            name: "u".into(),
+            tool: Tool::Ruff,
+            root: root.into(),
+            paths: vec![],
+            launcher: vec!["ruff".into()],
+            version: "1".into(),
+            args: vec![],
+        }
+    }
+
+    #[test]
+    fn a_project_path_is_seen_from_the_units_root() {
+        assert_eq!(unit("").from_root("a/b.py"), Some("a/b.py"));
+        assert_eq!(unit("apps/api").from_root("apps/api/x.py"), Some("x.py"));
+        assert_eq!(unit("apps/api").from_root("apps/api2/x.py"), None);
+        assert_eq!(unit("apps/api").from_root("apps/x.py"), None);
+        let p = std::path::Path::new("/p");
+        assert_eq!(unit("").cwd(p), p);
+        assert_eq!(unit("a/b").cwd(p), p.join("a/b"));
+    }
+}

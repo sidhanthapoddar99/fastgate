@@ -1,0 +1,2 @@
+src/bad.ts
+src/ugly.ts
