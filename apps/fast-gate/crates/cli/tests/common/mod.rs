@@ -33,16 +33,18 @@ impl Sample {
     }
 
     pub fn run_env(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_fast-gate"))
-            .args(args)
-            .current_dir(self.dir.path())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.home.path())
-            .env("FASTGATE_HOME", self.home.path().join("fastgate"))
-            .envs(env.iter().copied())
-            .output()
-            .expect("the binary runs")
+        self.run_in(self.dir.path(), args, env)
+    }
+
+    /// Runs in `dir`, which may be a folder below the project, with this sample's homes.
+    pub fn run_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let fastgate = self.home.path().join("fastgate");
+        let mut all = vec![(
+            "FASTGATE_HOME",
+            fastgate.to_str().expect("a UTF-8 temp path"),
+        )];
+        all.extend(env.iter().copied());
+        fast_gate(dir, self.home.path(), args, &all)
     }
 
     /// Runs with `--json` added and parses stdout as one document.
@@ -58,6 +60,19 @@ impl Sample {
         });
         (doc, out)
     }
+}
+
+/// The built binary in `dir` with a cleared environment: only PATH, `home` as HOME, and `env`.
+pub fn fast_gate(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_fast-gate"))
+        .args(args)
+        .current_dir(dir)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .envs(env.iter().copied())
+        .output()
+        .expect("the binary runs")
 }
 
 /// Runs git in `dir` with a cleared environment: no inherited `GIT_DIR`, `GIT_WORK_TREE`,

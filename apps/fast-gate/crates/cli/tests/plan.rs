@@ -2,11 +2,10 @@
 
 mod common;
 
-use common::{Sample, code, stdout};
+use common::{Sample, code, git, stdout};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 const CONFIG: &str = r#"
 [selection]
@@ -47,31 +46,6 @@ command = ["true"]
 selection = "affected"
 covered-by = ["web"]
 "#;
-
-/// git as an isolated child: only PATH, a HOME of its own and no user or system config, so a
-/// calling hook's GIT_DIR cannot point a fixture at the caller's repository.
-fn git(dir: &Path, args: &[&str]) {
-    let ok = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", dir)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .status()
-        .expect("git runs")
-        .success();
-    assert!(ok, "git {args:?} failed");
-}
 
 fn write(dir: &Path, path: &str) {
     let file = dir.join(path);
@@ -313,15 +287,11 @@ fn the_follow_up_for_a_project_below_the_git_root_climbs_out_for_an_outside_path
     git(dir, &["commit", "-q", "-m", "nest"]);
     git(dir, &["branch", "-f", "main"]);
     write(dir, "top.txt");
-    let out = Command::new(env!("CARGO_BIN_EXE_fast-gate"))
-        .args(["plan", "--changed", "main", "--json"])
-        .current_dir(dir.join("sub"))
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", s.home.path())
-        .env("FASTGATE_HOME", s.home.path().join("fastgate"))
-        .output()
-        .expect("the binary runs");
+    let out = s.run_in(
+        &dir.join("sub"),
+        &["plan", "--changed", "main", "--json"],
+        &[],
+    );
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a document");
     assert_eq!(doc["paths"][0]["fate"], "outside-root", "{doc:#}");
     let next = doc["next"][0].as_str().expect("a next step");

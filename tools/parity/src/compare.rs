@@ -15,6 +15,17 @@ pub struct Case {
     pub changes: Changes,
 }
 
+/// A case whose paths are all under the project root.
+pub fn case(label: impl Into<String>, paths: Vec<String>) -> Case {
+    Case {
+        label: label.into(),
+        changes: Changes {
+            paths,
+            outside: Vec::new(),
+        },
+    }
+}
+
 /// A target the oracle selects that fast-gate does not. Always a failure.
 pub struct Missing {
     pub case: String,

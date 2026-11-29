@@ -10,7 +10,8 @@ source "$CTL_ROOT/scripts/common/_test-settings.sh"
 
 usage() { print_help "parity" "Compare fast-gate's selection with Studio's own, four ways." \
   "parity [filter] [-h]" \
-"Checks  (tools/parity/tests/parity.rs)
+"Checks  (tools/parity/tests/: parity.rs holds checks 1 to 3, git_fixtures.rs check 4;
+         mutations.rs proves a wrong port fails, port.rs checks Studio's file on its own)
   check_1   every tracked file of the Studio checkout alone
   check_2   a path for each targets.sh case arm with a star that only that arm decides,
             and each literal arm as a path of its own

@@ -1,5 +1,7 @@
 //! `fast-gate config` and `fast-gate check`, run as the built binary against projects on disk.
 
+mod common;
+
 use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -29,33 +31,12 @@ impl Project {
         p
     }
 
-    /// git in the project as an isolated child: only PATH, the project's own HOME and no user or
-    /// system config.
     fn git(&self, args: &[&str]) {
-        let ok = Command::new("git")
-            .args(args)
-            .current_dir(self.dir.path())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.home.path())
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .status()
-            .expect("git runs")
-            .success();
-        assert!(ok, "git {args:?} failed");
+        common::git(self.dir.path(), args);
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_fast-gate"))
-            .args(args)
-            .current_dir(self.dir.path())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.home.path())
-            .envs(env.iter().copied())
-            .output()
-            .expect("the binary runs")
+        common::fast_gate(self.dir.path(), self.home.path(), args, env)
     }
 
     fn json(&self, args: &[&str], env: &[(&str, &str)]) -> (Value, Output) {
