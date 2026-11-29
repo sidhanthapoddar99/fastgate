@@ -47,10 +47,11 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> BTreeSet<String> {
         .chain(named_files(unit, root));
     for path in candidates {
         watched.insert(shown(root, &path));
-        // The native tool diagnoses malformed configs. Valid known extends also get watched.
-        if let Ok(extended) = chains::extended(unit.tool, &path) {
-            watched.extend(extended.iter().map(|path| shown(root, path)));
-        }
+        // Keep known dependency names even when one cannot be read. Snapshot validation
+        // handles its file kind, and the native tool diagnoses its contents.
+        let mut extended = Vec::new();
+        let _ = chains::extended(unit.tool, &path, &mut extended);
+        watched.extend(extended.iter().map(|path| shown(root, path)));
     }
     watched
 }

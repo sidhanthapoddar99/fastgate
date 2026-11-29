@@ -9,14 +9,13 @@ const MAX_CONFIG: usize = 4 * 1024 * 1024;
 /// How many configs one chain may hold before it is taken for a loop.
 const MAX_CHAIN: usize = 32;
 
-/// The chain from `config`, which may not exist. `Err` when a config in it cannot be read.
-pub fn extended(tool: Tool, config: &Path) -> Result<Vec<PathBuf>, String> {
+/// Collects every named config in a chain, including the path at which reading fails.
+pub fn extended(tool: Tool, config: &Path, chain: &mut Vec<PathBuf>) -> Result<(), String> {
     if !((tool == Tool::Ruff && config.extension().is_some_and(|e| e == "toml"))
         || (matches!(tool, Tool::Oxlint | Tool::Tsc) && is_json(config)))
     {
-        return Ok(Vec::new());
+        return Ok(());
     }
-    let mut chain = Vec::new();
     let mut queue = vec![config.to_path_buf()];
     while let Some(path) = queue.pop() {
         if chain.len() > MAX_CHAIN {
@@ -36,7 +35,7 @@ pub fn extended(tool: Tool, config: &Path) -> Result<Vec<PathBuf>, String> {
             }
         }
     }
-    Ok(chain)
+    Ok(())
 }
 
 /// An oxlint config: any JSON file but a package manifest, since `extends` may name any of them.
@@ -135,9 +134,7 @@ fn beside(config: &Path, to: &str) -> PathBuf {
         .components()
         .any(|p| p == std::path::Component::ParentDir)
     {
-        return path
-            .canonicalize()
-            .unwrap_or_else(|_| crate::finding::lexical(&path));
+        return crate::finding::lexical(&path);
     }
     path
 }
@@ -145,6 +142,12 @@ fn beside(config: &Path, to: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn paths(tool: Tool, config: &Path) -> Result<Vec<PathBuf>, String> {
+        let mut chain = Vec::new();
+        extended(tool, config, &mut chain)?;
+        Ok(chain)
+    }
 
     #[test]
     fn ruff_extends_are_followed_to_their_end() {
@@ -158,14 +161,14 @@ mod tests {
         std::fs::create_dir(d.join("base")).expect("mkdir");
         std::fs::write(d.join("base/ruff.toml"), "extend = \"../shared.toml\"\n").expect("b");
         std::fs::write(d.join("shared.toml"), "line-length = 90\n").expect("c");
-        let chain = extended(Tool::Ruff, &d.join("pyproject.toml")).expect("chain");
+        let chain = paths(Tool::Ruff, &d.join("pyproject.toml")).expect("chain");
         let names: Vec<_> = chain
             .iter()
             .map(|p| p.file_name().expect("name").to_owned())
             .collect();
         assert_eq!(names, ["ruff.toml", "shared.toml"]);
         assert!(
-            extended(Tool::Ruff, &d.join("absent.toml"))
+            paths(Tool::Ruff, &d.join("absent.toml"))
                 .expect("absent")
                 .is_empty()
         );
@@ -176,11 +179,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         std::fs::write(dir.path().join("ruff.toml"), "extend = \"ruff.toml\"\n").expect("loop");
         assert!(
-            extended(Tool::Ruff, &dir.path().join("ruff.toml")).is_ok(),
+            paths(Tool::Ruff, &dir.path().join("ruff.toml")).is_ok(),
             "a file seen once is not followed again"
         );
         std::fs::write(dir.path().join("bad.toml"), "extend = [").expect("bad");
-        assert!(extended(Tool::Ruff, &dir.path().join("bad.toml")).is_err());
+        assert!(paths(Tool::Ruff, &dir.path().join("bad.toml")).is_err());
     }
 
     #[test]
@@ -189,7 +192,7 @@ mod tests {
         let c = dir.path().join(".oxlintrc.json");
         std::fs::write(&c, "{ // a comment\n \"extends\": [\"./base.json\"] }").expect("c");
         assert_eq!(
-            extended(Tool::Oxlint, &c).expect("chain"),
+            paths(Tool::Oxlint, &c).expect("chain"),
             [dir.path().join("./base.json")]
         );
     }

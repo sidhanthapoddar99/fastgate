@@ -402,3 +402,24 @@ esac
         assert_eq!(codes(&result), ["FG9004"]);
     }
 }
+
+#[test]
+fn a_linked_config_in_an_extends_chain_cannot_certify_a_check() {
+    let p = Project::new(
+        Tool::Ruff,
+        &[
+            ("app/pkg/a.py", "pass\n"),
+            ("app/pkg/ruff.toml", r#"extend = "../shared.toml""#),
+        ],
+    );
+    p.set("policy.txt", "line-length = 90");
+    std::os::unix::fs::symlink("policy.txt", p.root().join("app/shared.toml")).expect("link");
+    let got = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    assert_eq!(got.status(), Status::NotRun, "{:?}", got.problems());
+    assert!(
+        got.problems()[0]
+            .cause
+            .contains("not a regular config file")
+    );
+    assert!(p.calls().is_empty());
+}
