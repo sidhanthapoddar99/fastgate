@@ -181,3 +181,38 @@ fn every_shared_state_rule_warns_and_an_allow_with_a_reason_silences_it() {
     let found: Vec<_> = checked.findings.iter().map(|f| (f.line, f.level)).collect();
     assert_eq!(found, [(Some(5), fast_gate_lint::Level::Warning)]);
 }
+
+#[test]
+fn a_restore_puts_back_a_saved_value_and_a_second_literal_is_a_new_change() {
+    let src = "#[test]\nfn t() {\n    unsafe { std::env::set_var(\"V\", \"1.0.0\") };\n    \
+               unsafe { std::env::set_var(\"V\", \"1.0.1\") };\n    \
+               let saved = std::env::var(\"W\").ok();\n    unsafe { std::env::set_var(\"W\", \"x\") };\n    \
+               restore(\"W\", saved);\n    unsafe { std::env::set_var(\"U\", \"x\") };\n    \
+               unsafe { std::env::remove_var(\"U\") };\n}\n";
+    let found: Vec<_> = summary("tests/env.rs", src)
+        .into_iter()
+        .map(|(_, what)| what)
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "environment variable `V`",
+            "environment variable `V`",
+            "environment variable `W`"
+        ]
+    );
+}
+
+#[test]
+fn a_helper_in_a_tests_folder_is_read_whole() {
+    let src = "import os\n\ndef start(database):\n    os.environ[\"DATABASE_URL\"] = database\n";
+    assert_eq!(
+        summary("app/tests/support/http_fixture.py", src),
+        [row(
+            "test-global-env",
+            "environment variable `DATABASE_URL`"
+        )]
+    );
+    assert!(Lang::Python.is_test_code("app/tests/conftest.py"));
+    assert!(!Lang::Python.is_test_code("app/src/settings.py"));
+}

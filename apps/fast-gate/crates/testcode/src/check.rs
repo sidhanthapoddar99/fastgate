@@ -41,7 +41,12 @@ pub fn check_file(path: &str, lang: Lang, text: &str, policy: &Policy) -> Result
     let tree = lang.parse(text)?;
     let src = text.as_bytes();
     let root = tree.root_node();
-    let (tests, modules) = find(lang, &tree, src);
+    // A helper the runner does not collect holds no test, whatever its functions are named.
+    let (tests, modules) = if lang.may_hold_tests(path) {
+        find(lang, &tree, src)
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let allows = Allows::new(root, src, &code_rows(root));
     let mut out = Checked {
         broken: root.has_error().then(|| first_error(root)),

@@ -78,21 +78,34 @@ impl Lang {
         }
     }
 
-    /// Whether the whole file is test code, so its length is a test file's length: every Python,
-    /// TypeScript and JavaScript test file, and a Rust file in a `tests` folder or named `tests.rs`
-    /// or `*_tests.rs`. A Rust source file with a `#[cfg(test)]` module is measured by that
-    /// module alone.
+    /// Whether the whole file is test code: a Rust file in a `tests` folder or named `tests.rs`
+    /// or `*_tests.rs`; every Python, TypeScript and JavaScript test file; and a Python,
+    /// TypeScript or JavaScript helper in a `tests`, `test` or `__tests__` folder, or a pytest
+    /// `conftest.py`. A Rust source file with a `#[cfg(test)]` module is test code in that module
+    /// alone. A helper with no test in it is read for waits and shared state, never measured as a
+    /// test file.
     pub fn whole_file_is_tests(self, path: &str) -> bool {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let in_folder = |folders: &[&str]| {
+            folders
+                .iter()
+                .any(|f| path.starts_with(&format!("{f}/")) || path.contains(&format!("/{f}/")))
+        };
         match self {
             Self::Rust => {
-                let name = path.rsplit('/').next().unwrap_or(path);
-                path.starts_with("tests/")
-                    || path.contains("/tests/")
-                    || name == "tests.rs"
-                    || name.ends_with("_tests.rs")
+                in_folder(&["tests"]) || name == "tests.rs" || name.ends_with("_tests.rs")
             }
-            _ => self.may_hold_tests(path),
+            _ => {
+                self.may_hold_tests(path)
+                    || in_folder(&["tests", "test", "__tests__"])
+                    || name == "conftest.py"
+            }
         }
+    }
+
+    /// Whether the file is read at all: it may hold tests, or it is test code whole.
+    pub fn is_test_code(self, path: &str) -> bool {
+        self.may_hold_tests(path) || self.whole_file_is_tests(path)
     }
 }
 

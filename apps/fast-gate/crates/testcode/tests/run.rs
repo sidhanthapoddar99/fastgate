@@ -58,13 +58,13 @@ fn only_test_files_are_read_and_unchanged_ones_come_from_the_cache() {
     let first = run(dir.path(), &files, &s, &cache);
     assert_eq!(
         (first.files, first.checked, first.cached),
-        (2, 2, 0),
-        "the Python test file and the TypeScript one"
+        (3, 3, 0),
+        "the Python test file, its helper in a tests folder, and the TypeScript test file"
     );
     assert_eq!(first.findings.len(), 1);
     assert_eq!(first.status, Status::Passed, "a warning passes");
     let second = run(dir.path(), &files, &s, &cache);
-    assert_eq!((second.checked, second.cached), (0, 2));
+    assert_eq!((second.checked, second.cached), (0, 3));
     assert_eq!(second.findings, first.findings);
     fs::write(
         dir.path().join("src/a.test.ts"),
@@ -72,12 +72,12 @@ fn only_test_files_are_read_and_unchanged_ones_come_from_the_cache() {
     )
     .expect("edit");
     let third = run(dir.path(), &files, &s, &cache);
-    assert_eq!((third.checked, third.cached), (1, 1));
+    assert_eq!((third.checked, third.cached), (1, 2));
     assert_eq!(third.findings.len(), 2);
     let fail = run(dir.path(), &files, &settings(Enforce::Fail), &cache);
     assert_eq!(
         (fail.checked, fail.status),
-        (2, Status::Failed),
+        (3, Status::Failed),
         "a new policy is a new key"
     );
 }
@@ -134,7 +134,7 @@ fn a_test_beside_a_grammar_gap_is_still_measured_and_the_gap_is_named() {
     let again = run(dir.path(), &files, &settings(Enforce::Warn), &cache);
     assert_eq!(
         (again.cached, again.problems.len()),
-        (2, 1),
+        (3, 1),
         "a file read in part is never cached"
     );
 }

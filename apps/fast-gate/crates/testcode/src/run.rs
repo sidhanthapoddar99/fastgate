@@ -55,7 +55,7 @@ pub fn check(ctx: &Ctx<'_>) -> UnitResult {
         .iter()
         .filter_map(|f| {
             Lang::of(f)
-                .filter(|l| l.may_hold_tests(f))
+                .filter(|l| l.is_test_code(f))
                 .map(|l| (f.as_str(), l))
         })
         .collect();

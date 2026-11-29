@@ -1,9 +1,10 @@
 //! Changes to the process's environment and working directory: Rust's `set_var`, `remove_var`
 //! and `set_current_dir`; Python's `os.environ` writes, `os.putenv` and `os.chdir`; and
 //! JavaScript's `process.env` writes, `delete` and `process.chdir`. A change counts as restored
-//! when the same key is written again in the same function, as a `finally` or a saved value
-//! does, or in a teardown: `afterEach`, `afterAll`, `tearDown`, a fixture after its `yield`, or
-//! a `Drop`. A change under `mock.patch.dict(os.environ)` is scoped already, and
+//! when the same key is removed, or set to a value that is not a literal, such as a saved one,
+//! later in the same function, or written at all in a teardown: `afterEach`, `afterAll`,
+//! `tearDown`, a `finally`, a fixture after its `yield`, or a `Drop`. A second literal is a new
+//! change, not a restore. A change under `mock.patch.dict(os.environ)` is scoped already, and
 //! `monkeypatch.setenv` is no write at all.
 
 use super::{Act, Hit, call_parts};
@@ -19,6 +20,8 @@ const CWD: &str = "cwd";
 
 pub(super) struct Write<'t> {
     key: String,
+    /// It sets a value spelled as a literal: a new value, not a saved one put back.
+    literal: bool,
     node: Node<'t>,
     call: String,
     function: Option<usize>,
@@ -26,13 +29,31 @@ pub(super) struct Write<'t> {
     scoped: bool,
 }
 
+/// What one node writes.
+struct Found {
+    key: String,
+    call: String,
+    literal: bool,
+}
+
+impl Found {
+    fn new(key: String, call: &str, literal: bool) -> Option<Self> {
+        Some(Self {
+            key,
+            call: call.to_owned(),
+            literal,
+        })
+    }
+}
+
 /// Every write to the environment under `node`.
 pub(super) fn writes<'t>(node: Node<'t>, lang: Lang, src: &[u8], out: &mut Vec<Write<'t>>) {
-    if let Some((key, call)) = write_of(node, lang, src) {
+    if let Some(found) = write_of(node, lang, src) {
         out.push(Write {
-            key,
+            key: found.key,
+            literal: found.literal,
             node,
-            call,
+            call: found.call,
             function: function_of(node).map(|f| f.id()),
             teardown: in_teardown(node, src),
             scoped: in_scope_guard(node, src),
@@ -43,20 +64,22 @@ pub(super) fn writes<'t>(node: Node<'t>, lang: Lang, src: &[u8], out: &mut Vec<W
     }
 }
 
+/// Whether `o` puts back what `w` changed: the same key written in a teardown, or later in the
+/// same function with a removal or a value that is not a literal, such as a saved one.
+fn restores(o: &Write<'_>, w: &Write<'_>) -> bool {
+    let same_key = o.key == w.key || o.key == ALL || w.key == ALL;
+    let later = o.node.start_byte() > w.node.start_byte();
+    same_key && (o.teardown || (later && !o.literal && o.function == w.function))
+}
+
 /// The writes nothing restores.
 pub(super) fn unrestored<'t>(writes: &[Write<'t>]) -> Vec<Hit<'t>> {
-    let same_key = |a: &Write<'_>, b: &Write<'_>| a.key == b.key || a.key == ALL || b.key == ALL;
     writes
         .iter()
-        .enumerate()
-        .filter(|(_, w)| !w.teardown && !w.scoped)
-        .filter(|(i, w)| {
-            !writes
-                .iter()
-                .enumerate()
-                .any(|(j, o)| j != *i && same_key(w, o) && (o.teardown || o.function == w.function))
-        })
-        .map(|(_, w)| Hit {
+        .filter(|w| !w.teardown && !w.scoped)
+        // A write that puts back an earlier one is the restore, not a change of its own.
+        .filter(|w| !writes.iter().any(|o| restores(o, w) || restores(w, o)))
+        .map(|w| Hit {
             rule: Rule::TestGlobalEnv,
             act: Act::Changes,
             what: match w.key.as_str() {
@@ -75,8 +98,14 @@ fn key_of(node: Node<'_>, src: &[u8]) -> String {
     literal(node, src).unwrap_or_else(|| text(node, src).to_owned())
 }
 
-/// The key a node writes and the call as written, when it writes the environment.
-fn write_of(node: Node<'_>, lang: Lang, src: &[u8]) -> Option<(String, String)> {
+fn is_literal(node: Option<Node<'_>>, src: &[u8]) -> bool {
+    node.is_some_and(|n| {
+        literal(n, src).is_some() || n.kind().contains("integer") || n.kind() == "number"
+    })
+}
+
+/// What a node writes, when it writes the environment.
+fn write_of(node: Node<'_>, lang: Lang, src: &[u8]) -> Option<Found> {
     match lang {
         Lang::Rust => rust(node, src),
         Lang::Python => python(node, src),
@@ -84,86 +113,115 @@ fn write_of(node: Node<'_>, lang: Lang, src: &[u8]) -> Option<(String, String)> 
     }
 }
 
-fn first_arg<'t>(list: Node<'t>) -> Option<Node<'t>> {
-    children(list).into_iter().find(|n| n.is_named())
+fn named(list: Node<'_>) -> Vec<Node<'_>> {
+    children(list)
+        .into_iter()
+        .filter(|n| n.is_named())
+        .collect()
 }
 
-fn rust(node: Node<'_>, src: &[u8]) -> Option<(String, String)> {
+fn rust(node: Node<'_>, src: &[u8]) -> Option<Found> {
     let (callee, list) = call_parts(node, src)?;
+    let args = named(list);
     if callee.ends_with("set_current_dir") {
-        return Some((CWD.to_owned(), callee.to_owned()));
+        return Found::new(
+            CWD.to_owned(),
+            callee,
+            is_literal(args.first().copied(), src),
+        );
     }
-    let sets = callee.ends_with("env::set_var") || callee.ends_with("env::remove_var");
-    sets.then(|| Some((key_of(first_arg(list)?, src), callee.to_owned())))
+    let set = callee.ends_with("env::set_var");
+    if !set && !callee.ends_with("env::remove_var") {
+        return None;
+    }
+    let value = args.get(1).copied().filter(|_| set);
+    Found::new(key_of(*args.first()?, src), callee, is_literal(value, src))
+}
+
+/// The key of `os.environ[..]`.
+fn environ(n: Node<'_>, src: &[u8]) -> Option<String> {
+    let value = n.child_by_field_name("value")?;
+    (n.kind() == "subscript" && text(value, src) == "os.environ")
+        .then(|| n.child_by_field_name("subscript").map(|k| key_of(k, src)))
         .flatten()
 }
 
-fn python(node: Node<'_>, src: &[u8]) -> Option<(String, String)> {
-    let environ = |n: Node<'_>| {
-        (n.kind() == "subscript" && text(n.child_by_field_name("value")?, src) == "os.environ")
-            .then(|| n.child_by_field_name("subscript").map(|k| key_of(k, src)))
-            .flatten()
-    };
+fn python(node: Node<'_>, src: &[u8]) -> Option<Found> {
     match node.kind() {
-        "assignment" | "augmented_assignment" => Some((
-            environ(node.child_by_field_name("left")?)?,
-            "os.environ[..] =".to_owned(),
-        )),
+        "assignment" | "augmented_assignment" => {
+            let key = environ(node.child_by_field_name("left")?, src)?;
+            let value = node.child_by_field_name("right");
+            Found::new(key, "os.environ[..] =", is_literal(value, src))
+        }
         "delete_statement" => {
-            let target = children(node).into_iter().find(|n| n.is_named())?;
-            Some((environ(target)?, "del os.environ[..]".to_owned()))
+            let target = named(node).first().copied()?;
+            Found::new(environ(target, src)?, "del os.environ[..]", false)
         }
         _ => {
             let (callee, list) = call_parts(node, src)?;
+            let args = named(list);
             match callee {
-                "os.chdir" => Some((CWD.to_owned(), callee.to_owned())),
-                "os.environ.update" | "os.environ.clear" => {
-                    Some((ALL.to_owned(), callee.to_owned()))
+                "os.chdir" => Found::new(
+                    CWD.to_owned(),
+                    callee,
+                    is_literal(args.first().copied(), src),
+                ),
+                "os.environ.update" => Found::new(ALL.to_owned(), callee, false),
+                "os.environ.clear" => Found::new(ALL.to_owned(), callee, false),
+                "os.environ.pop" | "os.unsetenv" => {
+                    Found::new(key_of(*args.first()?, src), callee, false)
                 }
-                "os.environ.pop" | "os.environ.setdefault" | "os.putenv" | "os.unsetenv" => {
-                    Some((key_of(first_arg(list)?, src), callee.to_owned()))
-                }
+                "os.environ.setdefault" | "os.putenv" => Found::new(
+                    key_of(*args.first()?, src),
+                    callee,
+                    is_literal(args.get(1).copied(), src),
+                ),
                 _ => None,
             }
         }
     }
 }
 
-fn js(node: Node<'_>, src: &[u8]) -> Option<(String, String)> {
-    let env_key = |n: Node<'_>| -> Option<String> {
-        let t = text(n, src);
-        if t == "process.env" {
-            return Some(ALL.to_owned());
-        }
-        let object = n.child_by_field_name("object")?;
-        if text(object, src) != "process.env" {
-            return None;
-        }
-        let key = n
-            .child_by_field_name("property")
-            .or_else(|| n.child_by_field_name("index"))?;
-        Some(key_of(key, src))
-    };
+/// The key of `process.env.KEY` or `process.env["KEY"]`; `*` for `process.env` itself.
+fn env_key(n: Node<'_>, src: &[u8]) -> Option<String> {
+    if text(n, src) == "process.env" {
+        return Some(ALL.to_owned());
+    }
+    let object = n.child_by_field_name("object")?;
+    if text(object, src) != "process.env" {
+        return None;
+    }
+    let key = n
+        .child_by_field_name("property")
+        .or_else(|| n.child_by_field_name("index"))?;
+    Some(key_of(key, src))
+}
+
+fn js(node: Node<'_>, src: &[u8]) -> Option<Found> {
     match node.kind() {
-        "assignment_expression" | "augmented_assignment_expression" => Some((
-            env_key(node.child_by_field_name("left")?)?,
-            "process.env.. =".to_owned(),
-        )),
+        "assignment_expression" | "augmented_assignment_expression" => {
+            let key = env_key(node.child_by_field_name("left")?, src)?;
+            Found::new(
+                key,
+                "process.env.. =",
+                is_literal(node.child_by_field_name("right"), src),
+            )
+        }
         "unary_expression" if text(node.child_by_field_name("operator")?, src) == "delete" => {
-            Some((
-                env_key(node.child_by_field_name("argument")?)?,
-                "delete process.env..".to_owned(),
-            ))
+            let key = env_key(node.child_by_field_name("argument")?, src)?;
+            Found::new(key, "delete process.env..", false)
         }
         _ => {
             let (callee, list) = call_parts(node, src)?;
+            let args = named(list);
+            let env_first = args.first().is_some_and(|a| text(*a, src) == "process.env");
             match callee {
-                "process.chdir" => Some((CWD.to_owned(), callee.to_owned())),
-                "Object.assign"
-                    if first_arg(list).is_some_and(|a| text(a, src) == "process.env") =>
-                {
-                    Some((ALL.to_owned(), callee.to_owned()))
-                }
+                "process.chdir" => Found::new(
+                    CWD.to_owned(),
+                    callee,
+                    is_literal(args.first().copied(), src),
+                ),
+                "Object.assign" if env_first => Found::new(ALL.to_owned(), callee, true),
                 _ => None,
             }
         }
