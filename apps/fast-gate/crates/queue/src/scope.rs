@@ -143,7 +143,7 @@ impl Slice {
     /// its usage first.
     pub fn stop(&self) {
         quiet(user_command("systemctl").args(["--user", "stop", &self.name]));
-        quiet(user_command("systemctl").args(["--user", "revert", &self.name]));
+        self.revert();
         // systemd can leave the cgroup of a slice that went inactive before the stop. The kernel
         // removes only an empty cgroup with no children, so this takes nothing that still runs.
         let _ = std::fs::remove_dir(&self.dir);
@@ -157,9 +157,15 @@ impl Slice {
             Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
         }
         quiet(user_command("systemctl").args(["--user", "stop", "--no-block", &self.name]));
-        quiet(user_command("systemctl").args(["--user", "revert", &self.name]));
+        self.revert();
         let _ = std::fs::remove_dir(&self.dir);
         missing(&self.dir)
+    }
+
+    fn revert(&self) {
+        // Slice names are unique. Remove this slice's overrides without reloading every
+        // unit in the shared user manager while other runs are starting or stopping.
+        quiet(user_command("systemctl").args(["--user", "--no-reload", "revert", &self.name]));
     }
 }
 

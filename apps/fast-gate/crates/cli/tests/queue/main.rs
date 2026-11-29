@@ -98,7 +98,7 @@ pub(crate) fn stop_slices(leases: &std::path::Path) {
         if let Some(name) = record["slice"].as_str() {
             for verb in ["stop", "revert"] {
                 let _ = Command::new("systemctl")
-                    .args(["--user", verb])
+                    .args(["--user", "--no-reload", verb])
                     .arg(name)
                     .output();
             }
