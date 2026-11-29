@@ -277,3 +277,16 @@ fn a_case_stopped_at_its_cap_on_an_over_full_machine_is_unjudged() {
 
 mod ends;
 mod table;
+
+#[test]
+fn a_passing_report_cannot_overwrite_a_selected_cases_streamed_failure() {
+    let selected = [id("a")];
+    let ended = end(0, Some(vec![r("a", Reported::Passed, 5)]));
+    let streamed = [r("a", Reported::Failed, 6)];
+    let mut evidence = inputs(&selected, &ended, false);
+    evidence.streamed = &streamed;
+    let verdict = judge(&evidence);
+    assert_eq!(verdict.status, TargetStatus::NotRun);
+    assert_eq!(verdict.cases[0].status, CaseStatus::Failed);
+    assert!(codes(&verdict).contains(&"FG6033"));
+}

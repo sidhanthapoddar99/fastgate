@@ -51,6 +51,7 @@ struct Doc {
     closed: bool,
     /// The whole texts of the open case's output elements so far.
     parts: Vec<String>,
+    messages: Vec<String>,
     /// The suites that are open, outermost first, each with the totals it declares and those of
     /// the cases read inside it so far.
     suites: Vec<Totals>,
@@ -91,6 +92,8 @@ enum Earlier {
 /// One suite's totals: those it declares and those of its cases.
 #[derive(Debug, Default)]
 struct Totals {
+    depth: usize,
+    wraps_suites: bool,
     name: String,
     declared_tests: Option<usize>,
     declared_failed: Option<usize>,
@@ -172,17 +175,33 @@ impl Doc {
         let name = e.name();
         let name: &str = name.as_ref();
         let depth = self.depth + usize::from(empty);
+        for attribute in e.attributes() {
+            attribute.map_err(|err| err.to_string())?;
+        }
         if self.open.is_some() && depth == self.case_depth + 1 && !case_child(name) {
             return Err(format!("unknown testcase element <{name}>"));
         }
         match name {
-            "testsuite" | "testsuites" => self.suites.push(totals(e)?),
+            "testsuite" | "testsuites" => {
+                if depth != 1 && !self.in_suite(depth, false) {
+                    return Err(format!("a <{name}> lies outside the suite tree"));
+                }
+                self.suites.push(Totals {
+                    depth,
+                    wraps_suites: name == "testsuites",
+                    ..totals(e)?
+                });
+            }
             "testcase" => {
                 if self.open.is_some() {
                     return Err("a <testcase> starts inside another <testcase>".into());
                 }
+                if !self.in_suite(depth, true) {
+                    return Err("a <testcase> must be a direct child of a <testsuite>".into());
+                }
                 let case = testcase(e)?;
                 self.parts.clear();
+                self.messages.clear();
                 self.case_depth = depth;
                 self.earlier_kind = None;
                 self.kind = declared_kind(e, "status")?;
@@ -196,7 +215,7 @@ impl Doc {
                 }
             }
             "failure" | "error" => {
-                self.case_of(name)?;
+                self.require_case_child(name, depth)?;
                 let kind = if attr(e, "type")?.is_some_and(|t| t.contains("timeout")) {
                     if name == "error" {
                         Kind::TimeoutError
@@ -209,13 +228,20 @@ impl Doc {
                     Kind::Errored
                 };
                 self.set_kind(kind)?;
-                let c = self.case_of(name)?;
-                c.message = c.message.take().or(attr(e, "message")?);
+                if let Some(message) = attr(e, "message")?
+                    && !message.is_empty()
+                    && !self.messages.contains(&message)
+                {
+                    self.messages.push(message);
+                }
                 self.part = (!empty).then(String::new);
             }
             "flakyFailure" | "flakyError" | "rerunFailure" | "rerunError" => {
                 let time = time_of(e)?;
-                self.case_of(name)?.earlier.push(time);
+                self.require_case_child(name, depth)?;
+                if let Some(case) = self.open.as_mut() {
+                    case.earlier.push(time);
+                }
                 let earlier = if name.starts_with("flaky") {
                     Earlier::Flaky
                 } else {
@@ -230,7 +256,7 @@ impl Doc {
                 self.earlier_kind = Some(earlier);
             }
             "passed" | "skipped" | "disabled" | "notrun" | "not-run" | "not_run" => {
-                self.case_of(name)?;
+                self.require_case_child(name, depth)?;
                 let kind = match name {
                     "passed" => Kind::Passed,
                     "skipped" => Kind::Skipped,
@@ -239,7 +265,9 @@ impl Doc {
                 };
                 self.set_kind(kind)?;
             }
-            "system-out" | "system-err" => self.part = (!empty).then(String::new),
+            "system-out" | "system-err" if self.open.is_some() && depth == self.case_depth + 1 => {
+                self.part = (!empty).then(String::new);
+            }
             _ => {}
         }
         Ok(())
@@ -272,6 +300,9 @@ impl Doc {
     fn close_case(&mut self, mut case: CaseResult) -> Result<(), String> {
         let kind = self.kind.take().unwrap_or(Kind::Passed);
         case.reported = kind.reported();
+        if !self.messages.is_empty() {
+            case.message = Some(self.messages.join("\n"));
+        }
         let failed = matches!(case.reported, Reported::Failed | Reported::TimedOut);
         if matches!(self.earlier_kind, Some(Earlier::Rerun)) && !failed
             || matches!(self.earlier_kind, Some(Earlier::Flaky))
@@ -321,12 +352,20 @@ impl Doc {
         Ok(())
     }
 
-    /// The open case an outcome element belongs to; one outside any case is an error, because
-    /// a failure that names no case cannot be judged and must not be dropped.
-    fn case_of(&mut self, element: &str) -> Result<&mut CaseResult, String> {
-        self.open
-            .as_mut()
-            .ok_or_else(|| format!("a <{element}> lies outside any <testcase>"))
+    fn in_suite(&self, depth: usize, testcase: bool) -> bool {
+        self.suites
+            .last()
+            .is_some_and(|suite| suite.depth + 1 == depth && (!testcase || !suite.wraps_suites))
+    }
+
+    fn require_case_child(&self, element: &str, depth: usize) -> Result<(), String> {
+        if self.open.is_some() && depth == self.case_depth + 1 {
+            Ok(())
+        } else {
+            Err(format!(
+                "a <{element}> lies outside any direct testcase detail"
+            ))
+        }
     }
 
     fn text(&mut self, text: &str) -> Result<(), String> {
@@ -348,7 +387,9 @@ impl Doc {
                     self.close_case(c)?;
                 }
             }
-            "failure" | "error" | "system-out" | "system-err" => {
+            "failure" | "error" | "system-out" | "system-err"
+                if self.open.is_some() && self.depth == self.case_depth =>
+            {
                 let part = self.part.take().unwrap_or_default();
                 // Only an element whose whole text was already kept is left out, as when a
                 // runner writes the same output twice; text that merely occurs inside another

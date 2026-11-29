@@ -123,10 +123,19 @@ impl Stream {
 
     /// A completed stream's declared and observed ends must agree with the private report.
     pub fn reconcile(&self, rows: &[CaseResult]) -> Result<(), String> {
-        if self.suites.is_empty() && rows.iter().any(|r| r.reported != Reported::Skipped) {
-            return Err(
-                "the report contains completions but the stream announced no suites".into(),
-            );
+        let announced: BTreeSet<&str> = self
+            .suites
+            .values()
+            .flat_map(|suite| suite.binaries.keys().map(String::as_str))
+            .collect();
+        for row in rows.iter().filter(|row| row.reported != Reported::Skipped) {
+            if !row
+                .id
+                .group()
+                .is_some_and(|group| announced.contains(group))
+            {
+                return Err(format!("report case `{}` has no announced binary", row.id));
+            }
         }
         for (prefix, suite) in &self.suites {
             suite

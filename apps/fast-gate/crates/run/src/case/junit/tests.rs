@@ -265,3 +265,27 @@ fn unknown_outcomes_or_orphan_reruns_never_default_to_pass() {
         "<testsuite failures='1' errors='0'><testcase name='a'><error/></testcase></testsuite>";
     assert!(parse(wrong).is_err());
 }
+
+#[test]
+fn metadata_cannot_supply_cases_or_outcomes() {
+    for xml in [
+        "<testsuite><properties><property><testcase name='a'/></property></properties></testsuite>",
+        "<testsuites><property><testsuite><testcase name='a'/></testsuite></property></testsuites>",
+        "<testsuite><testcase name='a'><properties><failure/></properties></testcase></testsuite>",
+    ] {
+        assert!(parse(xml).is_err(), "{xml}");
+    }
+}
+
+#[test]
+fn all_junit_attributes_are_validated_even_after_deciding_fields() {
+    let xml = "<testsuite><testcase name='a' time='0' status='passed' result='passed' status='failed'/></testsuite>";
+    assert!(parse(xml).is_err());
+}
+
+#[test]
+fn distinct_assertion_messages_survive_in_report_order() {
+    let xml = "<testsuite><testcase name='a'><failure message='first'/><failure message='second'/><failure message='first'/></testcase></testsuite>";
+    let cases = parse(xml).expect("report");
+    assert_eq!(cases[0].message.as_deref(), Some("first\nsecond"));
+}

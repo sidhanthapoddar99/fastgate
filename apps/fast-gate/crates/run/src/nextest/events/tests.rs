@@ -161,3 +161,38 @@ mod doubt_tests {
         assert_eq!(s.inventory(), None, "one of the two never ended");
     }
 }
+
+#[test]
+fn an_unannounced_binary_cannot_supply_a_completion_to_the_fallback_list() {
+    let mut stream = Stream::default();
+    for kind in ["lib", "bin"] {
+        stream.read(&suite("started", "foo", "foo", kind, 1));
+    }
+    for name in ["lib_case", "bin_case"] {
+        stream.read(&format!(
+            r#"{{"type":"test","event":"ok","name":"foo::foo${name}"}}"#
+        ));
+    }
+    for kind in ["lib", "bin"] {
+        stream.read(&format!(
+            r#"{{"type":"suite","event":"ok","passed":1,"failed":0,"ignored":0,"nextest":{{"crate":"foo","test_binary":"foo","kind":"{kind}"}}}}"#
+        ));
+    }
+    assert!(stream.inventory().is_none());
+    let mut rows: Vec<_> = ["foo lib_case", "foo::bin/foo bin_case"]
+        .into_iter()
+        .map(|id| CaseResult::new(CaseId(id.into()), Reported::Passed, None))
+        .collect();
+    assert_eq!(stream.reconcile(&rows), Ok(()));
+    rows.push(CaseResult::new(
+        CaseId("foo::foo unannounced".into()),
+        Reported::Passed,
+        None,
+    ));
+    assert!(
+        stream
+            .reconcile(&rows)
+            .expect_err("missing binary")
+            .contains("unannounced")
+    );
+}

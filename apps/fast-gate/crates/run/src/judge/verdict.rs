@@ -157,16 +157,24 @@ fn selected_cases(
     // every row is a skip.
     let by_id = by_case(&e.target, rows, selected, diags);
     stream_agrees(e, rows, selected, &by_id, diags);
+    let streamed_failures: BTreeMap<_, _> = e
+        .streamed
+        .iter()
+        .filter(|row| rows::failing(row))
+        .map(|row| (&row.id, row))
+        .collect();
     let cases = selected
         .iter()
         .filter(|id| unique.remove(*id))
         .map(|id| {
-            case(
-                id,
-                by_id.get(id).copied(),
-                e.budget,
-                e.pressure.might_be_over_full(),
-            )
+            let found = by_id.get(id).copied().map(|row| {
+                if rows::failing(row) {
+                    row
+                } else {
+                    streamed_failures.get(id).copied().unwrap_or(row)
+                }
+            });
+            case(id, found, e.budget, e.pressure.might_be_over_full())
         })
         .collect();
     (cases, skipped)
