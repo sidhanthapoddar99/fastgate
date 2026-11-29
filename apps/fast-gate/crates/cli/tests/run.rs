@@ -379,3 +379,53 @@ fn an_invalid_utf8_guard_value_is_a_usage_error() {
     assert_eq!(code(&out), 2, "{}", stdout(&out));
     assert!(stdout(&out).contains("FG6032"));
 }
+
+#[test]
+fn an_unguarded_workload_gets_its_ready_setting() {
+    let s = Sample::new();
+    let settings = r#"
+[target.t]
+runner = "command"
+command = ["sh", "-c", "test \"$ready\" = target"]
+env = { ready = "target" }
+"#;
+    std::fs::write(s.dir.path().join("fast-gate.toml"), settings).expect("config");
+    let out = s.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+}
+
+#[test]
+fn a_missing_executable_and_a_started_program_exiting_127_differ() {
+    let s = Sample::new();
+    let path = s.dir.path().join("fast-gate.toml");
+    for (command, expected, case) in [
+        (r#"["/fast-gate-test-does-not-exist"]"#, 3, "not_run"),
+        (r#"["sh", "-c", "exit 127"]"#, 1, "failed"),
+    ] {
+        std::fs::write(
+            &path,
+            format!("[target.t]\nrunner='command'\ncommand={command}\n"),
+        )
+        .expect("config");
+        for guard in ["off", "required"] {
+            if guard == "required" && common::guard_off() {
+                continue;
+            }
+            let out = s.run_env(&["run", "--json"], &[("FASTGATE_GUARD", guard)]);
+            let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+            assert_eq!(code(&out), expected, "{guard}: {doc}");
+            assert_eq!(doc["targets"][0]["status"], case, "{guard}: {doc}");
+        }
+    }
+}
+
+#[test]
+fn a_whole_command_killed_by_a_signal_is_exit_3() {
+    let s = Sample::new();
+    let command = "[target.t]\nrunner='command'\ncommand=['sh', '-c', 'kill -KILL $$']\n";
+    std::fs::write(s.dir.path().join("fast-gate.toml"), command).expect("config");
+    let (doc, out) = s.json(&["run"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
+    assert_eq!(doc["failures"][0]["status"], "failed", "{doc}");
+}

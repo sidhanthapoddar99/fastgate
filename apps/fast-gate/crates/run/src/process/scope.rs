@@ -127,52 +127,9 @@ const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 /// slice with swap off.
 pub const REFUSED_EXIT: i32 = 125;
 
-/// What each child runs first, inside its new scope, before its own command: it reads its own
-/// cgroup, requires it to lie under the target's slice and the run's slice to read swap off, and
-/// only then leaves the marker and runs the command in its place. A cgroup or a limit it cannot
-/// read refuses the start, so the work never runs outside the guard.
-const CHECK: &str = r#"m=$1 root=$2 want=$3; shift 3
-cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
-case "$cg/" in
-  "$want"/*) ;;
-  *) echo "fast-gate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2; exit 125 ;;
-esac
-limit=$(cat "$root${want%/*}/memory.swap.max" 2>/dev/null)
-if [ "$limit" != 0 ]; then
-  echo "fast-gate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
-  exit 125
-fi
-"#;
-
-/// Generates a command whose target assignments take effect only at the final exec.
-/// Carrier variables are removed from the child's exported environment first.
-fn check_script(names: &[&str]) -> Result<String, String> {
-    let mut text = CHECK.to_owned();
-    for i in 0..names.len() {
-        text.push_str(&format!("export -n FASTGATE_GUARD_V_{i} || exit 125\n"));
-    }
-    for name in names {
-        let mut bytes = name.bytes();
-        let valid = bytes
-            .next()
-            .is_some_and(|c| c == b'_' || c.is_ascii_alphabetic())
-            && bytes.all(|c| c == b'_' || c.is_ascii_alphanumeric());
-        if !valid {
-            return Err(format!("the guard cannot export target variable `{name}`"));
-        }
-        text.push_str(&format!(r#"if attrs=$(declare -p {name} 2>/dev/null); then
-  attrs=${{attrs#declare -}}; attrs=${{attrs%% *}}
-  case "$attrs" in *[raA]*) echo "fast-gate: the guard cannot export target variable {name}" >&2; exit 125;; esac
-fi
-"#));
-    }
-    text.push_str(": > \"$m\" || exit 125\n");
-    for (i, name) in names.iter().enumerate() {
-        text.push_str(&format!("{name}=${{FASTGATE_GUARD_V_{i}}} "));
-    }
-    text.push_str("exec -- \"$@\"");
-    Ok(text)
-}
+mod start;
+use start::check_script;
+pub(super) use start::wait_script;
 
 /// The variables that carry `env`'s values through the guard's own programs to the command, under
 /// names no program reads, in the order of `env`'s names in the prefix. The values never go on a
@@ -264,9 +221,6 @@ pub(crate) fn recover(run: &str, name: &str) -> Result<(), String> {
         return Err("scratch contains an invalid scope name".into());
     }
     let dir = manager::manager_dir()?.join(name);
-    if emptied(&dir)? && missing(&dir) {
-        return Ok(());
-    }
     stop_named(name, &dir)
 }
 
@@ -307,14 +261,23 @@ pub fn stop_named(name: &str, dir: &Path) -> Result<(), String> {
     if missing(dir) {
         return Ok(());
     }
-    let mut fault = None;
-    if emptied(dir) != Ok(true)
+    stop_with(name, dir, systemctl)
+}
+
+fn stop_with(
+    name: &str,
+    dir: &Path,
+    control: impl Fn(&[&str], &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let initial = emptied(dir);
+    let mut fault = initial.as_ref().err().cloned();
+    if initial != Ok(true)
         && !kill_dir(dir)
-        && let Err(why) = systemctl(&["--kill-whom=all", "kill"], name)
+        && let Err(why) = control(&["--kill-whom=all", "kill"], name)
     {
-        fault = Some(why);
+        fault.get_or_insert(why);
     }
-    let stopped = systemctl(&["--no-block", "stop"], name);
+    let stopped = control(&["--no-block", "stop"], name);
     let gone = wait(Duration::from_secs(5), || match emptied(dir) {
         Ok(gone) => gone,
         Err(why) => {

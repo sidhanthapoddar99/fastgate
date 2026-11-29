@@ -84,19 +84,28 @@ fn recover(guard: &str) {
     let pid = pid.parse().expect("producer pid");
     let raw = std::path::Path::new(path);
     let run = raw.ancestors().nth(3).expect("scratch run");
-    let tmp = runtime.path().join("fastgate/scratch");
-    let active = raw.exists() && run.starts_with(&tmp);
+    let active = raw.exists() && !run.starts_with(runtime.path());
     child.kill().expect("SIGKILL");
     child.wait().expect("reap run");
-    assert!(active, "{raw:?} was not in the private runtime scratch");
+    assert!(active, "{raw:?} did not use stable scratch");
     assert!(
         raw.is_file(),
         "the process died before it could clean its output"
     );
+    let next_runtime = tempfile::tempdir_in("/dev/shm").expect("new runtime");
+    if guard == "required" {
+        for name in ["bus", "systemd"] {
+            std::os::unix::fs::symlink(runtime.path().join(name), next_runtime.path().join(name))
+                .expect("connect next runtime to user systemd");
+        }
+    }
     let out = s.run_env(
         &["run", "--json"],
         &[
-            ("XDG_RUNTIME_DIR", runtime.path().to_str().expect("path")),
+            (
+                "XDG_RUNTIME_DIR",
+                next_runtime.path().to_str().expect("path"),
+            ),
             ("FASTGATE_GUARD", guard),
             ("DBUS_SESSION_BUS_ADDRESS", &address),
         ],

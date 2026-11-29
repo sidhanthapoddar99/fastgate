@@ -123,8 +123,11 @@ pub(crate) fn recover_group(pid: i32, group: i32, start: u64) -> Result<(), Stri
     if group != pid || pid <= 1 {
         return Err("invalid scratch group identity".into());
     }
-    if group_start(pid)? != Some((group, start)) {
-        return Ok(());
+    match group_start(pid)? {
+        Some((_, current)) if current != start => return Ok(()),
+        Some((current, _)) if current == group => {}
+        Some(_) => return Err(format!("old producer {pid} left its recorded group")),
+        None => return check_orphan_group(group),
     }
     let mut fault = None;
     let gone = super::scope::wait(std::time::Duration::from_secs(5), || {
@@ -162,6 +165,21 @@ pub(crate) fn recover_group(pid: i32, group: i32, start: u64) -> Result<(), Stri
         },
         Err,
     )
+}
+
+/// Once the leader exits, members can keep the group alive. Keep its record without signalling
+/// a group whose leader can no longer be verified.
+fn check_orphan_group(group: i32) -> Result<(), String> {
+    let seen = scan();
+    if let Some(why) = seen.errors.into_iter().next() {
+        return Err(why);
+    }
+    if seen.procs.values().any(|p| p.group == group && !p.zombie) {
+        return Err(format!(
+            "old producer group {group} has live members and no verified leader"
+        ));
+    }
+    Ok(())
 }
 
 /// Kills every live process of the targets' trees, pass after pass, because a process can start

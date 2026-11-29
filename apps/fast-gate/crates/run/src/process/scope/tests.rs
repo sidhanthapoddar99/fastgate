@@ -154,3 +154,28 @@ fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
     slice.stop().expect("stop slice");
     confirmed.expect("the kernel applied the transient slice's swap limit");
 }
+
+#[test]
+fn a_failed_initial_count_preserves_the_error_and_still_retires_the_scope() {
+    let dir = tempfile::tempdir().expect("cgroup fixture");
+    let path = dir.path().join("pids.current");
+    std::fs::write(&path, "unreadable-count").expect("initial count");
+    std::fs::write(dir.path().join("cgroup.kill"), "0").expect("kill control");
+    let stopped = std::cell::Cell::new(false);
+    let found = stop_with("fixture.slice", dir.path(), |args, _| {
+        assert_eq!(args, ["--no-block", "stop"]);
+        stopped.set(true);
+        std::fs::write(&path, "0").expect("retired count");
+        Ok(())
+    });
+    assert!(stopped.get());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("cgroup.kill")).expect("control"),
+        "1"
+    );
+    assert!(
+        found
+            .expect_err("initial read fault")
+            .contains("pids.current")
+    );
+}

@@ -24,25 +24,28 @@ impl Scratch {
         run: &str,
         warnings: &mut Vec<Diagnostic>,
     ) -> fast_gate_diag::Result<Self> {
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .and_then(|p| runtime_root(&p).ok());
+        let runtime = runtime_dir();
         let fallback = home.join("scratch");
-        let root = match runtime {
-            Some(path) => {
-                sweep_fallback(&fallback, warnings);
-                path
-            }
-            None => {
+        let (root, other) = match runtime_root(&runtime) {
+            Ok(path) => (path, fallback),
+            Err(_) => {
                 warnings.push(warning(
                     "no usable runtime directory; private scratch is in the fast-gate home",
                 ));
-                private(&fallback).map_err(cannot)?
+                (
+                    private(&fallback).map_err(cannot)?,
+                    runtime.join("fastgate/scratch"),
+                )
             }
         };
+        let other_fault = sweep_existing(&other).err();
         let _serial = lock(&root.join(ROOT_LOCK), FlockArg::LockExclusive).map_err(cannot)?;
-        sweep(&root, warnings);
+        let faults = [other_fault, sweep(&root).err()]
+            .into_iter()
+            .flatten()
+            .map(|err| err.to_string())
+            .collect();
+        recovery_result(faults).map_err(cannot)?;
         let path = root.join(run);
         std::fs::DirBuilder::new()
             .mode(0o700)
@@ -58,13 +61,12 @@ impl Scratch {
     }
 
     /// An empty run can clean stale scratch without claiming a new producer directory.
-    pub fn sweep_only(home: &Path, warnings: &mut Vec<Diagnostic>) {
-        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
-            && runtime.is_absolute()
-        {
-            sweep_fallback(&runtime.join("fastgate/scratch"), warnings);
+    pub fn sweep_only(home: &Path, diagnostics: &mut Vec<Diagnostic>) {
+        for root in [runtime_dir().join("fastgate/scratch"), home.join("scratch")] {
+            if let Err(why) = sweep_existing(&root) {
+                diagnostics.push(*cannot(why));
+            }
         }
-        sweep_fallback(&home.join("scratch"), warnings);
     }
 
     pub fn record_slice(&self, name: &str) -> fast_gate_diag::Result<()> {
@@ -111,9 +113,14 @@ fn private(path: &Path) -> io::Result<PathBuf> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e),
     }
+    check_private(path)?;
+    Ok(path.to_owned())
+}
+
+fn check_private(path: &Path) -> io::Result<()> {
     let meta = path.symlink_metadata()?;
     if !meta.is_dir()
-        || meta.uid() != std::fs::metadata("/proc/self")?.uid()
+        || meta.uid() != rustix::process::geteuid().as_raw()
         || meta.mode() & 0o777 != 0o700
     {
         return Err(io::Error::other(format!(
@@ -121,42 +128,43 @@ fn private(path: &Path) -> io::Result<PathBuf> {
             path.display()
         )));
     }
-    Ok(path.to_owned())
+    Ok(())
+}
+
+fn runtime_dir() -> PathBuf {
+    Path::new("/run/user").join(rustix::process::geteuid().as_raw().to_string())
 }
 
 fn runtime_root(path: &Path) -> io::Result<PathBuf> {
-    if nix::sys::statfs::statfs(path)?.filesystem_type() != nix::sys::statfs::TMPFS_MAGIC {
-        return Err(io::Error::other("the runtime directory is not on tmpfs"));
-    }
+    check_private(path)?;
     let root = private(&path.join("fastgate"))?;
     private(&root.join("scratch"))
 }
 
-fn sweep_fallback(path: &Path, warnings: &mut Vec<Diagnostic>) {
-    match path.symlink_metadata() {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return,
-        _ => {}
+fn sweep_existing(path: &Path) -> io::Result<()> {
+    match check_private(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
     }
-    match private(path).and_then(|p| lock(&p.join(ROOT_LOCK), FlockArg::LockExclusiveNonblock)) {
-        Ok(_lock) => sweep(path, warnings),
-        Err(e) => warnings.push(warning(&format!("home scratch could not be swept: {e}"))),
-    }
+    let _lock = lock(&path.join(ROOT_LOCK), FlockArg::LockExclusive)?;
+    sweep(path)
 }
 
-fn sweep(root: &Path, warnings: &mut Vec<Diagnostic>) {
-    let entries = match std::fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(e) => {
-            warnings.push(warning(&format!("scratch could not be swept: {e}")));
-            return;
-        }
-    };
-    for result in entries.map(|e| e.and_then(|entry| sweep_entry(&entry))) {
+fn sweep(root: &Path) -> io::Result<()> {
+    let mut faults = Vec::new();
+    for result in std::fs::read_dir(root)?.map(|e| e.and_then(|entry| sweep_entry(&entry))) {
         if let Err(e) = result {
-            warnings.push(warning(&format!(
-                "a scratch entry could not be removed: {e}"
-            )));
+            faults.push(e.to_string());
         }
+    }
+    recovery_result(faults)
+}
+
+fn recovery_result(faults: Vec<String>) -> io::Result<()> {
+    if faults.is_empty() {
+        Ok(())
+    } else {
+        Err(io::Error::other(faults.join("; ")))
     }
 }
 
@@ -183,39 +191,41 @@ fn sweep_entry(entry: &std::fs::DirEntry) -> io::Result<()> {
 }
 
 fn recover(path: &Path) -> io::Result<()> {
-    use crate::process::{scope, tree};
-    let scope = path.join("scope");
-    match std::fs::read_to_string(&scope) {
-        Ok(unit) => {
-            let run = path
-                .file_name()
-                .and_then(|id| id.to_str())
-                .ok_or_else(|| io::Error::other("invalid scratch run ID"))?;
-            scope::recover(run, unit.trim()).map_err(io::Error::other)?;
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
-    }
+    let mut faults = Vec::new();
     for entry in std::fs::read_dir(path)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if !name.to_string_lossy().starts_with("group-") {
-            continue;
+        if let Err(why) = entry.and_then(|entry| recover_entry(path, &entry)) {
+            faults.push(why.to_string());
         }
-        let text = std::fs::read_to_string(entry.path())?;
-        let fields: Vec<&str> = text.split_whitespace().collect();
-        let [pid, group, start] = fields.as_slice() else {
-            return Err(io::Error::other("invalid scratch group record"));
-        };
-        let bad = || io::Error::other("invalid scratch group identity");
-        tree::recover_group(
-            pid.parse().map_err(|_| bad())?,
-            group.parse().map_err(|_| bad())?,
-            start.parse().map_err(|_| bad())?,
-        )
-        .map_err(io::Error::other)?;
     }
-    Ok(())
+    recovery_result(faults)
+}
+
+fn recover_entry(path: &Path, entry: &std::fs::DirEntry) -> io::Result<()> {
+    use crate::process::{scope, tree};
+    let name = entry.file_name();
+    if name == "scope" {
+        let unit = std::fs::read_to_string(entry.path())?;
+        let run = path
+            .file_name()
+            .and_then(|id| id.to_str())
+            .ok_or_else(|| io::Error::other("invalid scratch run ID"))?;
+        return scope::recover(run, unit.trim()).map_err(io::Error::other);
+    }
+    if !name.as_encoded_bytes().starts_with(b"group-") {
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(entry.path())?;
+    let fields: Vec<&str> = text.split_whitespace().collect();
+    let [pid, group, start] = fields.as_slice() else {
+        return Err(io::Error::other("invalid scratch group record"));
+    };
+    let bad = || io::Error::other("invalid scratch group identity");
+    tree::recover_group(
+        pid.parse().map_err(|_| bad())?,
+        group.parse().map_err(|_| bad())?,
+        start.parse().map_err(|_| bad())?,
+    )
+    .map_err(io::Error::other)
 }
 
 fn lock(path: &Path, how: FlockArg) -> io::Result<Flock<File>> {

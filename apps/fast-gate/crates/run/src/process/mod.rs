@@ -90,7 +90,7 @@ pub struct Ended {
     pub wall: Duration,
 }
 
-type ChildArgs = (Vec<String>, Option<PathBuf>, Vec<(String, String)>);
+type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
 
 impl Launcher {
     /// A launcher whose children log to `log_path` and, when `slice` is given, run in it.
@@ -193,14 +193,14 @@ impl Launcher {
         on_line: &mut dyn FnMut(&str) -> bool,
         on_err: &mut dyn FnMut(&str),
     ) -> fast_gate_diag::Result<Ended> {
-        let env = self.child_env(extra_env);
-        let (full, marker, env) = self.command_line(argv, env)?;
         let Some(program) = argv.first() else {
             return Err(Box::new(Diagnostic::error(
                 &code::CANNOT_START,
                 "the child has no executable",
             )));
         };
+        let exec = self.wrap.first().unwrap_or(program);
+        let (full, marker, env) = self.command_line(argv, self.child_env(extra_env))?;
         self.note(&format!("$ {program}"));
         let limits = drain::Limits {
             cap,
@@ -232,25 +232,19 @@ impl Launcher {
         if let Some(child) = drained.child.take() {
             lock(&self.exited).push(child);
         }
-        self.ended(&drained, started, marker.as_deref())
+        let ended = self.ended(&drained, started);
+        self.started(&marker, exec)?;
+        Ok(ended)
     }
 
     /// How a drained child ended, noted in the log. Leftovers that held its output mark the tree
     /// as forced, so it is never taken as retired by itself.
-    fn ended(
-        &self,
-        drained: &drain::Drained,
-        started: Instant,
-        marker: Option<&Path>,
-    ) -> fast_gate_diag::Result<Ended> {
+    fn ended(&self, drained: &drain::Drained, started: Instant) -> Ended {
         if drained.leftovers || drained.abandoned {
             self.forced.store(true, Ordering::Relaxed);
             self.note(
                 "processes the child left behind held its output past the grace, and were killed",
             );
-        }
-        if let Err(d) = self.guard_started(marker) {
-            self.fault(*d);
         }
         for why in [&drained.unseen, &drained.unread].into_iter().flatten() {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why.clone()));
@@ -265,7 +259,7 @@ impl Launcher {
             ended.exit,
             ended.wall.as_secs_f64()
         ));
-        Ok(ended)
+        ended
     }
 
     /// Finishes a producer before anything can read its outputs or start a new producer.
@@ -329,27 +323,32 @@ impl Launcher {
         }
     }
 
-    /// With a slice, the child's check must have left its marker: it saw itself under the
-    /// target's slice with the run's slice holding swap off before its command started. A missing
-    /// marker means the command did not start, or `systemd-run` put it somewhere else.
-    fn guard_started(&self, marker: Option<&Path>) -> fast_gate_diag::Result<()> {
-        let Some(marker) = marker else {
-            return Ok(());
-        };
-        match std::fs::remove_file(marker) {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                let name = self
-                    .slice
-                    .lock()
-                    .ok()
-                    .and_then(|s| s.as_ref().map(|s| s.name.clone()))
-                    .unwrap_or_default();
-                Err(crate::guard::unavailable(&format!(
-                    "the child was not seen inside slice {name} with swap off before its command started ({e}); see {}",
-                    self.log_path().display()
-                )))
-            }
+    /// The startup shell leaves its marker only after its guard or acknowledgement check.
+    /// If final exec returns, the shell clears the marker before exiting.
+    fn started(&self, marker: &Path, program: &str) -> fast_gate_diag::Result<()> {
+        let read = std::fs::read(marker);
+        let removed = std::fs::remove_file(marker);
+        let error =
+            |why: String| Box::new(Diagnostic::error(&code::CANNOT_START, self.redact(&why)));
+        match read {
+            Ok(bytes) if bytes == b"ready" => removed.map_err(|why| {
+                error(format!(
+                    "could not remove startup marker {}: {why}",
+                    marker.display()
+                ))
+            }),
+            Ok(_) => Err(error(format!(
+                "`{program}` could not be executed; see {}",
+                self.log_path.display()
+            ))),
+            Err(why) if self.scoped() => Err(crate::guard::unavailable(&format!(
+                "the child did not reach the start of its command inside the slice with swap off ({why}); see {}",
+                self.log_path.display()
+            ))),
+            Err(why) => Err(error(format!(
+                "`{program}` could not be started ({why}); see {}",
+                self.log_path.display()
+            ))),
         }
     }
 
@@ -383,43 +382,32 @@ impl Launcher {
         argv: &[String],
         env: Vec<(String, String)>,
     ) -> fast_gate_diag::Result<ChildArgs> {
-        let mut full = Vec::new();
-        let mut marker = None;
-        let mut start_env = env;
-        if let Some(slice) = lock(&self.slice).as_ref() {
-            let n = self.starts.fetch_add(1, Ordering::Relaxed);
-            let m = self.log_path.with_extension(format!("guard{n}"));
-            let names: Vec<&str> = start_env.iter().map(|(k, _)| k.as_str()).collect();
-            full.extend(
-                slice
-                    .prefix(&m, &names)
-                    .map_err(|why| crate::guard::unavailable(&why))?,
-            );
-            start_env = scope::guard_env(&start_env);
-            marker = Some(m);
-        }
+        let n = self.starts.fetch_add(1, Ordering::Relaxed);
+        let marker = self.log_path.with_extension(format!("guard{n}"));
+        let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+        let mut full = match lock(&self.slice).as_ref() {
+            Some(slice) => slice
+                .prefix(&marker, &names)
+                .map_err(|why| crate::guard::unavailable(&why))?,
+            None => vec![
+                "/bin/bash".into(),
+                "-p".into(),
+                "-c".into(),
+                scope::wait_script(&names)
+                    .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?,
+                "fast-gate-start".into(),
+                marker.to_string_lossy().into_owned(),
+            ],
+        };
         full.extend(self.wrap.iter().cloned());
         full.extend(argv.iter().cloned());
-        Ok((full, marker, start_env))
+        Ok((full, marker, scope::guard_env(&env)))
     }
 
     fn spawn(&self, full: &[String], env: &[(String, String)]) -> fast_gate_diag::Result<Child> {
         let guarded = self.scoped();
-        let mut cmd = if guarded {
-            let mut command = Command::new(&full[0]);
-            command.args(&full[1..]);
-            command
-        } else {
-            let mut command = Command::new("/bin/bash");
-            command.args([
-                "-p",
-                "-c",
-                "IFS= read -r ready || exit 125; exec -- \"$@\"",
-                "fast-gate-start",
-            ]);
-            command.args(full);
-            command
-        };
+        let mut cmd = Command::new(&full[0]);
+        cmd.args(&full[1..]);
         cmd.current_dir(&self.root)
             .envs(env.iter().map(|(k, v)| (k, v)))
             .stdin(if guarded {
