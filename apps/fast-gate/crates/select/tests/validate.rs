@@ -111,6 +111,34 @@ fn the_tree_check_reports_an_owns_overlap_once_as_an_error() {
 }
 
 #[test]
+fn the_tree_check_reports_every_owns_pair_even_behind_an_explicit_rule() {
+    let c = M::new()
+        .owner(&["src/**"], "a")
+        .owns("a", &["src/**"])
+        .owns("b", &["src/**"])
+        .owns("c", &["src/**"])
+        .target("a")
+        .target("b")
+        .target("c")
+        .compile();
+    let found = check_tree(&c, &tracked(&["src/x.rs"]));
+    let overlaps: Vec<&str> = found
+        .iter()
+        .filter(|d| d.code.id == "FG4005")
+        .map(|d| d.cause.as_str())
+        .collect();
+    assert_eq!(overlaps.len(), 3, "{overlaps:#?}");
+    for pair in [("`a`", "`b`"), ("`a`", "`c`"), ("`b`", "`c`")] {
+        assert!(
+            overlaps
+                .iter()
+                .any(|c| c.contains(pair.0) && c.contains(pair.1)),
+            "{pair:?} in {overlaps:#?}"
+        );
+    }
+}
+
+#[test]
 fn a_group_with_work_in_a_selects_list_is_refused_and_an_empty_marker_is_kept() {
     let faults = M::new()
         .selects("scoped", &["api", "browser-suites"])

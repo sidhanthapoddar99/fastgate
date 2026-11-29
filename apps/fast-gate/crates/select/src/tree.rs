@@ -22,7 +22,7 @@ pub fn check_tree(compiled: &Compiled, tracked: &[String]) -> Vec<Diagnostic> {
     let model = compiled.model();
     let mut uses: Vec<RuleUse<'_>> = vec![RuleUse::default(); model.rules.len()];
     let mut unowned = Vec::new();
-    // Two `owns` rules that match one file, by (winner, other): the count and an example file.
+    // Every pair of `owns` rules that match one file, earlier rule first: the count and an example.
     let mut overlaps: BTreeMap<(usize, usize), (&str, usize)> = BTreeMap::new();
     for path in tracked {
         let hits = compiled.rules().hits(path);
@@ -38,13 +38,15 @@ pub fn check_tree(compiled: &Compiled, tracked: &[String]) -> Vec<Diagnostic> {
                 u.lost_to = Some((path, first.rule));
             }
         }
-        if is_owns(model, first.rule)
-            && let Some(other) = hits[1..].iter().find(|h| is_owns(model, h.rule))
-        {
-            overlaps
-                .entry((first.rule, other.rule))
-                .or_insert((path, 0))
-                .1 += 1;
+        let owns: Vec<usize> = hits
+            .iter()
+            .map(|h| h.rule)
+            .filter(|r| is_owns(model, *r))
+            .collect();
+        for (i, a) in owns.iter().enumerate() {
+            for b in &owns[i + 1..] {
+                overlaps.entry((*a, *b)).or_insert((path, 0)).1 += 1;
+            }
         }
     }
     let mut out: Vec<Diagnostic> = overlaps

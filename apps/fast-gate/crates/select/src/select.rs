@@ -91,8 +91,8 @@ pub fn explain(compiled: &Compiled, path: &str) -> Result<Plan, Vec<Diagnostic>>
     )
 }
 
-/// One path's fate and readers. Two `owns` rules matching the path is an error, because the order
-/// between them was never written down.
+/// One path's fate and readers. Two `owns` rules matching the path is an error, even when an
+/// explicit rule takes it first, because the order between them was never written down.
 pub fn trace(compiled: &Compiled, path: &str) -> fast_gate_diag::Result<PathTrace> {
     let model = compiled.model();
     let readers = compiled
@@ -100,17 +100,17 @@ pub fn trace(compiled: &Compiled, path: &str) -> fast_gate_diag::Result<PathTrac
         .map(|(name, p)| (name.to_string(), p.clone()))
         .collect();
     let hits = compiled.rules().hits(path);
+    let owners: Vec<(usize, &str)> = hits
+        .iter()
+        .filter_map(|h| owns_target(model, h.rule).map(|t| (h.rule, t)))
+        .collect();
+    if owners.len() > 1 {
+        return Err(Box::new(owns_overlap(model, path, &owners)));
+    }
     let fate = match hits.first() {
         None => Fate::Unowned,
         Some(first) => {
             let rule = &model.rules[first.rule];
-            if let RuleOrigin::Owns { target } = &rule.origin
-                && let Some(other) = hits[1..].iter().find_map(|h| owns_target(model, h.rule))
-            {
-                return Err(Box::new(owns_overlap(
-                    model, path, target, other, first.rule,
-                )));
-            }
             let rule_ref = RuleRef {
                 index: first.rule,
                 pattern: first.pattern.clone(),
@@ -147,15 +147,14 @@ fn owns_target(model: &Model, rule: usize) -> Option<&str> {
     }
 }
 
-fn owns_overlap(model: &Model, path: &str, first: &str, other: &str, rule: usize) -> Diagnostic {
+fn owns_overlap(model: &Model, path: &str, owners: &[(usize, &str)]) -> Diagnostic {
+    let names: Vec<String> = owners.iter().map(|(_, t)| format!("`{t}`")).collect();
     Diagnostic::error(
         &codes::select::OWNS_OVERLAP,
-        format!("`{path}` matches the `owns` of both `{first}` and `{other}`"),
+        format!("`{path}` matches the `owns` of {}", names.join(", ")),
     )
-    .at(model.rules[rule].source.clone())
-    .note(format!(
-        "write a `[[rule]]` for `{path}`, which comes before every `owns`"
-    ))
+    .at(model.rules[owners[0].0].source.clone())
+    .note("narrow the `owns` lists so one target owns the path, or place these paths with `[[rule]]`s")
 }
 
 fn empty(outcome: Outcome, paths: Vec<PathTrace>) -> Plan {

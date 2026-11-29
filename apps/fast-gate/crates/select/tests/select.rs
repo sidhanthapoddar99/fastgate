@@ -292,15 +292,23 @@ fn two_owns_matching_one_path_is_an_error() {
 }
 
 #[test]
-fn an_explicit_rule_settles_an_owns_overlap() {
+fn an_explicit_rule_does_not_excuse_an_owns_overlap() {
     let c = M::new()
         .owner(&["src/b/**"], "b")
         .owns("a", &["src/**"])
         .owns("b", &["src/b/**"])
+        .owns("c", &["src/b/x.rs"])
         .target("a")
         .target("b")
+        .target("c")
         .compile();
-    assert_eq!(run(&plan(&c, &["src/b/x.rs"])), ["b"]);
+    let faults = select(&c, &changes(&["src/b/x.rs"])).unwrap_err();
+    assert_eq!(faults[0].code.id, "FG4005");
+    assert!(
+        faults[0].cause.contains("`a`, `b`, `c`"),
+        "{}",
+        faults[0].cause
+    );
 }
 
 #[test]
