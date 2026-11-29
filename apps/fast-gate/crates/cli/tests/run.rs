@@ -141,3 +141,25 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+#[test]
+fn the_guard_runs_each_target_in_its_slice_and_off_says_so() {
+    let s = Sample::new();
+    let (doc, out) = s.json(&["run", "t"]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    if !common::guard_off() {
+        assert_eq!(doc["targets"][0]["peak_scope"], "cgroup slice", "{doc}");
+    }
+
+    let out = s.run_env(&["run", "t", "--json"], &[("FASTGATE_GUARD", "off")]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let doc: Value = serde_json::from_str(&stdout(&out)).expect("JSON");
+    assert_eq!(doc["targets"][0]["peak_scope"], "none");
+    assert!(
+        doc["diagnostics"].to_string().contains("FG6031"),
+        "a run with the guard off warns: {doc}"
+    );
+
+    let out = s.run_env(&["run", "t"], &[("FASTGATE_GUARD", "maybe")]);
+    assert_eq!(code(&out), 2, "{}", stdout(&out));
+}

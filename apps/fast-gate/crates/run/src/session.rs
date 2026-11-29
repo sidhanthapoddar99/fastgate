@@ -6,6 +6,7 @@ use crate::case::CaseId;
 use crate::command::CommandRunner;
 use crate::contract::{RunCtx, Runner};
 use crate::driver::{self, Driven, Event};
+use crate::guard::{self, Guard};
 use crate::machine::{LoadWatch, Machine, Need, Seen};
 use crate::nextest::NextestRunner;
 use crate::process::{Launcher, scope};
@@ -30,6 +31,8 @@ pub struct Request<'a> {
     /// Cases to start first, per target.
     pub priorities: &'a BTreeMap<String, Vec<(CaseId, i32)>>,
     pub machine: &'a dyn Machine,
+    /// Whether each target's children must run in a guarded slice.
+    pub guard: Guard,
     /// The most test processes the run asks for.
     pub threads: u32,
 }
@@ -87,7 +90,16 @@ pub fn run(
             ),
         ));
     }
-    let scoped = scope::available();
+    let scoped = match req.guard {
+        Guard::Required => {
+            scope::available().map_err(|why| guard::unavailable(&why))?;
+            true
+        }
+        Guard::Off => {
+            diagnostics.push(guard::off_warning());
+            false
+        }
+    };
     let watch = LoadWatch::start();
     let mut steps: Vec<StepReport> = Vec::new();
     let mut targets = Vec::new();
@@ -112,6 +124,9 @@ pub fn run(
         targets.push(report);
     }
     let seen = watch.stop();
+    if scoped {
+        scope::stop_all(&made_slices(req, steps.len()));
+    }
     let queue = share.queue().to_owned();
     let width = share.width();
     drop(share);
@@ -131,6 +146,17 @@ struct TargetIn<'a> {
     index: usize,
     width: u32,
     scoped: bool,
+}
+
+/// The slices this run made: one per target that started, one per step that ran.
+fn made_slices(req: &Request<'_>, steps: usize) -> Vec<String> {
+    let targets = 0..req.targets.len();
+    let steps = (0..steps).map(|n| 1000 + n);
+    targets
+        .chain(steps)
+        .map(|i| scope::Slice::new(req.run_id, i))
+        .filter_map(|mut s| s.locate().is_some().then_some(s.name))
+        .collect()
 }
 
 fn target(

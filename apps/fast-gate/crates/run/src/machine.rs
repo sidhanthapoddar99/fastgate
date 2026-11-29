@@ -88,16 +88,12 @@ impl LoadWatch {
         let (s, w) = (Arc::clone(&stop), Arc::clone(&seen));
         let handle = std::thread::spawn(move || {
             let cpus = std::thread::available_parallelism().map_or(1.0, |n| n.get() as f64);
+            // One sample a second; `stop` unparks the thread, so stopping costs no wait.
             while !s.load(Ordering::Relaxed) {
                 if let Ok(mut seen) = w.lock() {
                     sample(&mut seen, cpus);
                 }
-                for _ in 0..10 {
-                    if s.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
+                std::thread::park_timeout(Duration::from_secs(1));
             }
         });
         Self {
@@ -116,6 +112,7 @@ impl LoadWatch {
     pub fn stop(mut self) -> Seen {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(h) = self.handle.take() {
+            h.thread().unpark();
             let _ = h.join();
         }
         self.seen()

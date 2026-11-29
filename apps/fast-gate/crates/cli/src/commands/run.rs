@@ -1,7 +1,8 @@
 //! `fast-gate run`: run targets through their runners, judge every case on its own time against its
 //! budget, reconcile the results with what was selected, and keep the times in the home's store.
 
-use super::load_args::{CONFIG_VARS, load_args};
+use super::load_args::{BUDGET_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args};
+use crate::frame::spec::EnvVar;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::runview::output::{self, Shown};
 use crate::runview::progress::Progress;
@@ -11,6 +12,7 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_home::{Area, Home, ProjectId};
+use fast_gate_run::guard::{GUARD_ENV, Guard};
 use fast_gate_run::machine::{NoQueue, Seen};
 use fast_gate_run::session::{self, Report, Request};
 use fast_gate_timings::{CaseRow, KEEP_RUNS, RunRow, TargetRow};
@@ -58,8 +60,21 @@ pub const SPEC: Spec = Spec {
         schema: Some(include_str!("../../../../schemas/commands/run.json")),
         env: None,
     }],
-    env: CONFIG_VARS,
+    env: RUN_VARS,
 };
+
+/// The config's variables and the guard's.
+const RUN_VARS: &[EnvVar] = &[
+    HOME_VAR,
+    CONFIG_VAR,
+    TIER_VAR,
+    BUDGET_VAR,
+    EnvVar {
+        name: GUARD_ENV,
+        meaning: "the memory guard: `required`, or `off` on a machine with no user systemd, such as CI",
+        default: Some("required"),
+    },
+];
 
 fn command() -> Command {
     Command::new("run")
@@ -108,6 +123,7 @@ fn command() -> Command {
 }
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    let guard = Guard::parse(std::env::var(GUARD_ENV).ok().as_deref())?;
     let loaded = selection::load(m)?;
     let picked = pick(&loaded, m)?;
     let max_output = m.get_one::<usize>("max-output").copied().unwrap_or(30);
@@ -136,9 +152,16 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
                 priorities: &priorities,
                 machine: &NoQueue,
                 threads: u32::MAX,
+                guard,
             };
+            // The commit the run tests, read beside the run, so its git calls add no time.
+            let root = loaded.root.clone();
+            let head = std::thread::spawn(move || {
+                fast_gate_git::Repo::open(&root).and_then(|r| r.head()).ok().flatten()
+            });
             let report = session::run(&req, &mut |e| progress.event(e))?;
-            if let Err(d) = record(&home, &project, &loaded, &run_id, &report) {
+            let commit = head.join().ok().flatten();
+            if let Err(d) = record(&home, &project, (&loaded.root, commit), &run_id, &report) {
                 diags.push(Diagnostic { severity: fast_gate_diag::Severity::Warning, ..*d });
             }
             report
@@ -203,11 +226,10 @@ fn new_run_id() -> String {
 fn record(
     home: &Home,
     project: &ProjectId,
-    loaded: &Loaded,
+    (root, commit): (&Path, Option<String>),
     run_id: &str,
     report: &Report,
 ) -> fast_gate_diag::Result<()> {
-    let commit = fast_gate_git::Repo::open(&loaded.root).and_then(|r| r.head()).ok().flatten();
     let started_ms = run_id
         .split('-')
         .next()
@@ -218,7 +240,7 @@ fn record(
         project: project.as_str().to_owned(),
         started_ms,
         commit,
-        worktree: path_text(&loaded.root),
+        worktree: path_text(root),
         width: report.width,
         load_max: report.seen.load_max,
         over_full: report.seen.over_full,
@@ -268,4 +290,15 @@ fn status_name(s: fast_gate_run::CaseStatus) -> &'static str {
 
 fn path_text(p: &Path) -> String {
     p.to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn run_reads_every_config_variable() {
+        let names: Vec<_> = super::RUN_VARS.iter().map(|v| v.name).collect();
+        for v in crate::commands::load_args::CONFIG_VARS {
+            assert!(names.contains(&v.name), "{}", v.name);
+        }
+    }
 }

@@ -7,30 +7,33 @@ use fast_gate_config::{CONFIG_ENV, FlagValue, LoadOptions, OPTIONS};
 use fast_gate_diag::{Diagnostic, codes};
 use std::path::PathBuf;
 
+pub const HOME_VAR: EnvVar = EnvVar {
+    name: fast_gate_home::HOME_ENV,
+    meaning: "the home folder, which holds the global config.toml",
+    default: Some(fast_gate_home::DEFAULT_TEXT),
+};
+
+pub const CONFIG_VAR: EnvVar = EnvVar {
+    name: CONFIG_ENV,
+    meaning: "the project file to read, as --config does",
+    default: None,
+};
+
+pub const TIER_VAR: EnvVar = EnvVar {
+    name: OPTIONS[0].env,
+    meaning: "defaults.tier over every config file, as --tier does",
+    default: None,
+};
+
+pub const BUDGET_VAR: EnvVar = EnvVar {
+    name: OPTIONS[1].env,
+    meaning: "defaults.budget over every config file, as --budget does",
+    default: None,
+};
+
 /// The variables every command that loads the config reads: the home, `FASTGATE_CONFIG`, and one
 /// per option. A test checks this list against the config crate's own.
-pub const CONFIG_VARS: &[EnvVar] = &[
-    EnvVar {
-        name: fast_gate_home::HOME_ENV,
-        meaning: "the home folder, which holds the global config.toml",
-        default: Some(fast_gate_home::DEFAULT_TEXT),
-    },
-    EnvVar {
-        name: CONFIG_ENV,
-        meaning: "the project file to read, as --config does",
-        default: None,
-    },
-    EnvVar {
-        name: OPTIONS[0].env,
-        meaning: "defaults.tier over every config file, as --tier does",
-        default: None,
-    },
-    EnvVar {
-        name: OPTIONS[1].env,
-        meaning: "defaults.budget over every config file, as --budget does",
-        default: None,
-    },
-];
+pub const CONFIG_VARS: &[EnvVar] = &[HOME_VAR, CONFIG_VAR, TIER_VAR, BUDGET_VAR];
 
 /// `--config` and one flag per option a flag can set. Every command that loads the config takes
 /// these, so a flag means the same thing everywhere.

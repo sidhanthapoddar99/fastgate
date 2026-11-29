@@ -1,9 +1,15 @@
 //! The nextest runner: Rust tests, every case of every test program in one pool.
 //!
-//! One script per target runs the tool's version, `cargo nextest list`, which builds and lists,
-//! and `cargo nextest run`, which finds that build fresh, as one child, so a guard that wraps each
-//! child starts once. Results stream as libtest JSON for progress, and the JUnit report at this
-//! run's own path is the record that is judged.
+//! One script per target runs `cargo nextest run`, which builds and runs, with the tool's version
+//! asked beside it, as one child of the target's guard. Results stream as libtest JSON, for
+//! progress and for the inventory; the JUnit report at this run's own path is the record that is
+//! judged.
+//!
+//! The stream is the inventory when nextest ran to its end: exit 0, or 100 for failed cases, not
+//! killed, every suite ended. Otherwise a second guarded child lists the cases, so a case the run
+//! never reported is still known, and judged as not run. A build failure, exit 101 before any
+//! suite started, needs no list. Spending that list only off the happy path keeps each target to
+//! one Cargo call when it passes or fails normally.
 
 pub mod args;
 pub mod check;
@@ -15,11 +21,10 @@ use crate::contract::{
     Capabilities, DatabaseMode, Executed, Grain, Inventory, ResultSink, RunCtx, RunEnd, Runner,
 };
 use crate::junit;
-use events::Line;
+use events::{Line, Stream};
 use fast_gate_config::{Nextest, RunKind};
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use script::{Files, Stage};
-use std::collections::BTreeMap;
+use script::Files;
 
 pub use list::Listed as NextestList;
 
@@ -55,42 +60,25 @@ impl Runner for NextestRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<Executed> {
         let files = Files::in_dir(ctx.dir);
-        for old in [&files.stage, &files.list, &files.version, &files.junit] {
+        for old in [&files.list, &files.version, &files.version_status, &files.junit] {
             let _ = std::fs::remove_file(old);
         }
         let config = args::tool_config(ctx.run.budget, &files.junit, ctx.priorities);
         write(&files.tool_config, &config)?;
-        let list = args::list_command(self.settings, &files.tool_config);
-        let run = args::run_command(self.settings, &files.tool_config, ctx.width, filter);
-        write(&files.script, &script::script(&files, &list, &run))?;
-        let argv = ["sh".to_owned(), files.script.to_string_lossy().into_owned()];
-        let env = [(args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned())];
-        // The list is whole once the run step streams, so the first event reads it.
-        let mut suites: Option<BTreeMap<String, String>> = None;
-        let ended = ctx.launcher.run(&argv, &env, None, &mut |line| {
-            if !line.starts_with('{') {
-                return true;
-            }
-            let names = suites
-                .get_or_insert_with(|| read_list(&files).map(|l| l.suites).unwrap_or_default());
-            match events::read(line, names) {
-                Line::Case(r) => {
-                    sink.case(r);
-                    false
-                }
-                Line::Event => false,
-                Line::Other => true,
-            }
-        })?;
-        let stage = Stage::read(&files);
-        if stage != Stage::Run {
-            return Err(stopped_at(ctx, stage, ended.exit));
+        let (ended, stream) = self.streamed(ctx, &files, filter, sink)?;
+        if files.version_failed() != Some(false) {
+            return Err(no_tool(ctx, ended.exit));
         }
-        let listed = read_list(&files).map_err(|e| no_report(ctx, &format!("the list: {e}")))?;
+        let ran_out = matches!(ended.exit, Some(0 | TEST_RUN_FAILED)) && !ended.killed;
+        let cases = match stream.inventory().filter(|_| ran_out) {
+            Some(cases) => cases,
+            None if ended.exit == Some(BUILD_FAILED) && !stream.started() => {
+                return Err(failed(ctx, "`cargo nextest run` failed to build", ended.exit));
+            }
+            None => self.listed(ctx, &files)?,
+        };
         Ok(Executed {
-            inventory: Inventory {
-                cases: listed.selected,
-            },
+            inventory: Inventory { cases },
             end: RunEnd {
                 exit: ended.exit,
                 killed: ended.killed,
@@ -99,6 +87,58 @@ impl Runner for NextestRunner<'_> {
             tool: version(&files),
         })
     }
+}
+
+/// nextest's exit when a case failed and the run otherwise ended normally.
+const TEST_RUN_FAILED: i32 = 100;
+/// nextest's exit when the build failed; Cargo's too for a missing subcommand.
+const BUILD_FAILED: i32 = 101;
+
+impl NextestRunner<'_> {
+    /// Runs the run script, each case result to the sink as it ends, and returns how it ended
+    /// with the stream it printed.
+    fn streamed(
+        &self,
+        ctx: &RunCtx<'_>,
+        files: &Files,
+        filter: Option<&str>,
+        sink: &mut dyn ResultSink,
+    ) -> fast_gate_diag::Result<(crate::process::Ended, Stream)> {
+        let run = args::run_command(self.settings, &files.tool_config, ctx.width, filter);
+        write(&files.run_script, &script::run_script(files, &run))?;
+        let env = [(args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned())];
+        let mut stream = Stream::default();
+        let ended = ctx.launcher.run(&sh(&files.run_script), &env, None, &mut |line| {
+            if !line.starts_with('{') {
+                return true;
+            }
+            match stream.read(line) {
+                Line::Case(r) => {
+                    sink.case(r);
+                    false
+                }
+                Line::Event => false,
+                Line::Other => true,
+            }
+        })?;
+        Ok((ended, stream))
+    }
+
+    /// The cases the target selects, from `cargo nextest list` in a child of its own.
+    fn listed(&self, ctx: &RunCtx<'_>, files: &Files) -> fast_gate_diag::Result<Vec<crate::case::CaseId>> {
+        let list = args::list_command(self.settings, &files.tool_config);
+        write(&files.list_script, &script::list_script(files, &list))?;
+        let ended = ctx.launcher.run(&sh(&files.list_script), &[], None, &mut |_| true)?;
+        if ended.exit != Some(0) {
+            return Err(failed(ctx, "`cargo nextest list` failed to build or list", ended.exit));
+        }
+        let listed = read_list(files).map_err(|e| no_report(ctx, &format!("the list: {e}")))?;
+        Ok(listed.selected)
+    }
+}
+
+fn sh(script: &std::path::Path) -> [String; 2] {
+    ["sh".to_owned(), script.to_string_lossy().into_owned()]
 }
 
 fn read_list(files: &Files) -> Result<list::Listed, String> {
@@ -129,27 +169,31 @@ fn version(files: &Files) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Why a script that never reached its run step stopped.
-fn stopped_at(ctx: &RunCtx<'_>, stage: Stage, exit: Option<i32>) -> Box<Diagnostic> {
-    let log = ctx.launcher.log_path().display();
-    let t = ctx.target;
-    Box::new(match stage {
-        Stage::List => Diagnostic::error(
-            &code::TARGET_FAILED,
-            format!(
-                "target `{t}`: `cargo nextest list` failed to build or list (exit {exit:?}); see {log}"
-            ),
-        ),
-        Stage::Version => Diagnostic::error(
+/// The tool could not answer its version: it is missing, or broken.
+fn no_tool(ctx: &RunCtx<'_>, exit: Option<i32>) -> Box<Diagnostic> {
+    Box::new(
+        Diagnostic::error(
             &code::CANNOT_START,
-            format!("target `{t}`: `cargo nextest --version` failed (exit {exit:?}); see {log}"),
+            format!(
+                "target `{}`: `cargo nextest --version` failed or did not run (run exit {exit:?}); see {}",
+                ctx.target,
+                ctx.launcher.log_path().display()
+            ),
         )
         .next("mise install"),
-        Stage::None | Stage::Run => Diagnostic::error(
-            &code::CANNOT_START,
-            format!("target `{t}`: its steps did not start (exit {exit:?}); see {log}"),
+    )
+}
+
+/// A step that failed to build or to list the cases.
+fn failed(ctx: &RunCtx<'_>, what: &str, exit: Option<i32>) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::TARGET_FAILED,
+        format!(
+            "target `{}`: {what} (exit {exit:?}); see {}",
+            ctx.target,
+            ctx.launcher.log_path().display()
         ),
-    })
+    ))
 }
 
 fn write(path: &std::path::Path, text: &str) -> fast_gate_diag::Result<()> {

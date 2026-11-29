@@ -109,6 +109,7 @@ impl Launcher {
         if let Some(t) = stderr {
             let _ = t.join();
         }
+        self.guard_started()?;
         let ended = Ended {
             exit: status.code(),
             killed,
@@ -123,7 +124,7 @@ impl Launcher {
     }
 
     /// The slice's peak memory and whether the tree retired, after the target's last child. The
-    /// slice is stopped afterwards.
+    /// caller stops the slice, with the run's others, through [`scope::stop_all`].
     pub fn finish(&self) -> (Option<u64>, bool) {
         let Ok(mut guard) = self.slice.lock() else {
             return (None, false);
@@ -132,9 +133,34 @@ impl Launcher {
             return (None, true);
         };
         let retired = slice.wait_retired(Duration::from_secs(10));
-        let peak = slice.peak_bytes();
-        slice.stop();
-        (peak, retired)
+        (slice.peak_bytes(), retired)
+    }
+
+    /// The slice's unit name, when the children run in one.
+    pub fn slice_name(&self) -> Option<String> {
+        self.slice
+            .lock()
+            .ok()
+            .and_then(|s| s.as_ref().map(|s| s.name.clone()))
+    }
+
+    /// With a slice, its cgroup must exist once a child has run in it; a missing one means
+    /// `systemd-run` did not start the scope, so the child ran in no guard or not at all.
+    fn guard_started(&self) -> fast_gate_diag::Result<()> {
+        let Ok(mut guard) = self.slice.lock() else {
+            return Ok(());
+        };
+        let Some(slice) = guard.as_mut() else {
+            return Ok(());
+        };
+        if slice.locate().is_some() {
+            return Ok(());
+        }
+        let log = self.log_path().display().to_string();
+        Err(crate::guard::unavailable(&format!(
+            "`systemd-run --user --scope` did not start the scope of slice {}; see {log}",
+            slice.name
+        )))
     }
 
     /// Whether the children run in a measured cgroup slice.
@@ -200,12 +226,17 @@ impl Launcher {
             .and_then(|s| s.as_ref().map(|s| s.name.clone()));
         let (d, f) = (Arc::clone(&done), Arc::clone(&fired));
         let handle = std::thread::spawn(move || {
+            // `finish` unparks the thread, so a child that ends early costs no wait.
             let until = Instant::now() + cap;
-            while Instant::now() < until {
+            loop {
                 if d.lock().is_ok_and(|x| *x) {
                     return;
                 }
-                std::thread::sleep(Duration::from_millis(100));
+                let left = until.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                std::thread::park_timeout(left);
             }
             if let Ok(mut x) = f.lock() {
                 *x = true;
@@ -232,6 +263,7 @@ impl Watchdog {
         if let Ok(mut d) = self.done.lock() {
             *d = true;
         }
+        self.handle.thread().unpark();
         let _ = self.handle.join();
         self.fired.lock().is_ok_and(|f| *f)
     }

@@ -2,9 +2,9 @@
 //! child in its own scope inside it. The slice gives the peak memory of the whole process tree,
 //! tells when the tree has retired, and kills it at its time cap.
 //!
-//! A wrapper that starts its own scope can join the slice through `FASTGATE_SLICE`, such as
-//! Studio's `memory-scope.sh` through its `MEMORY_SCOPE_SLICE`. Without user systemd, as in most
-//! CI, children run in fast-gate's own process group, and the peak is reported as unmeasured.
+//! Each scope turns swap off and leaves RAM uncapped. A wrapper that starts its own scope can join
+//! the slice through `FASTGATE_SLICE`. With the guard off, children run in fast-gate's own process
+//! group, and the peak is reported as unmeasured.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -60,6 +60,9 @@ impl Slice {
             "--expand-environment=no".into(),
             format!("--unit={unit}_{n}"),
             format!("--slice={}", self.name),
+            // Swap off, RAM uncapped: a tree that outgrows memory fails fast instead of pushing
+            // the machine into swap.
+            "--property=MemorySwapMax=0".into(),
             "--".into(),
         ]
     }
@@ -68,6 +71,14 @@ impl Slice {
     /// is stopped.
     pub fn locate(&mut self) -> Option<&PathBuf> {
         if self.cgroup.is_none() {
+            // A slice with no dash in its name sits right under the user manager's folder, so
+            // the folder is known without asking systemd; `systemctl show` is the fallback.
+            if let Some(dir) = manager_dir().map(|m| m.join(&self.name))
+                && dir.is_dir()
+            {
+                self.cgroup = Some(dir);
+                return self.cgroup.as_ref();
+            }
             let out = Command::new("systemctl")
                 .args([
                     "--user",
@@ -119,25 +130,61 @@ impl Slice {
         wait(Duration::from_secs(5), || self.retired())
     }
 
-    /// Stops the slice, so systemd removes its cgroup.
-    pub fn stop(&mut self) {
-        let _ = Command::new("systemctl")
-            .args(["--user", "stop", &self.name])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
 }
 
-/// Whether a transient user scope can be started here: user systemd answers and the cgroup
-/// controllers fast-gate reads are delegated.
-pub fn available() -> bool {
-    Command::new("systemd-run")
-        .args(["--user", "--scope", "--quiet", "--collect", "--", "true"])
+/// Stops these slices in one call, so systemd removes their cgroups.
+pub fn stop_all(names: &[String]) {
+    if names.is_empty() {
+        return;
+    }
+    let _ = Command::new("systemctl")
+        .args(["--user", "stop"])
+        .args(names)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+        .status();
+}
+
+/// The cgroup folder of this user's systemd manager: this process's own cgroup path up to its
+/// `user@<uid>.service` part. `None` outside a user manager.
+fn manager_dir() -> Option<PathBuf> {
+    let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let path = text.lines().find_map(|l| l.strip_prefix("0::"))?;
+    let mut base = String::from("/sys/fs/cgroup");
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        base.push('/');
+        base.push_str(part);
+        if part.starts_with("user@") && part.ends_with(".service") {
+            return Some(PathBuf::from(base));
+        }
+    }
+    None
+}
+
+/// Whether this process runs under a user systemd manager that delegates the memory and pids
+/// controllers, which the slice needs, or why not. Read from the cgroup files, with no process
+/// started; a scope that still fails to start is caught after its child ends, by its missing slice.
+pub fn available() -> Result<(), String> {
+    let dir = manager_dir().ok_or("this process is not under a user systemd manager")?;
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .ok_or("XDG_RUNTIME_DIR is not set, so `systemd-run --user` cannot reach the manager")?;
+    let sockets = ["systemd/private", "bus"].map(|s| PathBuf::from(&runtime).join(s));
+    if !sockets.iter().any(|s| s.exists()) {
+        return Err(format!(
+            "neither {} nor {} exists, so `systemd-run --user` cannot reach the manager",
+            sockets[0].display(),
+            sockets[1].display()
+        ));
+    }
+    let controllers = std::fs::read_to_string(dir.join("cgroup.controllers"))
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let has: Vec<&str> = controllers.split_whitespace().collect();
+    for need in ["memory", "pids"] {
+        if !has.contains(&need) {
+            return Err(format!("the user manager does not delegate the `{need}` controller"));
+        }
+    }
+    Ok(())
 }
 
 fn wait(limit: Duration, mut done: impl FnMut() -> bool) -> bool {

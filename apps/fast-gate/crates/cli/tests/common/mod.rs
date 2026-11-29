@@ -83,9 +83,24 @@ pub fn fast_gate(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
+        .envs(guard_env())
         .envs(env.iter().copied())
         .output()
         .expect("the binary runs")
+}
+
+/// What the memory guard needs from the caller's environment: the variables that reach the user
+/// systemd manager, and `FASTGATE_GUARD`, which a machine with no user systemd sets to `off`.
+fn guard_env() -> Vec<(&'static str, std::ffi::OsString)> {
+    ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "FASTGATE_GUARD"]
+        .into_iter()
+        .filter_map(|k| std::env::var_os(k).map(|v| (k, v)))
+        .collect()
+}
+
+/// Whether this machine's tests run with the guard turned off.
+pub fn guard_off() -> bool {
+    std::env::var("FASTGATE_GUARD").is_ok_and(|v| v == "off")
 }
 
 /// Runs git in `dir` with a cleared environment: no inherited `GIT_DIR`, `GIT_WORK_TREE`,

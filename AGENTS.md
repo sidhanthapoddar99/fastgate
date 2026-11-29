@@ -14,7 +14,7 @@ This brief is a contract: audits compare the repo against the tables below, not 
 
 - No push, no public repo and no release without Sid's yes, because they publish.
 - Never push or merge anything into Studio, and never touch a Studio development or production database, stored object or bucket, because they hold real data.
-- In Studio, run Cargo only through `scripts/common/memory-scope.sh --` or `ctl`, because an unguarded build can exhaust the machine.
+- In Studio, run Cargo only through `ctl`, `scripts/common/memory-scope.sh --`, or `fast-gate run`, whose own guard runs each target in a user systemd scope with swap off, because an unguarded build can exhaust the machine. Never run bare Cargo there.
 - Never read a `.env` file, or anything under `~/.cswap`, because they hold credentials.
 - Only Sid marks an issue or a subtask `done` or `dropped`.
 

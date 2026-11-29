@@ -9,6 +9,7 @@ pub mod case;
 pub mod command;
 pub mod contract;
 pub mod driver;
+pub mod guard;
 pub mod junit;
 pub mod machine;
 pub mod nextest;

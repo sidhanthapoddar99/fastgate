@@ -1,8 +1,7 @@
-//! nextest's list document: the cases the target selects and the names its streamed events use.
+//! nextest's list document: the cases the target selects.
 
 use crate::case::CaseId;
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 /// What one list gives.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -11,8 +10,6 @@ pub struct Listed {
     pub selected: Vec<CaseId>,
     /// Every case listed, selected or not, for the nearest-name hint.
     pub all: Vec<CaseId>,
-    /// A streamed event's suite prefix, `<package>::<binary name>`, to the binary ID.
-    pub suites: BTreeMap<String, String>,
 }
 
 /// Reads `cargo nextest list --message-format json` output.
@@ -36,10 +33,6 @@ pub fn parse(text: &str) -> Result<Listed, String> {
         if id.is_empty() {
             return Err("a suite in the list has no `binary-id`".into());
         }
-        out.suites.insert(
-            format!("{}::{}", s("package-name"), s("binary-name")),
-            id.clone(),
-        );
         cases(suite, &id, &mut out)?;
     }
     Ok(out)
@@ -80,13 +73,11 @@ mod tests {
             "it_works":{"kind":"test","ignored":false,"filter-match":{"status":"matches"}}}}}}"#;
 
     #[test]
-    fn the_list_gives_selected_cases_and_suites() {
+    fn the_list_gives_the_selected_cases() {
         let l = parse(LIST).expect("parses");
         let ids: Vec<&str> = l.selected.iter().map(|c| c.0.as_str()).collect();
         assert_eq!(ids, ["probe-pkg tests::fast", "probe-pkg::my_it it_works"]);
         assert_eq!(l.all.len(), 3);
-        assert_eq!(l.suites["probe-pkg::my_it"], "probe-pkg::my_it");
-        assert_eq!(l.suites["probe-pkg::probe_pkg"], "probe-pkg");
     }
 
     #[test]
