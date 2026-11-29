@@ -130,11 +130,9 @@ pub const INPUT_CHANGED: Code = Code {
     id: "FG9013",
     exit: ExitClass::CouldNotRun,
     title: "a file the check read changed while it ran",
-    explain: "fast-gate takes a digest of every file and config a unit's tool reads before the tool \
-runs and again after it. A file changed between the two, by the tool itself or by another process, \
-so the tool's answer is not about the files on disk, and nothing from the run was kept. A check never \
-edits: when the tool changed the file, an argument or a config turned fixing on, and fast-gate's own \
-no-fix flag did not win. Stop whatever edits the files and run the check again.",
+    explain: "fast-gate compares file metadata before and after a check. A tracked file, selected \
+untracked file, or checker configuration changed during the run, so the check has no verdict for \
+the current files. Stop the edits and run the check again.",
     next: Some("fast-gate config show"),
 };
 
