@@ -62,8 +62,9 @@ pub fn pressure_avg10(text: &str, line: &str) -> Option<f64> {
         let rest = l.strip_prefix(line)?.strip_prefix(' ')?;
         rest.split_whitespace()
             .find_map(|w| w.strip_prefix("avg10="))?
-            .parse()
+            .parse::<f64>()
             .ok()
+            .filter(|v| v.is_finite() && (0.0..=100.0).contains(v))
     })
 }
 

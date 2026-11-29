@@ -74,6 +74,9 @@ pub struct Queue {
     /// Whether a run's command runs in a systemd scope when the user has a systemd manager. A test
     /// turns it off to run the path a machine without one takes.
     pub scopes: bool,
+    /// The cgroups above the asking process on a fixed machine, folders of a test's own; a live
+    /// machine reads them from `/proc/self/cgroup`.
+    pub cgroups: Vec<PathBuf>,
 }
 
 /// What one look at the queue decided.
@@ -91,6 +94,7 @@ impl Queue {
             launcher: None,
             meminfo: machine::MEMINFO.into(),
             scopes: true,
+            cgroups: Vec::new(),
         }
     }
 
@@ -124,11 +128,11 @@ impl Queue {
         }
     }
 
-    /// The cgroups above this process that limit its memory; none on a fixed machine.
+    /// The cgroups above this process, every one; a test's own on a fixed machine.
     fn bounds(&self) -> fast_gate_diag::Result<Vec<PathBuf>> {
         match &self.probe {
             Probe::Live => machine::cgroup::bounds(),
-            Probe::Fixed(_) => Ok(Vec::new()),
+            Probe::Fixed(_) => Ok(self.cgroups.clone()),
         }
     }
 
@@ -202,6 +206,15 @@ impl Queue {
         let t = ticket
             .as_ref()
             .ok_or_else(|| internal("a ticket was granted twice"))?;
+        // A limit above the run, read again at every look: one lowered below its ask means it can
+        // never start, and one that cannot be read leaves its room unknown, exit 3, never a wait.
+        if let Some(why) = above_bound(t)? {
+            drop(file.take());
+            return Err(Box::new(Diagnostic::error(
+                &code::NEVER_FITS,
+                format!("run {}: {why}", t.run),
+            )));
+        }
         let (scan, plan) = self.plan_with(a, t)?;
         if scan.cancels.contains(&t.run) {
             drop(file.take());

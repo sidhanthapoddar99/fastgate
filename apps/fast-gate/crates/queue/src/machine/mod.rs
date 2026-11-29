@@ -193,6 +193,20 @@ mod tests {
     }
 
     #[test]
+    fn pressure_that_is_not_a_finite_share_is_an_error() {
+        let dir = tempfile::tempdir().expect("temp");
+        let file = dir.path().join("memory");
+        for bad in ["NaN", "inf", "-1.0", "250.0"] {
+            std::fs::write(
+                &file,
+                format!("full avg10={bad} avg60=0 avg300=0 total=1\n"),
+            )
+            .expect("write");
+            assert!(pressure(&file, "full").is_err(), "avg10={bad}");
+        }
+    }
+
+    #[test]
     fn a_cgroup_path_maps_under_the_cgroup_root() {
         assert_eq!(
             cgroup_dir("/user.slice/a.scope"),

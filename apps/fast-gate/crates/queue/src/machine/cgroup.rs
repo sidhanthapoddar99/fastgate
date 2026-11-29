@@ -30,16 +30,14 @@ pub fn memory(dir: &Path) -> fast_gate_diag::Result<Option<CgroupMemory>> {
     let Some(max) = parse::limit(&text).ok_or_else(|| unreadable(&max_file, "not a limit"))? else {
         return Ok(None);
     };
+    // Once a finite limit is read, its use must be read too: a limit whose use is unknown is not
+    // "no limit".
     let current_file = dir.join("memory.current");
-    let Some(current) = read_opt(&current_file)? else {
-        return Ok(None);
-    };
+    let current = read_needed(&current_file)?;
     let current =
         parse::count(&current).ok_or_else(|| unreadable(&current_file, "not a byte count"))?;
     let stat_file = dir.join("memory.stat");
-    let Some(stat) = read_opt(&stat_file)? else {
-        return Ok(None);
-    };
+    let stat = read_needed(&stat_file)?;
     let inactive = parse::keyed(&stat, "inactive_file")
         .ok_or_else(|| unreadable(&stat_file, "no `inactive_file`"))?;
     Ok(Some(CgroupMemory {
@@ -84,40 +82,27 @@ pub fn ancestors(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The cgroups above this process, its own included, that limit its memory, deepest first.
+/// The cgroups above this process, its own included, deepest first: every one, limited now or
+/// not, so a limit set on one later still counts the runs under it.
 pub fn bounds() -> fast_gate_diag::Result<Vec<PathBuf>> {
-    let mut out = Vec::new();
-    for dir in ancestors(&own()?) {
-        if memory(&dir)?.is_some() {
-            out.push(dir);
-        }
-    }
-    Ok(out)
+    Ok(ancestors(&own()?))
 }
 
-/// The limits a run's scope must carry so the caller's limits still bind it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Lids {
-    /// The least room any limit outside the run's slice leaves now.
-    pub memory: Option<u64>,
-    /// The least CPU quota outside the run's slice, in percent of one CPU.
-    pub cpu_percent: Option<u64>,
-}
-
-/// The limits on the cgroups above `own` that are not above `slice`: a run whose slice sits beside
-/// a capped scope or service escapes that cap, so its scope takes the room the cap leaves and the
-/// cap's CPU quota.
-pub fn lids_outside(own: &Path, slice: &Path) -> fast_gate_diag::Result<Lids> {
-    let mut lids = Lids::default();
+/// The first cgroup above `own` and not above `slice` that limits memory or CPU, or `None`. A run
+/// whose slice sits beside such a cgroup would escape its limit, and a copy of the limit on each
+/// run's scope would let the caller and its runs together use it several times over.
+pub fn limit_outside(own: &Path, slice: &Path) -> fast_gate_diag::Result<Option<PathBuf>> {
     for dir in ancestors(own).into_iter().filter(|d| !slice.starts_with(d)) {
-        if let Some(m) = memory(&dir)? {
-            lids.memory = Some(lids.memory.map_or(m.room(), |r| r.min(m.room())));
-        }
-        if let Some(q) = cpu_quota(&dir)? {
-            lids.cpu_percent = Some(lids.cpu_percent.map_or(q, |p| p.min(q)));
+        if memory(&dir)?.is_some() || cpu_quota(&dir)?.is_some() {
+            return Ok(Some(dir));
         }
     }
-    Ok(lids)
+    Ok(None)
+}
+
+/// A file's text, which must be there.
+fn read_needed(file: &Path) -> fast_gate_diag::Result<String> {
+    read_opt(file)?.ok_or_else(|| unreadable(file, "it is missing beside a finite `memory.max`"))
 }
 
 /// A file's text, or `None` when it is not there.
@@ -150,7 +135,7 @@ mod tests {
         ]);
         let m = memory(g.path()).expect("reads").expect("a limit");
         assert_eq!((m.max, m.used, m.room()), (1000, 400, 600));
-        let free = group(&[("memory.max", "max\n"), ("memory.current", "9\n")]);
+        let free = group(&[("memory.max", "max\n")]);
         assert_eq!(memory(free.path()).expect("reads"), None);
         assert_eq!(memory(&g.path().join("gone")).expect("reads"), None);
     }
@@ -171,6 +156,26 @@ mod tests {
             ("memory.stat", "anon 300\n"),
         ]);
         assert!(memory(no_stat.path()).is_err());
+    }
+
+    #[test]
+    fn a_finite_limit_whose_use_is_missing_is_an_error_not_no_limit() {
+        let no_current = group(&[
+            ("memory.max", "1000\n"),
+            ("memory.stat", "inactive_file 0\n"),
+        ]);
+        assert!(
+            memory(no_current.path()).is_err(),
+            "memory.current is missing"
+        );
+        let no_stat = group(&[("memory.max", "1000\n"), ("memory.current", "9\n")]);
+        assert!(memory(no_stat.path()).is_err(), "memory.stat is missing");
+    }
+
+    #[test]
+    fn every_cgroup_above_is_a_bound_limited_now_or_not() {
+        let own = own().expect("a cgroup v2 line");
+        assert_eq!(bounds().expect("reads"), ancestors(&own));
     }
 
     #[test]

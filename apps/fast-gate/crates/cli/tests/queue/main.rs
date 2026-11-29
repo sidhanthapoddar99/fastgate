@@ -2,6 +2,7 @@
 //! release and cancel steer them; `exec` passes the lease's width down, measures the run, and a
 //! run inside another run takes no second share but may claim connections.
 
+mod cgroups;
 mod claims;
 #[path = "../common/mod.rs"]
 mod common;

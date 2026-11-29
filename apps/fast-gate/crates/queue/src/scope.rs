@@ -3,7 +3,6 @@
 //! run's lease lives, a cancel ends what is in it, and its usage is the run's. It outlives the
 //! command until it is stopped, so its CPU time is read whole after the command exits.
 
-use crate::machine::cgroup::Lids;
 use crate::machine::{self, Usage};
 use crate::model::RunId;
 use std::ffi::OsString;
@@ -82,21 +81,15 @@ impl Slice {
 
     /// `launcher` as a command that runs in a scope in this slice, with swap off, so a run that
     /// outgrows its memory is stopped rather than slowing the whole machine, and a stop that gives
-    /// up on a process that ignores SIGTERM after ten seconds. `lids` are the caller's limits the
-    /// slice sits outside of, which the scope carries so they still bind the run.
-    pub fn command(&self, launcher: &[OsString], lids: Lids) -> Command {
+    /// up on a process that ignores SIGTERM after ten seconds. A caller under a limit the slice
+    /// sits outside of runs no scope at all, so the scope carries no copy of a limit.
+    pub fn command(&self, launcher: &[OsString]) -> Command {
         let mut cmd = user_command("systemd-run");
         cmd.args(["--user", "--scope", "--quiet", "--collect"])
             .arg("--expand-environment=no")
             .arg(format!("--slice={}", self.name))
             .arg(format!("--unit={}", self.scope))
             .args(["-p", "MemorySwapMax=0", "-p", "TimeoutStopSec=10s"]);
-        if let Some(bytes) = lids.memory {
-            cmd.arg("-p").arg(format!("MemoryMax={bytes}"));
-        }
-        if let Some(percent) = lids.cpu_percent {
-            cmd.arg("-p").arg(format!("CPUQuota={percent}%"));
-        }
         keep_runtime(&mut cmd);
         cmd.arg("--").args(launcher);
         cmd
@@ -334,40 +327,24 @@ mod tests {
         .collect();
         assert!(slice.weigh(SUITE_WEIGHT), "systemd takes the weight");
         let limits = "d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); \
-                      cat $d/memory.swap.max $d/memory.max $d/cpu.max > \"$0\"";
+                      cat $d/memory.swap.max > \"$0\"";
         let temp = tempfile::tempdir().expect("temp");
         let file = temp.path().join("limits");
-        let lids = Lids {
-            memory: Some(64 << 20),
-            cpu_percent: Some(50),
-        };
-        let mut cmd = slice.command(
-            &[
-                OsString::from("sh"),
-                "-c".into(),
-                limits.into(),
-                file.clone().into(),
-            ],
-            lids,
-        );
+        let mut cmd = slice.command(&[
+            OsString::from("sh"),
+            "-c".into(),
+            limits.into(),
+            file.clone().into(),
+        ]);
         assert!(cmd.status().expect("systemd-run starts").success());
         // A run starts one scope; this second one in the same slice takes a name of its own.
         let mut second = slice.clone();
         second.scope = second.scope.replace(".scope", "_2.scope");
-        let mut cmd = second.command(&argv, Lids::default());
+        let mut cmd = second.command(&argv);
         assert!(cmd.status().expect("systemd-run starts").success());
         let read = std::fs::read_to_string(&file).expect("the scope ran");
         let lines: Vec<&str> = read.lines().collect();
         assert_eq!(lines[0], "0", "swap is off in the run's scope");
-        assert_eq!(
-            lines[1],
-            (64u64 << 20).to_string(),
-            "the caller's room binds the scope"
-        );
-        assert_eq!(
-            lines[2], "50000 100000",
-            "the caller's CPU quota binds the scope"
-        );
         let dir = slice.dir();
         let used = usage(&dir).expect("the slice outlives the command");
         let weight = std::fs::read_to_string(dir.join("cpu.weight")).expect("cpu.weight");
