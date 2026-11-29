@@ -92,7 +92,7 @@ None: the product has no frontend.
 - `scripts/gate/build.sh` and `scripts/gate/e2e.sh` stay, because the ladder's rung names are fixed, but their workers went with the Docker stack, so each stops by name. Adapt one before its rung joins the ladder.
 - `ctl dev` stays with no app in `scripts/dev/_apps.sh`, because the program has no server to run with reload.
 - `LICENSE-MIT` and `LICENSE-APACHE` reach only the `check` rung, an owner rule in `scripts/gate/_changed.sh`.
-- `tools/parity/` is the Studio parity harness, a Cargo package outside the workspace, because its tests read a Studio checkout that CI does not have. The gate lints and typechecks it as the `parity` row of `scripts/gate/_targets.sh`, with no test rung; `ctl parity` runs its tests.
+- `tools/parity/` is the Studio parity harness, a Cargo package outside the workspace, because its tests read a Studio checkout that CI does not have. The gate lints and typechecks it as the `parity` row of `scripts/gate/_targets.sh`, with no test rung, and a fast-gate change reaches that row through `GATE_REACHES`; `ctl parity` runs its tests. `scripts/release/versions.sh` refreshes its separate `Cargo.lock` with every raised version.
 - `/docs/` is in `.gitignore`, because the tracker is not committed yet and its files would otherwise widen every changed-only gate run.
 
 ## Stack
