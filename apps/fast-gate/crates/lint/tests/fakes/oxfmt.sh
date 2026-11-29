@@ -1,0 +1,36 @@
+#!/bin/sh
+# A stand-in for oxfmt 0.80: every file holding `ugly` would change. It answers --list-different
+# and --check as oxfmt does, skips `.py` and `.png` files as kinds it cannot format, and with
+# `state` set to `ignored` says that ignore rules excluded every file.
+if [ "$1" = "--version" ]; then echo "Version: 0.80.0"; exit 0; fi
+printf 'argv: %s\n' "$*" >> calls.log
+check=0 paths="" next=""
+for a in "$@"; do
+  case "$next" in skip) next=""; continue ;; esac
+  case "$a" in
+    --check) check=1 ;;
+    --threads) next=skip ;;
+    -*) ;;
+    *) paths="$paths $a" ;;
+  esac
+done
+files=$(for p in $paths; do
+  if [ -d "$p" ]; then find "$p" -type f; elif [ -e "$p" ]; then echo "$p"; fi
+done | sed 's|^\./||' | grep -v -e '\.py$' -e '\.png$' -e '\.sh$' -e 'calls\.log' -e '^state$' | sort)
+[ $check = 1 ] && printf 'Checking formatting...\n\n'
+if [ "$(cat state 2>/dev/null)" = ignored ] || [ -z "$files" ]; then
+  echo "Expected at least one target file. All matched files may have been excluded by ignore rules." >&2
+  exit 2
+fi
+n=0 bad=0
+for f in $files; do
+  n=$((n + 1))
+  if grep -q ugly "$f"; then bad=$((bad + 1)); if [ $check = 1 ]; then echo "$f (0ms)"; else echo "$f"; fi; fi
+done
+if [ $check = 1 ]; then
+  if [ $bad -gt 0 ]; then printf '\nFormat issues found in above %s files. Run without `--check` to fix.\n' $bad
+  else echo "All matched files use the correct format."; fi
+  echo "Finished in 0ms on $n files using 1 threads."
+fi
+[ $bad -gt 0 ] && exit 1
+exit 0

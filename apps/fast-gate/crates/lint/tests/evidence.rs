@@ -1,0 +1,154 @@
+//! A unit passes only on positive evidence: the tool ran, exited with a code its documentation
+//! calls clean, its whole report was read, it checked the files it was given, and no file changed.
+//! Anything else is not run, never passed. Each state goes through `run`, not only the parsers.
+
+mod common;
+
+use common::{Project, codes};
+use fast_gate_lint::{Mode, Status, Tool};
+
+fn ruff_project() -> Project {
+    Project::new(
+        Tool::Ruff,
+        &[
+            ("app/pyproject.toml", "[tool.ruff]\n"),
+            ("app/pkg/a.py", "x = 1\n"),
+            ("app/pkg/b.py", "y = 2\n"),
+        ],
+    )
+}
+
+#[test]
+fn each_state_of_a_tools_run_has_one_verdict() {
+    let rows: &[(&str, Status, Option<&str>)] = &[
+        ("", Status::Passed, None),
+        ("crash", Status::NotRun, Some("FG9004")),
+        ("signal", Status::NotRun, Some("FG9004")),
+        ("garbage", Status::NotRun, Some("FG9004")),
+        ("exit7", Status::NotRun, Some("FG9004")),
+        ("edit", Status::NotRun, Some("FG9013")),
+    ];
+    for (state, status, code) in rows {
+        let mut p = ruff_project();
+        p.put("app/pkg/c.py", "bad = 3\n");
+        p.set("state", state);
+        let r = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+        let want = if state.is_empty() {
+            Status::Failed
+        } else {
+            *status
+        };
+        assert_eq!(r.status, want, "state `{state}`: {:?}", r.problems);
+        if let Some(code) = code {
+            assert!(codes(&r).contains(code), "state `{state}`: {:?}", codes(&r));
+        }
+    }
+}
+
+#[test]
+fn a_check_that_edits_a_file_is_not_run_and_keeps_nothing() {
+    let mut p = ruff_project();
+    p.put("app/pkg/c.py", "bad = 3\n");
+    p.set("state", "edit");
+    let unit = p.unit(Tool::Ruff, &["pkg"], &[]);
+    let edited = p.run(&unit);
+    assert_eq!(edited.status, Status::NotRun, "{:?}", edited.problems);
+    p.set("state", "");
+    std::fs::write(p.root().join("app/pkg/c.py"), "bad = 3\n").expect("restore");
+    let again = p.run(&unit);
+    assert_eq!(
+        again.status,
+        Status::Failed,
+        "nothing was cached from the edited run"
+    );
+}
+
+#[test]
+fn a_check_tells_the_tool_last_that_it_may_not_fix() {
+    let p = ruff_project();
+    p.run(&p.unit(Tool::Ruff, &["pkg"], &["--line-length", "90"]));
+    let check = p
+        .calls()
+        .lines()
+        .find(|l| !l.contains("--show-files"))
+        .map(str::to_owned);
+    let check = check.expect("a check call");
+    let at = |w: &str| {
+        check
+            .find(w)
+            .unwrap_or_else(|| panic!("`{w}` in `{check}`"))
+    };
+    assert!(at("--no-fix") > at("--line-length"), "{check}");
+}
+
+#[test]
+fn a_projects_argument_that_controls_fixing_or_the_report_is_refused() {
+    for args in [
+        &["--fix"][..],
+        &["--output-format", "text"],
+        &["--exit-zero"],
+    ] {
+        let p = ruff_project();
+        let r = p.run(&p.unit(Tool::Ruff, &["pkg"], args));
+        assert_eq!(r.status, Status::NotRun, "{args:?}");
+        assert_eq!(codes(&r), ["FG9008"], "{args:?}");
+        assert_eq!(p.calls(), "", "{args:?}: the tool never ran");
+    }
+}
+
+#[test]
+fn a_version_banner_before_the_tools_own_is_refused() {
+    let p = ruff_project();
+    p.set("version.txt", "0.17.6 wrapper\nruff 0.11.0\n");
+    let r = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    assert_eq!(r.status, Status::NotRun);
+    assert_eq!(codes(&r), ["FG9003"]);
+}
+
+#[test]
+fn a_version_change_is_refused_even_with_a_warm_cache() {
+    let p = ruff_project();
+    let unit = p.unit(Tool::Ruff, &["pkg"], &[]);
+    assert_eq!(p.run(&unit).status, Status::Passed);
+    p.set("version.txt", "ruff 0.18.0\n");
+    let r = p.run(&unit);
+    assert_eq!((r.status, r.cached), (Status::NotRun, 0));
+    assert_eq!(codes(&r), ["FG9003"]);
+}
+
+#[test]
+fn a_mypy_syntax_error_fails_with_its_finding() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "def f(:\n")]);
+    p.set("state", "syntax");
+    let r = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(r.status, Status::Failed, "{:?}", r.problems);
+    assert_eq!(r.findings[0].rule.as_deref(), Some("syntax"));
+}
+
+#[test]
+fn a_typechecker_asked_to_fix_has_not_run() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "x = 1\n")]);
+    let r = p.run_with(&p.unit(Tool::Mypy, &["pkg"], &[]), Mode::Fix, 4);
+    assert_eq!(r.status, Status::NotRun);
+}
+
+#[test]
+fn a_whole_unit_the_formatter_ignores_has_not_run() {
+    let p = Project::new(Tool::Oxfmt, &[("app/src/a.ts", "const a = 1;\n")]);
+    p.set("state", "ignored");
+    let r = p.run(&p.unit(Tool::Oxfmt, &["src"], &[]));
+    assert_eq!(r.status, Status::NotRun, "{:?}", r.findings);
+    assert_eq!(codes(&r), ["FG9007"]);
+}
+
+#[test]
+fn a_warning_limit_holds_over_the_whole_unit() {
+    let p = Project::new(
+        Tool::Oxlint,
+        &[("app/src/a.ts", "warn\n"), ("app/src/b.ts", "warn\n")],
+    );
+    let unit = p.unit(Tool::Oxlint, &["src"], &["--max-warnings=1"]);
+    let r = p.run(&unit);
+    assert_eq!(r.status, Status::Failed, "{:?}", r.problems);
+    assert_eq!(p.run(&unit).status, Status::Failed, "and from the cache");
+}

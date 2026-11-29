@@ -1,7 +1,7 @@
 //! A run over a project: test files found by name, unchanged ones answered from the cache, and a
 //! file that cannot be read whole reported, never passed in silence.
 
-use fast_gate_lint::{Cache, Status};
+use fast_gate_findings::{Cache, Status};
 use fast_gate_testcode::{Ctx, Enforce, Policy, Settings, check};
 use std::fs;
 use std::path::Path;
@@ -39,7 +39,7 @@ fn run(
     files: &[String],
     settings: &Settings,
     cache: &Cache,
-) -> fast_gate_lint::UnitResult {
+) -> fast_gate_findings::UnitResult {
     check(&Ctx {
         root,
         files,

@@ -44,7 +44,12 @@ pub(super) fn detect<'t>(node: Node<'t>, _lang: Lang, src: &[u8]) -> Option<Hit<
         .into_iter()
         .filter(|n| STRINGS.contains(&n.kind()))
         .find_map(|n| literal(n, src).and_then(|s| database(&s)))?;
-    Some(hit(node, Act::Reaches, name, callee.to_owned()))
+    Some(hit(
+        node,
+        Act::Reaches,
+        name,
+        super::callee_shape(node, src),
+    ))
 }
 
 fn hit(node: Node<'_>, act: Act, name: String, call: String) -> Hit<'_> {
@@ -88,35 +93,7 @@ pub(super) fn ddl(sql: &str) -> Option<(&'static str, String)> {
 
 /// The database a literal URL or conninfo names on this machine.
 pub(super) fn database(s: &str) -> Option<String> {
-    let lower = s.to_ascii_lowercase();
-    let (host, port, name) = if let Some(rest) = ["postgres://", "postgresql://", "mysql://"]
-        .iter()
-        .find_map(|p| lower.starts_with(p).then(|| &s[p.len()..]))
-    {
-        let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
-        let (authority, path) = rest.split_once('/')?;
-        let (host, port) = authority
-            .rsplit_once(':')
-            .map_or((authority, None), |(h, p)| (h, Some(p)));
-        (
-            host.to_owned(),
-            port.map(str::to_owned),
-            path.split(['?', '#']).next()?.to_owned(),
-        )
-    } else if s.contains("dbname=") {
-        let field = |k: &str| {
-            s.split_whitespace()
-                .find_map(|f| f.strip_prefix(k))
-                .map(|v| v.trim_matches('\'').to_owned())
-        };
-        (
-            field("host=").unwrap_or_default(),
-            field("port="),
-            field("dbname=")?,
-        )
-    } else {
-        return None;
-    };
+    let (host, port, name) = url_parts(s).or_else(|| conninfo_parts(s))?;
     let local = host.is_empty()
         || host == "localhost"
         || host.starts_with("127.")
@@ -128,6 +105,44 @@ pub(super) fn database(s: &str) -> Option<String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     (local && port_ok && literal_name).then_some(name)
+}
+
+/// A connection's host, port and database name.
+type Parts = (String, Option<String>, String);
+
+/// The parts of a `postgres://`, `postgresql://` or `mysql://` URL.
+fn url_parts(s: &str) -> Option<Parts> {
+    let lower = s.to_ascii_lowercase();
+    let rest = ["postgres://", "postgresql://", "mysql://"]
+        .iter()
+        .find_map(|p| lower.starts_with(p).then(|| &s[p.len()..]))?;
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
+    let (authority, path) = rest.split_once('/')?;
+    let (host, port) = authority
+        .rsplit_once(':')
+        .map_or((authority, None), |(h, p)| (h, Some(p)));
+    Some((
+        host.to_owned(),
+        port.map(str::to_owned),
+        path.split(['?', '#']).next()?.to_owned(),
+    ))
+}
+
+/// The parts of a `key=value` conninfo string that names a database.
+fn conninfo_parts(s: &str) -> Option<Parts> {
+    if !s.contains("dbname=") {
+        return None;
+    }
+    let field = |k: &str| {
+        s.split_whitespace()
+            .find_map(|f| f.strip_prefix(k))
+            .map(|v| v.trim_matches('\'').to_owned())
+    };
+    Some((
+        field("host=").unwrap_or_default(),
+        field("port="),
+        field("dbname=")?,
+    ))
 }
 
 #[cfg(test)]

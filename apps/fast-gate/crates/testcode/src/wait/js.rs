@@ -1,8 +1,9 @@
 //! JavaScript and TypeScript waits: `setTimeout` with a delay, `Bun.sleep`, a `sleep(ms)` or
 //! `delay(ms)` helper, and `expect(..).toBeGreaterThanOrEqual(ms)` on a time measured with
-//! `Date.now()` or `performance.now()`. Fake timers set up anywhere in the file count as in
-//! force for `setTimeout` and the helpers, which are usually built on it. A `setTimeout` whose
-//! handle is kept, in a file that calls `clearTimeout`, is taken for a watchdog and left alone.
+//! `Date.now()` or `performance.now()`. Fake timers set up by a call anywhere in the file count as
+//! in force for `setTimeout` and the helpers, which are usually built on it; a comment that names
+//! them sets up nothing. A `setTimeout` whose handle is kept in a variable that a `clearTimeout`
+//! call clears is taken for a watchdog and left alone.
 
 use super::duration::eval;
 use super::{Clock, Hit, Instead, Timers};
@@ -38,11 +39,43 @@ pub(super) fn detect<'t>(node: Node<'t>, src: &[u8], timers: Timers) -> Option<H
     })
 }
 
-/// Whether a `setTimeout`'s handle is kept in a variable, so it can be cleared: a watchdog that
-/// costs nothing unless it fires, not a wait.
-pub(super) fn kept(call: Node<'_>) -> bool {
-    call.parent()
-        .is_some_and(|p| matches!(p.kind(), "variable_declarator" | "assignment_expression"))
+/// Whether a hit is a `setTimeout` whose handle is kept in a variable that one of `cleared`
+/// clears: a watchdog that costs nothing unless it fires, not a wait.
+pub(super) fn watchdog(hit: &Hit<'_>, src: &[u8], cleared: &[String]) -> bool {
+    let timer = matches!(
+        hit.call.as_str(),
+        "setTimeout" | "globalThis.setTimeout" | "window.setTimeout"
+    );
+    let kept_in = hit.node.parent().and_then(|p| match p.kind() {
+        "variable_declarator" => p.child_by_field_name("name"),
+        "assignment_expression" => p.child_by_field_name("left"),
+        _ => None,
+    });
+    timer && kept_in.is_some_and(|n| cleared.iter().any(|c| c == text(n, src)))
+}
+
+/// What the file's calls show: whether one sets up fake timers, and the handles `clearTimeout`
+/// clears.
+pub(super) fn setup(root: Node<'_>, src: &[u8]) -> (bool, Vec<String>) {
+    let mut fake = false;
+    let mut cleared = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "call_expression"
+            && let Some(f) = n.child_by_field_name("function")
+        {
+            let name = text(f, src);
+            fake |= name.rsplit('.').next() == Some("useFakeTimers");
+            if matches!(
+                name,
+                "clearTimeout" | "globalThis.clearTimeout" | "window.clearTimeout"
+            ) {
+                cleared.extend(args(n).first().map(|a| text(*a, src).to_owned()));
+            }
+        }
+        stack.extend(children(n));
+    }
+    (fake, cleared)
 }
 
 fn args<'t>(call: Node<'t>) -> Vec<Node<'t>> {

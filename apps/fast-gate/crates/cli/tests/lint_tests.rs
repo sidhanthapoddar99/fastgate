@@ -1,0 +1,80 @@
+//! `fast-gate lint-tests` on a sample project: what it reads, the exit it claims, and its SARIF.
+
+mod common;
+
+use common::{Sample, code, git};
+use std::fs;
+
+const LONG_TEST: &str = "def test_a():\n    x = 1\n";
+
+fn sample() -> Sample {
+    let s = Sample::new();
+    let dir = s.dir.path();
+    fs::create_dir_all(dir.join("tests")).expect("tests");
+    fs::write(dir.join("tests/test_a.py"), LONG_TEST).expect("a");
+    fs::write(dir.join("tests/test_gone.py"), LONG_TEST).expect("gone");
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", "tests"]);
+    git(dir, &["checkout", "-q", "-b", "work"]);
+    s
+}
+
+#[test]
+fn a_deleted_test_file_is_a_change_but_not_a_file_to_read() {
+    let s = sample();
+    fs::remove_file(s.dir.path().join("tests/test_gone.py")).expect("delete");
+    let (doc, out) = s.json(&["lint-tests", "--changed", "main"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    let text = doc.to_string();
+    assert!(!text.contains("FG9010"), "{doc:#}");
+    let (doc, out) = s.json(&["lint-tests"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert!(!doc.to_string().contains("FG9010"), "{doc:#}");
+}
+
+#[test]
+fn a_test_file_that_cannot_be_read_is_not_a_pass() {
+    let s = sample();
+    fs::write(
+        s.dir.path().join("tests/test_a.py"),
+        b"def test_a():\n    x = '\xff'\n",
+    )
+    .expect("bytes");
+    let out = s.run(&["lint-tests"]);
+    assert_eq!(code(&out), 3);
+}
+
+#[test]
+fn problems_come_in_path_order_whatever_the_threads() {
+    let s = sample();
+    for i in 0..40 {
+        let path = s.dir.path().join(format!("tests/test_b{i:02}.py"));
+        fs::write(path, "def test_x(:\n").expect("broken");
+    }
+    let (doc, _) = s.json(&["lint-tests", "--threads", "8"]);
+    let places: Vec<String> = doc["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .filter_map(|d| d["location"]["file"].as_str().map(str::to_owned))
+        .collect();
+    let mut sorted = places.clone();
+    sorted.sort();
+    assert!(places.len() >= 40, "{doc:#}");
+    assert_eq!(places, sorted);
+}
+
+#[test]
+fn a_sarif_log_marks_a_run_that_could_not_finish() {
+    let s = sample();
+    fs::write(s.dir.path().join("tests/test_a.py"), b"\xff\xfe").expect("bytes");
+    let file = s.dir.path().join("out.sarif");
+    let out = s.run(&["lint-tests", "--sarif", file.to_str().expect("utf-8")]);
+    assert_eq!(code(&out), 3);
+    let log: serde_json::Value =
+        serde_json::from_slice(&fs::read(&file).expect("sarif")).expect("json");
+    assert_eq!(
+        log["runs"][0]["invocations"][0]["executionSuccessful"], false,
+        "{log:#}"
+    );
+}

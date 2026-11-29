@@ -1,6 +1,7 @@
 //! Rust: a function with a test attribute (`#[test]`, or any attribute whose path ends in `test`,
 //! such as `#[tokio::test]` and `#[sqlx::test]`, or `#[rstest]` and `#[test_case(..)]`), in any
-//! module; and each module marked `#[cfg(test)]`.
+//! module; and each module compiled only for tests: `#[cfg(test)]`, or an `all(..)` that holds
+//! `test`, such as `#[cfg(all(test, feature = "x"))]`.
 
 use super::{Test, TestModule, children, text};
 use tree_sitter::Node;
@@ -24,16 +25,7 @@ fn walk<'t>(
             "attribute_item" => attributes.push(child),
             "line_comment" | "block_comment" => {}
             "function_item" => {
-                if attributes.iter().any(|a| is_test_attribute(*a, src))
-                    && let Some(body) = child.child_by_field_name("body")
-                {
-                    tests.push(Test {
-                        name: name(child, src),
-                        node: child,
-                        body,
-                        head_row: head(&attributes, child),
-                    });
-                }
+                tests.extend(test_fn(child, &attributes, src));
                 attributes.clear();
             }
             "mod_item" => {
@@ -53,6 +45,19 @@ fn walk<'t>(
             }
         }
     }
+}
+
+/// The function as a test, when one of its attributes marks it as one.
+fn test_fn<'t>(f: Node<'t>, attributes: &[Node<'t>], src: &[u8]) -> Option<Test<'t>> {
+    if !attributes.iter().any(|a| is_test_attribute(*a, src)) {
+        return None;
+    }
+    Some(Test {
+        name: name(f, src),
+        node: f,
+        body: f.child_by_field_name("body")?,
+        head_row: head(attributes, f),
+    })
 }
 
 fn name(node: Node<'_>, src: &[u8]) -> String {
@@ -85,7 +90,39 @@ fn is_cfg_test(item: Node<'_>, src: &[u8]) -> bool {
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
-    whole == "#[cfg(test)]"
+    whole
+        .strip_prefix("#[cfg(")
+        .and_then(|r| r.strip_suffix(")]"))
+        .is_some_and(test_only)
+}
+
+/// Whether a `cfg` predicate holds only when compiling tests: `test`, or `all(..)` with such a part.
+fn test_only(predicate: &str) -> bool {
+    if predicate == "test" {
+        return true;
+    }
+    let Some(inner) = predicate
+        .strip_prefix("all(")
+        .and_then(|r| r.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let mut depth = 0usize;
+    let mut start = 0;
+    let mut parts = Vec::new();
+    for (i, c) in inner.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&inner[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&inner[start..]);
+    parts.into_iter().any(test_only)
 }
 
 #[cfg(test)]
@@ -103,5 +140,18 @@ mod tests {
             names(Lang::Rust, src),
             ["plain", "tokio", "db", "cases", "one"]
         );
+    }
+
+    #[test]
+    fn only_a_cfg_that_needs_test_marks_a_test_module() {
+        for (cfg, is) in [
+            ("test", true),
+            ("all(test, feature = \"x\")", true),
+            ("all(unix, all(test))", true),
+            ("any(test, unix)", false),
+            ("not(test)", false),
+        ] {
+            assert_eq!(super::test_only(&cfg.replace(' ', "")), is, "{cfg}");
+        }
     }
 }

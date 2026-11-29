@@ -95,7 +95,7 @@ pub(super) fn detect<'t>(node: Node<'t>, lang: Lang, src: &[u8]) -> Option<Hit<'
         act: Act::Takes,
         what,
         place: Some(spot),
-        call: callee.to_owned(),
+        call: super::callee_shape(node, src),
         node,
     })
 }

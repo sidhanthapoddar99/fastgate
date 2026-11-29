@@ -77,7 +77,7 @@ pub(super) fn detect<'t>(node: Node<'t>, lang: Lang, src: &[u8]) -> Option<Hit<'
         act,
         what: format!("port {port}"),
         place: None,
-        call: callee.to_owned(),
+        call: super::callee_shape(node, src),
         node,
     })
 }

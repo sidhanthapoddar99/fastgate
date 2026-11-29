@@ -27,6 +27,21 @@ pub struct Test<'t> {
     pub head_row: usize,
 }
 
+impl Test<'_> {
+    /// The last row of the test's signature, where its own code opens: an allow from the head to
+    /// here is on the whole test. Python's body starts at its first statement, which may sit below
+    /// a comment, so the row is the end of whatever comes before the body.
+    pub fn opening_row(&self) -> usize {
+        let start = self.body.start_position().row;
+        // A comment between the signature and the body belongs to the body's first statement.
+        let mut before = self.body.prev_sibling();
+        while let Some(p) = before.filter(|p| crate::measure::is_comment(*p)) {
+            before = p.prev_sibling();
+        }
+        before.map_or(start, |p| p.end_position().row.min(start))
+    }
+}
+
 /// A part of a file that is all test code but not one test: a Rust `#[cfg(test)]` module.
 #[derive(Debug, Clone)]
 pub struct TestModule<'t> {

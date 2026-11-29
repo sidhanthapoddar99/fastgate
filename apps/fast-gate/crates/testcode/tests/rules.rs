@@ -1,7 +1,7 @@
 //! Each rule in each first language: a planted long or branching test is found, and the same test
 //! with an allow comment and a reason is not.
 
-use fast_gate_lint::{Finding, Level};
+use fast_gate_findings::{Finding, Level};
 use fast_gate_testcode::{Enforce, Lang, Policy, check_file};
 
 /// One language's way of writing a test of some lines, and a comment.

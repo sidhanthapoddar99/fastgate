@@ -2,7 +2,7 @@
 //! paths a glob names, the last matching override winning key by key.
 
 use fast_gate_diag::{Diagnostic, codes::lint as code};
-use fast_gate_lint::Level;
+use fast_gate_findings::Level;
 use globset::{Glob, GlobMatcher};
 use serde::{Deserialize, Serialize};
 

@@ -8,12 +8,12 @@ mod home;
 mod layout;
 mod locate;
 mod project;
-mod regular;
+pub mod regular;
 mod status;
 pub mod store;
 mod version;
 
-pub use home::Home;
+pub use home::{Home, entry_dir};
 pub use layout::{Area, CacheShare, Kind, VERSION_FILE};
 pub use locate::{DEFAULT_DIR, DEFAULT_TEXT, HOME_ENV, Located, Source, locate, locate_from};
 pub use project::ProjectId;

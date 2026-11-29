@@ -174,12 +174,12 @@ mod tests {
         ruff.findings.push(finding("b.py", 9, Level::Error, "late"));
         ruff.findings
             .push(finding("a.py", 2, Level::Warning, "soft"));
-        let ruff = ruff.judged();
+        let ruff = ruff.complete().judged();
         let mut mypy = UnitResult::new("api-mypy", "mypy");
         mypy.version = Some("2.4.1".into());
         mypy.findings
             .push(finding("b.py", 1, Level::Error, "early"));
-        let mypy = mypy.judged();
+        let mypy = mypy.complete().judged();
         let tsc = UnitResult::new("web-tsc", "tsc")
             .not_run(Diagnostic::error(&code::TOOL_MISSING, "no tsc"));
         vec![ruff, mypy, tsc]

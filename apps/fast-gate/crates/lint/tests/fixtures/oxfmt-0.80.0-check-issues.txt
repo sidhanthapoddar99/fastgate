@@ -1,0 +1,7 @@
+Checking formatting...
+
+src/a.ts (0ms)
+src/b.ts (0ms)
+
+Format issues found in above 2 files. Run without `--check` to fix.
+Finished in 0ms on 3 files using 32 threads.

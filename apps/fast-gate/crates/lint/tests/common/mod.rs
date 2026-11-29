@@ -1,0 +1,112 @@
+//! A scratch project for a unit's run: files on disk, the list git would give, a stand-in tool
+//! from `tests/fakes/`, and a cache folder, so each test states only its case.
+#![allow(dead_code)]
+
+use fast_gate_lint::{Cache, Ctx, Mode, Tool, Unit, UnitResult, run_all};
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+pub struct Project {
+    pub dir: tempfile::TempDir,
+    pub cache: tempfile::TempDir,
+    /// Every file git would list, relative to the root.
+    pub files: Vec<String>,
+}
+
+pub fn fake(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Ruff => include_str!("../fakes/ruff.sh"),
+        Tool::Oxlint => include_str!("../fakes/oxlint.sh"),
+        Tool::Oxfmt => include_str!("../fakes/oxfmt.sh"),
+        Tool::Mypy => include_str!("../fakes/mypy.sh"),
+        Tool::Tsc => include_str!("../fakes/tsc.sh"),
+    }
+}
+
+impl Project {
+    /// A project whose unit folder is `app`, holding the stand-in for `tool` and `files`.
+    pub fn new(tool: Tool, files: &[(&str, &str)]) -> Self {
+        let p = Self {
+            dir: tempfile::tempdir().expect("temp"),
+            cache: tempfile::tempdir().expect("cache"),
+            files: Vec::new(),
+        };
+        fs::create_dir_all(p.root().join("app")).expect("app");
+        fs::write(p.root().join("app/fake.sh"), fake(tool)).expect("fake");
+        let mut p = p;
+        for (path, text) in files {
+            p.put(path, text);
+        }
+        p
+    }
+
+    pub fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// Writes `path` and lists it as git would.
+    pub fn put(&mut self, path: &str, text: &str) {
+        let file = self.root().join(path);
+        fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+        fs::write(file, text).expect("write");
+        if !self.files.iter().any(|f| f == path) {
+            self.files.push(path.to_owned());
+            self.files.sort();
+        }
+    }
+
+    /// Writes a file in the unit's folder that only the stand-in reads, such as its `state`.
+    pub fn set(&self, name: &str, text: &str) {
+        fs::write(self.root().join("app").join(name), text).expect("write");
+    }
+
+    pub fn calls(&self) -> String {
+        fs::read_to_string(self.root().join("app/calls.log")).unwrap_or_default()
+    }
+
+    pub fn clear_calls(&self) {
+        let _ = fs::remove_file(self.root().join("app/calls.log"));
+    }
+
+    pub fn unit(&self, tool: Tool, paths: &[&str], args: &[&str]) -> Unit {
+        let version = match tool {
+            Tool::Ruff => "0.17.6",
+            Tool::Mypy => "2.4.1",
+            Tool::Oxlint => "1.95.0",
+            Tool::Oxfmt => "0.80.0",
+            Tool::Tsc => "7.0.2",
+        };
+        Unit {
+            name: format!("app-{}", tool.name()),
+            tool,
+            root: "app".into(),
+            paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+            launcher: vec!["sh".into(), "fake.sh".into()],
+            version: version.into(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+        }
+    }
+
+    pub fn run(&self, unit: &Unit) -> UnitResult {
+        self.run_with(unit, Mode::Check, 4)
+    }
+
+    pub fn run_with(&self, unit: &Unit, mode: Mode, cores: usize) -> UnitResult {
+        let cache = Cache::new(self.cache.path().to_path_buf());
+        let ctx = Ctx {
+            root: self.root(),
+            project_files: &self.files,
+            cache: Some(&cache),
+            mode,
+            threads: cores,
+            limit: Duration::from_secs(30),
+        };
+        run_all(std::slice::from_ref(unit), ctx, cores).remove(0)
+    }
+}
+
+/// The ids of a result's problems, in order.
+pub fn codes(r: &UnitResult) -> Vec<&str> {
+    r.problems.iter().map(|d| d.code.id).collect()
+}

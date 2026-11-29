@@ -180,7 +180,7 @@ fn every_shared_state_rule_warns_and_an_allow_with_a_reason_silences_it() {
                TcpListener::bind(\"127.0.0.1:8420\").unwrap();\n    TcpListener::bind(\"127.0.0.1:8421\").unwrap();\n}\n";
     let checked = check_file("tests/a.rs", Lang::Rust, src, &Policy::default()).expect("parsed");
     let found: Vec<_> = checked.findings.iter().map(|f| (f.line, f.level)).collect();
-    assert_eq!(found, [(Some(5), fast_gate_lint::Level::Warning)]);
+    assert_eq!(found, [(Some(5), fast_gate_findings::Level::Warning)]);
 }
 
 #[test]

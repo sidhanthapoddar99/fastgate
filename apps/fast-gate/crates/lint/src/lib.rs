@@ -1,29 +1,25 @@
 //! Lint, format and typecheck units: each runs a project's own tool at the version it pins, from
-//! its folder, over its files, and reads the tool's report into one format.
+//! its folder, over the files the tool itself would check, and reads the tool's report into one
+//! format.
 //!
-//! fast-gate never checks code itself. It chooses the files, answers unchanged ones from a cache
-//! shared by every worktree, runs the tools side by side within a core budget, and reports one
-//! shape of finding. A tool that could not run, or whose report could not be read, leaves its unit
-//! not run, never passed.
+//! fast-gate never checks code itself. It resolves what the tool reads, answers from a cache shared
+//! by every worktree only what it can prove unchanged, runs the tools side by side within a core
+//! budget, and reports one shape of finding. A unit passes only on positive evidence that its tool
+//! checked all of it; a tool that could not run, or whose report could not be read whole, leaves
+//! its unit not run, never passed.
 
-pub mod cache;
 pub mod engine;
-pub mod files;
-pub mod finding;
+pub mod inputs;
 pub mod parse;
 mod process;
-pub mod report;
-pub mod result;
 pub mod run;
-pub mod sarif;
 pub mod tool;
 pub mod unit;
 
-pub use cache::Cache;
 pub use engine::run_all;
-pub use finding::{Finding, Fix, Level};
-pub use report::Summary;
-pub use result::{Status, UnitResult};
+pub use fast_gate_findings::{Cache, Finding, Fix, Level, Status, Summary, UnitResult};
+pub use fast_gate_findings::{cache, finding, report, result, sarif};
+pub use process::stop_all;
 pub use run::Ctx;
-pub use tool::{Mode, Scope, Tool};
+pub use tool::{Mode, Tool};
 pub use unit::Unit;

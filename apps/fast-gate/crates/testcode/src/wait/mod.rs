@@ -67,19 +67,31 @@ struct Ctx<'s> {
     lang: Lang,
     src: &'s [u8],
     fake_timers: bool,
-    /// The file clears a timer, so a `setTimeout` it keeps may be a watchdog.
-    clears_timers: bool,
+    /// The handles a `clearTimeout` call clears, so a `setTimeout` kept in one may be a watchdog.
+    cleared: Vec<String>,
     timers: Timers,
 }
 
 /// Every wait in `scopes`, the parts of the file that are test code.
 pub fn find(lang: Lang, src: &[u8], scopes: &[Node<'_>], tests: &[Test<'_>]) -> Vec<Wait> {
     let whole = std::str::from_utf8(src).unwrap_or("");
+    let root = scopes.first().map(|s| {
+        let mut at = *s;
+        while let Some(up) = at.parent() {
+            at = up;
+        }
+        at
+    });
+    let js = matches!(lang, Lang::TypeScript | Lang::Tsx | Lang::JavaScript);
+    let (fake_timers, cleared) = root
+        .filter(|_| js)
+        .map(|r| js::setup(r, src))
+        .unwrap_or_default();
     let ctx = Ctx {
         lang,
         src,
-        fake_timers: whole.contains("useFakeTimers("),
-        clears_timers: whole.contains("clearTimeout("),
+        fake_timers,
+        cleared,
         timers: Timers::of(whole),
     };
     let mut hits = Vec::new();
@@ -97,7 +109,7 @@ fn walk<'t>(node: Node<'t>, ctx: &Ctx<'_>, out: &mut Vec<Hit<'t>>) {
         Lang::Rust => rust::detect(node, ctx.src),
         Lang::Python => python::detect(node, ctx.src),
         Lang::TypeScript | Lang::Tsx | Lang::JavaScript => js::detect(node, ctx.src, ctx.timers)
-            .filter(|h| !(ctx.clears_timers && js::kept(h.node))),
+            .filter(|h| !js::watchdog(h, ctx.src, &ctx.cleared)),
     };
     out.extend(found);
     out.extend(pg_sleeps(node, ctx.src));
@@ -154,7 +166,7 @@ fn place(hit: Hit<'_>, ctx: &Ctx<'_>, tests: &[Test<'_>]) -> Wait {
         faked,
         instead: hit.instead,
         row: at.row,
-        test_rows: test.map(|t| (t.head_row, t.body.start_position().row)),
+        test_rows: test.map(|t| (t.head_row, t.opening_row())),
     }
 }
 

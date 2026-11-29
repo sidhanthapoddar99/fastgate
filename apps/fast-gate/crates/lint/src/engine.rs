@@ -1,24 +1,21 @@
-//! Runs many units at once within a core budget, and gives each tool with a thread flag its share.
+//! Runs many units at once within a core budget, and holds each tool to its share.
 //!
-//! Until the machine's queue gives a lease, the budget is the cores the caller names. A unit whose
-//! tool has no thread flag counts as the whole budget, as each tool's [`crate::Tool::cores`] says,
-//! so such units run one at a time beside nothing heavier.
+//! Until the machine's queue gives a lease, the budget is the cores the caller names. Each unit
+//! takes an equal share, and its tool is told to use no more; mypy, which checks on one thread,
+//! takes one core.
 
 use crate::result::UnitResult;
 use crate::run::{Ctx, run};
+use crate::tool::Tool;
 use crate::unit::Unit;
 use std::sync::{Condvar, Mutex};
 
-/// Every unit's result, in the order of `units`. `ctx.threads` is ignored: each tool's thread
-/// share comes from `cores`.
+/// Every unit's result, in the order of `units`. `ctx.threads` is ignored: each tool's share comes
+/// from `cores`.
 pub fn run_all(units: &[Unit], ctx: Ctx<'_>, cores: usize) -> Vec<UnitResult> {
     let cores = cores.max(1);
     let lanes = units.len().clamp(1, cores);
     let share = (cores / lanes).max(1);
-    let ctx = Ctx {
-        threads: share,
-        ..ctx
-    };
     let next = Mutex::new(0usize);
     let budget = Budget::new(cores);
     let results: Mutex<Vec<Option<UnitResult>>> = Mutex::new(vec![None; units.len()]);
@@ -26,9 +23,15 @@ pub fn run_all(units: &[Unit], ctx: Ctx<'_>, cores: usize) -> Vec<UnitResult> {
         for _ in 0..lanes {
             s.spawn(|| {
                 while let Some(i) = take(&next, units.len()) {
-                    let need = units[i].tool.cores(share).min(cores);
+                    let need = need(units[i].tool, share);
                     budget.acquire(need);
-                    let r = run(&units[i], ctx);
+                    let r = run(
+                        &units[i],
+                        Ctx {
+                            threads: need,
+                            ..ctx
+                        },
+                    );
                     budget.release(need);
                     if let Ok(mut all) = results.lock() {
                         all[i] = Some(r);
@@ -44,6 +47,11 @@ pub fn run_all(units: &[Unit], ctx: Ctx<'_>, cores: usize) -> Vec<UnitResult> {
         .zip(units)
         .map(|(r, u)| r.unwrap_or_else(|| lost(u)))
         .collect()
+}
+
+/// The cores a unit's tool uses: its share, or one for a tool that checks on one thread.
+fn need(tool: Tool, share: usize) -> usize {
+    if tool == Tool::Mypy { 1 } else { share }
 }
 
 /// The cores not yet taken. A unit waits until its tool's cores are free.

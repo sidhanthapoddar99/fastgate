@@ -63,9 +63,19 @@ fn rust(node: Node<'_>, src: &[u8]) -> bool {
     }
 }
 
+/// A macro's tokens: literals and the brackets and commas between them, and a minus sign right
+/// before a number. Any other token, such as an operator or a name, may compute something.
 fn token_tree(node: Node<'_>) -> bool {
-    values(node).all(|c| match c.kind() {
-        "token_tree" => token_tree(c),
+    let tokens: Vec<Node<'_>> = children(node)
+        .into_iter()
+        .filter(|c| !crate::measure::is_comment(*c))
+        .collect();
+    tokens.iter().enumerate().all(|(i, c)| match c.kind() {
+        "token_tree" => token_tree(*c),
+        "-" => tokens
+            .get(i + 1)
+            .is_some_and(|n| RUST_NUMBERS.contains(&n.kind())),
+        "," | ";" | "(" | ")" | "[" | "]" | "{" | "}" => true,
         k => {
             RUST_NUMBERS.contains(&k)
                 || matches!(

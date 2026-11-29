@@ -108,7 +108,7 @@ fn place(hit: Hit<'_>, lang: Lang, tests: &[Test<'_>]) -> Share {
         column: one(at.column),
         test: test.map(|t| t.name.clone()),
         row: at.row,
-        test_rows: test.map(|t| (t.head_row, t.body.start_position().row)),
+        test_rows: test.map(|t| (t.head_row, t.opening_row())),
     }
 }
 
@@ -139,6 +139,41 @@ fn call_parts<'t, 's>(node: Node<'t>, src: &'s [u8]) -> Option<(&'s str, Node<'t
         _ => return None,
     };
     Some((text(callee, src), node.child_by_field_name("arguments")?))
+}
+
+/// A call's callee as a finding names it, with each argument list in its chain written `(..)`, so a
+/// message never quotes a value passed on the way, such as a token given to a client factory.
+fn callee_shape(call: Node<'_>, src: &[u8]) -> String {
+    let callee = call
+        .child_by_field_name("function")
+        .or_else(|| call.child_by_field_name("constructor"));
+    callee.map_or_else(String::new, |c| shape(c, src))
+}
+
+fn shape(node: Node<'_>, src: &[u8]) -> String {
+    match node.kind() {
+        "call_expression" | "call" => {
+            let callee = node
+                .child_by_field_name("function")
+                .map_or_else(String::new, |f| shape(f, src));
+            format!("{callee}(..)")
+        }
+        "member_expression" | "attribute" | "field_expression" => {
+            let object = node
+                .child_by_field_name("object")
+                .or_else(|| node.child_by_field_name("value"));
+            let field = node
+                .child_by_field_name("property")
+                .or_else(|| node.child_by_field_name("attribute"))
+                .or_else(|| node.child_by_field_name("field"));
+            let object = object.map_or_else(String::new, |o| shape(o, src));
+            format!("{object}.{}", field.map_or("", |f| text(f, src)))
+        }
+        "identifier" | "scoped_identifier" | "property_identifier" | "this" | "self" => {
+            text(node, src).to_owned()
+        }
+        _ => "..".to_owned(),
+    }
 }
 
 /// The named arguments of an argument list, in order.
@@ -177,5 +212,21 @@ impl Share {
     /// The finding's message: what collides, why, and the fix.
     pub fn message(&self) -> String {
         advice::message(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_callee_is_named_without_its_arguments() {
+        let src = "make(token=\"x\").connect((\"h\", 1))\n";
+        let tree = Lang::Python.parse(src).expect("tree");
+        let call = under(tree.root_node())
+            .into_iter()
+            .find(|n| n.kind() == "call")
+            .expect("call");
+        assert_eq!(callee_shape(call, src.as_bytes()), "make(..).connect");
     }
 }

@@ -9,7 +9,7 @@ use crate::measure::{Lines, code_rows};
 use crate::policy::{ALLOW, Policy, Rule};
 use crate::shared::{self, Share};
 use crate::wait::{self, Wait};
-use fast_gate_lint::{Finding, Fix, Level};
+use fast_gate_findings::{Finding, Fix, Level};
 use tree_sitter::Node;
 
 /// One test, measured.
@@ -41,6 +41,7 @@ pub fn check_file(path: &str, lang: Lang, text: &str, policy: &Policy) -> Result
     let tree = lang.parse(text)?;
     let src = text.as_bytes();
     let root = tree.root_node();
+    within_depth(root)?;
     // A helper the runner does not collect holds no test, whatever its functions are named.
     let (tests, modules) = if lang.may_hold_tests(path) {
         find(lang, &tree, src)
@@ -62,39 +63,43 @@ pub fn check_file(path: &str, lang: Lang, text: &str, policy: &Policy) -> Result
         file.judge_test(test, &measured, &mut out.findings);
         out.tests.push(measured);
     }
-    let parts: Vec<Part<'_>> = if lang.whole_file_is_tests(path) {
+    for part in &parts(lang, path, root, &tests, &modules) {
+        file.judge_part(part, lang, src, &mut out.findings);
+    }
+    let code = test_code(lang, path, root, &tests, &modules);
+    out.waits = wait::find(lang, src, &code, &tests);
+    out.shares = shared::find(lang, path, src, &code, &tests);
+    file.judge_found(&mut out);
+    Ok(out)
+}
+
+/// The stretches measured whole: the file, when all of it is tests and it holds one, or each test
+/// module.
+fn parts<'t>(
+    lang: Lang,
+    path: &str,
+    root: Node<'t>,
+    tests: &[Test<'t>],
+    modules: &[TestModule<'t>],
+) -> Vec<Part<'t>> {
+    if lang.whole_file_is_tests(path) {
         let whole = Part {
             what: "test file".to_owned(),
             node: root,
             head: 0,
             body: first_code_row(root),
         };
-        (!tests.is_empty()).then_some(whole).into_iter().collect()
-    } else {
-        modules
-            .iter()
-            .map(|m| Part {
-                what: format!("test module `{}`", m.name),
-                node: m.node,
-                head: m.head_row,
-                body: m.node.start_position().row,
-            })
-            .collect()
-    };
-    for part in &parts {
-        file.judge_part(part, lang, src, &mut out.findings);
+        return (!tests.is_empty()).then_some(whole).into_iter().collect();
     }
-    let code = test_code(lang, path, root, &tests, &modules);
-    out.waits = wait::find(lang, src, &code, &tests);
-    for w in &out.waits {
-        file.judge_wait(w, &mut out.findings);
-    }
-    out.shares = shared::find(lang, path, src, &code, &tests);
-    for s in &out.shares {
-        file.judge_share(s, &mut out.findings);
-    }
-    file.judge_allows(&mut out.findings);
-    Ok(out)
+    modules
+        .iter()
+        .map(|m| Part {
+            what: format!("test module `{}`", m.name),
+            node: m.node,
+            head: m.head_row,
+            body: m.node.start_position().row,
+        })
+        .collect()
 }
 
 /// The parts of the file that are test code: all of it, or its test modules and the tests
@@ -111,11 +116,48 @@ fn test_code<'t>(
     }
     let inside =
         |n: Node<'_>, m: Node<'_>| m.start_byte() <= n.start_byte() && n.end_byte() <= m.end_byte();
+    // A test module inside another is scanned with the outer one, so nothing is read twice.
+    let outer = modules
+        .iter()
+        .filter(|m| {
+            !modules
+                .iter()
+                .any(|o| o.node != m.node && inside(m.node, o.node))
+        })
+        .map(|m| m.node);
     let loose = tests
         .iter()
         .filter(|t| !modules.iter().any(|m| inside(t.node, m.node)))
         .map(|t| t.node);
-    modules.iter().map(|m| m.node).chain(loose).collect()
+    outer.chain(loose).collect()
+}
+
+/// The deepest a syntax tree may nest. The walks over it recurse, so a deeper tree, which no
+/// person writes, is refused rather than allowed to exhaust the stack.
+const MAX_DEPTH: usize = 1_000;
+
+/// `Err` when the tree nests deeper than [`MAX_DEPTH`], found without recursion.
+fn within_depth(root: Node<'_>) -> Result<(), String> {
+    let mut cursor = root.walk();
+    let mut depth = 0usize;
+    loop {
+        if depth > MAX_DEPTH {
+            let row = cursor.node().start_position().row + 1;
+            return Err(format!(
+                "its syntax tree nests deeper than {MAX_DEPTH} levels at line {row}, too deep to measure"
+            ));
+        }
+        if cursor.goto_first_child() {
+            depth += 1;
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return Ok(());
+            }
+            depth -= 1;
+        }
+    }
 }
 
 fn measure(test: &Test<'_>, lang: Lang, src: &[u8]) -> Measured {
@@ -179,6 +221,17 @@ impl Place<'_> {
         f
     }
 
+    /// The findings of the waits and shared state found, and of the allow comments.
+    fn judge_found(&self, out: &mut Checked) {
+        for w in &out.waits {
+            self.judge_wait(w, &mut out.findings);
+        }
+        for s in &out.shares {
+            self.judge_share(s, &mut out.findings);
+        }
+        self.judge_allows(&mut out.findings);
+    }
+
     /// A use of shared state, unless allowed on its line or its test.
     fn judge_share(&self, s: &Share, out: &mut Vec<Finding>) {
         let on_test = s
@@ -209,7 +262,7 @@ impl Place<'_> {
     }
 
     fn judge_test(&self, test: &Test<'_>, m: &Measured, out: &mut Vec<Finding>) {
-        let (head, body) = (test.head_row, test.body.start_position().row);
+        let (head, body) = (test.head_row, test.opening_row());
         let limit = self.policy.test_length as usize;
         if m.lines.steps > limit
             && let Some(level) = self.level(Rule::TestLength, head, body)

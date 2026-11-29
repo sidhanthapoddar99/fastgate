@@ -178,8 +178,9 @@ fn claim(dir: &Path, project: &ProjectId) -> fast_gate_diag::Result<Written> {
 }
 
 /// A folder below the root: created when missing, and refused when it is a link or not a folder,
-/// because a link could point into another owner's folder or out of the home.
-fn entry_dir(dir: &Path) -> fast_gate_diag::Result<Written> {
+/// because a link could point into another owner's folder or out of the home. Every owner creates
+/// its own folders below its area through this, at every level.
+pub fn entry_dir(dir: &Path) -> fast_gate_diag::Result<Written> {
     match std::fs::symlink_metadata(dir) {
         Ok(m) if m.file_type().is_symlink() => Err(fault::wrong_kind(
             dir,

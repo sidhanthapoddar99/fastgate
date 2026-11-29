@@ -7,9 +7,9 @@ use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec}
 use crate::selection;
 use clap::{Arg, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, ExitClass, codes::cli as cli_code, codes::lint as code};
-use fast_gate_lint::{Summary, report, sarif};
+use fast_gate_findings::{Summary, report, sarif};
 use fast_gate_testcode::{Settings, run};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const SPEC: Spec = Spec {
     name: "lint-tests",
@@ -37,7 +37,7 @@ pub const SPEC: Spec = Spec {
             (0, "no finding fails: every rule passed or only warned"),
             (1, "a rule set to fail found a test over its limit"),
             (2, "a config error, an unknown ref, or no merge base"),
-            (3, "git failed, or a test file could not be read whole while a rule that applies to it fails"),
+            (3, "git failed, a test file could not be read, one could not be read whole while a rule that applies to it fails, or the SARIF log could not be written"),
         ],
         schema: Some(include_str!("../../../../schemas/commands/lint-tests.json")),
         env: None,
@@ -45,27 +45,28 @@ pub const SPEC: Spec = Spec {
     env: CONFIG_VARS,
 };
 
+/// The command's long help: what each rule finds and its default limit.
+const ABOUT: &str = "Find each test by its language's own marks (Rust test attributes, pytest's test \
+    functions and Test classes, bun's and vitest's test and it calls) and check its \
+    rules: test-length, a test's lines of code with literal data apart (40); \
+    test-file-length, a test file's or a Rust test module's lines of code (500); \
+    test-logic, a test's cyclomatic (10) and cognitive (15) complexity; test-sleep, a \
+    fixed sleep in test code; test-real-clock, an assertion that real time passed. Each \
+    wait finding names the fake clock or the wait to use instead, and a wait a fake \
+    clock in force already makes free is not reported. Four rules find state that \
+    breaks parallel runs and many worktrees: test-fixed-port, a literal port bound or \
+    connected to; test-shared-path, a file written at a fixed path outside a temporary \
+    folder; test-global-env, an environment change nothing restores; \
+    test-shared-database, a fixed database name on a shared server. Each rule warns; a \
+    project may set test-length or test-file-length to fail, while the heuristics, \
+    test-logic, test-sleep, test-real-clock and the four shared-state rules, warn at \
+    most. A comment `fast-gate: allow <rule> -- <reason>` on a test, or on the line \
+    above a finding, allows it. Reads only: no test is changed.";
+
 fn command() -> Command {
     Command::new("lint-tests")
         .about("Find tests that are too long, hold too much logic, wait on the real clock, or share state")
-        .long_about(
-            "Find each test by its language's own marks (Rust test attributes, pytest's test \
-             functions and Test classes, bun's and vitest's test and it calls) and check its \
-             rules: test-length, a test's lines of code with literal data apart (40); \
-             test-file-length, a test file's or a Rust test module's lines of code (500); \
-             test-logic, a test's cyclomatic (10) and cognitive (15) complexity; test-sleep, a \
-             fixed sleep in test code; test-real-clock, an assertion that real time passed. Each \
-             wait finding names the fake clock or the wait to use instead, and a wait a fake \
-             clock in force already makes free is not reported. Four rules find state that \
-             breaks parallel runs and many worktrees: test-fixed-port, a literal port bound or \
-             connected to; test-shared-path, a file written at a fixed path outside a temporary \
-             folder; test-global-env, an environment change nothing restores; \
-             test-shared-database, a fixed database name on a shared server. Each rule warns; a \
-             project may set test-length or test-file-length to fail, while the heuristics, \
-             test-logic, test-sleep, test-real-clock and the four shared-state rules, warn at \
-             most. A comment `fast-gate: allow <rule> -- <reason>` on a test, or on the line \
-             above a finding, allows it. Reads only: no test is changed.",
-        )
+        .long_about(ABOUT)
         .arg(
             Arg::new("changed")
                 .long("changed")
@@ -95,7 +96,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (files, base) = match m.get_one::<String>("changed") {
         Some(reference) => {
             let changed = repo.changed(reference, |_| false)?;
-            (changed.paths, Some(changed.base))
+            (repo.on_disk(changed.paths), Some(changed.base))
         }
         None => (repo.files()?, None),
     };
@@ -115,7 +116,17 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     if let Some(file) = m.get_one::<PathBuf>("sarif") {
         write_sarif(file, &results)?;
     }
-    let summary = Summary::of(&results);
+    Ok(outcome(&results)
+        .field("root", &loaded.root)
+        .field("base", base)
+        .diagnostics(loaded.warnings.clone())
+        .diagnostics(report::problems(&results)))
+}
+
+/// The run's text, summary and exit: failed on an error finding, could not run on a stopping
+/// problem.
+fn outcome(results: &[fast_gate_findings::UnitResult]) -> Outcome {
+    let summary = Summary::of(results);
     let exit = match summary.exit() {
         None => Exit::Passed,
         Some(ExitClass::Failed) => Exit::Failed,
@@ -127,24 +138,21 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             format!("{} finding(s) of a rule set to fail", summary.errors),
         )
     });
-    Ok(Outcome::new()
-        .text(report::text(&results, "lint-tests"))
-        .field("root", &loaded.root)
-        .field("base", base)
+    Outcome::new()
+        .text(report::text(results, "lint-tests"))
         .field("summary", summary)
-        .field("units", &results)
+        .field("units", results)
         .exit(exit)
-        .diagnostics(loaded.warnings.clone())
-        .diagnostics(report::problems(&results))
-        .diagnostics(failed))
+        .diagnostics(failed)
 }
 
-fn write_sarif(file: &PathBuf, results: &[fast_gate_lint::UnitResult]) -> Result<(), Failure> {
-    let text = serde_json::to_string_pretty(&sarif::log(results)).unwrap_or_default();
-    std::fs::write(file, text).map_err(|e| {
-        Failure::from(Diagnostic::error(
-            &cli_code::USAGE,
-            format!("--sarif {} could not be written: {e}", file.display()),
-        ))
-    })
+/// Writes the log whole or not at all, so a reader never takes part of one for the run.
+fn write_sarif(file: &Path, results: &[fast_gate_findings::UnitResult]) -> Result<(), Failure> {
+    let failed = |why: String| {
+        let cause = format!("--sarif {} could not be written: {why}", file.display());
+        Failure::from(Diagnostic::error(&cli_code::OUTPUT, cause))
+    };
+    let text = serde_json::to_vec_pretty(&sarif::log(results)).map_err(|e| failed(e.to_string()))?;
+    let _ = fast_gate_home::atomic::write(file, &text).map_err(|d| failed(d.cause.clone()))?;
+    Ok(())
 }

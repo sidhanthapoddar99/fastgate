@@ -1,87 +1,119 @@
-//! Each file's findings, kept under the home's `cache/<project>/lint/` and shared by every worktree
-//! of the project. An entry's key holds everything the findings depend on for a tool whose rules
-//! read one file at a time: the file's path and content, the tool, its version, the arguments, and
-//! every config file the tool reads. A change to any of them is a new key, so an entry is never
-//! stale; it is only unused. A damaged entry is never trusted: the file is checked again.
+//! Findings kept under an owner's folder of the home's `cache/<project>/`, shared by every worktree
+//! of the project, under a [`Digest`] of what they were computed from.
+//!
+//! An entry is as good as its key: the caller builds the key from every input the findings depend
+//! on, and an input left out of the key can serve a stale answer, so a caller that cannot name all
+//! of them keeps nothing. The cache itself only stores and loads: each folder below the owner's is
+//! made and checked as the home makes its own, never through a link, and an entry is read as a
+//! bounded regular file, so a link, a pipe or a huge file there is a miss, never followed, waited on
+//! or loaded. A damaged entry is a miss too. Nothing prunes entries yet; an unused one only takes
+//! space.
 
 use crate::finding::Finding;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
+use fast_gate_home::regular;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 
 /// The format of an entry. A new format is a new folder, so an older fast-gate never misreads one.
 const FORMAT: &str = "v1";
 
-/// The cache folder of one project.
+/// The longest entry read back; a longer file is not one fast-gate wrote.
+const MAX_ENTRY: usize = 16 * 1024 * 1024;
+
+/// One owner's cache folder for one project.
 #[derive(Debug, Clone)]
 pub struct Cache {
     dir: PathBuf,
 }
 
-/// What every file's key in one unit shares.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnitKey(String);
+/// A SHA-256 digest as 64 lowercase hex digits: the only key an entry is stored under.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Digest(String);
 
 #[derive(Serialize, Deserialize)]
 struct Entry {
     findings: Vec<Finding>,
 }
 
-impl Cache {
-    pub fn new(dir: PathBuf) -> Self {
-        Self {
-            dir: dir.join(FORMAT),
-        }
+impl Digest {
+    /// `text` as a digest, or `None` when it is not 64 lowercase hex digits.
+    pub fn parse(text: &str) -> Option<Self> {
+        let hex = text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        hex.then(|| Self(text.to_owned()))
     }
 
-    /// The findings kept for `key`, or `None` when there is no entry or it cannot be read.
-    pub fn get(&self, key: &str) -> Option<Vec<Finding>> {
-        let bytes = std::fs::read(self.path(key)).ok()?;
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for Digest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Cache {
+    /// The cache in `dir`, an owner's folder the home made, such as `cache/<project>/lint`.
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// The findings kept for `key`, or `None` when there is no usable entry.
+    pub fn get(&self, key: &Digest) -> Option<Vec<Finding>> {
+        let bytes = regular::read(&self.path(key), MAX_ENTRY).ok()??;
         serde_json::from_slice::<Entry>(&bytes)
             .ok()
             .map(|e| e.findings)
     }
 
-    /// Keeps `findings` for `key`. A failed write is a warning: the next run checks the file again.
-    pub fn put(&self, key: &str, findings: &[Finding]) -> fast_gate_diag::Result<()> {
+    /// Keeps `findings` for `key`. A failed write is a warning: the next run checks again.
+    pub fn put(&self, key: &Digest, findings: &[Finding]) -> fast_gate_diag::Result<()> {
         let path = self.path(key);
-        let bytes = serde_json::to_vec(&Entry {
+        let entry = Entry {
             findings: findings.to_vec(),
-        })
-        .map_err(|e| warning(&path, &e.to_string()))?;
-        let parent = path.parent().unwrap_or(&self.dir);
-        std::fs::create_dir_all(parent).map_err(|e| warning(parent, &e.to_string()))?;
+        };
+        let bytes = serde_json::to_vec(&entry).map_err(|e| warning(&path, &e.to_string()))?;
+        let shard = self.folders(key)?;
         // Renamed into place, so a reader never sees part of an entry. Not flushed to disk: an
-        // entry lost in a power cut is only a miss, and a flush per file would make a cold run of
-        // thousands of files wait on the disk.
+        // entry lost in a power cut is only a miss, and a flush per entry would make a cold run
+        // wait on the disk.
         let mut temp = tempfile::Builder::new()
             .prefix(&fast_gate_home::atomic::temp_prefix())
-            .tempfile_in(parent)
-            .map_err(|e| warning(parent, &e.to_string()))?;
+            .tempfile_in(&shard)
+            .map_err(|e| warning(&shard, &e.to_string()))?;
         std::io::Write::write_all(&mut temp, &bytes).map_err(|e| warning(&path, &e.to_string()))?;
         temp.persist(&path)
             .map(|_| ())
             .map_err(|e| warning(&path, &e.error.to_string()))
     }
 
-    fn path(&self, key: &str) -> PathBuf {
-        self.dir.join(&key[..2]).join(&key[2..])
+    /// The format folder and the key's shard folder, each made or checked as the home does.
+    fn folders(&self, key: &Digest) -> fast_gate_diag::Result<PathBuf> {
+        let format = self.dir.join(FORMAT);
+        let shard = format.join(&key.0[..2]);
+        for dir in [&format, &shard] {
+            let _ = fast_gate_home::entry_dir(dir).map_err(|d| warning(dir, &d.cause))?;
+        }
+        Ok(shard)
+    }
+
+    fn path(&self, key: &Digest) -> PathBuf {
+        self.dir.join(FORMAT).join(&key.0[..2]).join(&key.0[2..])
     }
 }
 
 fn warning(path: &Path, cause: &str) -> Box<Diagnostic> {
     Box::new(Diagnostic::warning(
         &code::CACHE,
-        format!(
-            "a lint result could not be kept in {}: {cause}",
-            path.display()
-        ),
+        format!("a result could not be kept in {}: {cause}", path.display()),
     ))
 }
 
-/// Builds a key from labelled parts, each length-prefixed so two parts never run together.
-#[derive(Default)]
+/// Builds a digest from labelled parts, each length-prefixed so two parts never run together.
+#[derive(Default, Clone)]
 pub struct KeyBuilder(Sha256);
 
 impl KeyBuilder {
@@ -93,47 +125,20 @@ impl KeyBuilder {
         self
     }
 
-    pub fn finish(self) -> String {
-        hex(&self.0.finalize())
+    pub fn finish(self) -> Digest {
+        Digest(
+            self.0
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+        )
     }
 }
 
-impl UnitKey {
-    /// The shared part of a unit's keys. `config` holds each config file's project path and
-    /// content, or `None` for a file that could not be read.
-    pub fn new(
-        tool: &str,
-        version: &str,
-        arguments: &[String],
-        config: &[(String, Option<Vec<u8>>)],
-    ) -> Option<Self> {
-        let mut b = KeyBuilder::default()
-            .part("format", FORMAT.as_bytes())
-            .part("tool", tool.as_bytes())
-            .part("version", version.as_bytes());
-        for a in arguments {
-            b = b.part("arg", a.as_bytes());
-        }
-        for (path, content) in config {
-            b = b
-                .part("config", path.as_bytes())
-                .part("content", content.as_deref()?);
-        }
-        Some(Self(b.finish()))
-    }
-
-    /// One file's key: the unit's, the file's project path and its content.
-    pub fn file(&self, path: &str, content: &[u8]) -> String {
-        KeyBuilder::default()
-            .part("unit", self.0.as_bytes())
-            .part("path", path.as_bytes())
-            .part("content", content)
-            .finish()
-    }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+/// The digest of `bytes` alone.
+pub fn digest(bytes: &[u8]) -> Digest {
+    KeyBuilder::default().part("bytes", bytes).finish()
 }
 
 #[cfg(test)]
@@ -141,43 +146,27 @@ mod tests {
     use super::*;
     use crate::finding::Level;
 
-    fn key(version: &str, config: &[u8]) -> UnitKey {
-        UnitKey::new(
-            "ruff",
-            version,
-            &["check".into()],
-            &[("pyproject.toml".into(), Some(config.to_vec()))],
-        )
-        .expect("key")
+    fn key(parts: &[(&str, &[u8])]) -> Digest {
+        parts
+            .iter()
+            .fold(KeyBuilder::default(), |b, (l, v)| b.part(l, v))
+            .finish()
     }
 
     #[test]
-    fn every_input_changes_the_key() {
-        let base = key("1", b"a").file("x.py", b"print()");
-        assert_eq!(base, key("1", b"a").file("x.py", b"print()"));
-        assert_ne!(base, key("2", b"a").file("x.py", b"print()"));
-        assert_ne!(base, key("1", b"b").file("x.py", b"print()"));
-        assert_ne!(base, key("1", b"a").file("y.py", b"print()"));
-        assert_ne!(base, key("1", b"a").file("x.py", b"print(1)"));
-        let moved = UnitKey::new(
-            "ruff",
-            "1",
-            &["check".into()],
-            &[("apps/pyproject.toml".into(), Some(b"a".to_vec()))],
-        );
-        assert_ne!(base, moved.expect("key").file("x.py", b"print()"));
-    }
-
-    #[test]
-    fn an_unreadable_config_gives_no_key() {
-        assert!(UnitKey::new("ruff", "1", &[], &[("p".into(), None)]).is_none());
+    fn parts_never_run_together() {
+        assert_ne!(key(&[("a", b"bc")]), key(&[("ab", b"c")]));
+        assert_ne!(key(&[("a", b"b"), ("c", b"")]), key(&[("a", b"bc")]));
+        assert_eq!(key(&[("a", b"b")]), key(&[("a", b"b")]));
+        assert!(Digest::parse(key(&[]).as_str()).is_some());
+        assert!(Digest::parse("ab").is_none() && Digest::parse(&"G".repeat(64)).is_none());
     }
 
     #[test]
     fn an_entry_round_trips_and_a_damaged_one_is_a_miss() {
         let dir = tempfile::tempdir().expect("temp");
         let cache = Cache::new(dir.path().to_path_buf());
-        let k = key("1", b"a").file("x.py", b"");
+        let k = key(&[("x", b"")]);
         assert_eq!(cache.get(&k), None);
         let found = vec![Finding::new(Level::Error, "m")];
         cache.put(&k, &found).expect("put");

@@ -1,4 +1,9 @@
 //! What one unit's run produced: its status, its findings and how much of it the cache answered.
+//!
+//! [`UnitResult::judged`] is the one place that decides a unit's status, and it decides "passed"
+//! only on positive evidence: the checker recorded with [`UnitResult::complete`] that it checked
+//! every file of the unit and read its whole report. A result starts as not run, so a path that
+//! forgets to record its evidence can never pass.
 
 use crate::finding::{Finding, Level};
 use fast_gate_diag::{Diagnostic, ExitClass, Severity};
@@ -8,11 +13,11 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
-    /// The tool ran on every file and reported no error.
+    /// The checker ran on every file and reported no error.
     Passed,
-    /// The tool reported at least one error.
+    /// The checker reported at least one error.
     Failed,
-    /// The tool could not run, or its report could not be read: nothing is known.
+    /// The checker could not run, or what it did is not all known: nothing is known.
     NotRun,
 }
 
@@ -27,16 +32,19 @@ pub struct UnitResult {
     pub version: Option<String>,
     /// Every finding, sorted by file, line and column.
     pub findings: Vec<Finding>,
-    /// The files the unit covers, for a tool that is given files.
+    /// The files the unit covers.
     pub files: usize,
-    /// The files given to the tool in this run.
+    /// The files checked in this run.
     pub checked: usize,
     /// The files whose result came from the cache.
     pub cached: usize,
     pub millis: u64,
-    /// Why the unit did not run, and the cache's warnings.
+    /// Why the unit did not run, and the warnings of its run.
     #[serde(skip)]
     pub problems: Vec<Diagnostic>,
+    /// Set by the checker once every file of the unit was checked and its whole report read.
+    #[serde(skip)]
+    pub complete: bool,
 }
 
 impl UnitResult {
@@ -44,7 +52,7 @@ impl UnitResult {
         Self {
             name: name.to_owned(),
             tool: tool.to_owned(),
-            status: Status::Passed,
+            status: Status::NotRun,
             version: None,
             findings: Vec::new(),
             files: 0,
@@ -52,18 +60,26 @@ impl UnitResult {
             cached: 0,
             millis: 0,
             problems: Vec::new(),
+            complete: false,
         }
     }
 
     /// The unit as not run, for `problem`.
     pub fn not_run(mut self, problem: Diagnostic) -> Self {
         self.problems.push(problem);
+        self.complete = false;
         self.status = Status::NotRun;
         self
     }
 
-    /// Sets the status from the problems and findings: not run when a problem stops it, failed on
-    /// an error finding, passed otherwise.
+    /// Records that every file was checked and the whole report read.
+    pub fn complete(mut self) -> Self {
+        self.complete = true;
+        self
+    }
+
+    /// Sorts the findings and sets the status: not run when a problem stops the unit or the run is
+    /// not complete, failed on an error finding, passed otherwise.
     pub fn judged(mut self) -> Self {
         self.findings.sort_by(|a, b| {
             (&a.file, a.line, a.column, a.level).cmp(&(&b.file, b.line, b.column, b.level))
@@ -72,7 +88,7 @@ impl UnitResult {
             .problems
             .iter()
             .any(|d| d.severity == Severity::Error && d.code.exit != ExitClass::Failed);
-        self.status = if stopped {
+        self.status = if stopped || !self.complete {
             Status::NotRun
         } else if self.errors() > 0 {
             Status::Failed
@@ -97,7 +113,7 @@ mod tests {
 
     #[test]
     fn a_problem_beats_a_finding_and_an_error_beats_a_warning() {
-        let mut r = UnitResult::new("u", "ruff");
+        let mut r = UnitResult::new("u", "ruff").complete();
         r.findings.push(Finding::new(Level::Warning, "w"));
         assert_eq!(r.clone().judged().status, Status::Passed);
         r.findings.push(Finding::new(Level::Error, "e"));
@@ -106,9 +122,17 @@ mod tests {
         assert_eq!(
             r.clone().judged().status,
             Status::Failed,
-            "a cache warning stops nothing"
+            "a warning stops nothing"
         );
         r.problems.push(Diagnostic::error(&code::TOOL_OUTPUT, "o"));
         assert_eq!(r.judged().status, Status::NotRun);
+    }
+
+    #[test]
+    fn a_result_with_no_evidence_never_passes() {
+        assert_eq!(UnitResult::new("u", "ruff").judged().status, Status::NotRun);
+        let mut r = UnitResult::new("u", "ruff");
+        r.findings.push(Finding::new(Level::Error, "e"));
+        assert_eq!(r.judged().status, Status::NotRun, "nor fails");
     }
 }

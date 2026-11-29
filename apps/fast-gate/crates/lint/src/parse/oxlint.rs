@@ -1,12 +1,15 @@
 //! `oxlint -f json`: one object whose `diagnostics` list the findings, each placed by its first
-//! label. The report does not say whether a finding has a fix.
+//! label, and whose `number_of_files` counts the files it checked. The report does not say whether
+//! a finding has a fix.
 
+use super::Report;
 use crate::finding::{Finding, Fix, Level, Place};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-struct Report {
+struct Json {
     diagnostics: Vec<Item>,
+    number_of_files: usize,
 }
 
 #[derive(Deserialize)]
@@ -31,13 +34,17 @@ struct Span {
     column: u32,
 }
 
-pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Vec<Finding>, String> {
-    let report: Report = serde_json::from_str(stdout).map_err(|e| e.to_string())?;
-    report
+pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Report, String> {
+    let json: Json = serde_json::from_str(stdout).map_err(|e| e.to_string())?;
+    let findings = json
         .diagnostics
         .into_iter()
         .map(|i| finding(i, place))
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok(Report {
+        findings,
+        checked: Some(json.number_of_files),
+    })
 }
 
 fn finding(i: Item, place: Place<'_>) -> Result<Finding, String> {
@@ -76,7 +83,8 @@ mod tests {
             cwd: Path::new("/p/apps/web"),
         };
         let text = include_str!("../../tests/fixtures/oxlint-1.95.0.json");
-        let found = read(text, place).expect("read");
+        let report = read(text, place).expect("read");
+        let found = report.findings;
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].file.as_deref(), Some("apps/web/src/bad.ts"));
         assert_eq!((found[0].line, found[0].column), (Some(2), Some(10)));
@@ -88,7 +96,7 @@ mod tests {
         );
         assert_eq!(found[1].level, Level::Error);
         let clean = r#"{ "diagnostics": [], "number_of_files": 2 }"#;
-        assert_eq!(read(clean, place).expect("clean"), vec![]);
+        assert_eq!(read(clean, place).expect("clean").checked, Some(2));
         assert!(read("Failed to parse config", place).is_err());
     }
 }

@@ -19,8 +19,8 @@ pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Vec<Finding>, Strin
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
-            let item: Item =
-                serde_json::from_str(l).map_err(|e| format!("{e} in the line `{l}`"))?;
+            let item: Item = serde_json::from_str(l)
+                .map_err(|e| format!("{e} in the line `{}`", super::excerpt(l)))?;
             finding(item, place)
         })
         .collect()

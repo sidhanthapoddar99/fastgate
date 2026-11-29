@@ -1,6 +1,8 @@
 //! Python, as pytest collects by default: a function whose name starts with `test` at the top of
 //! the file, and such a method in a class whose name starts with `Test` or that derives from a
-//! `TestCase`, as `unittest.TestCase`, nested classes included.
+//! `TestCase`, as `unittest.TestCase`, nested classes included. A definition under an `if`, `try`
+//! or `with` at those levels counts too, as Python runs them when the module loads. A function
+//! decorated as a pytest fixture is a fixture, whatever its name.
 
 use super::{Test, children, text};
 use tree_sitter::Node;
@@ -23,7 +25,9 @@ fn scope<'t>(block: Node<'t>, src: &[u8], tests: &mut Vec<Test<'t>>) {
         };
         let name = def.child_by_field_name("name").map_or("", |n| text(n, src));
         match def.kind() {
-            "function_definition" if name.starts_with("test") => {
+            "if_statement" | "try_statement" | "with_statement" | "elif_clause" | "else_clause"
+            | "except_clause" | "finally_clause" | "block" => scope(def, src, tests),
+            "function_definition" if name.starts_with("test") && !is_fixture(head, src) => {
                 if let Some(body) = def.child_by_field_name("body") {
                     tests.push(Test {
                         name: name.to_owned(),
@@ -41,6 +45,23 @@ fn scope<'t>(block: Node<'t>, src: &[u8], tests: &mut Vec<Test<'t>>) {
             _ => {}
         }
     }
+}
+
+/// Whether a decorated definition is a pytest fixture: `@pytest.fixture`, `@fixture`, called or not.
+fn is_fixture(head: Node<'_>, src: &[u8]) -> bool {
+    children(head)
+        .into_iter()
+        .filter(|c| c.kind() == "decorator")
+        .any(|d| {
+            let named = d.named_child(0).map(|e| {
+                if e.kind() == "call" {
+                    e.child_by_field_name("function").unwrap_or(e)
+                } else {
+                    e
+                }
+            });
+            named.is_some_and(|n| text(n, src).rsplit('.').next() == Some("fixture"))
+        })
 }
 
 /// Whether a class names a base whose last part is `TestCase`, such as `unittest.TestCase`.

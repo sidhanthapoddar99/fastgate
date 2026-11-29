@@ -296,9 +296,9 @@ dependencies = [
  "clap",
  "fast-gate-config",
  "fast-gate-diag",
+ "fast-gate-findings",
  "fast-gate-git",
  "fast-gate-home",
- "fast-gate-lint",
  "fast-gate-select",
  "fast-gate-testcode",
  "jsonschema",
@@ -333,6 +333,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast-gate-findings"
+version = "0.1.5"
+dependencies = [
+ "fast-gate-diag",
+ "fast-gate-home",
+ "jsonschema",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "fast-gate-git"
 version = "0.1.5"
 dependencies = [
@@ -357,12 +370,14 @@ name = "fast-gate-lint"
 version = "0.1.5"
 dependencies = [
  "fast-gate-diag",
+ "fast-gate-findings",
  "fast-gate-home",
  "globset",
+ "jsonc-parser",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -378,7 +393,8 @@ name = "fast-gate-testcode"
 version = "0.1.5"
 dependencies = [
  "fast-gate-diag",
- "fast-gate-lint",
+ "fast-gate-findings",
+ "fast-gate-home",
  "globset",
  "serde",
  "serde_json",

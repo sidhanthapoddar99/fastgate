@@ -7,6 +7,7 @@ members = [
   "crates/git",
   "crates/select",
   "crates/home",
+  "crates/findings",
   "crates/lint",
   "crates/testcode",
 ]
@@ -30,9 +31,9 @@ all = { level = "warn", priority = -1 }
 clap = "4.6.10"
 fast-gate-config = { path = "crates/config" }
 fast-gate-diag = { path = "crates/diag" }
+fast-gate-findings = { path = "crates/findings" }
 fast-gate-git = { path = "crates/git" }
 fast-gate-home = { path = "crates/home" }
-fast-gate-lint = { path = "crates/lint" }
 fast-gate-select = { path = "crates/select" }
 fast-gate-testcode = { path = "crates/testcode" }
 globset = "0.4.22"

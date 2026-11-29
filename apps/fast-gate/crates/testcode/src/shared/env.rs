@@ -3,9 +3,10 @@
 //! JavaScript's `process.env` writes, `delete` and `process.chdir`. A change counts as restored
 //! when the same key is removed, or set to a value that is not a literal, such as a saved one,
 //! later in the same function, or written at all in a teardown: `afterEach`, `afterAll`,
-//! `tearDown`, a `finally`, a fixture after its `yield`, or a `Drop`. A second literal is a new
-//! change, not a restore. A change under `mock.patch.dict(os.environ)` is scoped already, and
-//! `monkeypatch.setenv` is no write at all.
+//! `tearDown`, a `finally`, a fixture after a `yield` statement, or a `Drop`. A second literal is a
+//! new change, not a restore. A key held in a variable may be any key; a literal key, whatever its
+//! case, is only itself. A change under `mock.patch.dict(os.environ)` is scoped already, a patch of
+//! another dictionary scopes nothing, and `monkeypatch.setenv` is no write at all.
 
 use super::{Act, Hit, call_parts};
 use crate::find::{children, function_of, literal, text};
@@ -20,6 +21,8 @@ const CWD: &str = "cwd";
 
 pub(super) struct Write<'t> {
     key: String,
+    /// The key is a variable's value, not spelled out, so it may be any key.
+    variable: bool,
     /// It sets a value spelled as a literal: a new value, not a saved one put back.
     literal: bool,
     node: Node<'t>,
@@ -32,18 +35,27 @@ pub(super) struct Write<'t> {
 /// What one node writes.
 struct Found {
     key: String,
+    variable: bool,
     call: String,
     literal: bool,
 }
 
 impl Found {
-    fn new(key: String, call: &str, literal: bool) -> Option<Self> {
+    fn new(key: Key, call: &str, literal: bool) -> Option<Self> {
         Some(Self {
-            key,
+            key: key.0,
+            variable: key.1,
             call: call.to_owned(),
             literal,
         })
     }
+}
+
+/// A key as written, and whether a variable holds it.
+type Key = (String, bool);
+
+fn fixed(key: &str) -> Key {
+    (key.to_owned(), false)
 }
 
 /// Every write to the environment under `node`.
@@ -51,6 +63,7 @@ pub(super) fn writes<'t>(node: Node<'t>, lang: Lang, src: &[u8], out: &mut Vec<W
     if let Some(found) = write_of(node, lang, src) {
         out.push(Write {
             key: found.key,
+            variable: found.variable,
             literal: found.literal,
             node,
             call: found.call,
@@ -68,7 +81,7 @@ pub(super) fn writes<'t>(node: Node<'t>, lang: Lang, src: &[u8], out: &mut Vec<W
 /// same function with a removal or a value that is not a literal, such as a saved one.
 fn restores(o: &Write<'_>, w: &Write<'_>) -> bool {
     // A key held in a variable, as in a loop over saved names, may be any key.
-    let same_key = o.key == w.key || o.key == ALL || w.key == ALL || held_in_variable(&o.key);
+    let same_key = o.key == w.key || o.key == ALL || w.key == ALL || o.variable;
     let later = o.node.start_byte() > w.node.start_byte();
     same_key && (o.teardown || (later && !o.literal && o.function == w.function))
 }
@@ -86,7 +99,7 @@ pub(super) fn unrestored<'t>(writes: &[Write<'t>]) -> Vec<Hit<'t>> {
             what: match w.key.as_str() {
                 ALL => "the environment".to_owned(),
                 CWD => "the working directory".to_owned(),
-                key if held_in_variable(key) => format!("the environment variables `{key}` names"),
+                key if w.variable => format!("the environment variables `{key}` names"),
                 key => format!("environment variable `{key}`"),
             },
             place: None,
@@ -96,15 +109,18 @@ pub(super) fn unrestored<'t>(writes: &[Write<'t>]) -> Vec<Hit<'t>> {
         .collect()
 }
 
-/// Whether a key is a variable's name rather than the key itself: `name` in
-/// `process.env[name]`, where a constant such as `WRITE_VARIABLE` names one key.
-fn held_in_variable(key: &str) -> bool {
-    key.starts_with(|c: char| c.is_ascii_lowercase())
-        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn key_of(node: Node<'_>, src: &[u8]) -> String {
-    literal(node, src).unwrap_or_else(|| text(node, src).to_owned())
+/// A key as written: a literal's text, or a name, which holds a key when it is a variable such as
+/// `name` in `process.env[name]`, and is the key itself when it is a constant such as
+/// `WRITE_VARIABLE`, or a property as in `process.env.TOKEN`.
+fn key_of(node: Node<'_>, src: &[u8]) -> Key {
+    if let Some(l) = literal(node, src) {
+        return (l, false);
+    }
+    let name = text(node, src);
+    let variable = node.kind() == "identifier"
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    (name.to_owned(), variable)
 }
 
 fn is_literal(node: Option<Node<'_>>, src: &[u8]) -> bool {
@@ -133,11 +149,7 @@ fn rust(node: Node<'_>, src: &[u8]) -> Option<Found> {
     let (callee, list) = call_parts(node, src)?;
     let args = named(list);
     if callee.ends_with("set_current_dir") {
-        return Found::new(
-            CWD.to_owned(),
-            callee,
-            is_literal(args.first().copied(), src),
-        );
+        return Found::new(fixed(CWD), callee, is_literal(args.first().copied(), src));
     }
     let set = callee.ends_with("env::set_var");
     if !set && !callee.ends_with("env::remove_var") {
@@ -148,7 +160,7 @@ fn rust(node: Node<'_>, src: &[u8]) -> Option<Found> {
 }
 
 /// The key of `os.environ[..]`.
-fn environ(n: Node<'_>, src: &[u8]) -> Option<String> {
+fn environ(n: Node<'_>, src: &[u8]) -> Option<Key> {
     let value = n.child_by_field_name("value")?;
     (n.kind() == "subscript" && text(value, src) == "os.environ")
         .then(|| n.child_by_field_name("subscript").map(|k| key_of(k, src)))
@@ -170,13 +182,10 @@ fn python(node: Node<'_>, src: &[u8]) -> Option<Found> {
             let (callee, list) = call_parts(node, src)?;
             let args = named(list);
             match callee {
-                "os.chdir" => Found::new(
-                    CWD.to_owned(),
-                    callee,
-                    is_literal(args.first().copied(), src),
-                ),
-                "os.environ.update" => Found::new(ALL.to_owned(), callee, false),
-                "os.environ.clear" => Found::new(ALL.to_owned(), callee, false),
+                "os.chdir" => {
+                    Found::new(fixed(CWD), callee, is_literal(args.first().copied(), src))
+                }
+                "os.environ.update" | "os.environ.clear" => Found::new(fixed(ALL), callee, false),
                 "os.environ.pop" | "os.unsetenv" => {
                     Found::new(key_of(*args.first()?, src), callee, false)
                 }
@@ -192,18 +201,18 @@ fn python(node: Node<'_>, src: &[u8]) -> Option<Found> {
 }
 
 /// The key of `process.env.KEY` or `process.env["KEY"]`; `*` for `process.env` itself.
-fn env_key(n: Node<'_>, src: &[u8]) -> Option<String> {
+fn env_key(n: Node<'_>, src: &[u8]) -> Option<Key> {
     if text(n, src) == "process.env" {
-        return Some(ALL.to_owned());
+        return Some(fixed(ALL));
     }
     let object = n.child_by_field_name("object")?;
     if text(object, src) != "process.env" {
         return None;
     }
-    let key = n
-        .child_by_field_name("property")
-        .or_else(|| n.child_by_field_name("index"))?;
-    Some(key_of(key, src))
+    if let Some(p) = n.child_by_field_name("property") {
+        return Some(fixed(text(p, src)));
+    }
+    Some(key_of(n.child_by_field_name("index")?, src))
 }
 
 fn js(node: Node<'_>, src: &[u8]) -> Option<Found> {
@@ -225,12 +234,10 @@ fn js(node: Node<'_>, src: &[u8]) -> Option<Found> {
             let args = named(list);
             let env_first = args.first().is_some_and(|a| text(*a, src) == "process.env");
             match callee {
-                "process.chdir" => Found::new(
-                    CWD.to_owned(),
-                    callee,
-                    is_literal(args.first().copied(), src),
-                ),
-                "Object.assign" if env_first => Found::new(ALL.to_owned(), callee, true),
+                "process.chdir" => {
+                    Found::new(fixed(CWD), callee, is_literal(args.first().copied(), src))
+                }
+                "Object.assign" if env_first => Found::new(fixed(ALL), callee, true),
                 _ => None,
             }
         }
@@ -248,9 +255,10 @@ fn in_teardown(node: Node<'_>, src: &[u8]) -> bool {
                 .is_some_and(|f| matches!(text(f, src), "afterEach" | "afterAll")),
             "function_definition" | "function_item" => {
                 let name = n.child_by_field_name("name").map_or("", |x| text(x, src));
-                let after_yield =
-                    text(n, src)[..node.start_byte() - n.start_byte()].contains("yield");
-                name == "tearDown" || name == "drop" || name.starts_with("teardown") || after_yield
+                name == "tearDown"
+                    || name == "drop"
+                    || name.starts_with("teardown")
+                    || yields_before(n, node)
             }
             _ => false,
         };
@@ -258,6 +266,23 @@ fn in_teardown(node: Node<'_>, src: &[u8]) -> bool {
             return true;
         }
         at = n.parent();
+    }
+    false
+}
+
+/// Whether `function` holds a `yield` that ends before `node` starts: a fixture's teardown follows
+/// it. The word in a comment or a string is no `yield`.
+fn yields_before(function: Node<'_>, node: Node<'_>) -> bool {
+    let mut stack = vec![function];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "yield" && n.end_byte() <= node.start_byte() {
+            return true;
+        }
+        stack.extend(
+            children(n)
+                .into_iter()
+                .filter(|c| c.start_byte() < node.start_byte()),
+        );
     }
     false
 }
@@ -282,7 +307,15 @@ fn in_scope_guard(node: Node<'_>, src: &[u8]) -> bool {
             }
             _ => "",
         };
-        if head.contains("patch.dict") {
+        let head: String = head.chars().filter(|c| !c.is_whitespace()).collect();
+        if [
+            "patch.dict(os.environ",
+            "patch.dict(\"os.environ\"",
+            "patch.dict('os.environ'",
+        ]
+        .iter()
+        .any(|p| head.contains(p))
+        {
             return true;
         }
         at = n.parent();

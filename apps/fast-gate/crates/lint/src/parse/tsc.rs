@@ -17,14 +17,19 @@ pub(super) fn read(stdout: &str, place: Place<'_>) -> Result<Vec<Finding>, Strin
             continue;
         }
         if line.starts_with(' ') {
-            let last = found
-                .last_mut()
-                .ok_or_else(|| format!("an indented line with no finding above it: `{line}`"))?;
+            let last = found.last_mut().ok_or_else(|| {
+                format!(
+                    "an indented line with no finding above it: `{}`",
+                    super::excerpt(line)
+                )
+            })?;
             last.message.push('\n');
             last.message.push_str(line.trim());
             continue;
         }
-        found.push(finding(line, place).ok_or_else(|| format!("an unknown line `{line}`"))?);
+        let f = finding(line, place)
+            .ok_or_else(|| format!("an unknown line `{}`", super::excerpt(line)))?;
+        found.push(f);
     }
     Ok(found)
 }
