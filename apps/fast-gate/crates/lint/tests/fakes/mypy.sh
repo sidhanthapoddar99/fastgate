@@ -10,7 +10,9 @@ elif [ -f ./-x.py ]; then
 fi
 if [ "$(cat state 2>/dev/null)" = syntax ]; then
   echo '{"file": "pkg/a.py", "line": 1, "column": 6, "message": "Expected a parameter", "hint": null, "code": "syntax", "severity": "error"}'
+  echo "LOG:  Build finished in 0.001 seconds with 0 modules, and 1 errors" >&2
   exit 2
 fi
+echo "LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors" >&2
 echo
 exit 0

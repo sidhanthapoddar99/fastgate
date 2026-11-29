@@ -54,5 +54,5 @@ fn ini_writes(text: &str) -> bool {
 }
 
 fn report_key(key: &str) -> bool {
-    key.ends_with("_report")
+    key.ends_with("_report") || matches!(key, "timing_stats" | "line_checking_stats")
 }

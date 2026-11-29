@@ -117,3 +117,12 @@ fn malformed_report_errors_keep_secrets_out_of_the_cause() {
     let why = read(Tool::Tsc, Mode::Check, &out(1, secret, ""), place()).expect_err("bad line");
     assert!(!why.contains(secret), "{why}");
 }
+
+#[test]
+fn a_mypy_build_summary_must_count_every_message() {
+    let source = "LOG:  Found source:           BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\n";
+    let mismatch =
+        format!("{source}LOG:  Build finished in 0.1 seconds with 1 modules, and 2 errors\n");
+    assert!(read(Tool::Mypy, Mode::Check, &out(0, "", &mismatch), place()).is_err());
+    assert!(read(Tool::Mypy, Mode::Check, &out(0, "", source), place()).is_err());
+}

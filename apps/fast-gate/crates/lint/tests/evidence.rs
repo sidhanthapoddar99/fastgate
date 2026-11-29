@@ -280,7 +280,12 @@ esac
 
 #[test]
 fn runner_failures_stop_the_whole_unit() {
-    let rows: [(&str, &str, fn() -> fast_gate_lint::UnitResult); 3] = [
+    type Failure = (
+        &'static str,
+        &'static str,
+        fn() -> fast_gate_lint::UnitResult,
+    );
+    let rows: [Failure; 3] = [
         ("missing launcher", "FG9002", || launch_result(false)),
         ("timeout", "FG9005", || launch_result(true)),
         ("late formatter chunk", "FG9004", late_formatter_result),

@@ -111,7 +111,7 @@ pub fn read_with(
         Tool::Ruff => ruff::read(&out.stdout, place).map(Report::of),
         Tool::Mypy => {
             let findings = mypy::read(&out.stdout, place)?;
-            let sources = mypy_sources::read(&out.stderr)?;
+            let sources = mypy_sources::read(&out.stderr, findings.len())?;
             Ok(Report {
                 findings,
                 sources,
