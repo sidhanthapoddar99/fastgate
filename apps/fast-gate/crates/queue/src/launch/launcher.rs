@@ -283,17 +283,25 @@ impl Call {
         {
             return Ok(None);
         }
-        if let Some(watch) = &self.watch {
+        self.tree.confirm()?;
+        let inherited_watch = if self.tree == Tree::Child {
+            Self::confirm_inherited(&record)?;
+            let parent = store
+                .read_lease(&store.lease_path(run))
+                .map_err(|d| d.cause)?
+                .filter(|lease| lease.ticket.registration() == self.registration)
+                .ok_or("the enclosing lease disappeared")?;
+            Some(Watch::for_lease(&parent))
+        } else {
+            None
+        };
+        if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref()) {
             store
                 .memory_allows_start(&self.registration, watch)
                 .map_err(|d| d.cause)?;
         }
-        self.tree.confirm()?;
         let temp = match (&self.tree, temp_root) {
-            (Tree::Child, None) => {
-                Self::confirm_inherited(&record)?;
-                None
-            }
+            (Tree::Child, None) => None,
             (tree, Some(root)) => {
                 let owner = match tree {
                     Tree::Slice(dir) => Owner::Slice(dir.clone()),

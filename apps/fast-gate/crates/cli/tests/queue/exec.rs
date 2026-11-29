@@ -531,3 +531,41 @@ fn a_tmpdir_over_its_cap_cannot_pass_even_if_the_command_exits_zero() {
         "{result}"
     );
 }
+
+#[test]
+fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let s = sample();
+    let mut outer = s.command()
+        .args(["queue", "exec", "--edit", "--run", "parent-reserve", "--memory", "64MiB", "--",
+            "sh", "-c", r#"echo ready; read go || exit 4; exec "$1" queue exec --memory 64MiB -- touch nested-started"#,
+            "fixture", env!("CARGO_BIN_EXE_fast-gate")])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().expect("outer run");
+    let mut stdout_pipe = BufReader::new(outer.stdout.take().expect("stdout"));
+    let mut ready = String::new();
+    stdout_pipe.read_line(&mut ready).expect("ready");
+    assert_eq!(ready, "ready\n");
+
+    // Only this private fixture changes. The enclosing run can stay active while no new
+    // command can fit its reserve. Its copy of the hard floor stays below available memory.
+    let root = s.runtime().join("fastgate/queue/v1");
+    let store = fast_gate_queue::Store::at(root.parent().expect("queue")).expect("store");
+    let a = store.admission().expect("admission lock");
+    let path = root.join("leases/parent-reserve.json");
+    let mut doc: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("lease")).expect("JSON");
+    doc["kept"]["memory"] = Value::from(u64::MAX);
+    std::fs::write(path, serde_json::to_vec(&doc).expect("encoded lease")).expect("change reserve");
+    drop(a);
+    writeln!(outer.stdin.take().expect("stdin"), "go").expect("release the nested command");
+    let out = outer.wait_with_output().expect("wait");
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("below the reserve"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!s.dir.path().join("nested-started").exists());
+}

@@ -33,6 +33,13 @@ impl Reading {
 }
 
 impl Watch {
+    pub(crate) fn for_lease(lease: &crate::model::Lease) -> Self {
+        Self {
+            floor: lease.kept.map_or(0, |kept| kept.floor),
+            meminfo: machine::MEMINFO.into(),
+        }
+    }
+
     pub(crate) fn sample(&self) -> Result<Reading, String> {
         let file = self.meminfo.display();
         let text = crate::bounded_io::text(&self.meminfo)

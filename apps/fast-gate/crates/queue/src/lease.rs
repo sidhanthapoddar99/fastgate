@@ -110,10 +110,7 @@ impl Lease {
     pub fn work_check(&self) -> impl Fn() -> fast_gate_diag::Result<()> + use<> {
         let store = self.store.clone();
         let registration = self.record.ticket.registration();
-        let watch = crate::launch::Watch {
-            floor: self.record.kept.map_or(0, |kept| kept.floor),
-            meminfo: crate::machine::MEMINFO.into(),
-        };
+        let watch = crate::launch::Watch::for_lease(&self.record);
         move || {
             let _admission = store.admission()?;
             store.registered_launch(&registration)?;
