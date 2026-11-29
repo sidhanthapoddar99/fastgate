@@ -377,6 +377,33 @@ fn one_edit_run_takes_at_most_half_the_lane_while_another_waits() {
 }
 
 #[test]
+fn of_two_edit_runs_that_cannot_work_in_half_the_lane_one_starts() {
+    let m = machine();
+    let full = [
+        live(suite("x", "q", 0), 8),
+        live(suite("y", "q", 0), 8),
+        live(suite("z", "r", 0), 4),
+    ];
+    let wide = |run: &str, at| ticket(run, "s", Class::Edit, (3, 3), 1, at);
+    let p = run(&m, &full, vec![wide("a", 0), wide("b", 1)]);
+    assert_eq!(granted(&p), vec![("a".into(), 3)], "{p:?}");
+}
+
+#[test]
+fn a_lease_with_no_cpu_measure_hides_no_load_outside() {
+    let mut m = machine();
+    // The machine is 16 threads busy, 8 past the reserve; the lease's own use is not known yet.
+    m.busy_threads = 16.0;
+    let quiet = [live(suite("x", "q", 0), 8)];
+    let t = ticket("t", "p", Class::Suite, (10, 10), 1, 0);
+    let p = run(&m, &quiet, vec![t]);
+    assert!(
+        matches!(reason(&p, "t"), Reason::Threads { .. }),
+        "the busy threads may all be outside load: {p:?}"
+    );
+}
+
+#[test]
 fn a_connection_pool_shrinks_a_thread_range_and_holds_back_the_next_run() {
     let pooled = |run: &str, threads, at| {
         let mut t = ticket(run, "p", Class::Suite, threads, 1, at);

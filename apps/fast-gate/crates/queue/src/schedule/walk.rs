@@ -97,7 +97,11 @@ impl Walk {
     /// Its locks it keeps by arriving first, which [`Walk::lock_order`] checks.
     fn waits(&mut self, t: &Ticket, starved: bool, reason: &Reason) {
         let landing = t.who.priority == Priority::Landing;
-        if (starved || landing) && self.ahead.is_none() && shared(reason) {
+        if (starved || landing)
+            && self.ahead.is_none()
+            && shared(reason)
+            && self.room.could_start_freed(t)
+        {
             self.ahead = Some(Ahead {
                 run: t.run.clone(),
                 landing: landing && !starved,

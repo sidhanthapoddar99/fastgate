@@ -133,3 +133,44 @@ fn conflicting_lock_claims_go_in_the_order_they_arrived() {
     let name = "schema".to_owned();
     assert_eq!(reason(&p, "r"), Reason::BehindLock { name, run });
 }
+
+#[test]
+fn a_starved_run_that_freed_room_could_not_start_holds_back_no_one() {
+    let m = machine();
+    let pg = |count| Slot {
+        count,
+        capacity: 2,
+        per_thread: false,
+    };
+    let mut holder = suite("x", "q", 0);
+    holder.ask.slots.insert("db:pg".into(), pg(2));
+    let busy = [live(holder, 4), live(suite("y", "q", 0), 12)];
+    // Short of threads, and its slot full: holding the small suite back frees no connection.
+    let mut slot = ticket("slot", "p", Class::Suite, (16, 16), 1, 0);
+    slot.ask.slots.insert("db:pg".into(), pg(2));
+    let small = ticket("small", "r", Class::Suite, (1, 1), 1, STARVED - 1);
+    let p = plan_now(
+        &m,
+        &busy,
+        vec![waiter(slot, 0), waiter(small.clone(), 0)],
+        STARVED,
+    );
+    assert!(
+        matches!(reason(&p, "slot"), Reason::Threads { .. }),
+        "{p:?}"
+    );
+    assert_eq!(granted(&p), vec![("small".into(), 1)], "{p:?}");
+    // Wider than this admitter's whole budget, as a laxer admitter may have let it ask.
+    let wide = ticket("wide", "p", Class::Suite, (26, 26), 1, 0);
+    let p = plan_now(
+        &m,
+        &busy[1..],
+        vec![waiter(wide, 0), waiter(small, 0)],
+        STARVED,
+    );
+    assert!(
+        matches!(reason(&p, "wide"), Reason::Threads { .. }),
+        "{p:?}"
+    );
+    assert_eq!(granted(&p), vec![("small".into(), 1)], "{p:?}");
+}

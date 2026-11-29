@@ -33,7 +33,11 @@ pub struct Room {
     lane_total: i64,
     /// Edit runs waiting in this plan, held ones left out.
     edit_waiting: usize,
+    /// Of those, the ones that can work in half the lane.
+    edit_narrow: usize,
     lane_memory: i64,
+    /// The whole budget and its lane, with nothing held: the most room a run could ever find.
+    whole: (i64, i64, i64, i64),
     pressure: Option<f64>,
     projects: BTreeMap<String, (i64, i64)>,
     slots: BTreeMap<String, (i64, i64)>,
@@ -67,7 +71,14 @@ impl Room {
             lane_threads: i64::from(budget.lane_threads),
             lane_total: i64::from(budget.lane_threads),
             edit_waiting: 0,
+            edit_narrow: 0,
             lane_memory: as_i64(budget.lane_memory),
+            whole: (
+                i64::from(budget.threads),
+                as_i64(budget.memory),
+                i64::from(budget.lane_threads),
+                as_i64(budget.lane_memory),
+            ),
             pressure: machine.memory_full10,
             projects: BTreeMap::new(),
             slots: BTreeMap::new(),
@@ -79,9 +90,20 @@ impl Room {
         room
     }
 
-    /// Sets how many edit runs wait in this plan, held ones left out.
-    pub fn set_edit_waiting(&mut self, n: usize) {
-        self.edit_waiting = n;
+    /// Sets the edit runs that wait in this plan, held ones left out.
+    pub fn set_edit_waiting<'a>(&mut self, edits: impl Iterator<Item = &'a Ticket>) {
+        let half = self.half_lane();
+        let (mut n, mut narrow) = (0, 0);
+        for t in edits {
+            n += 1;
+            narrow += usize::from(i64::from(t.ask.threads_min) <= half);
+        }
+        (self.edit_waiting, self.edit_narrow) = (n, narrow);
+    }
+
+    /// Half the whole lane, rounded up, and at least a thread.
+    fn half_lane(&self) -> i64 {
+        ((self.lane_total + 1) / 2).max(1)
     }
 
     /// The threads `t` gets, or why it waits. The floor is checked first, because below it
@@ -120,13 +142,32 @@ impl Room {
         Ok(threads as u32)
     }
 
+    /// Whether `t` could start were every thread and byte of the budget free, with its project's
+    /// share, its slots and its claims as they are now. Only such a run gains from the runs after
+    /// it being held back: holding them back frees shared room, and nothing else.
+    pub fn could_start_freed(&self, t: &Ticket) -> bool {
+        let (threads, memory, lane_threads, lane_memory) = self.whole;
+        let (threads, memory) = match t.who.class {
+            Class::Edit => (threads, memory),
+            Class::Suite => (threads - lane_threads, memory - lane_memory),
+        };
+        let min = i64::from(t.ask.threads_min);
+        threads >= min
+            && memory >= as_i64(t.ask.memory)
+            && self.share_fits(t).is_ok_and(|n| n >= min)
+            && self
+                .slot_threads(t, i64::from(t.ask.threads_max))
+                .is_ok_and(|n| n >= min)
+            && self.claims_fit(t).is_ok()
+    }
+
     /// The threads and memory `t` may take of the room every run shares: the room, less the free
     /// edit lane for a suite. Load outside fast-gate shrinks a suite's threads, but not the edit
     /// lane's: one more test on a busy machine costs little, and the edit loop must never starve.
     /// Memory has no such exception.
     fn free_for(&self, t: &Ticket) -> (i64, i64) {
         match t.who.class {
-            Class::Edit => (self.edit_threads(), self.memory),
+            Class::Edit => (self.edit_threads(t), self.memory),
             Class::Suite => (
                 self.threads - self.lane_threads.max(0),
                 self.memory - self.lane_memory.max(0),
@@ -158,15 +199,20 @@ impl Room {
     /// The threads an edit run may take: the room outside the lane and the free lane, which load
     /// outside fast-gate does not shrink. While another edit run waits, one takes at most half the
     /// lane, so a wide edit run cannot hold up every one-test run behind it.
-    fn edit_threads(&self) -> i64 {
+    fn edit_threads(&self, t: &Ticket) -> i64 {
         let lane = self.ledger_threads.min(self.lane_threads);
         let all = self.threads.max(lane);
         if self.edit_waiting <= 1 {
             return all;
         }
-        let half = ((self.lane_total + 1) / 2).max(1);
         let outside_lane = (self.threads - self.lane_threads.max(0)).max(0);
-        all.min(outside_lane + lane.min(half))
+        let shared = all.min(outside_lane + lane.min(self.half_lane()));
+        // Half the lane is kept for an edit run that can work in it. When none waits, one that
+        // cannot may take all of it, so two such runs never both wait beside a free lane.
+        match shared < i64::from(t.ask.threads_min) && self.edit_narrow == 0 {
+            true => all,
+            false => shared,
+        }
     }
 
     /// `threads`, shrunk so every per-thread slot `t` claims has room for them, or why it waits.
@@ -267,14 +313,12 @@ impl Room {
 }
 
 /// The CPU work outside fast-gate's leases, in threads: what the whole machine kept busy over the
-/// sampling window, less each lease's measured CPU, or its grant where it has no measure. It is a
-/// rate over seconds, never the one-minute load average, which lags and would let a reserve be
+/// sampling window, less each lease's measured CPU. A lease with no measure takes nothing off, so
+/// an idle one never hides outside load: its grant is held in the ledger anyway. It is a rate over
+/// seconds, never the one-minute load average, which lags and would let a reserve be
 /// overcommitted for a minute.
 fn others_threads(machine: &Machine, leases: &[Live]) -> i64 {
-    let ours: f64 = leases
-        .iter()
-        .map(|l| l.cpu_threads.unwrap_or(f64::from(l.lease.grant.threads)))
-        .sum();
+    let ours: f64 = leases.iter().filter_map(|l| l.cpu_threads).sum();
     (machine.busy_threads - ours).max(0.0).ceil() as i64
 }
 

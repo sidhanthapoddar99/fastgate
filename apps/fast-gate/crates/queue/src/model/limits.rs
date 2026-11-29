@@ -128,9 +128,10 @@ impl Budget {
     }
 
     /// This budget kept to the strictest of its own reserve and `others`: the most threads, memory
-    /// and floor any of them keeps free. The edit lane shrinks with it, and still leaves suites a
-    /// thread when there is one.
+    /// and floor any of them keeps free. The edit lane keeps its share of what is left, so suites
+    /// keep theirs, and still leaves suites a thread when there is one.
     pub fn strictest<'a>(mut self, others: impl IntoIterator<Item = &'a Kept>) -> Self {
+        let (threads, memory) = (self.threads, self.memory);
         for k in others {
             if k.threads > self.reserve_threads {
                 self.threads = self
@@ -144,9 +145,24 @@ impl Budget {
             }
             self.floor = self.floor.max(k.floor);
         }
-        self.lane_threads = self.lane_threads.min(self.threads.saturating_sub(1));
-        self.lane_memory = self.lane_memory.min(self.memory);
+        let lane = scale(
+            u64::from(self.lane_threads),
+            u64::from(threads),
+            u64::from(self.threads),
+        );
+        // A lane that had a thread keeps one, so an edit run still passes the suites.
+        let lane = (lane as u32).max(self.lane_threads.min(1));
+        self.lane_threads = lane.min(self.threads.saturating_sub(1));
+        self.lane_memory = scale(self.lane_memory, memory, self.memory).min(self.memory);
         self
+    }
+}
+
+/// `part` of `whole`, as the same share of `now`, rounded down.
+fn scale(part: u64, whole: u64, now: u64) -> u64 {
+    match whole {
+        0 => 0,
+        w => (u128::from(part) * u128::from(now) / u128::from(w)) as u64,
     }
 }
 
@@ -179,6 +195,31 @@ mod tests {
             "a laxer reserve changes nothing"
         );
         assert_eq!(own.strictest([&own.kept()]), own);
+    }
+
+    #[test]
+    fn a_stricter_reserve_keeps_the_lanes_share_and_leaves_suites_theirs() {
+        let limits = Limits {
+            reserve_cpu: Amount::Count(0),
+            reserve_memory: Amount::Count(0),
+            memory_floor: Amount::Count(0),
+            edit_lane: 15,
+            starve_after: std::time::Duration::from_secs(600),
+        };
+        let own = limits.budget(&machine(32, 64)).expect("budget");
+        let strict = Kept {
+            threads: 0,
+            memory: 60 << 30,
+            floor: 0,
+        };
+        let b = own.strictest([&strict]);
+        assert_eq!(b.memory, 4 << 30);
+        assert_eq!(
+            b.lane_memory,
+            (4u64 << 30) * 15 / 100,
+            "15% of what is left"
+        );
+        assert!(b.memory - b.lane_memory >= 3 << 30, "suites keep 85%");
     }
 
     fn machine(threads: u32, gib: u64) -> Machine {

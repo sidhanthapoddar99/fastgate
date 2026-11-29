@@ -248,7 +248,7 @@ pub fn plan(
         waiters
             .iter()
             .filter(|w| w.held.is_none() && w.ticket.who.class == Class::Edit)
-            .count(),
+            .map(|w| &w.ticket),
     );
     let mut walk = Walk {
         room,
