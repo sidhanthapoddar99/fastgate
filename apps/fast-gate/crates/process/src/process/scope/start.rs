@@ -26,15 +26,25 @@ const WAIT: &str = r#"acknowledge() {
 acknowledge || exit 125
 "#;
 
-pub(super) fn check_script(names: &[&str]) -> Result<String, String> {
-    exec_script(&format!("{CHECK}{WAIT}"), names)
+#[derive(Clone, Copy, Default)]
+pub(super) struct Environment<'a> {
+    pub isolated: bool,
+    pub removed: &'a [&'a str],
 }
 
-pub(crate) fn wait_script(names: &[&str]) -> Result<String, String> {
-    exec_script(WAIT, names)
+pub(super) fn check_script(names: &[&str], environment: Environment<'_>) -> Result<String, String> {
+    exec_script(&format!("{CHECK}{WAIT}"), names, environment)
 }
 
-fn exec_script(check: &str, names: &[&str]) -> Result<String, String> {
+pub(super) fn wait_script(names: &[&str], environment: Environment<'_>) -> Result<String, String> {
+    exec_script(WAIT, names, environment)
+}
+
+fn exec_script(
+    check: &str,
+    names: &[&str],
+    environment: Environment<'_>,
+) -> Result<String, String> {
     let mut text = check.to_owned();
     for i in 0..names.len() {
         text.push_str(&format!("export -n FASTGATE_GUARD_V_{i} || exit 125\n"));
@@ -54,6 +64,15 @@ shopt -s execfail || exit 125
         }
         text.push_str(&format!("check_name {name} || exit 125\n"));
     }
+    if environment.isolated {
+        text.push_str("while IFS= read -r name; do export -n \"$name\"; done < <(compgen -e)\n");
+    }
+    for name in environment.removed {
+        if !valid_name(name) {
+            return Err("the child environment has an unsupported removal".into());
+        }
+        text.push_str(&format!("unset -v {name} || exit 125\n"));
+    }
     text.push_str("printf ready > \"$1\" || exit 125\n");
     for (i, name) in names.iter().enumerate() {
         text.push_str(&format!("{name}=${{FASTGATE_GUARD_V_{i}}} "));
@@ -68,7 +87,7 @@ exit 125
     Ok(text)
 }
 
-pub(crate) fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()
@@ -79,7 +98,7 @@ pub(crate) fn valid_name(name: &str) -> bool {
 /// The startup wrapper and the inner guard shell both carry the marker in argv. At the cap,
 /// inspect the still-owned process before signalling it. A preflight marker alone cannot show
 /// that the workload began.
-pub(crate) fn workload_observed(pid: u32, marker: &std::path::Path) -> bool {
+pub fn workload_observed(pid: u32, marker: &std::path::Path) -> bool {
     std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|bytes| {
         !bytes.is_empty()
             && !bytes

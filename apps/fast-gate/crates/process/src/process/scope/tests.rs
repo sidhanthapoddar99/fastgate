@@ -37,7 +37,11 @@ fn a_target_slice_nests_in_the_runs_and_each_scope_has_its_own_unit() {
 fn check(root: &Path, want: &str, marker: &Path) -> std::process::Output {
     start_with_ack(
         Command::new("bash")
-            .args(["-c", &check_script(&[]).expect("check"), "fast-gate-guard"])
+            .args([
+                "-c",
+                &check_script(&[], Default::default()).expect("check"),
+                "fast-gate-guard",
+            ])
             .arg(marker)
             .arg(root)
             .args([want, "echo", "ran"]),
@@ -123,7 +127,7 @@ fn the_check_sets_the_targets_settings_only_after_it_and_for_the_command_alone()
         Command::new("bash")
             .args([
                 "-c",
-                &check_script(&names).expect("check"),
+                &check_script(&names, Default::default()).expect("check"),
                 "fast-gate-guard",
             ])
             .arg(&marker)

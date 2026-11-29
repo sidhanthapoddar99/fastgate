@@ -30,7 +30,7 @@ pub struct RunSlice {
 
 /// Whether a failed start could have left a live or pending unit.
 #[derive(Debug)]
-pub(crate) enum StartFailure {
+pub enum StartFailure {
     Unsubmitted(String),
     Retired(String),
     Uncertain(String),
@@ -38,7 +38,7 @@ pub(crate) enum StartFailure {
 
 impl RunSlice {
     /// Checks the manager, records ownership, and submits one guarded slice.
-    pub(crate) fn start(
+    pub fn start(
         run_id: &str,
         record: impl FnOnce(&str) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
@@ -158,8 +158,8 @@ const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 pub const REFUSED_EXIT: i32 = 125;
 
 mod start;
-use start::check_script;
-pub(super) use start::{valid_name, wait_script, workload_observed};
+use start::{Environment, check_script, wait_script};
+pub use start::{valid_name, workload_observed};
 
 /// The variables that carry `env`'s values through the guard's own programs to the command, under
 /// names no program reads, in the order of `env`'s names in the prefix. The values never go on a
@@ -169,6 +169,35 @@ pub fn guard_env(env: &[(String, String)]) -> Vec<(String, String)> {
         .enumerate()
         .map(|(i, (_, v))| (format!("FASTGATE_GUARD_V_{i}"), v.clone()))
         .collect()
+}
+
+pub fn start_prefix(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+) -> Result<Vec<String>, String> {
+    start_prefix_with(slice, marker, names, false, &[])
+}
+
+pub(super) fn start_prefix_with(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+    isolated: bool,
+    removed: &[&str],
+) -> Result<Vec<String>, String> {
+    let environment = Environment { isolated, removed };
+    match slice {
+        Some(slice) => slice.prefix_with(marker, names, environment),
+        None => Ok(vec![
+            "/bin/bash".into(),
+            "-p".into(),
+            "-c".into(),
+            wait_script(names, environment)?,
+            "fast-gate-start".into(),
+            marker.to_string_lossy().into_owned(),
+        ]),
+    }
 }
 
 /// A target's slice.
@@ -188,6 +217,15 @@ impl Slice {
     /// check runs or reads; the check then sets each of `names` to the value [`guard_env`] gave
     /// it, last, just before the command.
     pub fn prefix(&self, marker: &Path, names: &[&str]) -> Result<Vec<String>, String> {
+        self.prefix_with(marker, names, Environment::default())
+    }
+
+    fn prefix_with(
+        &self,
+        marker: &Path,
+        names: &[&str],
+        environment: Environment<'_>,
+    ) -> Result<Vec<String>, String> {
         let n = self.scopes.fetch_add(1, Ordering::Relaxed);
         let unit = self.name.trim_end_matches(".slice").replace('-', "_");
         let want = self.dir.strip_prefix(CGROUP_ROOT).map_or_else(
@@ -207,7 +245,7 @@ impl Slice {
             "bash".into(),
             "-p".into(),
             "-c".into(),
-            check_script(names)?,
+            check_script(names, environment)?,
             "fast-gate-guard".into(),
             marker.to_string_lossy().into_owned(),
             CGROUP_ROOT.into(),

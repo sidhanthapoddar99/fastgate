@@ -15,6 +15,7 @@ publish = false
 fast-gate-config = { path = "../../apps/fast-gate/crates/config" }
 fast-gate-diag = { path = "../../apps/fast-gate/crates/diag" }
 fast-gate-lint = { path = "../../apps/fast-gate/crates/lint" }
+fast-gate-process = { path = "../../apps/fast-gate/crates/process" }
 fast-gate-select = { path = "../../apps/fast-gate/crates/select" }
 tempfile = "3.27.0"
 

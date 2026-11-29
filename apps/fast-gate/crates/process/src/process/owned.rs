@@ -63,7 +63,8 @@ fn install_watcher() -> Result<(), String> {
     })
 }
 
-pub(crate) fn install_watcher_with(
+#[doc(hidden)]
+pub fn install_watcher_with(
     spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<std::thread::JoinHandle<()>>,
 ) -> Result<(), String> {
     let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])
@@ -74,6 +75,7 @@ pub(crate) fn install_watcher_with(
             // A start under way ends before anything is killed, so its child is seen.
             drop(LAUNCH.lock());
             clean_scratch(!stop_everything() || launches_blocked());
+            super::capture::stop_scopes();
             std::process::exit(STOPPED_EXIT);
         }
     }))
@@ -108,7 +110,7 @@ fn clean_scratch(keep_records: bool) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     if let Some(path) = path
-        && let Err(e) = crate::folder::clean_owned_scratch(&path, keep_records)
+        && let Err(e) = crate::scratch::clean_owned(&path, keep_records)
     {
         eprintln!("fast-gate: private scratch could not be cleaned: {e}");
     }
@@ -119,26 +121,45 @@ static CHILDREN: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
 /// Starts a child with `start`, unless a stop has begun: then the thread waits here for the signal's
 /// thread to end the process, and starts nothing. The child is known from the moment it starts,
 /// so a stop that follows kills its group.
-pub fn launch(start: impl FnOnce() -> std::io::Result<Child>) -> std::io::Result<Child> {
-    let held = LAUNCH.lock();
+pub fn launch(start: impl FnOnce() -> io::Result<Child>) -> io::Result<Child> {
+    let scratch = super::lock(&SCRATCH).clone();
+    let mut child = launch_in(start, scratch.as_deref())?;
+    child.stdin.take();
+    Ok(child)
+}
+
+pub(super) fn launch_in(
+    start: impl FnOnce() -> io::Result<Child>,
+    scratch: Option<&std::path::Path>,
+) -> io::Result<Child> {
+    launching(|| {
+        if launches_blocked() {
+            return Err(io::Error::other(
+                "an earlier producer's retirement could not be confirmed",
+            ));
+        }
+        acknowledge(start()?, scratch)
+    })
+}
+
+pub(super) fn launching<T>(work: impl FnOnce() -> T) -> T {
+    let held = super::lock(&LAUNCH);
     if STOPPING.load(Ordering::SeqCst) {
         drop(held);
         hold_if_stopping();
     }
-    if RETIREMENT_UNKNOWN.load(Ordering::SeqCst) {
-        return Err(std::io::Error::other(
-            "an earlier producer's retirement could not be confirmed",
-        ));
-    }
-    let mut child = start()?;
+    work()
+}
+
+fn acknowledge(mut child: Child, scratch: Option<&std::path::Path>) -> io::Result<Child> {
     let pid = child.id() as i32;
     with_children(|c| {
         c.insert(pid);
     });
-    if let Some(mut pipe) = child.stdin.take()
-        && let Err(why) = record_group(pid).and_then(|()| pipe.write_all(b"start\n"))
+    if let Some(pipe) = child.stdin.as_mut()
+        && let Err(why) = record_group(pid, scratch).and_then(|()| pipe.write_all(b"start\n"))
     {
-        drop(pipe);
+        drop(child.stdin.take());
         if let Err(cleanup) = reap(child) {
             block_launches();
             return Err(io::Error::other(format!("{why}; {cleanup}")));
@@ -148,7 +169,7 @@ pub fn launch(start: impl FnOnce() -> std::io::Result<Child>) -> std::io::Result
     Ok(child)
 }
 
-fn record_group(pid: i32) -> io::Result<()> {
+fn record_group(pid: i32, scratch: Option<&std::path::Path>) -> io::Result<()> {
     let (group, start) = super::tree::group_start(pid)
         .map_err(io::Error::other)?
         .ok_or_else(|| io::Error::other("the producer's PID could not be observed"))?;
@@ -157,13 +178,8 @@ fn record_group(pid: i32) -> io::Result<()> {
             "the producer did not enter its own process group",
         ));
     }
-    let owned = SCRATCH
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let path = owned
-        .as_ref()
-        .ok_or_else(|| io::Error::other("the run has no scratch folder"))?;
-    crate::folder::record_scratch(
+    let path = scratch.ok_or_else(|| io::Error::other("the run has no scratch folder"))?;
+    crate::scratch::record(
         path,
         &format!("group-{pid}"),
         format!("{pid} {group} {start}\n").as_bytes(),
@@ -183,6 +199,17 @@ pub fn kill_groups() {
         for group in children.iter() {
             let _ = nix::sys::signal::killpg(
                 nix::unistd::Pid::from_raw(*group),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
+    });
+}
+
+pub(super) fn kill_group(pid: i32) {
+    with_children(|children| {
+        if children.contains(&pid) {
+            let _ = nix::sys::signal::killpg(
+                nix::unistd::Pid::from_raw(pid),
                 nix::sys::signal::Signal::SIGKILL,
             );
         }

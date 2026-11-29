@@ -85,6 +85,18 @@ pub fn no_children() -> Result<bool, String> {
     })
 }
 
+/// Checks a capture's group while its unreaped leader keeps the ID reserved.
+pub(super) fn group_idle(group: i32) -> Result<bool, String> {
+    let observed = scan();
+    match observed.errors.into_iter().next() {
+        Some(error) => Err(error),
+        None => Ok(observed
+            .procs
+            .values()
+            .all(|p| p.group != group || p.zombie)),
+    }
+}
+
 pub(super) fn kill_seen(pids: &[Live], fault: &mut Option<String>) {
     for process in pids {
         if let Err(why) = signal(*process) {

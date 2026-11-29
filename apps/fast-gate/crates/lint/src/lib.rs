@@ -17,7 +17,6 @@ pub mod unit;
 pub use engine::run_all;
 pub use fast_gate_findings::{Finding, Fix, Level, Status, Summary, UnitResult};
 pub use fast_gate_findings::{finding, report, result, sarif};
-pub use process::{Failed as ProcessFailure, run_command, run_command_limited, stop_all};
 pub use run::Ctx;
 pub use tool::{Mode, Tool};
 pub use unit::Unit;

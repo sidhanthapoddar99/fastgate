@@ -77,7 +77,7 @@ fi
 [[ -f $FASTGATE_PARITY_STUDIO/fast-gate.toml && -f $FASTGATE_PARITY_STUDIO/scripts/common/targets.sh ]] \
   || die "FASTGATE_PARITY_STUDIO is $FASTGATE_PARITY_STUDIO, which is no Studio checkout with a fast-gate.toml"
 export FASTGATE_PARITY_STUDIO
-require_tools cargo bash git
+require_tools cargo bash git perl
 if (( ${#filter[@]} )); then
   # A filter that matches no test would pass after running nothing, so it is resolved first.
   errors=$(mktemp)

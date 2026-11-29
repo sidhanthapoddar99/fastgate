@@ -6,7 +6,7 @@ use std::time::Duration;
 
 const KILL_WAIT: Duration = Duration::from_secs(5);
 
-pub(super) fn slice(slice: &Slice, grace: Duration) -> (Retire, Option<String>) {
+pub fn slice(slice: &Slice, grace: Duration) -> (Retire, Option<String>) {
     let mut fault = None;
     if scope::wait(grace, || observe(slice.retired(), &mut fault)) {
         return (Retire::Clean, fault);
@@ -25,6 +25,33 @@ pub(super) fn slice(slice: &Slice, grace: Duration) -> (Retire, Option<String>) 
     )
 }
 
+pub(super) fn capture_group(pid: i32, stopped: bool) -> (Retire, Option<String>) {
+    let mut fault = None;
+    let idle = |fault: &mut Option<String>| observe(tree::group_idle(pid), fault);
+    if !stopped && scope::wait(super::capture::GRACE, || idle(&mut fault)) {
+        return (Retire::Clean, fault);
+    }
+    let gone = scope::wait(KILL_WAIT, || {
+        kill_capture(pid, None);
+        idle(&mut fault)
+    });
+    (
+        if gone {
+            Retire::Killed
+        } else {
+            Retire::Unknown
+        },
+        fault,
+    )
+}
+
+pub(super) fn kill_capture(pid: i32, slice: Option<&Slice>) {
+    if let Some(slice) = slice {
+        slice.kill();
+    }
+    super::owned::kill_group(pid);
+}
+
 fn observe(value: Result<bool, String>, fault: &mut Option<String>) -> bool {
     match value {
         Ok(value) => value,
@@ -35,7 +62,7 @@ fn observe(value: Result<bool, String>, fault: &mut Option<String>) -> bool {
     }
 }
 
-pub(super) fn tree(grace: Duration, release: impl FnOnce()) -> (Retire, Option<String>) {
+pub fn tree(grace: Duration, release: impl FnOnce()) -> (Retire, Option<String>) {
     tree_with(
         grace,
         release,
@@ -109,6 +136,38 @@ pub(super) fn kill_adopted(fault: &mut Option<String>) -> bool {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn retiring_one_capture_group_leaves_another_producer_running() {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        let folder = tempfile::tempdir().expect("fixture");
+        let fifo = folder.path().join("block");
+        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRUSR).expect("blocking fifo");
+        let spawn = || {
+            super::super::owned::launch(|| {
+                Command::new("sh")
+                    .args(["-c", r#"read line < "$1""#, "fixture"])
+                    .arg(&fifo)
+                    .stdin(Stdio::null())
+                    .process_group(0)
+                    .spawn()
+            })
+            .expect("fixture producer")
+        };
+        let first = spawn();
+        let mut other = spawn();
+        let (retired, fault) = capture_group(first.id() as i32, true);
+        let other_end = other.try_wait().expect("observe the second producer");
+        if other_end.is_none() {
+            kill_capture(other.id() as i32, None);
+        }
+        super::super::owned::reap(first).expect("reap the first producer");
+        super::super::owned::reap(other).expect("reap the second producer");
+        assert_eq!((retired, fault), (Retire::Killed, None));
+        assert!(other_end.is_none());
+    }
 
     #[test]
     fn an_empty_scan_cannot_prove_a_subreaper_has_no_children() {

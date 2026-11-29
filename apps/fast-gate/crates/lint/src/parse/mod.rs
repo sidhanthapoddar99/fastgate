@@ -16,14 +16,7 @@ mod tsc;
 use crate::finding::{Finding, Level, Place};
 use crate::tool::{Exit, Mode, Tool, meaning};
 
-/// What one run of a tool left.
-#[derive(Debug, Clone, Default)]
-pub struct Output {
-    /// The exit code, or `None` when a signal ended it.
-    pub code: Option<i32>,
-    pub stdout: String,
-    pub stderr: String,
-}
+pub use fast_gate_process::process::capture::Output;
 
 /// A report read whole.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

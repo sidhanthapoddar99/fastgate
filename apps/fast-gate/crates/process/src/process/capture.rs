@@ -1,0 +1,350 @@
+//! Captures complete native reports privately, within the runner's process supervisor.
+
+use super::{Retire, drain, guard, lock, manager, owned, reaper, retire, scope};
+use crate::scratch::Scratch;
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
+pub(super) const GRACE: Duration = Duration::from_secs(2);
+
+#[derive(Debug)]
+pub enum Failed {
+    Start(String),
+    Timeout(Duration),
+    Incomplete(String),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Output {
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// A scratch claim and, when available, a systemd slice shared by this set of captures.
+pub struct Session {
+    scratch: Scratch,
+    slice: Option<scope::RunSlice>,
+    index: AtomicUsize,
+}
+
+type InputWriter = JoinHandle<io::Result<()>>;
+
+static SLICES: Mutex<BTreeMap<String, PathBuf>> = Mutex::new(BTreeMap::new());
+
+impl Session {
+    pub fn new() -> Result<Self, Failed> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(start)?
+            .as_nanos();
+        let id = format!(
+            "tool_{}_{nanos:x}_{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        owned::install().map_err(Failed::Start)?;
+        let scratch = Scratch::for_capture(&id).map_err(|d| Failed::Start(d.cause))?;
+        let slice = if manager::available().is_ok() {
+            Some(owned::launching(|| open_slice(&id, &scratch))?)
+        } else {
+            guard::verify_no_swap().map_err(|d| Failed::Start(d.cause))?;
+            None
+        };
+        Ok(Self {
+            scratch,
+            slice,
+            index: AtomicUsize::new(0),
+        })
+    }
+
+    /// Isolated commands use only the explicit entries of their prepared environment.
+    pub fn run(
+        &self,
+        command: &Command,
+        isolated: bool,
+        input: Vec<u8>,
+        limit: Duration,
+        bytes: usize,
+    ) -> Result<Output, Failed> {
+        let limits = drain::Limits {
+            cap: Some(limit),
+            grace: GRACE,
+        };
+        limits.check().map_err(Failed::Start)?;
+        let index = self.index.fetch_add(1, Ordering::Relaxed);
+        let slice = self.slice.as_ref().map(|scope| scope.target(index));
+        let marker = self.scratch.path().join(format!("ready-{index}"));
+        let mut command = wrapped(command, slice.as_ref(), &marker, isolated)?;
+        let started = Instant::now();
+        let mut child = reaper::before_launch(|| {
+            owned::launch_in(|| command.spawn(), Some(self.scratch.path()))
+        })
+        .map_err(|error| {
+            if owned::launches_blocked() {
+                self.scratch.retain_for_recovery();
+            }
+            start(error)
+        })?;
+        let pid = child.id() as i32;
+        let writer = match write_input(&mut child, input, started + limit) {
+            Ok(writer) => writer,
+            Err(why) => {
+                self.retire(child, slice, true)?;
+                return Err(incomplete(why));
+            }
+        };
+        let captured = drain::capture(child, &limits, started, bytes.min(MAX_OUTPUT), &mut || {
+            let observed = scope::workload_observed(pid as u32, &marker);
+            retire::kill_capture(pid, slice.as_ref());
+            observed
+        });
+        self.finish(captured, slice, &marker, writer, limit)
+    }
+
+    fn finish(
+        &self,
+        monitored: Result<drain::Drained, drain::MonitorFailed>,
+        slice: Option<scope::Slice>,
+        marker: &Path,
+        writer: Option<InputWriter>,
+        limit: Duration,
+    ) -> Result<Output, Failed> {
+        let mut seen = match monitored {
+            Ok(seen) => seen,
+            Err(failure) => {
+                self.retire(failure.child, slice, true)?;
+                return Err(Failed::Incomplete(failure.why));
+            }
+        };
+        let Some(child) = seen.child.take() else {
+            self.scratch.retain_for_recovery();
+            return Err(Failed::Incomplete(
+                "the child's exit could not be confirmed".into(),
+            ));
+        };
+        let stopped = seen.termination != drain::Termination::Natural || seen.unread.is_some();
+        let retire = self.retire(child, slice, stopped);
+        let ready = std::fs::read(marker);
+        let _ = std::fs::remove_file(marker);
+        let retire = retire?;
+        if let Some(why) = seen.unread.or(seen.unseen) {
+            return Err(Failed::Incomplete(why));
+        }
+        match seen.termination {
+            drain::Termination::WorkloadCap => return Err(Failed::Timeout(limit)),
+            drain::Termination::StartupCap => {
+                return Err(Failed::Start(
+                    "workload exec was not observed before the deadline".into(),
+                ));
+            }
+            drain::Termination::PipeGrace => return Err(leftovers()),
+            drain::Termination::Natural => {}
+        }
+        if seen.abandoned || retire != Retire::Clean {
+            return Err(leftovers());
+        }
+        if !ready.is_ok_and(|bytes| bytes == b"ready") {
+            return Err(Failed::Start("could not start the launcher".into()));
+        }
+        if let Some(writer) = writer {
+            writer
+                .join()
+                .map_err(|_| Failed::Incomplete("the input writer stopped".into()))?
+                .map_err(incomplete)?;
+        }
+        let [stdout, stderr] = seen.captured;
+        Ok(Output {
+            code: seen.exit,
+            stdout: text(stdout)?,
+            stderr: text(stderr)?,
+        })
+    }
+
+    fn retire(
+        &self,
+        child: Child,
+        slice: Option<scope::Slice>,
+        stopped: bool,
+    ) -> Result<Retire, Failed> {
+        let pid = child.id() as i32;
+        let result = match slice {
+            Some(slice) => {
+                if stopped {
+                    retire::kill_capture(pid, Some(&slice));
+                }
+                // The kernel still counts the waitable leader in the scope until it is reaped.
+                self.reap(child)?;
+                retire::slice(&slice, if stopped { Duration::ZERO } else { GRACE })
+            }
+            None => {
+                let result = retire::capture_group(pid, stopped);
+                if result.0 == Retire::Unknown {
+                    reaper::defer(child);
+                } else {
+                    self.reap(child)?;
+                }
+                result
+            }
+        };
+        let (retired, fault) = result;
+        if retired == Retire::Unknown {
+            self.scratch.retain_for_recovery();
+            return Err(Failed::Incomplete(fault.unwrap_or_else(|| {
+                "process retirement could not be confirmed".into()
+            })));
+        }
+        let record = self.scratch.path().join(format!("group-{pid}"));
+        std::fs::remove_file(record).map_err(incomplete)?;
+        fault.map_or(Ok(retired), |why| Err(Failed::Incomplete(why)))
+    }
+
+    fn reap(&self, child: Child) -> Result<(), Failed> {
+        owned::reap(child).map_err(|why| {
+            self.scratch.retain_for_recovery();
+            Failed::Incomplete(why)
+        })
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(slice) = &self.slice {
+            if slice.stop().is_ok() {
+                lock(&SLICES).remove(&slice.name);
+            } else {
+                self.scratch.retain_for_recovery();
+            }
+        }
+    }
+}
+
+fn open_slice(id: &str, scratch: &Scratch) -> Result<scope::RunSlice, Failed> {
+    let slice = scope::RunSlice::start(id, |name| scratch.record_slice(name).map_err(|d| d.cause))
+        .map_err(|failure| match failure {
+            scope::StartFailure::Unsubmitted(why) | scope::StartFailure::Retired(why) => {
+                Failed::Start(why)
+            }
+            scope::StartFailure::Uncertain(why) => {
+                scratch.retain_for_recovery();
+                Failed::Start(why)
+            }
+        })?;
+    lock(&SLICES).insert(slice.name.clone(), slice.dir.clone());
+    Ok(slice)
+}
+
+pub(super) fn stop_scopes() {
+    let slices = std::mem::take(&mut *lock(&SLICES));
+    for (name, path) in slices {
+        let _ = scope::stop_named(&name, &path);
+    }
+}
+
+fn wrapped(
+    command: &Command,
+    slice: Option<&scope::Slice>,
+    marker: &Path,
+    isolated: bool,
+) -> Result<Command, Failed> {
+    let mut kept = Vec::new();
+    let mut removed = Vec::new();
+    for (key, value) in command.get_envs() {
+        let name = key
+            .to_str()
+            .filter(|name| scope::valid_name(name))
+            .ok_or_else(|| {
+                Failed::Start("a tool environment key cannot be carried into the launcher".into())
+            })?;
+        match value {
+            Some(value) => kept.push((name, value)),
+            None => removed.push(name),
+        }
+    }
+    let names: Vec<_> = kept.iter().map(|(name, _)| *name).collect();
+    let prefix = scope::start_prefix_with(slice, marker, &names, isolated, &removed)
+        .map_err(Failed::Start)?;
+    let mut child = Command::new(&prefix[0]);
+    child
+        .args(&prefix[1..])
+        .arg(command.get_program())
+        .args(command.get_args());
+    if let Some(cwd) = command.get_current_dir() {
+        child.current_dir(cwd);
+    }
+    for (index, (_, value)) in kept.into_iter().enumerate() {
+        child.env(format!("FASTGATE_GUARD_V_{index}"), value);
+    }
+    child
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    Ok(child)
+}
+
+fn write_input(
+    child: &mut Child,
+    input: Vec<u8>,
+    deadline: Instant,
+) -> io::Result<Option<InputWriter>> {
+    let mut pipe = child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("the input pipe was not created"))?;
+    if input.is_empty() {
+        return Ok(None);
+    }
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+    let flags = fcntl_getfl(&pipe)?;
+    fcntl_setfl(&pipe, flags | OFlags::NONBLOCK)?;
+    std::thread::Builder::new()
+        .name("tool stdin".into())
+        .spawn(move || {
+            let mut rest = input.as_slice();
+            while !rest.is_empty() {
+                if Instant::now() >= deadline {
+                    return Err(io::Error::other("tool input exceeded its deadline"));
+                }
+                match pipe.write(rest) {
+                    Ok(0) => return Err(io::Error::other("the tool input pipe stopped")),
+                    Ok(written) => rest = &rest[written..],
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(2))
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(())
+        })
+        .map(Some)
+}
+
+fn text(bytes: Option<Vec<u8>>) -> Result<String, Failed> {
+    String::from_utf8(
+        bytes.ok_or_else(|| Failed::Incomplete("a tool stream did not reach EOF".into()))?,
+    )
+    .map_err(|_| Failed::Incomplete("tool output was not UTF-8".into()))
+}
+
+fn leftovers() -> Failed {
+    Failed::Incomplete("a process or its output survived the launcher".into())
+}
+
+fn start(error: impl std::fmt::Display) -> Failed {
+    Failed::Start(format!("could not start the launcher: {error}"))
+}
+
+fn incomplete(error: io::Error) -> Failed {
+    Failed::Incomplete(error.to_string())
+}

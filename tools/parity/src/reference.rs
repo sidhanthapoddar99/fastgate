@@ -1,20 +1,22 @@
 //! Capture a native reference command under a bounded deadline and require its exact exit.
 
-use fast_gate_lint::{ProcessFailure, parse::Output, run_command};
+use fast_gate_process::process::capture::{Failed, MAX_OUTPUT, Output, Session};
 use std::process::Command;
 use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(120);
 
 pub fn run(command: &mut Command, label: &str, expected: i32) -> Result<Output, String> {
-    let output = run_command(command, DEADLINE).map_err(|error| {
-        let reason = match error {
-            ProcessFailure::Start(_) => "could not start",
-            ProcessFailure::Timeout(_) => "passed its deadline",
-            ProcessFailure::Incomplete(_) => "did not return bounded, complete output",
-        };
-        format!("{label} {reason}")
-    })?;
+    let output = Session::new()
+        .and_then(|session| session.run(command, false, Vec::new(), DEADLINE, MAX_OUTPUT))
+        .map_err(|error| {
+            let reason = match error {
+                Failed::Start(_) => "could not start",
+                Failed::Timeout(_) => "passed its deadline",
+                Failed::Incomplete(_) => "did not return bounded, complete output",
+            };
+            format!("{label} {reason}")
+        })?;
     if output.code != Some(expected) {
         return Err(format!(
             "{label} exited {:?}; expected {expected}",

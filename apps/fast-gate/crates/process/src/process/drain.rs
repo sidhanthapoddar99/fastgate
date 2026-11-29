@@ -11,7 +11,9 @@
 
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
-use std::io::{self, BufRead, BufReader, Read};
+mod reader;
+use reader::{Reading, reader};
+use std::io;
 use std::process::Child;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -27,6 +29,8 @@ const MARGIN: Duration = Duration::from_secs(86_400);
 enum Msg {
     Out(String),
     Err(String),
+    Captured(usize, Vec<u8>),
+    CaptureFailed(String),
     Closed,
     /// A stream could not be read, so the output is not whole.
     Unread(String),
@@ -63,6 +67,7 @@ pub struct MonitorFailed {
 /// What the wait saw after monitoring started.
 #[derive(Debug, Default)]
 pub struct Drained {
+    pub(super) captured: [Option<Vec<u8>>; 2],
     /// The exit code; `None` when a signal ended the child or its exit was not seen.
     pub exit: Option<i32>,
     pub wall: Option<Duration>,
@@ -108,18 +113,39 @@ pub fn wait(
     err: &mut dyn FnMut(&str),
     kill: &mut dyn FnMut() -> bool,
 ) -> Result<Drained, MonitorFailed> {
-    wait_with(child, limits, started, out, err, kill, &mut |name, run| {
-        std::thread::Builder::new()
-            .name(name.to_owned())
-            .spawn(run)?;
-        Ok(())
-    })
+    wait_with(child, limits, started, out, err, kill, &mut spawn)
+}
+
+pub(super) fn capture(
+    child: Child,
+    limits: &Limits,
+    started: Instant,
+    bytes: usize,
+    kill: &mut dyn FnMut() -> bool,
+) -> Result<Drained, MonitorFailed> {
+    monitor(
+        child,
+        limits,
+        started,
+        &mut |_| {},
+        &mut |_| {},
+        kill,
+        &mut spawn,
+        Some(bytes),
+    )
+}
+
+fn spawn(name: &str, run: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(run)?;
+    Ok(())
 }
 
 type Spawner<'a> = dyn FnMut(&str, Box<dyn FnOnce() + Send>) -> io::Result<()> + 'a;
 
 fn wait_with(
-    mut child: Child,
+    child: Child,
     limits: &Limits,
     started: Instant,
     out: &mut dyn FnMut(&str),
@@ -127,10 +153,24 @@ fn wait_with(
     kill: &mut dyn FnMut() -> bool,
     spawn: &mut Spawner<'_>,
 ) -> Result<Drained, MonitorFailed> {
+    monitor(child, limits, started, out, err, kill, spawn, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn monitor(
+    mut child: Child,
+    limits: &Limits,
+    started: Instant,
+    out: &mut dyn FnMut(&str),
+    err: &mut dyn FnMut(&str),
+    kill: &mut dyn FnMut() -> bool,
+    spawn: &mut Spawner<'_>,
+    bytes: Option<usize>,
+) -> Result<Drained, MonitorFailed> {
     let (tx, rx) = mpsc::channel();
     let open = usize::from(child.stdout.is_some()) + usize::from(child.stderr.is_some());
     let pipes = Arc::new(Mutex::new(Pipes::open(open)));
-    if let Err(why) = readers(&mut child, &tx, &pipes, spawn) {
+    if let Err(why) = readers(&mut child, &tx, &pipes, spawn, bytes) {
         return Err(setup_failed(why, child, kill));
     }
     let slot: Slot = Arc::new(Mutex::new(None));
@@ -170,12 +210,17 @@ fn readers(
     tx: &Sender<Msg>,
     pipes: &Arc<Mutex<Pipes>>,
     spawn: &mut Spawner<'_>,
+    bytes: Option<usize>,
 ) -> Result<(), String> {
+    let mode = |index, wrap| match bytes {
+        Some(bytes) => Reading::Bytes { index, bytes },
+        None => Reading::Lines(wrap),
+    };
     if let Some(stdout) = child.stdout.take() {
-        read_lines(
+        reader(
             stdout,
             tx.clone(),
-            Msg::Out,
+            mode(0, Msg::Out),
             Arc::clone(pipes),
             spawn,
             "stdout",
@@ -183,10 +228,10 @@ fn readers(
         .map_err(|e| format!("the stdout reader could not start: {e}"))?;
     }
     if let Some(stderr) = child.stderr.take() {
-        read_lines(
+        reader(
             stderr,
             tx.clone(),
-            Msg::Err,
+            mode(1, Msg::Err),
             Arc::clone(pipes),
             spawn,
             "stderr",
@@ -337,6 +382,13 @@ impl Loop {
             match msg {
                 Ok(Msg::Out(line)) => out(&line),
                 Ok(Msg::Err(line)) => err(&line),
+                Ok(Msg::Captured(index, bytes)) => self.d.captured[index] = Some(bytes),
+                Ok(Msg::CaptureFailed(why)) => {
+                    self.d.unread.get_or_insert(why);
+                    if self.killed_at.is_none() {
+                        self.deadline_passed(kill);
+                    }
+                }
                 Ok(Msg::Closed) => self.open -= 1,
                 Ok(Msg::Unread(why)) => {
                     self.d.unread.get_or_insert(why);
@@ -394,44 +446,6 @@ impl Loop {
         self.killed_at = Some(now);
         self.deadline = Some(later(now, AFTER_KILL));
     }
-}
-
-fn read_lines(
-    stream: impl Read + Send + 'static,
-    tx: Sender<Msg>,
-    wrap: fn(String) -> Msg,
-    pipes: Arc<Mutex<Pipes>>,
-    spawn: &mut Spawner<'_>,
-    name: &str,
-) -> io::Result<()> {
-    spawn(
-        name,
-        Box::new(move || {
-            let mut reader = BufReader::new(stream);
-            let mut buf = Vec::new();
-            loop {
-                buf.clear();
-                match reader.read_until(b'\n', &mut buf) {
-                    Ok(0) => break,
-                    Err(e) => {
-                        let _ = tx.send(Msg::Unread(format!(
-                            "the child's output could not be read: {e}"
-                        )));
-                        break;
-                    }
-                    Ok(_) => {
-                        while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
-                            buf.pop();
-                        }
-                        let _ = tx.send(wrap(String::from_utf8_lossy(&buf).into_owned()));
-                    }
-                }
-            }
-            let at = Instant::now();
-            super::lock(&pipes).close(at);
-            let _ = tx.send(Msg::Closed);
-        }),
-    )
 }
 
 #[cfg(test)]

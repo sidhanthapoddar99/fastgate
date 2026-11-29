@@ -1,19 +1,20 @@
 //! Deferred group reaping retains ownership across a failed worker launch.
 
-use super::{Child, Group, reap};
+use super::{Retire, owned, retire};
 use std::collections::VecDeque;
 use std::io;
+use std::process::Child;
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 static REAPER: Reaper = Reaper(Mutex::new(VecDeque::new()));
 
-type Work = (Group, Child);
+type Work = Child;
 
 enum Job {
     Pending(Work),
     Running(Work),
-    Reaped(io::Result<Option<i32>>),
+    Reaped(Result<(), String>),
 }
 
 enum Event {
@@ -27,17 +28,16 @@ impl Job {
         match (self, event) {
             (Self::Pending(work), Event::Started) => Self::Running(work),
             (Self::Pending(work), Event::Refused) => Self::Pending(work),
-            (Self::Running((group, child)), Event::Poll { idle: true }) => {
-                Self::Reaped(reap(group, child))
-            }
+            (Self::Running(child), Event::Poll { idle: true }) => Self::Reaped(owned::reap(child)),
             (job, _) => job,
         }
     }
 
-    fn drive(mut self) -> io::Result<Option<i32>> {
+    fn drive(mut self) -> Result<(), String> {
         self = self.advance(Event::Started);
-        while let Self::Running((group, _)) = &self {
-            let idle = group.shutdown(super::super::GRACE).is_ok();
+        while let Self::Running(child) = &self {
+            let (retired, _) = retire::capture_group(child.id() as i32, true);
+            let idle = retired != Retire::Unknown;
             self = self.advance(Event::Poll { idle });
             if !idle {
                 std::thread::sleep(Duration::from_millis(100));
@@ -45,7 +45,7 @@ impl Job {
         }
         match self {
             Self::Reaped(result) => result,
-            _ => Err(io::Error::other("group reaping did not start")),
+            _ => Err("group reaping did not start".into()),
         }
     }
 }
@@ -99,8 +99,8 @@ pub(in crate::process) fn before_launch<R>(launch: impl FnOnce() -> R) -> R {
     REAPER.before_launch(worker, launch)
 }
 
-pub(super) fn defer(group: Group, child: Child) {
-    REAPER.submit(Job::Pending((group, child)), worker);
+pub(super) fn defer(child: Child) {
+    REAPER.submit(Job::Pending(child), worker);
 }
 
 #[cfg(test)]
@@ -111,18 +111,15 @@ mod tests {
 
     #[test]
     fn refused_reaper_is_retried_before_the_next_launch_and_reaps() {
-        let child = Command::new("true")
-            .process_group(0)
-            .spawn()
-            .expect("fixture child");
+        let child =
+            owned::launch(|| Command::new("true").process_group(0).spawn()).expect("fixture child");
         let pid = child.id();
-        let group = Group::new(&child);
         let queue = Reaper::default();
-        queue.submit(Job::Pending((group, child)), |_| {
+        queue.submit(Job::Pending(child), |_| {
             Err(io::Error::other("thread limit"))
         });
         assert!(
-            matches!(&queue.0.lock().expect("queue")[0], Job::Pending((_, child)) if child.id() == pid)
+            matches!(&queue.0.lock().expect("queue")[0], Job::Pending(child) if child.id() == pid)
         );
 
         let mut receiver = None;
@@ -143,17 +140,13 @@ mod tests {
         job = job
             .advance(Event::Started)
             .advance(Event::Poll { idle: false });
-        let Job::Running((group, _)) = &job else {
-            panic!("running job retains the group")
-        };
-        group
-            .shutdown(Duration::from_secs(5))
-            .expect("fixture group stopped");
+        assert!(matches!(job, Job::Running(_)));
+        let (result, _) = retire::capture_group(pid as i32, true);
+        assert_ne!(result, Retire::Unknown);
         assert!(matches!(
             job.advance(Event::Poll { idle: true }),
             Job::Reaped(Ok(_))
         ));
-        let id = rustix::process::Pid::from_raw(pid as i32).expect("pid");
-        assert!(!super::super::live().contains(&id));
+        assert!(!owned::children().contains(&(pid as i32)));
     }
 }

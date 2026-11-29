@@ -1,12 +1,11 @@
 //! Studio's own selection. Each case gets fresh pipes and an independently supervised writer.
 
 use crate::studio::isolated;
-use fast_gate_lint::{ProcessFailure, parse::Output, run_command_limited};
+use fast_gate_process::process::capture::{Failed, Output, Session};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
-use std::io::{Seek, Write};
 use std::path::{Component, Path};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 mod protocol;
@@ -30,11 +29,14 @@ const ORACLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/studio-oracle.sh");
 const LIMIT: usize = 1024 * 1024 - 1;
 const DEADLINE: Duration = Duration::from_secs(120);
 
-struct Oracle(tempfile::TempDir);
+struct Oracle(tempfile::TempDir, Result<Session, Failed>);
 
 impl Oracle {
     fn new() -> Self {
-        Self(tempfile::tempdir().expect("a temporary folder"))
+        Self(
+            tempfile::tempdir().expect("a temporary folder"),
+            Session::new(),
+        )
     }
 
     fn command(&self, args: &[&OsStr]) -> Command {
@@ -55,30 +57,31 @@ impl Oracle {
         case: usize,
         limit: Duration,
     ) -> Result<Output, String> {
-        let mut command = self.command(args);
-        let stdin = case_input(self.0.path(), paths)
-            .map_err(|_| format!("Studio oracle case {case} could not prepare its input"))?;
-        command.stdin(stdin);
-        run_command_limited(&mut command, limit, LIMIT).map_err(|error| {
-            let reason = match error {
-                ProcessFailure::Start(_) => "could not start",
-                ProcessFailure::Timeout(_) => "passed its deadline",
-                ProcessFailure::Incomplete(_) => "did not return bounded, complete output",
-            };
-            format!("Studio oracle case {case} {reason}")
-        })
+        let session = self
+            .1
+            .as_ref()
+            .map_err(|_| format!("Studio oracle case {case} could not start its supervisor"))?;
+        session
+            .run(&self.command(args), true, case_input(paths), limit, LIMIT)
+            .map_err(|error| {
+                let reason = match error {
+                    Failed::Start(_) => "could not start",
+                    Failed::Timeout(_) => "passed its deadline",
+                    Failed::Incomplete(_) => "did not return bounded, complete output",
+                };
+                format!("Studio oracle case {case} {reason}")
+            })
     }
 }
 
-fn case_input(home: &Path, paths: &[String]) -> std::io::Result<Stdio> {
-    let mut file = tempfile::tempfile_in(home)?;
+fn case_input(paths: &[String]) -> Vec<u8> {
+    let mut input = Vec::new();
     for path in paths {
-        file.write_all(path.as_bytes())?;
-        file.write_all(b"\0")?;
+        input.extend_from_slice(path.as_bytes());
+        input.push(0);
     }
-    file.write_all(b"\0")?;
-    file.rewind()?;
-    Ok(file.into())
+    input.push(0);
+    input
 }
 
 fn or_stop<T>(result: Result<T, String>) -> T {

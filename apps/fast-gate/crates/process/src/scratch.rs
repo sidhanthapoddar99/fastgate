@@ -30,7 +30,29 @@ impl Scratch {
         run: &str,
         warnings: &mut Vec<Diagnostic>,
     ) -> fast_gate_diag::Result<Self> {
-        Self::start_with_open(home, &scratch_runtime(), run, warnings, open_run)
+        let scratch = Self::start_with_open(home, &scratch_runtime(), run, warnings, open_run)?;
+        crate::process::owned::own_scratch(&scratch.path);
+        Ok(scratch)
+    }
+
+    pub(crate) fn for_capture(run: &str) -> fast_gate_diag::Result<Self> {
+        let fallback = std::env::temp_dir().join(format!(
+            "fastgate-tools-{}",
+            rustix::process::geteuid().as_raw()
+        ));
+        private(&fallback).map_err(cannot)?;
+        let mut warnings = Vec::new();
+        Self::start_with_open(
+            &fallback,
+            &crate::process::manager::runtime_dir(),
+            run,
+            &mut warnings,
+            open_run,
+        )
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     fn start_with_open(
@@ -73,7 +95,6 @@ impl Scratch {
             .mode(0o600)
             .open(path.join(CLAIM))
             .map_err(cannot)?;
-        super::super::process::owned::own_scratch(&path);
         Ok(Self {
             path,
             _lock: lock,

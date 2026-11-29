@@ -79,18 +79,6 @@ impl Repo {
         Ok(Some(value(ran.stdout, "HEAD's commit")?))
     }
 
-    /// The git folder every worktree of this repository shares, with links resolved, so every
-    /// worktree names the same folder.
-    pub fn common_dir(&self) -> fast_gate_diag::Result<PathBuf> {
-        let ran = git(
-            &self.top,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            &[],
-        )?;
-        let dir = PathBuf::from(value(ran.stdout, "the git common folder")?);
-        Ok(std::fs::canonicalize(&dir).unwrap_or(dir))
-    }
-
     /// The merge base of `reference` and HEAD.
     pub fn merge_base(&self, reference: &str) -> fast_gate_diag::Result<String> {
         let spec = format!("{reference}^{{commit}}");

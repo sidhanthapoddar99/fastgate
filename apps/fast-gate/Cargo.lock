@@ -377,6 +377,7 @@ dependencies = [
  "fast-gate-diag",
  "fast-gate-findings",
  "fast-gate-home",
+ "fast-gate-process",
  "globset",
  "jsonc-parser",
  "rustix",
@@ -387,18 +388,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast-gate-process"
+version = "0.1.6"
+dependencies = [
+ "fast-gate-diag",
+ "libc",
+ "nix",
+ "rustix",
+ "signal-hook",
+ "tempfile",
+]
+
+[[package]]
 name = "fast-gate-run"
 version = "0.1.6"
 dependencies = [
  "fast-gate-config",
  "fast-gate-diag",
+ "fast-gate-process",
  "libc",
  "nix",
  "quick-xml",
  "rustix",
  "serde",
  "serde_json",
- "signal-hook",
  "strsim",
  "tempfile",
  "toml",

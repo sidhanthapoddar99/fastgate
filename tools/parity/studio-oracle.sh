@@ -51,6 +51,27 @@ select_checks() {
   complete "$count"
 }
 
+# Copy selected bytes while counting delimiters. Separate writes provide backpressure on
+# the captured stream even when the count reader is ready first.
+copy_selection() {
+  perl -e '
+    use strict;
+    use warnings;
+    open my $output, ">&=3" or die "selection output did not open";
+    binmode $output;
+    my $lines = 0;
+    while (1) {
+      my $read = sysread STDIN, my $bytes, 8192;
+      defined $read or die "selection could not be read";
+      last unless $read;
+      print {$output} $bytes or die "selection could not be written";
+      $lines += $bytes =~ tr/\n/\n/;
+    }
+    close $output or die "selection output did not close";
+    print "$lines\n";
+  '
+}
+
 select_tests() {
   local ref=$1 rc=0 proof count
   printf 'targets\0'
@@ -60,7 +81,7 @@ select_tests() {
   {
     proof=$(
       { ( changed_test_targets "$ref" 3>&- 4>&- && printf 'returned\n' >&4 ) |
-          tee -a /dev/fd/3 | wc -l; } 4>&1
+          copy_selection; } 4>&1
     ) || rc=$?
   } 3>&1
   case "$rc" in
