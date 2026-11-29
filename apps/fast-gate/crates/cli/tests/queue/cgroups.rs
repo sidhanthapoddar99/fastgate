@@ -1,7 +1,7 @@
-//! A caller under a cgroup limit: its run stays under that limit with it, and a limit lowered
-//! below a waiting run's ask ends the wait.
+//! A caller under a cgroup limit: its run's scope is capped at the run's own grant, and a limit
+//! lowered below a waiting run's ask ends the wait.
 
-use crate::common::{Sample, stderr, stdout};
+use crate::common::{Sample, stderr};
 use crate::*;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -69,33 +69,34 @@ fn systemd() {
 }
 
 #[test]
-fn a_run_under_a_callers_limit_stays_in_the_callers_cgroup() {
+fn a_run_under_a_callers_limit_gets_a_slice_capped_at_its_own_grant() {
     systemd();
     let s = sample();
     let cap = Capped::new();
+    let line = "d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); echo $d; cat $d/memory.max; \
+                sleep 0.3";
     let args = [
-        "queue",
-        "exec",
-        "--edit",
-        "--run",
-        "c",
-        "--memory",
-        "8MiB",
-        "--",
-        "cat",
-        "/proc/self/cgroup",
+        "queue", "exec", "--json", "--edit", "--run", "c", "--memory", "256MiB", "--", "sh", "-c",
+        line,
     ];
     let out: Output = cap.command(&s, "2G", &args).output().expect("runs");
     assert!(out.status.success(), "{}", stderr(&out));
-    let cgroup = stdout(&out);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    let log = doc["exec"]["output"].as_str().expect("the log's path");
+    let text = std::fs::read_to_string(log).expect("the log");
+    let lines: Vec<&str> = text.lines().collect();
     assert!(
-        cgroup.contains(&cap.0) && !cgroup.contains("app-fastgate"),
-        "the run escaped the caller's limit into a slice of its own: {cgroup}"
+        lines[0].contains("app-fastgate") && !lines[0].contains(&cap.0),
+        "the run has a slice of its own: {text}"
+    );
+    assert_eq!(
+        lines[1],
+        (256u64 << 20).to_string(),
+        "its scope's limit is its grant, not the caller's room"
     );
     assert!(
-        stderr(&out).contains("limits its memory or CPU"),
-        "it says why the run is not measured: {}",
-        stderr(&out)
+        doc["exec"]["measured"]["peak"].is_u64(),
+        "the run was measured: {doc}"
     );
 }
 

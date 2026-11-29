@@ -66,8 +66,6 @@ pub struct Started {
     /// What the starter could not do and the run goes on without, such as a CPU weight systemd
     /// refused.
     pub warnings: Vec<String>,
-    /// Why the run has no slice of its own to be measured in, when the starter chose so.
-    unmeasured: Option<String>,
 }
 
 /// How the command ended.
@@ -107,10 +105,9 @@ impl Lease {
     ) -> fast_gate_diag::Result<Launch> {
         let (store, run, owns) = (self.store.clone(), self.run().clone(), !self.is_inherited());
         let mut warnings = Vec::new();
-        let mut unmeasured = None;
-        let slice = match (owns && self.scopes && scope::available()).then(|| Slice::for_run(&run))
-        {
-            Some(s) => outside_limit(s, &mut unmeasured)?,
+        let slice = (owns && self.scopes && scope::available()).then(|| Slice::for_run(&run));
+        let cap = match &slice {
+            Some(s) => self.cap_outside(s)?,
             None => None,
         };
         if !self.mark_launching(slice.as_ref())? {
@@ -129,7 +126,7 @@ impl Lease {
         // `+` is in no run ID, so the run's name is what comes before it.
         let name = format!("{run}+{:x}-{:x}.ack", std::process::id(), now_ms());
         let ack = store.dir("launch").join(name);
-        let mut cmd = self.command(slice.as_ref(), &ack, argv)?;
+        let mut cmd = self.command(slice.as_ref(), cap, &ack, argv)?;
         setup(&mut cmd);
         let child = cmd
             .spawn()
@@ -146,7 +143,6 @@ impl Lease {
             ack,
             began: Instant::now(),
             warnings,
-            unmeasured,
         })))
     }
 
@@ -154,6 +150,7 @@ impl Lease {
     fn command(
         &self,
         slice: Option<&Slice>,
+        cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
     ) -> fast_gate_diag::Result<Command> {
@@ -164,11 +161,24 @@ impl Lease {
         let tail = launcher::args(ack, &cancel, watch, dir.as_deref(), owns);
         let launcher = launcher_argv(self.launcher.as_deref(), tail, argv)?;
         let mut cmd = match slice {
-            Some(s) => s.command(&launcher),
+            Some(s) => s.command(&launcher, cap),
             None => plain(&launcher, owns),
         };
         cmd.envs(self.env());
         Ok(cmd)
+    }
+
+    /// The memory limit `slice`'s scope carries: the run's own grant, when a cgroup above this
+    /// process that the slice sits outside limits memory or CPU, so the run cannot escape that
+    /// limit by more than the ledger charged against it; none otherwise. A copy of the caller's
+    /// room on each scope would let the caller and its runs use it several times over. Two gaps
+    /// stay: the caller growing after a run was admitted, which the floor watch covers for the
+    /// machine, and a CPU quota of the caller's, which the run does not carry. A limit that cannot
+    /// be read is an error.
+    fn cap_outside(&self, slice: &Slice) -> fast_gate_diag::Result<Option<u64>> {
+        let own = crate::machine::cgroup::own()?;
+        let limited = crate::machine::cgroup::limit_outside(&own, &slice.dir())?;
+        Ok(limited.map(|_| self.memory()))
     }
 
     /// Moves the run to `Launching` under the admission lock, with where its command will run.
@@ -210,27 +220,6 @@ impl Lease {
         let pid = child.id();
         record.group = Some((pid, procs::start_of(pid).unwrap_or(0)));
         self.store.write_launch(&a, self.run(), &record)
-    }
-}
-
-/// `slice`, unless a cgroup above this process that the slice sits outside limits memory or CPU:
-/// then the run stays in this process's cgroup, under that limit with the caller, unmeasured, and
-/// `unmeasured` says why. A limit that cannot be read is an error.
-fn outside_limit(
-    slice: Slice,
-    unmeasured: &mut Option<String>,
-) -> fast_gate_diag::Result<Option<Slice>> {
-    let own = crate::machine::cgroup::own()?;
-    match crate::machine::cgroup::limit_outside(&own, &slice.dir())? {
-        None => Ok(Some(slice)),
-        Some(dir) => {
-            *unmeasured = Some(format!(
-                "the cgroup {} above fast-gate limits its memory or CPU, so the run stayed under \
-                 that limit in fast-gate's own cgroup, where it is not measured",
-                dir.display()
-            ));
-            Ok(None)
-        }
     }
 }
 

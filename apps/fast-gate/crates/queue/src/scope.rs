@@ -81,15 +81,18 @@ impl Slice {
 
     /// `launcher` as a command that runs in a scope in this slice, with swap off, so a run that
     /// outgrows its memory is stopped rather than slowing the whole machine, and a stop that gives
-    /// up on a process that ignores SIGTERM after ten seconds. A caller under a limit the slice
-    /// sits outside of runs no scope at all, so the scope carries no copy of a limit.
-    pub fn command(&self, launcher: &[OsString]) -> Command {
+    /// up on a process that ignores SIGTERM after ten seconds. `memory_max`, when given, is the
+    /// scope's memory limit.
+    pub fn command(&self, launcher: &[OsString], memory_max: Option<u64>) -> Command {
         let mut cmd = user_command("systemd-run");
         cmd.args(["--user", "--scope", "--quiet", "--collect"])
             .arg("--expand-environment=no")
             .arg(format!("--slice={}", self.name))
             .arg(format!("--unit={}", self.scope))
             .args(["-p", "MemorySwapMax=0", "-p", "TimeoutStopSec=10s"]);
+        if let Some(bytes) = memory_max {
+            cmd.arg("-p").arg(format!("MemoryMax={bytes}"));
+        }
         keep_runtime(&mut cmd);
         cmd.arg("--").args(launcher);
         cmd
@@ -327,24 +330,32 @@ mod tests {
         .collect();
         assert!(slice.weigh(SUITE_WEIGHT), "systemd takes the weight");
         let limits = "d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); \
-                      cat $d/memory.swap.max > \"$0\"";
+                      cat $d/memory.swap.max $d/memory.max > \"$0\"";
         let temp = tempfile::tempdir().expect("temp");
         let file = temp.path().join("limits");
-        let mut cmd = slice.command(&[
-            OsString::from("sh"),
-            "-c".into(),
-            limits.into(),
-            file.clone().into(),
-        ]);
+        let mut cmd = slice.command(
+            &[
+                OsString::from("sh"),
+                "-c".into(),
+                limits.into(),
+                file.clone().into(),
+            ],
+            Some(64 << 20),
+        );
         assert!(cmd.status().expect("systemd-run starts").success());
         // A run starts one scope; this second one in the same slice takes a name of its own.
         let mut second = slice.clone();
         second.scope = second.scope.replace(".scope", "_2.scope");
-        let mut cmd = second.command(&argv);
+        let mut cmd = second.command(&argv, None);
         assert!(cmd.status().expect("systemd-run starts").success());
         let read = std::fs::read_to_string(&file).expect("the scope ran");
         let lines: Vec<&str> = read.lines().collect();
         assert_eq!(lines[0], "0", "swap is off in the run's scope");
+        assert_eq!(
+            lines[1],
+            (64u64 << 20).to_string(),
+            "the scope carries its limit"
+        );
         let dir = slice.dir();
         let used = usage(&dir).expect("the slice outlives the command");
         let weight = std::fs::read_to_string(dir.join("cpu.weight")).expect("cpu.weight");

@@ -53,10 +53,9 @@ impl Started {
             wall_ms,
             measured,
             left: ack.map_or(0, |a| a.left),
-            unmeasured: match (&self.slice, self.unmeasured) {
-                (_, Some(why)) => Some(why),
-                (None, None) => Some("no systemd user scope could be made".to_owned()),
-                (Some(_), None) => Some("its memory was not sampled while it ran".to_owned()),
+            unmeasured: match &self.slice {
+                None => Some("no systemd user scope could be made".to_owned()),
+                Some(_) => Some("its memory was not sampled while it ran".to_owned()),
             }
             .filter(|_| measured.is_none()),
             warnings: self.warnings,
