@@ -14,13 +14,16 @@
 # (scripts/test/_test-database.sh). The word `workers` beside `db` marks a pytest suite that runs on
 # TEST_DB_WORKERS pytest-xdist workers, whole files to a worker: above 1, ctl test starts one
 # PostgreSQL server per worker and passes their URLs in TEST_DATABASE_URLS, and the suite's own
-# fixture gives worker gw<n> a database on server n. A row without `workers` runs serially.
+# fixture gives worker gw<n> a database on server n. A row without `workers` runs serially. The word
+# `worker` marks an app whose suite is a project worker, scripts/test/<name>.sh, the one `ctl <name>`
+# runs; it exits 0 when it passed, 3 when it could not run, which is named and never a pass, and any
+# other code when it failed.
 GATE_TARGETS=(
   # name     folder          ecosystem  rungs
   "fast-gate apps/fast-gate     rust       lint typecheck test"
-  # The Studio parity harness: linted and typechecked here; its tests need a Studio checkout, so
-  # `ctl parity` runs them by name.
-  "parity    tools/parity       rust       lint typecheck"
+  # The Studio parity harness. Its suite needs a Studio checkout, which FASTGATE_PARITY_STUDIO in
+  # .env names; with none, its test rung could not run and says so.
+  "parity    tools/parity       rust       lint typecheck test worker"
 )
 
 # gate_target_rows <rung> — "name folder ecosystem", one line per row that lists <rung>

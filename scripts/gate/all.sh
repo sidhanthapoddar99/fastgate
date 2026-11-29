@@ -259,7 +259,10 @@ run_rung() {
 # later rung, such as on a test that timed out, reruns from that rung on.
 rung_receipt() { printf 'rung-%s-%s\n' "$1" "$(printf '%s' "${RUNG_PLAN[$1]}" | sha256sum | cut -c1-12)"; }
 
-ran=()
+# A rung that exits 3 could not run all of its checks, such as a suite whose outside checkout is not
+# set. The ladder goes on, because the other rungs still say something, but no receipt is kept and
+# the run ends with exit 3, so neither a later run nor ctl merge takes it for green.
+ran=() not_run=()
 for i in "${!RUNGS[@]}"; do
   rung="${RUNGS[$i]}"; worker="scripts/gate/$rung.sh"
   [[ -n ${RUNG_PLAN[$rung]} ]] || continue
@@ -280,6 +283,10 @@ for i in "${!RUNGS[@]}"; do
     run_rung "$rung" || rc=$?
   fi
   took=$(( SECONDS - started ))
+  if (( rc == 3 )); then
+    err "gate $rung could NOT RUN all of its checks (exit 3, named above) — the ladder goes on, and nothing is recorded as green"
+    not_run+=("$rung"); ran+=("$rung (could not run all)"); continue
+  fi
   if (( rc != 0 )); then
     err "gate $rung is RED (exit $rc) — the ladder stops here"
     left=("${RUNGS[@]:$(( i + 1 ))}")
@@ -295,6 +302,10 @@ for i in "${!RUNGS[@]}"; do
   ran+=("$rung${label:+ (${RUNG_PLAN[$rung]})}")
 done
 hr
+if (( ${#not_run[@]} )); then
+  err "gate NOT green — could not run all of: ${not_run[*]} (named above); the other rungs passed — ${SECONDS}s total"
+  exit 3
+fi
 # Record the run only when the tree is still the one it checked.
 if (( RECEIPT )) && [[ $(gate_work_tree 2>/dev/null) == "$GATE_RECEIPT_TREE" ]]; then
   gate_receipt_write "$GROUP" "${SECONDS}s" || warn "could not record this green run in $(gate_receipt_dir)"

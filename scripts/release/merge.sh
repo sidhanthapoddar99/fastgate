@@ -91,7 +91,9 @@ if [[ -n $(wt_dirty "$slot") ]]; then
 fi
 
 say "· one gate on the merged tree"
-(cd "$slot" && CTL_MERGE=1 ./ctl gate --delta "$default") || die "the gate is red; fix it on $branch, then run ctl merge $branch again"
+gate_rc=0; (cd "$slot" && CTL_MERGE=1 ./ctl gate --delta "$default") || gate_rc=$?
+(( gate_rc != 3 )) || die "the gate could not run all of its checks (named above), so nothing lands; give it what it names, then run ctl merge $branch again"
+(( gate_rc == 0 )) || die "the gate is red; fix it on $branch, then run ctl merge $branch again"
 
 wt_git "$main_tree" merge --quiet --ff-only "$branch" || die "$default moved while the gate ran; run ctl merge $branch again"
 # A part whose version is a git tag gets its tag on the commit that landed, only once the gate passed.

@@ -3,6 +3,7 @@
 use crate::explained;
 use crate::oracle::{self, Answer, Status};
 use crate::side;
+use crate::studio::Studio;
 use fast_gate_select::{Changes, Compiled, Plan};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -32,6 +33,8 @@ pub struct Extra {
 
 pub struct Report {
     pub name: String,
+    /// The Studio checkout and commit the oracle and the port were read from.
+    pub studio: String,
     pub cases: usize,
     pub missing: Vec<Missing>,
     pub extras: Vec<Extra>,
@@ -59,9 +62,10 @@ fn is_fallback(s: Status) -> bool {
 }
 
 impl Report {
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: &str, studio: &Studio) -> Self {
         Self {
             name: name.to_string(),
+            studio: studio.described(),
             cases: 0,
             missing: Vec::new(),
             extras: Vec::new(),
@@ -135,6 +139,7 @@ impl Report {
     /// The counts, as the terminal shows them.
     pub fn summary(&self) -> String {
         let mut out = format!("# Parity: {}\n\n", self.name);
+        let _ = writeln!(out, "- Studio: {}", self.studio);
         let unexplained = self.unexplained().count();
         let _ = writeln!(out, "- cases: {}", self.cases);
         let _ = writeln!(out, "- missing targets (fail): {}", self.missing.len());
@@ -230,7 +235,7 @@ impl Report {
 }
 
 /// Runs every case through both tools and reports.
-pub fn compare(name: &str, studio: &Path, compiled: &Compiled, cases: &[Case]) -> Report {
+pub fn compare(name: &str, studio: &Studio, compiled: &Compiled, cases: &[Case]) -> Report {
     let paths: Vec<Vec<String>> = cases
         .iter()
         .map(|c| {
@@ -242,8 +247,8 @@ pub fn compare(name: &str, studio: &Path, compiled: &Compiled, cases: &[Case]) -
                 .collect()
         })
         .collect();
-    let answers = oracle::run_cases(studio, &paths);
-    let mut report = Report::new(name);
+    let answers = oracle::run_cases(&studio.root, &paths);
+    let mut report = Report::new(name, studio);
     for (case, oracle) in cases.iter().zip(&answers) {
         let (fast_gate, plan) = side::answer(compiled, &case.changes);
         report.add(case, oracle, &fast_gate, &plan);

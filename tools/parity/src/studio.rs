@@ -3,20 +3,21 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The testbed: Studio's worktree slot 2 on branch `fast-gate-testbed`, which holds Studio's
-/// `fast-gate.toml`. `FASTGATE_PARITY_STUDIO` names another checkout.
-pub const TESTBED: &str = "/home/sid/projects/06_04_NeuraSutra/neurasutra-studio/.worktrees/slot-2";
-
 pub struct Studio {
     pub root: PathBuf,
 }
 
 impl Studio {
-    /// The checkout to compare with. A missing one fails, because a parity check that could not
-    /// run must never pass.
+    /// The checkout `FASTGATE_PARITY_STUDIO` names, which `ctl parity` reads from `.env`. A
+    /// missing one fails, because a parity check that could not run must never pass, and there is
+    /// no default, because a checkout's place is one machine's fact.
     pub fn locate() -> Self {
         let root = std::env::var_os("FASTGATE_PARITY_STUDIO")
-            .map_or_else(|| PathBuf::from(TESTBED), PathBuf::from);
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .expect(
+                "FASTGATE_PARITY_STUDIO names no Studio checkout; ctl parity reads it from .env",
+            );
         assert!(
             root.join("scripts/common/targets.sh").is_file()
                 && root.join("fast-gate.toml").is_file(),
@@ -29,6 +30,26 @@ impl Studio {
     /// `git <args>` in the checkout. Every caller passes a read-only command.
     pub fn git(&self, args: &[&str]) -> Vec<u8> {
         read_only_git(&self.root, args)
+    }
+
+    /// What the harness compared, for a report: the checkout, its HEAD, and the two files read from
+    /// the working tree when they differ from HEAD.
+    pub fn described(&self) -> String {
+        let head = String::from_utf8_lossy(&self.git(&["rev-parse", "HEAD"]))
+            .trim()
+            .to_string();
+        let files = ["fast-gate.toml", "scripts/common/targets.sh"];
+        let mut args = vec!["diff", "--name-only", "HEAD", "--"];
+        args.extend(files);
+        let changed = String::from_utf8_lossy(&self.git(&args))
+            .trim()
+            .replace('\n', ", ");
+        let edits = if changed.is_empty() {
+            String::new()
+        } else {
+            format!(", with uncommitted changes to {changed}")
+        };
+        format!("{} at {head}{edits}", self.root.display())
     }
 
     /// Every tracked file.
@@ -85,8 +106,10 @@ pub fn isolated(program: &str, home: &Path) -> Command {
     c
 }
 
+/// `git -C <dir> <args>`, isolated, with a HOME of its own that nothing can write into the checkout.
 pub fn read_only_git(dir: &Path, args: &[&str]) -> Vec<u8> {
-    let out = isolated("git", dir)
+    let home = tempfile::tempdir().expect("a temporary folder");
+    let out = isolated("git", home.path())
         .arg("-C")
         .arg(dir)
         .args(args)

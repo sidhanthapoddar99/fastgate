@@ -86,15 +86,28 @@ set_pytest_args() {
 # with_suite_env <command…> — run the command with suite_env exported. Call it inside the suite's
 # subshell, so the next suite starts without them.
 with_suite_env() { local setting; for setting in ${suite_env[@]+"${suite_env[@]}"}; do export "$setting"; done; "$@"; }
-rc=0 ran=0 empty=()
+rc=0 ran=0 empty=() not_run=()
 # An app with no test file yet is named, not failed: pytest exits 5 and vitest exits 1 on an empty
 # suite, which would turn the floor red on day one. The suite is found by its file names
 # (test_*.py, *_test.py, *.test.*, *.spec.*); a suite under other names is skipped with the same
 # warning, so keep the names. cargo test and go test pass an empty suite on their own.
 has_tests() { [[ -n $(find "$1" -path '*/node_modules' -prune -o -path '*/e2e' -prune -o -path '*/.venv' -prune -o \( -name 'test_*.py' -o -name '*_test.py' -o -name '*.test.*' -o -name '*.spec.*' \) -print -quit 2>/dev/null) ]]; }
 no_tests_yet() { warn "$1: no test file yet — nothing ran here"; empty+=("$1"); }
+# run_worker <name> <dir> — a row marked `worker` runs scripts/test/<name>.sh, the one implementation
+# `ctl <name>` runs too. Exit 3 means it could not run: named, and never counted as a pass.
+run_worker() {
+  local code=0
+  step "$2 (scripts/test/$1.sh)"
+  bash "$CTL_ROOT/scripts/test/$1.sh" || code=$?
+  case $code in
+    0) ran=$(( ran + 1 )) ;;
+    3) not_run+=("$1") ;;
+    *) rc=1 ;;
+  esac
+}
 for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
   read -r name dir ecosystem <<< "$row"
+  if gate_target_marked "$name" worker; then run_worker "$name" "$dir"; continue; fi
   case "$ecosystem" in
     python) step "$dir (pytest)";      has_tests "$dir" || { no_tests_yet "$dir"; continue; }; need_database "$name"
             set_pytest_args "$name"
@@ -111,7 +124,10 @@ for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
 done
 # The closing line says what ran. "tests passed" is printed only when a suite executed; an empty
 # run says so in its own words, because a green line over nothing is how a gate stops being read.
+# A suite that could not run makes the whole run exit 3, so no caller can read it as a pass.
 if (( rc != 0 )); then err "tests failed"
+elif (( ${#not_run[@]} )); then
+  err "could not run: ${not_run[*]} — nothing was proved there (named above); $ran other suite(s) passed"; rc=3
 elif (( ran == 0 )); then warn "no suite ran — nothing proved; the rung passes until the first test lands"
 else ok "tests passed — $ran suite(s) ran"; (( ${#empty[@]} )) && warn "no test file yet in: ${empty[*]}"; fi
 exit $rc

@@ -33,7 +33,7 @@ fn check_1_every_tracked_file_alone() {
         "the testbed tracks {} files",
         cases.len()
     );
-    compare("1-every-tracked-file", &studio.root, &compiled, &cases).assert_passes();
+    compare("1-every-tracked-file", &studio, &compiled, &cases).assert_passes();
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn check_2_a_path_per_crossing_arm_that_only_that_arm_decides() {
         .zip(paths)
         .map(|(a, path)| case(format!("`{path}` for arm `{}`", a.pattern), vec![path]))
         .collect();
-    compare("2-path-per-arm", &studio.root, &compiled, &cases).assert_passes();
+    compare("2-path-per-arm", &studio, &compiled, &cases).assert_passes();
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn check_3_two_hundred_commits_of_main() {
             )
         })
         .collect();
-    let report = compare("3-history-of-main", &studio.root, &compiled, &cases);
+    let report = compare("3-history-of-main", &studio, &compiled, &cases);
     println!(
         "fallback to every default target: oracle {} of 200, fast-gate {} of 200",
         report.fallback_oracle, report.fallback_fast_gate
@@ -240,7 +240,7 @@ fn check_4_git_fixtures_body() {
             Some((Outcome::AllIgnored, Some(0))),
         ),
     ];
-    let mut report = Report::new("4-git-fixtures");
+    let mut report = Report::new("4-git-fixtures", &studio);
     for (name, setup, expected) in scenarios {
         let tmp = tempfile::tempdir().expect("a temporary folder");
         let dir = tmp.path().join("repo");
@@ -389,7 +389,7 @@ fn a_wrong_owner_is_caught_as_a_missing_target() {
         "web-admin",
         vec!["apps/web-admin/src/main.tsx".into()],
     )];
-    let report = compare("mutation-owner", &studio.root, &wrong, &cases);
+    let report = compare("mutation-owner", &studio, &wrong, &cases);
     assert!(report.missing.iter().any(|m| m.target == "web-admin"));
     assert!(report.unexplained().any(|e| e.target == "web-workspace"));
 }
@@ -405,7 +405,7 @@ fn a_star_ported_as_one_folder_is_caught_by_a_nested_path() {
     let path = arms::nested_path("apps/platform-api/*");
     let report = compare(
         "mutation-star",
-        &studio.root,
+        &studio,
         &wrong,
         &[case("nested", vec![path])],
     );
@@ -436,11 +436,11 @@ fn dropping_the_nested_native_glob_or_the_vendor_read_fails_its_own_case() {
         let right = side::load(&studio.root);
         let cases = [case(path.clone(), vec![path.clone()])];
         assert!(
-            compare("mutation-arm", &studio.root, &right, &cases).passes(),
+            compare("mutation-arm", &studio, &right, &cases).passes(),
             "`{path}` passes with the port as it is"
         );
         assert!(
-            !compare("mutation-arm", &studio.root, &wrong, &cases).passes(),
+            !compare("mutation-arm", &studio, &wrong, &cases).passes(),
             "`{path}` must fail once `{}` is gone",
             from.trim()
         );
@@ -454,7 +454,7 @@ fn a_document_in_a_vendor_folder_selects_ctl_through_the_vendor_read() {
     let path = "apps/packages/documents/vector/vendor/acme/README.md";
     let report = compare(
         "vendor-readme",
-        &studio.root,
+        &studio,
         &compiled,
         &[case(path, vec![path.into()])],
     );
@@ -606,7 +606,7 @@ fn two_empty_plans_with_different_run_exits_are_a_failure() {
         status: Status::Empty,
         targets: answer.targets.clone(),
     };
-    let mut report = Report::new("mutation-status");
+    let mut report = Report::new("mutation-status", &studio);
     report.add(&c, &swapped, &answer, &plan);
     assert_eq!(report.unexplained_status().count(), 1);
     let passed = std::panic::catch_unwind(|| report.assert_passes()).is_ok();
