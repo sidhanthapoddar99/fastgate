@@ -99,12 +99,24 @@
           }
         }
       },
-      "required": [
-        "root",
-        "files",
-        "effective",
-        "values"
-      ]
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "root",
+          "files",
+          "effective",
+          "values"
+        ]
+      }
     }
   ],
   "unevaluatedProperties": false,

@@ -79,18 +79,30 @@
           ]
         }
       },
-      "required": [
-        "key",
-        "files",
-        "description",
-        "kind",
-        "allowed",
-        "default",
-        "pattern",
-        "keys",
-        "env",
-        "flag"
-      ]
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "key",
+          "files",
+          "description",
+          "kind",
+          "allowed",
+          "default",
+          "pattern",
+          "keys",
+          "env",
+          "flag"
+        ]
+      }
     }
   ],
   "unevaluatedProperties": false

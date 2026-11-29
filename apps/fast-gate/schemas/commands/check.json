@@ -50,9 +50,21 @@
           ]
         }
       },
-      "required": [
-        "summary"
-      ]
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "summary"
+        ]
+      }
     }
   ],
   "unevaluatedProperties": false

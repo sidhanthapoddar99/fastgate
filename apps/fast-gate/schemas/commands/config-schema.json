@@ -18,9 +18,21 @@
           "type": "object"
         }
       },
-      "required": [
-        "schema"
-      ]
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "schema"
+        ]
+      }
     }
   ],
   "unevaluatedProperties": false
