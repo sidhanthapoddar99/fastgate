@@ -189,10 +189,12 @@ impl Started {
         }
         let used = machine::usage(&dir);
         let kills = crate::scope::memory_kills(&dir);
+        let group = slice.verify_oom_group();
         slice.stop();
         if let Some(why) = observation_error {
             return Err(self.unknown(&why));
         }
+        group.map_err(|why| self.unknown(&why))?;
         match crate::store::populated(&dir) {
             Ok(false) => Ok((used, kills.map_err(|why| self.unknown(&why))?)),
             Ok(true) => Err(self.unknown("its slice still holds a process after it was stopped")),

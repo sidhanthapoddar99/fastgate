@@ -569,3 +569,22 @@ fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
     );
     assert!(!s.dir.path().join("nested-started").exists());
 }
+
+#[test]
+fn losing_the_whole_run_oomd_group_cannot_leave_a_green_result() {
+    let s = sample();
+    let script = r#"
+d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+case "$d" in */*fastgate_work.scope) ;; *) exit 5;; esac
+printf 0 > "${d%/*}/memory.oom.group"
+"#;
+    let out = s.run(&[
+        "queue", "exec", "--edit", "--memory", "64MiB", "--", "sh", "-ec", script,
+    ]);
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("lost its whole-run oomd group"),
+        "{}",
+        stderr(&out)
+    );
+}

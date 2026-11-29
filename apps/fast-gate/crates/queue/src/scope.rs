@@ -30,6 +30,7 @@ pub fn weight(class: crate::model::Class) -> u32 {
 const PREFIX: &str = "fastgate_";
 /// Start monitoring a test's own descendants before the default global 60% threshold.
 const OOMD_PRESSURE: &str = "40%";
+const WORKLOAD: &str = "-fastgate_work.slice";
 
 /// A run's slice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,12 +67,21 @@ impl Slice {
             std::process::id(),
             crate::model::now_ms()
         );
-        let (name, rel) = run_placement(own, &unit);
+        let (monitor, rel) = run_placement(own, &unit);
+        let name = format!("{}{WORKLOAD}", monitor.trim_end_matches(".slice"));
         Self {
             scope: format!("{}.scope", name.trim_end_matches(".slice")),
-            dir: machine::cgroup_dir(&format!("{}/{rel}", manager_root())),
+            dir: machine::cgroup_dir(&format!("{}/{rel}/{name}", manager_root())),
             name,
         }
+    }
+
+    fn monitor(&self) -> Option<String> {
+        let stem = self.name.strip_suffix(WORKLOAD)?;
+        let name = format!("{stem}.slice");
+        (stem.rsplit('-').next()?.starts_with(PREFIX)
+            && self.dir.parent()?.file_name()? == name.as_str())
+        .then_some(name)
     }
 
     /// The slice whose cgroup folder is `dir`, when it is one fast-gate made.
@@ -121,11 +131,16 @@ impl Slice {
     /// shares a busy CPU between sibling cgroups by weight, so a lighter suite yields to an edit run
     /// beside it. Returns whether systemd took it.
     pub fn weigh(&self, weight: u32) -> bool {
-        quiet(
-            user_command("systemctl")
-                .args(["--user", "set-property", "--runtime", &self.name])
-                .arg(format!("CPUWeight={weight}")),
-        )
+        let set = |unit: &str| {
+            quiet(
+                user_command("systemctl")
+                    .args(["--user", "set-property", "--runtime", unit])
+                    .arg(format!("CPUWeight={weight}")),
+            )
+        };
+        // The monitor competes with the other runs at their common sibling level.
+        // The workload also keeps its weight for the slice's existing usage contract.
+        set(&self.name) && self.monitor().is_none_or(|monitor| set(&monitor))
     }
 
     /// Enforce the grant and start reclaim a little below it, before any work starts.
@@ -133,7 +148,6 @@ impl Slice {
         let dir = self.dir();
         let property = format!("MemoryMax={bytes}");
         let high = format!("MemoryHigh={}", high_for(bytes));
-        let pressure = format!("ManagedOOMMemoryPressureLimit={OOMD_PRESSURE}");
         if !quiet(user_command("systemctl").args([
             "--user",
             "set-property",
@@ -143,15 +157,46 @@ impl Slice {
             &high,
             "MemorySwapMax=0",
             "MemoryAccounting=yes",
-            "ManagedOOMMemoryPressure=kill",
-            &pressure,
+            "TasksAccounting=yes",
         ])) {
             return Err(format!(
-                "systemd did not configure the memory cap and oomd policy for {} at {bytes} bytes",
+                "systemd did not configure the memory cap for {} at {bytes} bytes",
                 self.name
             ));
         }
-        verify_memory_cap(&dir, bytes)
+        verify_memory_cap(&dir, bytes)?;
+        if let Some(monitor) = self.monitor() {
+            let pressure = format!("ManagedOOMMemoryPressureLimit={OOMD_PRESSURE}");
+            // In systemd 261 oomd treats memory.oom.group=1 as a single candidate and
+            // does not look beneath it. Keep the runner, targets, and their own scopes
+            // in that group. Oomd monitors the dedicated parent and kills its one child
+            // recursively; a wrapper cannot outlive a killed sibling and return zero.
+            set_oom_group(&dir)?;
+            if !quiet(user_command("systemctl").args([
+                "--user",
+                "set-property",
+                "--runtime",
+                &monitor,
+                "MemoryAccounting=yes",
+                "ManagedOOMMemoryPressure=kill",
+                &pressure,
+            ])) {
+                return Err(format!(
+                    "systemd did not configure the oomd policy for {monitor}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verify_oom_group(&self) -> Result<(), String> {
+        if self.monitor().is_some() && read_memory_limit(&self.dir, "memory.oom.group")? != 1 {
+            return Err(format!(
+                "{} lost its whole-run oomd group",
+                self.dir.display()
+            ));
+        }
+        Ok(())
     }
 
     /// Stops the slice, waiting for it, removes its cgroup, and drops the weight given to it. Read
@@ -159,6 +204,7 @@ impl Slice {
     pub fn stop(&self) {
         quiet(user_command("systemctl").args(["--user", "stop", &self.name]));
         self.revert();
+        self.stop_monitor(false);
         // systemd can leave the cgroup of a slice that went inactive before the stop. The kernel
         // removes only an empty cgroup with no children, so this takes nothing that still runs.
         let _ = std::fs::remove_dir(&self.dir);
@@ -169,19 +215,43 @@ impl Slice {
     pub fn stop_now(&self) -> bool {
         match self.dir.symlink_metadata() {
             Ok(_) => {}
-            Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
+            Err(e) => return e.kind() == std::io::ErrorKind::NotFound && self.stop_monitor(true),
         }
         quiet(user_command("systemctl").args(["--user", "stop", "--no-block", &self.name]));
         self.revert();
         let _ = std::fs::remove_dir(&self.dir);
-        missing(&self.dir)
+        missing(&self.dir) && self.stop_monitor(true)
+    }
+
+    fn stop_monitor(&self, now: bool) -> bool {
+        let Some(name) = self.monitor() else {
+            return true;
+        };
+        let dir = self.dir.parent().expect("monitor directory");
+        let mut cmd = user_command("systemctl");
+        cmd.arg("--user");
+        if now {
+            cmd.arg("--no-block");
+        }
+        quiet(cmd.args(["stop", &name]));
+        revert(&name);
+        let _ = std::fs::remove_dir(dir);
+        missing(dir)
     }
 
     fn revert(&self) {
-        // Slice names are unique. Remove this slice's overrides without reloading every
-        // unit in the shared user manager while other runs are starting or stopping.
-        quiet(user_command("systemctl").args(["--user", "--no-reload", "revert", &self.name]));
+        revert(&self.name);
     }
+}
+
+fn revert(name: &str) {
+    // Names are unique. Remove the unit's overrides without reloading other runs.
+    quiet(user_command("systemctl").args(["--user", "--no-reload", "revert", name]));
+}
+
+pub(crate) fn set_oom_group(dir: &Path) -> Result<(), String> {
+    let path = dir.join("memory.oom.group");
+    std::fs::write(&path, "1").map_err(|e| format!("{} could not be set: {e}", path.display()))
 }
 
 /// Throttle after nine tenths of the grant. Round down without overflowing.
@@ -365,7 +435,8 @@ mod tests {
     fn a_slice_name_never_nests() {
         let s = Slice::for_run(&RunId::new("19c8f0-3039-0.x").expect("id"));
         // Only the parent slice's name comes before the last `-`; the run's own part has none.
-        let own = s.name.rsplit('-').next().expect("a name");
+        let monitor = s.monitor().expect("owned monitor");
+        let own = monitor.rsplit('-').next().expect("a name");
         assert!(own.starts_with("fastgate_19c8f0_3039_0_x_"), "{}", s.name);
         assert_eq!(Slice::from_dir(&s.dir()), Some(s.clone()));
         assert!(
@@ -442,6 +513,7 @@ mod tests {
         assert!(available(), "the test needs the user manager");
         let slice = Slice::for_run(&RunId::generate());
         let configured = slice.cap(64 << 20);
+        let group = slice.verify_oom_group();
         let output = user_command("systemctl")
             .args([
                 "--user",
@@ -450,11 +522,12 @@ mod tests {
                 "ManagedOOMMemoryPressure",
                 "-p",
                 "ManagedOOMMemoryPressureLimit",
-                &slice.name,
+                &slice.monitor().expect("owned monitor"),
             ])
             .output();
         slice.stop();
         configured.expect("the pressure policy was installed");
+        group.expect("its single workload child is the whole-run candidate");
         let output = output.expect("query the unit");
         assert!(output.status.success(), "{output:?}");
         let output = String::from_utf8(output.stdout).expect("properties");
@@ -464,12 +537,14 @@ mod tests {
                 .any(|line| line == "ManagedOOMMemoryPressure=kill"),
             "{output}"
         );
-        assert!(
-            output
-                .lines()
-                .any(|line| line == "ManagedOOMMemoryPressureLimit=40%"),
-            "{output}"
-        );
+        let limit: u32 = output
+            .lines()
+            .find_map(|line| line.strip_prefix("ManagedOOMMemoryPressureLimit="))
+            .expect("pressure limit")
+            .parse()
+            .expect("scaled limit");
+        let scale = u64::from(u32::MAX);
+        assert_eq!((u64::from(limit) * 10_000 + scale / 2) / scale, 4_000);
     }
 
     #[test]
@@ -516,8 +591,15 @@ mod tests {
         );
         let dir = slice.dir();
         let used = usage(&dir).expect("the slice outlives the command");
-        let weight = std::fs::read_to_string(dir.join("cpu.weight")).expect("cpu.weight");
-        assert_eq!(weight.trim(), SUITE_WEIGHT.to_string());
+        for weighted in [&dir, dir.parent().expect("monitor folder")] {
+            let weight = std::fs::read_to_string(weighted.join("cpu.weight")).expect("cpu.weight");
+            assert_eq!(
+                weight.trim(),
+                SUITE_WEIGHT.to_string(),
+                "{}",
+                weighted.display()
+            );
+        }
         assert!(used.peak.expect("memory.peak") > 1 << 20, "{used:?}");
         slice.stop();
         assert!(usage(&dir).is_none(), "stopping removes the slice");

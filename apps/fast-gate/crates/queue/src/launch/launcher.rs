@@ -355,6 +355,14 @@ impl Call {
             .map_err(|d| d.cause)?;
         if let Tree::Slice(dir) = &self.tree {
             crate::scope::verify_memory_cap(dir, lease.grant.memory)?;
+            let slice = crate::scope::Slice::from_dir(dir).ok_or("the launch slice is invalid")?;
+            if record.slice.as_deref() != Some(slice.name.as_str()) {
+                return Err("the launch record names another slice".into());
+            }
+            // Scope placement may have realized more controllers on this slice. This is
+            // the last write, before anyone starts. Losing the group after this is a fault.
+            crate::scope::set_oom_group(dir)?;
+            slice.verify_oom_group()?;
         }
         // Publish the attached tree before forking the command. If this process dies
         // between the write and spawn, recovery will observe an empty tree.

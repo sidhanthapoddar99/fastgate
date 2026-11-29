@@ -95,13 +95,12 @@ pub(crate) fn stop_slices(leases: &std::path::Path) {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        if let Some(name) = record["slice"].as_str() {
-            for verb in ["stop", "revert"] {
-                let _ = Command::new("systemctl")
-                    .args(["--user", "--no-reload", verb])
-                    .arg(name)
-                    .output();
-            }
+        if let Some(slice) = record["slice_dir"]
+            .as_str()
+            .and_then(|dir| fast_gate_queue::scope::Slice::from_dir(std::path::Path::new(dir)))
+            .filter(|slice| record["slice"].as_str() == Some(slice.name.as_str()))
+        {
+            slice.stop();
         }
     }
 }
