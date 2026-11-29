@@ -133,7 +133,10 @@ pub fn launch(start: impl FnOnce() -> std::io::Result<Child>) -> std::io::Result
         && let Err(why) = record_group(pid).and_then(|()| pipe.write_all(b"start\n"))
     {
         drop(pipe);
-        let _ = reap(child);
+        if let Err(cleanup) = reap(child) {
+            block_launches();
+            return Err(io::Error::other(format!("{why}; {cleanup}")));
+        }
         return Err(why);
     }
     Ok(child)

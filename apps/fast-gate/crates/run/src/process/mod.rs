@@ -208,6 +208,7 @@ impl Launcher {
         let child = self.spawn(&full, &env)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
+        let mut exec_at_kill = false;
         let mut drained = drain::wait(
             child,
             &limits,
@@ -221,7 +222,10 @@ impl Launcher {
                 self.note(line);
                 on_err(line);
             },
-            &mut || self.kill_tree(pid),
+            &mut || {
+                exec_at_kill = scope::workload_observed(pid, &marker);
+                self.kill_tree(pid);
+            },
         );
         owned::hold_if_stopping();
         if let Some(child) = drained.child.take() {
@@ -234,6 +238,12 @@ impl Launcher {
         }
         let ended = self.ended(&drained, started);
         self.started(&marker, exec)?;
+        if drained.capped && !exec_at_kill {
+            return Err(Box::new(Diagnostic::error(
+                &code::CANNOT_START,
+                "the time cap expired before workload exec could be confirmed",
+            )));
+        }
         Ok(ended)
     }
 
@@ -295,7 +305,8 @@ impl Launcher {
         let (retired, fault) = match lock(&self.slice).as_ref() {
             Some(slice) => {
                 reap();
-                retire::slice(slice, self.grace)
+                let (retired, fault) = retire::slice(slice, self.grace);
+                (confirm_reaped(retired, owned::children().is_empty()), fault)
             }
             None => retire::tree(self.grace, reap),
         };
@@ -384,8 +395,12 @@ impl Launcher {
     ) -> fast_gate_diag::Result<ChildArgs> {
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = self.log_path.with_extension(format!("guard{n}"));
-        let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
-        let mut full = match lock(&self.slice).as_ref() {
+        let slice = lock(&self.slice);
+        let (carried, mut env): (Vec<_>, Vec<_>) = env
+            .into_iter()
+            .partition(|(name, _)| slice.is_some() || scope::valid_name(name));
+        let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
+        let mut full = match slice.as_ref() {
             Some(slice) => slice
                 .prefix(&marker, &names)
                 .map_err(|why| crate::guard::unavailable(&why))?,
@@ -401,20 +416,18 @@ impl Launcher {
         };
         full.extend(self.wrap.iter().cloned());
         full.extend(argv.iter().cloned());
-        Ok((full, marker, scope::guard_env(&env)))
+        // bash -p preserves non-shell Unix keys in the inherited environment. They cannot
+        // bind a variable in the guard-off acknowledgement shell.
+        env.extend(scope::guard_env(&carried));
+        Ok((full, marker, env))
     }
 
     fn spawn(&self, full: &[String], env: &[(String, String)]) -> fast_gate_diag::Result<Child> {
-        let guarded = self.scoped();
         let mut cmd = Command::new(&full[0]);
         cmd.args(&full[1..]);
         cmd.current_dir(&self.root)
             .envs(env.iter().map(|(k, v)| (k, v)))
-            .stdin(if guarded {
-                Stdio::null()
-            } else {
-                Stdio::piped()
-            })
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
@@ -442,6 +455,10 @@ impl Launcher {
             Err(why) => self.fault(Diagnostic::error(&code::INTERRUPTED, why)),
         }
     }
+}
+
+fn confirm_reaped(retired: Retire, all_reaped: bool) -> Retire {
+    if all_reaped { retired } else { Retire::Unknown }
 }
 
 fn start_error(program: &str, e: &std::io::Error) -> Box<Diagnostic> {

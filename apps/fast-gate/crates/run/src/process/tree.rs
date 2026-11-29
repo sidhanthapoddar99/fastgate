@@ -123,63 +123,63 @@ pub(crate) fn recover_group(pid: i32, group: i32, start: u64) -> Result<(), Stri
     if group != pid || pid <= 1 {
         return Err("invalid scratch group identity".into());
     }
-    match group_start(pid)? {
-        Some((_, current)) if current != start => return Ok(()),
-        Some((current, _)) if current == group => {}
-        Some(_) => return Err(format!("old producer {pid} left its recorded group")),
-        None => return check_orphan_group(group),
+    if group_start(pid)? == Some((group, start)) {
+        return retire_verified_group(pid, start);
     }
-    let mut fault = None;
-    let gone = super::scope::wait(std::time::Duration::from_secs(5), || {
-        let scan = scan();
-        if let Some(why) = scan.errors.first() {
-            fault.get_or_insert_with(|| why.clone());
-        }
-        let live: Vec<Live> = scan
-            .procs
-            .iter()
-            .filter_map(|(&pid, p)| {
-                (p.group == group && p.started >= start && !p.zombie).then_some(Live {
-                    pid,
-                    started: p.started,
-                })
-            })
-            .collect();
-        if scan
-            .procs
-            .get(&pid)
-            .is_some_and(|leader| leader.started != start)
-        {
-            return true;
-        }
-        kill_seen(&live, &mut fault);
-        live.is_empty() && scan.errors.is_empty()
-    });
-    fault.map_or_else(
-        || {
-            if gone {
-                Ok(())
-            } else {
-                Err(format!("old producer group {group} is still live"))
-            }
-        },
-        Err,
-    )
+    confirm_group_gone(pid, start)
 }
 
-/// Once the leader exits, members can keep the group alive. Keep its record without signalling
-/// a group whose leader can no longer be verified.
-fn check_orphan_group(group: i32) -> Result<(), String> {
-    let seen = scan();
-    if let Some(why) = seen.errors.into_iter().next() {
-        return Err(why);
+fn retire_verified_group(pid: i32, start: u64) -> Result<(), String> {
+    let mut fault = None;
+    let gone = super::scope::wait(std::time::Duration::from_secs(5), || {
+        let seen = scan();
+        if let Some(why) = seen.errors.first() {
+            fault.get_or_insert_with(|| why.clone());
+        }
+        // Identify the group after reading its members, before using their PID/start pairs.
+        // If its leader disappeared during the scan, membership of that group is ambiguous.
+        if group_start(pid) == Ok(Some((pid, start))) {
+            let live = live_group(&seen, pid, start);
+            kill_seen(&live, &mut fault);
+        }
+        confirm_group_gone(pid, start).is_ok()
+    });
+    match fault {
+        Some(why) => Err(why),
+        None if gone => Ok(()),
+        None => confirm_group_gone(pid, start),
     }
-    if seen.procs.values().any(|p| p.group == group && !p.zombie) {
-        return Err(format!(
-            "old producer group {group} has live members and no verified leader"
-        ));
+}
+
+fn live_group(seen: &Scan, group: i32, start: u64) -> Vec<Live> {
+    let processes = seen.procs.iter().filter_map(|(&pid, p)| {
+        (p.group == group && p.started >= start && !p.zombie).then_some(Live {
+            pid,
+            started: p.started,
+        })
+    });
+    let (mut members, leader): (Vec<_>, Vec<_>) = processes.partition(|p| p.pid != group);
+    if members.is_empty() {
+        members = leader;
     }
-    Ok(())
+    members
+}
+
+/// Numeric reuse with a new leader proves the old group has gone. Otherwise only the kernel's
+/// group-existence check can prove absence: a process-table scan can miss a concurrent fork.
+fn confirm_group_gone(group: i32, start: u64) -> Result<(), String> {
+    if group_start(group)?.is_some_and(|(_, current)| current != start) {
+        return Ok(());
+    }
+    match nix::sys::signal::killpg(nix::unistd::Pid::from_raw(group), None) {
+        Err(nix::errno::Errno::ESRCH) => Ok(()),
+        Ok(()) | Err(nix::errno::Errno::EPERM) => Err(format!(
+            "old producer group {group} still has members or cannot be verified"
+        )),
+        Err(e) => Err(format!(
+            "old producer group {group} could not be checked: {e}"
+        )),
+    }
 }
 
 /// Kills every live process of the targets' trees, pass after pass, because a process can start

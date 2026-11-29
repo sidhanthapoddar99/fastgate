@@ -27,7 +27,7 @@ acknowledge || exit 125
 "#;
 
 pub(super) fn check_script(names: &[&str]) -> Result<String, String> {
-    exec_script(CHECK, names)
+    exec_script(&format!("{CHECK}{WAIT}"), names)
 }
 
 pub(crate) fn wait_script(names: &[&str]) -> Result<String, String> {
@@ -61,17 +61,81 @@ shopt -s execfail || exit 125
     text.push_str(
         r#"exec -- "${@:2}"
 # Only a failed exec returns. Truncating the existing marker needs no new space.
-: >| "$1"
+: >| "$1" || kill -KILL "$$"
 exit 125
 "#,
     );
     Ok(text)
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()
         .is_some_and(|c| c == b'_' || c.is_ascii_alphabetic())
         && bytes.all(|c| c == b'_' || c.is_ascii_alphanumeric())
+}
+
+/// The startup wrapper and the inner guard shell both carry the marker in argv. At the cap,
+/// inspect the still-owned process before signalling it. A preflight marker alone cannot show
+/// that the workload began.
+pub(crate) fn workload_observed(pid: u32, marker: &std::path::Path) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|bytes| {
+        !bytes.is_empty()
+            && !bytes
+                .split(|b| *b == 0)
+                .any(|arg| arg == marker.as_os_str().as_encoded_bytes())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn a_ready_marker_does_not_prove_the_workload_has_started() {
+        let folder = tempfile::tempdir().expect("temp");
+        let marker = folder.path().join("start");
+        let mut control = Command::new("sh")
+            .args([
+                "-c",
+                "printf ready > \"$1\"; echo ready; exec sleep 60",
+                "fixture",
+            ])
+            .arg(&marker)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("control process");
+        let mut reader = BufReader::new(control.stdout.take().expect("signal pipe"));
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("ready output");
+        // The exec preserves stdout, so wait for the kernel to show its argv.
+        let after = super::super::wait(std::time::Duration::from_secs(1), || {
+            workload_observed(control.id(), &marker)
+        });
+        control.kill().expect("stop workload");
+        control.wait().expect("reap workload");
+        assert!(after, "the actual exec changes the kernel's argv");
+
+        let mut before = Command::new("sh")
+            .args([
+                "-c",
+                "printf ready > \"$1\"; echo ready; read hold",
+                "fixture",
+            ])
+            .arg(&marker)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("control process");
+        let mut reader = BufReader::new(before.stdout.take().expect("signal pipe"));
+        line.clear();
+        reader.read_line(&mut line).expect("ready output");
+        let observed = workload_observed(before.id(), &marker);
+        before.kill().expect("stop control process");
+        before.wait().expect("reap control process");
+        assert!(!observed, "preflight is not proof of exec");
+    }
 }

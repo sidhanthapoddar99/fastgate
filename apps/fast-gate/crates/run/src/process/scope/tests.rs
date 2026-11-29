@@ -35,13 +35,25 @@ fn a_target_slice_nests_in_the_runs_and_each_scope_has_its_own_unit() {
 /// Runs the check as a child's scope does, with `root` for the cgroup root and `want` for the
 /// target's slice, then `echo ran`.
 fn check(root: &Path, want: &str, marker: &Path) -> std::process::Output {
-    Command::new("bash")
-        .args(["-c", &check_script(&[]).expect("check"), "fast-gate-guard"])
-        .arg(marker)
-        .arg(root)
-        .args([want, "echo", "ran"])
-        .output()
-        .expect("sh runs")
+    start_with_ack(
+        Command::new("bash")
+            .args(["-c", &check_script(&[]).expect("check"), "fast-gate-guard"])
+            .arg(marker)
+            .arg(root)
+            .args([want, "echo", "ran"]),
+    )
+}
+
+fn start_with_ack(command: &mut Command) -> std::process::Output {
+    use std::io::Write;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("sh runs");
+    let _ = child.stdin.take().expect("pipe").write_all(b"start\n");
+    child.wait_with_output().expect("sh ended")
 }
 
 fn own_cgroup() -> String {
@@ -107,23 +119,23 @@ fn the_check_sets_the_targets_settings_only_after_it_and_for_the_command_alone()
         ("m".to_owned(), "a-target-value".to_owned()),
     ];
     let names: Vec<&str> = env.iter().map(|(name, _)| name.as_str()).collect();
-    let out = Command::new("bash")
-        .args([
-            "-c",
-            &check_script(&names).expect("check"),
-            "fast-gate-guard",
-        ])
-        .arg(&marker)
-        .arg(dir.path())
-        .arg(&want)
-        .args([
-            "sh",
-            "-c",
-            "printf '%s|%s|%s' \"$SHOWN\" \"${EMPTY-unset}\" \"${FASTGATE_GUARD_V_0-gone}\"",
-        ])
-        .envs(guard_env(&env))
-        .output()
-        .expect("sh runs");
+    let out = start_with_ack(
+        Command::new("bash")
+            .args([
+                "-c",
+                &check_script(&names).expect("check"),
+                "fast-gate-guard",
+            ])
+            .arg(&marker)
+            .arg(dir.path())
+            .arg(&want)
+            .args([
+                "sh",
+                "-c",
+                "printf '%s|%s|%s' \"$SHOWN\" \"${EMPTY-unset}\" \"${FASTGATE_GUARD_V_0-gone}\"",
+            ])
+            .envs(guard_env(&env)),
+    );
     assert!(
         marker.is_file(),
         "the target could not change the marker path"

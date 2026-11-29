@@ -129,7 +129,7 @@ pub const REFUSED_EXIT: i32 = 125;
 
 mod start;
 use start::check_script;
-pub(super) use start::wait_script;
+pub(super) use start::{valid_name, wait_script, workload_observed};
 
 /// The variables that carry `env`'s values through the guard's own programs to the command, under
 /// names no program reads, in the order of `env`'s names in the prefix. The values never go on a
@@ -303,7 +303,7 @@ fn stop_with(
             dir.display()
         ));
     }
-    stopped
+    if missing(dir) { Ok(()) } else { stopped }
 }
 
 /// Whether no process is left in the cgroup at `dir`: its count reads 0, or the folder is gone.

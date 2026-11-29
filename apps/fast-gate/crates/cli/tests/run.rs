@@ -400,6 +400,7 @@ fn a_missing_executable_and_a_started_program_exiting_127_differ() {
     let path = s.dir.path().join("fast-gate.toml");
     for (command, expected, case) in [
         (r#"["/fast-gate-test-does-not-exist"]"#, 3, "not_run"),
+        (r#"["sh", "-c", "exit 125"]"#, 1, "failed"),
         (r#"["sh", "-c", "exit 127"]"#, 1, "failed"),
     ] {
         std::fs::write(
@@ -450,4 +451,61 @@ env = { SHORT_SECRET = "qZ" }
     }
     assert!(kept.lines().any(|line| line == "[redacted]"));
     assert_eq!(kept.matches("https://user:[redacted]@host").count(), 2);
+}
+
+#[test]
+fn unguarded_targets_keep_unix_keys_that_are_not_shell_variables() {
+    let s = Sample::new();
+    let settings = r#"
+[target.t]
+runner = "command"
+command = ["/usr/bin/printenv", "my.setting"]
+env = { "my.setting" = "value-sent" }
+"#;
+    std::fs::write(s.dir.path().join("fast-gate.toml"), settings).expect("config");
+    let out = s.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["targets"][0]["log"].as_str().expect("log");
+    assert!(
+        std::fs::read_to_string(log)
+            .expect("log")
+            .contains("value-sent")
+    );
+}
+
+#[test]
+fn a_cap_during_startup_is_not_a_timed_out_workload() {
+    use std::os::unix::fs::PermissionsExt;
+    if common::guard_off() {
+        return;
+    }
+    let s = Sample::new();
+    let shim = s.dir.path().join("bash");
+    std::fs::write(
+        &shim,
+        "#!/bin/sh\nif [ \"$4\" = fast-gate-guard ]; then\n  printf ready > \"$5\"\n  echo preflight-only\n  sleep 30\n  exit 54\nfi\nexec /bin/bash \"$@\"\n",
+    )
+    .expect("guard fixture");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!(
+        "{}:{}",
+        s.dir.path().display(),
+        std::env::var("PATH").expect("PATH")
+    );
+    let settings = "[target.t]\nrunner='command'\ncommand=['true']\ntimeout='2s'\n";
+    std::fs::write(s.dir.path().join("fast-gate.toml"), settings).expect("config");
+    let out = s.run_env(&["run", "--json"], &[("PATH", &path)]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["targets"][0]["log"].as_str().expect("log");
+    assert!(
+        std::fs::read_to_string(log)
+            .expect("log")
+            .contains("preflight-only")
+    );
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(
+        doc.to_string()
+            .contains("before workload exec could be confirmed")
+    );
 }

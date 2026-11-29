@@ -215,6 +215,6 @@ fn a_live_group_without_its_leader_keeps_the_recovery_record() {
     );
     assert!(
         seen.expect_err("must preserve the record")
-            .contains("live members")
+            .contains("still has members")
     );
 }
