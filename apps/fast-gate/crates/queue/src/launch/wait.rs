@@ -56,7 +56,7 @@ impl Started {
             }
         };
         let wall_ms = self.began.elapsed().as_millis() as u64;
-        let (used, kills) = self.settle()?;
+        let (used, kills) = self.settle(status.success())?;
         let ack = read_ack(&self.ack, self.registration.seq).map_err(|why| self.unknown(&why))?;
         let a = self.store.admission()?;
         let _registration = self.store.registered_launch(&self.registration)?;
@@ -156,7 +156,7 @@ impl Started {
 
     /// Confirms the run's slice empty, giving it [`GRACE`] and then systemd's stop, and reads its
     /// usage first. A slice that still holds a process, or cannot be read, is an error.
-    fn settle(&self) -> fast_gate_diag::Result<(Option<machine::Usage>, u64)> {
+    fn settle(&self, could_pass: bool) -> fast_gate_diag::Result<(Option<machine::Usage>, u64)> {
         let Some(slice) = &self.slice else {
             if self.owns {
                 let a = self.store.admission()?;
@@ -189,7 +189,12 @@ impl Started {
         }
         let used = machine::usage(&dir);
         let kills = crate::scope::memory_kills(&dir);
-        let group = slice.verify_oom_group();
+        // A changed oomd group prevents a pass. A known nonzero exit keeps its own diagnostic.
+        let group = if could_pass {
+            slice.verify_oom_group()
+        } else {
+            Ok(())
+        };
         slice.stop();
         if let Some(why) = observation_error {
             return Err(self.unknown(&why));
