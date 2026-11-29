@@ -3,12 +3,11 @@
 //! its report to target/parity/<check>.md.
 
 use fast_gate_parity::compare::{Case, Report, compare};
-use fast_gate_parity::studio::{Studio, read_only_git};
+use fast_gate_parity::studio::{Studio, isolated, read_only_git};
 use fast_gate_parity::{arms, oracle, side};
 use fast_gate_select::{Changes, Outcome, Why};
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 fn case(label: impl Into<String>, paths: Vec<String>) -> Case {
     Case {
@@ -83,9 +82,10 @@ fn check_3_two_hundred_commits_of_main() {
 
 // ── check 4: git fixtures ──────────────────────────────────────────────────────────────────
 
-/// git in a fixture repo, with no user or system config, so the machine cannot change a fixture.
+/// git in a fixture repo as an isolated child, so neither the machine's config nor a calling hook's
+/// GIT_DIR can reach a fixture.
 fn fixture_git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
+    let out = isolated("git", dir)
         .arg("-C")
         .arg(dir)
         .args([
@@ -101,14 +101,27 @@ fn fixture_git(dir: &Path, args: &[&str]) {
             "init.defaultBranch=main",
         ])
         .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .output()
         .expect("git runs");
     assert!(
         out.status.success(),
         "git {args:?}: {}",
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn every_child_inherits_nothing_from_the_caller() {
+    let tmp = tempfile::tempdir().expect("a temporary folder");
+    let out = isolated("env", tmp.path()).output().expect("env runs");
+    let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.split_once('=').map(|(k, _)| k.to_string()))
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "HOME", "PATH"]
     );
 }
 

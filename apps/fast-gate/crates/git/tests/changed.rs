@@ -5,10 +5,22 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-/// Runs git in `dir` with no user or system config, so the machine's settings cannot change a
-/// fixture, and fails the test when git fails.
+/// A child for a fixture: a cleared environment with only PATH, a HOME of its own and no user or
+/// system git config. Inside a git hook the caller's GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE are
+/// set, and a fixture that inherited them would commit into the caller's repository.
+fn isolated(program: &str, home: &Path) -> Command {
+    let mut c = Command::new(program);
+    c.env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null");
+    c
+}
+
+/// Runs git in `dir` as an isolated child, and fails the test when git fails.
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let out = isolated("git", dir)
         .arg("-C")
         .arg(dir)
         .args([
@@ -22,8 +34,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
             "init.defaultBranch=main",
         ])
         .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .output()
         .expect("git runs");
     assert!(
@@ -32,6 +42,21 @@ fn git(dir: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn a_fixture_child_inherits_nothing_from_the_caller() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = isolated("env", tmp.path()).output().expect("env runs");
+    let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.split_once('=').map(|(k, _)| k.to_string()))
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "HOME", "PATH"]
+    );
 }
 
 fn write(dir: &Path, path: &str, text: &str) {

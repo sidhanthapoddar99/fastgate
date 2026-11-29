@@ -1,8 +1,8 @@
 //! Studio's own selection, run through `studio-oracle.sh`.
 
+use crate::studio::isolated;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::Command;
 
 /// Which case of the selection an answer came from. fast-gate's outcomes map onto the same words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -47,7 +47,8 @@ fn parse(line: &str) -> Answer {
 }
 
 fn oracle(args: &[&std::ffi::OsStr]) -> String {
-    let out = Command::new("bash")
+    let home = tempfile::tempdir().expect("a temporary folder");
+    let out = isolated("bash", home.path())
         .arg(ORACLE)
         .args(args)
         .output()

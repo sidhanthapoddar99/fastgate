@@ -3,6 +3,7 @@
 use fast_gate_diag::{Diagnostic, codes};
 use std::path::Path;
 use std::process::{Command, Output};
+use std::sync::OnceLock;
 
 /// An error with this code and cause, boxed: a diagnostic is large, and it travels only on the cold
 /// path of a failed git call.
@@ -16,21 +17,56 @@ pub struct Ran {
     pub stdout: Vec<u8>,
 }
 
+/// The variables that point git at a repository, an index or objects other than the ones it finds
+/// from its folder, as the installed git lists them (`git rev-parse --local-env-vars`): `GIT_DIR`,
+/// `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the rest. A git hook sets some of them for the repository
+/// that runs the hook.
+fn local_vars() -> Result<&'static [String], Box<Diagnostic>> {
+    static VARS: OnceLock<Result<Vec<String>, String>> = OnceLock::new();
+    let vars = VARS.get_or_init(|| {
+        let out = Command::new("git")
+            .args(["rev-parse", "--local-env-vars"])
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .map_err(|e| format!("`git rev-parse --local-env-vars` could not start: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "`git rev-parse --local-env-vars` failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .map(String::from)
+            .collect())
+    });
+    vars.as_deref()
+        .map_err(|why| fail(&codes::git::GIT_FAILED, why.clone()))
+}
+
+/// `git -C <dir>` with every repository-local variable removed. The project root is the one source
+/// of the repository: a `GIT_DIR` inherited from a hook in another checkout would otherwise make git
+/// read that repository and its index, and the changed paths would be another tree's.
+pub fn command(dir: &Path) -> Result<Command, Box<Diagnostic>> {
+    let mut c = Command::new("git");
+    for var in local_vars()? {
+        c.env_remove(var);
+    }
+    c.arg("-C").arg(dir);
+    Ok(c)
+}
+
 /// `git -C <dir> <args>`. An exit code outside `allowed` (0 is always allowed) is an error naming
 /// the command and git's own message.
 pub fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> Result<Ran, Box<Diagnostic>> {
     let shown = format!("git {}", args.join(" "));
-    let out: Output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .map_err(|e| {
-            fail(
-                &codes::git::GIT_FAILED,
-                format!("`{shown}` could not start: {e}"),
-            )
-        })?;
+    let out: Output = command(dir)?.args(args).output().map_err(|e| {
+        fail(
+            &codes::git::GIT_FAILED,
+            format!("`{shown}` could not start: {e}"),
+        )
+    })?;
     let code = out.status.code();
     if out.status.success() || code.is_some_and(|c| allowed.contains(&c)) {
         return Ok(Ran {
@@ -75,4 +111,30 @@ pub fn line(bytes: &[u8]) -> String {
         .next()
         .unwrap_or_default()
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_repository_local_variable_is_removed() {
+        let c = command(Path::new(".")).expect("git lists its variables");
+        let removed: Vec<String> = c
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        for var in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+        ] {
+            assert!(
+                removed.iter().any(|r| r == var),
+                "{var} is kept: {removed:?}"
+            );
+        }
+    }
 }

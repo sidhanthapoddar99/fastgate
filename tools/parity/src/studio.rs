@@ -72,8 +72,21 @@ impl Studio {
     }
 }
 
+/// A child with a cleared environment: only PATH, a HOME of its own and no user or system git
+/// config. Inside a git hook the caller's GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE are set, and a
+/// child that inherited them would read, or commit into, the caller's repository.
+pub fn isolated(program: &str, home: &Path) -> Command {
+    let mut c = Command::new(program);
+    c.env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null");
+    c
+}
+
 pub fn read_only_git(dir: &Path, args: &[&str]) -> Vec<u8> {
-    let out = Command::new("git")
+    let out = isolated("git", dir)
         .arg("-C")
         .arg(dir)
         .args(args)
