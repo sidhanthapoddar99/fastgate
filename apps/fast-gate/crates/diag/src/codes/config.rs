@@ -1,5 +1,175 @@
 //! Codes for the config area: `FG2000` to `FG2999`. Add each new code to `ALL`.
+//!
+//! Every config error exits 2, because the fix is an edit to a file, a variable or a flag.
 
-use crate::Code;
+use crate::{Code, ExitClass};
 
-pub const ALL: &[&Code] = &[];
+pub const NOT_FOUND: Code = Code {
+    id: "FG2001",
+    exit: ExitClass::Usage,
+    title: "no fast-gate.toml was found",
+    explain: "fast-gate looks for `fast-gate.toml` in the current folder and each folder above it, or reads \
+the file `--config <path>` or `FASTGATE_CONFIG` names. The folder that holds it is the project root, the \
+root of every path in it. Create one at the project root, or pass `--config`.",
+    next: Some("fast-gate help config"),
+};
+
+pub const UNREADABLE: Code = Code {
+    id: "FG2002",
+    exit: ExitClass::Usage,
+    title: "a config file could not be read",
+    explain: "fast-gate found a config file but could not read it, or it is not UTF-8 text. The message \
+names the file and the operating system's reason.",
+    next: None,
+};
+
+pub const TOML_SYNTAX: Code = Code {
+    id: "FG2003",
+    exit: ExitClass::Usage,
+    title: "a config file is not valid TOML",
+    explain: "The file does not parse as TOML 1.1. The location points at the first place the parser \
+could not read. Nothing in the file is used until it parses.",
+    next: Some("fast-gate check"),
+};
+
+pub const JSON_SYNTAX: Code = Code {
+    id: "FG2004",
+    exit: ExitClass::Usage,
+    title: "fast-gate.extra.json is not valid JSON",
+    explain: "The extra JSON file must be plain JSON: no comments, no trailing commas and no repeated \
+keys. The location points at the first place the parser could not read.",
+    next: Some("fast-gate check"),
+};
+
+pub const UNKNOWN_KEY: Code = Code {
+    id: "FG2010",
+    exit: ExitClass::Usage,
+    title: "a config key is unknown",
+    explain: "Every key in a config file must be one fast-gate reads, because a misspelt key would \
+otherwise be ignored and its setting silently lost. The message lists the keys allowed at that place. \
+`fast-gate config explain <key>` describes each one.",
+    next: Some("fast-gate config explain"),
+};
+
+pub const WRONG_TYPE: Code = Code {
+    id: "FG2011",
+    exit: ExitClass::Usage,
+    title: "a config value has the wrong type",
+    explain: "The value is a different kind of value from the one the key takes, such as a string where \
+a list of strings belongs. The message names both.",
+    next: Some("fast-gate config explain"),
+};
+
+pub const MISSING_KEY: Code = Code {
+    id: "FG2012",
+    exit: ExitClass::Usage,
+    title: "a required config key is missing",
+    explain: "The table needs this key and has no default for it, such as `paths` in a `[[rule]]` or \
+`runner` in a target. The location points at the table.",
+    next: Some("fast-gate config explain"),
+};
+
+pub const BAD_VALUE: Code = Code {
+    id: "FG2013",
+    exit: ExitClass::Usage,
+    title: "a config value is not allowed",
+    explain: "The value has the right type but is not one the key accepts, such as an unknown `rung` or \
+an empty list where at least one entry is needed. The message lists the allowed values when there is \
+a fixed set.",
+    next: Some("fast-gate config explain"),
+};
+
+pub const BAD_DURATION: Code = Code {
+    id: "FG2014",
+    exit: ExitClass::Usage,
+    title: "a duration is not valid",
+    explain: "A duration is one or more whole numbers, each with a unit: `ms`, `s`, `m` or `h`, such as \
+`30s`, `500ms` or `1m30s`. It must be more than zero.",
+    next: None,
+};
+
+pub const RULE_ACTION: Code = Code {
+    id: "FG2015",
+    exit: ExitClass::Usage,
+    title: "a rule needs exactly one of `owner` and `ignore`",
+    explain: "A `[[rule]]` says what a matching path does: `owner = \"<name>\"` gives it to a target or a \
+group, `ignore = true` says no check reads it. A rule with both, or with neither, does not say which.",
+    next: None,
+};
+
+pub const GROUP_EDGES: Code = Code {
+    id: "FG2016",
+    exit: ExitClass::Usage,
+    title: "a group needs exactly one of `reaches` and `selects`",
+    explain: "A group either reaches names, which selection follows until nothing new is added, or \
+selects targets directly, which it does not follow further. A group with both, or with neither, does \
+not say which.",
+    next: None,
+};
+
+pub const BAD_INCLUDE: Code = Code {
+    id: "FG2017",
+    exit: ExitClass::Usage,
+    title: "an include is not valid",
+    explain: "`project.include` lists globs relative to the project root, such as `fast-gate.d/*.toml`. \
+A glob may not leave the root or match the project file itself, and a path with no wildcard must name \
+a file that exists. Included files are merged in path order.",
+    next: None,
+};
+
+pub const NOT_IN_INCLUDE: Code = Code {
+    id: "FG2018",
+    exit: ExitClass::Usage,
+    title: "this key belongs only in fast-gate.toml",
+    explain: "`[project]` names the project and its includes, so only the project file itself may set it. \
+An included file may not include more files, and the extra JSON may not change the includes.",
+    next: None,
+};
+
+pub const SET_TWICE: Code = Code {
+    id: "FG2019",
+    exit: ExitClass::Usage,
+    title: "a key is set in two project files",
+    explain: "The project file and its includes are one config split into parts, so each key is set in \
+one of them only; which one should win is not written down. `[[rule]]` lists are the exception: they \
+join, the project file's rules first. To override a value on purpose, use `fast-gate.extra.json`, a \
+`FASTGATE_*` variable or a flag.",
+    next: None,
+};
+
+pub const BAD_NAME: Code = Code {
+    id: "FG2020",
+    exit: ExitClass::Usage,
+    title: "a target or group name is not valid",
+    explain: "A target or group name is ASCII letters, digits, `-` and `_`, and starts with a letter or a \
+digit. Names that start with `@` are reserved for sets fast-gate defines, such as `@default`.",
+    next: None,
+};
+
+pub const UNKNOWN_OPTION: Code = Code {
+    id: "FG2030",
+    exit: ExitClass::Usage,
+    title: "no config key has this name",
+    explain: "`fast-gate config explain <key>` takes a dotted key such as `defaults.tier`, \
+`rule.paths` or `target.<name>.reaches`. A name in angle brackets stands for any target or group name.",
+    next: Some("fast-gate config show"),
+};
+
+pub const ALL: &[&Code] = &[
+    &NOT_FOUND,
+    &UNREADABLE,
+    &TOML_SYNTAX,
+    &JSON_SYNTAX,
+    &UNKNOWN_KEY,
+    &WRONG_TYPE,
+    &MISSING_KEY,
+    &BAD_VALUE,
+    &BAD_DURATION,
+    &RULE_ACTION,
+    &GROUP_EDGES,
+    &BAD_INCLUDE,
+    &NOT_IN_INCLUDE,
+    &SET_TWICE,
+    &BAD_NAME,
+    &UNKNOWN_OPTION,
+];

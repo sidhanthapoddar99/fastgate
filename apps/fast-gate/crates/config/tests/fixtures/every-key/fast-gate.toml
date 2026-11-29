@@ -1,0 +1,64 @@
+# A project config that sets every key fast-gate.toml takes. Tests read it; keep it complete.
+
+[project]
+id = "sample"
+include = []
+
+[defaults]
+tier = "fast"
+budget = "30s"
+
+[selection]
+ignore-untracked = ["Binary/**", "ISSetupFile/**"]
+
+[[rule]]
+paths = ["apps/packages/agent-protocol/README.md"]
+owner = "agent-protocol"
+
+[[rule]]
+paths = ["**/AGENTS.md", "**/CLAUDE.md", "**/README.md"]
+ignore = true
+
+[[rule]]
+paths = ["**/*.md"]
+except = ["apps/**"]
+ignore = true
+
+[[rule]]
+paths = ["Cargo.toml", "Cargo.lock"]
+owner = "rust-workspace"
+
+[group.rust-workspace]
+reaches = ["platform-api", "agent-protocol"]
+description = "the Cargo workspace files every Rust crate reads"
+
+[group.web-editor]
+selects = ["web-frontend"]
+
+[target.platform-api]
+rung = "test"
+runner = "command"
+command = ["./ctl", "test", "platform-api"]
+selection = "default"
+tier = "heavy"
+owns = ["apps/platform-api/**"]
+reaches = ["agent-protocol"]
+reads = ["apps/packages/web-shared/api/fixtures/project-events.json"]
+covered-by = []
+description = "the API's integration suite"
+
+[target.agent-protocol]
+runner = "command"
+command = ["./ctl", "test", "agent-protocol"]
+owns = ["apps/packages/agent-protocol/**"]
+
+[target.web-frontend]
+runner = "command"
+command = ["./ctl", "test", "web-frontend"]
+selection = "affected"
+covered-by = ["web-browser"]
+
+[target.web-browser]
+runner = "command"
+command = ["./ctl", "test", "web-browser"]
+selection = "opt-in"
