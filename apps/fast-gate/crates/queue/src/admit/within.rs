@@ -87,6 +87,7 @@ fn uncovered(outer: &Ask, inner: &Ask, threads: u32) -> Result<Ask, String> {
         memory: 0,
         slots: Default::default(),
         locks: Default::default(),
+        alone: false,
     };
     for (name, slot) in &inner.slots {
         let need = slot.taken(threads);
@@ -139,6 +140,7 @@ mod tests {
             memory: 1,
             slots: Default::default(),
             locks: Default::default(),
+            alone: false,
         }
     }
 

@@ -38,6 +38,7 @@ fn request(run: &str, class: Class, memory: u64) -> Request {
             memory,
             slots: Default::default(),
             locks: Default::default(),
+            alone: false,
         },
         cap: Cap::default(),
     }
@@ -57,4 +58,38 @@ fn a_small_suite_starts_under_a_live_lease_with_a_stricter_reserve() {
     let lax = queue(dir.path(), 0);
     lax.admit(request("suite", Class::Suite, GIB), Wait::No, &mut |_| {})
         .expect("suites keep most of the 4 GiB left");
+}
+
+fn lowered(q: &Queue, run: &str) -> Request {
+    let mut req = request(run, Class::Suite, 63 * GIB);
+    q.fit_estimate(&mut req)
+        .expect("reads")
+        .expect("lowered to the most it may be granted");
+    req
+}
+
+#[test]
+fn a_lowered_estimate_waits_for_an_edit_in_the_lane_to_end() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path(), 0);
+    let edit = q
+        .admit(request("e", Class::Edit, GIB), Wait::No, &mut |_| {})
+        .expect("the edit run");
+    let d = q
+        .admit(lowered(&q, "big"), Wait::No, &mut |_| {})
+        .expect_err("its estimate holds only with the machine to itself");
+    assert_eq!(
+        d.code.id,
+        fast_gate_diag::codes::queue::WOULD_WAIT.id,
+        "{}",
+        d.cause
+    );
+    drop(edit);
+    let _big = q
+        .admit(lowered(&q, "big"), Wait::No, &mut |_| {})
+        .expect("alone now");
+    let d = q
+        .admit(request("e2", Class::Edit, GIB), Wait::No, &mut |_| {})
+        .expect_err("nothing starts beside it");
+    assert!(d.cause.contains("runs alone"), "{}", d.cause);
 }

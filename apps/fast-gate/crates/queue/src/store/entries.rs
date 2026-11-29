@@ -313,6 +313,7 @@ mod tests {
                     memory,
                     slots: Default::default(),
                     locks: Default::default(),
+                    alone: false,
                 },
                 cap: Cap::default(),
                 bounds: Vec::new(),

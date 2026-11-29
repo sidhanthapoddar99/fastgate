@@ -184,6 +184,6 @@ impl Walk {
 pub(super) fn shared(reason: &Reason) -> bool {
     matches!(
         reason,
-        Reason::Threads { .. } | Reason::Memory { .. } | Reason::Floor { .. }
+        Reason::Threads { .. } | Reason::Memory { .. } | Reason::Floor { .. } | Reason::RunsAlone
     )
 }

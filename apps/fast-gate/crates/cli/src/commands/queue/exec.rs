@@ -156,10 +156,10 @@ fn launch(
 /// The warnings a finished run earns: a run that could not be measured, and processes it left.
 fn warn(lease: &fast_gate_queue::Lease, ended: &Ended, finished: Option<&Finished>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let unmeasured = finished.is_some_and(|f| f.measured.is_none());
-    if unmeasured && !lease.is_inherited() && matches!(ended, Ended::Exited(_)) {
-        let why = "no systemd user scope could be made, so the run was not measured";
-        out.push(Diagnostic::warning(&code::NOT_MEASURED, format!("run {}: {why}", lease.run())));
+    let unmeasured = finished.and_then(|f| f.unmeasured.as_deref());
+    if let Some(why) = unmeasured.filter(|_| !lease.is_inherited() && matches!(ended, Ended::Exited(_))) {
+        let why = format!("run {}: {why}, so the run was not measured", lease.run());
+        out.push(Diagnostic::warning(&code::NOT_MEASURED, why));
     }
     for why in finished.map_or(&[][..], |f| &f.warnings[..]) {
         out.push(Diagnostic::warning(&code::WEIGHT_REFUSED, format!("run {}: {why}", lease.run())));
@@ -211,6 +211,7 @@ fn request(project: &Project, m: &ArgMatches) -> Result<Request, Failure> {
             memory,
             slots: Default::default(),
             locks: Default::default(),
+            alone: false,
         },
         cap: project.cap,
     })

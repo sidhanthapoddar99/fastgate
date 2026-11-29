@@ -25,6 +25,7 @@ fn ask() -> Ask {
         memory: 4 << 30,
         slots: Default::default(),
         locks: Default::default(),
+        alone: false,
     };
     let pool = Slot {
         count: 2,

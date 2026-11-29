@@ -91,6 +91,11 @@ fn a_run_under_a_callers_limit_stays_in_the_callers_cgroup() {
         cgroup.contains(&cap.0) && !cgroup.contains("app-fastgate"),
         "the run escaped the caller's limit into a slice of its own: {cgroup}"
     );
+    assert!(
+        stderr(&out).contains("limits its memory or CPU"),
+        "it says why the run is not measured: {}",
+        stderr(&out)
+    );
 }
 
 #[test]

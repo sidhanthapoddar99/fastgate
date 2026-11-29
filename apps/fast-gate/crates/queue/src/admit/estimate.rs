@@ -34,6 +34,7 @@ impl Queue {
             ),
         );
         req.ask.memory = most;
+        req.ask.alone = true;
         Ok(Some(warning))
     }
 }
@@ -68,6 +69,7 @@ mod tests {
                 memory: 64 * GIB,
                 slots: Default::default(),
                 locks: Default::default(),
+                alone: false,
             },
             cap: Cap::default(),
         };

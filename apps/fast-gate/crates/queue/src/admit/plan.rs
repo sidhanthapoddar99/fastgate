@@ -140,6 +140,7 @@ mod tests {
                 memory: GIB,
                 slots: Default::default(),
                 locks: Default::default(),
+                alone: false,
             },
             cap: Cap::default(),
         }

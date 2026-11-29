@@ -456,6 +456,7 @@ mod tests {
             memory: 1,
             slots: Default::default(),
             locks: Default::default(),
+            alone: false,
         }
     }
 

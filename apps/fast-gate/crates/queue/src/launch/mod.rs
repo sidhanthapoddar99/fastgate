@@ -66,6 +66,8 @@ pub struct Started {
     /// What the starter could not do and the run goes on without, such as a CPU weight systemd
     /// refused.
     pub warnings: Vec<String>,
+    /// Why the run has no slice of its own to be measured in, when the starter chose so.
+    unmeasured: Option<String>,
 }
 
 /// How the command ended.
@@ -91,6 +93,8 @@ pub struct Finished {
     pub left: usize,
     /// What the starter could not do and the run went on without.
     pub warnings: Vec<String>,
+    /// Why `measured` is `None`, when that is known.
+    pub unmeasured: Option<String>,
 }
 
 impl Lease {
@@ -103,9 +107,10 @@ impl Lease {
     ) -> fast_gate_diag::Result<Launch> {
         let (store, run, owns) = (self.store.clone(), self.run().clone(), !self.is_inherited());
         let mut warnings = Vec::new();
+        let mut unmeasured = None;
         let slice = match (owns && self.scopes && scope::available()).then(|| Slice::for_run(&run))
         {
-            Some(s) => outside_limit(s, &mut warnings)?,
+            Some(s) => outside_limit(s, &mut unmeasured)?,
             None => None,
         };
         if !self.mark_launching(slice.as_ref())? {
@@ -141,6 +146,7 @@ impl Lease {
             ack,
             began: Instant::now(),
             warnings,
+            unmeasured,
         })))
     }
 
@@ -209,18 +215,18 @@ impl Lease {
 
 /// `slice`, unless a cgroup above this process that the slice sits outside limits memory or CPU:
 /// then the run stays in this process's cgroup, under that limit with the caller, unmeasured, and
-/// `warnings` says why. A limit that cannot be read is an error.
+/// `unmeasured` says why. A limit that cannot be read is an error.
 fn outside_limit(
     slice: Slice,
-    warnings: &mut Vec<String>,
+    unmeasured: &mut Option<String>,
 ) -> fast_gate_diag::Result<Option<Slice>> {
     let own = crate::machine::cgroup::own()?;
     match crate::machine::cgroup::limit_outside(&own, &slice.dir())? {
         None => Ok(Some(slice)),
         Some(dir) => {
-            warnings.push(format!(
-                "the cgroup {} above fast-gate limits its memory or CPU, so the run stays under \
-                 that limit in fast-gate's own cgroup, and its memory is not measured",
+            *unmeasured = Some(format!(
+                "the cgroup {} above fast-gate limits its memory or CPU, so the run stayed under \
+                 that limit in fast-gate's own cgroup, where it is not measured",
                 dir.display()
             ));
             Ok(None)

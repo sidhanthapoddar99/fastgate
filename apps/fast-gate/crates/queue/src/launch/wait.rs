@@ -41,10 +41,10 @@ impl Started {
         let _ = std::fs::remove_file(&self.ack);
         let measured = used
             .filter(|_| matches!(ended, Ended::Exited(_)))
-            .map(|u| Measured {
+            .and_then(|u| Some((u, peak_of(peak)?)))
+            .map(|(u, peak)| Measured {
                 at_ms: now_ms(),
-                // A run shorter than one sample has no sampled peak worth the name.
-                peak: peak.filter(|p| *p > 0).or(u.peak).unwrap_or(u.memory),
+                peak,
                 cpu_usec: u.cpu_usec,
                 wall_ms,
             });
@@ -53,6 +53,12 @@ impl Started {
             wall_ms,
             measured,
             left: ack.map_or(0, |a| a.left),
+            unmeasured: match (&self.slice, self.unmeasured) {
+                (_, Some(why)) => Some(why),
+                (None, None) => Some("no systemd user scope could be made".to_owned()),
+                (Some(_), None) => Some("its memory was not sampled while it ran".to_owned()),
+            }
+            .filter(|_| measured.is_none()),
             warnings: self.warnings,
         })
     }
@@ -65,10 +71,11 @@ impl Started {
         let mut peak: Option<u64> = None;
         let mut running = false;
         loop {
-            let exited = machine::procs::exited_within(&pidfd, POLL);
+            // Sampled before each wait too, so a run shorter than one wait still has a sample.
             if let Some(used) = self.slice.as_ref().and_then(|s| machine::usage(&s.dir())) {
                 peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
             }
+            let exited = machine::procs::exited_within(&pidfd, POLL);
             if !running && self.command_pid().is_some() {
                 running = true;
                 self.stage(Stage::Running)?;
@@ -153,5 +160,24 @@ impl Started {
             &code::COMMAND_NOT_RUN,
             format!("how run {} ended cannot be told: {why}", self.run),
         ))
+    }
+}
+
+/// The run's peak from its samples: only ever the sampled use less the cache the kernel can drop,
+/// the measure every ask is made in, never the kernel's own peak, which counts that cache. With
+/// no sample above zero the run is not measured.
+fn peak_of(sampled: Option<u64>) -> Option<u64> {
+    sampled.filter(|p| *p > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::peak_of;
+
+    #[test]
+    fn a_run_with_no_sample_is_not_measured() {
+        assert_eq!(peak_of(None), None);
+        assert_eq!(peak_of(Some(0)), None);
+        assert_eq!(peak_of(Some(5)), Some(5));
     }
 }

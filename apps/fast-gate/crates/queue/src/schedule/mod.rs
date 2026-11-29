@@ -161,6 +161,12 @@ pub enum Reason {
     BehindLanding {
         run: RunId,
     },
+    /// It runs alone, and other runs hold leases.
+    RunsAlone,
+    /// A run that runs alone holds a lease, and nothing starts beside it.
+    BehindAlone {
+        run: RunId,
+    },
     /// A live lease cannot be read, so the room it holds is unknown and nothing starts.
     Damaged {
         run: String,

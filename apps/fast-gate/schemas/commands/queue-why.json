@@ -81,6 +81,8 @@
             "behind-lock",
             "behind-starved",
             "behind-landing",
+            "behind-alone",
+            "runs-alone",
             "damaged",
             "stalled",
             "unprobed",

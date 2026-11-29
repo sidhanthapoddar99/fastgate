@@ -23,6 +23,7 @@ fn claim_helper() {
         memory: 1,
         slots: Default::default(),
         locks: Default::default(),
+        alone: false,
     };
     let request = Request {
         run: RunId::generate(),

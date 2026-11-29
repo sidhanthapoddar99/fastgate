@@ -51,6 +51,7 @@ fn request(run: &str, threads: u32, memory: u64) -> Request {
             memory,
             slots: Default::default(),
             locks: Default::default(),
+            alone: false,
         },
         cap: Cap::default(),
     }

@@ -36,6 +36,10 @@ pub struct Room {
     /// Of those, the ones that can work in half the lane.
     edit_narrow: usize,
     lane_memory: i64,
+    /// A run that runs alone and holds a lease, granted in this plan or before.
+    alone: Option<crate::model::RunId>,
+    /// Whether any run holds a lease, granted in this plan or before.
+    busy: bool,
     /// The whole budget and its lane, with nothing held: the most room a run could ever find.
     whole: (i64, i64, i64, i64),
     pressure: Option<f64>,
@@ -73,6 +77,8 @@ impl Room {
             edit_waiting: 0,
             edit_narrow: 0,
             lane_memory: as_i64(budget.lane_memory),
+            alone: None,
+            busy: false,
             whole: (
                 i64::from(budget.threads),
                 as_i64(budget.memory),
@@ -109,8 +115,14 @@ impl Room {
     /// The threads `t` gets, or why it waits. The floor is checked first, because below it
     /// nothing starts whatever the ledger says.
     pub fn fits(&self, t: &Ticket) -> Result<u32, Reason> {
+        if let Some(run) = &self.alone {
+            return Err(Reason::BehindAlone { run: run.clone() });
+        }
         if t.ask.claims_only() {
             return self.claims_fit(t).map(|()| 0);
+        }
+        if t.ask.alone && self.busy {
+            return Err(Reason::RunsAlone);
         }
         if let Some(p) = self.pressure.filter(|p| *p >= PRESSURE_STOP) {
             return Err(Reason::Pressure { full10: p });
@@ -263,6 +275,10 @@ impl Room {
     /// Takes a grant out of the room. A new grant also counts against the live floor; a lease
     /// already running is counted there by its measured use.
     pub fn take(&mut self, t: &Ticket, threads: u32, memory: u64, new: bool) {
+        self.busy = true;
+        if t.ask.alone {
+            self.alone = Some(t.run.clone());
+        }
         let (threads, memory) = (i64::from(threads), as_i64(memory));
         if new {
             self.threads -= threads;

@@ -5,13 +5,16 @@
 //!
 //! Every update holds the file's own lock from the read to the rename, so two runs that finish at
 //! once both keep their sample, and the largest peak is never lost. A run's fields that a later
-//! version adds survive a rewrite by this one.
+//! version adds survive a rewrite by this one. A file that cannot be read, or is in another format,
+//! is an error and stays as it is: only a missing one starts a history afresh.
 
-use crate::model::{Class, FORMAT, now_ms};
+use crate::model::{Class, FORMAT};
 use crate::store::{Store, io, make_dir, read_small};
+use fast_gate_diag::{Diagnostic, codes::queue as code};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// How many recent runs a target keeps.
 pub const KEEP: usize = 20;
@@ -66,23 +69,28 @@ impl Store {
         let dir = path.parent().unwrap_or(&path).to_path_buf();
         make_dir(&dir)?;
         let _lock = lock(&path.with_extension("lock"))?;
-        let mut peaks = read(&path).unwrap_or_default();
+        let mut peaks = read(&path)?.unwrap_or_default();
         peaks.format = FORMAT;
         let new = serde_json::to_value(m).map_err(|e| io(&path, "written", &e.into()))?;
         peaks.runs.push(new);
         let excess = peaks.runs.len().saturating_sub(KEEP);
         peaks.runs.drain(..excess);
-        let tmp = dir.join(format!(".new-{}-{}", std::process::id(), now_ms()));
+        let tmp = temp_beside(&path);
         let text = serde_json::to_vec(&peaks).map_err(|e| io(&path, "written", &e.into()))?;
         std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
         std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
     }
 
     /// The estimate for the next run of `target` of `class`, or `None` before its first measured
-    /// run.
-    pub fn estimate(&self, project: &str, target: &str, class: Class) -> Option<Estimate> {
+    /// run. A history that cannot be read is an error, never "no runs yet".
+    pub fn estimate(
+        &self,
+        project: &str,
+        target: &str,
+        class: Class,
+    ) -> fast_gate_diag::Result<Option<Estimate>> {
         let peaks = read(&self.peaks_file(project, target, class))?;
-        estimate(&peaks.measured())
+        Ok(peaks.and_then(|p| estimate(&p.measured())))
     }
 
     fn peaks_file(&self, project: &str, target: &str, class: Class) -> PathBuf {
@@ -111,9 +119,36 @@ fn lock(path: &Path) -> fast_gate_diag::Result<std::fs::File> {
     Ok(file)
 }
 
-fn read(path: &Path) -> Option<Peaks> {
-    let peaks: Peaks = serde_json::from_slice(&read_small(path).ok()??).ok()?;
-    (peaks.format == FORMAT).then_some(peaks)
+/// A temporary file beside `path` that no other write uses: this process's ID and a count of its
+/// own writes, after the target file's own name.
+fn temp_beside(path: &Path) -> PathBuf {
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .map_or("peaks".into(), |n| n.to_string_lossy());
+    path.with_file_name(format!(".{name}.{}-{n}.new", std::process::id()))
+}
+
+/// The history at `path`; `None` only when there is no file.
+fn read(path: &Path) -> fast_gate_diag::Result<Option<Peaks>> {
+    let Some(bytes) = read_small(path)? else {
+        return Ok(None);
+    };
+    let bad = |why: String| {
+        Box::new(Diagnostic::error(
+            &code::UNREADABLE_ENTRY,
+            format!(
+                "{} cannot be read: {why}; it is kept as it is",
+                path.display()
+            ),
+        ))
+    };
+    let peaks: Peaks = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
+    if peaks.format != FORMAT {
+        return Err(bad(format!("it is in format {}", peaks.format)));
+    }
+    Ok(Some(peaks))
 }
 
 /// The estimate from these runs, or `None` for none.
@@ -183,11 +218,20 @@ mod tests {
         }
         let e = store
             .estimate("p", "a/b c", Class::Suite)
+            .expect("reads")
             .expect("estimate");
         assert_eq!(e.runs, KEEP);
-        assert!(store.estimate("p", "other", Class::Suite).is_none());
         assert!(
-            store.estimate("p", "a/b c", Class::Edit).is_none(),
+            store
+                .estimate("p", "other", Class::Suite)
+                .expect("reads")
+                .is_none()
+        );
+        assert!(
+            store
+                .estimate("p", "a/b c", Class::Edit)
+                .expect("reads")
+                .is_none(),
             "a one-test run does not inherit its suite's peak"
         );
         assert_ne!(safe("a/b"), safe("a_b"));
@@ -210,7 +254,9 @@ mod tests {
                 });
             }
         });
-        let peaks = read(&store.peaks_file("p", "t", Class::Suite)).expect("peaks");
+        let peaks = read(&store.peaks_file("p", "t", Class::Suite))
+            .expect("reads")
+            .expect("peaks");
         assert_eq!(peaks.measured().len(), 20, "no sample was lost");
         assert_eq!(peaks.measured().iter().map(|m| m.peak).max(), Some(35));
     }
@@ -234,9 +280,55 @@ mod tests {
         assert_eq!(
             store
                 .estimate("p", "t", Class::Edit)
+                .expect("reads")
                 .expect("estimate")
                 .runs,
             2
         );
+    }
+
+    #[test]
+    fn a_history_that_cannot_be_read_is_kept_and_is_an_error() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("store");
+        let path = store.peaks_file("p", "t", Class::Suite);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
+        for text in ["{torn", r#"{"format":2,"runs":[]}"#] {
+            std::fs::write(&path, text).expect("write");
+            assert!(
+                store.record_run("p", "t", Class::Suite, m(1, 1)).is_err(),
+                "{text}"
+            );
+            assert_eq!(std::fs::read_to_string(&path).expect("read"), text, "kept");
+        }
+    }
+
+    #[test]
+    fn writes_to_different_targets_at_once_never_share_a_temporary_file() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("store");
+        std::thread::scope(|s| {
+            for t in 0..8u64 {
+                let store = &store;
+                s.spawn(move || {
+                    for _ in 0..KEEP {
+                        store
+                            .record_run("p", &format!("t{t}"), Class::Suite, m(t + 1, 1))
+                            .expect("record");
+                    }
+                });
+            }
+        });
+        for t in 0..8u64 {
+            let peaks = read(&store.peaks_file("p", &format!("t{t}"), Class::Suite))
+                .expect("reads")
+                .expect("peaks");
+            let mine: Vec<u64> = peaks.measured().iter().map(|m| m.peak).collect();
+            assert_eq!(
+                mine,
+                vec![t + 1; KEEP],
+                "target t{t} holds only its own runs"
+            );
+        }
     }
 }

@@ -151,6 +151,10 @@ pub struct Ask {
     pub slots: BTreeMap<String, Slot>,
     #[serde(default)]
     pub locks: BTreeMap<String, LockMode>,
+    /// It starts only when no other run holds a lease, and nothing new starts beside it: an
+    /// estimate lowered to the most it may be granted holds only with the machine to itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alone: bool,
 }
 
 /// The most a project's runs may hold at once, resolved against the machine when the run asked.

@@ -127,6 +127,9 @@ impl Queue {
                 let left = self
                     .store
                     .estimate(&who.project, &who.target, who.class)
+                    .ok()
+                    .flatten()
+                    // A history that cannot be read leaves the time left unknown.
                     .map(|e| e.wall_ms.saturating_sub(l.age_ms));
                 (left, l.lease.grant.threads, l.charged())
             })
@@ -236,6 +239,9 @@ fn behind_text(r: &Reason) -> String {
             "run {run} is a landing gate that waits for room, and nothing passes it outside the \
              edit lane"
         ),
+        Reason::BehindAlone { run } => {
+            format!("run {run} runs alone, and nothing starts beside it")
+        }
         _ => reason_text(r),
     }
 }
@@ -265,8 +271,14 @@ pub fn reason_text(r: &Reason) -> String {
             format!("it needs {need} of `{name}` and {free} are free")
         }
         Reason::Lock { name } => format!("another run holds the lock `{name}`"),
-        Reason::BehindLock { .. } | Reason::BehindStarved { .. } | Reason::BehindLanding { .. } => {
-            behind_text(r)
+        Reason::BehindLock { .. }
+        | Reason::BehindStarved { .. }
+        | Reason::BehindLanding { .. }
+        | Reason::BehindAlone { .. } => behind_text(r),
+        Reason::RunsAlone => {
+            "it runs alone, because its memory estimate is the most it may be granted, and other \
+             runs hold leases"
+                .to_owned()
         }
         Reason::Damaged { run } => format!(
             "the lease of run {run} cannot be read, so the room it holds is unknown; \

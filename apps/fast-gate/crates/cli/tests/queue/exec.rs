@@ -32,8 +32,9 @@ fn exec_passes_the_lease_width_down() {
 #[test]
 fn exec_shows_what_its_run_measured_and_the_next_run_keeps_its_declared_ask() {
     let s = sample();
+    // Long enough to be sampled: a run that ends before its first sample is not measured.
     let first = [
-        "queue", "exec", "--json", "--edit", "--target", "m", "--", "true",
+        "queue", "exec", "--json", "--edit", "--target", "m", "--", "sleep", "0.3",
     ];
     let run = |args: &[&str]| -> (Value, std::process::Output) {
         let out = s.run(args);

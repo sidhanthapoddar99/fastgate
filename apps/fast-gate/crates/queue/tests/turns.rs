@@ -41,6 +41,7 @@ fn request(run: &str, project: &str) -> Request {
             memory: GIB,
             slots: Default::default(),
             locks: Default::default(),
+            alone: false,
         },
         cap: Cap::default(),
     }

@@ -39,6 +39,7 @@ fn request(run: &str, threads: u32) -> Request {
             memory: GIB,
             slots: Default::default(),
             locks: Default::default(),
+            alone: false,
         },
         cap: Cap::default(),
     }

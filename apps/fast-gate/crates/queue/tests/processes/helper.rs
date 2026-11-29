@@ -68,6 +68,7 @@ pub fn request(run: &str, project: &str, class: Class, threads: u32) -> Request 
             memory: GIB,
             slots: Default::default(),
             locks: Default::default(),
+            alone: false,
         },
         cap: Cap::default(),
     }
