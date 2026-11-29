@@ -1,0 +1,74 @@
+//! Finds the project file: named outright, or walked up to from a folder, never past the
+//! checkout root.
+
+use super::{Find, PROJECT_FILE};
+use fast_gate_diag::{Diagnostic, codes};
+use std::path::{Path, PathBuf};
+
+/// The project file and its root.
+pub fn find(how: &Find) -> Result<(PathBuf, PathBuf), Diagnostic> {
+    match how {
+        Find::File(file) => {
+            let file = std::path::absolute(file).map_err(|e| unreadable(file, &e))?;
+            if !file.is_file() {
+                return Err(Diagnostic::error(
+                    &codes::config::NOT_FOUND,
+                    format!("{} is not a file", file.display()),
+                ));
+            }
+            let root = file.parent().map(Path::to_path_buf).unwrap_or_default();
+            Ok((root, file))
+        }
+        Find::Upward(start) => {
+            let start = std::path::absolute(start).map_err(|e| unreadable(start, &e))?;
+            upward(&start)
+        }
+    }
+}
+
+/// The first project file in `start` or a folder above it, stopping at the nearest checkout
+/// root: a folder that holds `.git`, as a folder or as a worktree's file. A parent checkout's
+/// config is another project's, so the walk never crosses into it.
+fn upward(start: &Path) -> Result<(PathBuf, PathBuf), Diagnostic> {
+    for dir in start.ancestors() {
+        let file = dir.join(PROJECT_FILE);
+        if present(&file)? {
+            return Ok((dir.to_path_buf(), file));
+        }
+        if present(&dir.join(".git"))? {
+            return Err(Diagnostic::error(
+                &codes::config::NOT_FOUND,
+                format!(
+                    "no {PROJECT_FILE} between {} and its checkout root {}",
+                    start.display(),
+                    dir.display()
+                ),
+            ));
+        }
+    }
+    Err(Diagnostic::error(
+        &codes::config::NOT_FOUND,
+        format!(
+            "no {PROJECT_FILE} in {} or any folder above it",
+            start.display()
+        ),
+    ))
+}
+
+/// Whether an optional file is there. Only a file known to be absent is absent: a lookup that
+/// fails for any other reason is an error, because a layer that is silently skipped changes
+/// the config.
+pub(super) fn present(file: &Path) -> Result<bool, Diagnostic> {
+    match std::fs::metadata(file) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(unreadable(file, &e)),
+    }
+}
+
+pub(super) fn unreadable(file: &Path, e: &std::io::Error) -> Diagnostic {
+    Diagnostic::error(
+        &codes::config::UNREADABLE,
+        format!("{} could not be read: {e}", file.display()),
+    )
+}

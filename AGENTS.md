@@ -100,11 +100,17 @@ None: the product has no frontend.
 |---|---|
 | Language | Rust 1.100.1 with clippy and rustfmt, pinned in `apps/fast-gate/rust-toolchain.toml` and `.mise.toml` |
 | Argument parser | clap 4.6.10 |
+| Config readers | toml 1.2.3 (with spans), jsonc-parser 0.34.0 in strict mode, serde 1.0.229, serde_json 1.0.154 |
+| Globs | globset 0.4.22, one engine for rules and includes |
+| JSON Schemas | schemars 1.2.3, generated from the config types |
+| Test helpers | tempfile 3.27.0; regex 1.13.2, which checks the duration pattern against its parser |
 | Test runner | cargo-nextest 0.9.152, from the `github:nextest-rs/nextest` mise backend |
 | Config | `.env` from `.env.template` |
 | Dev | mise, jq 1.8.2 |
 
-Additions to the stack list, with the reason: clap, because the binary needs an argument parser from its first line; cargo-nextest, the runner fast-gate itself drives for Rust.
+Additions to the stack list, with the reason: clap, because the binary needs an argument parser from its first line; cargo-nextest, the runner fast-gate itself drives for Rust; toml and jsonc-parser, because every error must name its line and column; globset, so includes and rules match paths the same way; schemars, so the committed schemas cannot drift from the types.
+
+`apps/fast-gate/schemas/` holds the committed JSON Schemas: `fast-gate.schema.json` and `global-config.schema.json`, which `fast-gate config schema [--global]` prints and a test compares, and `commands/`, one schema per command's `--json` document, each `allOf` the shared `envelope.json`.
 
 ## Commands
 

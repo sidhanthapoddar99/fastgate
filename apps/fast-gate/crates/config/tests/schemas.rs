@@ -95,7 +95,10 @@ fn the_every_key_sample_sets_every_key() {
     let mut set = Vec::new();
     toml_keys(&sample, "", false, &mut set);
     assert!(allowed.len() > 25, "the schema walk found only {allowed:?}");
-    assert!(allowed.contains(&"target.<name>.covered-by".to_owned()), "{allowed:?}");
+    assert!(
+        allowed.contains(&"target.<name>.covered-by".to_owned()),
+        "{allowed:?}"
+    );
     let missing: Vec<_> = allowed.iter().filter(|k| !set.contains(k)).collect();
     assert!(
         missing.is_empty(),

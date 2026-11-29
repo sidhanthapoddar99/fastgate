@@ -3,21 +3,25 @@
 //! variables and flags. Each layer is a tree with the source of every value; the layers merge
 //! into one tree, and the typed config is read from that.
 
+mod discover;
 mod include;
+mod layers;
 pub mod process;
+
+pub use discover::find;
+use layers::{global_layer, project_layers};
 
 use crate::build::check;
 use crate::build::read::read_project;
 use crate::build::resolve::{Config, resolve};
-use crate::de::{Sink, read};
+use crate::de::Sink;
 use crate::keys::global::{GLOBAL_FILE, SHARED_SECTIONS};
 use crate::keys::options::{FlagValue, env_layer, flag_layer};
-use crate::keys::project::{ProjectFile, ProjectSection};
+use crate::keys::project::ProjectFile;
 use crate::tree::merge::{Policy, merge};
 use crate::tree::source::Source;
 use crate::tree::{Node, Table, Value};
-use crate::tree::{json_doc, toml_doc};
-use fast_gate_diag::{Diagnostic, Severity, codes};
+use fast_gate_diag::Diagnostic;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -210,164 +214,6 @@ fn stack(layers: &[Layer], faults: &mut Vec<Diagnostic>) -> Node {
     tree
 }
 
-/// The project file and its root.
-pub fn find(how: &Find) -> Result<(PathBuf, PathBuf), Diagnostic> {
-    match how {
-        Find::File(file) => {
-            let file = std::path::absolute(file).map_err(|e| unreadable(file, &e))?;
-            if !file.is_file() {
-                return Err(Diagnostic::error(
-                    &codes::config::NOT_FOUND,
-                    format!("{} is not a file", file.display()),
-                ));
-            }
-            let root = file.parent().map(Path::to_path_buf).unwrap_or_default();
-            Ok((root, file))
-        }
-        Find::Upward(start) => {
-            let start = std::path::absolute(start).map_err(|e| unreadable(start, &e))?;
-            upward(&start)
-        }
-    }
-}
-
-/// The first project file in `start` or a folder above it, stopping at the nearest checkout
-/// root: a folder that holds `.git`, as a folder or as a worktree's file. A parent checkout's
-/// config is another project's, so the walk never crosses into it.
-fn upward(start: &Path) -> Result<(PathBuf, PathBuf), Diagnostic> {
-    for dir in start.ancestors() {
-        let file = dir.join(PROJECT_FILE);
-        if present(&file)? {
-            return Ok((dir.to_path_buf(), file));
-        }
-        if present(&dir.join(".git"))? {
-            return Err(Diagnostic::error(
-                &codes::config::NOT_FOUND,
-                format!(
-                    "no {PROJECT_FILE} between {} and its checkout root {}",
-                    start.display(),
-                    dir.display()
-                ),
-            ));
-        }
-    }
-    Err(Diagnostic::error(
-        &codes::config::NOT_FOUND,
-        format!(
-            "no {PROJECT_FILE} in {} or any folder above it",
-            start.display()
-        ),
-    ))
-}
-
-/// The global config. A missing file is no layer.
-fn global_layer(file: &Path) -> Result<Option<Layer>, Vec<Diagnostic>> {
-    if !present(file).map_err(|d| vec![d])? {
-        return Ok(None);
-    }
-    let tree = read_toml(Path::new(""), file)?;
-    Ok(Some(Layer {
-        kind: LayerKind::Global,
-        file: Some(file.to_path_buf()),
-        tree,
-    }))
-}
-
-/// The project file, its includes in merge order, and the extra JSON when there is one.
-fn project_layers(
-    root: &Path,
-    file: &Path,
-    warnings: &mut Vec<Diagnostic>,
-) -> Result<Vec<Layer>, Vec<Diagnostic>> {
-    let main = read_toml(root, file)?;
-    let sink = Sink::default();
-    let section: ProjectSection = main
-        .at(&["project"])
-        .and_then(|n| read(n, "project", &sink))
-        .unwrap_or_default();
-    fail_if_any(sink.into_diagnostics(), warnings)?;
-    let (includes, include_warnings) = include::resolve(root, file, &section.include)?;
-    warnings.extend(include_warnings);
-    let mut layers = vec![file_layer(LayerKind::Project, file, main)];
-    let mut faults = Vec::new();
-    for inc in includes {
-        let tree = read_toml(root, &inc)?;
-        refuse_key(&tree, &["project"], "an included file", &mut faults);
-        layers.push(file_layer(LayerKind::Include, &inc, tree));
-    }
-    let extra = file.with_file_name(EXTRA_FILE);
-    if present(&extra).map_err(|d| vec![d])? {
-        let text = std::fs::read_to_string(&extra).map_err(|e| vec![unreadable(&extra, &e)])?;
-        let tree = json_doc::parse(&text, &shown(root, &extra)).map_err(|d| vec![d])?;
-        let tree = extra_root(tree).map_err(|d| vec![d])?;
-        refuse_key(
-            &tree,
-            &["project", "include"],
-            "the extra JSON",
-            &mut faults,
-        );
-        layers.push(file_layer(LayerKind::Extra, &extra, tree));
-    }
-    fail_if_any(faults, warnings)?;
-    Ok(layers)
-}
-
-fn file_layer(kind: LayerKind, file: &Path, tree: Node) -> Layer {
-    Layer {
-        kind,
-        file: Some(file.to_path_buf()),
-        tree,
-    }
-}
-
-/// The extra JSON's top value must be an object, checked before any merge, because anything
-/// else would replace the whole config. A top-level `$schema` string, for editors, is dropped.
-fn extra_root(mut tree: Node) -> Result<Node, Diagnostic> {
-    let Value::Table(table) = &mut tree.value else {
-        let diag = Diagnostic::error(
-            &codes::config::WRONG_TYPE,
-            format!(
-                "{EXTRA_FILE} must hold one JSON object, not {}",
-                tree.value.kind()
-            ),
-        );
-        return Err(tree.source.place(diag, ""));
-    };
-    if let Some(entry) = table.entries.remove("$schema")
-        && !matches!(entry.node.value, Value::String(_))
-    {
-        let diag = Diagnostic::error(
-            &codes::config::WRONG_TYPE,
-            "`$schema`: expected a string, the schema's URL or path",
-        );
-        return Err(entry.node.source.place(diag, "$schema"));
-    }
-    Ok(tree)
-}
-
-/// Whether an optional file is there. Only a file known to be absent is absent: a lookup that
-/// fails for any other reason is an error, because a layer that is silently skipped changes
-/// the config.
-fn present(file: &Path) -> Result<bool, Diagnostic> {
-    match std::fs::metadata(file) {
-        Ok(_) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(unreadable(file, &e)),
-    }
-}
-
-/// Fails on a key only the project file itself may set.
-fn refuse_key(tree: &Node, path: &[&str], what: &str, faults: &mut Vec<Diagnostic>) {
-    if let Some(node) = tree.at(path) {
-        let key = path.join(".");
-        let diag = Diagnostic::error(
-            &codes::config::NOT_IN_INCLUDE,
-            format!("`{key}` is set in {what}; set it in {PROJECT_FILE}"),
-        );
-        faults.push(node.source.place(diag, &key));
-    }
-}
-
 /// The sections of the global config that project files share.
 fn shared(global: &Node) -> Node {
     let mut out = empty_table();
@@ -387,36 +233,4 @@ fn empty_table() -> Node {
 
 fn is_empty(tree: &Node) -> bool {
     matches!(&tree.value, Value::Table(t) if t.entries.is_empty())
-}
-
-/// Errs with `faults` and the warnings so far, when there is any fault.
-fn fail_if_any(faults: Vec<Diagnostic>, warnings: &[Diagnostic]) -> Result<(), Vec<Diagnostic>> {
-    if faults.iter().any(|d| d.severity == Severity::Error) {
-        let mut all = faults;
-        all.extend(warnings.iter().cloned());
-        return Err(all);
-    }
-    Ok(())
-}
-
-/// Reads and parses one TOML file. Sources name it relative to the root when it sits under it.
-pub(crate) fn read_toml(root: &Path, file: &Path) -> Result<Node, Vec<Diagnostic>> {
-    let text = std::fs::read_to_string(file).map_err(|e| vec![unreadable(file, &e)])?;
-    toml_doc::parse(&text, &shown(root, file))
-}
-
-/// The path a source shows: relative to the root under it, absolute elsewhere.
-pub(crate) fn shown(root: &Path, file: &Path) -> PathBuf {
-    if root.as_os_str().is_empty() {
-        return file.to_path_buf();
-    }
-    file.strip_prefix(root)
-        .map_or_else(|_| file.to_path_buf(), Path::to_path_buf)
-}
-
-fn unreadable(file: &Path, e: &std::io::Error) -> Diagnostic {
-    Diagnostic::error(
-        &codes::config::UNREADABLE,
-        format!("{} could not be read: {e}", file.display()),
-    )
 }
