@@ -111,12 +111,6 @@ fn pressure(file: &Path, line: &str) -> fast_gate_diag::Result<Option<f64>> {
 
 pub(crate) const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
-/// The cgroup folder this process runs in, or `None` without cgroup v2.
-pub fn own_cgroup() -> Option<PathBuf> {
-    let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
-    parse::cgroup_path(&text).map(cgroup_dir)
-}
-
 /// The folder of a cgroup path such as `/user.slice/x.scope`.
 pub fn cgroup_dir(rel: &str) -> PathBuf {
     Path::new(CGROUP_ROOT).join(rel.trim_start_matches('/'))

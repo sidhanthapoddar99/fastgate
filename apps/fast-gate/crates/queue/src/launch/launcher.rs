@@ -66,6 +66,32 @@ impl Tree {
         }
     }
 
+    /// Checks that this process is where the tree says the run's processes are: inside the
+    /// slice's cgroup folder, or leading its own process group.
+    fn confirm(&self) -> Result<(), String> {
+        match self {
+            Tree::Slice(dir) => {
+                let own = crate::machine::cgroup::own().map_err(|d| d.cause.clone())?;
+                match own.starts_with(dir) {
+                    true => Ok(()),
+                    false => Err(format!(
+                        "the launcher runs in {}, not in the run's slice {}",
+                        own.display(),
+                        dir.display()
+                    )),
+                }
+            }
+            Tree::Group => {
+                let (group, me) = (rustix::process::getpgrp(), rustix::process::getpid());
+                match group == me {
+                    true => Ok(()),
+                    false => Err("the launcher does not lead a process group of its own".into()),
+                }
+            }
+            Tree::Child => Ok(()),
+        }
+    }
+
     fn parse(arg: &std::ffi::OsStr) -> Option<Self> {
         match arg.to_str()? {
             "group" => Some(Tree::Group),
@@ -158,6 +184,12 @@ pub fn launcher(args: &[OsString]) -> i32 {
         let _ = ack.line("cancelled");
         return 3;
     }
+    // The run's liveness is read where the starter expects its processes to be: a command started
+    // anywhere else would look gone while it runs.
+    if let Err(why) = call.tree.confirm() {
+        let _ = ack.line(&format!("failed {why}"));
+        return 3;
+    }
     let mut child = match Command::new(&call.command[0])
         .args(&call.command[1..])
         .spawn()
@@ -169,7 +201,14 @@ pub fn launcher(args: &[OsString]) -> i32 {
         }
     };
     let pid = child.id();
-    let start = procs::start_of(pid).unwrap_or(0);
+    // The command's start time names it among processes; without it, nothing could tell it from
+    // a later process with its ID, so it does not run.
+    let Some(start) = procs::start_of(pid) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = ack.line("failed its start time could not be read");
+        return 3;
+    };
     if ack.line(&format!("started {pid} {start}")).is_err() {
         // Nothing would know the command runs, so it does not.
         let _ = child.kill();
@@ -398,6 +437,22 @@ pub(super) fn read_ack(path: &Path) -> Result<Option<Ack>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_launcher_outside_its_tree_says_so() {
+        let elsewhere = Tree::Slice(PathBuf::from("/sys/fs/cgroup/no-such.slice"));
+        assert!(
+            elsewhere
+                .confirm()
+                .expect_err("not in that slice")
+                .contains("not in the run's slice")
+        );
+        let own = crate::machine::cgroup::own().expect("a cgroup");
+        assert!(Tree::Slice(own).confirm().is_ok());
+        // The test harness does not start each test in a process group of its own.
+        let leads = rustix::process::getpgrp() == rustix::process::getpid();
+        assert_eq!(Tree::Group.confirm().is_ok(), leads);
+    }
 
     #[test]
     fn an_acknowledgement_is_never_written_through_a_link_and_an_odd_one_is_an_error() {

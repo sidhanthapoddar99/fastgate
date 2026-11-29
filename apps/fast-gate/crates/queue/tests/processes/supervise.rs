@@ -96,8 +96,20 @@ fn held_elsewhere(file: &Path) -> Vec<u32> {
     std::fs::read_dir("/proc")
         .expect("/proc")
         .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|p| *p != me && procs::has_open(*p, file))
+        .filter(|p| *p != me && has_open(*p, file))
         .collect()
+}
+
+/// Whether process `pid` has `file` open, as far as its descriptors can be read.
+fn has_open(pid: u32, file: &Path) -> bool {
+    let Ok(file) = file.canonicalize() else {
+        return false;
+    };
+    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+        return false;
+    };
+    fds.filter_map(Result::ok)
+        .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == file))
 }
 
 #[test]

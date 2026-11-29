@@ -164,10 +164,12 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
     let Some(launch) = store.launch_record(&run)? else {
         return Ok(None);
     };
-    let in_slice = launch
-        .slice_dir
-        .as_ref()
-        .is_some_and(|dir| crate::machine::own_cgroup().is_some_and(|own| own.starts_with(dir)));
+    // Where this process runs must be read: a nested run that took itself for a new one would
+    // wait on its own run's share.
+    let in_slice = match &launch.slice_dir {
+        Some(dir) => crate::machine::cgroup::own()?.starts_with(dir),
+        None => false,
+    };
     // Without systemd, the run's launcher leads a process group of its own, and the run's
     // processes are in it.
     let own_group = rustix::process::getpgrp().as_raw_nonzero().get() as u32;

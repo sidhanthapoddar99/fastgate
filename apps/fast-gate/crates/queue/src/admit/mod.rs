@@ -263,7 +263,7 @@ impl Queue {
     fn ticket(&self, req: Request) -> fast_gate_diag::Result<Ticket> {
         let machine = self.machine()?;
         let budget = self.limits.budget(&machine)?;
-        let (pid, pid_start) = machine::procs::this_process();
+        let (pid, pid_start) = machine::procs::this_process()?;
         let own = self.own_threads(&machine)?;
         let mut ask = req.ask;
         let too_wide = (ask.threads_min > own).then(|| {

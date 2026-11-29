@@ -4,10 +4,13 @@
 use super::parse;
 use std::path::Path;
 
-/// This process's ID and start time, as a record names its holder.
-pub fn this_process() -> (u32, u64) {
+/// This process's ID and start time, as a record names its holder. A start time that cannot be
+/// read is an error, because without it the record could name a later process with its ID.
+pub fn this_process() -> fast_gate_diag::Result<(u32, u64)> {
     let pid = std::process::id();
-    (pid, start_of(pid).unwrap_or(0))
+    let start = start_of(pid)
+        .ok_or_else(|| super::unreadable(Path::new("/proc/self/stat"), "no start time"))?;
+    Ok((pid, start))
 }
 
 /// A process's start time in clock ticks since boot, or `None` when it is gone.
@@ -24,7 +27,8 @@ pub fn same_process(pid: u32, start: u64) -> bool {
 /// Whether the process group a run's launcher led, `pid` started at `start`, still has a process.
 /// Linux never hands out a process ID that is still a group's ID, so while the group exists its ID
 /// is the run's; a leader alive under another start time means the group ended and the ID was
-/// reused. A probe that fails is unknown.
+/// reused. A probe that fails is unknown. A `start` of 0 is a start time that could not be read
+/// when the group was recorded, so the group's being there is all that can be told.
 pub fn group_presence(pid: u32, start: u64) -> crate::store::Presence {
     use crate::store::Presence;
     let Some(p) = rustix::process::Pid::from_raw(pid as i32) else {
@@ -34,7 +38,7 @@ pub fn group_presence(pid: u32, start: u64) -> crate::store::Presence {
         Err(rustix::io::Errno::SRCH) => Presence::Absent,
         Err(e) => Presence::Unknown(format!("process group {pid} cannot be probed: {e}")),
         Ok(()) => match start_of(pid) {
-            Some(s) if s != start => Presence::Absent,
+            Some(s) if start != 0 && s != start => Presence::Absent,
             _ => Presence::Present,
         },
     }
@@ -77,34 +81,29 @@ pub fn signal_pinned(pid: u32, start: u64) -> Result<bool, String> {
     }
 }
 
-/// Whether process `pid` has `file` open.
-pub fn has_open(pid: u32, file: &Path) -> bool {
-    file.canonicalize().is_ok_and(|f| holds(pid, &f))
-}
-
-fn holds(pid: u32, file: &Path) -> bool {
-    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
-        return false;
-    };
-    fds.filter_map(Result::ok)
-        .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == file))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn this_process_is_itself_and_holds_its_own_open_file() {
-        let (pid, start) = this_process();
+    fn this_process_is_itself() {
+        let (pid, start) = this_process().expect("its own start time");
         assert!(same_process(pid, start));
         assert!(!same_process(pid, start + 1));
-        let dir = tempfile::tempdir().expect("temp");
-        let path = dir.path().join("held");
-        let file = std::fs::File::create(&path).expect("create");
-        assert!(has_open(pid, &path));
-        drop(file);
-        assert!(!has_open(pid, &path));
+    }
+
+    #[test]
+    fn a_group_recorded_with_no_start_time_is_there_while_it_runs() {
+        use std::os::unix::process::CommandExt;
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .expect("sleep");
+        let presence = group_presence(child.id(), 0);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(presence, crate::store::Presence::Present);
     }
 
     #[test]

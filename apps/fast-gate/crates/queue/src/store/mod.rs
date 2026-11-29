@@ -255,7 +255,13 @@ impl Store {
                 return Err(io(path, "opened", &std::io::ErrorKind::InvalidInput.into()));
             }
             file.lock().map_err(|e| io(path, "locked", &e))?;
-            let named = std::fs::symlink_metadata(path).ok();
+            // Gone or replaced since it was opened: take the file that has the name now. Any
+            // other failure to look is an error, never a reason to try again forever.
+            let named = match std::fs::symlink_metadata(path) {
+                Ok(m) => Some(m),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(io(path, "read", &e)),
+            };
             if named.is_some_and(|m| m.dev() == held.dev() && m.ino() == held.ino()) {
                 return Ok(file);
             }

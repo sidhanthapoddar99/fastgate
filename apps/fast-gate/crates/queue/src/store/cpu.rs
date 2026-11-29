@@ -75,7 +75,7 @@ impl Store {
     }
 
     /// The readings kept, read without following a link or blocking, and bounded. A file that cannot
-    /// be read gives no reading, so the plan counts each unmeasured run's whole grant.
+    /// be read gives no reading, so a fresh window is measured.
     fn read_ring(&self) -> Ring {
         super::open::read_small(&self.root.join(FILE))
             .ok()
@@ -147,7 +147,8 @@ fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> f64 {
             .map(|(now, then)| now.saturating_sub(then) as f64 / window_usec);
     }
     if ticks == 0 {
-        return 0.0;
+        // No time between the readings tells nothing of the load, so every CPU counts as busy.
+        return f64::from(to.ticks.cpus);
     }
     busy as f64 / ticks as f64 * f64::from(to.ticks.cpus)
 }
