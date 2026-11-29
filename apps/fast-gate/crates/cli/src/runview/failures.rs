@@ -109,13 +109,15 @@ fn ends_panic(line: &str) -> bool {
     l.starts_with("note: run with `RUST_BACKTRACE") || l.starts_with("stack backtrace:")
 }
 
-/// Lines the Rust test harness prints around every test, which say nothing about the cause.
+/// Lines the Rust test harness and nextest's report print around every test, which say nothing
+/// about the cause.
 fn is_harness_noise(line: &str) -> bool {
     let l = line.trim();
     l.starts_with("running ")
         || l.starts_with("test result:")
         || l.starts_with("test ") && (l.ends_with("... FAILED") || l.ends_with("... ok"))
         || l == "failures:"
+        || l == "(stdout and stderr are combined)"
         || l.starts_with("---- ")
         || l.starts_with("thread '") && l.contains("panicked at")
 }
