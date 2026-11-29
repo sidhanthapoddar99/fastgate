@@ -13,6 +13,22 @@ use std::process::Command;
 /// a parent slice, such as Studio's `MEMORY_SCOPE_SLICE`.
 pub const SLICE_ENV: &str = "FASTGATE_SLICE";
 
+/// The CPU weight of an edit run's slice: systemd's default, so an edit run takes no CPU from work
+/// outside fast-gate, which keeps the same default.
+pub const EDIT_WEIGHT: u32 = 100;
+
+/// The CPU weight of a suite's slice: a tenth of an edit run's, so on a busy CPU the edit loop runs
+/// first, and suites also yield to work outside fast-gate.
+pub const SUITE_WEIGHT: u32 = 10;
+
+/// The CPU weight of a run of `class`.
+pub fn weight(class: crate::model::Class) -> u32 {
+    match class {
+        crate::model::Class::Edit => EDIT_WEIGHT,
+        crate::model::Class::Suite => SUITE_WEIGHT,
+    }
+}
+
 /// The start of every unit name fast-gate makes.
 const PREFIX: &str = "fastgate_";
 
@@ -84,13 +100,24 @@ impl Slice {
         self.dir.clone()
     }
 
-    /// Stops the slice, which removes its cgroup. Read its usage first.
+    /// Gives the slice a CPU weight before the run starts in it, for this boot only. The kernel
+    /// shares a busy CPU between sibling cgroups by weight, so a lighter suite yields to an edit run
+    /// beside it. Returns whether systemd took it.
+    pub fn weigh(&self, weight: u32) -> bool {
+        quiet(
+            user_command("systemctl")
+                .args(["--user", "set-property", "--runtime", &self.name])
+                .arg(format!("CPUWeight={weight}")),
+        )
+    }
+
+    /// Stops the slice, removes its cgroup, and drops the weight given to it. Read its usage first.
     pub fn stop(&self) {
-        let _ = user_command("systemctl")
-            .args(["--user", "stop", &self.name])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        quiet(user_command("systemctl").args(["--user", "stop", &self.name]));
+        quiet(user_command("systemctl").args(["--user", "revert", &self.name]));
+        // systemd can leave the cgroup of a slice that went inactive before the stop. The kernel
+        // removes only an empty cgroup with no children, so this takes nothing that still runs.
+        let _ = std::fs::remove_dir(&self.dir);
     }
 }
 
@@ -133,6 +160,14 @@ fn place(own: &str, unit: &str) -> (String, String) {
 pub fn available() -> bool {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(runtime_dir, PathBuf::from);
     runtime.join("systemd/private").exists() && on_path("systemd-run")
+}
+
+/// Runs `cmd` with its output dropped, and says whether it exited 0.
+fn quiet(cmd: &mut Command) -> bool {
+    cmd.stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 /// `program`, able to reach the user manager: it finds the manager through `XDG_RUNTIME_DIR`,
@@ -226,6 +261,7 @@ mod tests {
         .collect();
         let temp = tempfile::tempdir().expect("temp");
         let ready = temp.path().join("ready");
+        assert!(slice.weigh(SUITE_WEIGHT), "systemd takes the weight");
         let status = slice
             .wrap(&argv, &ready)
             .status()
@@ -234,6 +270,8 @@ mod tests {
         assert!(ready.exists(), "the command ran in the scope");
         let dir = slice.dir();
         let used = usage(&dir).expect("the slice outlives the command");
+        let weight = std::fs::read_to_string(dir.join("cpu.weight")).expect("cpu.weight");
+        assert_eq!(weight.trim(), SUITE_WEIGHT.to_string());
         assert!(used.peak.expect("memory.peak") > 1 << 20, "{used:?}");
         slice.stop();
         assert!(usage(&dir).is_none(), "stopping removes the slice");

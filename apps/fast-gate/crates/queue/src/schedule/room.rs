@@ -3,7 +3,8 @@
 //! Two ledgers, and an ask must fit both:
 //! - fast-gate's own: what its leases hold, against the budget the reserve leaves. Work outside
 //!   fast-gate first uses the reserve; once it needs more than the reserve, the budget shrinks by
-//!   the excess, so a browser or another agent shrinks what is admitted.
+//!   the excess, so a browser or another agent shrinks what is admitted. Outside CPU is measured
+//!   over the last few seconds, as the sampler sets it.
 //! - the live floor: available memory now, less what granted runs have not taken yet, must stay
 //!   above the floor after the ask.
 
@@ -27,6 +28,10 @@ pub struct Room {
     live: i64,
     floor: i64,
     lane_threads: i64,
+    /// The whole lane, of which one edit run takes at most half while another edit run waits.
+    lane_total: i64,
+    /// Edit runs waiting in this plan, held ones left out.
+    edit_waiting: usize,
     lane_memory: i64,
     pressure: Option<f64>,
     projects: BTreeMap<String, (i64, i64)>,
@@ -43,7 +48,7 @@ impl Room {
         let measured: i64 = leases.iter().filter_map(|l| l.memory_now).map(as_i64).sum();
         let held_memory: i64 = leases.iter().map(Live::charged).map(as_i64).sum();
         let unstarted: i64 = leases.iter().map(Live::unstarted).map(as_i64).sum();
-        let others_threads = (machine.load1.ceil() as i64 - held_threads).max(0);
+        let others_threads = others_threads(machine, leases);
         let in_use = as_i64(
             machine
                 .memory_total
@@ -59,6 +64,8 @@ impl Room {
             live: as_i64(machine.memory_available) - unstarted,
             floor: as_i64(budget.floor),
             lane_threads: i64::from(budget.lane_threads),
+            lane_total: i64::from(budget.lane_threads),
+            edit_waiting: 0,
             lane_memory: as_i64(budget.lane_memory),
             pressure: machine.memory_full10,
             projects: BTreeMap::new(),
@@ -69,6 +76,11 @@ impl Room {
             room.take(&l.lease.ticket, l.lease.grant.threads, l.charged(), false);
         }
         room
+    }
+
+    /// Sets how many edit runs wait in this plan, held ones left out.
+    pub fn set_edit_waiting(&mut self, n: usize) {
+        self.edit_waiting = n;
     }
 
     /// The threads `t` gets, or why it waits. The floor is checked first, because below it
@@ -98,8 +110,9 @@ impl Room {
                 free: memory.max(0) as u64,
             });
         }
+        let threads = self.slot_threads(t, threads.min(i64::from(t.ask.threads_max)))?;
         self.claims_fit(t)?;
-        Ok(threads.min(i64::from(t.ask.threads_max)) as u32)
+        Ok(threads as u32)
     }
 
     /// The threads and memory `t` may take: the room, less the free edit lane for a suite, and
@@ -108,10 +121,7 @@ impl Room {
     /// must never starve. Memory has no such exception.
     fn free_for(&self, t: &Ticket) -> (i64, i64) {
         let (mut threads, mut memory) = match t.who.class {
-            Class::Edit => {
-                let lane = self.ledger_threads.min(self.lane_threads);
-                (self.threads.max(lane), self.memory)
-            }
+            Class::Edit => (self.edit_threads(), self.memory),
             Class::Suite => (
                 self.threads - self.lane_threads.max(0),
                 self.memory - self.lane_memory.max(0),
@@ -127,11 +137,47 @@ impl Room {
         (threads, memory)
     }
 
+    /// The threads an edit run may take: the room outside the lane and the free lane, which load
+    /// outside fast-gate does not shrink. While another edit run waits, one takes at most half the
+    /// lane, so a wide edit run cannot hold up every one-test run behind it.
+    fn edit_threads(&self) -> i64 {
+        let lane = self.ledger_threads.min(self.lane_threads);
+        let all = self.threads.max(lane);
+        if self.edit_waiting <= 1 {
+            return all;
+        }
+        let half = ((self.lane_total + 1) / 2).max(1);
+        let outside_lane = (self.threads - self.lane_threads.max(0)).max(0);
+        all.min(outside_lane + lane.min(half))
+    }
+
+    /// `threads`, shrunk so every per-thread slot `t` claims has room for them, or why it waits.
+    fn slot_threads(&self, t: &Ticket, mut threads: i64) -> Result<i64, Reason> {
+        for (name, slot) in t.ask.slots.iter().filter(|(_, s)| s.per_thread) {
+            let free = self.slot_free(name, slot);
+            let fit = free / i64::from(slot.count.max(1));
+            if fit < i64::from(t.ask.threads_min) {
+                return Err(Reason::Slot {
+                    name: name.clone(),
+                    need: slot.taken(t.ask.threads_min),
+                    free: free.max(0) as u32,
+                });
+            }
+            threads = threads.min(fit);
+        }
+        Ok(threads)
+    }
+
+    /// What is free of the slot `name`, by the smallest capacity any run declared.
+    fn slot_free(&self, name: &str, slot: &crate::model::Slot) -> i64 {
+        let (used, cap) = self.slots.get(name).copied().unwrap_or((0, i64::MAX));
+        cap.min(i64::from(slot.capacity)) - used
+    }
+
     /// The named slots and locks `t` claims.
     fn claims_fit(&self, t: &Ticket) -> Result<(), Reason> {
-        for (name, slot) in &t.ask.slots {
-            let (used, cap) = self.slots.get(name).copied().unwrap_or((0, i64::MAX));
-            let free = cap.min(i64::from(slot.capacity)) - used;
+        for (name, slot) in t.ask.slots.iter().filter(|(_, s)| !s.per_thread) {
+            let free = self.slot_free(name, slot);
             if free < i64::from(slot.count) {
                 return Err(Reason::Slot {
                     name: name.clone(),
@@ -169,7 +215,7 @@ impl Room {
         used.1 += memory;
         for (name, slot) in &t.ask.slots {
             let s = self.slots.entry(name.clone()).or_insert((0, i64::MAX));
-            s.0 += i64::from(slot.count);
+            s.0 += i64::from(slot.taken(threads as u32));
             s.1 = s.1.min(i64::from(slot.capacity));
         }
         for (name, mode) in &t.ask.locks {
@@ -187,6 +233,18 @@ impl Room {
             && i64::from(threads) <= self.lane_threads
             && as_i64(t.ask.memory) <= self.lane_memory
     }
+}
+
+/// The CPU work outside fast-gate's leases, in threads: what the whole machine kept busy over the
+/// sampling window, less each lease's measured CPU, or its grant where it has no measure. It is a
+/// rate over seconds, never the one-minute load average, which lags and would let a reserve be
+/// overcommitted for a minute.
+fn others_threads(machine: &Machine, leases: &[Live]) -> i64 {
+    let ours: f64 = leases
+        .iter()
+        .map(|l| l.cpu_threads.unwrap_or(f64::from(l.lease.grant.threads)))
+        .sum();
+    (machine.busy_threads - ours).max(0.0).ceil() as i64
 }
 
 fn as_i64(n: u64) -> i64 {

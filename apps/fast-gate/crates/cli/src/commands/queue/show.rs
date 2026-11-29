@@ -23,13 +23,13 @@ fn text(s: &Snapshot) -> String {
     let m = &s.machine;
     let b = &s.budget;
     let mut out = format!(
-        "machine: {} threads, {} ({} available), load {:.1}\n\
+        "machine: {} threads, {:.1} busy; {} ({} available)\n\
          budget: {} threads and {}; the reserve keeps {} threads and {} free; floor {}; \
          edit lane {} threads and {}\n",
         m.threads,
+        m.busy_threads,
         bytes(m.memory_total),
         bytes(m.memory_available),
-        m.load1,
         b.threads,
         bytes(b.memory),
         b.reserve_threads,

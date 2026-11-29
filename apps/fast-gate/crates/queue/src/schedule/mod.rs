@@ -21,6 +21,11 @@ use std::collections::BTreeMap;
 pub struct Live {
     pub lease: Lease,
     pub memory_now: Option<u64>,
+    /// The CPU time its cgroup has used so far, in microseconds.
+    pub cpu_usec: Option<u64>,
+    /// The CPU it kept busy over the sampling window, in threads; `None` when it has no cgroup or
+    /// was not sampled twice, and then its grant stands in for it.
+    pub cpu_threads: Option<f64>,
     /// How long ago it was granted.
     pub age_ms: u64,
 }
@@ -154,8 +159,15 @@ pub fn plan(
             .or_default() += 1;
     }
     let order = order::order(waiters, &running, now_ms, budget.starve_after_ms);
+    let mut room = Room::new(budget, machine, leases);
+    room.set_edit_waiting(
+        waiters
+            .iter()
+            .filter(|w| w.held.is_none() && w.ticket.who.class == Class::Edit)
+            .count(),
+    );
     let mut walk = Walk {
-        room: Room::new(budget, machine, leases),
+        room,
         locks: BTreeMap::new(),
         starved: None,
     };
@@ -254,8 +266,14 @@ pub fn never_fits(budget: &Budget, machine: &Machine, t: &Ticket) -> Option<Stri
             crate::bytes(memory)
         ));
     }
-    let slot = ask.slots.iter().find(|(_, s)| s.count > s.capacity);
-    slot.map(|(name, s)| format!("it needs {} of `{name}`, which has {}", s.count, s.capacity))
+    let slot = ask
+        .slots
+        .iter()
+        .find(|(_, s)| s.taken(ask.threads_min) > s.capacity);
+    slot.map(|(name, s)| {
+        let need = s.taken(ask.threads_min);
+        format!("it needs {need} of `{name}`, which has {}", s.capacity)
+    })
 }
 
 #[cfg(test)]

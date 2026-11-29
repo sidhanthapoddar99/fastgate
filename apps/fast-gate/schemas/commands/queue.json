@@ -25,6 +25,7 @@
                 "memory_total",
                 "memory_available",
                 "load1",
+                "busy_threads",
                 "cpu_some10",
                 "memory_full10"
               ],
@@ -43,6 +44,10 @@
                 },
                 "load1": {
                   "type": "number"
+                },
+                "busy_threads": {
+                  "type": "number",
+                  "minimum": 0
                 },
                 "cpu_some10": {
                   "oneOf": [
@@ -186,6 +191,7 @@
         "threads",
         "memory",
         "memory_now",
+        "cpu_threads",
         "running_ms",
         "pid",
         "holder_alive"
@@ -230,6 +236,17 @@
             },
             {
               "type": "integer",
+              "minimum": 0
+            }
+          ]
+        },
+        "cpu_threads": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
               "minimum": 0
             }
           ]

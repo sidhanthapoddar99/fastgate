@@ -19,6 +19,43 @@ pub fn load1(text: &str) -> Option<f64> {
     text.split_whitespace().next()?.parse().ok()
 }
 
+/// The machine's CPU time from the `cpu` line of `/proc/stat`, in clock ticks: the busy part,
+/// the whole, and the number of CPUs (`cpuN` lines). Busy is user, nice, system, irq, softirq and
+/// steal; idle and iowait are not busy. Guest time is already inside user and nice.
+pub fn cpu_stat(text: &str) -> Option<CpuTicks> {
+    let mut lines = text.lines();
+    let first = lines.next()?.strip_prefix("cpu ")?;
+    let f: Vec<u64> = first
+        .split_whitespace()
+        .take(8)
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let [user, nice, system, idle, iowait, irq, softirq, steal] = f[..] else {
+        return None;
+    };
+    let cpus = text
+        .lines()
+        .filter(|l| {
+            l.strip_prefix("cpu")
+                .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .count();
+    Some(CpuTicks {
+        busy: user + nice + system + irq + softirq + steal,
+        total: user + nice + system + idle + iowait + irq + softirq + steal,
+        cpus: u32::try_from(cpus).ok().filter(|n| *n > 0)?,
+    })
+}
+
+/// CPU time from `/proc/stat`, in clock ticks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CpuTicks {
+    pub busy: u64,
+    pub total: u64,
+    pub cpus: u32,
+}
+
 /// `avg10` of the `some` or `full` line of a pressure file, as a percentage.
 pub fn pressure_avg10(text: &str, line: &str) -> Option<f64> {
     text.lines().find_map(|l| {
@@ -108,5 +145,21 @@ mod tests {
                     1000 100";
         assert_eq!(start_time(stat), Some(987_654));
         assert_eq!(start_time("garbage"), None);
+    }
+
+    #[test]
+    fn proc_stat_gives_busy_and_whole_ticks_and_the_cpus() {
+        let text = "cpu  10 1 5 100 4 2 3 0 7 0\ncpu0 5 0 2 50 2 1 1 0 0 0\ncpu1 5 1 3 50 2 1 2 0 0 0\nintr 1\n";
+        let t = cpu_stat(text).expect("parsed");
+        assert_eq!(
+            t,
+            CpuTicks {
+                busy: 21,
+                total: 125,
+                cpus: 2
+            }
+        );
+        assert_eq!(cpu_stat("cpu  1 2 3\n"), None, "too few fields");
+        assert_eq!(cpu_stat("intr 1\n"), None);
     }
 }

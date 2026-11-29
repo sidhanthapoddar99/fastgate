@@ -60,6 +60,11 @@ impl Store {
         self.place_mark("cancel", &format!("{run}.json"))
     }
 
+    /// Whether a cancel for `run` is placed.
+    pub fn is_cancelled(&self, run: &RunId) -> bool {
+        self.dir("cancel").join(format!("{run}.json")).exists()
+    }
+
     /// Removes the cancel for `run`, once it has left.
     pub fn clear_cancel(&self, run: &RunId) -> fast_gate_diag::Result<()> {
         remove(&self.dir("cancel").join(format!("{run}.json")))

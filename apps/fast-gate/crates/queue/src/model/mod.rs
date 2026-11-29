@@ -7,7 +7,10 @@ mod record;
 pub use fast_gate_config::Amount;
 pub use ids::RunId;
 pub use limits::{Budget, Limits};
-pub use record::{Ask, Cap, Class, FORMAT, Grant, Lease, LockMode, Priority, Slot, Ticket, Who};
+pub use record::{
+    Ask, Cap, Class, FORMAT, Grant, Lease, LockMode, POOL_PREFIX, Priority, Slot, Ticket, Who,
+    connection_pool,
+};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

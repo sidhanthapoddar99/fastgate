@@ -79,10 +79,12 @@ fn stop_slices(leases: &std::path::Path) {
     for entry in sidecars.filter(|e| e.path().extension().is_some_and(|x| x == "cgroup")) {
         let dir = std::fs::read_to_string(entry.path()).unwrap_or_default();
         if let Some(name) = std::path::Path::new(&dir).file_name() {
-            let _ = Command::new("systemctl")
-                .args(["--user", "stop"])
-                .arg(name)
-                .status();
+            for verb in ["stop", "revert"] {
+                let _ = Command::new("systemctl")
+                    .args(["--user", verb])
+                    .arg(name)
+                    .output();
+            }
         }
     }
 }

@@ -4,7 +4,7 @@
 mod parse;
 pub mod procs;
 
-pub use parse::start_time;
+pub use parse::{CpuTicks, start_time};
 
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use serde::Serialize;
@@ -20,8 +20,11 @@ pub struct Machine {
     pub memory_total: u64,
     /// Bytes available now, `MemAvailable`.
     pub memory_available: u64,
-    /// The one-minute load average.
+    /// The one-minute load average, shown only: it lags a minute, so admission never reads it.
     pub load1: f64,
+    /// The CPU the whole machine kept busy over the queue's last sampling window, in threads.
+    /// The probe leaves it 0; the queue's CPU sampler sets it before a plan is made.
+    pub busy_threads: f64,
     /// `some avg10` of CPU pressure, as a percentage, when the kernel reports pressure.
     pub cpu_some10: Option<f64>,
     /// `full avg10` of memory pressure: the share of time every task stalled on memory.
@@ -36,6 +39,7 @@ impl Machine {
             memory_total,
             memory_available,
             load1: 0.0,
+            busy_threads: 0.0,
             cpu_some10: None,
             memory_full10: None,
         }
@@ -61,9 +65,18 @@ pub fn probe() -> fast_gate_diag::Result<Machine> {
         memory_available: field("MemAvailable")?,
         load1: parse::load1(&loadavg)
             .ok_or_else(|| unreadable(Path::new(LOADAVG), "no load average"))?,
+        busy_threads: 0.0,
         cpu_some10: pressure("/proc/pressure/cpu", "some"),
         memory_full10: pressure("/proc/pressure/memory", "full"),
     })
+}
+
+const STAT: &str = "/proc/stat";
+
+/// The machine's CPU time so far, from `/proc/stat`.
+pub fn cpu_ticks() -> fast_gate_diag::Result<CpuTicks> {
+    let text = read(Path::new(STAT))?;
+    parse::cpu_stat(&text).ok_or_else(|| unreadable(Path::new(STAT), "no `cpu` line with 8 fields"))
 }
 
 /// A pressure reading, or `None` on a kernel built without pressure accounting.

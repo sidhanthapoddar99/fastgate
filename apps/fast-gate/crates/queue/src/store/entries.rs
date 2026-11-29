@@ -53,12 +53,14 @@ impl Store {
         let now = now_ms();
         let mut scan = Scan::default();
         for (path, lease) in self.entries::<Lease>("leases", &mut scan.dead)? {
-            let memory_now = self
+            let used = self
                 .cgroup_of(&path)
                 .and_then(|c| crate::machine::usage(&c));
             scan.leases.push(Live {
                 age_ms: now.saturating_sub(lease.grant.at_ms),
-                memory_now: memory_now.map(|u| u.memory),
+                memory_now: used.as_ref().map(|u| u.memory),
+                cpu_usec: used.and_then(|u| u.cpu_usec),
+                cpu_threads: None,
                 lease,
             });
         }

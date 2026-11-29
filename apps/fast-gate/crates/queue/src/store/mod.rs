@@ -14,6 +14,7 @@
 //! last process holding the file open exits, so a killed run frees its share with no clean-up step,
 //! and a reused process ID can never keep it alive.
 
+mod cpu;
 mod entries;
 mod files;
 mod marks;

@@ -31,6 +31,8 @@ pub struct Running {
     pub memory: u64,
     /// What its cgroup measures now, when it names one.
     pub memory_now: Option<u64>,
+    /// The CPU it kept busy over the last sampling window, in threads, when its cgroup measures it.
+    pub cpu_threads: Option<f64>,
     pub running_ms: u64,
     pub pid: u32,
     /// False once the process that took the lease has exited and only its children hold it.
@@ -63,9 +65,11 @@ pub struct Waiting {
 impl Queue {
     /// The queue as it stands. Nothing is written.
     pub fn snapshot(&self) -> fast_gate_diag::Result<Snapshot> {
-        let machine = self.machine()?;
+        let admission = self.store.admission()?;
+        let mut scan = self.store.scan()?;
+        let machine = self.measured(&admission, &mut scan)?;
+        drop(admission);
         let budget = self.limits.budget(&machine)?;
-        let scan = self.store.scan()?;
         let plan = plan(&self.limits, &machine, &scan, scan.tickets.clone())?;
         let now = now_ms();
         let running: Vec<Running> = scan.leases.iter().map(|l| running(l, now)).collect();
@@ -114,6 +118,7 @@ fn running(l: &Live, now: u64) -> Running {
         threads: l.lease.grant.threads,
         memory: l.lease.grant.memory,
         memory_now: l.memory_now,
+        cpu_threads: l.cpu_threads,
         running_ms: now.saturating_sub(l.lease.grant.at_ms),
         pid: t.who.pid,
         holder_alive: procs::same_process(t.who.pid, t.who.pid_start),

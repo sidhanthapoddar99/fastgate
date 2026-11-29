@@ -73,7 +73,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (target, class, priority) = (request.target.clone(), request.class, request.priority);
     let mut lease = queue.admit(request, wait, &mut |_| {})?;
     let argv: Vec<OsString> = m.get_many::<OsString>("command").into_iter().flatten().cloned().collect();
-    let ran = run_child(ctx, queue.store.root(), &mut lease, &argv)?;
+    let ran = run_child(ctx, &queue, &mut lease, &argv)?;
     if let Some(measured) = ran.measured {
         queue.store.record_run(&project.id, &target, measured)?;
     } else if let Some(why) = &ran.why_unmeasured {
@@ -170,7 +170,7 @@ struct Ran {
 /// its slice is the outer run's, which only the outer run may stop.
 fn run_child(
     ctx: &Ctx,
-    store_root: &std::path::Path,
+    queue: &Queue,
     lease: &mut Lease,
     argv: &[OsString],
 ) -> Result<Ran, Failure> {
@@ -179,9 +179,13 @@ fn run_child(
     if !lease.is_inherited() && scope::available() {
         // Named by the slice, unique on the machine, in this user's own queue folder: a file
         // another run could remove would make this one run its command a second time.
-        let ready = store_root.join(format!(".ready-{}", slice.name));
+        let ready = queue.store.root().join(format!(".ready-{}", slice.name));
         lease.set_cgroup(&slice.dir())?;
-        let status = spawn(ctx, lease, slice.wrap(argv, &ready))?;
+        // Outside the lease, so a cancel never takes `systemctl` for the run's command. A run
+        // whose weight systemd refuses still runs, at the default weight.
+        let weight = scope::weight(lease.record().ticket.who.class);
+        lease.outside(|| slice.weigh(weight))?;
+        let status = spawn(ctx, queue, lease, slice.wrap(argv, &ready))?;
         let ran_in_scope = std::fs::remove_file(&ready).is_ok();
         let used = scope::usage(&slice.dir());
         slice.stop();
@@ -199,7 +203,7 @@ fn run_child(
     }
     let mut cmd = std::process::Command::new(&argv[0]);
     cmd.args(&argv[1..]);
-    let status = spawn(ctx, lease, cmd)?;
+    let status = spawn(ctx, queue, lease, cmd)?;
     Ok(Ran {
         status,
         wall_ms: started.elapsed().as_millis() as u64,
@@ -209,20 +213,29 @@ fn run_child(
     })
 }
 
-fn spawn(ctx: &Ctx, lease: &Lease, mut cmd: std::process::Command) -> Result<ExitStatus, Failure> {
+/// Starts `cmd` and waits for it. A cancel placed before the fork found no command to end, so the
+/// mark is checked once the command holds the lease, and the command is ended here.
+fn spawn(
+    ctx: &Ctx,
+    queue: &Queue,
+    lease: &Lease,
+    mut cmd: std::process::Command,
+) -> Result<ExitStatus, Failure> {
     cmd.envs(lease.env());
     if ctx.json {
         use std::os::fd::AsFd;
         let err = std::io::stderr().as_fd().try_clone_to_owned();
         cmd.stdout(err.map(Stdio::from).unwrap_or_else(|_| Stdio::null()));
     }
-    cmd.status().map_err(|e| {
-        Diagnostic::error(
-            &code::COMMAND_NOT_RUN,
-            format!("`{}` could not be started: {e}", cmd.get_program().to_string_lossy()),
-        )
-        .into()
-    })
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    let not_run = |e: std::io::Error| -> Failure {
+        Diagnostic::error(&code::COMMAND_NOT_RUN, format!("`{program}` could not be started: {e}")).into()
+    };
+    let mut child = cmd.spawn().map_err(&not_run)?;
+    if queue.store.is_cancelled(lease.run()) {
+        fast_gate_queue::machine::procs::terminate(&[child.id()])?;
+    }
+    child.wait().map_err(not_run)
 }
 
 fn outcome(r: Report, argv: &[OsString], warnings: Vec<Diagnostic>) -> Result<Outcome, Failure> {

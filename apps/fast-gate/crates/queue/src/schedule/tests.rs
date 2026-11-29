@@ -68,6 +68,8 @@ fn live(t: Ticket, threads: u32) -> Live {
             cgroup: None,
         },
         memory_now: Some(memory),
+        cpu_usec: None,
+        cpu_threads: None,
         age_ms: 60_000,
     }
 }
@@ -216,7 +218,7 @@ fn grants_not_yet_used_fill_fast_gates_own_ledger() {
 #[test]
 fn busy_cpus_outside_fast_gate_past_the_reserve_shrink_the_threads() {
     let mut m = machine();
-    m.load1 = 28.0;
+    m.busy_threads = 28.0;
     // 28 busy threads: 20 past the reserve of 8, so 4 of the 24 are left, all in the edit lane.
     let p = run(
         &m,
@@ -233,7 +235,7 @@ fn busy_cpus_outside_fast_gate_past_the_reserve_shrink_the_threads() {
 #[test]
 fn a_machine_swamped_by_other_work_still_starts_the_edit_loop() {
     let mut m = machine();
-    m.load1 = 64.0;
+    m.busy_threads = 64.0;
     let p = run(
         &m,
         &[],
@@ -274,6 +276,7 @@ fn slots_count_and_a_writer_is_not_passed_by_readers() {
     let pg = |count| Slot {
         count,
         capacity: 100,
+        per_thread: false,
     };
     let mut reader = edit("r", "p", 0);
     reader.ask.locks.insert("tpl".into(), LockMode::Shared);
@@ -347,7 +350,62 @@ fn an_ask_past_the_whole_budget_never_fits() {
         Slot {
             count: 5,
             capacity: 4,
+            per_thread: false,
         },
     );
     assert!(never_fits(&b, &m, &slot).is_some());
+}
+
+#[test]
+fn one_edit_run_takes_at_most_half_the_lane_while_another_waits() {
+    let m = machine();
+    let full = [
+        live(suite("x", "q", 0), 8),
+        live(suite("y", "q", 0), 8),
+        live(suite("z", "r", 0), 4),
+    ];
+    let wide = |run: &str, at| ticket(run, "s", Class::Edit, (4, 4), 2, at);
+    let alone = run(&m, &full, vec![wide("w", 0)]);
+    assert_eq!(
+        granted(&alone),
+        vec![("w".into(), 4)],
+        "alone, it may use the whole lane"
+    );
+    let one = ticket("o", "p", Class::Edit, (1, 1), 1, 500);
+    let both = run(&m, &full, vec![wide("w", 0), one.clone()]);
+    assert_eq!(reason(&both, "w"), Reason::Threads { need: 4, free: 2 });
+    assert_eq!(granted(&both), vec![("o".into(), 1)]);
+    let ranged = ticket("r", "s", Class::Edit, (1, 4), 2, 0);
+    let shared = run(&m, &full, vec![ranged, one]);
+    assert_eq!(granted(&shared), vec![("r".into(), 2), ("o".into(), 1)]);
+}
+
+#[test]
+fn a_connection_pool_shrinks_a_thread_range_and_holds_back_the_next_run() {
+    let pooled = |run: &str, threads, at| {
+        let mut t = ticket(run, "p", Class::Suite, threads, 1, at);
+        t.ask = t.ask.connections("pg-1:5432", 3, 10).expect("a pool");
+        t
+    };
+    let p = run(
+        &machine(),
+        &[],
+        vec![pooled("a", (1, 8), 0), pooled("b", (1, 2), 1)],
+    );
+    assert_eq!(
+        granted(&p),
+        vec![("a".into(), 3)],
+        "3 threads take 9 of 10 connections"
+    );
+    let pool = crate::model::connection_pool("pg-1:5432");
+    let waits = Reason::Slot {
+        name: pool,
+        need: 3,
+        free: 1,
+    };
+    assert_eq!(reason(&p, "b"), waits);
+    let bad = ticket("c", "p", Class::Suite, (1, 1), 1, 0)
+        .ask
+        .connections("a,b", 1, 10);
+    assert!(bad.is_err(), "a comma would break FASTGATE_LEASE_SLOTS");
 }

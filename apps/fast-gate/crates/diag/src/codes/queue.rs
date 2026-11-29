@@ -169,6 +169,16 @@ run ends.",
     next: Some("fast-gate queue"),
 };
 
+pub const BAD_POOL: Code = Code {
+    id: "FG8017",
+    exit: ExitClass::Usage,
+    title: "a connection pool's name or count is malformed",
+    explain: "A run claims database connections from a pool named by its server's identity, which \
+must be letters, digits and `._:-`, because the grant is listed in `FASTGATE_LEASE_SLOTS` as \
+`name=count` joined by commas. A run claims at least one connection per thread.",
+    next: Some("fast-gate queue"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -186,4 +196,5 @@ pub const ALL: &[&Code] = &[
     &NO_BUDGET,
     &SIGNAL_FAILED,
     &RUN_IN_QUEUE,
+    &BAD_POOL,
 ];

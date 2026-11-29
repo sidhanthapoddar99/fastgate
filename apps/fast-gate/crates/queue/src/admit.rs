@@ -75,6 +75,20 @@ impl Queue {
         }
     }
 
+    /// The machine now, with the CPU it kept busy over the last window, and each lease's own CPU
+    /// set in `scan`. A fixed machine keeps its numbers.
+    pub(crate) fn measured(
+        &self,
+        a: &Admission,
+        scan: &mut Scan,
+    ) -> fast_gate_diag::Result<Machine> {
+        let mut machine = self.machine()?;
+        if matches!(self.probe, Probe::Live) {
+            machine.busy_threads = self.store.sample_cpu(a, &mut scan.leases)?;
+        }
+        Ok(machine)
+    }
+
     /// The memory this process's cgroups leave room for; none on a fixed machine.
     fn cgroup_room(&self) -> fast_gate_diag::Result<Option<u64>> {
         match &self.probe {
@@ -169,7 +183,7 @@ impl Queue {
 
     /// Reads the queue, sets aside what died, and plans with `own` among the waiters.
     fn plan_with(&self, a: &Admission, own: &Ticket) -> fast_gate_diag::Result<(Scan, Plan)> {
-        let scan = self.store.scan()?;
+        let mut scan = self.store.scan()?;
         self.store.reclaim(a, &scan.dead)?;
         let mut present: std::collections::BTreeSet<RunId> =
             scan.tickets.iter().map(|t| t.run.clone()).collect();
@@ -183,7 +197,7 @@ impl Queue {
             .cloned()
             .collect();
         tickets.push(own.clone());
-        let machine = self.machine()?;
+        let machine = self.measured(a, &mut scan)?;
         let plan = plan(&self.limits, &machine, &scan, tickets)?;
         Ok((scan, plan))
     }

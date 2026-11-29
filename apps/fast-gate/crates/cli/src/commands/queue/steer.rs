@@ -152,6 +152,22 @@ fn to_signal(holders: Vec<u32>, starter: Option<u32>) -> Vec<u32> {
     if workers.is_empty() { others } else { workers }
 }
 
+/// The holders to end. While the starter alone holds the lease, it is between its grant and its
+/// command, so this waits up to two seconds for the command to start, and ends the starter only
+/// when none does: a starter that does its work in its own process has no command to wait for.
+fn targets(queue: &Queue, run: &RunId, starter: Option<u32>) -> Vec<u32> {
+    let path = queue.store.lease_path(run);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let pids = to_signal(procs::holders(&path), starter);
+        let starter_only = !pids.is_empty() && pids.iter().all(|p| Some(*p) == starter);
+        if !starter_only || std::time::Instant::now() >= end {
+            return pids;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 fn project_runs(queue: &Queue, project: &str) -> Result<Vec<(RunId, RunState)>, Failure> {
     let snap = queue.snapshot()?;
     let waiting = snap.waiting.into_iter().filter(|w| w.project == project);
@@ -174,8 +190,10 @@ fn cancel_one(
             Vec::new()
         }
         RunState::Running => {
-            // A cancel run from inside the run holds the lease too; it does not stop itself.
-            let pids = to_signal(procs::holders(&queue.store.lease_path(&run)), starter);
+            // The mark goes first: a starter that forks its command after this sees it and ends
+            // the command itself, so a cancel that lands before the fork is not lost.
+            queue.store.cancel(&run)?;
+            let pids = targets(queue, &run, starter);
             procs::terminate(&pids)?;
             pids
         }

@@ -97,7 +97,7 @@ impl Lease {
         if !slots.is_empty() {
             let list: Vec<String> = slots
                 .iter()
-                .map(|(n, s)| format!("{n}={}", s.count))
+                .map(|(n, s)| format!("{n}={}", s.taken(self.threads())))
                 .collect();
             env.push((SLOTS_ENV.to_owned(), list.join(",")));
         }
