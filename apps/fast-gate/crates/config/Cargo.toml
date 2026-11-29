@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 fast-gate-diag.workspace = true
 fast-gate-select.workspace = true
-glob.workspace = true
+globset.workspace = true
 jsonc-parser.workspace = true
 schemars.workspace = true
 serde.workspace = true

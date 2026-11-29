@@ -222,7 +222,7 @@ pub fn find(how: &Find) -> Result<(PathBuf, PathBuf), Diagnostic> {
 
 /// The global config, checked against its own keys. A missing file is no layer.
 fn global_layer(file: &Path) -> Result<Option<Layer>, Vec<Diagnostic>> {
-    if !file.exists() {
+    if !present(file).map_err(|d| vec![d])? {
         return Ok(None);
     }
     let tree = read_toml(Path::new(""), file).map_err(|d| vec![d])?;
@@ -261,7 +261,7 @@ fn project_layers(
         layers.push(file_layer(LayerKind::Include, &inc, tree));
     }
     let extra = file.with_file_name(EXTRA_FILE);
-    if extra.exists() {
+    if present(&extra).map_err(|d| vec![d])? {
         let text = std::fs::read_to_string(&extra).map_err(|e| vec![unreadable(&extra, &e)])?;
         let tree = json_doc::parse(&text, &shown(root, &extra)).map_err(|d| vec![d])?;
         let tree = extra_root(tree).map_err(|d| vec![d])?;
@@ -314,6 +314,17 @@ fn extra_root(mut tree: Node) -> Result<Node, Diagnostic> {
         });
     }
     Ok(tree)
+}
+
+/// Whether an optional file is there. Only a file known to be absent is absent: a lookup that
+/// fails for any other reason is an error, because a layer that is silently skipped changes
+/// the config.
+fn present(file: &Path) -> Result<bool, Diagnostic> {
+    match std::fs::metadata(file) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(unreadable(file, &e)),
+    }
 }
 
 /// Fails on a key only the project file itself may set.

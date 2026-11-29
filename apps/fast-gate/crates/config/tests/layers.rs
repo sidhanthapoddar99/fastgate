@@ -387,3 +387,110 @@ fn the_extra_json_may_name_its_schema_at_the_top_only() {
         "FG2011"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn an_include_may_not_reach_outside_the_root_through_a_link() {
+    let outside = tempfile::tempdir().expect("temp");
+    std::fs::write(
+        outside.path().join("evil.toml"),
+        "[defaults]\ntier = \"heavy\"\n",
+    )
+    .expect("write");
+    let s = Setup::new(
+        &[(
+            "fast-gate.toml",
+            &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
+        )],
+        &[],
+    );
+    let parts = s.project.path().join("parts");
+    std::fs::create_dir(&parts).expect("mkdir");
+    std::os::unix::fs::symlink(outside.path().join("evil.toml"), parts.join("a.toml"))
+        .expect("link");
+    let err = s.load(&[], &[]).expect_err("outside");
+    assert_eq!(err[0].code.id, "FG2017");
+    assert!(
+        err[0].cause.contains("outside the project root"),
+        "{}",
+        err[0].cause
+    );
+
+    // A link back to the project file is the project file, not a second part.
+    std::fs::remove_file(parts.join("a.toml")).expect("rm");
+    std::os::unix::fs::symlink(
+        s.project.path().join("fast-gate.toml"),
+        parts.join("a.toml"),
+    )
+    .expect("link");
+    let err = s.load(&[], &[]).expect_err("itself");
+    assert!(
+        err[0].cause.contains("the project file itself"),
+        "{}",
+        err[0].cause
+    );
+
+    // Two paths to one part merge it once: the first in path order stays.
+    std::fs::remove_file(parts.join("a.toml")).expect("rm");
+    std::fs::write(parts.join("b.toml"), "[defaults]\ntier = \"heavy\"\n").expect("write");
+    std::os::unix::fs::symlink(parts.join("b.toml"), parts.join("a.toml")).expect("link");
+    let l = s.load(&[], &[]).expect("one part, once");
+    assert_eq!(l.config.tier, Tier::Heavy);
+    assert_eq!(
+        l.layers
+            .iter()
+            .filter(|x| x.kind == LayerKind::Include)
+            .count(),
+        1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_include_folder_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
+            ),
+            ("parts/a.toml", "[defaults]\ntier = \"heavy\"\n"),
+        ],
+        &[],
+    );
+    let parts = s.project.path().join("parts");
+    std::fs::set_permissions(&parts, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let readable = std::fs::read_dir(&parts).is_ok();
+    let result = s.load(&[], &[]);
+    std::fs::set_permissions(&parts, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
+    if readable {
+        return; // Running as root: permissions do not stop reading, so there is nothing to test.
+    }
+    let err = result.expect_err("unreadable");
+    assert_eq!(err[0].code.id, "FG2017");
+    assert!(
+        err[0].cause.contains("could not be read"),
+        "{}",
+        err[0].cause
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_global_config_that_cannot_be_looked_up_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Setup::new(
+        &[("fast-gate.toml", TARGET)],
+        &[("config.toml", "[defaults]\n")],
+    );
+    let home = s.home.path();
+    std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let blocked = std::fs::metadata(home.join("config.toml")).is_err();
+    let result = s.load(&[], &[]);
+    std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
+    if !blocked {
+        return; // Running as root: permissions do not stop the lookup.
+    }
+    assert_eq!(result.expect_err("unreadable home")[0].code.id, "FG2002");
+}

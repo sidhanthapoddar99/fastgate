@@ -1,8 +1,13 @@
 //! Finds the files `project.include` names, in the order they merge.
+//!
+//! Globs are globset's, with `/` as a literal separator, the same engine the rules use. Each glob
+//! walks only the folder its literal prefix names. A symlinked folder is not entered, and every
+//! match is resolved and must sit under the resolved project root, so no link reaches outside it.
 
 use crate::de::Sourced;
 use fast_gate_diag::{Diagnostic, Severity, codes};
-use std::collections::BTreeSet;
+use globset::{GlobBuilder, GlobMatcher};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 /// The included files, absolute, sorted by their path under the root, with warnings for globs
@@ -12,12 +17,14 @@ pub fn resolve(
     project_file: &Path,
     globs: &[Sourced<String>],
 ) -> Result<(Vec<PathBuf>, Vec<Diagnostic>), Vec<Diagnostic>> {
-    // Every file sits under the root, so path order is the order of the paths under the root.
-    let mut files = BTreeSet::new();
+    let real_root = real(root).map_err(|e| vec![e])?;
+    let real_main = real(project_file).map_err(|e| vec![e])?;
+    // Each match, with the glob that found it first.
+    let mut found = BTreeMap::new();
     let (mut errors, mut warnings) = (Vec::new(), Vec::new());
     for g in globs {
-        match matches(root, project_file, g) {
-            Ok(found) if found.is_empty() => {
+        match matches(root, g) {
+            Ok(paths) if paths.is_empty() => {
                 let mut w = g.diagnostic(
                     &codes::config::EMPTY_INCLUDE,
                     format!("`{}` matches no file", g.value),
@@ -25,52 +32,126 @@ pub fn resolve(
                 w.severity = Severity::Warning;
                 warnings.push(w);
             }
-            Ok(found) => files.extend(found),
+            Ok(paths) => {
+                for p in paths {
+                    found.entry(p).or_insert(g);
+                }
+            }
             Err(e) => errors.push(e),
+        }
+    }
+    // Every file sits under the root, so path order is the order of the paths under the root.
+    // Two paths that resolve to one file are one part: the first in that order stays.
+    let mut seen = BTreeSet::new();
+    let mut files = Vec::new();
+    for (path, g) in found {
+        let resolved = match real(&path) {
+            Ok(r) => r,
+            Err(e) => {
+                errors.push(e);
+                continue;
+            }
+        };
+        let shown = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        if !resolved.starts_with(&real_root) {
+            let why = format!(
+                "`{shown}` resolves outside the project root, to {}",
+                resolved.display()
+            );
+            errors.push(g.diagnostic(&codes::config::BAD_INCLUDE, why));
+        } else if resolved == real_main {
+            let why = format!("`{shown}` is the project file itself");
+            errors.push(g.diagnostic(&codes::config::BAD_INCLUDE, why));
+        } else if resolved.is_file() && seen.insert(resolved) {
+            files.push(path);
         }
     }
     if !errors.is_empty() {
         errors.extend(warnings);
         return Err(errors);
     }
-    Ok((files.into_iter().collect(), warnings))
+    Ok((files, warnings))
+}
+
+/// A path with every link resolved.
+fn real(path: &Path) -> Result<PathBuf, Diagnostic> {
+    std::fs::canonicalize(path).map_err(|e| {
+        Diagnostic::error(
+            &codes::config::UNREADABLE,
+            format!("{} could not be resolved: {e}", path.display()),
+        )
+    })
 }
 
 /// The files one glob matches. A glob with no wildcard must match its file.
-fn matches(
-    root: &Path,
-    project_file: &Path,
-    g: &Sourced<String>,
-) -> Result<Vec<PathBuf>, Diagnostic> {
+fn matches(root: &Path, g: &Sourced<String>) -> Result<Vec<PathBuf>, Diagnostic> {
     let bad = |why: String| g.diagnostic(&codes::config::BAD_INCLUDE, why);
     if let Some(why) = outside_root(&g.value) {
         return Err(bad(why));
     }
-    let options = glob::MatchOptions {
-        case_sensitive: true,
-        require_literal_separator: true,
-        require_literal_leading_dot: false,
+    let matcher: GlobMatcher = GlobBuilder::new(&g.value)
+        .literal_separator(true)
+        .build()
+        .map_err(|e| bad(format!("`{}` is not a valid glob: {}", g.value, e.kind())))?
+        .compile_matcher();
+    let parts: Vec<&str> = g.value.split('/').collect();
+    let literal = parts.iter().take_while(|p| !is_glob(p)).count();
+    if literal == parts.len() {
+        let path = root.join(&g.value);
+        return match std::fs::metadata(&path) {
+            Ok(m) if m.is_file() => Ok(vec![path]),
+            Ok(_) => Err(bad(format!("`{}` is not a file", g.value))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(bad(format!("`{}` names no file", g.value)))
+            }
+            Err(e) => Err(bad(format!("`{}` could not be read: {e}", g.value))),
+        };
+    }
+    let base = root.join(parts[..literal].join("/"));
+    let depth = if parts[literal..].contains(&"**") {
+        usize::MAX
+    } else {
+        parts.len() - literal
     };
-    let pattern = format!(
-        "{}/{}",
-        glob::Pattern::escape(&root.to_string_lossy()),
-        g.value
-    );
-    let found: Vec<PathBuf> = glob::glob_with(&pattern, options)
-        .map_err(|e| bad(format!("`{}` is not a valid glob: {}", g.value, e.msg)))?
-        .filter_map(Result::ok)
-        .filter(|p| p.is_file())
-        .collect();
-    if found.iter().any(|p| p == project_file) {
-        return Err(bad(format!(
-            "`{}` matches the project file itself",
-            g.value
-        )));
+    let mut out = Vec::new();
+    walk(&base, depth, &mut out)
+        .map_err(|(path, e)| bad(format!("{} could not be read: {e}", path.display())))?;
+    out.retain(|p| p.strip_prefix(root).is_ok_and(|rel| matcher.is_match(rel)));
+    Ok(out)
+}
+
+fn is_glob(part: &str) -> bool {
+    part.contains(['*', '?', '[', '{'])
+}
+
+/// Every file under `dir`, at most `depth` levels down. A missing base folder has no files; any
+/// other failure to read is an error, because a part that cannot be read changes the config.
+fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> Result<(), (PathBuf, std::io::Error)> {
+    if depth == 0 {
+        return Ok(());
     }
-    if found.is_empty() && !g.value.contains(['*', '?', '[']) {
-        return Err(bad(format!("`{}` names no file", g.value)));
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err((dir.to_path_buf(), e)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| (dir.to_path_buf(), e))?;
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|e| (path.clone(), e))?;
+        if kind.is_dir() {
+            walk(&path, depth - 1, out)?;
+        } else if kind.is_file() || kind.is_symlink() {
+            // A symlink is matched like a file and resolved later; a link to a folder is not
+            // entered, so a link loop cannot trap the walk.
+            out.push(path);
+        }
     }
-    Ok(found)
+    Ok(())
 }
 
 /// Why a glob could reach outside the root, if it could.
