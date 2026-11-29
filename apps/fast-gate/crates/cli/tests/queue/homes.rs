@@ -67,7 +67,7 @@ fn an_isolated_test_queue_requires_a_runtime_folder() {
         assert_eq!(code(&out), 3, "{args:?}: {}", stderr(&out));
         let err = stderr(&out);
         assert!(
-            err.contains("FG8023") && err.contains("XDG_RUNTIME_DIR"),
+            err.contains("FG8023") && err.contains("private queue"),
             "{err}"
         );
     }

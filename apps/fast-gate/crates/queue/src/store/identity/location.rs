@@ -8,26 +8,43 @@ use std::sync::OnceLock;
 pub const PRIVATE_QUEUE_ENV: &str = "FASTGATE_PRIVATE_QUEUE";
 
 pub(in crate::store) fn queue_path() -> Result<PathBuf> {
-    let private = std::env::var_os(PRIVATE_QUEUE_ENV).is_some_and(|v| v == "1");
-    choose_path(private, std::env::var_os("XDG_RUNTIME_DIR"), account_home)
+    choose_path(private_runtime(), account_home)
+}
+
+pub(in crate::store) fn private_runtime() -> Option<std::ffi::OsString> {
+    fixture_runtime(cfg!(feature = "test-queue"), |name| std::env::var_os(name))
+}
+
+fn fixture_runtime(
+    enabled: bool,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<std::ffi::OsString> {
+    if !enabled {
+        return None;
+    }
+    let selected = env(PRIVATE_QUEUE_ENV)?;
+    if selected == "1" {
+        Some(env("XDG_RUNTIME_DIR").unwrap_or_default())
+    } else {
+        Path::new(&selected).is_absolute().then_some(selected)
+    }
 }
 
 fn choose_path(
-    private: bool,
     runtime: Option<std::ffi::OsString>,
     account_home: impl FnOnce() -> Result<PathBuf>,
 ) -> Result<PathBuf> {
-    if !private {
+    let Some(runtime) = runtime else {
         let home = account_home()?;
         check_dir(&home)?;
         local(&home)?;
         return Ok(home.join(".fastgate-queue"));
+    };
+    let runtime = PathBuf::from(runtime);
+    if !runtime.is_absolute() {
+        return Err(unavailable("a private queue's runtime must be absolute"));
     }
-    let runtime = runtime
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .ok_or_else(|| unavailable("XDG_RUNTIME_DIR must be absolute for a private queue"))?;
-    check_dir(&runtime).map_err(|d| unavailable(&format!("XDG_RUNTIME_DIR: {}", d.cause)))?;
+    check_dir(&runtime).map_err(|d| unavailable(&format!("private runtime: {}", d.cause)))?;
     let base = runtime.join("fastgate");
     match base.symlink_metadata() {
         Ok(_) => check_dir(&base)?,
@@ -81,17 +98,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn production_queue_uses_the_account_home_without_a_login_runtime() {
-        let home = tempfile::tempdir().expect("account home");
-        let expected = home.path().join(".fastgate-queue");
-        for runtime in [
-            None,
-            Some("relative".into()),
-            Some("/tmp/other-login".into()),
-        ] {
-            let path = choose_path(false, runtime, || Ok(home.path().to_path_buf()));
-            assert_eq!(path.expect("canonical queue path"), expected);
+    fn production_location_ignores_test_switches_and_alternate_homes() {
+        let account = tempfile::tempdir().expect("password database home");
+        let home = tempfile::tempdir().expect("selected fast-gate home");
+        let runtime = tempfile::tempdir().expect("fixture runtime");
+        let expected = account.path().join(".fastgate-queue");
+        for switch in ["1".into(), runtime.path().as_os_str().to_owned()] {
+            let variables = |name: &str| match name {
+                PRIVATE_QUEUE_ENV => Some(switch.clone()),
+                "HOME" | "FASTGATE_HOME" => Some(home.path().as_os_str().to_owned()),
+                "XDG_RUNTIME_DIR" => Some(runtime.path().as_os_str().to_owned()),
+                _ => None,
+            };
+            let production = fixture_runtime(false, variables);
+            assert_eq!(
+                choose_path(production, || Ok(account.path().to_path_buf())).unwrap(),
+                expected
+            );
+            let fixture = fixture_runtime(true, variables);
+            assert_eq!(
+                choose_path(fixture, || unreachable!("the test fixture has a runtime")).unwrap(),
+                runtime.path().join("fastgate/queue")
+            );
         }
-        assert!(!expected.exists(), "path resolution is read-only");
+        assert!(
+            !expected.exists(),
+            "resolving the path leaves the real ledger untouched"
+        );
     }
 }
