@@ -17,6 +17,7 @@ macro_rules! commands {
 }
 
 commands! {
+    plan,
     help,
     explain,
     schema,
@@ -25,4 +26,4 @@ commands! {
     home,
 }
 
-mod load_args;
+pub(crate) mod load_args;

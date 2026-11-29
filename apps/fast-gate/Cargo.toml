@@ -28,6 +28,7 @@ all = { level = "warn", priority = -1 }
 clap = "4.6.10"
 fast-gate-config = { path = "crates/config" }
 fast-gate-diag = { path = "crates/diag" }
+fast-gate-git = { path = "crates/git" }
 fast-gate-home = { path = "crates/home" }
 fast-gate-select = { path = "crates/select" }
 globset = "0.4.22"

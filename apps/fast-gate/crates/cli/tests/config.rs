@@ -23,7 +23,27 @@ impl Project {
             std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
             std::fs::write(path, text).expect("write");
         }
+        // A project is a checkout, because check measures the rules against the files git tracks.
+        p.git(&["init", "-q"]);
+        p.git(&["add", "-A"]);
         p
+    }
+
+    /// git in the project as an isolated child: only PATH, the project's own HOME and no user or
+    /// system config.
+    fn git(&self, args: &[&str]) {
+        let ok = Command::new("git")
+            .args(args)
+            .current_dir(self.dir.path())
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", self.home.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status()
+            .expect("git runs")
+            .success();
+        assert!(ok, "git {args:?} failed");
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
@@ -31,6 +51,7 @@ impl Project {
             .args(args)
             .current_dir(self.dir.path())
             .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.home.path())
             .envs(env.iter().copied())
             .output()
@@ -54,33 +75,31 @@ fn stderr(out: &Output) -> String {
 }
 
 #[test]
-fn a_dangling_name_exits_3_as_the_config_topic_says() {
+fn a_dangling_name_exits_2_as_the_config_topic_says() {
     let p = Project::new(&[(
         "fast-gate.toml",
         &format!("{TARGET}reaches = [\"nothing\"]\n"),
     )]);
     let out = p.run(&["check"], &[]);
-    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(stderr(&out).contains("error[FG4002]"), "{}", stderr(&out));
     let topic = p.run(&["help", "config-files"], &[]);
     let topic = String::from_utf8_lossy(&topic.stdout)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    assert!(topic.contains("A name that refers to nothing"), "{topic}");
-    assert!(topic.contains("exits 3"), "{topic}");
-    assert!(
-        !topic.contains("refers to nothing all fail with exit 2"),
-        "{topic}"
-    );
+    assert!(topic.contains("a name that refers to nothing"), "{topic}");
+    assert!(topic.contains("fail with exit 2"), "{topic}");
 }
 
 #[test]
-fn check_exits_3_on_a_clean_config_and_2_on_errors() {
-    // The model's name and glob checks are not wired in yet, so a clean config is not a pass.
-    let p = Project::new(&[("fast-gate.toml", TARGET)]);
+fn check_exits_0_on_a_clean_config_and_2_on_errors() {
+    let p = Project::new(&[(
+        "fast-gate.toml",
+        &format!("[[rule]]\npaths = [\"**\"]\nowner = \"t\"\n{TARGET}"),
+    )]);
     let out = p.run(&["check"], &[]);
-    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
-    assert!(stderr(&out).contains("error[FG2022]"), "{}", stderr(&out));
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("config read: 1 targets"));
 
     let bad = Project::new(&[(
@@ -116,13 +135,13 @@ fn check_with_no_project_file_exits_2() {
 }
 
 #[test]
-fn check_reports_warnings_beside_the_checks_that_did_not_run() {
+fn check_reports_warnings_and_still_passes() {
     let p = Project::new(&[(
         "fast-gate.toml",
         &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
     )]);
     let out = p.run(&["check"], &[]);
-    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(stderr(&out).contains("warning[FG2021]"), "{}", stderr(&out));
 }
 

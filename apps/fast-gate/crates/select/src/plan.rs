@@ -18,7 +18,7 @@ pub struct Changes {
 pub enum Place {
     /// Under the project root, relative to it.
     Inside(String),
-    /// Above the project root, relative to it, starting with `../`.
+    /// Outside the project root: relative to it starting with `../`, or absolute.
     Outside(String),
 }
 

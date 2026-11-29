@@ -1,0 +1,209 @@
+//! `fast-gate plan`: what a run would do and why. Each target with its reasons, its tier and its
+//! last time; `--explain <path>` shows what one path selects.
+
+use super::load_args::{CONFIG_VARS, load_args};
+use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use crate::selection::{self, json, text};
+use clap::{Arg, ArgMatches, Command};
+use fast_gate_config::Loaded;
+use fast_gate_diag::{Diagnostic, codes::cli as cli_code};
+use fast_gate_select::{
+    Changes, Compiled, Fate, PathTrace, Place, Plan, explain, full, select,
+};
+use std::path::{Path, PathBuf};
+
+pub const SPEC: Spec = Spec {
+    name: "plan",
+    group: Group::Start,
+    command,
+    run,
+    docs: &[Doc {
+        path: "plan",
+        examples: &[
+            Example {
+                run: "fast-gate plan",
+                does: "The full run: every default target, with its tier and last time",
+            },
+            Example {
+                run: "fast-gate plan --changed main",
+                does: "The targets the changes since the merge base with main reach, and why",
+            },
+            Example {
+                run: "fast-gate plan --explain src/lib.rs --config fast-gate.toml --tier heavy --budget 1m",
+                does: "What one path selects and why, from a named project file with options set over it",
+            },
+        ],
+        failing: &[
+            Example {
+                run: "fast-gate plan --changed no-such-ref",
+                does: "Exit 2: the ref names no commit",
+            },
+            Example {
+                run: "fast-gate plan --config missing.toml",
+                does: "Exit 2: the project file does not exist",
+            },
+        ],
+        related: &["check", "help selection"],
+        exit_codes: &[
+            (0, "the plan was made; the text and `run_exit` say what a run would exit"),
+            (2, "a config error, an unknown ref, or no merge base"),
+            (3, "git failed, so the changes are unknown"),
+        ],
+        schema: Some(include_str!("../../../../schemas/commands/plan.json")),
+        env: None,
+    }],
+    env: CONFIG_VARS,
+};
+
+fn command() -> Command {
+    Command::new("plan")
+        .about("Show what a run would check and why, without running anything")
+        .long_about(
+            "Show the targets a run would check, each with the reasons that chose it (the changed \
+             path, the rule with its place in the file, the owner and each `reaches` step), its \
+             tier and its last time. Without --changed, the full run: every default target. Reads \
+             only: nothing runs and nothing is written.",
+        )
+        .arg(
+            Arg::new("changed")
+                .long("changed")
+                .value_name("REF")
+                .conflicts_with_all(["explain", "paths-from"])
+                .help("Select from the changes since the merge base of REF and HEAD, committed or not [default: none, the full run]"),
+        )
+        .arg(
+            Arg::new("explain")
+                .long("explain")
+                .value_name("PATH")
+                .conflicts_with("paths-from")
+                .help("Show what one path selects and why; a relative PATH is taken from the project root, and a path above it is outside the project"),
+        )
+        .arg(
+            Arg::new("paths-from")
+                .long("paths-from")
+                .value_name("FILE")
+                .value_parser(clap::value_parser!(PathBuf))
+                .hide(true)
+                .help("Select from the paths in FILE, one per line, relative to the project root"),
+        )
+        .args(load_args())
+}
+
+fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    let loaded = selection::load(m)?;
+    let compiled = selection::compile(&loaded)?;
+    let warnings = loaded.warnings.clone();
+    if let Some(path) = m.get_one::<String>("explain") {
+        let place = place(&loaded.root, path)?;
+        return Ok(explained(&compiled, path, &place)?
+            .field("root", &loaded.root)
+            .diagnostics(warnings));
+    }
+    // The prefix of the project below the git top level, for paths outside the project.
+    let (plan, header, base, depth) = if let Some(reference) = m.get_one::<String>("changed") {
+        let (plan, base, depth) = changed(&loaded, &compiled, reference)?;
+        let header = format!("for the changes since {reference}");
+        (plan, header, Some(base), depth)
+    } else if let Some(file) = m.get_one::<PathBuf>("paths-from") {
+        let changes = paths_from(file)?;
+        let header = format!("for the paths in {}", file.display());
+        (select(&compiled, &changes)?, header, None, 0)
+    } else {
+        (full(&compiled)?, "with no change set".to_owned(), None, 0)
+    };
+    let mut o = outcome(&compiled, &plan, &header)
+        .field("root", &loaded.root)
+        .field("base", base)
+        .diagnostics(warnings);
+    if let Some(first) = plan.paths.first() {
+        o = o.next(follow_up(first, depth));
+    }
+    Ok(o)
+}
+
+/// `--explain` for the first changed path, in the form `--explain` reads: relative to the project
+/// root. A path outside the project is relative to the git top level, so it climbs out first.
+fn follow_up(first: &PathTrace, depth: usize) -> String {
+    let outside = matches!(first.fate, Fate::OutsideRoot);
+    let path = if outside {
+        format!("{}{}", "../".repeat(depth), first.path)
+    } else {
+        first.path.clone()
+    };
+    format!("fast-gate plan --explain {path}")
+}
+
+/// A `--explain` path placed against the project root. An absolute path is made relative to the
+/// root first; one that is not under it is outside.
+fn place(root: &Path, input: &str) -> Result<Place, Failure> {
+    let path = Path::new(input);
+    let relative = if path.is_absolute() {
+        let real = root.canonicalize().ok();
+        let under = path
+            .strip_prefix(root)
+            .ok()
+            .or_else(|| real.as_deref().and_then(|r| path.strip_prefix(r).ok()));
+        match under {
+            Some(rel) => rel.to_string_lossy().into_owned(),
+            None => return Ok(Place::Outside(input.to_owned())),
+        }
+    } else {
+        input.to_owned()
+    };
+    Place::of(&relative).ok_or_else(|| {
+        Failure::from(Diagnostic::error(
+            &cli_code::USAGE,
+            format!("--explain `{input}` names the project root, not a path in it"),
+        ))
+    })
+}
+
+/// The plan for the changes since `reference`, the merge base it counted from, and how many folders
+/// the project root sits below the git top level.
+fn changed(
+    loaded: &Loaded,
+    compiled: &Compiled,
+    reference: &str,
+) -> Result<(Plan, String, usize), Failure> {
+    let repo = fast_gate_git::Repo::open(&loaded.root)?;
+    let changed = repo.changed(reference, |p| compiled.ignores_untracked(p))?;
+    let depth = repo.prefix.matches('/').count();
+    let changes = Changes {
+        paths: changed.paths,
+        outside: changed.outside,
+    };
+    Ok((select(compiled, &changes)?, changed.base, depth))
+}
+
+fn paths_from(file: &PathBuf) -> Result<Changes, Failure> {
+    let text = std::fs::read_to_string(file).map_err(|e| {
+        Diagnostic::error(
+            &cli_code::USAGE,
+            format!("--paths-from {} could not be read: {e}", file.display()),
+        )
+    })?;
+    Ok(Changes {
+        paths: text.lines().filter(|l| !l.is_empty()).map(String::from).collect(),
+        outside: Vec::new(),
+    })
+}
+
+fn explained(compiled: &Compiled, path: &str, place: &Place) -> Result<Outcome, Failure> {
+    let plan = explain(compiled, place)?;
+    let mut body = text::trace(&plan.paths[0]);
+    body.push('\n');
+    body.push_str(&text::plan(compiled, &plan, &format!("for `{path}` alone")));
+    let mut o = Outcome::new().text(body);
+    for (key, value) in json::plan(compiled, &plan) {
+        o = o.field(key, value);
+    }
+    Ok(o.field("base", None::<String>))
+}
+
+fn outcome(compiled: &Compiled, plan: &Plan, header: &str) -> Outcome {
+    let mut o = Outcome::new().text(text::plan(compiled, plan, header));
+    for (key, value) in json::plan(compiled, plan) {
+        o = o.field(key, value);
+    }
+    o
+}

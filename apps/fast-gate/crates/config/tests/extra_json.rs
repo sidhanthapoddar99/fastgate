@@ -112,8 +112,12 @@ fn the_extra_json_may_name_its_schema_at_the_top_only() {
 fn a_name_keeps_the_file_that_wrote_it() {
     // The target is in the project file; the extra JSON sets its `reaches` and `covered-by`.
     let json = r#"{"target": {"t": {"reaches": ["u"], "covered-by": ["v"]}}}"#;
+    // `u` and `v` exist, because the loader refuses a name that refers to nothing.
+    let others = "[target.u]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
+                  [target.v]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+    let project = format!("{TARGET}\n{others}");
     let s = Setup::new(
-        &[("fast-gate.toml", TARGET), ("fast-gate.extra.json", json)],
+        &[("fast-gate.toml", &project), ("fast-gate.extra.json", json)],
         &[],
     );
     let l = s.load(&[], &[]).expect("loads");

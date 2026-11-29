@@ -1,0 +1,48 @@
+//! What `plan` and `check` share about selection: the config loaded and compiled, the tree check,
+//! and a plan as text and as JSON.
+
+pub mod json;
+pub mod text;
+
+use crate::commands::load_args::load_options;
+use crate::frame::spec::Failure;
+use clap::ArgMatches;
+use fast_gate_config::Loaded;
+use fast_gate_diag::Diagnostic;
+use fast_gate_select::{Compiled, check_tree};
+
+/// Loads the project's config with every warning, the environment's first, or the diagnostics that
+/// stop the command, warnings included.
+pub fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
+    let (options, mut warnings) = load_options(m)?;
+    match fast_gate_config::load(&options) {
+        Ok(mut loaded) => {
+            warnings.append(&mut loaded.warnings);
+            loaded.warnings = warnings;
+            Ok(loaded)
+        }
+        Err(faults) => {
+            warnings.splice(0..0, faults);
+            Err(Failure(warnings))
+        }
+    }
+}
+
+/// The loaded model, validated: every glob compiled and every name checked.
+pub fn compile(loaded: &Loaded) -> Result<Compiled, Failure> {
+    Ok(Compiled::new(loaded.config.model.clone())?)
+}
+
+/// The rules measured against the files git tracks under the project root. Outside a git work
+/// tree the measure cannot run, which is an error, because a check that could not run never
+/// passes.
+pub fn tree(loaded: &Loaded, compiled: &Compiled) -> Vec<Diagnostic> {
+    let tracked = fast_gate_git::Repo::open(&loaded.root).and_then(|r| r.tracked());
+    match tracked {
+        Ok(files) => check_tree(compiled, &files),
+        Err(d) => vec![(*d).note(
+            "the tree checks need the files git tracks: a rule that matches none, a rule that \
+             never wins, a file no rule matches",
+        )],
+    }
+}

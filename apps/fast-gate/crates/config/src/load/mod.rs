@@ -109,6 +109,12 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     let warnings = found.warnings;
     let (tree, project, config) = check_and_resolve(&layers, found.faults)
         .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
+    // The checks that need the whole model: every name, glob and cover. A model that fails them
+    // cannot select, so no command gets it.
+    let faults = fast_gate_select::validate(&config.model);
+    if !faults.is_empty() {
+        return Err(with_warnings(with_root(faults, &root), &warnings));
+    }
     Ok(Loaded {
         root,
         file,
