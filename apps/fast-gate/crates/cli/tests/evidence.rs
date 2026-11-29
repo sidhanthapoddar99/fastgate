@@ -456,3 +456,35 @@ fn the_version_banner_is_masked_in_output_and_files() {
         "raw version retained"
     );
 }
+
+#[test]
+fn opposite_budget_timings_are_unknown_except_at_the_rounding_boundary() {
+    let dir = fixture::workspace();
+    for (seconds, report_seconds, expected) in [
+        ("2.0", "0.100", 3),
+        ("0.1", "2.000", 3),
+        ("1.0004", "1.000", 0),
+    ] {
+        let (home, _tools, path) = with_cargo(&format!(
+            r#"{REPORT_ARGUMENT}
+if [ "$1 $2" = 'nextest run' ]; then
+    printf '%s\n' '{{"type":"suite","event":"started","test_count":1,"nextest":{{"crate":"probe","test_binary":"probe","kind":"lib"}}}}'
+    printf '%s\n' '{{"type":"test","event":"ok","name":"probe::probe$works","exec_time":{seconds}}}'
+    printf '%s\n' '{{"type":"suite","event":"ok","passed":1,"failed":0,"ignored":0,"nextest":{{"crate":"probe","test_binary":"probe","kind":"lib"}}}}'
+    printf '%s\n' '<testsuite tests="1"><testcase classname="probe" name="works" time="{report_seconds}"/></testsuite>' > "$dir/junit.xml"
+    exit 0
+fi"#
+        ));
+        let out = fixture::run(
+            &dir,
+            home.path(),
+            &["run", "all", "--budget", "1s", "--json"],
+            &[("PATH", &path)],
+        );
+        let doc = json(&out);
+        assert_eq!(code(&out), expected, "{seconds} / {report_seconds}: {doc}");
+        if expected == 3 {
+            assert!(doc.to_string().contains("FG6033"), "{doc}");
+        }
+    }
+}

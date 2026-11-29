@@ -183,7 +183,7 @@ fn an_unannounced_binary_cannot_supply_a_completion_to_the_fallback_list() {
         .into_iter()
         .map(|id| CaseResult::new(CaseId(id.into()), Reported::Passed, None))
         .collect();
-    assert_eq!(stream.reconcile(&rows), Ok(()));
+    assert_eq!(stream.reconcile(&rows, None), Ok(()));
     rows.push(CaseResult::new(
         CaseId("foo::foo unannounced".into()),
         Reported::Passed,
@@ -191,7 +191,7 @@ fn an_unannounced_binary_cannot_supply_a_completion_to_the_fallback_list() {
     ));
     assert!(
         stream
-            .reconcile(&rows)
+            .reconcile(&rows, None)
             .expect_err("missing binary")
             .contains("unannounced")
     );

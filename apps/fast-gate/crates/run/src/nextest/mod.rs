@@ -105,7 +105,7 @@ impl Attempt {
         if !self.ended.killed
             && matches!(self.ended.exit, Some(0 | TEST_RUN_FAILED))
             && let Report::Read(rows) = &self.report
-            && let Err(why) = self.stream.reconcile(rows)
+            && let Err(why) = self.stream.reconcile(rows, ctx.run.budget)
         {
             faults.push(Diagnostic::error(
                 &code::REPORT_DISAGREES,

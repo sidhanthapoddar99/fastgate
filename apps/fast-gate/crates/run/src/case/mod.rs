@@ -123,6 +123,22 @@ impl CaseResult {
     }
 }
 
+/// Nextest writes a float to its stream and rounds the same duration to milliseconds in
+/// JUnit. Treat different budget outcomes as a contradiction only beyond that rounding.
+pub(crate) fn budget_conflict(
+    streamed: Option<Duration>,
+    report: Option<Duration>,
+    budget: Option<Duration>,
+) -> bool {
+    match (streamed, report, budget) {
+        (Some(streamed), Some(report), Some(budget)) => {
+            (streamed > budget) != (report > budget)
+                && streamed.abs_diff(report) > Duration::from_nanos(500_001)
+        }
+        _ => false,
+    }
+}
+
 fn ms<S: serde::Serializer>(d: &Option<Duration>, s: S) -> Result<S::Ok, S::Error> {
     match d {
         Some(d) => s.serialize_f64(d.as_secs_f64() * 1000.0),

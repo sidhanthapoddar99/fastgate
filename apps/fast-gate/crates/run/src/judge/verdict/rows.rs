@@ -1,7 +1,7 @@
 //! The rows a target's cases are judged from, one per selected case, and each case's status.
 
 use super::{CaseStatus, Judged, Why};
-use crate::case::{CaseId, CaseResult, Reported};
+use crate::case::{CaseId, CaseResult, Reported, budget_conflict};
 use crate::contract::Report;
 use crate::judge::evidence::Evidence;
 use fast_gate_diag::{Diagnostic, codes::run as code};
@@ -34,7 +34,11 @@ pub(super) fn stream_agrees(
     let mut odd: Vec<&CaseId> = Vec::new();
     for s in e.streamed.iter().filter(|s| !s.id.0.starts_with('?')) {
         let agrees = match by_id.get(&s.id) {
-            Some(row) => outcome(row) == outcome(s),
+            Some(row) => {
+                outcome(row) == outcome(s)
+                    && (s.reported != Reported::Passed
+                        || !budget_conflict(s.duration, row.duration, e.budget))
+            }
             None => s.reported == Reported::Skipped || chosen.contains(&s.id),
         };
         if !agrees && !odd.contains(&&s.id) {

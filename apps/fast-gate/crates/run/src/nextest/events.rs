@@ -9,7 +9,7 @@
 mod counts;
 
 use super::list::Unique;
-use crate::case::{CaseId, CaseResult, Reported};
+use crate::case::{CaseId, CaseResult, Reported, budget_conflict};
 use counts::{Binary, Counts};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,6 +41,7 @@ struct End {
     test: String,
     reported: Reported,
     candidates: Vec<String>,
+    duration: Option<Duration>,
 }
 
 impl Suite {
@@ -122,7 +123,7 @@ impl Stream {
     }
 
     /// A completed stream's declared and observed ends must agree with the private report.
-    pub fn reconcile(&self, rows: &[CaseResult]) -> Result<(), String> {
+    pub fn reconcile(&self, rows: &[CaseResult], budget: Option<Duration>) -> Result<(), String> {
         let announced: BTreeSet<&str> = self
             .suites
             .values()
@@ -139,7 +140,7 @@ impl Stream {
         }
         for (prefix, suite) in &self.suites {
             suite
-                .reconcile(rows)
+                .reconcile(rows, budget)
                 .map_err(|why| format!("suite `{prefix}`: {why}"))?;
         }
         Ok(())
@@ -295,16 +296,6 @@ impl Stream {
                 CaseId(format!("?{prefix} {test}"))
             }
         };
-        if let Some(suite) = self.suites.get_mut(prefix) {
-            suite.ends.push(End {
-                test: test.to_owned(),
-                reported,
-                candidates,
-            });
-        }
-        if reported != Reported::Skipped && self.seen.insert(id.clone()) {
-            self.cases.push(id.clone());
-        }
         let duration = v.get("exec_time").and_then(|value| {
             match value
                 .as_f64()
@@ -318,6 +309,17 @@ impl Stream {
                 }
             }
         });
+        if let Some(suite) = self.suites.get_mut(prefix) {
+            suite.ends.push(End {
+                test: test.to_owned(),
+                reported,
+                candidates,
+                duration,
+            });
+        }
+        if reported != Reported::Skipped && self.seen.insert(id.clone()) {
+            self.cases.push(id.clone());
+        }
         let mut r = CaseResult::new(id, reported, duration);
         if let Some(out) = v.get("stdout").and_then(Value::as_str) {
             r.output = out.to_owned();
@@ -327,8 +329,8 @@ impl Stream {
 }
 
 impl Suite {
-    fn reconcile(&self, rows: &[CaseResult]) -> Result<(), String> {
-        let mut expected: BTreeMap<(&str, u8), Vec<&str>> = BTreeMap::new();
+    fn reconcile(&self, rows: &[CaseResult], budget: Option<Duration>) -> Result<(), String> {
+        let mut expected: BTreeMap<(&str, u8), Vec<&CaseResult>> = BTreeMap::new();
         let mut ignored = 0u64;
         for (id, binary) in &self.binaries {
             binary.complete()?;
@@ -344,7 +346,7 @@ impl Suite {
                 expected
                     .entry((row.id.name(), outcome(row.reported)))
                     .or_default()
-                    .push(id);
+                    .push(row);
             }
             if counts.passed != binary.counts.passed || counts.failed != binary.counts.failed {
                 return Err(format!(
@@ -353,13 +355,14 @@ impl Suite {
                 ));
             }
         }
-        self.matches_report(expected, ignored)
+        self.matches_report(expected, ignored, budget)
     }
 
     fn matches_report<'a>(
         &'a self,
-        mut expected: BTreeMap<(&'a str, u8), Vec<&'a str>>,
+        mut expected: BTreeMap<(&'a str, u8), Vec<&'a CaseResult>>,
         ignored: u64,
+        budget: Option<Duration>,
     ) -> Result<(), String> {
         let mut actual: BTreeMap<(&str, u8), Vec<&End>> = BTreeMap::new();
         let mut ignored_ends = 0;
@@ -382,9 +385,9 @@ impl Suite {
             let rows = expected
                 .remove(&case)
                 .ok_or("a streamed test end has no report row")?;
-            if !match_candidates(&ends, &rows) {
+            if !match_candidates(&ends, &rows, budget) {
                 return Err(format!(
-                    "streamed ends for `{}` cannot be assigned to their reported binaries",
+                    "streamed ends for `{}` cannot be reconciled with their reported binaries and timings",
                     case.0
                 ));
             }
@@ -393,7 +396,7 @@ impl Suite {
     }
 }
 
-fn match_candidates(ends: &[&End], rows: &[&str]) -> bool {
+fn match_candidates(ends: &[&End], rows: &[&CaseResult], budget: Option<Duration>) -> bool {
     if ends.len() != rows.len() {
         return false;
     }
@@ -403,6 +406,7 @@ fn match_candidates(ends: &[&End], rows: &[&str]) -> bool {
             index,
             ends,
             rows,
+            budget,
             &mut matched,
             &mut vec![false; rows.len()],
         ) {
@@ -415,21 +419,30 @@ fn match_candidates(ends: &[&End], rows: &[&str]) -> bool {
 fn assign(
     end: usize,
     ends: &[&End],
-    rows: &[&str],
+    rows: &[&CaseResult],
+    budget: Option<Duration>,
     matched: &mut [Option<usize>],
     seen: &mut [bool],
 ) -> bool {
     for (i, row) in rows.iter().enumerate() {
-        if seen[i] || !ends[end].candidates.iter().any(|id| id == row) {
+        if seen[i] || !compatible(ends[end], row, budget) {
             continue;
         }
         seen[i] = true;
-        if matched[i].is_none_or(|previous| assign(previous, ends, rows, matched, seen)) {
+        if matched[i].is_none_or(|previous| assign(previous, ends, rows, budget, matched, seen)) {
             matched[i] = Some(end);
             return true;
         }
     }
     false
+}
+
+fn compatible(end: &End, row: &CaseResult, budget: Option<Duration>) -> bool {
+    row.id
+        .group()
+        .is_some_and(|group| end.candidates.iter().any(|id| id == group))
+        && (end.reported != Reported::Passed
+            || !budget_conflict(end.duration, row.duration, budget))
 }
 
 fn outcome(reported: Reported) -> u8 {
