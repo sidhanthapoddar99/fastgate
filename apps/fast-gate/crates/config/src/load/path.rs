@@ -7,12 +7,7 @@ pub(crate) fn expand(
     home: Option<&Path>,
     text: &str,
 ) -> Result<PathBuf, &'static str> {
-    if text.is_empty() || text.contains('\0') {
-        return Err("a path must be nonempty and contain no NUL");
-    }
-    if text.contains('$') {
-        return Err("variables are not allowed in a path");
-    }
+    validate(text)?;
     if text == "~" || text.starts_with("~/") {
         let home = home
             .filter(|dir| dir.is_absolute())
@@ -20,10 +15,21 @@ pub(crate) fn expand(
         let suffix = text.get(2..).unwrap_or_default().trim_start_matches('/');
         return Ok(home.join(suffix));
     }
-    if text.starts_with('~') {
+    Ok(root.join(text))
+}
+
+/// The syntax a layer can verify without reading the filesystem.
+pub(crate) fn validate(text: &str) -> Result<(), &'static str> {
+    if text.is_empty() || text.contains('\0') {
+        return Err("a path must be nonempty and contain no NUL");
+    }
+    if text.contains('$') {
+        return Err("variables are not allowed in a path");
+    }
+    if text.starts_with('~') && text != "~" && !text.starts_with("~/") {
         return Err("use ~ or ~/ for the user's own home");
     }
-    Ok(root.join(text))
+    Ok(())
 }
 
 pub(crate) fn is_glob(part: &str) -> bool {

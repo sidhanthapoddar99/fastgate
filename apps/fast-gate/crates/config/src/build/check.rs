@@ -16,6 +16,8 @@ use crate::tree::{Node, Value, join_index, join_key};
 use fast_gate_diag::Diagnostic;
 use serde::de::DeserializeOwned;
 
+mod paths;
+
 /// Every fault in one project-shaped layer: a project file, an include, the extra JSON, the
 /// variables or the flags.
 pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
@@ -47,6 +49,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             _ => {}
         }
     }
+    paths::check(tree, &mut faults);
     let mut all = sink.into_diagnostics();
     all.append(&mut faults);
     all

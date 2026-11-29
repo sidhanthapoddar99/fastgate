@@ -207,3 +207,36 @@ fn the_default_manifest_resolves_links_using_the_same_boundary_as_an_explicit_ma
     assert_eq!(settings.manifest, manifest.to_str().unwrap());
     assert_eq!(settings.manifest_declared, root.join("Cargo.toml"));
 }
+
+#[test]
+fn a_higher_config_layer_cannot_hide_invalid_path_spellings() {
+    let p = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                "[target.t]\nrunner = \"nextest\"\ncwd = \"~other/work\"\nmanifest = \"$WORK/Cargo.toml\"\ntarget-dir = \"$WORK/target\"\n[step.setup]\ncommand = [\"true\"]\ninputs = [\"~other/input\"]\noutputs = [\"generated/*/../out\"]\n[external.shared]\nroot = \"$WORK/shared\"\ntargets = [\"t\"]\n",
+            ),
+            (
+                "fast-gate.local.toml",
+                "[target.t]\ncwd = \".\"\nmanifest = \"Cargo.toml\"\ntarget-dir = \"target\"\n[step.setup]\ninputs = [\"input\"]\noutputs = [\"generated/out\"]\n[external.shared]\nroot = \".\"\n",
+            ),
+        ],
+        &[],
+    );
+    let faults = p.load(&[], &[]).expect_err("bad lower paths");
+    for key in [
+        "target.t.cwd",
+        "target.t.manifest",
+        "target.t.target-dir",
+        "step.setup.inputs[0]",
+        "step.setup.outputs[0]",
+        "external.shared.root",
+    ] {
+        assert!(
+            faults.iter().any(|d| d.location.as_ref().is_some_and(|at| {
+                at.file == std::path::Path::new("fast-gate.toml") && at.key.as_deref() == Some(key)
+            })),
+            "missing {key} in {faults:?}"
+        );
+    }
+}
