@@ -105,20 +105,12 @@ impl Report {
             });
         }
         for t in fast_gate.targets.difference(&oracle.targets) {
-            let planned = plan
-                .run
-                .iter()
-                .find(|p| &p.name == t)
-                .expect("a run target");
-            self.extras.push(Extra {
-                case: case.label.clone(),
-                target: t.clone(),
-                reasons: planned.reasons.iter().map(side::describe).collect(),
-                explanation: explained::explain(t, &planned.reasons, oracle),
-            });
+            self.extras.push(extra(case, t, oracle, plan));
         }
         if oracle.status != fast_gate.status {
             let added = &self.extras[extras_before..];
+            // Studio says documentation only and fast-gate selects: explained when every target
+            // fast-gate added has an accepted explanation.
             let explained = oracle.status == Status::Docs
                 && fast_gate.status == Status::Selected
                 && !added.is_empty()
@@ -201,6 +193,12 @@ impl Report {
                 m.target, m.case, m.oracle, m.fast_gate
             );
         }
+        self.render_extras(&mut out);
+        out
+    }
+
+    /// The extra targets, grouped by their explanation, each with every reason fast-gate gave.
+    fn render_extras(&self, out: &mut String) {
         out.push_str("\n## Extra, by explanation\n\n");
         let mut by: BTreeMap<&str, Vec<&Extra>> = BTreeMap::new();
         for e in &self.extras {
@@ -218,7 +216,6 @@ impl Report {
             }
             out.push('\n');
         }
-        out
     }
 
     /// Writes the report beside the harness's build and returns its path.
@@ -242,6 +239,21 @@ impl Report {
             self.unexplained_status().count(),
             file.display()
         );
+    }
+}
+
+/// A target fast-gate runs that Studio does not, with fast-gate's reasons and its explanation.
+fn extra(case: &Case, target: &str, oracle: &Answer, plan: &Plan) -> Extra {
+    let planned = plan
+        .run
+        .iter()
+        .find(|p| p.name == target)
+        .expect("a run target");
+    Extra {
+        case: case.label.clone(),
+        target: target.to_string(),
+        reasons: planned.reasons.iter().map(side::describe).collect(),
+        explanation: explained::explain(target, &planned.reasons, oracle),
     }
 }
 
