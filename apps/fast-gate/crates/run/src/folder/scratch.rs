@@ -9,7 +9,9 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod cleanup;
 mod recovery;
+use cleanup::clear_producers;
 use recovery::{BootId, Recovered, recover};
 
 const CLAIM: &str = ".fastgate-claim";
@@ -138,30 +140,6 @@ pub(super) fn remove(path: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         other => other,
     }
-}
-
-/// Removes producer directories while their run lock is held, leaving recovery records intact.
-fn clear_producers(path: &Path) -> io::Result<()> {
-    let entries = match std::fs::read_dir(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        other => other?,
-    };
-    let mut result = Ok(());
-    for entry in entries {
-        let cleared = entry.and_then(|entry| {
-            if entry
-                .file_name()
-                .as_encoded_bytes()
-                .starts_with(b"producer-")
-            {
-                remove(&entry.path())
-            } else {
-                Ok(())
-            }
-        });
-        result = result.and(cleared);
-    }
-    result
 }
 
 fn private(path: &Path) -> io::Result<PathBuf> {

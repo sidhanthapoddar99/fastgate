@@ -1,0 +1,124 @@
+//! Removes private producer trees after restoring owner write access on their directories.
+
+use rustix::fd::{AsFd, OwnedFd};
+use rustix::fs::{
+    AtFlags, Dir, DirEntry, FileType, Mode, OFlags, ResolveFlags, fchmod, fstat, open, openat2,
+    statat, unlinkat,
+};
+use rustix::io::Errno;
+use std::io;
+use std::path::Path;
+
+const DIRECTORY: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
+/// Clears only producer directories. The caller has the run lock and has verified the claim.
+pub(super) fn clear_producers(path: &Path) -> io::Result<()> {
+    let root = path
+        .parent()
+        .ok_or_else(|| io::Error::other("scratch has no root"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("scratch has no run ID"))?;
+    let run = match open_subdir(&open(root, DIRECTORY, Mode::empty())?, name) {
+        Err(Errno::NOENT) => return Ok(()),
+        other => other?,
+    };
+    owner_write(&run)?;
+    let mut result = Ok(());
+    for entry in Dir::read_from(&run)? {
+        let cleared = entry.map_err(io::Error::from).and_then(|entry| {
+            if entry.file_name().to_bytes().starts_with(b"producer-") {
+                remove_entry(&run, &entry, true)
+            } else {
+                Ok(())
+            }
+        });
+        result = result.and(cleared);
+    }
+    result
+}
+
+fn remove_entry(parent: &impl AsFd, entry: &DirEntry, producer: bool) -> io::Result<()> {
+    let name = entry.file_name();
+    let flags = match entry.file_type() {
+        FileType::Directory | FileType::Unknown => {
+            match open_subdir(parent, name) {
+                Ok(directory) => clear_tree(&directory)?,
+                Err(Errno::NOENT) => return Ok(()),
+                Err(why @ (Errno::NOTDIR | Errno::LOOP)) => {
+                    if producer
+                        && !statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|stat| {
+                            FileType::from_raw_mode(stat.st_mode) == FileType::Symlink
+                        })
+                    {
+                        return Err(why.into());
+                    }
+                    return unlink(parent, name, AtFlags::empty());
+                }
+                Err(why) => return Err(why.into()),
+            }
+            AtFlags::REMOVEDIR
+        }
+        FileType::Symlink => AtFlags::empty(),
+        _ if !producer => AtFlags::empty(),
+        _ => return Err(Errno::NOTDIR.into()),
+    };
+    unlink(parent, name, flags)
+}
+
+fn clear_tree(directory: &impl AsFd) -> io::Result<()> {
+    owner_write(directory)?;
+    let mut result = Ok(());
+    for entry in Dir::read_from(directory)? {
+        let cleared = entry.map_err(io::Error::from).and_then(|entry| {
+            if matches!(entry.file_name().to_bytes(), b"." | b"..") {
+                Ok(())
+            } else {
+                remove_entry(directory, &entry, false)
+            }
+        });
+        result = result.and(cleared);
+    }
+    result
+}
+
+fn open_subdir(parent: &impl AsFd, name: impl rustix::path::Arg) -> rustix::io::Result<OwnedFd> {
+    // A bind mount can name directories outside the claim even when their owner and device match.
+    openat2(
+        parent,
+        name,
+        DIRECTORY,
+        Mode::empty(),
+        ResolveFlags::NO_XDEV,
+    )
+}
+
+fn unlink(parent: &impl AsFd, name: &std::ffi::CStr, flags: AtFlags) -> io::Result<()> {
+    match unlinkat(parent, name, flags) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
+        Err(why) => Err(why.into()),
+    }
+}
+
+fn owner_write(directory: &impl AsFd) -> io::Result<()> {
+    let stat = fstat(directory)?;
+    let mode = Mode::from_raw_mode(stat.st_mode);
+    if stat.st_uid == rustix::process::geteuid().as_raw() && !mode.contains(Mode::WUSR) {
+        fchmod(directory, mode | Mode::WUSR)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directory_walk_refuses_a_mount_boundary() {
+        let parent = open("/", DIRECTORY, Mode::empty()).expect("filesystem root");
+        assert!(matches!(open_subdir(&parent, c"proc"), Err(Errno::XDEV)));
+    }
+}

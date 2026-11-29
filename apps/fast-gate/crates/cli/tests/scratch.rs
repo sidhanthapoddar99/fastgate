@@ -324,3 +324,49 @@ fn a_failed_raw_cleanup_leaves_the_claim_for_the_next_sweep() {
     assert_eq!(code(&out), 0, "{}", common::stdout(&out));
     assert!(!path.exists(), "the sweep did not retry");
 }
+
+#[test]
+fn the_second_sweep_clears_read_only_raw_output_without_following_links() {
+    use std::fs::{self, File, Permissions};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let sample = Sample::new();
+    let path = orphan(&scratch_root(&sample), "read-only-output");
+    let group = path.join("group-1");
+    fs::write(&group, "1 1 1").expect("unstamped group record");
+    let work = path.join("producer-fixture/work");
+    fs::create_dir_all(&work).expect("producer work");
+    fs::write(work.join("junit.xml"), "raw producer secret").expect("report");
+    let outside = sample.dir.path().join("outside");
+    fs::create_dir(&outside).expect("directory outside the claim");
+    fs::write(outside.join("keep"), "outside data").expect("outside file");
+    fs::set_permissions(&outside, Permissions::from_mode(0o555)).expect("read-only outside");
+    symlink(&outside, work.join("outside-link")).expect("producer symlink");
+    fs::set_permissions(&work, Permissions::from_mode(0o555)).expect("read-only producer");
+    let lock = File::create(path.join(".lock")).expect("run lock");
+    lock.lock().expect("hold the run lock");
+
+    let sweep = || sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    let first = sweep();
+    assert_eq!(code(&first), 0, "{}", common::stdout(&first));
+    assert!(
+        work.join("junit.xml").is_file(),
+        "the first sweep touched a locked run"
+    );
+    drop(lock);
+
+    let second = sweep();
+    let outside_mode = fs::metadata(&outside)
+        .expect("outside survived")
+        .permissions()
+        .mode();
+    fs::set_permissions(&outside, Permissions::from_mode(0o700)).expect("allow fixture cleanup");
+    assert_eq!(code(&second), 0, "{}", common::stdout(&second));
+    assert!(
+        !work.exists(),
+        "the second sweep left read-only raw evidence"
+    );
+    assert!(group.is_file(), "the second sweep lost the record");
+    assert!(outside.join("keep").is_file());
+    assert_eq!(outside_mode & 0o777, 0o555);
+}
