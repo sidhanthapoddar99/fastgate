@@ -2,6 +2,17 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "target": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/TargetDef"
+      },
+      "description": "The checks fast-gate can run, by name.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
     "step": {
       "type": "object",
       "additionalProperties": {
@@ -29,6 +40,17 @@
         "ignore-untracked": []
       }
     },
+    "external": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ExternalDef"
+      },
+      "description": "Named filesystem trees that can be read by targets outside Git's change list.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
     "share": {
       "$ref": "#/$defs/ShareSection",
       "description": "The most of fast-gate's machine budget this project's runs may hold at once, across all\nits worktrees. Without it, a project may use the whole budget.",
@@ -48,17 +70,6 @@
         "$ref": "#/$defs/GroupDef"
       },
       "description": "Owners that are not targets, by name. A group reaches other names or selects targets.",
-      "default": {},
-      "propertyNames": {
-        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
-      }
-    },
-    "target": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/TargetDef"
-      },
-      "description": "The checks fast-gate can run, by name.",
       "default": {},
       "propertyNames": {
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
@@ -135,6 +146,25 @@
           "default": []
         }
       }
+    },
+    "ExternalDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "Directory relative to the project root, absolute, or prefixed with ~/ for the user's home."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets that must run when the tree's earlier contents cannot be established.",
+          "minItems": 1
+        }
+      },
+      "description": "An explicitly named filesystem tree, with the targets that read its files."
     },
     "ShareSection": {
       "type": "object",
@@ -242,6 +272,10 @@
         "runner": {
           "$ref": "#/$defs/Runner",
           "description": "How the target runs."
+        },
+        "cwd": {
+          "type": "string",
+          "description": "Working directory for this target. Defaults to the project root."
         },
         "command": {
           "type": "array",
@@ -472,7 +506,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of the files the step reads.",
+          "description": "Globs of files the step reads, rooted in the project or a declared external tree.",
           "default": []
         },
         "outputs": {
@@ -480,7 +514,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of the files the step writes.",
+          "description": "Globs of files the step writes, rooted in the project or a declared external tree.",
           "default": []
         },
         "timeout": {

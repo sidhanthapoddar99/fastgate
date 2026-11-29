@@ -25,6 +25,10 @@ pub struct ProjectFile {
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
+    /// Named filesystem trees that can be read by targets outside Git's change list.
+    #[serde(default)]
+    #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
+    pub external: BTreeMap<String, Sourced<ExternalDef>>,
     /// The most of fast-gate's machine budget this project's runs may hold at once, across all
     /// its worktrees. Without it, a project may use the whole budget.
     #[serde(default)]
@@ -59,6 +63,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "project",
     "defaults",
     "selection",
+    "external",
     "share",
     "rule",
     "group",
@@ -134,6 +139,17 @@ pub struct ShareSection {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(regex(pattern = crate::build::amount::MEMORY_PATTERN))]
     pub memory: Option<Sourced<String>>,
+}
+
+/// An explicitly named filesystem tree, with the targets that read its files.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ExternalDef {
+    /// Directory relative to the project root, absolute, or prefixed with ~/ for the user's home.
+    pub root: Sourced<String>,
+    /// Targets that must run when the tree's earlier contents cannot be established.
+    #[schemars(length(min = 1))]
+    pub targets: Vec<Sourced<String>>,
 }
 
 /// One ownership rule. It needs exactly one of `owner` and `ignore`.

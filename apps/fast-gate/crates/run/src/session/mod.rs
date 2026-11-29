@@ -146,6 +146,9 @@ pub fn run(
     req: &Request<'_>,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fast_gate_diag::Result<Report> {
+    let _shared_outputs = uses_shared_outputs(req)
+        .then(crate::folder::Scratch::lock_shared_outputs)
+        .transpose()?;
     let share = req.machine.reserve(&Need {
         threads: req.threads,
         connections: 0,
@@ -196,6 +199,16 @@ pub fn run(
         diagnostics,
         stopped,
     })
+}
+
+fn uses_shared_outputs(req: &Request<'_>) -> bool {
+    req.targets
+        .iter()
+        .filter_map(|name| req.config.runs.get(name))
+        .flat_map(|run| &run.needs)
+        .filter_map(|name| req.config.steps.get(name))
+        .flat_map(|step| &step.outputs)
+        .any(|output| Path::new(&output.glob).is_absolute())
 }
 
 /// The secrets known to the run, including credentials in its targets, steps and filter.

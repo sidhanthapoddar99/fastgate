@@ -9,8 +9,8 @@ use super::values::{command_fault, owns_fault};
 use crate::de::{Sink, Sourced, check_fields, read, unknown_key};
 use crate::keys::global::{GLOBAL_KEYS, Reserve};
 use crate::keys::project::{
-    Defaults, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef, SelectionSection, ShareSection,
-    StepDef, TargetDef,
+    Defaults, ExternalDef, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef, SelectionSection,
+    ShareSection, StepDef, TargetDef,
 };
 use crate::tree::{Node, Value, join_index, join_key};
 use fast_gate_diag::Diagnostic;
@@ -31,6 +31,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "project" => check_fields::<ProjectSection>(node, name, &sink),
             "defaults" => defaults(node, &sink, &mut faults),
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
+            "external" => each_entry::<ExternalDef>(node, name, &sink),
             "share" => {
                 check_fields::<ShareSection>(node, name, &sink);
                 let forms = [("cpu", Unit::Threads), ("memory", Unit::Memory)];

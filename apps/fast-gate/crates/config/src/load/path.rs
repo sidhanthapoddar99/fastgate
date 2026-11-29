@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-pub(super) fn expand(
+pub(crate) fn expand(
     root: &Path,
     home: Option<&Path>,
     text: &str,
@@ -24,4 +24,8 @@ pub(super) fn expand(
         return Err("use ~ or ~/ for the user's own home");
     }
     Ok(root.join(text))
+}
+
+pub(crate) fn is_glob(part: &str) -> bool {
+    part.contains(['*', '?', '[', '{'])
 }

@@ -140,7 +140,8 @@ fn launcher(
     let folder = Folder::claim(&req.dir.join(t.name))
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
     let slice = t.slice.map(|s| s.target(t.index));
-    let launcher = Launcher::new(req.root, &t.run.wrap, &t.run.env, log, slice)?
+    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
+    let launcher = Launcher::new(cwd, &t.run.wrap, &t.run.env, log, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter));
     Ok((folder, launcher))
 }

@@ -8,7 +8,7 @@ mod include;
 mod layers;
 mod lenient;
 mod machine;
-mod path;
+pub(crate) mod path;
 pub mod process;
 
 pub use discover::find;
@@ -117,10 +117,12 @@ pub struct Loaded {
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     let (root, file) = find(&options.find).map_err(|d| vec![*d])?;
     let mut found = Found::default();
-    let (layers, machine_folder) = gather(options, &root, &file, &mut found);
+    let user_home = std::env::home_dir();
+    let (layers, machine_folder) = gather(options, &root, &file, user_home.as_deref(), &mut found);
     let warnings = found.warnings;
-    let (tree, project, config) = check_and_resolve(&layers, found.faults)
-        .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
+    let (tree, project, config) =
+        check_and_resolve(&layers, &root, user_home.as_deref(), found.faults)
+            .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
     // The checks that need the whole model: every name, glob and cover. A model that fails them
     // cannot select, so no command gets it.
     let compiled = fast_gate_select::Compiled::new(config.model.clone())
@@ -186,6 +188,7 @@ fn gather(
     options: &LoadOptions,
     root: &Path,
     file: &Path,
+    user_home: Option<&Path>,
     found: &mut Found,
 ) -> (Vec<Layer>, Option<MachineFolder>) {
     let project = layers::project_layer(root, file, found);
@@ -204,25 +207,17 @@ fn gather(
             tree,
         });
     let home = options.home.as_deref();
-    let user_home = std::env::home_dir();
     let folder = machine::choose(
         root,
         home,
-        user_home.as_deref(),
+        user_home,
         [flags.as_ref(), Some(&env), local.as_ref(), project.as_ref()]
             .into_iter()
             .flatten(),
         found,
     );
     let mut layers = machine_layers(folder.as_ref(), home, found);
-    layers.extend(project_layers(
-        root,
-        file,
-        project,
-        local,
-        user_home.as_deref(),
-        found,
-    ));
+    layers.extend(project_layers(root, file, project, local, user_home, found));
     layers::check_roles(&layers, found);
     layers.extend([Some(env), flags].into_iter().flatten());
     layers.retain(|l| !is_empty(&l.tree));
@@ -264,6 +259,8 @@ fn machine_layers(
 /// it follows from that fault. Every fault comes back once.
 fn check_and_resolve(
     layers: &[Layer],
+    root: &Path,
+    user_home: Option<&Path>,
     mut faults: Vec<Diagnostic>,
 ) -> Result<(Node, ProjectFile, Config), Vec<Diagnostic>> {
     add_new(&mut faults, layers.iter().flat_map(check_layer).collect());
@@ -276,7 +273,7 @@ fn check_and_resolve(
         .filter(|d| !follows(d, &faults))
         .collect();
     add_new(&mut faults, fresh);
-    match resolve(&project) {
+    match resolve(&project, root, user_home) {
         Ok(config) if faults.is_empty() => Ok((tree, project, config)),
         Ok(_) => Err(faults),
         Err(more) => {

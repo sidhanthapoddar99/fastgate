@@ -1,0 +1,120 @@
+//! Literal runner paths, external roots and step globs resolve separately from selection.
+
+mod common;
+
+use common::{Setup, TARGET, write};
+use fast_gate_config::RunKind;
+use std::os::unix::fs::symlink;
+
+#[test]
+fn a_runner_path_can_leave_the_project_only_through_a_declared_external_root() {
+    let external = tempfile::tempdir().expect("outside");
+    let config_path = external.path().join("Cargo.toml");
+    std::fs::write(&config_path, "[workspace]\n").expect("manifest");
+    let p = Setup::new(
+        &[(
+            "fast-gate.toml",
+            "[target.t]\nrunner = \"nextest\"\ncwd = \"linked\"\nmanifest = \"linked/Cargo.toml\"\n",
+        )],
+        &[],
+    );
+    let project_file = p.project.path().join("fast-gate.toml");
+    symlink(external.path(), p.project.path().join("linked")).expect("link outside");
+    let diagnostics = p.load(&[], &[]).expect_err("undeclared external");
+    assert!(
+        diagnostics.iter().any(|d| {
+            d.location.as_ref().and_then(|l| l.key.as_deref()) == Some("target.t.cwd")
+        })
+    );
+
+    let configured = std::fs::read_to_string(&project_file).expect("fixture");
+    let declaration = format!(
+        "\n[external.workspace]\nroot = {:?}\ntargets = [\"t\"]\n",
+        external.path().to_str().unwrap()
+    );
+    std::fs::write(&project_file, configured + &declaration).expect("declare root");
+    let loaded = p.load(&[], &[]).expect("declared root");
+    let target = &loaded.config.runs["t"];
+    assert_eq!(target.cwd.as_deref(), Some(external.path()));
+    let RunKind::Nextest(settings) = &target.kind else {
+        panic!("nextest")
+    };
+    assert_eq!(settings.manifest, config_path.to_str().unwrap());
+    assert!(loaded.config.external[0].targets.contains("t"));
+}
+
+#[test]
+fn variables_and_named_home_syntax_do_not_become_filesystem_or_selection_paths() {
+    for value in ["$HOME/work", "~other/work"] {
+        let p = Setup::new(
+            &[("fast-gate.toml", &format!("{TARGET}cwd = {value:?}\n"))],
+            &[],
+        );
+        let faults = p.load(&[], &[]).expect_err("bad path");
+        assert!(faults.iter().any(|d| {
+            d.location.as_ref().and_then(|l| l.key.as_deref()) == Some("target.t.cwd")
+        }));
+    }
+    for value in [
+        "~/outside/**",
+        "/outside/**",
+        "../outside/**",
+        "$HOME/outside/**",
+    ] {
+        let p = Setup::new(
+            &[("fast-gate.toml", &format!("{TARGET}reads = [{value:?}]\n"))],
+            &[],
+        );
+        let faults = p.load(&[], &[]).expect_err("bad selection input");
+        assert!(faults.iter().any(|d| d.code.id == "FG4001"));
+    }
+}
+
+#[test]
+fn step_paths_keep_internal_globs_relative_and_shared_globs_absolute() {
+    let external = tempfile::tempdir().expect("outside");
+    let p = Setup::new(
+        &[(
+            "fast-gate.toml",
+            &format!(
+                "{TARGET}needs = [\"prep\"]\n\
+                 [step.prep]\ncommand = [\"true\"]\ninputs = [\"src/**\"]\noutputs = [\"{}/generated/**\"]\n\
+                 [external.registry]\nroot = {:?}\ntargets = [\"t\"]\n",
+                external.path().display(),
+                external.path().to_str().unwrap()
+            ),
+        )],
+        &[],
+    );
+    write(p.project.path(), &[("src/fixtures/example", "")]);
+    let loaded = p.load(&[], &[]).expect("valid paths");
+    let prep = &loaded.config.steps["prep"];
+    assert_eq!(prep.inputs[0].glob, "src/**");
+    assert_eq!(
+        prep.outputs[0].glob,
+        format!("{}/generated/**", external.path().display())
+    );
+}
+
+#[test]
+fn a_literal_relative_path_can_name_an_external_file_directly() {
+    let p = Setup::new(
+        &[(
+            "sub/fast-gate.toml",
+            "[target.t]\nrunner = \"nextest\"\nmanifest = \"../Cargo.toml\"\n",
+        )],
+        &[],
+    );
+    write(p.project.path(), &[("Cargo.toml", "[workspace]\n")]);
+    let options = fast_gate_config::LoadOptions::files_only(fast_gate_config::Find::Upward(
+        p.project.path().join("sub"),
+    ));
+    let loaded = fast_gate_config::load(&options).expect("a directly named external manifest");
+    let RunKind::Nextest(settings) = &loaded.config.runs["t"].kind else {
+        panic!("nextest")
+    };
+    assert_eq!(
+        settings.manifest,
+        p.project.path().join("Cargo.toml").to_str().unwrap()
+    );
+}

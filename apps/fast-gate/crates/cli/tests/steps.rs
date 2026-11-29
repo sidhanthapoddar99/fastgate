@@ -207,3 +207,57 @@ fn a_failed_prerequisite_blocks_only_its_dependents() {
     assert!(ran(&s, "independent"));
     assert_eq!(doc["cases"]["passed"], 1, "{doc}");
 }
+
+#[test]
+fn a_shared_step_output_requires_the_accounts_output_lock() {
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let s = Sample::new();
+    let outside = tempfile::tempdir().expect("external root");
+    let output = outside.path().join("built");
+    let config = format!(
+        "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"prep\"]\n\
+         [step.prep]\ncommand = [\"touch\", {:?}]\noutputs = [{:?}]\n\
+         [external.registry]\nroot = {:?}\ntargets = [\"t\"]\n",
+        output.to_str().unwrap(),
+        output.to_str().unwrap(),
+        outside.path().to_str().unwrap()
+    );
+    std::fs::write(s.dir.path().join("fast-gate.toml"), config).expect("config");
+    // A different run owns the account lock. Nothing in the external tree may run before it.
+    let scratch = common::scratch_runtime(s.home.path()).join("fastgate/scratch");
+    for dir in [scratch.parent().unwrap(), &scratch] {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(dir)
+            .expect("private runtime");
+    }
+    let lock = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(scratch.join(".shared-outputs.lock"))
+        .expect("lock");
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).expect("hold output lock");
+    let (blocked, out) = s.json(&["run", "t"]);
+    assert_eq!(code(&out), 3, "{blocked}");
+    assert!(!output.exists());
+    drop(lock);
+    let (passed, out) = s.json(&["run", "t"]);
+    assert_eq!(code(&out), 0, "{passed}");
+    assert!(output.is_file());
+}
+
+#[test]
+fn a_command_runs_from_its_configured_working_directory() {
+    let s = Sample::new();
+    std::fs::create_dir(s.dir.path().join("src")).expect("cwd");
+    let config =
+        "[target.t]\nrunner = \"command\"\ncwd = \"src\"\ncommand = [\"touch\", \"proof\"]\n";
+    std::fs::write(s.dir.path().join("fast-gate.toml"), config).expect("config");
+    let (doc, out) = s.json(&["run", "t"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert!(s.dir.path().join("src/proof").is_file());
+}

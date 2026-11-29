@@ -3,8 +3,8 @@
 //! is an error, because a key that is read by nothing is a setting that silently does nothing.
 
 use super::duration;
+use super::paths::Paths;
 use super::resolve::location;
-use super::rules::patterns;
 use super::values::command_fault;
 use crate::de::Sourced;
 use crate::keys::target::{self, Runner, StepDef, TargetDef};
@@ -12,12 +12,14 @@ use fast_gate_diag::{Diagnostic, codes};
 use fast_gate_select::Pattern;
 use fast_gate_select::matcher::PatternSet;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// What one target runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub kind: RunKind,
+    pub cwd: Option<PathBuf>,
     /// A prefix every child runs under, such as a memory guard. Empty for none.
     pub wrap: Vec<String>,
     /// Variables set for every child.
@@ -76,20 +78,26 @@ pub(super) fn run_of(
     target: &Sourced<TargetDef>,
     heavy: bool,
     fast_budget: Duration,
+    paths: &Paths<'_>,
     faults: &mut Vec<Diagnostic>,
 ) -> Option<Run> {
     let def = &target.value;
     let before = faults.len();
     foreign_keys(target, faults);
+    let cwd = def
+        .cwd
+        .as_ref()
+        .and_then(|path| resolved(path, paths.literal(path), faults));
     let kind = match def.runner {
         Runner::Command => command_kind(target, faults),
-        Runner::Nextest => Some(nextest_kind(def)),
+        Runner::Nextest => nextest_kind(target, cwd.is_some(), paths, faults),
     };
     let per_case = !matches!(&kind, Some(RunKind::Command { junit: false, .. }));
     let budget = budget_of(target, heavy, per_case, fast_budget, faults);
     let wrap = wrap_of(def.wrap.as_ref(), faults);
     let run = Run {
         kind: kind?,
+        cwd,
         wrap,
         env: values(&def.env),
         budget,
@@ -103,15 +111,24 @@ pub(super) fn run_of(
 pub(super) fn step_of(
     name: &str,
     step: &Sourced<StepDef>,
+    paths: &Paths<'_>,
     faults: &mut Vec<Diagnostic>,
 ) -> Option<Step> {
     let def = &step.value;
     let before = faults.len();
     faults.extend(command_fault(&def.command));
-    let inputs = patterns(&def.inputs, faults);
-    let outputs = patterns(&def.outputs, faults);
-    let _ = PatternSet::new(&inputs, &format!("the `inputs` of step `{name}`"), faults);
-    let _ = PatternSet::new(&outputs, &format!("the `outputs` of step `{name}`"), faults);
+    let inputs = step_paths(
+        paths,
+        &def.inputs,
+        &format!("the inputs of step {name}"),
+        faults,
+    );
+    let outputs = step_paths(
+        paths,
+        &def.outputs,
+        &format!("the outputs of step {name}"),
+        faults,
+    );
     let wrap = wrap_of(def.wrap.as_ref(), faults);
     let _ = location(step, faults);
     let made = Step {
@@ -189,19 +206,71 @@ fn command_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Op
     })
 }
 
-fn nextest_kind(def: &TargetDef) -> RunKind {
+fn nextest_kind(
+    target: &Sourced<TargetDef>,
+    different_cwd: bool,
+    paths: &Paths<'_>,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<RunKind> {
+    let def = &target.value;
     let strings = |list: &[Sourced<String>]| list.iter().map(|s| s.value.clone()).collect();
-    RunKind::Nextest(Nextest {
-        manifest: def
-            .manifest
-            .as_ref()
-            .map_or_else(|| "Cargo.toml".to_owned(), |m| m.value.clone()),
+    let manifest = match &def.manifest {
+        Some(key) => resolved(key, paths.runner_path(key, different_cwd), faults)?,
+        None => paths.default_manifest(different_cwd).or_else(|| {
+            faults.push(
+                target.diagnostic(&codes::config::BAD_VALUE, "the manifest path is not UTF-8"),
+            );
+            None
+        })?,
+    };
+    let target_dir = def
+        .target_dir
+        .as_ref()
+        .and_then(|key| resolved(key, paths.runner_path(key, different_cwd), faults));
+    Some(RunKind::Nextest(Nextest {
+        manifest,
         packages: strings(&def.packages),
         features: strings(&def.features),
         filter: def.filter.as_ref().map(|f| f.value.clone()),
         run_ignored: def.run_ignored.unwrap_or_default(),
-        target_dir: def.target_dir.as_ref().map(|t| t.value.clone()),
-    })
+        target_dir,
+    }))
+}
+
+fn resolved<T>(
+    key: &Sourced<String>,
+    result: Result<T, String>,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<T> {
+    result
+        .inspect_err(|why| faults.push(key.diagnostic(&codes::config::BAD_VALUE, why.clone())))
+        .ok()
+}
+
+fn step_paths(
+    paths: &Paths<'_>,
+    values: &[Sourced<String>],
+    what: &str,
+    faults: &mut Vec<Diagnostic>,
+) -> Vec<Pattern> {
+    let patterns: Vec<_> = values
+        .iter()
+        .filter_map(|value| {
+            Some(Pattern {
+                glob: resolved(value, paths.glob(value), faults)?,
+                source: location(value, faults),
+            })
+        })
+        .collect();
+    let relative: Vec<_> = patterns
+        .iter()
+        .map(|pattern| Pattern {
+            glob: pattern.glob.trim_start_matches('/').to_owned(),
+            source: pattern.source.clone(),
+        })
+        .collect();
+    PatternSet::new(&relative, what, faults);
+    patterns
 }
 
 /// The case budget: the target's own, else `defaults.budget` for a fast-tier target whose runner

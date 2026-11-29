@@ -37,6 +37,7 @@ description = "the Cargo workspace files every Rust crate reads"
 selects = ["web-frontend"]
 
 [target.platform-api]
+cwd = "."
 rung = "test"
 runner = "command"
 command = ["./ctl", "test", "platform-api"]
@@ -92,3 +93,7 @@ description = "stages the engine registry the service tests read"
 [share]
 cpu = "50%"
 memory = "32GiB"
+
+[external.example]
+root = "."
+targets = ["platform-api"]

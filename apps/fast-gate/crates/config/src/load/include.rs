@@ -141,7 +141,7 @@ fn matches(
         ));
     }
     let parts: Vec<_> = g.value.split('/').collect();
-    let literal = parts.iter().take_while(|p| !is_glob(p)).count();
+    let literal = parts.iter().take_while(|p| !path::is_glob(p)).count();
     if literal == parts.len() {
         match expanded.metadata() {
             Ok(metadata) if metadata.is_file() => {}
@@ -239,10 +239,6 @@ fn linked_folder(root: &Path, fixed: &Path) -> Option<PathBuf> {
         }
     }
     None
-}
-
-fn is_glob(part: &str) -> bool {
-    part.contains(['*', '?', '[', '{'])
 }
 
 /// Every file under `dir`, at most `depth` levels down. A missing base folder has no files; any

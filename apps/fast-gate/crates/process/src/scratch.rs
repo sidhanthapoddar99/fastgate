@@ -24,6 +24,28 @@ pub struct Scratch {
 }
 
 impl Scratch {
+    /// Serialize runs that use shared step outputs through the account's one private runtime.
+    pub fn lock_shared_outputs() -> fast_gate_diag::Result<Flock<File>> {
+        let root = runtime_root(&scratch_runtime()).map_err(cannot)?;
+        let path = root.join(".shared-outputs.lock");
+        let file = lock_file(&path).map_err(cannot)?;
+        let metadata = file.metadata().map_err(cannot)?;
+        if !metadata.is_file()
+            || metadata.uid() != rustix::process::geteuid().as_raw()
+            || metadata.mode() & 0o777 != 0o600
+            || metadata.nlink() != 1
+        {
+            return Err(cannot(io::Error::other(
+                "the shared output lock is not a private file",
+            )));
+        }
+        Flock::lock(file, FlockArg::LockExclusiveNonblock).map_err(|(_, error)| {
+            cannot(io::Error::other(format!(
+                "shared step outputs could not be locked: {error}"
+            )))
+        })
+    }
+
     /// Selects runtime storage when available, then sweeps and claims one exclusive run folder.
     pub fn start(
         home: &Path,
@@ -321,15 +343,18 @@ fn kept_warning(path: &Path, record: &Path, why: &io::Error) -> Diagnostic {
 }
 
 fn lock(path: &Path, how: FlockArg) -> io::Result<Flock<File>> {
-    let file = OpenOptions::new()
+    Flock::lock(lock_file(path)?, how).map_err(|(_, e)| e.into())
+}
+
+fn lock_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    Flock::lock(file, how).map_err(|(_, e)| e.into())
+        .open(path)
 }
 
 fn warning(why: &str) -> Diagnostic {
