@@ -203,6 +203,7 @@ impl Queue {
         }
         let mut file: Option<TicketFile> = None;
         let admission = self.store.admission()?;
+        self.store.recover_memory(&admission)?;
         self.register(&admission, &own.run)?;
         if own.ask.alone {
             own.needs.push(model::ALONE.to_owned());
@@ -357,6 +358,7 @@ impl Queue {
 
     /// Reads the queue, sets aside what died, and plans with `own` among the waiters.
     fn plan_with(&self, a: &Admission, own: &Ticket) -> fast_gate_diag::Result<(Scan, Plan)> {
+        self.store.recover_memory(a)?;
         let mut scan = self.store.scan()?;
         self.store.reclaim(a, &scan.dead)?;
         // A stalled waiter, and an entry that cannot be read, are still in the queue: their

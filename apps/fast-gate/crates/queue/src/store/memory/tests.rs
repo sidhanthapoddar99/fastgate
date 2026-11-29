@@ -120,3 +120,81 @@ fn refuses_a_producer_between_the_reserve_and_the_hard_floor() {
         .memory_allows_start(&reg, &watch)
         .expect("reserve holds");
 }
+
+#[test]
+fn takes_over_the_same_elected_group_after_its_supervisor_dies() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().expect("fixture");
+    let (queue, watch) = queue(dir.path());
+    let (_older, older, older_events) = running(&queue, dir.path(), "older");
+    let (_newer, newer, _) = running(&queue, dir.path(), "newer");
+    let store = &queue.store;
+
+    let mut supervisor = Command::new("sh")
+        .args(["-c", "sleep 15 & echo $!; wait"])
+        .process_group(0)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("supervisor fixture");
+    let mut line = String::new();
+    BufReader::new(supervisor.stdout.take().expect("pipe"))
+        .read_line(&mut line)
+        .expect("descendant PID");
+    let pid = line.trim().parse().expect("PID");
+    let supervisor_birth = crate::machine::procs::start_of(supervisor.id()).expect("birth");
+    let birth = crate::machine::procs::start_of(pid).expect("birth");
+    let descendant = crate::machine::procs::pin(pid).expect("pidfd");
+
+    let a = store.admission().expect("admission");
+    let mut record = store.registered_launch(&newer).expect("launch");
+    record.slice_dir = None;
+    record.supervisor = Some((supervisor.id(), supervisor_birth));
+    record.group = record.supervisor;
+    store
+        .write_launch(&a, &newer.run, &record)
+        .expect("group launch");
+    let ack = record.ack.expect("ack");
+    let boot = super::super::boot_id().expect("boot");
+    std::fs::write(
+        store.dir("launch").join(&ack),
+        format!(
+            "owner {boot} {} {ack}\nauthorized\nready\nstarted {pid} {birth}\n",
+            newer.seq
+        ),
+    )
+    .expect("acknowledge child");
+    drop(a);
+
+    memory(&watch, 512 << 10);
+    assert_eq!(store.memory_stop(&older, &watch).expect("elect"), None);
+    assert!(matches!(store.memory_state().expect("decision"),
+        Retirement::Stopping { victim, .. } if victim == newer));
+    supervisor.kill().expect("kill owned test child");
+    supervisor.wait().expect("reap supervisor");
+    assert!(!crate::machine::procs::exited_within(&descendant, Duration::ZERO).expect("probe"));
+
+    // Recovery must run even if memory had already recovered. No second victim gets chosen.
+    memory(&watch, 100 << 20);
+    assert_eq!(store.memory_stop(&older, &watch).expect("takeover"), None);
+    let exited = crate::machine::procs::exited_within(&descendant, Duration::from_secs(2))
+        .expect("wait for pinned descendant");
+    if !exited {
+        let _ = rustix::process::pidfd_send_signal(&descendant, rustix::process::Signal::KILL);
+    }
+    assert!(exited, "the elected orphan was left running");
+    assert!(matches!(store.memory_state().expect("decision"),
+        Retirement::Recovering { victim, .. } if victim == newer));
+    assert_eq!(store.memory_stop(&older, &watch).expect("finish"), None);
+    assert!(matches!(
+        store.memory_state().expect("decision"),
+        Retirement::Watching
+    ));
+    assert_eq!(
+        std::fs::read_to_string(older_events).expect("survivor"),
+        "populated 1\n"
+    );
+}
