@@ -175,3 +175,51 @@ fn changed_only_sarif_refuses_a_path_deleted_since_the_base_commit() {
     assert!(common::stderr(&out).contains("tracked project path"));
     assert!(!dir.join(removed).exists());
 }
+
+#[test]
+fn sarif_cannot_replace_the_active_index_or_linked_worktree_administration() {
+    let s = sample();
+    let root = s.dir.path();
+    let linked = s.home.path().join("linked");
+    git(
+        root,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            linked.to_str().expect("path"),
+        ],
+    );
+    let git_dir = root.join(".git/worktrees/linked");
+    let normal_index = git_dir.join("index");
+    let active_index = git_dir.join("temporary-index");
+    fs::copy(&normal_index, &active_index).expect("hook index");
+    let alias = s.home.path().join("admin-alias");
+    std::os::unix::fs::symlink(&git_dir, &alias).expect("admin alias");
+    for path in [
+        alias.join("temporary-index"),
+        root.join(".git/config"),
+        linked.join(".git"),
+        normal_index,
+    ] {
+        let before = fs::read(&path).expect("administrative file");
+        let out = s.run_in(
+            &linked,
+            &[
+                "lint-tests",
+                "--changed",
+                "HEAD",
+                "--sarif",
+                path.to_str().expect("path"),
+            ],
+            &[("GIT_INDEX_FILE", active_index.to_str().expect("index path"))],
+        );
+        assert_eq!(code(&out), 3, "{}", common::stderr(&out));
+        assert!(common::stderr(&out).contains("names a Git administration path"));
+        assert_eq!(
+            fs::read(&path).expect("administrative file preserved"),
+            before
+        );
+    }
+}

@@ -189,6 +189,34 @@ impl Repo {
         Ok(paths)
     }
 
+    /// Tests a destination whose parent has already been made absolute and canonical.
+    pub fn is_administration_path(&self, destination: &Path) -> fast_gate_diag::Result<bool> {
+        if destination
+            .components()
+            .any(|component| component.as_os_str() == ".git")
+            || self.index.as_deref() == Some(destination)
+        {
+            return Ok(true);
+        }
+        let common = self.git(
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            &[],
+        )?;
+        let common = PathBuf::from(value(common.stdout, "the common git directory's path")?);
+        for path in [&self.git_dir, &common] {
+            let path = path.canonicalize().map_err(|e| {
+                fail(
+                    &codes::git::GIT_FAILED,
+                    format!("could not verify a git administration directory: {e}"),
+                )
+            })?;
+            if destination.starts_with(path) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Every file under the project root that git tracks or would add, the untracked files its
     /// ignore rules do not exclude, relative to the root and sorted. This is the set a linter
     /// walking the folders finds, because linters skip ignored files too. A tracked file deleted

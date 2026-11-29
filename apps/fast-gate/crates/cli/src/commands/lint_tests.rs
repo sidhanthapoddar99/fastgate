@@ -202,6 +202,9 @@ fn refuse_input_destination(
         .canonicalize()
         .map_err(|_| failed("has an unverified parent directory"))?;
     let full = parent.join(file.file_name().ok_or_else(|| failed("has no filename"))?);
+    if repo.is_administration_path(&full)? {
+        return Err(failed("names a Git administration path"));
+    }
     let root = root
         .canonicalize()
         .map_err(|_| failed("could not be compared to the project root"))?;
