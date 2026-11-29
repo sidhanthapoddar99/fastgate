@@ -54,6 +54,27 @@ fn stderr(out: &Output) -> String {
 }
 
 #[test]
+fn a_dangling_name_exits_3_as_the_config_topic_says() {
+    let p = Project::new(&[(
+        "fast-gate.toml",
+        &format!("{TARGET}reaches = [\"nothing\"]\n"),
+    )]);
+    let out = p.run(&["check"], &[]);
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    let topic = p.run(&["help", "config-files"], &[]);
+    let topic = String::from_utf8_lossy(&topic.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(topic.contains("A name that refers to nothing"), "{topic}");
+    assert!(topic.contains("exits 3"), "{topic}");
+    assert!(
+        !topic.contains("refers to nothing all fail with exit 2"),
+        "{topic}"
+    );
+}
+
+#[test]
 fn check_exits_3_on_a_clean_config_and_2_on_errors() {
     // The model's name and glob checks are not wired in yet, so a clean config is not a pass.
     let p = Project::new(&[("fast-gate.toml", TARGET)]);

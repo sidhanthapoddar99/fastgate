@@ -39,9 +39,9 @@ pub const SPEC: Spec = Spec {
         ],
         related: &["config show", "config schema"],
         exit_codes: &[
-            (0, "no errors; warnings are allowed"),
+            (0, "no errors; warnings are allowed (not yet: the name and glob checks never run)"),
             (2, "a config error"),
-            (3, "a check could not run"),
+            (3, "a check could not run, as the name and glob checks do not yet"),
         ],
         schema: Some(include_str!("../../../../schemas/commands/check.json")),
     }],
