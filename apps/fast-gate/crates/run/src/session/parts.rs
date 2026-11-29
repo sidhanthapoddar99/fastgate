@@ -1,8 +1,6 @@
 //! Run ordered leaf targets under their parent's admission, with a log per leaf.
 
-use super::{
-    Move, Phase, Request, TargetReport, exit_of, faulted, spare_filter_misses, steps, target,
-};
+use super::{Move, Phase, Request, TargetReport, faulted, spare_filter_miss, steps, target};
 use crate::CaseId;
 use crate::contract::Filter;
 use crate::driver::Event;
@@ -10,6 +8,7 @@ use crate::machine::LoadWatch;
 use crate::process::Launcher;
 use crate::verdict::TargetStatus;
 use fast_gate_diag::{Diagnostic, codes::run as code};
+use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -29,16 +28,20 @@ pub enum PartReport {
     },
     NotRun {
         name: String,
+        reason: StopReason,
     },
 }
 
 impl PartReport {
     pub fn name(&self) -> &str {
         match self {
-            Self::Result { name, .. } | Self::Filtered { name } | Self::NotRun { name } => name,
+            Self::Result { name, .. } | Self::Filtered { name } | Self::NotRun { name, .. } => name,
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 pub(super) fn case_name(part: &str, id: &str) -> String {
     format!("{part}::{id}")
@@ -75,7 +78,7 @@ pub(super) fn run(
         ..*parent
     };
     let collected = collect(req, &input, names, watch, done, progress, phase);
-    let mut report = report(parent, names, collected);
+    let mut report = report(parent, collected);
     for part in &report.parts {
         logger.note(&format!("part {}: {}", part.name(), part.status_name()));
     }
@@ -102,9 +105,38 @@ impl Selection {
     }
 }
 
-struct Collected {
-    observed: Vec<TargetReport>,
-    untouched: Vec<String>,
+enum Part {
+    Observed(TargetReport),
+    Filtered(String),
+    Halted { name: String, reason: StopReason },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    CaseFailure,
+    BuildFailure,
+    CouldNotRun,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Admission<'a> {
+    Ready,
+    Halted { part: &'a str, reason: StopReason },
+}
+
+impl<'a> Admission<'a> {
+    fn advance(&mut self, part: &'a str, outcome: target::Outcome, fail_fast: bool) {
+        use target::Outcome;
+        if matches!(self, Self::Halted { .. }) {
+            unreachable!("a halted target cannot run another part");
+        }
+        *self = match (outcome, fail_fast) {
+            (Outcome::Passed | Outcome::Filtered, _)
+            | (Outcome::Failed(StopReason::CaseFailure), false) => Self::Ready,
+            (Outcome::Failed(reason), _) => Self::Halted { part, reason },
+        }
+    }
 }
 
 fn collect(
@@ -115,85 +147,56 @@ fn collect(
     done: &mut steps::Done,
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
-) -> Collected {
-    let mut observed = Vec::new();
+) -> Vec<Part> {
+    let mut admission = Admission::Ready;
+    let mut parts = Vec::new();
     for (offset, name) in names.iter().enumerate() {
         let selected = Selection::for_part(name, parent.filter);
         let filter = match &selected {
             Selection::All => parent.filter,
             Selection::Case(filter) => Some(filter),
-            Selection::Excluded => continue,
-        };
-        let Some(run) = req.config.runs.get(name) else {
-            observed.push(target::unknown(req, name));
-            return Collected {
-                observed,
-                untouched: names[offset + 1..].to_vec(),
-            };
-        };
-        let part = target::In {
-            name,
-            run,
-            filter,
-            part: Some((name, offset)),
-            ..*parent
-        };
-        let leaf = one(req, &part, watch, done, progress, phase);
-        let next = Admission::after(&leaf, req.fail_fast);
-        observed.push(leaf);
-        if next == Admission::Stop {
-            let untouched = names[offset + 1..]
-                .iter()
-                .filter(|name| {
-                    !matches!(
-                        Selection::for_part(name, parent.filter),
-                        Selection::Excluded
-                    )
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            if matches!(phase, Phase::Around(_)) {
-                phase.advance(Move::Part {
-                    target: parent.name.to_owned(),
-                    part: name.to_owned(),
-                    untouched: untouched.clone(),
-                });
+            Selection::Excluded => {
+                parts.push(Part::Filtered(name.clone()));
+                continue;
             }
-            return Collected {
-                observed,
-                untouched,
-            };
+        };
+        if let Admission::Halted { reason, .. } = admission {
+            parts.push(Part::Halted {
+                name: name.clone(),
+                reason,
+            });
+            continue;
         }
+        let leaf = match req.config.runs.get(name) {
+            Some(run) => {
+                let part = target::In {
+                    name,
+                    run,
+                    filter,
+                    part: Some((name, offset)),
+                    ..*parent
+                };
+                one(req, &part, watch, done, progress, phase)
+            }
+            None => target::Leaf::blocked(target::unknown(req, name)),
+        };
+        admission.advance(name, leaf.outcome, req.fail_fast);
+        parts.push(Part::Observed(leaf.report));
     }
-    Collected {
-        observed,
-        untouched: Vec::new(),
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Admission {
-    Continue,
-    Stop,
-}
-
-impl Admission {
-    fn after(leaf: &TargetReport, fail_fast: bool) -> Self {
-        if leaf.filter_missed || leaf.status == TargetStatus::Passed {
-            return Self::Continue;
-        }
-        if leaf.status != TargetStatus::Failed
-            || fail_fast
-            || leaf
-                .diagnostics
+    if let (Admission::Halted { part, .. }, Phase::Around(_)) = (admission, &*phase) {
+        phase.advance(Move::Part {
+            target: parent.name.to_owned(),
+            part: part.to_owned(),
+            untouched: parts
                 .iter()
-                .any(|d| d.code.id == code::TARGET_FAILED.id)
-        {
-            Self::Stop
-        } else {
-            Self::Continue
-        }
+                .filter_map(|record| match record {
+                    Part::Halted { name, .. } => Some(name.clone()),
+                    _ => None,
+                })
+                .collect(),
+        });
     }
+    parts
 }
 
 fn one(
@@ -203,22 +206,26 @@ fn one(
     done: &mut steps::Done,
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
-) -> TargetReport {
+) -> target::Leaf {
     if let Some((step, why)) = steps::run_needed(req, part.run, done, part.slice) {
-        return steps::blocked(req, part.name, &step, why.as_deref());
+        let report = steps::blocked(req, part.name, &step, why.as_deref());
+        return target::Leaf::blocked(report);
     }
     target::run(req, part, watch, progress, phase)
 }
 
-fn report(parent: &target::In<'_>, names: &[String], mut results: Collected) -> TargetReport {
+fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
     let target = parent.name;
+    let filter_missed = !records
+        .iter()
+        .any(|record| matches!(record, Part::Observed(leaf) if !leaf.filter_missed));
     let mut combined = TargetReport {
         name: target.to_owned(),
         status: TargetStatus::NoTests,
         cases: Vec::new(),
         skipped: 0,
         diagnostics: Vec::new(),
-        filter_missed: results.observed.iter().all(|p| p.filter_missed),
+        filter_missed,
         tool: None,
         filterable: false,
         wall: Duration::ZERO,
@@ -227,35 +234,40 @@ fn report(parent: &target::In<'_>, names: &[String], mut results: Collected) -> 
         log: PathBuf::new(),
         parts: Vec::new(),
     };
-    spare_filter_misses(&mut results.observed);
-    combined.status = match exit_of(&results.observed) {
-        0 => TargetStatus::Passed,
-        1 => TargetStatus::Failed,
-        2 if combined.filter_missed => TargetStatus::NoTests,
-        _ => TargetStatus::NotRun,
+    let exit = merge_parts(&mut combined, records);
+    combined.status = match exit {
+        Some(0) => TargetStatus::Passed,
+        Some(1) => TargetStatus::Failed,
+        Some(2) if filter_missed => TargetStatus::NoTests,
+        Some(_) => TargetStatus::NotRun,
+        None => {
+            combined.diagnostics.push(Diagnostic::error(
+                &code::FILTER_MATCHES_NOTHING,
+                format!("target `{target}`: no part matches the requested case"),
+            ));
+            TargetStatus::NoTests
+        }
     };
-    if results.observed.is_empty() {
-        combined.diagnostics.push(Diagnostic::error(
-            &code::FILTER_MATCHES_NOTHING,
-            format!("target `{target}`: no part matches the requested case"),
-        ));
-        combined.status = TargetStatus::NoTests;
-    }
-    let mut observed = results.observed.into_iter().peekable();
-    for name in names {
-        let part = if observed.peek().is_some_and(|leaf| leaf.name == *name) {
-            merge(
-                &mut combined,
-                observed.next().expect("the part was observed"),
-            )
-        } else if results.untouched.contains(name) {
-            PartReport::NotRun { name: name.clone() }
-        } else {
-            PartReport::Filtered { name: name.clone() }
+    combined
+}
+
+fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
+    let mut exit = None::<u8>;
+    for record in records {
+        let part = match record {
+            Part::Observed(mut leaf) => {
+                if !combined.filter_missed {
+                    spare_filter_miss(&mut leaf);
+                }
+                exit = Some(exit.unwrap_or(0).max(leaf.exit()));
+                merge(combined, leaf)
+            }
+            Part::Halted { name, reason } => PartReport::NotRun { name, reason },
+            Part::Filtered(name) => PartReport::Filtered { name },
         };
         combined.parts.push(part);
     }
-    combined
+    exit
 }
 
 fn merge(combined: &mut TargetReport, leaf: TargetReport) -> PartReport {

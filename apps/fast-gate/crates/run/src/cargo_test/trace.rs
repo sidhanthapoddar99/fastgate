@@ -1,11 +1,13 @@
 //! One Cargo transcript: the build, each wrapped harness, and the cases it accounted for.
 
+mod protocol;
 mod suite;
 #[cfg(test)]
 mod tests;
 
 use crate::case::{CaseId, CaseResult, rust_binary_id};
 use fast_gate_config::project::RunIgnored;
+use protocol::{Event, package, text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,25 +19,32 @@ pub(super) enum Program {
     Doc(String),
 }
 
-#[derive(Debug, Default)]
+pub(super) enum Mode {
+    Discover(RunIgnored),
+    Run { pick: Option<Program> },
+}
+
+#[derive(Debug)]
 enum Phase {
-    #[default]
+    AwaitingVersion,
+    Observing {
+        version: String,
+        stage: Stage,
+    },
+    Invalid {
+        version: Option<String>,
+        why: String,
+    },
+}
+
+#[derive(Debug)]
+enum Stage {
     Building,
     BuildFailed,
     Between,
     Named(Program),
     Active(Program, Suite),
-    Closed(Program),
-    Invalid,
-}
-
-enum Event<'a> {
-    Built(bool),
-    Marker(Program, bool),
-    Open(Suite),
-    Output(&'a Value),
-    Close(&'a Value),
-    DocClosed(&'a str),
+    BetweenDocSuites(String),
 }
 
 pub(super) enum Line {
@@ -44,136 +53,128 @@ pub(super) enum Line {
     Case(CaseResult),
 }
 
-#[derive(Default)]
 pub(super) struct Trace {
+    mode: Mode,
     phase: Phase,
     binaries: BTreeMap<String, String>,
     marked: BTreeSet<Program>,
     pub rows: BTreeMap<CaseId, CaseResult>,
     pub listed: BTreeMap<CaseId, Program>,
-    pub version: Option<String>,
-    pub fault: Option<String>,
 }
 
 impl Trace {
-    pub fn read(
-        &mut self,
-        line: &str,
-        listing: bool,
-        ignores: RunIgnored,
-        pick: Option<&Program>,
-    ) -> Line {
-        match self.event(line, listing, ignores, pick) {
-            Ok(line) => line,
-            Err(why) => {
-                self.phase = Phase::Invalid;
-                self.fault.get_or_insert(why);
-                Line::Protocol
-            }
+    pub fn new(mode: Mode) -> Self {
+        Self {
+            mode,
+            phase: Phase::AwaitingVersion,
+            binaries: BTreeMap::new(),
+            marked: BTreeSet::new(),
+            rows: BTreeMap::new(),
+            listed: BTreeMap::new(),
         }
     }
 
-    fn event(
-        &mut self,
-        line: &str,
-        listing: bool,
-        ignores: RunIgnored,
-        pick: Option<&Program>,
-    ) -> Result<Line, String> {
+    pub fn read(&mut self, line: &str) -> Line {
         if let Some(version) = line.strip_prefix("fast-gate-cargo-version ") {
-            if !version.starts_with("cargo ") || self.version.replace(version.to_owned()).is_some()
-            {
-                return Err("Cargo's version observation was invalid or duplicated".into());
-            }
-            return Ok(Line::Protocol);
+            return self.advance(Ok(Event::Version(version)));
         }
         if !line.trim_start().starts_with('{') {
-            return Ok(Line::Log);
+            return Line::Log;
         }
-        let value: Value =
-            serde_json::from_str(line).map_err(|_| "malformed Cargo or libtest JSON")?;
-        if matches!(self.phase, Phase::Invalid) {
-            return Ok(Line::Protocol);
-        }
-        let event = match value.get("reason").and_then(Value::as_str) {
-            Some("compiler-artifact") => {
-                self.artifact(&value)?;
-                return Ok(Line::Protocol);
-            }
-            Some("build-finished") => Event::Built(
-                value["success"]
-                    .as_bool()
-                    .ok_or("Cargo's build outcome was absent")?,
-            ),
-            Some("build-script-executed") => return Ok(Line::Protocol),
-            Some(_) => return Ok(Line::Log),
-            None => match program(&value)? {
-                Some((program, selected)) => Event::Marker(program, selected),
-                None => {
-                    if let Some(package) = value.get("fast_gate_doctests_end") {
-                        Event::DocClosed(text(package)?)
-                    } else {
-                        match suite::event(&value, listing)? {
-                            suite::Event::Open(suite) => Event::Open(suite),
-                            suite::Event::Output => Event::Output(&value),
-                            suite::Event::Close => Event::Close(&value),
-                            suite::Event::Other => return Ok(Line::Log),
-                        }
-                    }
-                }
-            },
+        let value: Value = match serde_json::from_str(line) {
+            Ok(value) => value,
+            Err(_) => return self.advance(Err("malformed Cargo or libtest JSON".into())),
         };
-        self.advance(event, ignores, pick)
+        match protocol::event(&value, &self.mode) {
+            Ok(None) => Line::Log,
+            Ok(Some(event)) => self.advance(Ok(event)),
+            Err(why) => self.advance(Err(why)),
+        }
     }
 
-    fn advance(
-        &mut self,
-        event: Event<'_>,
-        ignores: RunIgnored,
-        pick: Option<&Program>,
-    ) -> Result<Line, String> {
-        let from = std::mem::replace(&mut self.phase, Phase::Invalid);
-        let (next, line) = match (from, event) {
-            (Phase::Building, Event::Built(success)) => (
-                if success {
-                    Phase::Between
-                } else {
-                    Phase::BuildFailed
+    fn advance(&mut self, event: Result<Event<'_>, String>) -> Line {
+        let from = std::mem::replace(&mut self.phase, Phase::AwaitingVersion);
+        let (phase, line) = match (from, event) {
+            (invalid @ Phase::Invalid { .. }, _) => (invalid, Line::Protocol),
+            (Phase::AwaitingVersion, Ok(Event::Version(version)))
+                if version.starts_with("cargo ") =>
+            {
+                (
+                    Phase::Observing {
+                        version: version.to_owned(),
+                        stage: Stage::Building,
+                    },
+                    Line::Protocol,
+                )
+            }
+            (Phase::AwaitingVersion, event) => (
+                Phase::Invalid {
+                    version: None,
+                    why: event
+                        .err()
+                        .unwrap_or_else(|| "Cargo's version was not observed first".into()),
                 },
                 Line::Protocol,
             ),
-            (
-                Phase::Between | Phase::Closed(Program::Binary(_)),
-                Event::Marker(program, selected),
-            ) => (self.mark(program, selected, pick)?, Line::Protocol),
-            (
-                Phase::Named(program) | Phase::Closed(program @ Program::Doc(_)),
-                Event::Open(suite),
-            ) => (Phase::Active(program, suite), Line::Protocol),
-            (Phase::Active(program, mut suite), Event::Output(v)) => {
-                let id = self.case_id(&program, suite::name(v)?);
-                let line = self.record(&program, id, suite.read(v)?, ignores)?;
-                (Phase::Active(program, suite), line)
+            (Phase::Observing { version, stage }, event) => {
+                match event.and_then(|e| self.step(stage, e)) {
+                    Ok((stage, line)) => (Phase::Observing { version, stage }, line),
+                    Err(why) => (
+                        Phase::Invalid {
+                            version: Some(version),
+                            why,
+                        },
+                        Line::Protocol,
+                    ),
+                }
             }
-            (Phase::Active(program, suite), Event::Close(v)) => {
-                suite.close(v)?;
-                (Phase::Closed(program), Line::Protocol)
+        };
+        self.phase = phase;
+        line
+    }
+
+    fn step(&mut self, stage: Stage, event: Event<'_>) -> Result<(Stage, Line), String> {
+        let next = match (stage, event) {
+            (Stage::Building, Event::Artifact(value)) => {
+                self.artifact(value)?;
+                Stage::Building
             }
-            (Phase::Closed(Program::Doc(name)), Event::DocClosed(package)) if name == package => {
-                (Phase::Between, Line::Protocol)
+            (Stage::Building, Event::BuildScript) => Stage::Building,
+            (Stage::Building, Event::Built(true)) => Stage::Between,
+            (Stage::Building, Event::Built(false)) => Stage::BuildFailed,
+            (Stage::Between, Event::Marker(program, selected)) => self.mark(program, selected)?,
+            (Stage::Named(program), Event::Open(suite)) => Stage::Active(program, suite),
+            (Stage::BetweenDocSuites(package), Event::Open(suite)) => {
+                Stage::Active(Program::Doc(package), suite)
+            }
+            (Stage::Active(program, mut suite), Event::Output(value)) => {
+                let id = self.case_id(&program, suite::name(value)?);
+                let line = self.record(&program, id, suite.read(value)?)?;
+                return Ok((Stage::Active(program, suite), line));
+            }
+            (Stage::Active(program, suite), Event::Close(value)) => {
+                suite.close(value)?;
+                match program {
+                    Program::Binary(_) => Stage::Between,
+                    Program::Doc(package) => Stage::BetweenDocSuites(package),
+                }
+            }
+            (Stage::BetweenDocSuites(name), Event::DocClosed(package)) if name == package => {
+                Stage::Between
+            }
+            (_, Event::Version(_)) => {
+                return Err("Cargo's version observation was duplicated".into());
             }
             _ => return Err("Cargo or libtest reported an event out of order".into()),
         };
-        self.phase = next;
-        Ok(line)
+        Ok((next, Line::Protocol))
     }
 
-    fn mark(
-        &mut self,
-        program: Program,
-        selected: bool,
-        pick: Option<&Program>,
-    ) -> Result<Phase, String> {
+    fn mark(&mut self, program: Program, selected: bool) -> Result<Stage, String> {
+        let pick = match &self.mode {
+            Mode::Discover(_) => None,
+            Mode::Run { pick } => pick.as_ref(),
+        };
         if selected != pick.is_none_or(|p| p == &program) {
             return Err("Cargo's wrapper chose a different program".into());
         }
@@ -186,19 +187,13 @@ impl Trace {
             return Err("Cargo started one test program twice".into());
         }
         Ok(if selected {
-            Phase::Named(program)
+            Stage::Named(program)
         } else {
-            Phase::Between
+            Stage::Between
         })
     }
 
-    fn record(
-        &mut self,
-        program: &Program,
-        id: CaseId,
-        result: Output,
-        ignores: RunIgnored,
-    ) -> Result<Line, String> {
+    fn record(&mut self, program: &Program, id: CaseId, result: Output) -> Result<Line, String> {
         match result {
             Output::Other => Ok(Line::Protocol),
             Output::Case(reported, duration, text, message) => {
@@ -211,10 +206,11 @@ impl Trace {
                 Ok(Line::Case(row))
             }
             Output::Discovered(ignored) => {
-                let include = match ignores {
-                    RunIgnored::Default => !ignored,
-                    RunIgnored::Only => ignored,
-                    RunIgnored::All => true,
+                let include = match self.mode {
+                    Mode::Discover(RunIgnored::Default) => !ignored,
+                    Mode::Discover(RunIgnored::Only) => ignored,
+                    Mode::Discover(RunIgnored::All) => true,
+                    Mode::Run { .. } => return Err("libtest listed a case during execution".into()),
                 };
                 if include && self.listed.insert(id, program.clone()).is_some() {
                     return Err("libtest listed one case twice".into());
@@ -224,14 +220,38 @@ impl Trace {
         }
     }
 
+    pub fn version(&self) -> Option<&str> {
+        match &self.phase {
+            Phase::AwaitingVersion => None,
+            Phase::Observing { version, .. } => Some(version),
+            Phase::Invalid { version, .. } => version.as_deref(),
+        }
+    }
+
+    pub fn fault(&self) -> Option<&str> {
+        match &self.phase {
+            Phase::Invalid { why, .. } => Some(why),
+            _ => None,
+        }
+    }
+
     pub fn built_failed(&self) -> bool {
-        matches!(self.phase, Phase::BuildFailed)
+        matches!(
+            self.phase,
+            Phase::Observing {
+                stage: Stage::BuildFailed,
+                ..
+            }
+        )
     }
 
     pub fn complete(&self) -> bool {
         matches!(
             self.phase,
-            Phase::Closed(Program::Binary(_)) | Phase::Between
+            Phase::Observing {
+                stage: Stage::Between,
+                ..
+            }
         ) && !self.marked.is_empty()
             && self
                 .binaries
@@ -260,9 +280,6 @@ impl Trace {
     }
 
     fn artifact(&mut self, v: &Value) -> Result<(), String> {
-        if !matches!(self.phase, Phase::Building) {
-            return Err("Cargo reported a build artifact after it finished building".into());
-        }
         if v.pointer("/profile/test").and_then(Value::as_bool) != Some(true) {
             return Ok(());
         }
@@ -279,38 +296,4 @@ impl Trace {
         }
         Ok(())
     }
-}
-
-fn program(value: &Value) -> Result<Option<(Program, bool)>, String> {
-    let source = if let Some(path) = value.get("fast_gate_binary") {
-        Program::Binary(text(path)?.to_owned())
-    } else if let Some(package) = value.get("fast_gate_doctests") {
-        Program::Doc(text(package)?.to_owned())
-    } else {
-        return Ok(None);
-    };
-    let selected = value["selected"]
-        .as_bool()
-        .ok_or("a wrapper marker had no selection")?;
-    Ok(Some((source, selected)))
-}
-
-fn package(spec: &str) -> Result<&str, String> {
-    let (path, fragment) = spec
-        .rsplit_once('#')
-        .ok_or("Cargo sent an incomplete package ID")?;
-    if let Some((name, _version)) = fragment.split_once('@') {
-        return Ok(name);
-    }
-    path.rsplit('/')
-        .next()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Cargo's package ID had no package name".into())
-}
-
-fn text(value: &Value) -> Result<&str, String> {
-    value
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Cargo or its wrapper omitted a required name".into())
 }

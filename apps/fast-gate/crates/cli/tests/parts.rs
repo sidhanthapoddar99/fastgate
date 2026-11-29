@@ -80,6 +80,7 @@ fn assert_stop(doc: &Value) {
     );
     let parts = doc["targets"][0]["parts"].as_array().expect("part reports");
     assert_eq!(parts[1]["status"], "not_run");
+    assert_eq!(parts[1]["reason"], "case_failure");
     assert!(parts[1]["cases"].is_null());
     assert_eq!(doc["failures"][0]["log"], parts[0]["log"]);
 }
@@ -97,6 +98,7 @@ fn a_could_not_run_part_blocks_later_parts_even_with_the_opt_out() {
     let (doc, out) = sample.json(&["run", "mix", "--no-fail-fast"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert_eq!(doc["targets"][0]["parts"][1]["status"], "not_run", "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][1]["reason"], "could_not_run");
     assert!(!sample.dir.path().join("order").exists());
 }
 
@@ -132,6 +134,7 @@ fn a_cargo_build_failure_blocks_later_parts_even_with_the_opt_out() {
     let doc: Value = serde_json::from_slice(&out.stdout).expect("report");
     assert_eq!(code(&out), 1, "{doc}");
     assert_eq!(doc["targets"][0]["parts"][1]["status"], "not_run", "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][1]["reason"], "build_failure");
     assert!(!dir.join("order").exists());
 }
 
@@ -148,6 +151,18 @@ fn an_exact_case_matches_only_the_named_part_and_retains_its_scoped_id() {
         history["cases"][0]["case_id"], "second::second",
         "{history}"
     );
+}
+
+#[test]
+fn a_failed_exact_case_keeps_unselected_parts_filtered() {
+    let sample = Sample::new();
+    config(&sample, PARTS);
+    let (doc, out) = sample.json(&["run", "mix", "--case", "first::first"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][1]["status"], "filtered", "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][2]["status"], "filtered", "{doc}");
+    assert!(doc["stopped"]["untouched_parts"].is_null(), "{doc}");
+    assert_eq!(order(&sample), "first");
 }
 
 #[test]

@@ -2,11 +2,11 @@
 //! ended. A tree that had to be killed, or that could not be seen to end, is a fault in the
 //! target's evidence, so the target does not pass.
 
-use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted};
+use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
 use crate::cargo_test::CargoTestRunner;
 use crate::command::CommandRunner;
-use crate::contract::{Filter, RunCtx};
+use crate::contract::{Filter, Listing, RunCtx};
 use crate::driver::{self, Driven, Event};
 use crate::folder::Folder;
 use crate::judge::evidence::{Evidence, Pressure};
@@ -15,6 +15,7 @@ use crate::machine::LoadWatch;
 use crate::nextest::{NextestRunner, Schedule};
 use crate::process::{Launcher, Retire};
 use crate::verdict;
+use crate::verdict::TargetStatus;
 use fast_gate_config::Run;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use std::time::Instant;
@@ -32,6 +33,43 @@ pub struct In<'a> {
     pub part: Option<(&'a str, usize)>,
 }
 
+pub(super) struct Leaf {
+    pub report: TargetReport,
+    pub outcome: Outcome,
+}
+
+pub(super) enum Outcome {
+    Passed,
+    Filtered,
+    Failed(StopReason),
+}
+
+enum Build {
+    Judged,
+    Failed,
+}
+
+impl Leaf {
+    pub fn blocked(report: TargetReport) -> Self {
+        Self {
+            report,
+            outcome: Outcome::Failed(StopReason::CouldNotRun),
+        }
+    }
+}
+
+fn outcome(pass: &Pass) -> Outcome {
+    match &pass.verdict {
+        v if v.filter_missed => Outcome::Filtered,
+        v if v.status == TargetStatus::Passed => Outcome::Passed,
+        v if v.status == TargetStatus::Failed => Outcome::Failed(match pass.build {
+            Build::Judged => StopReason::CaseFailure,
+            Build::Failed => StopReason::BuildFailure,
+        }),
+        _ => Outcome::Failed(StopReason::CouldNotRun),
+    }
+}
+
 /// Runs one target. Every fault becomes part of the target's evidence, judged once its tree has
 /// retired.
 pub(super) fn run(
@@ -40,12 +78,12 @@ pub(super) fn run(
     watch: &LoadWatch,
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
-) -> TargetReport {
+) -> Leaf {
     let log_name = format!("{}.log", t.name);
     let log = t.dir.path().join(&log_name);
     let (folder, launcher) = match launcher(req, t, &log_name) {
         Ok(made) => made,
-        Err(d) => return faulted(t.name, log, *d),
+        Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
     let none = Vec::new();
     let ctx = RunCtx {
@@ -74,9 +112,10 @@ pub(super) fn run(
         Some((part, _)) => (req.case_key)(&super::parts::case_name(part, raw)),
         None => (req.case_key)(raw),
     };
+    let outcome = outcome(&pass);
     let verdict = mask::shown(pass.verdict, &|s| launcher.redact(s), &key);
     let peak_bytes = pass.peak_bytes;
-    TargetReport {
+    let report = TargetReport {
         name: t.name.to_owned(),
         status: verdict.status,
         cases: verdict.cases,
@@ -94,7 +133,8 @@ pub(super) fn run(
         peak_bytes,
         log,
         parts: Vec::new(),
-    }
+    };
+    Leaf { report, outcome }
 }
 
 pub(super) struct Pass {
@@ -103,6 +143,7 @@ pub(super) struct Pass {
     tool: Option<String>,
     filterable: bool,
     pub peak_bytes: Option<u64>,
+    build: Build,
 }
 
 /// Judges one pass after its producers drained, while the target still owns its guard.
@@ -137,6 +178,10 @@ pub(super) fn judged(
         tool: driven.tool,
         filterable: driven.filterable,
         peak_bytes: finished.peak_bytes,
+        build: match evidence.selection {
+            Listing::Unbuilt(_) => Build::Failed,
+            _ => Build::Judged,
+        },
     }
 }
 

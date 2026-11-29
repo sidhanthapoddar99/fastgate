@@ -293,6 +293,9 @@ fn target_json(report: &Report, t: &TargetReport) -> Value {
 }
 
 fn part_json(report: &Report, t: &TargetReport, part: &PartReport) -> Value {
+    if let PartReport::NotRun { name, reason } = part {
+        return json!({"name": name, "status": part.status_name(), "cases": null, "reason": reason});
+    }
     let PartReport::Result {
         name,
         tool,

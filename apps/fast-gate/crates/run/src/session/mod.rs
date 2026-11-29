@@ -15,7 +15,7 @@ mod watchers;
 
 pub(crate) use fail_fast::Move;
 pub use fail_fast::{CaseOutcome, NativeStop, Phase, Stopped, TargetCompletion};
-pub use parts::PartReport;
+pub use parts::{PartReport, StopReason};
 
 use crate::case::CaseId;
 use crate::contract::Filter;
@@ -359,7 +359,7 @@ fn each_target(
                 fast_gate_config::RunKind::Parts(names) => {
                     parts::run(req, &t, names, watch, done, progress, &mut phase)
                 }
-                _ => target::run(req, &t, watch, progress, &mut phase),
+                _ => target::run(req, &t, watch, progress, &mut phase).report,
             },
         });
         if !matches!(phase, Phase::Running) {
@@ -384,12 +384,19 @@ fn spare_filter_misses(targets: &mut [TargetReport]) {
     if targets.iter().all(|t| t.filter_missed) {
         return;
     }
-    for t in targets.iter_mut().filter(|t| t.filter_missed) {
-        t.status = TargetStatus::NoTests;
-        for d in &mut t.diagnostics {
-            if d.code.id == code::FILTER_MATCHES_NOTHING.id {
-                d.severity = fast_gate_diag::Severity::Warning;
-            }
+    for t in targets {
+        spare_filter_miss(t);
+    }
+}
+
+fn spare_filter_miss(t: &mut TargetReport) {
+    if !t.filter_missed {
+        return;
+    }
+    t.status = TargetStatus::NoTests;
+    for d in &mut t.diagnostics {
+        if d.code.id == code::FILTER_MATCHES_NOTHING.id {
+            d.severity = fast_gate_diag::Severity::Warning;
         }
     }
 }

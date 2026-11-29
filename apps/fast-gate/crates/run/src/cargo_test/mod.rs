@@ -15,7 +15,7 @@ use crate::folder::Producer;
 use crate::process::Ended;
 use fast_gate_config::{CargoTest, RunKind};
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use trace::{Line, Program, Trace};
+use trace::{Line, Mode, Program, Trace};
 
 pub struct CargoTestRunner<'a>(&'a CargoTest);
 
@@ -75,7 +75,7 @@ impl CargoTestRunner<'_> {
         if listed.trace.built_failed() && !listed.ended.killed {
             let unbuilt =
                 Listing::Unbuilt(issue(ctx, &code::TARGET_FAILED, "Cargo's build failed"));
-            return Ok(listed.executed(ctx, unbuilt));
+            return Ok(listed.executed(ctx, unbuilt, None));
         }
         listed.check_discovery(ctx)?;
         if let Some(filter) = filter
@@ -87,20 +87,15 @@ impl CargoTestRunner<'_> {
             Some(Filter::Case(case)) => listed.trace.listed.get(case),
             _ => None,
         };
-        let mut primary = self.observe(ctx, Action::Run { filter, pick }, &mut |case| {
+        let primary = self.observe(ctx, Action::Run { filter, pick }, &mut |case| {
             sink.case(case)
         })?;
         let inventory = if primary.trace.built_failed() && !primary.ended.killed {
             Listing::Unbuilt(issue(ctx, &code::TARGET_FAILED, "Cargo's build failed"))
         } else {
-            if !primary.trace.matches_doctests(&listed.trace) {
-                primary.trace.fault.get_or_insert_with(|| {
-                    "Cargo did not account for the same rustdoc invocations it listed".into()
-                });
-            }
-            Listing::Cases(listed.trace.listed.into_keys().collect())
+            Listing::Cases(listed.trace.listed.keys().cloned().collect())
         };
-        Ok(primary.executed(ctx, inventory))
+        Ok(primary.executed(ctx, inventory, Some(&listed.trace)))
     }
 
     fn observe(
@@ -110,15 +105,21 @@ impl CargoTestRunner<'_> {
         result: &mut dyn FnMut(crate::CaseResult),
     ) -> fast_gate_diag::Result<Observation> {
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
-        let listing = matches!(action, Action::Discover);
-        let (harness, pick) = match action {
+        let (harness, pick, mode) = match action {
             Action::Discover => (
                 ["-Z", "unstable-options", "--format", "json", "--list"]
                     .map(String::from)
                     .to_vec(),
                 None,
+                Mode::Discover(self.0.run_ignored),
             ),
-            Action::Run { filter, pick } => (args::harness_args(self.0, ctx.width, filter), pick),
+            Action::Run { filter, pick } => (
+                args::harness_args(self.0, ctx.width, filter),
+                pick,
+                Mode::Run {
+                    pick: pick.cloned(),
+                },
+            ),
         };
         let argv = wrap::command(
             ctx,
@@ -127,15 +128,13 @@ impl CargoTestRunner<'_> {
             harness,
             pick,
         )?;
-        let mut trace = Trace::default();
+        let mut trace = Trace::new(mode);
         let ended =
-            ctx.launcher
-                .run(&argv, &[], ctx.target_cap(), &mut |line| match trace.read(
-                    line,
-                    listing,
-                    self.0.run_ignored,
-                    pick,
-                ) {
+            ctx.launcher.run(
+                &argv,
+                &[],
+                ctx.target_cap(),
+                &mut |line| match trace.read(line) {
                     Line::Log => true,
                     Line::Protocol => false,
                     Line::Case(case) => {
@@ -145,7 +144,8 @@ impl CargoTestRunner<'_> {
                         result(case);
                         false
                     }
-                })?;
+                },
+            )?;
         ctx.launcher.freeze()?;
         Ok(Observation { trace, ended })
     }
@@ -160,15 +160,14 @@ impl Observation {
             ctx,
             &code::NOT_RUN,
             self.trace
-                .fault
-                .as_deref()
+                .fault()
                 .unwrap_or("Cargo did not finish listing its tests"),
         )))
     }
 
     fn tool(&self, ctx: &RunCtx<'_>) -> ToolObservation {
-        match &self.trace.version {
-            Some(version) => ToolObservation::Read(version.clone()),
+        match self.trace.version() {
+            Some(version) => ToolObservation::Read(version.to_owned()),
             None => ToolObservation::Failed(issue(
                 ctx,
                 &code::CANNOT_START,
@@ -194,11 +193,17 @@ impl Observation {
         }
     }
 
-    fn executed(self, ctx: &RunCtx<'_>, inventory: Listing) -> Executed {
+    fn executed(self, ctx: &RunCtx<'_>, inventory: Listing, listed: Option<&Trace>) -> Executed {
         let tool = self.tool(ctx);
-        let fault = self.trace.fault.as_deref().or_else(|| {
-            (!self.trace.complete() && !self.trace.built_failed())
-                .then_some("Cargo did not finish every selected test harness")
+        let fault = self.trace.fault().or_else(|| {
+            if self.trace.built_failed() {
+                None
+            } else if listed.is_some_and(|listed| !self.trace.matches_doctests(listed)) {
+                Some("Cargo did not account for the same rustdoc invocations it listed")
+            } else {
+                (!self.trace.complete())
+                    .then_some("Cargo did not finish every selected test harness")
+            }
         });
         let faults = fault
             .map(|why| issue(ctx, &code::REPORT_DISAGREES, why))

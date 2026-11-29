@@ -1,5 +1,6 @@
 //! Checking libtest's announced inventory and closing counts.
 
+use super::Mode;
 use crate::Reported;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -35,17 +36,19 @@ pub(super) enum Output {
     Other,
 }
 
-pub(super) fn event(v: &Value, listing: bool) -> Result<Event, String> {
+pub(super) fn event(v: &Value, mode: &Mode) -> Result<Event, String> {
     use Event::*;
-    match (v["type"].as_str(), v["event"].as_str(), listing) {
-        (Some("suite"), Some("discovery"), true) => Ok(Open(Suite::List(BTreeSet::new()))),
-        (Some("suite"), Some("completed"), true) => Ok(Close),
-        (Some("suite"), Some("started"), false) => Ok(Open(Suite::Run {
+    match (v["type"].as_str(), v["event"].as_str(), mode) {
+        (Some("suite"), Some("discovery"), Mode::Discover(_)) => {
+            Ok(Open(Suite::List(BTreeSet::new())))
+        }
+        (Some("suite"), Some("completed"), Mode::Discover(_)) => Ok(Close),
+        (Some("suite"), Some("started"), Mode::Run { .. }) => Ok(Open(Suite::Run {
             expected: count(v, "test_count")?,
             started: BTreeSet::new(),
             counts: Counts::default(),
         })),
-        (Some("suite"), Some("ok" | "failed"), false) => Ok(Close),
+        (Some("suite"), Some("ok" | "failed"), Mode::Run { .. }) => Ok(Close),
         (Some("test"), Some(_), _) => Ok(Output),
         (Some("suite" | "bench" | "test"), _, _) => {
             Err("libtest reported an unsupported event".into())
