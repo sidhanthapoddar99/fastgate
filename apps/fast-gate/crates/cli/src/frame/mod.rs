@@ -30,10 +30,19 @@ pub fn main() -> std::process::ExitCode {
         let code = fast_gate_queue::launch::launcher(&args[2..]);
         return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
-    let run_worker = args.get(1).is_some_and(|arg| arg == "__run");
-    if run_worker {
-        args.remove(1);
-    }
+    let run_worker = if args.get(1).is_some_and(|arg| arg == "__run") {
+        let Some(targets) = args
+            .get(2)
+            .and_then(|s| s.to_str())
+            .and_then(|s| serde_json::from_str(s).ok())
+        else {
+            return std::process::ExitCode::from(3);
+        };
+        args.drain(1..3);
+        Some(targets)
+    } else {
+        None
+    };
     panic::set_json(wants_json(&args));
     panic::install();
     let (printed, panics) = panic::guard(|| invoke(&args, run_worker));
@@ -54,7 +63,7 @@ fn wants_json(args: &[OsString]) -> bool {
         .any(|a| a == "--json")
 }
 
-fn invoke(args: &[OsString], run_worker: bool) -> Printed {
+fn invoke(args: &[OsString], run_worker: Option<Vec<String>>) -> Printed {
     let root = tree::tree();
     let words: Vec<String> = args
         .iter()
@@ -73,7 +82,12 @@ fn invoke(args: &[OsString], run_worker: bool) -> Printed {
     }
 }
 
-fn dispatch(root: &clap::Command, m: &ArgMatches, json: bool, run_worker: bool) -> Printed {
+fn dispatch(
+    root: &clap::Command,
+    m: &ArgMatches,
+    json: bool,
+    run_worker: Option<Vec<String>>,
+) -> Printed {
     let Some((name, sub)) = m.subcommand() else {
         return bare(root, json);
     };

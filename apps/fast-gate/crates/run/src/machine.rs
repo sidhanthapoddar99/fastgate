@@ -23,13 +23,19 @@ pub trait Machine {
     fn reserve(&self, need: &Need) -> fast_gate_diag::Result<Box<dyn Share>>;
 }
 
-/// A held share. Dropping it gives the share back, so the run drops it only after its process
-/// trees retired.
+/// Checks whether the queue can still start work for a held share.
+pub type WorkCheck = std::rc::Rc<dyn Fn() -> fast_gate_diag::Result<()>>;
+
+/// A held share. The run drops it only after its process trees retire.
 pub trait Share {
     /// How many test processes the run may start at once.
     fn width(&self) -> u32;
     /// The queue that granted the share, or `none`.
     fn queue(&self) -> &str;
+    /// The memory check to make before each producer or prepare command is started.
+    fn work_check(&self) -> Option<WorkCheck> {
+        None
+    }
     /// The cgroup the queue owns around the runner and all of its producer slices.
     fn slice(&self) -> Option<&std::path::Path> {
         None

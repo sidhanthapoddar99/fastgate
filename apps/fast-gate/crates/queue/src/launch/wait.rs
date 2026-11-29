@@ -31,19 +31,24 @@ impl Started {
     /// reads what the slice measured. A run whose end cannot be told, or whose slice still holds a
     /// process, is FG8011, exit 3: its lease stays for as long as that is so.
     pub fn wait(self) -> fast_gate_diag::Result<Finished> {
-        self.wait_with(|| false)
+        self.wait_with(|| false, |_| {})
     }
 
     /// Waits through a caller's terminal interrupt, asking the launcher to retire its tree.
-    pub fn wait_interruptible(
+    pub fn wait_observed(
         self,
         interrupt: &super::Interrupt,
+        observe: impl FnMut(&std::path::Path),
     ) -> fast_gate_diag::Result<Finished> {
-        self.wait_with(|| interrupt.requested())
+        self.wait_with(|| interrupt.requested(), observe)
     }
 
-    fn wait_with(mut self, interrupted: impl Fn() -> bool) -> fast_gate_diag::Result<Finished> {
-        let (status, peak) = match self.poll(interrupted) {
+    fn wait_with(
+        mut self,
+        interrupted: impl Fn() -> bool,
+        observe: impl FnMut(&std::path::Path),
+    ) -> fast_gate_diag::Result<Finished> {
+        let (status, peak) = match self.poll(interrupted, observe) {
             Ok(ended) => ended,
             Err(d) => {
                 let _ = std::thread::Builder::new().spawn(move || self.child.wait());
@@ -67,7 +72,7 @@ impl Started {
             let _ = std::fs::remove_dir_all(machine::group::witness_dir(&self.ack));
         }
         let measured = used
-            .filter(|_| matches!(ended, Ended::Exited(_)))
+            .filter(|_| matches!(ended, Ended::Exited(_) | Ended::Retired(_)))
             .and_then(|u| Some((u, peak_of(peak)?)))
             .map(|(u, peak)| Measured {
                 at_ms: now_ms(),
@@ -94,6 +99,7 @@ impl Started {
     fn poll(
         &mut self,
         interrupted: impl Fn() -> bool,
+        mut observe: impl FnMut(&std::path::Path),
     ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>)> {
         const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
@@ -106,8 +112,12 @@ impl Started {
                 self.store
                     .mark_cancel(&self.registration.run, Some(self.registration.seq))?;
             }
-            if let Some(used) = self.slice.as_ref().and_then(|s| machine::usage(&s.dir())) {
-                peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
+            if let Some(slice) = &self.slice {
+                let dir = slice.dir();
+                observe(&dir);
+                if let Some(used) = machine::usage(&dir) {
+                    peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
+                }
             }
             if machine::procs::exited_within(&pidfd, POLL).map_err(|why| self.unknown(&why))? {
                 let status = self

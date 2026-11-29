@@ -35,6 +35,7 @@ pub fn run_needed(
     run: &Run,
     done: &mut Done,
     slice: Option<&OwnedSlice>,
+    share: &dyn crate::machine::Share,
 ) -> Option<(String, Option<String>)> {
     for name in &run.needs {
         if let Some(prev) = done.reports.iter().find(|s| &s.name == name) {
@@ -44,7 +45,7 @@ pub fn run_needed(
             continue;
         }
         let index = FIRST_STEP_SLICE + done.reports.len();
-        let report = one(req, name, slice.map(|s| s.target(index)));
+        let report = one(req, name, slice.map(|s| s.target(index)), share);
         let failed = (!report.passed).then(|| (name.clone(), report.why.clone()));
         done.reports.push(report);
         if failed.is_some() {
@@ -56,7 +57,12 @@ pub fn run_needed(
 
 /// Runs one step, judged as a whole command by the same judge as every target: it passes only
 /// when it exits 0 inside its limit, its tree ends by itself and no fault was met.
-fn one(req: &Request<'_>, name: &str, slice: Option<crate::process::scope::Slice>) -> StepReport {
+fn one(
+    req: &Request<'_>,
+    name: &str,
+    slice: Option<crate::process::scope::Slice>,
+    share: &dyn crate::machine::Share,
+) -> StepReport {
     let log = log_of(req, name);
     let failed = |log: PathBuf, why: String| StepReport {
         name: name.to_owned(),
@@ -69,7 +75,9 @@ fn one(req: &Request<'_>, name: &str, slice: Option<crate::process::scope::Slice
         return failed(log, format!("the config has no step `{name}`"));
     };
     let launcher = match Launcher::new(req.root, &step.wrap, &step.env, &log, slice) {
-        Ok(l) => l.with_redactor(super::run_redactor(req.config, req.filter)),
+        Ok(l) => l
+            .with_redactor(super::run_redactor(req.config, req.filter))
+            .with_work_check(share.work_check()),
         Err(d) => return failed(log, d.cause.clone()),
     };
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
@@ -96,7 +104,7 @@ fn one(req: &Request<'_>, name: &str, slice: Option<crate::process::scope::Slice
         passed: verdict.status == TargetStatus::Passed,
         wall,
         log,
-        why: None,
+        why: ended.err().map(|d| launcher.redact(&d.cause)),
     }
 }
 

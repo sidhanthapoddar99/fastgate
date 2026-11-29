@@ -149,6 +149,17 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let guard = Guard::from_env()?;
     let loaded = selection::load(m)?;
     let picked = runview::pick(&loaded, m)?;
+    if ctx
+        .run_worker
+        .as_ref()
+        .is_some_and(|targets| *targets != picked.targets)
+    {
+        return Err(Diagnostic::error(
+            &code::CANNOT_START,
+            "selected targets changed while the run waited",
+        )
+        .into());
+    }
     let filter = filter_of(m);
     let quiet = m.get_flag("quiet");
     let (home, project) = runview::home_and_project(&loaded)?;
@@ -158,7 +169,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         let (queue, warnings) = super::queue::open_for(&home)?;
         match queue.enclosing()? {
             Some(lease) => {
-                if ctx.run_worker {
+                if ctx.run_worker.is_some() {
                     run_id = lease.run().to_string();
                 }
                 Some(machine::Reserved::new(lease, guard)?)

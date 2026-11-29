@@ -152,7 +152,7 @@ pub fn run(
     let mut done = steps::Done::default();
     let mut targets = each_target(
         req,
-        share.width(),
+        share.as_ref(),
         slice.as_ref(),
         &watch,
         &mut done,
@@ -305,7 +305,7 @@ impl Drop for OwnedSlice {
 /// target's report, so every other target still runs.
 fn each_target(
     req: &Request<'_>,
-    width: u32,
+    share: &dyn Share,
     slice: Option<&OwnedSlice>,
     watch: &LoadWatch,
     done: &mut steps::Done,
@@ -321,10 +321,10 @@ fn each_target(
             name,
             run,
             index,
-            width,
+            share,
             slice,
         };
-        targets.push(match steps::run_needed(req, run, done, slice) {
+        targets.push(match steps::run_needed(req, run, done, slice, share) {
             Some((step, why)) => steps::blocked(req, name, &step, why.as_deref()),
             None => target::run(req, &t, watch, progress),
         });

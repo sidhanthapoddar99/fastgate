@@ -42,6 +42,7 @@ impl Reserved {
 struct ShareOf {
     width: u32,
     slice: Option<PathBuf>,
+    work_check: fast_gate_run::machine::WorkCheck,
 }
 
 impl Machine for Reserved {
@@ -49,6 +50,7 @@ impl Machine for Reserved {
         Ok(Box::new(ShareOf {
             width: self.lease.threads().min(need.threads),
             slice: self.slice.clone(),
+            work_check: std::rc::Rc::new(self.lease.work_check()),
         }))
     }
 }
@@ -60,6 +62,10 @@ impl Share for ShareOf {
 
     fn queue(&self) -> &str {
         "machine"
+    }
+
+    fn work_check(&self) -> Option<fast_gate_run::machine::WorkCheck> {
+        Some(self.work_check.clone())
     }
 
     fn slice(&self) -> Option<&Path> {
@@ -82,7 +88,7 @@ pub(super) fn launch(
     mut warnings: Vec<Diagnostic>,
     work: Work<'_>,
 ) -> Result<Outcome, Failure> {
-    if ctx.run_worker {
+    if ctx.run_worker.is_some() {
         return Err(unleased());
     }
     let mut request = request(queue, &work)?;
@@ -96,8 +102,10 @@ pub(super) fn launch(
         .admit(request, Wait::yes(), &mut |_| {})
         .map_err(queue_fault)?;
     let output = tempfile::tempfile_in(home.root()).map_err(output_fault)?;
-    let finished = supervised(ctx, &mut lease, &output)?;
-    if let Some(measured) = finished.0.measured
+    let mut peaks = vec![None; work.picked.targets.len()];
+    let finished = supervised(ctx, &mut lease, &output, &work, &mut peaks)?;
+    if matches!(finished.0.ended, Ended::Exited(_))
+        && let Some(measured) = finished.0.measured
         && let Err(d) = queue.store.record_run(&project, &target, class, measured)
     {
         warnings.push(Diagnostic {
@@ -105,7 +113,13 @@ pub(super) fn launch(
             ..*d
         });
     }
-    finish(ctx, output, finished, warnings)
+    finish(
+        ctx,
+        output,
+        finished,
+        warnings,
+        work.picked.targets.iter().zip(peaks),
+    )
 }
 
 fn request(queue: &Queue, work: &Work<'_>) -> Result<Request, Failure> {
@@ -154,10 +168,13 @@ fn supervised(
     ctx: &Ctx<'_>,
     lease: &mut Lease,
     output: &File,
+    work: &Work<'_>,
+    peaks: &mut [Option<u64>],
 ) -> Result<(fast_gate_queue::Finished, bool), Failure> {
     let exe = std::env::current_exe().map_err(output_fault)?;
+    let selected = serde_json::to_string(&work.picked.targets).map_err(output_fault)?;
     let args: Vec<_> = std::iter::once(exe.into_os_string())
-        .chain([std::ffi::OsString::from("__run")])
+        .chain(["__run".into(), selected.into()])
         .chain(std::env::args_os().skip(1))
         .collect();
     let out = output.try_clone().map_err(output_fault)?;
@@ -173,18 +190,32 @@ fn supervised(
             Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
         );
     };
-    let finished = started.wait_interruptible(&interrupt)?;
+    let finished = started.wait_observed(&interrupt, |slice| {
+        for (index, peak) in peaks.iter_mut().enumerate() {
+            let reading =
+                fast_gate_run::process::scope::leased_target_peak(slice, work.run_id, index);
+            *peak = (*peak).max(reading);
+        }
+    })?;
     Ok((finished, interrupt.requested()))
 }
 
-fn finish(
+fn finish<'a>(
     ctx: &Ctx<'_>,
     mut file: File,
     (finished, interrupted): (fast_gate_queue::Finished, bool),
     warnings: Vec<Diagnostic>,
+    peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
 ) -> Result<Outcome, Failure> {
     let exit = match finished.ended {
-        Ended::Retired(why) => return Err(Diagnostic::error(&code::FLOOR_BROKEN, why).into()),
+        Ended::Retired(why) => {
+            let mut d = Diagnostic::error(&code::FLOOR_BROKEN, why);
+            for (target, peak) in peaks {
+                let peak = peak.map_or_else(|| "unmeasured".to_owned(), fast_gate_queue::bytes);
+                d.notes.push(format!("target {target} peak {peak}"));
+            }
+            return Err(d.into());
+        }
         Ended::NotRun(why) => return Err(fault(why)),
         Ended::Cancelled(_) if interrupted => 130,
         Ended::Cancelled(_) => {

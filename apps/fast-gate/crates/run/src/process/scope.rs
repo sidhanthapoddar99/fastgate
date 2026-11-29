@@ -261,6 +261,17 @@ pub fn run_slice_name(run: &str) -> String {
     format!("fastgate_{}.slice", clean(run))
 }
 
+/// Reads a target's kernel peak while its slice still belongs to this leased run.
+pub fn leased_target_peak(lease: &Path, run_id: &str, index: usize) -> Option<u64> {
+    let parent = lease.file_name()?.to_str()?.strip_suffix(".slice")?;
+    let run = run_slice_name(run_id);
+    let name = format!("{parent}-{}", run.strip_suffix(".slice")?);
+    let target = lease
+        .join(format!("{name}.slice"))
+        .join(format!("{name}-{index}.slice"));
+    read_number(&target.join("memory.peak"))
+}
+
 pub(crate) fn recover(run: &str, name: &str) -> Result<(), String> {
     let own = run_slice_name(run);
     let manager = manager::manager_dir()?;

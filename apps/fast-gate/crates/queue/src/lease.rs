@@ -106,6 +106,21 @@ impl Lease {
         Ok(record.slice_dir)
     }
 
+    /// A reusable check for starting another producer under this verified lease.
+    pub fn work_check(&self) -> impl Fn() -> fast_gate_diag::Result<()> + use<> {
+        let store = self.store.clone();
+        let registration = self.record.ticket.registration();
+        let watch = crate::launch::Watch {
+            floor: self.record.kept.map_or(0, |kept| kept.floor),
+            meminfo: crate::machine::MEMINFO.into(),
+        };
+        move || {
+            let _admission = store.admission()?;
+            store.registered_launch(&registration)?;
+            store.memory_allows_start(&registration, &watch)
+        }
+    }
+
     pub fn record(&self) -> &model::Lease {
         &self.record
     }

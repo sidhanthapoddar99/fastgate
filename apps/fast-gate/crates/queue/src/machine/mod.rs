@@ -67,7 +67,7 @@ pub fn probe() -> fast_gate_diag::Result<Machine> {
         load1: parse::load1(&loadavg)
             .ok_or_else(|| unreadable(Path::new(LOADAVG), "no load average"))?,
         busy_threads: 0.0,
-        memory_full10: pressure(Path::new("/proc/pressure/memory"), "full")?,
+        memory_full10: memory_pressure()?,
     })
 }
 
@@ -95,6 +95,10 @@ pub fn own_threads() -> fast_gate_diag::Result<u32> {
 pub fn cpu_ticks() -> fast_gate_diag::Result<CpuTicks> {
     let text = read(Path::new(STAT))?;
     parse::cpu_stat(&text).ok_or_else(|| unreadable(Path::new(STAT), "no `cpu` line with 8 fields"))
+}
+
+pub(crate) fn memory_pressure() -> fast_gate_diag::Result<Option<f64>> {
+    pressure(Path::new("/proc/pressure/memory"), "full")
 }
 
 /// A pressure reading, or `None` on a kernel built without pressure accounting. A file that is

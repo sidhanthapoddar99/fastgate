@@ -59,6 +59,7 @@ pub struct Launcher {
     /// What went wrong while the target's children ran that their ends do not show, such as a
     /// child not seen inside its guard or a log line that could not be written.
     faults: Mutex<Vec<Diagnostic>>,
+    work_check: Option<crate::machine::WorkCheck>,
     /// A log write failed, so the log the output points at is not whole.
     log_failed: AtomicBool,
     /// The children that exited, not yet reaped.
@@ -120,6 +121,7 @@ impl Launcher {
             starts: AtomicU32::new(0),
             launched: AtomicBool::new(false),
             faults: Mutex::new(Vec::new()),
+            work_check: None,
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
         })
@@ -127,6 +129,11 @@ impl Launcher {
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
         self.redactor = redactor;
+        self
+    }
+
+    pub fn with_work_check(mut self, check: Option<crate::machine::WorkCheck>) -> Self {
+        self.work_check = check;
         self
     }
 
@@ -435,6 +442,9 @@ impl Launcher {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
+        if let Some(check) = &self.work_check {
+            check()?;
+        }
         owned::launch(|| cmd.spawn()).map_err(|e| start_error(&full[0], &e))
     }
 

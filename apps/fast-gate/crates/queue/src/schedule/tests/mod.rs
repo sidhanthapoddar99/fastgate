@@ -74,6 +74,7 @@ fn live(t: Ticket, threads: u32) -> Live {
                 threads,
                 memory,
                 at_ms: 0,
+                order: None,
             },
             kept: None,
         },

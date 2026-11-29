@@ -2,7 +2,7 @@
 //! running one is retired when it falls below, or cannot be read, so the machine never runs out of
 //! memory under work fast-gate started.
 
-use crate::machine::parse;
+use crate::machine::{self, parse};
 use std::path::PathBuf;
 
 /// What a run's starter watches while the run's command runs.
@@ -14,28 +14,42 @@ pub struct Watch {
     pub meminfo: PathBuf,
 }
 
+pub(crate) struct Reading {
+    pub(crate) available: u64,
+    pub(crate) full10: Option<f64>,
+}
+
+impl Reading {
+    pub(crate) fn breach(&self, floor: u64) -> Option<String> {
+        (self.available < floor).then(|| {
+            let pressure = self
+                .full10
+                .map_or_else(String::new, |p| format!(" (memory PSI full avg10 {p:.2}%)"));
+            format!(
+                "available memory fell to {}, below the floor of {}{pressure}",
+                crate::bytes(self.available),
+                crate::bytes(floor)
+            )
+        })
+    }
+}
+
 impl Watch {
-    /// Why the run must stop now, or `None` while the floor holds.
-    pub fn breached(&self) -> Option<String> {
+    pub(crate) fn sample(&self) -> Result<Reading, String> {
         let file = self.meminfo.display();
-        let text = match crate::bounded_io::text(&self.meminfo) {
-            Ok(text) => text,
-            Err(e) => {
-                return Some(format!(
-                    "available memory could not be read from {file}: {e}"
-                ));
-            }
-        };
-        match parse::meminfo(&text, "MemAvailable") {
-            None => Some(format!(
-                "available memory could not be read: {file} has no `MemAvailable`"
-            )),
-            Some(a) if a < self.floor => Some(format!(
-                "available memory fell to {}, below the floor of {}",
-                crate::bytes(a),
-                crate::bytes(self.floor)
-            )),
-            Some(_) => None,
+        let text = crate::bounded_io::text(&self.meminfo)
+            .map_err(|e| format!("available memory could not be read from {file}: {e}"))?;
+        let available = parse::meminfo(&text, "MemAvailable").ok_or_else(|| {
+            format!("available memory could not be read: {file} has no `MemAvailable`")
+        })?;
+        let full10 = machine::memory_pressure().map_err(|d| d.cause)?;
+        Ok(Reading { available, full10 })
+    }
+
+    pub(crate) fn breached(&self) -> Option<String> {
+        match self.sample() {
+            Ok(reading) => reading.breach(self.floor),
+            Err(why) => Some(why),
         }
     }
 }

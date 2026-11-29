@@ -144,7 +144,7 @@ impl Call {
             ack,
             cancel: cancel.into(),
             registration,
-            watch: (floor > 0).then(|| Watch {
+            watch: (meminfo != "-").then(|| Watch {
                 floor,
                 meminfo: meminfo.into(),
             }),
@@ -257,6 +257,11 @@ impl Call {
             || asked.load(Ordering::Relaxed)
         {
             return Ok(None);
+        }
+        if let Some(watch) = &self.watch {
+            store
+                .memory_allows_start(&self.registration, watch)
+                .map_err(|d| d.cause)?;
         }
         self.tree.confirm()?;
         if self.tree == Tree::Child {

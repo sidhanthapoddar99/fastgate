@@ -404,6 +404,7 @@ mod tests {
                 threads,
                 memory,
                 at_ms: 0,
+                order: None,
             },
             kept: None,
         }

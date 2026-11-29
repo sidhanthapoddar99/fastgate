@@ -23,7 +23,7 @@ pub struct In<'a> {
     pub name: &'a str,
     pub run: &'a Run,
     pub index: usize,
-    pub width: u32,
+    pub share: &'a dyn crate::machine::Share,
     pub slice: Option<&'a OwnedSlice>,
 }
 
@@ -47,7 +47,7 @@ pub fn run(
         run: t.run,
         folder: &folder,
         scratch: req.scratch,
-        width: t.width,
+        width: t.share.width(),
         priorities: req.priorities.get(t.name).unwrap_or(&none),
         launcher: &launcher,
     };
@@ -106,7 +106,8 @@ fn launcher(
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
     let slice = t.slice.map(|s| s.target(t.index));
     let launcher = Launcher::new(req.root, &t.run.wrap, &t.run.env, log, slice)?
-        .with_redactor(super::run_redactor(req.config, req.filter));
+        .with_redactor(super::run_redactor(req.config, req.filter))
+        .with_work_check(t.share.work_check());
     Ok((folder, launcher))
 }
 

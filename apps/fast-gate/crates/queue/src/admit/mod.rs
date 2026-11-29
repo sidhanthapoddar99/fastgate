@@ -415,6 +415,7 @@ impl Queue {
                 threads,
                 memory,
                 at_ms: now_ms(),
+                order: Some(self.store.next_seq(admission)?),
             },
             kept: ticket_kept,
         };
