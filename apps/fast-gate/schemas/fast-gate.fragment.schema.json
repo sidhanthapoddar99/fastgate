@@ -41,7 +41,13 @@
           "type": "array"
         }
       },
-      "type": "object"
+      "type": "object",
+      "not": {
+        "required": [
+          "reaches",
+          "selects"
+        ]
+      }
     },
     "ProjectSection": {
       "additionalProperties": false,

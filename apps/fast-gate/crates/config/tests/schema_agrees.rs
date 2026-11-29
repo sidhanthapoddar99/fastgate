@@ -50,6 +50,14 @@ fn the_project_schema_and_the_loader_agree() {
             "[target.t]\nrunner = \"command\"\ncommand = []\n".to_owned(),
             false,
         ),
+        (
+            "[target.t]\nrunner = \"command\"\ncommand = [\"\"]\n".to_owned(),
+            false,
+        ),
+        (
+            "[target.t]\nrunner = \"command\"\ncommand = [\"x\", \"\"]\n".to_owned(),
+            true,
+        ),
         ("[target.t]\nrunner = \"command\"\n".to_owned(), false),
         (
             "[target.-t]\nrunner = \"command\"\ncommand = [\"x\"]\n".to_owned(),
@@ -92,6 +100,16 @@ fn the_fragment_schema_and_the_loader_agree_on_a_part() {
         ("[target.t]\nrunner = \"shell\"\n", false),
         ("[target.t]\nselection = \"sometimes\"\n", false),
         ("[target.t]\nselection = \"opt-in\"\n", true),
+        ("[group.g]\nreaches = []\n", true),
+        ("[group.g]\nreaches = []\nselects = []\n", false),
+        (
+            "[target.u]\nrunner = \"command\"\ncommand = [\"\"]\n",
+            false,
+        ),
+        (
+            "[target.u]\nrunner = \"command\"\ncommand = [\"u\"]\n",
+            true,
+        ),
     ];
     for (part, ok) in cases {
         assert_eq!(valid(&fragment, part), ok, "schema on:\n{part}");

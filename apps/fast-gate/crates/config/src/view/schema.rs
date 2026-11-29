@@ -34,18 +34,33 @@ pub fn fragment() -> Value {
                 && let Some(def) = def.as_object_mut()
             {
                 def.remove("required");
-                // A `oneOf` of required keys goes; a `oneOf` of allowed values stays.
-                if def
-                    .get("oneOf")
-                    .and_then(Value::as_array)
-                    .is_some_and(|alts| alts.iter().all(|a| a.get("required").is_some()))
-                {
-                    def.remove("oneOf");
-                }
+                at_most_one(def);
             }
         }
     }
     v
+}
+
+/// A `oneOf` of required keys says "exactly one of these". A part may leave all of them to
+/// another file, but merging never removes a key, so it still may not set two: the `oneOf`
+/// becomes "not all of these". A `oneOf` of allowed values stays.
+fn at_most_one(def: &mut serde_json::Map<String, Value>) {
+    let Some(alts) = def.get("oneOf").and_then(Value::as_array) else {
+        return;
+    };
+    let keys: Option<Vec<Value>> = alts
+        .iter()
+        .map(
+            |a| match a.get("required").and_then(Value::as_array)?.as_slice() {
+                [key] => Some(key.clone()),
+                _ => None,
+            },
+        )
+        .collect();
+    if let Some(keys) = keys {
+        def.remove("oneOf");
+        def.insert("not".into(), serde_json::json!({ "required": keys }));
+    }
 }
 
 /// The schema of the global `config.toml`.
