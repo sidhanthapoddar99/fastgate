@@ -311,3 +311,28 @@ fn a_check_follow_chain_uses_the_path_that_reached_its_first_target() {
     assert_eq!(names(&plan), ["types"]);
     assert_eq!(plan.run[0].reasons[0].path.as_deref(), Some("src/a"));
 }
+
+#[test]
+fn a_follower_cycle_needs_a_reachable_anchor() {
+    let make = || {
+        M::new()
+            .target("web")
+            .unit(
+                "style",
+                Rung::Lint,
+                SelectionKind::Affected,
+                &["types", "web"],
+            )
+            .unit("types", Rung::Lint, SelectionKind::Affected, &["style"])
+    };
+    let faults = make().faults();
+    assert_eq!(faults.len(), 2);
+    assert!(
+        faults
+            .iter()
+            .all(|fault| fault.code.id == "FG9009" && fault.cause.contains("no reachable trigger"))
+    );
+    let anchored = make().owner(&["src/**"], "web").compile();
+    let got = for_rung(&anchored, plan(&anchored, &["src/a"]), Rung::Lint).expect("anchored plan");
+    assert_eq!(names(&got), ["style", "types"]);
+}

@@ -97,7 +97,10 @@ fn check_triggers(
     triggers
 }
 
-fn propagate(model: &crate::Model, triggers: &mut BTreeMap<String, BTreeSet<String>>) {
+pub(crate) fn propagate<T: Clone + Ord>(
+    model: &crate::Model,
+    triggers: &mut BTreeMap<String, BTreeSet<T>>,
+) {
     let mut followers = BTreeMap::<&str, Vec<&str>>::new();
     for (name, target) in model
         .targets

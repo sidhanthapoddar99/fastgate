@@ -5,9 +5,11 @@
 
 use crate::model::{GroupEdges, Model, Name, RuleAction, Rung, SelectionKind, Target};
 use fast_gate_diag::{Diagnostic, Location, codes};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn check(model: &Model, faults: &mut Vec<Diagnostic>) {
     named_units(model, faults);
+    check_cycles(model, faults);
     for (name, t) in &model.targets {
         target_shape(model, name, t, faults);
     }
@@ -15,6 +17,71 @@ pub(crate) fn check(model: &Model, faults: &mut Vec<Diagnostic>) {
 
 fn fault(why: String, at: &Location) -> Diagnostic {
     Diagnostic::error(&codes::lint::CHECK_UNIT_SHAPE, why).at(at.clone())
+}
+
+fn check_cycles(model: &Model, faults: &mut Vec<Diagnostic>) {
+    let mut triggers = anchor_names(model);
+    crate::rung::propagate(model, &mut triggers);
+    for (name, target) in &model.targets {
+        if target.rung != Rung::Test && !triggers.contains_key(name) && follows_itself(model, name)
+        {
+            faults.push(fault(
+                format!("`{name}` is in a check follower cycle with no reachable trigger"),
+                &target.source,
+            ));
+        }
+    }
+}
+
+fn anchor_names(model: &Model) -> BTreeMap<String, BTreeSet<()>> {
+    let mut names = BTreeMap::new();
+    let mut mark = |name: String| {
+        names.insert(name, BTreeSet::from([()]));
+    };
+    for (name, _) in model.targets.iter().filter(|(_, t)| !t.reads.is_empty()) {
+        mark(name.clone());
+    }
+    let owners = model
+        .rules
+        .iter()
+        .filter_map(|rule| match &rule.action {
+            RuleAction::Owner(name) => Some(name),
+            RuleAction::Ignore => None,
+        })
+        .collect::<BTreeSet<_>>();
+    for owner in owners {
+        let reached = crate::reach::reach(model, owner);
+        for name in reached
+            .followed
+            .into_keys()
+            .chain(reached.direct.into_keys())
+            .chain(reached.named)
+        {
+            mark(name);
+        }
+    }
+    names
+}
+
+fn follows_itself(model: &Model, name: &str) -> bool {
+    let mut pending = vec![&model.targets[name]];
+    let mut seen = BTreeSet::new();
+    while let Some(unit) = pending.pop() {
+        for edge in &unit.follows {
+            if edge.name == name {
+                return true;
+            }
+            if seen.insert(&edge.name)
+                && let Some(target) = model
+                    .targets
+                    .get(&edge.name)
+                    .filter(|t| t.rung != Rung::Test)
+            {
+                pending.push(target);
+            }
+        }
+    }
+    false
 }
 
 /// A check unit that a rule makes an owner, or that a `reaches` or `selects` names, either of which
