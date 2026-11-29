@@ -9,7 +9,7 @@ mod layers;
 pub mod process;
 
 pub use discover::find;
-use layers::{global_layer, project_layers};
+use layers::{Found, global_layer, project_layers};
 
 use crate::build::check;
 use crate::build::read::read_project;
@@ -104,10 +104,11 @@ pub struct Loaded {
 /// Loads the project config. On failure, every diagnostic found, warnings included.
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     let (root, file) = find(&options.find).map_err(|d| vec![d])?;
-    let mut warnings = Vec::new();
-    let layers = gather(options, &root, &file, &mut warnings)?;
-    let (tree, project, config) =
-        check_and_resolve(&layers).map_err(|faults| with_warnings(faults, &warnings))?;
+    let mut found = Found::default();
+    let layers = gather(options, &root, &file, &mut found);
+    let warnings = found.warnings;
+    let (tree, project, config) = check_and_resolve(&layers, found.faults)
+        .map_err(|faults| with_warnings(faults, &warnings))?;
     Ok(Loaded {
         root,
         file,
@@ -120,54 +121,64 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
 }
 
 /// Every layer that sets something, lowest first.
-fn gather(
-    options: &LoadOptions,
-    root: &Path,
-    file: &Path,
-    warnings: &mut Vec<Diagnostic>,
-) -> Result<Vec<Layer>, Vec<Diagnostic>> {
+fn gather(options: &LoadOptions, root: &Path, file: &Path, found: &mut Found) -> Vec<Layer> {
     let mut layers = Vec::new();
     if let Some(home) = &options.home {
-        layers.extend(global_layer(&home.join(GLOBAL_FILE))?);
+        layers.extend(global_layer(&home.join(GLOBAL_FILE), found));
     }
-    layers.extend(project_layers(root, file, warnings)?);
+    layers.extend(project_layers(root, file, found));
     layers.push(Layer {
         kind: LayerKind::Env,
         file: None,
         tree: env_layer(&options.env),
     });
-    layers.push(Layer {
-        kind: LayerKind::Flags,
-        file: None,
-        tree: flag_layer(&options.flags).map_err(|d| vec![d])?,
-    });
+    match flag_layer(&options.flags) {
+        Ok(tree) => layers.push(Layer {
+            kind: LayerKind::Flags,
+            file: None,
+            tree,
+        }),
+        Err(d) => found.faults.push(d),
+    }
     layers.retain(|l| !is_empty(&l.tree));
-    Ok(layers)
+    layers
 }
 
 /// Checks each layer on its own, so an override never hides a bad value below it, then reads
-/// the merged tree for what only the whole shows: required keys and names. A faulty entry is
-/// left out of the read, so resolving it would report false faults; only a clean read is
-/// resolved. Every fault comes back once.
-fn check_and_resolve(layers: &[Layer]) -> Result<(Node, ProjectFile, Config), Vec<Diagnostic>> {
-    let mut faults: Vec<Diagnostic> = layers.iter().flat_map(check_layer).collect();
+/// the merged tree and resolves it for what only the whole shows: required keys, rule actions,
+/// group edges and names. Every check runs on what read cleanly, so one fault never hides
+/// another; a fault the whole shows about a key that already has a fault is left out, because
+/// it follows from that fault. Every fault comes back once.
+fn check_and_resolve(
+    layers: &[Layer],
+    mut faults: Vec<Diagnostic>,
+) -> Result<(Node, ProjectFile, Config), Vec<Diagnostic>> {
+    add_new(&mut faults, layers.iter().flat_map(check_layer).collect());
     let tree = stack(layers, &mut faults);
     let sink = Sink::default();
     let project = read_project(&tree, &sink);
-    let read_faults = sink.into_diagnostics();
-    let resolved = if read_faults.is_empty() {
-        resolve(&project)
-    } else {
-        Err(read_faults)
-    };
-    match resolved {
+    add_new(&mut faults, sink.into_diagnostics());
+    match resolve(&project) {
         Ok(config) if faults.is_empty() => Ok((tree, project, config)),
         Ok(_) => Err(faults),
         Err(more) => {
-            add_new(&mut faults, more);
+            let fresh = more.into_iter().filter(|d| !follows(d, &faults)).collect();
+            add_new(&mut faults, fresh);
             Err(faults)
         }
     }
+}
+
+/// Whether `d` is about a key that, or whose parent, already has a fault.
+fn follows(d: &Diagnostic, faults: &[Diagnostic]) -> bool {
+    let key_of = |d: &Diagnostic| d.location.as_ref().and_then(|l| l.key.clone());
+    let Some(key) = key_of(d) else {
+        return false;
+    };
+    faults
+        .iter()
+        .filter_map(key_of)
+        .any(|f| key == f || key.starts_with(&format!("{f}.")) || key.starts_with(&format!("{f}[")))
 }
 
 fn check_layer(layer: &Layer) -> Vec<Diagnostic> {

@@ -12,15 +12,18 @@ use globset::{GlobBuilder, GlobMatcher};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
-/// The included files, absolute, sorted by their path under the root, with warnings for globs
-/// that match nothing. Any error stops the load, because a missing part changes the config.
+/// The included files that can be read, absolute, sorted by their path under the root, and every
+/// error and warning about the rest. An error fails the load, because a missing part changes
+/// the config, but the parts that can be read are still checked.
 pub fn resolve(
     root: &Path,
     project_file: &Path,
     globs: &[Sourced<String>],
-) -> Result<(Vec<PathBuf>, Vec<Diagnostic>), Vec<Diagnostic>> {
-    let real_root = real(root).map_err(|e| vec![e])?;
-    let real_main = real(project_file).map_err(|e| vec![e])?;
+) -> (Vec<PathBuf>, Vec<Diagnostic>) {
+    let (real_root, real_main) = match (real(root), real(project_file)) {
+        (Ok(r), Ok(m)) => (r, m),
+        (Err(e), _) | (_, Err(e)) => return (Vec::new(), vec![e]),
+    };
     // Each match, with the glob that found it first.
     let mut found = BTreeMap::new();
     let (mut errors, mut warnings) = (Vec::new(), Vec::new());
@@ -63,11 +66,8 @@ pub fn resolve(
             files.push(path);
         }
     }
-    if !errors.is_empty() {
-        errors.extend(warnings);
-        return Err(errors);
-    }
-    Ok((files, warnings))
+    errors.extend(warnings);
+    (files, errors)
 }
 
 /// Adds a glob's matches, each with the first glob that found it, or warns that it found none.

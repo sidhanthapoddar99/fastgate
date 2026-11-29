@@ -78,8 +78,11 @@ fn a_key_in_two_project_files_and_project_in_an_include_are_errors() {
         .collect();
     assert_eq!(
         got,
-        [("FG2018", Some(("more.toml".into(), Some(1))))],
-        "the include fault stops the load before the merge"
+        [
+            ("FG2018", Some(("more.toml".into(), Some(1)))),
+            ("FG2019", Some(("more.toml".into(), Some(4))))
+        ],
+        "a refused `project` is left out, and the rest of the include still merges"
     );
     std::fs::write(
         s.project.path().join("more.toml"),

@@ -8,10 +8,18 @@ use std::path::Path;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-/// Parses one TOML document. `file` is the path every source in the tree names. A syntax error
-/// stops the parse; every value the tree cannot hold, such as an integer out of range, is
-/// reported at its key.
+/// Parses one TOML document, failing on any fault. `file` is the path every source names.
 pub fn parse(text: &str, file: &Path) -> Result<Node, Vec<Diagnostic>> {
+    match parse_partial(text, file)? {
+        (node, faults) if faults.is_empty() => Ok(node),
+        (_, faults) => Err(faults),
+    }
+}
+
+/// Parses one TOML document. A syntax error stops the parse. A value the tree cannot hold, such
+/// as an integer out of range, is reported at its key and left out, so the rest of the file is
+/// still read and checked.
+pub fn parse_partial(text: &str, file: &Path) -> Result<(Node, Vec<Diagnostic>), Vec<Diagnostic>> {
     let index = LineIndex::new(text);
     let doc = DeTable::parse(text).map_err(|err| {
         let offset = err.span().map_or(0, |s| s.start);
@@ -29,10 +37,8 @@ pub fn parse(text: &str, file: &Path) -> Result<Node, Vec<Diagnostic>> {
         faults: Vec::new(),
     };
     let root = reader.table(doc.into_inner(), "");
-    if !reader.faults.is_empty() {
-        return Err(reader.faults);
-    }
-    Ok(Node::new(Value::Table(root), index.source(file, start)))
+    let node = Node::new(Value::Table(root), index.source(file, start));
+    Ok((node, reader.faults))
 }
 
 struct Reader<'a> {
@@ -47,13 +53,14 @@ impl Reader<'_> {
         for (key, value) in t {
             let key_source = self.index.source(self.file, key.span().start);
             let name = key.into_inner().into_owned();
-            let node = self.node(value, &join_key(at, &name));
-            entries.insert(name, Entry { key_source, node });
+            if let Some(node) = self.node(value, &join_key(at, &name)) {
+                entries.insert(name, Entry { key_source, node });
+            }
         }
         Table { entries }
     }
 
-    fn node(&mut self, v: Spanned<DeValue<'_>>, at: &str) -> Node {
+    fn node(&mut self, v: Spanned<DeValue<'_>>, at: &str) -> Option<Node> {
         let source = self.index.source(self.file, v.span().start);
         let value = match v.into_inner() {
             DeValue::String(s) => Value::String(s.into_owned()),
@@ -61,7 +68,7 @@ impl Reader<'_> {
                 Ok(n) => Value::Integer(n),
                 Err(_) => {
                     self.out_of_range(&i.to_string(), &source, at);
-                    Value::Integer(0)
+                    return None;
                 }
             },
             DeValue::Float(f) => Value::Float(f.as_str().parse().unwrap_or(f64::NAN)),
@@ -72,15 +79,18 @@ impl Reader<'_> {
                     .iter()
                     .cloned()
                     .enumerate()
-                    .map(|(i, item)| Node {
-                        local_index: Some(i),
-                        ..self.node(item, &join_index(at, i))
+                    .filter_map(|(i, item)| {
+                        let node = self.node(item, &join_index(at, i))?;
+                        Some(Node {
+                            local_index: Some(i),
+                            ..node
+                        })
                     })
                     .collect(),
             ),
             DeValue::Table(t) => Value::Table(self.table(t, at)),
         };
-        Node::new(value, source)
+        Some(Node::new(value, source))
     }
 
     /// A number fast-gate cannot hold is an error at its key, never a string or a wrong number.

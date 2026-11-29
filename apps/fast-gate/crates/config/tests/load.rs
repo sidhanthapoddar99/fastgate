@@ -190,8 +190,8 @@ ownz = ["u/**"]
 runner = "command"
 command = ["x"]
 "#;
-    // Every read fault comes in one pass; a file with read faults is not resolved, so fix them
-    // and reload for the faults only the resolved model shows.
+    // Every fault comes in one pass: the read faults, then what the merged model shows about the
+    // entries that read cleanly. Target `t` did not read cleanly, so its missing command waits.
     let read = errors(&[("fast-gate.toml", text)]);
     assert_eq!(
         places(&read),
@@ -215,8 +215,25 @@ command = ["x"]
                 2,
                 "defaults.budget".into()
             ),
+            ("FG2015", "fast-gate.toml".into(), 5, "rule[0]".into()),
+            ("FG2015", "fast-gate.toml".into(), 8, "rule[1]".into()),
+            ("FG2013", "fast-gate.toml".into(), 13, "rule[2]".into()),
+            ("FG2016", "fast-gate.toml".into(), 17, "group.g".into()),
+            (
+                "FG2020",
+                "fast-gate.toml".into(),
+                28,
+                "target.\"@bad\"".into()
+            ),
+            (
+                "FG2012",
+                "fast-gate.toml".into(),
+                24,
+                "target.u.command".into()
+            ),
         ]
     );
+    // Fixed, target `t` reads cleanly, and its missing command shows.
     let text = text
         .replace("tier = \"warm\"", "tier = \"fast\"")
         .replace("reaches = \"u\"", "reaches = [\"u\"]")

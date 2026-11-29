@@ -2,58 +2,83 @@
 
 use super::discover::{present, unreadable};
 use super::{EXTRA_FILE, Layer, LayerKind, PROJECT_FILE, include};
+use crate::de::Sourced;
 use crate::de::{Sink, read};
-use crate::keys::project::ProjectSection;
 use crate::tree::{Node, Value, json_doc, toml_doc};
 use fast_gate_diag::{Diagnostic, Severity, codes};
 use std::path::{Path, PathBuf};
 
-/// The global config. A missing file is no layer.
-pub(super) fn global_layer(file: &Path) -> Result<Option<Layer>, Vec<Diagnostic>> {
-    if !present(file).map_err(|d| vec![d])? {
-        return Ok(None);
-    }
-    let tree = read_toml(Path::new(""), file)?;
-    Ok(Some(Layer {
-        kind: LayerKind::Global,
-        file: Some(file.to_path_buf()),
-        tree,
-    }))
+/// Faults and warnings found while reading the layers. A fault in one file never stops the
+/// others from being read, so one pass reports them all.
+#[derive(Default)]
+pub(super) struct Found {
+    pub faults: Vec<Diagnostic>,
+    pub warnings: Vec<Diagnostic>,
 }
 
-/// The project file, its includes in merge order, and the extra JSON when there is one.
-pub(super) fn project_layers(
-    root: &Path,
-    file: &Path,
-    warnings: &mut Vec<Diagnostic>,
-) -> Result<Vec<Layer>, Vec<Diagnostic>> {
-    let main = read_toml(root, file)?;
-    let sink = Sink::default();
-    let section: ProjectSection = main
-        .at(&["project"])
-        .and_then(|n| read(n, "project", &sink))
+impl Found {
+    /// Sorts diagnostics by severity.
+    fn add(&mut self, diags: Vec<Diagnostic>) {
+        for d in diags {
+            if d.severity == Severity::Warning {
+                self.warnings.push(d);
+            } else {
+                self.faults.push(d);
+            }
+        }
+    }
+
+    /// The value, or `None` with its faults recorded.
+    fn keep<T>(&mut self, r: Result<T, Vec<Diagnostic>>) -> Option<T> {
+        r.map_err(|d| self.add(d)).ok()
+    }
+}
+
+/// The global config. A missing or unreadable file is no layer.
+pub(super) fn global_layer(file: &Path, found: &mut Found) -> Option<Layer> {
+    if !found.keep(present(file).map_err(|d| vec![d]))? {
+        return None;
+    }
+    let tree = read_toml(Path::new(""), file, found)?;
+    Some(file_layer(LayerKind::Global, file, tree))
+}
+
+/// The project file, its includes in merge order, and the extra JSON when there is one. A file
+/// that cannot be read is left out, and its faults are recorded.
+pub(super) fn project_layers(root: &Path, file: &Path, found: &mut Found) -> Vec<Layer> {
+    let Some(main) = read_toml(root, file, found) else {
+        return Vec::new();
+    };
+    // The include list is read on its own, so a fault elsewhere in `[project]` does not stop
+    // the includes; the layer check reports that fault.
+    let globs: Vec<Sourced<String>> = main
+        .at(&["project", "include"])
+        .and_then(|n| read(n, "project.include", &Sink::default()))
         .unwrap_or_default();
-    fail_if_any(sink.into_diagnostics(), warnings)?;
-    let (includes, include_warnings) = include::resolve(root, file, &section.include)?;
-    warnings.extend(include_warnings);
+    let (includes, diags) = include::resolve(root, file, &globs);
+    found.add(diags);
     let mut layers = vec![file_layer(LayerKind::Project, file, main)];
-    let mut faults = Vec::new();
     for inc in includes {
-        let tree = read_toml(root, &inc)?;
-        let tree = part_root(tree).map_err(|d| vec![d])?;
-        refuse_key(&tree, &["project"], "an included file", &mut faults);
-        layers.push(file_layer(LayerKind::Include, &inc, tree));
+        let part = read_toml(root, &inc, found).map(part_root);
+        if let Some(tree) = part.and_then(|p| found.keep(p.map_err(|d| vec![d]))) {
+            let tree = refuse_key(tree, "an included file", &mut found.faults);
+            layers.push(file_layer(LayerKind::Include, &inc, tree));
+        }
     }
     let extra = file.with_file_name(EXTRA_FILE);
-    if present(&extra).map_err(|d| vec![d])? {
-        let text = std::fs::read_to_string(&extra).map_err(|e| vec![unreadable(&extra, &e)])?;
-        let tree = json_doc::parse(&text, &shown(root, &extra)).map_err(|d| vec![d])?;
-        let tree = part_root(tree).map_err(|d| vec![d])?;
-        refuse_key(&tree, &["project"], "the extra JSON", &mut faults);
+    if found.keep(present(&extra).map_err(|d| vec![d])) == Some(true)
+        && let Some(tree) = found.keep(read_json(root, &extra))
+    {
+        let tree = refuse_key(tree, "the extra JSON", &mut found.faults);
         layers.push(file_layer(LayerKind::Extra, &extra, tree));
     }
-    fail_if_any(faults, warnings)?;
-    Ok(layers)
+    layers
+}
+
+fn read_json(root: &Path, file: &Path) -> Result<Node, Vec<Diagnostic>> {
+    let text = std::fs::read_to_string(file).map_err(|e| vec![unreadable(file, &e)])?;
+    let tree = json_doc::parse(&text, &shown(root, file)).map_err(|d| vec![d])?;
+    part_root(tree).map_err(|d| vec![d])
 }
 
 fn file_layer(kind: LayerKind, file: &Path, tree: Node) -> Layer {
@@ -90,32 +115,29 @@ fn part_root(mut tree: Node) -> Result<Node, Diagnostic> {
     Ok(tree)
 }
 
-/// Fails on a key only the project file itself may set.
-fn refuse_key(tree: &Node, path: &[&str], what: &str, faults: &mut Vec<Diagnostic>) {
-    if let Some(node) = tree.at(path) {
-        let key = path.join(".");
+/// Records `project` in a part as a fault, and leaves it out, so the rest of the part still
+/// merges. Only the project file itself may set it.
+fn refuse_key(mut tree: Node, what: &str, faults: &mut Vec<Diagnostic>) -> Node {
+    if let Value::Table(t) = &mut tree.value
+        && let Some(entry) = t.entries.remove("project")
+    {
         let diag = Diagnostic::error(
             &codes::config::NOT_IN_INCLUDE,
-            format!("`{key}` is set in {what}; set it in {PROJECT_FILE}"),
+            format!("`project` is set in {what}; set it in {PROJECT_FILE}"),
         );
-        faults.push(node.source.place(diag, &key));
+        faults.push(entry.key_source.place(diag, "project"));
     }
-}
-
-/// Errs with `faults` and the warnings so far, when there is any fault.
-fn fail_if_any(faults: Vec<Diagnostic>, warnings: &[Diagnostic]) -> Result<(), Vec<Diagnostic>> {
-    if faults.iter().any(|d| d.severity == Severity::Error) {
-        let mut all = faults;
-        all.extend(warnings.iter().cloned());
-        return Err(all);
-    }
-    Ok(())
+    tree
 }
 
 /// Reads and parses one TOML file. Sources name it relative to the root when it sits under it.
-pub(crate) fn read_toml(root: &Path, file: &Path) -> Result<Node, Vec<Diagnostic>> {
-    let text = std::fs::read_to_string(file).map_err(|e| vec![unreadable(file, &e)])?;
-    toml_doc::parse(&text, &shown(root, file))
+/// A value the tree cannot hold is recorded in `found` and left out; the rest is kept.
+fn read_toml(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
+    let text = std::fs::read_to_string(file).map_err(|e| vec![unreadable(file, &e)]);
+    let (node, faults) =
+        found.keep(text.and_then(|t| toml_doc::parse_partial(&t, &shown(root, file))))?;
+    found.add(faults);
+    Some(node)
 }
 
 /// The path a source shows: relative to the root under it, absolute elsewhere.
