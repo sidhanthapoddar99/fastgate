@@ -128,6 +128,35 @@ fn turns_from_an_old_writer_are_compacted_and_keep_the_newest_projects() {
     drop(lease);
 }
 
+#[test]
+fn an_extreme_legacy_turn_file_recovers_with_a_bounded_read() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let path = q.store.root().join("turns.json");
+    let project = "p".repeat(3 << 20);
+    let history = format!(r#"{{"format":1,"served":{{"{project}":0}}}}"#);
+    std::fs::write(&path, history).expect("legacy history");
+    let _lease = q
+        .admit(request("next", "p"), Wait::No, &mut |_| {})
+        .expect("admission recovers");
+    assert!(path.metadata().expect("metadata").len() <= 1 << 20);
+}
+
+#[test]
+fn a_writer_cannot_publish_a_lease_its_reader_would_refuse() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let mut oversized = request("big", "p");
+    oversized.target = "t".repeat(1 << 20);
+    let d = q
+        .admit(oversized, Wait::No, &mut |_| {})
+        .expect_err("record exceeds reader bound");
+    assert!(d.cause.contains("1 MiB"));
+    assert!(!q.store.lease_path(&RunId::new("big").expect("id")).exists());
+    q.admit(request("next", "p"), Wait::No, &mut |_| {})
+        .expect("the queue is usable");
+}
+
 /// A waiting run's ticket as another process wrote it, locked while the returned file lives.
 fn ticket(q: &Queue, run: &str, at_ms: u64, seq: u64) -> std::fs::File {
     let doc = serde_json::json!({

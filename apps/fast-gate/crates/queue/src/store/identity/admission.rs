@@ -1,5 +1,5 @@
 //! The machine-wide admission transaction.
-use super::{Store, io};
+use super::super::{Store, io};
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;

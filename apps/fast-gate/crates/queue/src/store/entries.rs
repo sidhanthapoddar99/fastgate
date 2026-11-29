@@ -114,11 +114,23 @@ impl Store {
         let now = now_ms();
         let mut scan = Scan::default();
         for (_, lease, _) in self.entries::<Lease>("leases", &mut scan)? {
-            let slice = self
-                .launch_record(lease.run())
-                .ok()
-                .flatten()
-                .and_then(|r| r.slice_dir);
+            let slice = match self.launch_record(lease.run()) {
+                Ok(Some(record)) if record.registered.is_none_or(|seq| seq == lease.ticket.seq) => {
+                    record.slice_dir
+                }
+                result => {
+                    let why = match result {
+                        Ok(Some(_)) => {
+                            "the launch record belongs to another registration".to_owned()
+                        }
+                        Ok(None) => "the launch record is missing".to_owned(),
+                        Err(d) => d.cause,
+                    };
+                    scan.damaged
+                        .push(damaged(&self.lease_path(lease.run()), true, &why));
+                    None
+                }
+            };
             // A claim follows the slice of the run it is part of, whose use that run counts.
             let own = slice.as_deref().filter(|_| !lease.ticket.ask.claims_only());
             let used = own.and_then(crate::machine::usage);
@@ -132,7 +144,12 @@ impl Store {
             });
         }
         for (_, ticket, touched) in self.entries::<Ticket>("tickets", &mut scan)? {
-            let age = SystemTime::now()
+            let clock = if ticket.registered_tick.is_some() {
+                SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(crate::model::boot_ms())
+            } else {
+                SystemTime::now()
+            };
+            let age = clock
                 .duration_since(touched)
                 .map_or(0, |d| d.as_millis() as u64);
             if age > STALL_MS {
@@ -327,7 +344,9 @@ pub(crate) fn list(dir: &Path) -> fast_gate_diag::Result<Vec<PathBuf>> {
 }
 
 pub(crate) fn is_json(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "json")
+    path.file_name()
+        .is_some_and(|n| !n.as_encoded_bytes().starts_with(b"."))
+        && path.extension().is_some_and(|e| e == "json")
 }
 
 pub(crate) fn remove(path: &Path) -> fast_gate_diag::Result<()> {
@@ -370,6 +389,7 @@ mod tests {
                 bounds: Vec::new(),
                 asked_at_ms: 0,
                 seq: 0,
+                registered_tick: None,
                 policy: None,
                 parent: None,
                 needs: Vec::new(),

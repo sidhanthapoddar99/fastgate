@@ -29,10 +29,10 @@
 //! version takes the one `admit.lock`. The plan's order is part of the format, because two versions
 //! that order differently could each keep room for the other's runs.
 
-mod admission;
 mod cpu;
 mod entries;
 mod files;
+mod identity;
 mod launch;
 mod marks;
 mod open;
@@ -41,9 +41,10 @@ pub(crate) use open::read_small;
 mod reclaim;
 mod turns;
 
-pub use admission::Admission;
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
+pub use identity::{Admission, PRIVATE_QUEUE_ENV};
+use identity::{no_runtime, private_queue, runtime_queue};
 pub use launch::{LaunchRecord, Presence, Stage, populated};
 pub use marks::{Holds, Mark};
 
@@ -84,7 +85,7 @@ pub struct Store {
 impl Store {
     /// The user's queue, keeping what its runs leave in `home`, its folders created.
     pub fn open(home: &Home) -> fast_gate_diag::Result<Self> {
-        Self::split(&runtime_queue()?, &home.path(Area::Queue))
+        Self::open_split(&runtime_queue()?, &home.path(Area::Queue), !private_queue())
     }
 
     /// The user's queue for a command that only reads, or `None` when it has none yet; `kept` is
@@ -140,10 +141,14 @@ impl Store {
     /// Every folder must be a real folder of this user, never a link, so no write or removal in
     /// the queue can land elsewhere.
     pub fn split(live: &Path, kept: &Path) -> fast_gate_diag::Result<Self> {
+        Self::open_split(live, kept, false)
+    }
+
+    fn open_split(live: &Path, kept: &Path, production: bool) -> fast_gate_diag::Result<Self> {
         let root = live.join(GENERATION);
         make_dir(live)?;
         local(live)?;
-        make_format(live)?;
+        make_format(live, production)?;
         let kept = kept.join(GENERATION);
         for dir in [kept.parent().unwrap_or(&kept).to_path_buf(), kept.clone()]
             .into_iter()
@@ -251,12 +256,15 @@ pub(crate) fn make_dir(dir: &Path) -> fast_gate_diag::Result<()> {
 /// a hidden name and renamed into place, so no reader ever sees a format folder with a live folder
 /// missing. One that is there must hold every live folder; a missing one is an error, never made
 /// again, because the live entries it held may still be held where it went.
-fn make_format(live: &Path) -> fast_gate_diag::Result<()> {
+fn make_format(live: &Path, production: bool) -> fast_gate_diag::Result<()> {
     let root = live.join(GENERATION);
     match std::fs::symlink_metadata(&root) {
         Ok(_) => return layout(&root),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(io(&root, "read", &e)),
+    }
+    if production {
+        check_for_surviving_scopes(&root)?;
     }
     let tmp = live.join(format!(
         ".{GENERATION}-new-{}-{}",
@@ -284,6 +292,26 @@ fn make_format(live: &Path) -> fast_gate_diag::Result<()> {
     }
     placed?;
     layout(&root)
+}
+
+fn check_for_surviving_scopes(root: &Path) -> fast_gate_diag::Result<()> {
+    let unknown = |why: &str| no_runtime(root, why);
+    if crate::machine::group::live_supervisor().map_err(|d| unknown(&d))? {
+        return Err(unknown(
+            "a fallback launcher from the prior queue is still active",
+        ));
+    }
+    let dir = crate::scope::manager_cgroup();
+    let paths = crate::scope::queue_slices(&dir).map_err(|d| unknown(&d))?;
+    for path in paths {
+        if populated(&path).map_err(|d| unknown(&d))? {
+            return Err(unknown(&format!(
+                "the prior queue's slice {} still has processes",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Checks that the format's folder at `root` holds every live folder.
@@ -325,61 +353,6 @@ fn unknown(run: &RunId, why: &str) -> Box<Diagnostic> {
     Box::new(Diagnostic::error(
         &code::UNREADABLE_ENTRY,
         format!("whether run {run} still runs cannot be told: {why}"),
-    ))
-}
-
-/// Set to `1`, the queue lives under `XDG_RUNTIME_DIR` as given, apart from the user's one queue,
-/// on purpose: for a test that must not touch the machine's real queue.
-pub const PRIVATE_QUEUE_ENV: &str = "FASTGATE_PRIVATE_QUEUE";
-
-/// `$XDG_RUNTIME_DIR/fastgate/queue`, the user's one queue, with `fastgate/` made. The runtime
-/// folder itself must be there and be this user's own, as the login session makes it, and be the
-/// user's one runtime folder, so no two processes of one user ever plan in two queues.
-fn runtime_queue() -> fast_gate_diag::Result<PathBuf> {
-    let set = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    let Some(runtime) = set.filter(|d| d.is_absolute()) else {
-        return Err(Box::new(Diagnostic::error(
-            &code::NO_RUNTIME_DIR,
-            "XDG_RUNTIME_DIR is not set to an absolute path".to_owned(),
-        )));
-    };
-    match std::fs::symlink_metadata(&runtime) {
-        Ok(_) => {
-            check_dir(&runtime).map_err(|_| no_runtime(&runtime, "is not this user's folder"))?
-        }
-        Err(e) => return Err(no_runtime(&runtime, &e.to_string())),
-    }
-    if std::env::var_os(PRIVATE_QUEUE_ENV).is_none_or(|v| v != "1") {
-        let uid = rustix::process::getuid().as_raw();
-        the_users_one(&runtime, &PathBuf::from(format!("/run/user/{uid}")))?;
-    }
-    let ours = runtime.join("fastgate");
-    make_dir(&ours)?;
-    Ok(ours.join("queue"))
-}
-
-/// Checks that `runtime` is the user's one runtime folder: `logind`, the folder the login manager
-/// makes for the user. Without a verified common folder the queue cannot be shared safely.
-fn the_users_one(runtime: &Path, logind: &Path) -> fast_gate_diag::Result<()> {
-    check_dir(logind).map_err(|d| no_runtime(logind, &d.cause))?;
-    let same = |p: &Path| std::fs::canonicalize(p).map_err(|e| no_runtime(p, &e.to_string()));
-    if same(runtime)? == same(logind)? {
-        return Ok(());
-    }
-    Err(no_runtime(
-        runtime,
-        &format!(
-            "is not this user's runtime folder {}, so a queue there would be apart from the \
-             user's one queue; set {PRIVATE_QUEUE_ENV}=1 for a queue apart on purpose",
-            logind.display()
-        ),
-    ))
-}
-
-fn no_runtime(dir: &Path, why: &str) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::NO_RUNTIME_DIR,
-        format!("XDG_RUNTIME_DIR {}: {why}", dir.display()),
     ))
 }
 
@@ -463,27 +436,5 @@ mod tests {
         std::fs::remove_dir(&retired).expect("rmdir");
         std::os::unix::fs::symlink(&elsewhere, &retired).expect("link");
         assert!(Store::at(&queue).is_err(), "a linked retired/ is refused");
-    }
-
-    #[test]
-    fn only_the_users_one_runtime_folder_holds_the_queue() {
-        let dir = tempfile::tempdir().expect("temp");
-        let (logind, other) = (dir.path().join("logind"), dir.path().join("other"));
-        std::fs::create_dir(&logind).expect("folder");
-        std::fs::create_dir(&other).expect("folder");
-        assert!(the_users_one(&logind, &logind).is_ok());
-        let d = the_users_one(&other, &logind).expect_err("a second runtime folder");
-        assert_eq!(d.code.id, code::NO_RUNTIME_DIR.id);
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&logind, &link).expect("link");
-        assert!(
-            the_users_one(&link, &logind).is_ok(),
-            "the same folder by another name"
-        );
-        let none = dir.path().join("no-logind");
-        for runtime in [&logind, &other] {
-            let d = the_users_one(runtime, &none).expect_err("no common runtime folder");
-            assert_eq!(d.code.id, code::NO_RUNTIME_DIR.id);
-        }
     }
 }

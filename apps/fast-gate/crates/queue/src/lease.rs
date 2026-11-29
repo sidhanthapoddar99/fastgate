@@ -167,7 +167,10 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
         Liveness::Dead | Liveness::Gone => return Ok(None),
     }
     let Some(launch) = store.launch_record(&run)? else {
-        return Ok(None);
+        return Err(Box::new(fast_gate_diag::Diagnostic::error(
+            &fast_gate_diag::codes::queue::UNREADABLE_ENTRY,
+            format!("enclosing run {run} has no launch record"),
+        )));
     };
     // Where this process runs must be read: a nested run that took itself for a new one would
     // wait on its own run's share.

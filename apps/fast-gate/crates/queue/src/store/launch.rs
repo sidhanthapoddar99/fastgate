@@ -45,6 +45,9 @@ pub struct LaunchRecord {
     /// The scope the command runs in.
     #[serde(default)]
     pub scope: Option<String>,
+    /// The launcher itself, regardless of which tree it supervises.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor: Option<(u32, u64)>,
     /// Without systemd: the command's process group leader, and its start time.
     #[serde(default)]
     pub group: Option<(u32, u64)>,
@@ -60,6 +63,7 @@ impl LaunchRecord {
             slice: None,
             slice_dir: None,
             scope: None,
+            supervisor: None,
             group: None,
         }
     }
@@ -189,6 +193,7 @@ impl Store {
         &self,
         registration: &Registration,
     ) -> fast_gate_diag::Result<LaunchRecord> {
+        self.check_pinned()?;
         let run = &registration.run;
         let lease = self.read_lease(&self.lease_path(run))?;
         let record = self.launch_record(run)?;

@@ -68,10 +68,9 @@ pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<Claim>> {
     out
 }
 
-/// The durable sequence is authoritative. Tickets from before the sequence was introduced
-/// precede numbered tickets and keep their old wall-clock ordering among themselves.
 fn lock_arrival(t: &Ticket) -> (u64, u64) {
-    (t.seq, if t.seq == 0 { t.asked_at_ms } else { 0 })
+    let (seq, time, _) = t.arrival();
+    (seq, time)
 }
 
 impl Walk {
@@ -112,7 +111,7 @@ impl Walk {
                 locks: t.ask.locks.keys().cloned().collect(),
             });
         }
-        if starved {
+        if starved && self.room.attainable(t) && !matches!(reason, Reason::BehindLock { .. }) {
             self.room.hold_slots(t);
         }
     }
@@ -122,6 +121,9 @@ impl Walk {
         self.bounds(w)?;
         self.lock_order(t)?;
         let threads = self.room.fits(t)?;
+        if t.parent.is_some() && t.ask.claims_only() {
+            return Ok(threads);
+        }
         let Some(ahead) = &self.ahead else {
             return Ok(threads);
         };

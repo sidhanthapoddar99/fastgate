@@ -131,12 +131,15 @@ pub struct Usage {
 
 /// Reads the usage of the cgroup at `dir`.
 pub fn usage(dir: &Path) -> Option<Usage> {
-    let current = parse::count(&crate::bounded_io::text(&dir.join("memory.current")).ok()?)?;
+    let current = dir.join("memory.current");
+    let before = parse::count(&crate::bounded_io::text(&current).ok()?)?;
     let inactive = parse::keyed(
         &crate::bounded_io::text(&dir.join("memory.stat")).ok()?,
         "inactive_file",
     )?;
-    let memory = current.saturating_sub(inactive);
+    let after = parse::count(&crate::bounded_io::text(&current).ok()?)?;
+    // If memory grew or shrank while reading the cache, keep the larger observation.
+    let memory = before.max(after).saturating_sub(inactive);
     let peak = crate::bounded_io::text(&dir.join("memory.peak"))
         .ok()
         .and_then(|t| parse::count(&t));

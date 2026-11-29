@@ -11,6 +11,7 @@
         "queue": {
           "type": "object",
           "required": [
+            "containment",
             "machine",
             "budget",
             "running",
@@ -19,6 +20,9 @@
             "damaged"
           ],
           "properties": {
+            "containment": {
+              "enum": ["systemd", "process-group"]
+            },
             "machine": {
               "type": "object",
               "required": [

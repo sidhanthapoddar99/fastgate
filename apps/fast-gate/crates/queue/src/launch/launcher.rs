@@ -111,9 +111,9 @@ pub(super) fn args(
 
 /// A parsed call.
 pub(super) struct Call {
-    ack: PathBuf,
+    pub(super) ack: PathBuf,
     pub(super) cancel: PathBuf,
-    registration: Registration,
+    pub(super) registration: Registration,
     pub(super) watch: Option<Watch>,
     pub(super) tree: Tree,
     command: Vec<OsString>,
@@ -173,10 +173,14 @@ pub fn launcher(args: &[OsString]) -> i32 {
     let Some(root) = call.ack.parent().and_then(Path::parent) else {
         return 3;
     };
-    let mut child = match Store::for_launcher(root)
-        .map_err(|d| d.cause)
-        .and_then(|store| call.start(&store, &asked))
-    {
+    let store = match Store::for_launcher(root) {
+        Ok(store) => store,
+        Err(d) => {
+            let _ = ack.line(&format!("failed {}", d.cause));
+            return 3;
+        }
+    };
+    let mut child = match call.start(&store, &asked) {
         Ok(Some(child)) => child,
         Ok(None) => {
             let _ = ack.line("cancelled");
@@ -193,7 +197,14 @@ pub fn launcher(args: &[OsString]) -> i32 {
         None => ("unknown".to_owned(), true),
     };
     let written = ack.line(&line).is_ok();
-    super::supervise::run(&call, &mut child, &mut ack, &asked, troubled || !written)
+    super::supervise::run(
+        &call,
+        &store,
+        &mut child,
+        &mut ack,
+        &asked,
+        troubled || !written,
+    )
 }
 
 impl Call {
@@ -209,7 +220,9 @@ impl Call {
         let mut record = store
             .registered_launch(&self.registration)
             .map_err(|d| d.cause)?;
-        if store.cancelled(run).map_err(|d| d.cause)? || asked.load(Ordering::Relaxed) {
+        if store.cancelled(&self.registration).map_err(|d| d.cause)?
+            || asked.load(Ordering::Relaxed)
+        {
             return Ok(None);
         }
         self.tree.confirm()?;
@@ -224,23 +237,39 @@ impl Call {
             if crate::store::liveness(&store.lease_path(run)) != crate::store::Liveness::Alive {
                 return Err("the starter no longer holds the lease".into());
             }
+            let supervisor = procs::this_process().map_err(|d| d.cause)?;
+            record.supervisor = Some(supervisor);
             match &self.tree {
                 Tree::Slice(dir) if record.slice_dir.as_ref() == Some(dir) => {}
                 Tree::Group if record.slice_dir.is_none() => {
-                    record.group = Some(procs::this_process().map_err(|d| d.cause)?);
+                    record.group = Some(supervisor);
                 }
                 _ => return Err("the launch record names another tree".into()),
             }
+            let lease = store
+                .read_lease(&store.lease_path(run))
+                .map_err(|d| d.cause)?
+                .ok_or_else(|| "the launch lease disappeared".to_owned())?;
+            crate::machine::cgroup::verify_grant(&lease.ticket.bounds, lease.grant.memory)
+                .map_err(|d| d.cause)?;
             // Publish the attached tree before forking the command. If this process dies
             // between the write and spawn, recovery will observe an empty tree.
             record.stage = Stage::Running;
             store.write_launch(&a, run, &record).map_err(|d| d.cause)?;
         }
-        Command::new(&self.command[0])
-            .args(&self.command[1..])
-            .spawn()
-            .map(Some)
-            .map_err(|e| e.to_string())
+        let mut cmd = Command::new(&self.command[0]);
+        cmd.args(&self.command[1..]);
+        if self.tree == Tree::Group {
+            let markers = crate::machine::group::markers(&self.ack);
+            std::fs::create_dir(&markers).map_err(|e| format!("shared marker folder: {e}"))?;
+            let pid = rustix::process::getpid();
+            rustix::process::set_child_subreaper(Some(pid))
+                .map_err(|e| format!("the launcher could not adopt orphaned descendants: {e}"))?;
+            crate::machine::group::tag_supervisor()
+                .map_err(|e| format!("the fallback watcher could not identify itself: {e}"))?;
+            cmd.env(crate::machine::group::SHARED_MARKERS, markers);
+        }
+        cmd.spawn().map(Some).map_err(|e| e.to_string())
     }
 
     fn confirm_inherited(&self, record: &crate::store::LaunchRecord) -> Result<(), String> {

@@ -17,13 +17,12 @@ use std::collections::BTreeMap;
 struct Key {
     /// False for a starved run, so it sorts first.
     fresh: bool,
-    starved_at: u64,
+    starved_at: (u64, u64),
     priority: Priority,
     class: Class,
     turn: usize,
     served: u64,
-    asked_at: u64,
-    seq: u64,
+    arrival: (u64, u64),
     run: String,
 }
 
@@ -43,15 +42,16 @@ pub fn order(
             let t = &w.ticket;
             let age_limit = t.policy.map_or(starve_after_ms, |p| p.starve_after_ms);
             let starved = starved(t, now_ms, age_limit);
+            let (sequence, time, _) = t.arrival();
+            let arrival = (sequence, time);
             let key = Key {
                 fresh: !starved,
-                starved_at: if starved { t.asked_at_ms } else { 0 },
+                starved_at: if starved { arrival } else { (0, 0) },
                 priority: t.who.priority,
                 class: t.who.class,
                 turn: turns[i],
                 served: w.served_ms,
-                asked_at: t.asked_at_ms,
-                seq: t.seq,
+                arrival,
                 run: t.run.to_string(),
             };
             (key, i)
@@ -63,7 +63,11 @@ pub fn order(
 
 /// Whether `t` has waited past the bound.
 pub fn starved(t: &Ticket, now_ms: u64, starve_after_ms: u64) -> bool {
-    now_ms.saturating_sub(t.asked_at_ms) >= starve_after_ms
+    let age = t.registered_tick.map_or_else(
+        || now_ms.saturating_sub(t.asked_at_ms),
+        |tick| crate::model::boot_ms().saturating_sub(tick),
+    );
+    age >= starve_after_ms
 }
 
 /// Each waiter's turn within its project, priority and class.

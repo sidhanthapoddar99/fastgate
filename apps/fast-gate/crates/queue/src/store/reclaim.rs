@@ -42,14 +42,17 @@ impl Store {
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .and_then(|s| RunId::new(s).ok());
-            // A lease is dead only when its launch record read, so one that cannot be read now
-            // stays where it is, for the next admission to look at again.
-            let Some(Ok(record)) = run.map(|r| self.launch_record(&r)) else {
-                continue;
-            };
-            if let Some(record) = record
-                && let (Some(slice), Some(dir)) = (record.slice, record.slice_dir)
-            {
+            let run = run.ok_or_else(|| {
+                io(
+                    path,
+                    "retired",
+                    &std::io::Error::other("a lease has no valid run ID"),
+                )
+            })?;
+            let record = self.launch_record(&run)?.ok_or_else(|| {
+                super::unknown(&run, "the launch record disappeared before cleanup")
+            })?;
+            if let (Some(slice), Some(dir)) = (record.slice, record.slice_dir) {
                 self.pend(&Pending { slice, dir })?;
             }
             let to = self.dir("retired").join(name);
@@ -93,29 +96,45 @@ impl Store {
         let Some(stamp) = self.cleaner() else {
             return;
         };
-        let dir = self.dir("cleanup");
-        let records = super::entries::list(&dir).unwrap_or_default();
-        for path in records.iter().filter(|p| is_json(p)).take(STOPS_PER_SWEEP) {
-            // A record that cannot be read now stays, for the next sweep to try again.
-            let Ok(Some(bytes)) = super::open::read_small(path) else {
-                continue;
-            };
-            let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) else {
-                continue;
-            };
-            match Slice::from_dir(&pending.dir).filter(|s| s.name == pending.slice) {
-                Some(s) if s.stop_now() => {
-                    let _ = std::fs::remove_file(path);
-                }
-                Some(_) => {}
-                // A record that names no slice fast-gate made can never be acted on.
-                None => {
-                    let _ = std::fs::remove_file(path);
-                }
+        let Some(mut state) = CleanState::read(&stamp) else {
+            return;
+        };
+        let folder = self.dir("cleanup");
+        let Ok(records) = super::entries::list(&folder) else {
+            return;
+        };
+        let records: Vec<_> = records.iter().filter(|p| is_json(p)).collect();
+        let start = records
+            .partition_point(|p| p.file_name().is_some_and(|n| n <= state.cursor.as_os_str()));
+        for path in records
+            .iter()
+            .cycle()
+            .skip(start)
+            .take(STOPS_PER_SWEEP.min(records.len()))
+        {
+            self.cleanup_one(path);
+            if let Some(name) = path.file_name() {
+                state.cursor = name.to_owned();
             }
         }
-        if prune_due(&stamp) {
+        if now_ms().saturating_sub(state.pruned) >= PRUNE_EVERY_MS {
             self.prune();
+            state.pruned = now_ms();
+        }
+        state.write(&stamp);
+    }
+
+    fn cleanup_one(&self, path: &Path) {
+        let Ok(Some(bytes)) = super::open::read_small(path) else {
+            return;
+        };
+        let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) else {
+            return;
+        };
+        if let Some(slice) = Slice::from_dir(&pending.dir).filter(|s| s.name == pending.slice)
+            && slice.stop_now()
+        {
+            let _ = std::fs::remove_file(path);
         }
     }
 
@@ -193,23 +212,33 @@ const STOPS_PER_SWEEP: usize = 16;
 /// How many files one sweep removes from one folder.
 const REMOVALS_PER_FOLDER: usize = 512;
 
-/// Whether an hour has passed since the last prune, by the time the stamp this cleaner holds
-/// locked says, and if so marks this one. A stamp that says nothing has never pruned.
-fn prune_due(mut stamp: &std::fs::File) -> bool {
-    use std::io::{Seek, Write};
-    let Ok(bytes) = crate::bounded_io::bytes(stamp, 64, crate::bounded_io::READ_TIMEOUT) else {
-        return false;
-    };
-    let last: u64 = std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0);
-    if now_ms().saturating_sub(last) < PRUNE_EVERY_MS {
-        return false;
+/// The prune stamp also remembers the last attempted cleanup, so unreadable entries never
+/// hold the first places of every sweep. An older stamp had only the prune time.
+struct CleanState {
+    pruned: u64,
+    cursor: std::ffi::OsString,
+}
+
+impl CleanState {
+    fn read(stamp: &std::fs::File) -> Option<Self> {
+        let bytes = crate::bounded_io::bytes(stamp, 512, crate::bounded_io::READ_TIMEOUT).ok()?;
+        let mut lines = std::str::from_utf8(&bytes).ok()?.lines();
+        let pruned = lines
+            .next()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0);
+        let cursor = lines.next().unwrap_or_default().into();
+        Some(Self { pruned, cursor })
     }
-    stamp.set_len(0).is_ok()
-        && stamp.rewind().is_ok()
-        && stamp.write_all(now_ms().to_string().as_bytes()).is_ok()
+
+    fn write(&self, mut stamp: &std::fs::File) {
+        use std::io::{Seek, Write};
+        let text = format!("{}\n{}\n", self.pruned, self.cursor.to_string_lossy());
+        let _ = stamp
+            .set_len(0)
+            .and_then(|()| stamp.rewind())
+            .and_then(|()| stamp.write_all(text.as_bytes()));
+    }
 }
 
 /// Opens the folder `name` under `at`, never through a link, and checks it is `pin` when one is

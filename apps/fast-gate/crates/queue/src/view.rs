@@ -11,6 +11,7 @@ use std::path::PathBuf;
 /// The whole queue now.
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
+    pub containment: Containment,
     pub machine: Machine,
     pub budget: Budget,
     pub running: Vec<Running>,
@@ -18,6 +19,24 @@ pub struct Snapshot {
     pub holds: Holds,
     /// Live entries that cannot be read. A damaged lease holds every waiting run.
     pub damaged: Vec<Damaged>,
+}
+
+/// The mode a new run would use on this host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Containment {
+    Systemd,
+    ProcessGroup,
+}
+
+impl Containment {
+    fn selected(scopes: bool) -> Self {
+        if scopes && crate::scope::available() {
+            Self::Systemd
+        } else {
+            Self::ProcessGroup
+        }
+    }
 }
 
 /// A run that holds a lease.
@@ -70,6 +89,7 @@ impl Snapshot {
         let mut machine = crate::machine::probe()?;
         machine.busy_threads = crate::machine::busy_threads(std::time::Duration::from_millis(250))?;
         Ok(Self {
+            containment: Containment::selected(true),
             budget: limits.budget(&machine)?,
             machine,
             running: Vec::new(),
@@ -109,6 +129,7 @@ impl Queue {
         let ends = self.ends(&scan.leases);
         estimate_waits(&mut waiting, &ends);
         Ok(Snapshot {
+            containment: Containment::selected(self.scopes),
             machine,
             budget,
             running,

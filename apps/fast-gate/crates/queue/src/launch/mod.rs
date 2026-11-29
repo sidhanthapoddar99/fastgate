@@ -35,6 +35,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 use std::time::{Duration, Instant};
 
+/// Why a fallback run is unmeasured and what its process group cannot retain on launcher loss.
+pub const FALLBACK_WARNING: &str = "process-group containment is in use without systemd. A detached process can outlive a killed launcher";
+
 /// The hidden command that starts a run's command.
 pub const LAUNCHER: &str = "__launch";
 
@@ -106,7 +109,12 @@ impl Lease {
     ) -> fast_gate_diag::Result<Launch> {
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
-        let slice = (owns && self.scopes && scope::available()).then(|| Slice::for_run(self.run()));
+        let slice = if owns && self.scopes && scope::available() {
+            let own = crate::machine::cgroup::own()?;
+            Some(Slice::for_run_at(self.run(), Some(&own)))
+        } else {
+            None
+        };
         let cap = match &slice {
             Some(s) => self.cap_outside(s)?,
             None => None,
@@ -210,6 +218,7 @@ impl Lease {
     /// machine, and a CPU quota of the caller's, which the run does not carry. A limit that cannot
     /// be read is an error.
     fn cap_outside(&self, slice: &Slice) -> fast_gate_diag::Result<Option<u64>> {
+        crate::machine::cgroup::verify_grant(&self.record().ticket.bounds, self.memory())?;
         let own = crate::machine::cgroup::own()?;
         let limited = crate::machine::cgroup::limit_outside(&own, &slice.dir())?;
         Ok(limited.map(|_| self.memory()))
@@ -226,7 +235,7 @@ impl Lease {
         let a = self.store.admission()?;
         self.store.check_pinned()?;
         let mut record = self.store.registered_launch(registration)?;
-        if self.store.cancelled(self.run())? {
+        if self.store.cancelled(registration)? {
             return Ok(false);
         }
         if self.is_inherited() {
@@ -245,6 +254,27 @@ impl Lease {
         self.store.write_launch(&a, self.run(), &record)?;
         Ok(true)
     }
+}
+
+/// Use a start receipt as an identity only when it belongs to this registration.
+pub(crate) fn acknowledged_process(
+    store: &Store,
+    registration: &Registration,
+    name: &str,
+) -> Result<Option<(u32, u64)>, String> {
+    let prefix = format!("{}+", registration.run);
+    if !name.starts_with(&prefix) || ack_name(Path::new(name)) != name {
+        return Err("the acknowledgement does not belong to the run".into());
+    }
+    Ok(
+        match read_ack(&store.dir("launch").join(name), registration.seq)? {
+            Some(Ack {
+                start: Start::Started(pid, started),
+                ..
+            }) => Some((pid, started)),
+            _ => None,
+        },
+    )
 }
 
 fn ack_name(path: &Path) -> &str {

@@ -90,9 +90,25 @@ impl Store {
         let Some(opened) = open(&path)? else {
             return Ok((Turns::default(), false));
         };
-        // The old writer could read at most 1 MiB, then add at most one project key from a
-        // readable ticket (also at most 1 MiB), plus one numeric grant time and punctuation.
-        let bytes = read_bounded(&opened, &path, 2 * MAX_BYTES + 32)?;
+        // The single immediate grant path in an earlier writer could make an arbitrarily
+        // large file using a library-supplied project name. This history is a fairness hint.
+        // Recover extreme files without reading an unbounded number of bytes.
+        let limit = 2 * MAX_BYTES + 32;
+        let len = opened
+            .file
+            .metadata()
+            .map_err(|e| io(&path, "read", &e))?
+            .len();
+        if len > limit as u64 {
+            return Ok((
+                Turns {
+                    format: FORMAT,
+                    served: BTreeMap::new(),
+                },
+                true,
+            ));
+        }
+        let bytes = read_bounded(&opened, &path, limit)?;
         let bad = |why: String| {
             Box::new(Diagnostic::error(
                 &code::UNREADABLE_ENTRY,

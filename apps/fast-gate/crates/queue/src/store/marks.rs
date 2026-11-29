@@ -4,7 +4,7 @@
 
 use super::entries::{list, remove};
 use super::{Store, io};
-use crate::model::{RunId, now_ms};
+use crate::model::{Registration, RunId, now_ms};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -39,12 +39,14 @@ struct Placed {
     format: u32,
     at_ms: u64,
     by_pid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    registered: Option<u64>,
 }
 
 impl Store {
     /// Places a hold. Placing one twice is the same as once.
     pub fn hold(&self, mark: &Mark) -> fast_gate_diag::Result<()> {
-        self.place_mark("holds", &mark.file_name())
+        self.place_mark("holds", &mark.file_name(), None)
     }
 
     /// Removes a hold. Whether one was there is returned.
@@ -57,7 +59,11 @@ impl Store {
 
     /// Asks a waiting run to leave the queue.
     pub fn cancel(&self, run: &RunId) -> fast_gate_diag::Result<()> {
-        self.place_mark("cancel", &format!("{run}.json"))
+        self.mark_cancel(run, None)
+    }
+
+    pub(crate) fn mark_cancel(&self, run: &RunId, seq: Option<u64>) -> fast_gate_diag::Result<()> {
+        self.place_mark("cancel", &format!("{run}.json"), seq)
     }
 
     /// Where the cancel for `run` is placed.
@@ -71,9 +77,23 @@ impl Store {
     }
 
     /// A failed mark lookup says nothing about whether the command may start.
-    pub(crate) fn cancelled(&self, run: &RunId) -> fast_gate_diag::Result<bool> {
-        let path = self.cancel_path(run);
-        super::open::read_small(&path).map(|mark| mark.is_some())
+    pub(crate) fn cancelled(&self, registration: &Registration) -> fast_gate_diag::Result<bool> {
+        self.check_pinned()?;
+        let path = self.cancel_path(&registration.run);
+        let Some(bytes) = super::open::read_small(&path)? else {
+            return Ok(false);
+        };
+        let placed: Placed =
+            serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
+        if placed.format != crate::model::FORMAT {
+            return Err(io(
+                &path,
+                "read",
+                &std::io::Error::other("unknown cancel mark format"),
+            ));
+        }
+        // A numberless older mark was protected by the same lock and cleared on registration.
+        Ok(placed.registered.is_none_or(|seq| seq == registration.seq))
     }
 
     /// Removes any hold or cancel left for `run` by an earlier run with its ID, which was killed
@@ -125,7 +145,12 @@ impl Store {
         Ok(())
     }
 
-    fn place_mark(&self, dir: &str, name: &str) -> fast_gate_diag::Result<()> {
+    fn place_mark(
+        &self,
+        dir: &str,
+        name: &str,
+        registered: Option<u64>,
+    ) -> fast_gate_diag::Result<()> {
         let dir: PathBuf = self.dir(dir);
         let tmp = dir.join(format!(".mark-{}-{name}", std::process::id()));
         let path = dir.join(name);
@@ -133,6 +158,7 @@ impl Store {
             format: crate::model::FORMAT,
             at_ms: now_ms(),
             by_pid: std::process::id(),
+            registered,
         };
         let text = serde_json::to_vec(&placed).map_err(|e| io(&path, "written", &e.into()))?;
         std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;

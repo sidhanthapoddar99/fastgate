@@ -178,6 +178,151 @@ fn a_group_is_supervised_after_its_command_exits() {
     }
 }
 
+#[test]
+fn fallback_cleans_detached_descendants_and_spares_commands_from_scope_shared() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let mut q = helper::queue(root);
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("shared", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let (argv, vars) = helper::helper_command(root, Mode::Shared, "inner", "p", Class::Suite, 1);
+    let Launch::Started(started) = lease
+        .launch(&argv, |cmd| {
+            cmd.envs(vars);
+        })
+        .expect("launch")
+    else {
+        panic!("unexpected cancellation");
+    };
+    let shared = await_line(&root.join("shared-pid"));
+    let detached = await_line(&root.join("detached-pid"));
+    let shared_fd = procs::pin(shared).expect("pin the shared test process");
+    let detached_fd = procs::pin(detached).expect("pin the detached test process");
+    let result = started.wait();
+    let shared_still_alive = procs::exited_within(&shared_fd, Duration::ZERO) == Ok(false);
+    let detached_gone = procs::exited_within(&detached_fd, Duration::from_secs(1)) == Ok(true);
+    // These pidfds refer only to the two disposable commands created by this test.
+    for fd in [shared_fd, detached_fd] {
+        let _ = rustix::process::pidfd_send_signal(&fd, rustix::process::Signal::KILL);
+    }
+    let finished = result.expect("the fallback completes");
+    assert!(shared_still_alive, "scope::shared is outside the run");
+    assert!(
+        detached_gone,
+        "the subreaper found and reaped the separate session"
+    );
+    assert!(finished.left >= 1, "the non-shared descendant was observed");
+}
+
+#[test]
+fn an_interrupted_command_can_never_pass_even_if_it_exits_zero() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let mut q = helper::queue(dir.path());
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("interrupted", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let command = [
+        "sh".into(),
+        "-c".into(),
+        "trap 'exit 0' TERM; echo ready > ready; while :; do sleep 1; done".into(),
+    ];
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.current_dir(dir.path());
+        })
+        .expect("start")
+    else {
+        panic!("unexpected cancellation");
+    };
+    await_file(dir.path(), "ready");
+    let pid = started.pid();
+    let sent = procs::signal_pinned(pid, procs::start_of(pid).expect("launcher identity"));
+    assert_eq!(sent, Ok(true));
+    let ended = started.wait().expect("result").ended;
+    assert!(matches!(ended, fast_gate_queue::Ended::Cancelled(Some(s)) if s.success()));
+}
+
+#[test]
+fn a_cancel_after_finished_launcher_does_not_rewrite_success() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let mut q = helper::queue(dir.path());
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("done", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let Launch::Started(started) = lease.launch(&["true".into()], |_| {}).expect("start") else {
+        panic!("unexpected cancellation");
+    };
+    let pid = procs::pin(started.pid()).expect("pin launcher");
+    assert_eq!(
+        procs::exited_within(&pid, Duration::from_secs(10)),
+        Ok(true)
+    );
+    let cancelled = q.cancel(lease.run()).expect("the lease is still held");
+    assert_eq!(cancelled.reached, fast_gate_queue::Reached::Ended);
+    assert!(matches!(
+        started.wait().expect("result").ended,
+        fast_gate_queue::Ended::Exited(status) if status.success()
+    ));
+}
+
+#[test]
+fn a_legacy_ended_group_with_live_members_can_still_be_cancelled() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let mut q = helper::queue(dir.path());
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("legacy", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let Launch::Started(started) = lease
+        .launch(&["sleep".into(), "60".into()], |_| {})
+        .expect("start")
+    else {
+        panic!("unexpected cancellation");
+    };
+    helper::command_pid(&started);
+    let path = q.store.lease_path(lease.run()).with_extension("run");
+    let a = q.store.admission().expect("lock");
+    let mut record = q
+        .store
+        .launch_record(lease.run())
+        .expect("read")
+        .expect("exists");
+    record.stage = fast_gate_queue::store::Stage::Ended;
+    std::fs::write(&path, serde_json::to_vec(&record).expect("JSON")).expect("legacy sidecar");
+    drop(a);
+    let cancellation = q.cancel(lease.run());
+    let ended = started.wait().expect("ends");
+    assert!(matches!(
+        cancellation.expect("cancel").reached,
+        fast_gate_queue::Reached::Group { .. }
+    ));
+    assert!(matches!(ended.ended, fast_gate_queue::Ended::Cancelled(_)));
+}
+
 /// Whether any process but this one holds `file` open.
 fn held_elsewhere(file: &Path) -> Vec<u32> {
     let me = std::process::id();

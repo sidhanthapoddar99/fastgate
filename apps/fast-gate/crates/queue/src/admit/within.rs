@@ -23,13 +23,16 @@ impl Queue {
         if req.ask.threads_min > outer.threads() || req.ask.memory > outer.memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
+        if req.ask.alone && !outer.record().ticket.ask.alone {
+            return Err(asks_more(&req, &outer, "the machine to itself"));
+        }
         let parent = outer.record().ticket.registration();
         let seen = self.held_claims(&parent)?;
         let held: Vec<_> = std::iter::once(&outer.record().ticket.ask)
             .chain(&seen)
             .collect();
         let missing = uncovered(&held, &req.ask, outer.threads())
-            .map_err(|lock| asks_more(&req, &outer, &format!("the lock `{lock}` exclusively")))?;
+            .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
         if missing.slots.is_empty() && missing.locks.is_empty() {
             outer.set_covered_claims(seen);
             return Ok(outer);
@@ -37,7 +40,7 @@ impl Queue {
         // Keep the full request in its ticket. Every planner subtracts the enclosing run's
         // latest claims under the same lock that publishes a new one.
         let wanted = uncovered(&[], &req.ask, outer.threads())
-            .map_err(|lock| asks_more(&req, &outer, &lock))?;
+            .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
         let request = claim_request(&outer, req.target, wanted);
         let lease = self.take(request, Some(parent.clone()), wait, waiting)?;
         let (_, file) = lease
@@ -104,11 +107,11 @@ pub(super) fn project_claim(mut ticket: Ticket, scan: &Scan) -> fast_gate_diag::
     let held: Vec<_> = std::iter::once(&outer.ticket.ask)
         .chain(parent_claims(scan, parent))
         .collect();
-    ticket.ask = uncovered(&held, &ticket.ask, outer.grant.threads).map_err(|lock| {
+    ticket.ask = uncovered(&held, &ticket.ask, outer.grant.threads).map_err(|e| {
         Diagnostic::error(
             &code::ASKS_MORE,
             format!(
-                "run {} cannot upgrade enclosing run {}'s lock `{lock}`",
+                "run {} cannot take {e} from enclosing run {}",
                 ticket.run, parent.run
             ),
         )
@@ -121,7 +124,7 @@ pub(super) fn project_claim(mut ticket: Ticket, scan: &Scan) -> fast_gate_diag::
 /// only what is missing, because what it holds is already counted against the pool. A lock held
 /// shared that is asked for exclusively is an error, named: the claim would wait on the enclosing
 /// run itself.
-fn uncovered(held: &[&Ask], inner: &Ask, threads: u32) -> Result<Ask, String> {
+pub(crate) fn uncovered(held: &[&Ask], inner: &Ask, threads: u32) -> Result<Ask, ClaimError> {
     let mut claim = Ask {
         threads_min: 0,
         threads_max: 0,
@@ -132,18 +135,25 @@ fn uncovered(held: &[&Ask], inner: &Ask, threads: u32) -> Result<Ask, String> {
     };
     for (name, slot) in &inner.slots {
         let need = slot.taken(threads);
-        let have: u32 = held
-            .iter()
-            .filter_map(|a| a.slots.get(name))
+        let recorded = held.iter().filter_map(|a| a.slots.get(name));
+        let have = recorded
+            .clone()
             .map(|s| s.taken(threads))
             .fold(0, u32::saturating_add);
-        if need > have {
-            let fixed = Slot {
-                count: need - have,
-                capacity: slot.capacity,
-                per_thread: false,
-            };
-            claim.slots.insert(name.clone(), fixed);
+        let existing_cap = recorded.map(|s| s.capacity).min().unwrap_or(u32::MAX);
+        let capacity = existing_cap.min(slot.capacity);
+        if have.max(need) > capacity {
+            return Err(ClaimError::Pool(name.clone(), have.max(need), capacity));
+        }
+        if need > have || capacity < existing_cap {
+            claim.slots.insert(
+                name.clone(),
+                Slot {
+                    count: need.saturating_sub(have),
+                    capacity,
+                    per_thread: false,
+                },
+            );
         }
     }
     for (name, mode) in &inner.locks {
@@ -156,13 +166,32 @@ fn uncovered(held: &[&Ask], inner: &Ask, threads: u32) -> Result<Ask, String> {
             });
         match (mode_held, mode) {
             (Some(LockMode::Exclusive), _) | (Some(LockMode::Shared), LockMode::Shared) => {}
-            (Some(LockMode::Shared), LockMode::Exclusive) => return Err(name.clone()),
+            (Some(LockMode::Shared), LockMode::Exclusive) => {
+                return Err(ClaimError::Lock(name.clone()));
+            }
             (None, m) => {
                 claim.locks.insert(name.clone(), *m);
             }
         }
     }
     Ok(claim)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ClaimError {
+    Lock(String),
+    Pool(String, u32, u32),
+}
+
+impl std::fmt::Display for ClaimError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Lock(name) => write!(f, "the lock `{name}` exclusively"),
+            Self::Pool(name, need, capacity) => {
+                write!(f, "{need} slots from `{name}` with capacity {capacity}")
+            }
+        }
+    }
 }
 
 fn asks_more(req: &Request, outer: &Lease, what: &str) -> Box<Diagnostic> {
@@ -215,7 +244,10 @@ mod tests {
         assert!(!claim.slots["db:pg-b"].per_thread);
         assert_eq!(claim.locks.keys().collect::<Vec<_>>(), ["cache"]);
         inner.locks.insert("schema".into(), LockMode::Exclusive);
-        assert_eq!(uncovered(&[&outer], &inner, 4), Err("schema".into()));
+        assert_eq!(
+            uncovered(&[&outer], &inner, 4),
+            Err(ClaimError::Lock("schema".into()))
+        );
     }
 
     #[test]

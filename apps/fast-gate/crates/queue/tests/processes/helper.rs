@@ -94,6 +94,8 @@ pub enum Mode {
     /// Inside a run: claim 2 connections per thread of the pool `pg`, which holds 4, without
     /// waiting; write the exit code, and stay while `FGQ_STAY` is set.
     Claim,
+    /// Start one explicit shared command and one ordinary detached descendant.
+    Shared,
 }
 
 /// A helper child, killed when the test lets go of it, so a failed test leaves no process behind.
@@ -224,6 +226,11 @@ pub fn run_helper() {
             write(&format!("ready-{run}"), "");
             std::thread::sleep(Duration::from_secs(600));
         }
+        "Shared" => {
+            let (shared, detached) = start_shared_pair();
+            write("shared-pid", &format!("{shared}\n"));
+            write("detached-pid", &format!("{detached}\n"));
+        }
         "Claim" => claim(&q, req, &root, &run),
         "NoWait" => {
             let code = match q.admit(req, Wait::No, &mut |_| {}) {
@@ -306,4 +313,17 @@ fn claim(q: &Queue, req: Request, root: &Path, run: &str) {
     };
     std::fs::write(root.join(format!("claim-{run}")), code.to_string()).expect("signal");
     std::process::exit(code);
+}
+
+#[allow(clippy::zombie_processes)]
+fn start_shared_pair() -> (u32, u32) {
+    // Intentionally leave children to the subreaper and the test's pinned cleanup.
+    let shared = fast_gate_queue::scope::shared(&["sleep".into(), "60".into()])
+        .spawn()
+        .expect("shared process");
+    let detached = Command::new("setsid")
+        .args(["sleep", "60"])
+        .spawn()
+        .expect("detached process");
+    (shared.id(), detached.id())
 }

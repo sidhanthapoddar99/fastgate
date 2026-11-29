@@ -25,6 +25,7 @@ pub(super) enum Start {
 pub(super) struct Ack {
     pub start: Start,
     pub retired: Option<String>,
+    pub interrupted: bool,
     pub trouble: Option<String>,
     pub left: usize,
     pub end: Option<ExitStatus>,
@@ -79,6 +80,11 @@ impl AckFile {
     }
 
     pub(super) fn claim(path: &Path, seq: u64) -> std::io::Result<Self> {
+        let owned = path.to_path_buf();
+        crate::bounded_io::with_deadline(move || Self::claim_now(&owned, seq))
+    }
+
+    fn claim_now(path: &Path, seq: u64) -> std::io::Result<Self> {
         use std::os::unix::fs::OpenOptionsExt;
         let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
         let file = std::fs::OpenOptions::new()
@@ -152,12 +158,14 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
     let mut ack = Ack {
         start,
         retired: None,
+        interrupted: false,
         trouble: None,
         left: 0,
         end: None,
     };
     for line in lines {
         match line.split_once(' ') {
+            None if line == "interrupted" => ack.interrupted = true,
             Some(("retired", why)) => ack.retired = Some(why.to_owned()),
             Some(("trouble", why)) => ack.trouble = Some(why.to_owned()),
             Some(("left", n)) => ack.left = n.parse().map_err(|_| odd(line))?,
@@ -176,6 +184,27 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_launches_never_consume_each_others_acknowledgement() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("queue");
+        let reg = Registration {
+            run: crate::model::RunId::new("outer").expect("id"),
+            seq: 19,
+        };
+        let a = reserve_ack(&store, &reg).expect("first");
+        let b = reserve_ack(&store, &reg).expect("second");
+        assert_ne!(a, b);
+        let mut claimed = AckFile::claim(&a, reg.seq).expect("first claim");
+        claimed.line("started 7 12").expect("started");
+        claimed.line("end 0").expect("end");
+        drop(claimed);
+        assert!(AckFile::claim(&a, reg.seq).is_err());
+        assert!(AckFile::claim(&b, reg.seq + 1).is_err());
+        assert_eq!(read_ack(&b, reg.seq), Ok(None));
+        assert_ne!(read_ack(&a, reg.seq), Ok(None));
+    }
 
     #[test]
     fn an_acknowledgement_is_never_written_through_a_link_and_an_odd_one_is_an_error() {

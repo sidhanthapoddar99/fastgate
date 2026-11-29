@@ -206,6 +206,9 @@ pub struct Ticket {
     /// asked in one millisecond go in the order they arrived. `0` from a writer that did not count.
     #[serde(default)]
     pub seq: u64,
+    /// When the waiter registered on the boot clock. Its file's heartbeat uses the same clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_tick: Option<u64>,
     /// The budget this waiter is allowed to accept, even when a different caller is planning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<super::WaitingPolicy>,
@@ -218,15 +221,19 @@ pub struct Ticket {
 }
 
 impl Ticket {
-    /// When the run arrived: its time, then its place in the count, then its ID for runs neither
-    /// tells apart.
+    /// Durable registration order. Older, unnumbered tickets precede numbered ones and use time
+    /// among themselves.
     pub fn arrival(&self) -> (u64, u64, &RunId) {
-        (self.asked_at_ms, self.seq, &self.run)
+        (
+            self.seq,
+            if self.seq == 0 { self.asked_at_ms } else { 0 },
+            &self.run,
+        )
     }
 }
 
 /// The ID and durable sequence identify one registration, even when its ID is reused.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Registration {
     pub run: RunId,
     pub seq: u64,

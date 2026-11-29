@@ -5,8 +5,8 @@
 use super::{CGROUP_ROOT, cgroup_dir, parse, unreadable};
 use std::path::{Path, PathBuf};
 
-/// A cgroup's memory limit, and what it holds now that the kernel cannot simply drop:
-/// `memory.current` less the inactive page cache, which it gives back on demand.
+/// A cgroup's memory limit and its raw current use. Independent cache readings cannot
+/// safely free admission room, since they may describe a different allocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CgroupMemory {
     pub max: u64,
@@ -38,12 +38,30 @@ pub fn memory(dir: &Path) -> fast_gate_diag::Result<Option<CgroupMemory>> {
         parse::count(&current).ok_or_else(|| unreadable(&current_file, "not a byte count"))?;
     let stat_file = dir.join("memory.stat");
     let stat = read_needed(&stat_file)?;
-    let inactive = parse::keyed(&stat, "inactive_file")
+    parse::keyed(&stat, "inactive_file")
         .ok_or_else(|| unreadable(&stat_file, "no `inactive_file`"))?;
-    Ok(Some(CgroupMemory {
-        max,
-        used: current.saturating_sub(inactive),
-    }))
+    Ok(Some(CgroupMemory { max, used: current }))
+}
+
+/// Reject a grant that no longer fits the current maximum of a recorded ancestor.
+pub(crate) fn verify_grant(bounds: &[PathBuf], grant: u64) -> fast_gate_diag::Result<()> {
+    for path in bounds {
+        if let Some(memory) = memory(path)?
+            && grant > memory.max
+        {
+            let what = format!(
+                "the grant of {} exceeds {}'s current limit of {}",
+                crate::bytes(grant),
+                path.display(),
+                crate::bytes(memory.max)
+            );
+            return Err(Box::new(fast_gate_diag::Diagnostic::error(
+                &fast_gate_diag::codes::queue::NEVER_FITS,
+                what,
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The CPU quota of the cgroup at `dir`, as a percentage of one CPU rounded up, or `None` when it
@@ -127,14 +145,14 @@ mod tests {
     }
 
     #[test]
-    fn room_leaves_out_cache_the_kernel_can_drop() {
+    fn admission_does_not_credit_a_separately_read_cache_sample() {
         let g = group(&[
             ("memory.max", "1000\n"),
             ("memory.current", "900\n"),
             ("memory.stat", "anon 300\ninactive_file 500\n"),
         ]);
         let m = memory(g.path()).expect("reads").expect("a limit");
-        assert_eq!((m.max, m.used, m.room()), (1000, 400, 600));
+        assert_eq!((m.max, m.used, m.room()), (1000, 900, 100));
         let free = group(&[("memory.max", "max\n")]);
         assert_eq!(memory(free.path()).expect("reads"), None);
         assert_eq!(memory(&g.path().join("gone")).expect("reads"), None);

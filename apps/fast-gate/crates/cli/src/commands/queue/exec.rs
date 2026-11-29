@@ -178,7 +178,14 @@ fn warn(
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let unmeasured = finished.and_then(|f| f.unmeasured.as_deref());
-    if let Some(why) =
+    if !lease.is_inherited() && unmeasured == Some(fast_gate_queue::launch::FALLBACK_WARNING) {
+        let why = format!(
+            "run {}: {}",
+            lease.run(),
+            fast_gate_queue::launch::FALLBACK_WARNING
+        );
+        out.push(Diagnostic::warning(&code::NOT_MEASURED, why));
+    } else if let Some(why) =
         unmeasured.filter(|_| !lease.is_inherited() && matches!(ended, Ended::Exited(_)))
     {
         let why = format!("run {}: {why}, so the run was not measured", lease.run());

@@ -83,38 +83,46 @@ pub(super) fn plan_for(
     if let Some(ticket) = tickets.iter().find(|t| Some(&t.run) == caller) {
         check_planning_bounds(ticket, &bounds)?;
     }
-    let waiters: Vec<Waiter> = tickets
-        .into_iter()
-        .map(|ticket| {
-            let ticket = super::within::project_claim(ticket, scan)?;
-            let held = if scan.holds.runs.contains(&ticket.run) {
-                Some(HoldBy::Run)
-            } else if scan.holds.projects.contains(&ticket.who.project) {
-                Some(HoldBy::Project)
-            } else {
-                None
-            };
-            let bounds = ticket
-                .bounds
-                .iter()
-                .filter_map(|d| bounds.get(d).cloned().flatten())
-                .collect();
-            let served_ms = served.get(&ticket.who.project).copied().unwrap_or(0);
-            Ok(Waiter {
-                ticket,
-                held,
-                bounds,
-                served_ms,
-            })
-        })
-        .collect::<fast_gate_diag::Result<_>>()?;
-    Ok(schedule::plan(
-        &budget,
-        machine,
-        &scan.leases,
-        &waiters,
-        now_ms(),
-    ))
+    let mut refused = Vec::new();
+    let mut waiters = Vec::new();
+    for mut ticket in tickets {
+        let own = caller == Some(&ticket.run);
+        let run = ticket.run.clone();
+        if caller.is_some() && !own && ticket.policy.is_none() {
+            continue;
+        }
+        ticket = match super::within::project_claim(ticket, scan) {
+            Ok(t) => t,
+            Err(d) if own => return Err(d),
+            Err(d) => {
+                let reason = schedule::Reason::Unprobed { why: d.cause };
+                refused.push((run, super::Verdict::Waits { reason, place: 0 }));
+                continue;
+            }
+        };
+        let held = if scan.holds.runs.contains(&ticket.run) {
+            Some(HoldBy::Run)
+        } else if scan.holds.projects.contains(&ticket.who.project) {
+            Some(HoldBy::Project)
+        } else {
+            None
+        };
+        let bounds = ticket
+            .bounds
+            .iter()
+            .filter_map(|d| bounds.get(d).cloned().flatten())
+            .collect();
+        let served_ms = served.get(&ticket.who.project).copied().unwrap_or(0);
+        waiters.push(Waiter {
+            ticket,
+            held,
+            bounds,
+            served_ms,
+        });
+    }
+    let mut plan = schedule::plan(&budget, machine, &scan.leases, &waiters, now_ms());
+    plan.entries.extend(refused);
+    Ok(plan)
 }
 
 fn check_planning_bounds(

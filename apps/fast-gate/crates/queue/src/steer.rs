@@ -48,8 +48,17 @@ enum Target {
     Before,
     /// The slice's folder and name, and whether the command was still starting: then a slice with
     /// no process yet is fine, because the launcher reads the cancel before it starts the command.
-    Slice(std::path::PathBuf, String, bool),
-    Group(u32, u64),
+    Slice {
+        dir: std::path::PathBuf,
+        name: String,
+        starting: bool,
+        supervisor: Option<(u32, u64)>,
+    },
+    Group {
+        leader: u32,
+        started: u64,
+        registration: Option<(crate::model::Registration, String, crate::store::Store)>,
+    },
     Ended,
     /// Where the run is cannot be told: why.
     Unknown(String),
@@ -101,8 +110,17 @@ impl Queue {
     /// and signalled before the lock is released. Every run is tried.
     pub fn cancel_project(&self, project: &str) -> fast_gate_diag::Result<Vec<Cancelled>> {
         let a = self.store.admission()?;
+        let scan = self.store.scan()?;
+        let unknown = scan.damaged.iter().find(|d| d.blocks_plan()).map(|d| {
+            Box::new(Diagnostic::error(
+                &code::UNREADABLE_ENTRY,
+                format!(
+                    "cannot verify whether run {} belongs to project {project}: {}",
+                    d.run, d.why
+                ),
+            ))
+        });
         let marked = {
-            let scan = self.store.scan()?;
             let runs: Vec<RunId> = scan
                 .tickets
                 .iter()
@@ -112,7 +130,9 @@ impl Queue {
                 .chain(
                     scan.leases
                         .iter()
-                        .filter(|l| l.lease.ticket.who.project == project)
+                        .filter(|l| {
+                            l.lease.ticket.parent.is_none() && l.lease.ticket.who.project == project
+                        })
                         .map(|l| l.lease.run().clone()),
                 )
                 .collect();
@@ -125,7 +145,7 @@ impl Queue {
             marked
         };
         let mut done = Vec::new();
-        let mut first = None;
+        let mut first = unknown;
         for m in marked {
             match reach(m) {
                 Ok(c) => done.push(c),
@@ -137,11 +157,40 @@ impl Queue {
 
     /// Marks `run`, in state `state`, cancelled, and says where its command is.
     fn mark(&self, _: &Admission, run: &RunId, state: RunState) -> fast_gate_diag::Result<Marked> {
-        self.store.cancel(run)?;
+        let lease = if state == RunState::Running {
+            match self.store.read_lease(&self.store.lease_path(run)) {
+                Ok(lease) => lease,
+                // Unreadable contents do not stop cancelling a verified unstarted lease.
+                Err(_)
+                    if self
+                        .store
+                        .launch_record(run)
+                        .is_ok_and(|r| r.is_some_and(|r| r.stage == Stage::Admitted)) =>
+                {
+                    None
+                }
+                Err(d) => return Err(d),
+            }
+        } else {
+            None
+        };
+        if let Some(parent) = lease.as_ref().and_then(|l| l.ticket.parent.as_ref()) {
+            return Err(Box::new(Diagnostic::error(
+                &code::SIGNAL_FAILED,
+                format!(
+                    "run {run} only reserves resources for {}; cancel that run",
+                    parent.run
+                ),
+            )));
+        }
+        let target = self.target(run, state);
+        if !matches!(target, Some(Target::Ended)) {
+            self.store.mark_cancel(run, lease.map(|l| l.ticket.seq))?;
+        }
         Ok(Marked {
             run: run.clone(),
             state,
-            target: self.target(run, state),
+            target,
         })
     }
 
@@ -183,11 +232,29 @@ impl Queue {
                 Target::Before
             }
             Stage::Admitted => Target::Before,
-            Stage::Ended if record.presence() == Presence::Absent => Target::Ended,
+            Stage::Ended | Stage::Running if record.presence() == Presence::Absent => Target::Ended,
             Stage::Ended | Stage::Launching | Stage::Running | Stage::Unknown => {
                 match (record.slice_dir, record.slice, record.group) {
-                    (Some(dir), Some(name), _) => Target::Slice(dir, name, starting),
-                    (None, _, Some((pid, start))) => Target::Group(pid, start),
+                    (Some(dir), Some(name), _) => Target::Slice {
+                        dir,
+                        name,
+                        starting,
+                        supervisor: record.supervisor,
+                    },
+                    (None, _, Some((leader, started))) => Target::Group {
+                        leader,
+                        started,
+                        registration: record.registered.zip(record.ack).map(|(seq, ack)| {
+                            (
+                                crate::model::Registration {
+                                    run: run.clone(),
+                                    seq,
+                                },
+                                ack,
+                                self.store.clone(),
+                            )
+                        }),
+                    },
                     // The starter records the group under the lock and then the launcher reads
                     // the cancel before it starts the command.
                     (None, _, None) if starting => Target::Before,
@@ -222,7 +289,12 @@ fn reach(m: Marked) -> fast_gate_diag::Result<Cancelled> {
         Some(Target::Before) => Reached::BeforeLaunch,
         Some(Target::Ended) => Reached::Ended,
         Some(Target::Unknown(why)) => return Err(unknown(&why)),
-        Some(Target::Slice(dir, name, starting)) => {
+        Some(Target::Slice {
+            dir,
+            name,
+            starting,
+            supervisor,
+        }) => {
             if Slice::from_dir(&dir).is_none_or(|s| s.name != name) {
                 return Err(unknown(&format!(
                     "{} is not the run's slice",
@@ -232,29 +304,53 @@ fn reach(m: Marked) -> fast_gate_diag::Result<Cancelled> {
             match crate::machine::members::signal(&dir, rustix::process::Signal::TERM, None) {
                 Ok(0) if starting => Reached::BeforeLaunch,
                 Ok(0) => Reached::Ended,
-                Ok(_) => Reached::Scope { name },
+                Ok(_) => {
+                    if let Some((pid, started)) = supervisor
+                        && !procs::running(pid, started).map_err(|why| unknown(&why))?
+                    {
+                        // No launcher is left to escalate. The verified unique cgroup still
+                        // identifies the whole cancelled run.
+                        crate::machine::members::signal(&dir, rustix::process::Signal::KILL, None)
+                            .map_err(|why| unknown(&why))?;
+                    }
+                    Reached::Scope { name }
+                }
                 Err(why) => return Err(unknown(&why)),
             }
         }
-        Some(Target::Group(leader, start)) => match procs::signal_pinned(leader, start) {
-            Ok(true) => Reached::Group { leader },
-            Ok(false) => match procs::group_presence(leader, start) {
-                Presence::Absent => Reached::Ended,
-                Presence::Present => {
-                    return Err(unknown(
-                        "its launcher is gone, and its group is still there",
-                    ));
-                }
-                Presence::Unknown(why) => return Err(unknown(&why)),
-            },
-            Err(why) => return Err(unknown(&why)),
-        },
+        Some(Target::Group {
+            leader,
+            started,
+            registration,
+        }) => reach_group(leader, started, registration).map_err(|why| unknown(&why))?,
     };
     Ok(Cancelled {
         run: m.run,
         state: m.state,
         reached,
     })
+}
+
+fn reach_group(
+    leader: u32,
+    started: u64,
+    registration: Option<(crate::model::Registration, String, crate::store::Store)>,
+) -> Result<Reached, String> {
+    if procs::signal_pinned(leader, started)? {
+        return Ok(Reached::Group { leader });
+    }
+    match procs::group_presence(leader, started) {
+        Presence::Absent => return Ok(Reached::Ended),
+        Presence::Unknown(why) => return Err(why),
+        Presence::Present => {}
+    }
+    if let Some((registration, name, store)) = registration
+        && let Some(command) = crate::launch::acknowledged_process(&store, &registration, &name)?
+        && crate::machine::group::stop_anchored(leader, command)?
+    {
+        return Ok(Reached::Group { leader });
+    }
+    Err("its launcher is gone, and no acknowledged command still identifies the group".into())
 }
 
 fn no_such_run(run: &RunId) -> Box<Diagnostic> {

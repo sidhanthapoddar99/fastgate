@@ -3,6 +3,9 @@
 //! run's lease lives, a cancel ends what is in it, and its usage is the run's. It outlives the
 //! command until it is stopped, so its CPU time is read whole after the command exits.
 
+mod shared;
+pub use shared::{SHARED_SLICE, shared};
+
 use crate::machine::{self, Usage};
 use crate::model::RunId;
 use std::ffi::OsString;
@@ -47,6 +50,11 @@ impl Slice {
     /// slice name nests it under another slice, so every character of the run ID other than a
     /// letter or a digit becomes `_`.
     pub fn for_run(run: &RunId) -> Self {
+        let own = machine::cgroup::own().ok();
+        Self::for_run_at(run, own.as_deref())
+    }
+
+    pub(crate) fn for_run_at(run: &RunId, own: Option<&Path>) -> Self {
         let id: String = run
             .as_str()
             .chars()
@@ -59,8 +67,7 @@ impl Slice {
             std::process::id(),
             crate::model::now_ms()
         );
-        let own = crate::bounded_io::text(Path::new("/proc/self/cgroup")).unwrap_or_default();
-        let (name, rel) = place(own.trim(), &unit);
+        let (name, rel) = run_placement(own, &unit);
         Self {
             scope: format!("{}.scope", name.trim_end_matches(".slice")),
             dir: machine::cgroup_dir(&format!("{}/{rel}", manager_root())),
@@ -171,36 +178,63 @@ fn missing(path: &Path) -> bool {
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
-/// The slice fast-gate starts shared servers and build daemons in: outside every run's slice, so
-/// stopping a run never ends a server other runs use, and a server never keeps a run's lease.
-pub const SHARED_SLICE: &str = "fastgate_shared.slice";
-
-/// `argv` as a command that runs in a scope of [`SHARED_SLICE`], for a program meant to outlive the
-/// run that starts it. Without systemd it runs in a process group of its own. It gets no lease
-/// descriptor either way, because lease descriptors are closed to new programs.
-pub fn shared(argv: &[OsString]) -> Command {
-    if available() {
-        let mut cmd = user_command("systemd-run");
-        cmd.args(["--user", "--scope", "--quiet", "--collect"])
-            .arg(format!("--slice={SHARED_SLICE}"));
-        keep_runtime(&mut cmd);
-        cmd.arg("--").args(argv);
-        cmd
-    } else {
-        // An empty `argv` names no program, so spawning it fails instead of running something. A
-        // group of its own keeps it out of the run's group, which keeps the run's lease and which
-        // a cancel ends.
-        let mut cmd = Command::new(argv.first().cloned().unwrap_or_default());
-        cmd.args(argv.get(1..).unwrap_or_default());
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        cmd
-    }
-}
-
 /// The cgroup of this user's systemd manager, under which every slice it makes lives.
 fn manager_root() -> String {
     let uid = rustix::process::getuid().as_raw();
     format!("/user.slice/user-{uid}.slice/user@{uid}.service")
+}
+
+pub(crate) fn manager_cgroup() -> PathBuf {
+    machine::cgroup_dir(&manager_root())
+}
+
+/// The previous login ledger may be gone while its cgroups survive. Observe them before
+/// publishing a fresh production queue. The shared service slice is outside this set.
+pub(crate) fn queue_slices(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let root = root.to_path_buf();
+    crate::bounded_io::with_deadline(move || {
+        let mut found = Vec::new();
+        let mut walking = vec![root];
+        while let Some(dir) = walking.pop() {
+            let entries = match std::fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            for item in entries {
+                let item = item?;
+                if !item.file_type()?.is_dir() {
+                    continue;
+                }
+                let path = item.path();
+                if Slice::from_dir(&path).is_some()
+                    && path.file_name().is_some_and(|n| n != SHARED_SLICE)
+                {
+                    found.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "slice") {
+                    walking.push(path);
+                }
+            }
+        }
+        Ok(found)
+    })
+    .map_err(|e| format!("prior fast-gate scopes could not be observed: {e}"))
+}
+
+/// The ancestor the run will join. Include its bounds at admission even when the
+/// caller lives in a sibling session scope outside the user manager.
+pub(crate) fn planned_parent(own: &Path) -> PathBuf {
+    let (_, rel) = run_placement(Some(own), "fastgate");
+    let folder = machine::cgroup_dir(&format!("{}/{rel}", manager_root()));
+    folder.parent().unwrap_or(&folder).to_path_buf()
+}
+
+fn run_placement(own: Option<&Path>, unit: &str) -> (String, String) {
+    let rel = own
+        .and_then(|path| path.strip_prefix(machine::CGROUP_ROOT).ok())
+        .and_then(Path::to_str)
+        .unwrap_or_default();
+    place(rel, unit)
 }
 
 /// The name of the slice `unit` makes inside the deepest slice of the user manager on the cgroup

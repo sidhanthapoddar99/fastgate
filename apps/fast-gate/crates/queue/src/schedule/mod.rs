@@ -13,7 +13,7 @@ pub use room::PRESSURE_STOP;
 
 use crate::machine::Machine;
 use crate::machine::cgroup::CgroupMemory;
-use crate::model::{Budget, Cap, Class, Lease, RunId, Ticket};
+use crate::model::{Ask, Budget, Cap, Class, Lease, Registration, RunId, Ticket};
 use room::Room;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -231,12 +231,7 @@ pub fn plan(
     );
     let room = Room::new(budget, machine, leases);
     let mut kept: Vec<_> = leases.iter().filter_map(|l| l.lease.kept).collect();
-    let edits = || {
-        waiters
-            .iter()
-            .filter(|w| w.held.is_none() && w.ticket.who.class == Class::Edit)
-            .map(|w| &w.ticket)
-    };
+    let mut claims: BTreeMap<Registration, Vec<Ask>> = BTreeMap::new();
     let mut walk = Walk {
         room,
         ahead: None,
@@ -258,7 +253,39 @@ pub fn plan(
             .map_or(*budget, |p| p.budget(machine))
             .strictest(&kept);
         walk.room.set_budget(candidate);
-        walk.room.set_edit_waiting(edits());
+        walk.room.set_edit_waiting(
+            waiters
+                .iter()
+                .filter(|edit| {
+                    edit.held.is_none()
+                        && edit.ticket.who.class == Class::Edit
+                        && edit_can_accept(edit, budget, machine, &kept)
+                })
+                .map(|edit| &edit.ticket),
+        );
+        let mut adjusted;
+        let w = match w
+            .ticket
+            .parent
+            .as_ref()
+            .and_then(|parent| claims.get(parent))
+        {
+            Some(previous) => {
+                adjusted = w.clone();
+                let ask =
+                    crate::admit::uncovered(&previous.iter().collect::<Vec<_>>(), &w.ticket.ask, 0);
+                match ask {
+                    Ok(ask) => adjusted.ticket.ask = ask,
+                    Err(e) => {
+                        let reason = Reason::Unprobed { why: e.to_string() };
+                        entries.push((w.ticket.run.clone(), Verdict::Waits { reason, place }));
+                        continue;
+                    }
+                }
+                &adjusted
+            }
+            None => w,
+        };
         let starved = order::starved(&w.ticket, now_ms, candidate.starve_after_ms);
         let verdict = walk.decide(w, starved, place);
         if matches!(verdict, Verdict::Granted { .. })
@@ -267,10 +294,40 @@ pub fn plan(
         {
             kept.push(p.kept);
         }
+        if matches!(verdict, Verdict::Granted { .. })
+            && let Some(parent) = &w.ticket.parent
+        {
+            claims
+                .entry(parent.clone())
+                .or_default()
+                .push(w.ticket.ask.clone());
+        }
         entries.push((w.ticket.run.clone(), verdict));
     }
     entries.append(&mut held);
     Plan { entries }
+}
+
+fn edit_can_accept(
+    w: &Waiter,
+    budget: &Budget,
+    machine: &Machine,
+    keeps: &[crate::model::Kept],
+) -> bool {
+    let budget = w
+        .ticket
+        .policy
+        .map_or(*budget, |p| p.budget(machine))
+        .strictest(keeps);
+    let memory = w.ticket.ask.memory;
+    machine
+        .memory_available
+        .saturating_sub(budget.floor.max(budget.reserve_memory))
+        >= memory
+        && w.ticket.ask.threads_min <= budget.threads
+        && w.bounds
+            .iter()
+            .all(|b| b.read.as_ref().is_ok_and(|m| m.room() >= memory))
 }
 
 /// The most threads and memory a run of `class` under `cap` could ever be granted here, with

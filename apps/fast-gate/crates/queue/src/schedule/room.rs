@@ -191,20 +191,24 @@ impl Room {
     /// share, its slots and its claims as they are now. Only such a run gains from the runs after
     /// it being held back: holding them back frees shared room, and nothing else.
     pub fn could_start_freed(&self, t: &Ticket) -> bool {
-        let (threads, memory, lane_threads, lane_memory) = self.whole;
-        let (threads, memory) = match t.who.class {
-            Class::Edit => (threads, memory),
-            Class::Suite => (threads - lane_threads, memory - lane_memory),
-        };
         let min = i64::from(t.ask.threads_min);
-        threads >= min
-            && memory >= as_i64(t.ask.memory)
-            && self.available.saturating_sub(self.floor as u64) >= t.ask.memory
+        self.attainable(t)
             && self.share_fits(t).is_ok_and(|n| n >= min)
             && self
                 .slot_threads(t, i64::from(t.ask.threads_max))
                 .is_ok_and(|n| n >= min)
             && self.claims_fit(t).is_ok()
+    }
+
+    pub fn attainable(&self, t: &Ticket) -> bool {
+        let (threads, memory, lane_threads, lane_memory) = self.whole;
+        let (threads, memory) = match t.who.class {
+            Class::Edit => (threads, memory),
+            Class::Suite => (threads - lane_threads, memory - lane_memory),
+        };
+        threads >= i64::from(t.ask.threads_min)
+            && memory >= as_i64(t.ask.memory)
+            && self.available.saturating_sub(self.floor as u64) >= t.ask.memory
     }
 
     /// The threads and memory `t` may take of the room every run shares: the room, less the free

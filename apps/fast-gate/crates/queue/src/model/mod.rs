@@ -20,3 +20,11 @@ pub fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
+
+/// Milliseconds since boot, including suspend. Used only for live queue timestamps.
+pub(crate) fn boot_ms() -> u64 {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+    (now.tv_sec as u64)
+        .saturating_mul(1_000)
+        .saturating_add((now.tv_nsec as u64) / 1_000_000)
+}

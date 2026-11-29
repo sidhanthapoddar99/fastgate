@@ -10,6 +10,7 @@ use plan::above_bound;
 pub(crate) use plan::budget;
 pub use plan::plan;
 use validate::{check_ask, never_starts};
+pub(crate) use within::uncovered;
 
 use crate::lease::{self, Lease};
 use crate::machine::{self, Machine};
@@ -133,7 +134,19 @@ impl Queue {
     /// The cgroups above this process, every one; a test's own on a fixed machine.
     fn bounds(&self) -> fast_gate_diag::Result<Vec<PathBuf>> {
         match &self.probe {
-            Probe::Live => machine::cgroup::bounds(),
+            Probe::Live => {
+                let own = machine::cgroup::own()?;
+                let mut bounds = machine::cgroup::ancestors(&own);
+                if self.scopes && crate::scope::available() {
+                    let parent = crate::scope::planned_parent(&own);
+                    for dir in machine::cgroup::ancestors(&parent) {
+                        if !bounds.contains(&dir) {
+                            bounds.push(dir);
+                        }
+                    }
+                }
+                Ok(bounds)
+            }
             Probe::Fixed(_) => Ok(self.cgroups.clone()),
         }
     }
@@ -177,6 +190,7 @@ impl Queue {
         }
         // The run arrives now, under the lock, in the order every run arrives in.
         own.seq = self.store.next_seq(&admission)?;
+        own.registered_tick = Some(model::boot_ms());
         own.asked_at_ms = now_ms();
         let (mut ticket, mut admission) = (Some(own), Some(admission));
         loop {
@@ -191,7 +205,7 @@ impl Queue {
                 // process that exits first leaves the rest to the next sweep.
                 Step::Granted(lease) => {
                     let store = self.store.clone();
-                    std::thread::spawn(move || store.cleanup());
+                    let _ = std::thread::Builder::new().spawn(move || store.cleanup());
                     return Ok(*lease);
                 }
                 Step::Waits(v, poll) => {
@@ -245,7 +259,7 @@ impl Queue {
             (Some(v @ Verdict::Waits { .. }), Wait::Yes { poll }) => {
                 match file {
                     None => *file = Some(self.store.write_ticket(a, t)?),
-                    Some(f) => f.touch(),
+                    Some(f) => f.touch()?,
                 }
                 Ok(Step::Waits(v, poll))
             }
@@ -295,6 +309,7 @@ impl Queue {
             bounds: self.bounds()?,
             asked_at_ms: now_ms(),
             seq: 0,
+            registered_tick: None,
             policy: Some(model::WaitingPolicy {
                 kept: budget.kept(),
                 edit_lane: self.limits.edit_lane,

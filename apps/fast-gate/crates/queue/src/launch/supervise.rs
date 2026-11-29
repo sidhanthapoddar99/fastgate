@@ -5,6 +5,7 @@ use super::ack::AckFile;
 use super::launcher::{Call, Tree};
 use super::{GRACE, POLL, Watch};
 use crate::machine::{group, members, procs};
+use crate::store::Store;
 use rustix::process::{Pid, Signal};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ExitStatus};
@@ -13,6 +14,7 @@ use std::time::Instant;
 
 pub(super) fn run(
     call: &Call,
+    store: &Store,
     child: &mut Child,
     ack: &mut AckFile,
     asked: &AtomicBool,
@@ -20,6 +22,7 @@ pub(super) fn run(
 ) -> i32 {
     let mut supervisor = Supervisor {
         call,
+        store,
         child,
         ack,
         asked,
@@ -35,6 +38,7 @@ pub(super) fn run(
 /// The launcher's watch over a started command.
 struct Supervisor<'a> {
     call: &'a Call,
+    store: &'a Store,
     child: &'a mut Child,
     ack: &'a mut AckFile,
     asked: &'a AtomicBool,
@@ -50,7 +54,7 @@ impl Supervisor<'_> {
             Ok(fd) => Some(fd),
             Err(why) => {
                 self.trouble(&why);
-                self.end_now(&mut ending, None);
+                self.end_now(&mut ending);
                 None
             }
         };
@@ -62,11 +66,18 @@ impl Supervisor<'_> {
             }
             if ending.is_none() {
                 match self.why_end() {
-                    Ok(Some(retire)) => self.end_now(&mut ending, retire.as_deref()),
+                    Ok(Some(stop)) => {
+                        let event = match stop {
+                            Some(why) => format!("retired {why}"),
+                            None => "interrupted".to_owned(),
+                        };
+                        self.note(&event);
+                        self.end_now(&mut ending);
+                    }
                     Ok(None) => {}
                     Err(why) => {
                         self.trouble(&why);
-                        self.end_now(&mut ending, None);
+                        self.end_now(&mut ending);
                     }
                 }
             }
@@ -74,14 +85,14 @@ impl Supervisor<'_> {
                 match self.others() {
                     Ok(0) => return self.finish(),
                     Ok(n) if ending.is_none() && at.elapsed() > GRACE => {
-                        let _ = self.ack.line(&format!("left {n}"));
-                        self.end_now(&mut ending, None);
+                        self.note(&format!("left {n}"));
+                        self.end_now(&mut ending);
                     }
                     Ok(_) => {}
                     Err(why) => {
                         self.trouble(&why);
                         if ending.is_none() {
-                            self.end_now(&mut ending, None);
+                            self.end_now(&mut ending);
                         }
                     }
                 }
@@ -95,6 +106,7 @@ impl Supervisor<'_> {
                     self.trouble("the run could not be verified gone after SIGKILL");
                     return 3;
                 }
+                Some((_, true)) if self.call.tree == Tree::Group => self.signal(Signal::KILL),
                 _ => {}
             }
         }
@@ -102,7 +114,13 @@ impl Supervisor<'_> {
 
     fn child_exited(&mut self, pidfd: Option<&rustix::fd::OwnedFd>) -> bool {
         if let Some(fd) = pidfd {
-            return procs::exited_within(fd, POLL);
+            match procs::exited_within(fd, POLL) {
+                Ok(exited) => return exited,
+                Err(why) => {
+                    self.trouble(&why);
+                    self.asked.store(true, Ordering::Relaxed);
+                }
+            }
         }
         std::thread::sleep(POLL);
         match self.child.try_wait() {
@@ -121,10 +139,13 @@ impl Supervisor<'_> {
         self.troubled = true;
     }
 
-    fn end_now(&mut self, ending: &mut Option<(Instant, bool)>, retire: Option<&str>) {
-        if let Some(why) = retire {
-            let _ = self.ack.line(&format!("retired {why}"));
+    fn note(&mut self, event: &str) {
+        if let Err(e) = self.ack.line(event) {
+            self.trouble(&format!("the supervisor could not record its result: {e}"));
         }
+    }
+
+    fn end_now(&mut self, ending: &mut Option<(Instant, bool)>) {
         self.signal(Signal::TERM);
         *ending = Some((Instant::now(), false));
     }
@@ -135,10 +156,12 @@ impl Supervisor<'_> {
         if self.asked.load(Ordering::Relaxed) {
             return Ok(Some(None));
         }
-        match crate::bounded_io::text(&self.call.cancel) {
-            Ok(_) => return Ok(Some(None)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("the cancel mark could not be read: {e}")),
+        if self
+            .store
+            .cancelled(&self.call.registration)
+            .map_err(|d| d.cause)?
+        {
+            return Ok(Some(None));
         }
         Ok(self.call.watch.as_ref().and_then(Watch::breached).map(Some))
     }
@@ -147,7 +170,9 @@ impl Supervisor<'_> {
     fn others(&self) -> Result<usize, String> {
         let ours = match &self.call.tree {
             Tree::Slice(dir) => members::members(dir)?,
-            Tree::Group => group::members()?,
+            Tree::Group => group::members(&group::markers(&self.call.ack), self.child.id())?
+                .into_keys()
+                .collect(),
             Tree::Child => return Ok(0),
         };
         let me = std::process::id();
@@ -160,8 +185,12 @@ impl Supervisor<'_> {
         let me = std::process::id();
         let sent = match &self.call.tree {
             Tree::Slice(dir) => members::signal(dir, sig, Some(me)).map(drop),
-            Tree::Group => group::signal(sig),
-            Tree::Child => signal_child(self.child.id(), sig),
+            Tree::Group => group::signal(&group::markers(&self.call.ack), self.child.id(), sig),
+            Tree::Child => match self.child.try_wait() {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => signal_child(self.child.id(), sig),
+                Err(e) => Err(e.to_string()),
+            },
         };
         if let Err(why) = sent {
             self.trouble(&format!("the run could not be signalled: {why}"));

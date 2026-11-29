@@ -4,7 +4,7 @@ use super::observe;
 use crate::frame::spec::{Failure, Outcome};
 use clap::ArgMatches;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
-use fast_gate_queue::view::{Running, Snapshot, Waiting};
+use fast_gate_queue::view::{Containment, Running, Snapshot, Waiting};
 use fast_gate_queue::{Class, RunId, bytes};
 use serde::Serialize;
 use std::fmt::Write;
@@ -20,8 +20,9 @@ fn snapshot() -> Result<(Snapshot, Vec<Diagnostic>), Failure> {
 }
 
 pub fn list() -> Result<Outcome, Failure> {
-    let (snap, warnings) = snapshot()?;
-    let mut out = Outcome::new().text(text(&snap)).diagnostics(warnings);
+    let (snap, mut diagnostics) = snapshot()?;
+    diagnostics.extend(snap.damaged.iter().map(|x| damaged(&x.run, &x.why)));
+    let mut out = Outcome::new().text(text(&snap)).diagnostics(diagnostics);
     if !snap.waiting.is_empty() {
         out = out.next("fast-gate queue why");
     }
@@ -47,7 +48,12 @@ fn text(s: &Snapshot) -> String {
         b.lane_threads,
         bytes(b.lane_memory),
     );
-    if s.running.is_empty() && s.waiting.is_empty() {
+    let mode = match s.containment {
+        Containment::Systemd => "systemd user scopes",
+        Containment::ProcessGroup => "process groups (no systemd user scope)",
+    };
+    let _ = writeln!(out, "process containment: {mode}");
+    if s.running.is_empty() && s.waiting.is_empty() && s.damaged.is_empty() {
         out.push_str("\nnothing runs or waits\n");
     }
     if !s.running.is_empty() {
@@ -69,8 +75,15 @@ fn text(s: &Snapshot) -> String {
 }
 
 fn running_line(r: &Running) -> String {
-    let used = r.memory_now.map(|n| format!(", using {}", bytes(n))).unwrap_or_default();
-    let orphan = if r.holder_alive { "" } else { ", its starter gone" };
+    let used = r
+        .memory_now
+        .map(|n| format!(", using {}", bytes(n)))
+        .unwrap_or_default();
+    let orphan = if r.holder_alive {
+        ""
+    } else {
+        ", its starter gone"
+    };
     format!(
         "  {}  {}  {}  {} ({})  {} threads, {}{used}  for {}{orphan}\n",
         r.run,
@@ -85,7 +98,11 @@ fn running_line(r: &Running) -> String {
 }
 
 fn waiting_line(w: &Waiting) -> String {
-    let place = if w.place > 0 { format!("{}.", w.place) } else { "-".into() };
+    let place = if w.place > 0 {
+        format!("{}.", w.place)
+    } else {
+        "-".into()
+    };
     let eta = w
         .estimate_ms
         .map(|e| format!(" (about {} more)", duration(e)))
@@ -147,7 +164,11 @@ pub fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
     };
     let whys: Vec<Why> = match &wanted {
         Some(run) => vec![one(&snap, run)?],
-        None => snap.waiting.iter().map(|w| one(&snap, &w.run)).collect::<Result<_, _>>()?,
+        None => snap
+            .waiting
+            .iter()
+            .map(|w| one(&snap, &w.run))
+            .collect::<Result<_, _>>()?,
     };
     let mut text = String::new();
     for w in &whys {
@@ -164,11 +185,24 @@ pub fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 fn one<'a>(snap: &'a Snapshot, run: &'a RunId) -> Result<Why<'a>, Failure> {
+    if let Some(fault) = snap.damaged.iter().find(|d| d.run == run.as_str()) {
+        return Err(damaged(&fault.run, &fault.why).into());
+    }
     if let Some(r) = snap.running.iter().find(|r| &r.run == run) {
-        return Ok(Why { run, state: "running", ahead: vec![], waiting: None, running: Some(r) });
+        return Ok(Why {
+            run,
+            state: "running",
+            ahead: vec![],
+            waiting: None,
+            running: Some(r),
+        });
     }
     let Some(w) = snap.waiting.iter().find(|w| &w.run == run) else {
-        return Err(Diagnostic::error(&code::NO_SUCH_RUN, format!("no run in the queue has the ID `{run}`")).into());
+        return Err(Diagnostic::error(
+            &code::NO_SUCH_RUN,
+            format!("no run in the queue has the ID `{run}`"),
+        )
+        .into());
     };
     let ahead = snap
         .waiting
@@ -176,7 +210,20 @@ fn one<'a>(snap: &'a Snapshot, run: &'a RunId) -> Result<Why<'a>, Failure> {
         .filter(|o| o.place > 0 && w.place > 0 && o.place < w.place)
         .map(|o| &o.run)
         .collect();
-    Ok(Why { run, state: "waiting", ahead, waiting: Some(w), running: None })
+    Ok(Why {
+        run,
+        state: "waiting",
+        ahead,
+        waiting: Some(w),
+        running: None,
+    })
+}
+
+fn damaged(run: &str, reason: &str) -> Diagnostic {
+    Diagnostic::error(
+        &code::UNREADABLE_ENTRY,
+        format!("run {run} is unreadable: {reason}"),
+    )
 }
 
 fn why_text(w: &Why) -> String {

@@ -12,12 +12,21 @@ use std::path::{Path, PathBuf};
 pub struct TicketFile {
     path: PathBuf,
     _file: File,
+    monotonic: bool,
 }
 
 impl TicketFile {
     /// Marks the ticket as checked now, so other waiters know this one still polls.
-    pub fn touch(&self) {
-        let _ = self._file.set_modified(std::time::SystemTime::now());
+    pub(crate) fn touch(&self) -> fast_gate_diag::Result<()> {
+        use std::time::{Duration, SystemTime};
+        let time = if self.monotonic {
+            SystemTime::UNIX_EPOCH + Duration::from_millis(crate::model::boot_ms())
+        } else {
+            SystemTime::now()
+        };
+        self._file
+            .set_modified(time)
+            .map_err(|e| io(&self.path, "touched", &e))
     }
 }
 
@@ -50,7 +59,13 @@ impl Store {
         ticket: &Ticket,
     ) -> fast_gate_diag::Result<TicketFile> {
         let (path, file) = self.place("tickets", &ticket.run, ticket)?;
-        Ok(TicketFile { path, _file: file })
+        let held = TicketFile {
+            path,
+            _file: file,
+            monotonic: ticket.registered_tick.is_some(),
+        };
+        held.touch()?;
+        Ok(held)
     }
 
     /// Writes `lease` and its launch record, and locks the lease, under the admission lock.
@@ -86,6 +101,13 @@ impl Store {
         let tmp = dir.join(format!(".new-{run}"));
         let path = dir.join(format!("{run}.json"));
         let text = serde_json::to_vec(value).map_err(|e| io(&path, "written", &e.into()))?;
+        if text.len() > super::open::MAX_BYTES {
+            return Err(io(
+                &path,
+                "created",
+                &std::io::Error::other("the queue record is over 1 MiB"),
+            ));
+        }
         let mut file = File::options()
             .create_new(true)
             .write(true)

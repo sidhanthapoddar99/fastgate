@@ -30,6 +30,10 @@ pub fn same_process(pid: u32, start: u64) -> bool {
     start_of(pid) == Some(start)
 }
 
+pub(crate) fn running(pid: u32, start: u64) -> Result<bool, String> {
+    super::group::leader_running(pid, start)
+}
+
 /// Whether the process group a run's launcher led, `pid` started at `start`, still has a process.
 /// Linux never hands out a process ID that is still a group's ID, so while the group exists its ID
 /// is the run's; a leader alive under another start time means the group ended and the ID was
@@ -43,14 +47,17 @@ pub fn group_presence(pid: u32, start: u64) -> crate::store::Presence {
     match rustix::process::test_kill_process_group(p) {
         Err(rustix::io::Errno::SRCH) => Presence::Absent,
         Err(e) => Presence::Unknown(format!("process group {pid} cannot be probed: {e}")),
-        Ok(()) => match start_of(pid) {
-            Some(s) if start != 0 && s != start => Presence::Absent,
-            Some(_) => Presence::Present,
-            None => match super::group::members_of(p) {
+        Ok(()) => match super::group::leader_running(pid, start) {
+            Ok(true) => Presence::Present,
+            Ok(false) if start_of(pid).is_some_and(|seen| seen != start && start != 0) => {
+                Presence::Absent
+            }
+            Ok(false) => match super::group::members_of(p) {
                 Ok(members) if members.is_empty() => Presence::Absent,
                 Ok(_) => Presence::Present,
                 Err(why) => Presence::Unknown(why),
             },
+            Err(why) => Presence::Unknown(why),
         },
     }
 }
@@ -63,14 +70,21 @@ pub fn pin(pid: u32) -> Result<rustix::fd::OwnedFd, String> {
 }
 
 /// Waits up to `wait` for the pinned process to exit, without reaping it, and says whether it has.
-pub fn exited_within(pidfd: &rustix::fd::OwnedFd, wait: std::time::Duration) -> bool {
+pub fn exited_within(
+    pidfd: &rustix::fd::OwnedFd,
+    wait: std::time::Duration,
+) -> Result<bool, String> {
     use rustix::event::{PollFd, PollFlags, Timespec};
     let mut fds = [PollFd::new(pidfd, PollFlags::IN)];
     let timeout = Timespec {
         tv_sec: wait.as_secs() as i64,
         tv_nsec: i64::from(wait.subsec_nanos()),
     };
-    matches!(rustix::event::poll(&mut fds, Some(&timeout)), Ok(n) if n > 0)
+    match rustix::event::poll(&mut fds, Some(&timeout)) {
+        Ok(n) => Ok(n > 0),
+        Err(rustix::io::Errno::INTR) => Ok(false),
+        Err(e) => Err(format!("a pinned process could not be waited for: {e}")),
+    }
 }
 
 /// Sends SIGTERM to the process `pid` that started at `start`, through a pidfd, so a process ID

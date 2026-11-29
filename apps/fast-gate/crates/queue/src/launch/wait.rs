@@ -31,14 +31,19 @@ impl Started {
     /// reads what the slice measured. A run whose end cannot be told, or whose slice still holds a
     /// process, is FG8011, exit 3: its lease stays for as long as that is so.
     pub fn wait(mut self) -> fast_gate_diag::Result<Finished> {
-        let (status, peak) = self.poll()?;
+        let (status, peak) = match self.poll() {
+            Ok(ended) => ended,
+            Err(d) => {
+                let _ = std::thread::Builder::new().spawn(move || self.child.wait());
+                return Err(d);
+            }
+        };
         let wall_ms = self.began.elapsed().as_millis() as u64;
         let used = self.settle()?;
         let ack = read_ack(&self.ack, self.registration.seq).map_err(|why| self.unknown(&why))?;
         let a = self.store.admission()?;
         let _registration = self.store.registered_launch(&self.registration)?;
-        let cancelled = self.store.cancelled(&self.registration.run)?;
-        let ended = self.ended(ack.as_ref(), status, cancelled)?;
+        let ended = ended(ack.as_ref(), status, |why| self.unknown(why))?;
         if self.owns {
             self.store
                 .end_launch(&a, &self.registration, ack_name(&self.ack))?;
@@ -46,6 +51,9 @@ impl Started {
         drop(a);
         // Keep the acknowledgement when the command's outcome is uncertain.
         let _ = std::fs::remove_file(&self.ack);
+        if self.owns && self.slice.is_none() {
+            let _ = std::fs::remove_dir_all(machine::group::markers(&self.ack));
+        }
         let measured = used
             .filter(|_| matches!(ended, Ended::Exited(_)))
             .and_then(|u| Some((u, peak_of(peak)?)))
@@ -61,7 +69,7 @@ impl Started {
             measured,
             left: ack.map_or(0, |a| a.left),
             unmeasured: match &self.slice {
-                None => Some("no systemd user scope could be made".to_owned()),
+                None => Some(super::FALLBACK_WARNING.to_owned()),
                 Some(_) => Some("its memory was not sampled while it ran".to_owned()),
             }
             .filter(|_| measured.is_none()),
@@ -80,7 +88,7 @@ impl Started {
             if let Some(used) = self.slice.as_ref().and_then(|s| machine::usage(&s.dir())) {
                 peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
             }
-            if machine::procs::exited_within(&pidfd, POLL) {
+            if machine::procs::exited_within(&pidfd, POLL).map_err(|why| self.unknown(&why))? {
                 let status = self
                     .child
                     .wait()
@@ -88,12 +96,28 @@ impl Started {
                 return Ok((status, peak));
             }
             if !acknowledged {
-                acknowledged = matches!(read_ack(&self.ack, self.registration.seq), Ok(Some(_)));
+                acknowledged = read_ack(&self.ack, self.registration.seq)
+                    .map_err(|why| self.unknown(&why))?
+                    .is_some();
                 if !acknowledged && self.began.elapsed() >= START_TIMEOUT {
-                    let _ = self.child.kill();
+                    self.cancel_stalled_start(&pidfd)?;
                     return Err(self.unknown("its launcher did not acknowledge startup in time"));
                 }
             }
+        }
+    }
+
+    fn cancel_stalled_start(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
+        let _a = self.store.admission()?;
+        let registration = &self.registration;
+        if self.owns && self.store.registered_launch(registration).is_ok() {
+            self.store
+                .mark_cancel(&registration.run, Some(registration.seq))?;
+        }
+        // Let an attached supervisor stop its tree. Killing it could abandon the command.
+        match rustix::process::pidfd_send_signal(pidfd, rustix::process::Signal::TERM) {
+            Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+            Err(e) => Err(self.unknown(&format!("its launcher could not be interrupted: {e}"))),
         }
     }
 
@@ -142,37 +166,6 @@ impl Started {
         }
     }
 
-    /// How the run ended, after validating the launcher's record and exit together.
-    fn ended(
-        &self,
-        ack: Option<&Ack>,
-        status: std::process::ExitStatus,
-        cancelled: bool,
-    ) -> fast_gate_diag::Result<Ended> {
-        let ack =
-            ack.ok_or_else(|| self.unknown("its launcher did not acknowledge the command"))?;
-        if let Some(why) = &ack.trouble {
-            return Err(self.unknown(why));
-        }
-        if let Some(end) = ack.end
-            && status.code() != Some(super::supervise::exit_code(end))
-        {
-            return Err(self.unknown("the launcher exit contradicts its acknowledgement"));
-        }
-        Ok(match (&ack.start, &ack.retired, ack.end) {
-            (Start::Cancelled, ..) if status.code() == Some(3) => Ended::Cancelled(None),
-            (Start::Failed(why), ..) if status.code() == Some(3) => Ended::NotRun(why.clone()),
-            (Start::Started(..), Some(why), Some(_)) => Ended::Retired(why.clone()),
-            (Start::Started(..), None, Some(end)) if cancelled => Ended::Cancelled(Some(end)),
-            (Start::Started(..), None, Some(end)) => Ended::Exited(end),
-            _ => {
-                return Err(self.unknown(&format!(
-                    "the launcher exited ({status}) without a consistent result"
-                )));
-            }
-        })
-    }
-
     /// The run's end cannot be told.
     fn unknown(&self, why: &str) -> Box<Diagnostic> {
         Box::new(Diagnostic::error(
@@ -185,6 +178,35 @@ impl Started {
     }
 }
 
+/// How the run ended, after validating the launcher's record and exit together.
+fn ended(
+    ack: Option<&Ack>,
+    status: std::process::ExitStatus,
+    unknown: impl Fn(&str) -> Box<Diagnostic>,
+) -> fast_gate_diag::Result<Ended> {
+    let ack = ack.ok_or_else(|| unknown("its launcher did not acknowledge the command"))?;
+    if let Some(why) = &ack.trouble {
+        return Err(unknown(why));
+    }
+    if let Some(end) = ack.end
+        && status.code() != Some(super::supervise::exit_code(end))
+    {
+        return Err(unknown("the launcher exit contradicts its acknowledgement"));
+    }
+    Ok(match (&ack.start, &ack.retired, ack.end) {
+        (Start::Cancelled, ..) if status.code() == Some(3) => Ended::Cancelled(None),
+        (Start::Failed(why), ..) if status.code() == Some(3) => Ended::NotRun(why.clone()),
+        (Start::Started(..), Some(why), Some(_)) => Ended::Retired(why.clone()),
+        (Start::Started(..), None, Some(end)) if ack.interrupted => Ended::Cancelled(Some(end)),
+        (Start::Started(..), None, Some(end)) => Ended::Exited(end),
+        _ => {
+            return Err(unknown(&format!(
+                "the launcher exited ({status}) without a consistent result"
+            )));
+        }
+    })
+}
+
 /// The run's peak from its samples: only ever the sampled use less the cache the kernel can drop,
 /// the measure every ask is made in, never the kernel's own peak, which counts that cache. With
 /// no sample above zero the run is not measured.
@@ -194,7 +216,36 @@ fn peak_of(sampled: Option<u64>) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::peak_of;
+    use super::*;
+
+    #[test]
+    fn acknowledgement_trouble_and_uncertain_start_outrank_a_clean_status() {
+        use std::os::unix::process::ExitStatusExt;
+        let zero = std::process::ExitStatus::from_raw(0);
+        let mut ack = Ack {
+            start: Start::Started(7, 19),
+            retired: None,
+            interrupted: false,
+            trouble: Some("tree unavailable".to_owned()),
+            left: 0,
+            end: Some(zero),
+        };
+        let unknown = |why: &str| Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why));
+        let err = ended(Some(&ack), zero, unknown).expect_err("supervision failed");
+        assert!(err.cause.contains("tree unavailable"));
+        ack.start = Start::Uncertain;
+        ack.trouble = None;
+        assert!(ended(Some(&ack), zero, unknown).is_err());
+        ack.start = Start::Started(7, 19);
+        assert!(
+            ended(
+                Some(&ack),
+                std::process::ExitStatus::from_raw(3 << 8),
+                unknown
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn a_run_with_no_sample_is_not_measured() {
