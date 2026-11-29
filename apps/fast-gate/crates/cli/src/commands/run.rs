@@ -7,7 +7,7 @@ use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec}
 use crate::frame::usage_error::quote;
 use crate::runview::output::{self, Shown};
 use crate::runview::progress::Progress;
-use crate::runview::{self, Picked, record};
+use crate::runview::{self, Picked, cache, record};
 use crate::selection;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_config::Loaded;
@@ -37,8 +37,8 @@ pub const SPEC: Spec = Spec {
                 does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it",
             },
             Example {
-                run: "fast-gate run t --no-fail-fast --case t --max-output 20 --quiet",
-                does: "One case by its whole ID, as a failure's rerun line names it, with at most 20 lines of failures and only the summary",
+                run: "fast-gate run t --no-fail-fast --case t --max-output 20 --quiet --no-cache --why",
+                does: "One case by its whole ID, bypassing reuse and showing the reason, with at most 20 lines of failures and only the summary",
             },
         ],
         failing: &[
@@ -102,7 +102,8 @@ fn command() -> Command {
              budget, and the results are reconciled with the cases the runner listed, so a case \
              with no result is never a pass. Each case's time goes into the home's store for \
              `plan`, `times` and slowest-first order. By default a failure stops new work and \
-             fast-gate runs the unrun cases in its module. The full output of each target is in its log.",
+             fast-gate runs the unrun cases in its module. The full output of each target is in its log. \
+             --delta selects from the supplied base, like --changed. Use --why to see each cache decision.",
         )
         .arg(
             Arg::new("targets")
@@ -114,10 +115,12 @@ fn command() -> Command {
         .arg(
             Arg::new("changed")
                 .long("changed")
+                .visible_alias("delta")
                 .value_name("REF")
                 .help("Run the targets the changes since the merge base of REF and HEAD reach [default: none]"),
         )
         .args(case_args())
+        .args(cache_args())
         .arg(
             Arg::new("no-fail-fast")
                 .long("no-fail-fast")
@@ -125,6 +128,20 @@ fn command() -> Command {
                 .help("Run the whole selection even when a case fails"),
         )
         .args(load_args())
+}
+
+fn cache_args() -> [Arg; 2] {
+    [
+        Arg::new("no-cache")
+            .long("no-cache")
+            .visible_alias("rerun")
+            .action(ArgAction::SetTrue)
+            .help("Run the selection with results reuse bypassed"),
+        Arg::new("why")
+            .long("why")
+            .action(ArgAction::SetTrue)
+            .help("Show why each selected target could or could not reuse a result"),
+    ]
 }
 
 /// The flags that pick cases and shape the output.
@@ -246,7 +263,11 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             .iter()
             .flat_map(|t| t.diagnostics.iter().cloned()),
     );
+    let cache_notes = cache::notes(m, &picked);
+    diags.extend(cache::retain(&run_dir, &cache_notes));
     let shown = Shown {
+        cache_notes: &cache_notes,
+        explain_cache: m.get_flag("why"),
         picked: &picked,
         report: &report,
         run_id: &run_id,

@@ -74,6 +74,20 @@
             "$ref": "#/$defs/target"
           }
         },
+        "cache": {
+          "description": "Reuse decision for each selected target.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "decision", "why"],
+            "additionalProperties": false,
+            "properties": {
+              "target": { "type": "string" },
+              "decision": { "enum": ["bypassed", "unkeyable"] },
+              "why": { "type": "string" }
+            }
+          }
+        },
         "steps": {
           "type": "array",
           "items": {
@@ -152,6 +166,7 @@
           "width",
           "machine",
           "targets",
+          "cache",
           "steps",
           "left_out",
           "cases",

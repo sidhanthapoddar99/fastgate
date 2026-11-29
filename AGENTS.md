@@ -65,6 +65,7 @@ These bind every agent on every change.
 | `config` | `fast-gate-config` | project and global config into the typed model, with precedence and sources |
 | `git` | `fast-gate-git` | changed paths, merge bases, blob IDs |
 | `select` | `fast-gate-select` | pure: the rule model, the path matcher, selection with reasons |
+| `cache` | `fast-gate-cache` | pass keys shared across worktrees. Reuse requires complete, matching observed inputs because an unseen input can hide a failed test. |
 | `home` | `fast-gate-home` | the `~/.fastgate` layout, its `VERSION`, atomic writes, the SQLite store |
 | `findings` | `fast-gate-findings` | what the checkers share: one finding format, a unit's result that passes only on recorded evidence, the text report, SARIF, and a thread pool that keeps item order |
 | `lint` | `fast-gate-lint` | lint, format and typecheck units: runs each project's own tool at its pinned version over the files the tool itself lists, refuses an input that changed while it ran, reads its report into the findings format. No command runs it yet; the parity harness does |

@@ -319,6 +319,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast-gate-cache"
+version = "0.1.11"
+dependencies = [
+ "fast-gate-config",
+ "fast-gate-git",
+ "fast-gate-home",
+ "fast-gate-select",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "fast-gate-config"
 version = "0.1.11"
 dependencies = [

@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "crates/cli",
+  "crates/cache",
   "crates/diag",
   "crates/config",
   "crates/git",
@@ -33,6 +34,7 @@ all = { level = "warn", priority = -1 }
 # One entry per dependency a crate needs, pinned here and taken with `<name>.workspace = true`.
 [workspace.dependencies]
 clap = "4.6.10"
+fast-gate-cache = { path = "crates/cache" }
 fast-gate-config = { path = "crates/config" }
 fast-gate-diag = { path = "crates/diag" }
 fast-gate-findings = { path = "crates/findings" }

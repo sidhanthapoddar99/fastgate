@@ -36,6 +36,15 @@ impl Home {
 impl CaseKeys {
     /// HMAC-SHA256, with the private full ID as the message.
     pub fn for_case(&self, id: &str) -> String {
+        hex(self.digest(&[], id.as_bytes()))
+    }
+
+    /// An opaque results key. The cache digest can contain contributions from secrets.
+    pub fn for_result(&self, digest: &[u8; 32]) -> [u8; 32] {
+        self.digest(b"fast-gate result key\0", digest)
+    }
+
+    fn digest(&self, domain: &[u8], message: &[u8]) -> [u8; 32] {
         let mut inner_pad = [0x36; 64];
         let mut outer_pad = [0x5c; 64];
         for (i, byte) in self.0.iter().enumerate() {
@@ -44,18 +53,23 @@ impl CaseKeys {
         }
         let inner = Sha256::new()
             .chain_update(inner_pad)
-            .chain_update(id)
+            .chain_update(domain)
+            .chain_update(message)
             .finalize();
-        let digest = Sha256::new()
+        Sha256::new()
             .chain_update(outer_pad)
             .chain_update(inner)
-            .finalize();
-        let mut hex = String::with_capacity(64);
-        for byte in digest {
-            write!(hex, "{byte:02x}").expect("writing to a string");
-        }
-        hex
+            .finalize()
+            .into()
     }
+}
+
+fn hex(bytes: [u8; 32]) -> String {
+    let mut hex = String::with_capacity(64);
+    for byte in bytes {
+        write!(hex, "{byte:02x}").expect("writing to a string");
+    }
+    hex
 }
 
 fn read_key(path: &Path) -> fast_gate_diag::Result<Option<CaseKeys>> {

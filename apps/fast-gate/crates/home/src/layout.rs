@@ -118,16 +118,19 @@ pub enum CacheShare {
     /// Each test file's test-code findings, keyed by its content, the rules' version and the
     /// limits that apply to it.
     TestCode,
+    /// Passed full test units, keyed by the inputs the recorded run proved.
+    Results,
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 2] = [Self::Lint, Self::TestCode];
+    pub const ALL: [CacheShare; 3] = [Self::Lint, Self::TestCode, Self::Results];
 
     /// The subfolder's name inside the project's cache folder.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Lint => "lint",
             Self::TestCode => "testcode",
+            Self::Results => "results",
         }
     }
 
@@ -136,6 +139,7 @@ impl CacheShare {
         match self {
             Self::Lint => "fast-gate-lint",
             Self::TestCode => "fast-gate-testcode",
+            Self::Results => "fast-gate-cache",
         }
     }
 }
