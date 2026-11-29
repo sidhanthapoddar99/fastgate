@@ -87,12 +87,12 @@ impl<'a> Paths<'a> {
     pub fn glob(&self, key: &Sourced<String>) -> Result<String, String> {
         expand(&self.root, self.home, &key.value)?;
         let parts: Vec<_> = key.value.split('/').collect();
-        if parts.contains(&"..") {
-            return Err("a file glob cannot contain a parent component".into());
-        }
         let first_pattern = parts.iter().position(|part| is_glob(part));
         let (base, suffix) = match first_pattern {
             Some(index) => {
+                if parts[index..].contains(&"..") {
+                    return Err("a file glob cannot cross a parent after a wildcard".into());
+                }
                 let start = parts[..index].join("/");
                 let base = if start.is_empty() {
                     if key.value.starts_with('/') { "/" } else { "." }

@@ -158,3 +158,23 @@ fn a_step_glob_cannot_hide_an_undeclared_outward_link() {
     p.load(&[], &[])
         .expect("the wildcard may use the declared external root");
 }
+
+#[test]
+fn a_step_output_can_name_a_sibling_folder_relative_to_the_project() {
+    let p = Setup::new(
+        &[(
+            "sub/fast-gate.toml",
+            "[step.prep]\ncommand = [\"true\"]\noutputs = [\"../generated/*\"]\n",
+        )],
+        &[],
+    );
+    let options = fast_gate_config::LoadOptions::files_only(fast_gate_config::Find::Upward(
+        p.project.path().join("sub"),
+    ));
+    let loaded =
+        fast_gate_config::load(&options).expect("a fixed relative prefix may leave the project");
+    assert_eq!(
+        loaded.config.steps["prep"].outputs[0].glob,
+        format!("{}/generated/*", p.project.path().display())
+    );
+}
