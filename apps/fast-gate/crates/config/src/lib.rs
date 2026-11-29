@@ -7,7 +7,6 @@
 
 // A diagnostic is large, and it travels only on the cold path of a failed load, where its size
 // costs nothing that matters.
-#![allow(clippy::result_large_err)]
 
 pub mod build;
 pub mod de;

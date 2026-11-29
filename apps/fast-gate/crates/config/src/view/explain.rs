@@ -40,7 +40,7 @@ pub struct Allowed {
 
 /// Explains a dotted key, such as `defaults.tier`, `rule.paths` or `target.<name>.reaches`. A
 /// real target name, `*` and `<name>` all stand for any name; `rule[0]` is the same as `rule`.
-pub fn explain(key: &str) -> Result<Explanation, Diagnostic> {
+pub fn explain(key: &str) -> fast_gate_diag::Result<Explanation> {
     let steps = steps(key).map_err(|why| {
         Diagnostic::error(&codes::config::UNKNOWN_OPTION, why).note(
             "a key is dotted names, such as defaults.tier, rule[0].paths or target.<name>.reaches",
@@ -57,7 +57,8 @@ pub fn explain(key: &str) -> Result<Explanation, Diagnostic> {
         return Err(Diagnostic::error(
             &codes::config::UNKNOWN_OPTION,
             format!("no config key is called `{key}`"),
-        ));
+        )
+        .into());
     };
     let dotted = first.key.join(".");
     let opt = option(&dotted);

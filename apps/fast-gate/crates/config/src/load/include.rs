@@ -22,7 +22,7 @@ pub fn resolve(
 ) -> (Vec<PathBuf>, Vec<Diagnostic>) {
     let (real_root, real_main) = match (real(root), real(project_file)) {
         (Ok(r), Ok(m)) => (r, m),
-        (Err(e), _) | (_, Err(e)) => return (Vec::new(), vec![e]),
+        (Err(e), _) | (_, Err(e)) => return (Vec::new(), vec![*e]),
     };
     // Each match, with the glob that found it first.
     let mut found = BTreeMap::new();
@@ -40,7 +40,7 @@ pub fn resolve(
                     });
                 }
             }
-            Err(e) => errors.push(e),
+            Err(e) => errors.push(*e),
         }
     }
     // Every file sits under the root, so path order is the order of the paths under the root.
@@ -51,7 +51,7 @@ pub fn resolve(
         let resolved = match real(&path) {
             Ok(r) => r,
             Err(e) => {
-                errors.push(e);
+                errors.push(*e);
                 continue;
             }
         };
@@ -112,19 +112,22 @@ fn skipped_link(root: &Path, g: &Sourced<String>, link: &Path) -> Diagnostic {
 }
 
 /// A path with every link resolved.
-fn real(path: &Path) -> Result<PathBuf, Diagnostic> {
+fn real(path: &Path) -> fast_gate_diag::Result<PathBuf> {
     std::fs::canonicalize(path).map_err(|e| {
-        Diagnostic::error(
+        Box::new(Diagnostic::error(
             &codes::config::UNREADABLE,
             format!("{} could not be resolved: {e}", path.display()),
-        )
+        ))
     })
 }
 
 /// The files one glob matches, and the symlinked folders it did not enter. A glob with no
 /// wildcard must match its file.
-fn matches(root: &Path, g: &Sourced<String>) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Diagnostic> {
-    let bad = |why: String| g.diagnostic(&codes::config::BAD_INCLUDE, why);
+fn matches(
+    root: &Path,
+    g: &Sourced<String>,
+) -> fast_gate_diag::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let bad = |why: String| Box::new(g.diagnostic(&codes::config::BAD_INCLUDE, why));
     if let Some(why) = outside_root(&g.value) {
         return Err(bad(why));
     }

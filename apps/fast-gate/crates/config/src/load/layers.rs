@@ -36,7 +36,7 @@ impl Found {
 
 /// The global config. A missing or unreadable file is no layer.
 pub(super) fn global_layer(file: &Path, found: &mut Found) -> Option<Layer> {
-    if !found.keep(present(file).map_err(|d| vec![d]))? {
+    if !found.keep(present(file).map_err(|d| vec![*d]))? {
         return None;
     }
     let tree = read_toml(Path::new(""), file, found)?;
@@ -60,13 +60,13 @@ pub(super) fn project_layers(root: &Path, file: &Path, found: &mut Found) -> Vec
     let mut layers = vec![file_layer(LayerKind::Project, file, main)];
     for inc in includes {
         let part = read_toml(root, &inc, found).map(part_root);
-        if let Some(tree) = part.and_then(|p| found.keep(p.map_err(|d| vec![d]))) {
+        if let Some(tree) = part.and_then(|p| found.keep(p.map_err(|d| vec![*d]))) {
             let tree = refuse_key(tree, "an included file", &mut found.faults);
             layers.push(file_layer(LayerKind::Include, &inc, tree));
         }
     }
     let extra = file.with_file_name(EXTRA_FILE);
-    if found.keep(present(&extra).map_err(|d| vec![d])) == Some(true)
+    if found.keep(present(&extra).map_err(|d| vec![*d])) == Some(true)
         && let Some(tree) = found.keep(read_json(root, &extra))
     {
         let tree = refuse_key(tree, "the extra JSON", &mut found.faults);
@@ -77,8 +77,8 @@ pub(super) fn project_layers(root: &Path, file: &Path, found: &mut Found) -> Vec
 
 fn read_json(root: &Path, file: &Path) -> Result<Node, Vec<Diagnostic>> {
     let text = std::fs::read_to_string(file).map_err(|e| vec![unreadable(file, &e)])?;
-    let tree = json_doc::parse(&text, &shown(root, file)).map_err(|d| vec![d])?;
-    part_root(tree).map_err(|d| vec![d])
+    let tree = json_doc::parse(&text, &shown(root, file)).map_err(|d| vec![*d])?;
+    part_root(tree).map_err(|d| vec![*d])
 }
 
 fn file_layer(kind: LayerKind, file: &Path, tree: Node) -> Layer {
@@ -92,7 +92,7 @@ fn file_layer(kind: LayerKind, file: &Path, tree: Node) -> Layer {
 /// A part's top value, an include's or the extra JSON's, must be a table, checked before any
 /// merge, because anything else would replace the whole config. A top-level `$schema` string,
 /// for editors, is dropped.
-fn part_root(mut tree: Node) -> Result<Node, Diagnostic> {
+fn part_root(mut tree: Node) -> fast_gate_diag::Result<Node> {
     let Value::Table(table) = &mut tree.value else {
         let diag = Diagnostic::error(
             &codes::config::WRONG_TYPE,
@@ -101,7 +101,7 @@ fn part_root(mut tree: Node) -> Result<Node, Diagnostic> {
                 tree.value.kind()
             ),
         );
-        return Err(tree.source.place(diag, ""));
+        return Err(tree.source.place(diag, "").into());
     };
     if let Some(entry) = table.entries.remove("$schema")
         && !matches!(entry.node.value, Value::String(_))
@@ -110,7 +110,7 @@ fn part_root(mut tree: Node) -> Result<Node, Diagnostic> {
             &codes::config::WRONG_TYPE,
             "`$schema`: expected a string, the schema's URL or path",
         );
-        return Err(entry.node.source.place(diag, "$schema"));
+        return Err(entry.node.source.place(diag, "$schema").into());
     }
     Ok(tree)
 }

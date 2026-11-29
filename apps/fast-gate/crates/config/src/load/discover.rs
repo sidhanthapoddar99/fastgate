@@ -6,7 +6,7 @@ use fast_gate_diag::{Diagnostic, codes};
 use std::path::{Path, PathBuf};
 
 /// The project file and its root.
-pub fn find(how: &Find) -> Result<(PathBuf, PathBuf), Diagnostic> {
+pub fn find(how: &Find) -> fast_gate_diag::Result<(PathBuf, PathBuf)> {
     match how {
         Find::File(file) => {
             let file = std::path::absolute(file).map_err(|e| unreadable(file, &e))?;
@@ -14,7 +14,8 @@ pub fn find(how: &Find) -> Result<(PathBuf, PathBuf), Diagnostic> {
                 return Err(Diagnostic::error(
                     &codes::config::NOT_FOUND,
                     format!("{} is not a file", file.display()),
-                ));
+                )
+                .into());
             }
             let root = file.parent().map(Path::to_path_buf).unwrap_or_default();
             Ok((root, file))
@@ -29,7 +30,7 @@ pub fn find(how: &Find) -> Result<(PathBuf, PathBuf), Diagnostic> {
 /// The first project file in `start` or a folder above it, stopping at the nearest checkout
 /// root: a folder that holds `.git`, as a folder or as a worktree's file. A parent checkout's
 /// config is another project's, so the walk never crosses into it.
-fn upward(start: &Path) -> Result<(PathBuf, PathBuf), Diagnostic> {
+fn upward(start: &Path) -> fast_gate_diag::Result<(PathBuf, PathBuf)> {
     for dir in start.ancestors() {
         let file = dir.join(PROJECT_FILE);
         if present(&file)? {
@@ -43,7 +44,8 @@ fn upward(start: &Path) -> Result<(PathBuf, PathBuf), Diagnostic> {
                     start.display(),
                     dir.display()
                 ),
-            ));
+            )
+            .into());
         }
     }
     Err(Diagnostic::error(
@@ -52,13 +54,14 @@ fn upward(start: &Path) -> Result<(PathBuf, PathBuf), Diagnostic> {
             "no {PROJECT_FILE} in {} or any folder above it",
             start.display()
         ),
-    ))
+    )
+    .into())
 }
 
 /// Whether an optional file is there. Only a file known to be absent is absent: a lookup that
 /// fails for any other reason is an error, because a layer that is silently skipped changes
 /// the config.
-pub(super) fn present(file: &Path) -> Result<bool, Diagnostic> {
+pub(super) fn present(file: &Path) -> fast_gate_diag::Result<bool> {
     // The link itself is looked at first, so a link to nothing is not taken for no file.
     match std::fs::symlink_metadata(file) {
         Ok(m) if m.file_type().is_symlink() => match std::fs::metadata(file) {
@@ -67,11 +70,12 @@ pub(super) fn present(file: &Path) -> Result<bool, Diagnostic> {
                 &codes::config::UNREADABLE,
                 format!("{} is a link that leads nowhere: {e}", file.display()),
             )
-            .at(fast_gate_diag::Location::file(file.to_path_buf()))),
+            .at(fast_gate_diag::Location::file(file.to_path_buf()))
+            .into()),
         },
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(unreadable(file, &e)),
+        Err(e) => Err(unreadable(file, &e).into()),
     }
 }
 

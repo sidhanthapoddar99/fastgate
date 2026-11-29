@@ -61,7 +61,7 @@ pub fn env_layer(env: &BTreeMap<String, String>) -> Node {
 }
 
 /// The layer the flags set. A key outside [`OPTIONS`] is an error in the caller.
-pub fn flag_layer(flags: &[FlagValue]) -> Result<Node, Diagnostic> {
+pub fn flag_layer(flags: &[FlagValue]) -> fast_gate_diag::Result<Node> {
     let mut root = empty();
     for f in flags {
         let opt = option(&f.key).ok_or_else(|| {

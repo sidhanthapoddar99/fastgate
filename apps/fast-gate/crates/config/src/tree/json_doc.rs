@@ -12,7 +12,7 @@ use jsonc_parser::{CollectOptions, ParseOptions};
 use std::path::Path;
 
 /// Parses one JSON document. `file` is the path every source in the tree names.
-pub fn parse(text: &str, file: &Path) -> Result<Node, Diagnostic> {
+pub fn parse(text: &str, file: &Path) -> fast_gate_diag::Result<Node> {
     let index = LineIndex::new(text);
     let strict = ParseOptions {
         allow_comments: false,
@@ -34,7 +34,7 @@ pub fn parse(text: &str, file: &Path) -> Result<Node, Diagnostic> {
         index.source(file, offset).place(diag, "")
     };
     if let Some((offset, message)) = super::json_strict::first_fault(text) {
-        return Err(syntax(offset, message));
+        return Err(syntax(offset, message).into());
     }
     let parsed = jsonc_parser::parse_to_ast(text, &CollectOptions::default(), &strict)
         .map_err(|err| syntax(err.range().start, err.kind().to_string()))?;
@@ -65,7 +65,7 @@ impl<F: Fn(usize, String) -> Diagnostic> Reader<'_, F> {
         diag
     }
 
-    fn node(&self, v: ast::Value<'_>, at: &str) -> Result<Node, Diagnostic> {
+    fn node(&self, v: ast::Value<'_>, at: &str) -> fast_gate_diag::Result<Node> {
         let start = v.range().start;
         let source = self.index.source(self.file, start);
         let value = match v {
@@ -76,11 +76,13 @@ impl<F: Fn(usize, String) -> Diagnostic> Reader<'_, F> {
             },
             ast::Value::BooleanLit(b) => Value::Bool(b.value),
             ast::Value::NullKeyword(_) => {
-                return Err(self.fault(
-                    start,
-                    at,
-                    "`null` is not a value any key takes; remove the key instead".into(),
-                ));
+                return Err(self
+                    .fault(
+                        start,
+                        at,
+                        "`null` is not a value any key takes; remove the key instead".into(),
+                    )
+                    .into());
             }
             ast::Value::Array(a) => Value::Array(
                 a.elements
@@ -99,7 +101,7 @@ impl<F: Fn(usize, String) -> Diagnostic> Reader<'_, F> {
         Ok(Node::new(value, source))
     }
 
-    fn table(&self, o: ast::Object<'_>, at: &str) -> Result<Table, Diagnostic> {
+    fn table(&self, o: ast::Object<'_>, at: &str) -> fast_gate_diag::Result<Table> {
         let mut table = Table::default();
         for prop in o.properties {
             let key_start = prop.name.range().start;
@@ -110,7 +112,9 @@ impl<F: Fn(usize, String) -> Diagnostic> Reader<'_, F> {
                 node: self.node(prop.value, &key)?,
             };
             if table.entries.insert(name, entry).is_some() {
-                return Err(self.fault(key_start, &key, "the key is repeated".into()));
+                return Err(self
+                    .fault(key_start, &key, "the key is repeated".into())
+                    .into());
             }
         }
         Ok(table)

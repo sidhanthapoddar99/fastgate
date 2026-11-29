@@ -103,7 +103,7 @@ pub struct Loaded {
 
 /// Loads the project config. On failure, every diagnostic found, warnings included.
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
-    let (root, file) = find(&options.find).map_err(|d| vec![d])?;
+    let (root, file) = find(&options.find).map_err(|d| vec![*d])?;
     let mut found = Found::default();
     let layers = gather(options, &root, &file, &mut found);
     let warnings = found.warnings;
@@ -138,7 +138,7 @@ fn gather(options: &LoadOptions, root: &Path, file: &Path, found: &mut Found) ->
             file: None,
             tree,
         }),
-        Err(d) => found.faults.push(d),
+        Err(d) => found.faults.push(*d),
     }
     layers.retain(|l| !is_empty(&l.tree));
     layers
