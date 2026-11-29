@@ -117,9 +117,10 @@ fn every(files: &[File]) -> String {
 #[test]
 fn studios_shared_state_through_the_test_code_rules() {
     let studio = Studio::locate();
-    let files = read_all(&studio);
+    let inventory = read_all(&studio);
+    let files = &inventory.files;
     assert!(
-        !all(&files).is_empty(),
+        !all(files).is_empty(),
         "no shared state found in {}",
         studio.root.display()
     );
@@ -127,12 +128,13 @@ fn studios_shared_state_through_the_test_code_rules() {
         "# Studio's state shared between parallel runs\n\n{}. Only what the code spells with literals is judged.\n\n",
         studio.described()
     );
-    report.push_str(&table(&files));
+    report.push_str(&inventory.coverage());
+    report.push_str(&table(files));
     report.push_str("\n## By kind\n\n");
-    report.push_str(&kinds(&files));
+    report.push_str(&kinds(files));
     report.push_str("\n## The worst ten\n\n");
-    report.push_str(&worst(&files, 10));
+    report.push_str(&worst(files, 10));
     report.push_str("\n## Every finding, worst first\n\n");
-    report.push_str(&every(&files));
+    report.push_str(&every(files));
     write_report("testcode-shared-studio.md", &report);
 }

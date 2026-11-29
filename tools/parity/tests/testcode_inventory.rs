@@ -120,14 +120,15 @@ fn sample(files: &[File], range: std::ops::RangeInclusive<usize>, per_lang: usiz
 #[test]
 fn studios_tests_through_the_test_code_rules() {
     let studio = Studio::locate();
-    let files = read_all(&studio);
+    let inventory = read_all(&studio);
+    let files = &inventory.files;
     let tests: usize = files.iter().map(|f| f.checked.tests.len()).sum();
     assert!(
         tests > 0,
         "no recognized test declaration in {}",
         studio.root.display()
     );
-    for f in &files {
+    for f in files {
         let over = f
             .checked
             .tests
@@ -145,11 +146,12 @@ fn studios_tests_through_the_test_code_rules() {
         "# Studio's tests through the test-code rules\n\n{}. Default limits. A count of recognized test declarations, not of the cases each runner collects.\n\n",
         studio.described()
     );
-    report.push_str(&table(&rows(&files)));
+    report.push_str(&inventory.coverage());
+    report.push_str(&table(&rows(files)));
     report.push_str("\n## Just below the limit: 36–40 lines of steps\n\n");
-    report.push_str(&sample(&files, 36..=40, 3));
+    report.push_str(&sample(files, 36..=40, 3));
     report.push_str("\n## Just above the limit: 41–45 lines of steps\n\n");
-    report.push_str(&sample(&files, 41..=45, 3));
+    report.push_str(&sample(files, 41..=45, 3));
     write_report("testcode-studio.md", &report);
 }
 
@@ -249,7 +251,8 @@ fn costliest(files: &[File], n: usize, callback: bool) -> String {
 #[test]
 fn studios_waits_through_the_test_code_rules() {
     let studio = Studio::locate();
-    let files = read_all(&studio);
+    let inventory = read_all(&studio);
+    let files = &inventory.files;
     let deadline = "the_ordinary_outer_deadline_interrupts_work_before_its_next_segment_check";
     let found = files.iter().flat_map(|f| &f.checked.waits).any(|w| {
         w.rule == Rule::TestRealClock
@@ -261,14 +264,54 @@ fn studios_waits_through_the_test_code_rules() {
         "# Studio's waits on the real clock\n\n{}. Durations are the literals the code spells, not measured times.\n\n",
         studio.described()
     );
-    report.push_str(&wait_table(&files));
+    report.push_str(&inventory.coverage());
+    report.push_str(&wait_table(files));
     report.push_str("\n## By call\n\n");
-    report.push_str(&by_call(&files));
+    report.push_str(&by_call(files));
     report.push_str("\n## The ten costliest in a test's own flow, by literal duration\n\n");
-    report.push_str(&costliest(&files, 10, false));
+    report.push_str(&costliest(files, 10, false));
     report.push_str(
         "\n## The five longest inside a callback or a task, which cost only as long as a test waits for them\n\n",
     );
-    report.push_str(&costliest(&files, 5, true));
+    report.push_str(&costliest(files, 5, true));
     write_report("testcode-waits-studio.md", &report);
+}
+
+#[test]
+fn an_unreadable_test_file_is_listed_and_marks_the_coverage_incomplete() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("tests")).expect("tests/");
+    std::fs::write(
+        root.join("tests/test_good.py"),
+        "def test_one():\n    assert True\n",
+    )
+    .expect("a test");
+    std::fs::write(
+        root.join("tests/test_bad.py"),
+        b"def test_two():\n    x = '\xff'\n",
+    )
+    .expect("a test");
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .status()
+            .expect("git runs");
+        assert!(ok.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "tests"]);
+    let studio = Studio {
+        root: root.to_path_buf(),
+    };
+    let inventory = read_all(&studio);
+    assert_eq!(inventory.files.len(), 1);
+    assert_eq!(inventory.unread.len(), 1, "{:?}", inventory.unread);
+    assert_eq!(inventory.unread[0].0, "tests/test_bad.py");
+    let coverage = inventory.coverage();
+    assert!(
+        coverage.contains("Coverage incomplete") && coverage.contains("tests/test_bad.py"),
+        "{coverage}"
+    );
 }

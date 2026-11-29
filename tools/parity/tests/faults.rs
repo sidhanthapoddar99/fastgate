@@ -1,52 +1,17 @@
 //! Lint and typecheck parity on planted faults: for each of Studio's tools, a scratch copy of one
-//! unit is checked by Studio's own command and by fast-gate, clean and then with one planted
-//! fault, and both must find the same thing.
+//! unit is checked by Studio's own command and by fast-gate, clean and then with planted faults.
 //!
-//! Studio's command decides pass or fail by its exit code. Its findings are read from the same
-//! command with the tool's report flag added, so what is compared is how fast-gate chooses, splits
-//! and caches the files against the tool walking the folder itself. The Python commands run the
-//! virtual environment's tool directly, not through `uv run`, because `uv run` may sync the
-//! environment, and the copy links Studio's.
+//! Studio's command decides pass or fail by its exit code. The findings fast-gate must report are
+//! written out below by hand from the tool's own output, never read through fast-gate's parsers, so
+//! a parser that misplaces or rewords a finding cannot agree with itself. Each literal also names
+//! the text of Studio's raw report it was written from, which must be there, so a literal that
+//! drifts from the tool fails too. The Python commands run the virtual environment's tool directly,
+//! not through `uv run`, because `uv run` may sync the environment, and the copy links Studio's.
 
-use fast_gate_lint::parse::{Output, read};
-use fast_gate_lint::{Cache, Ctx, Finding, Mode, Status, Tool, Unit, run_all};
-use fast_gate_parity::scratch::Scratch;
-use fast_gate_parity::studio::Studio;
-use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
+mod planted;
 
-struct Case {
-    tool: Tool,
-    folders: &'static [&'static str],
-    links: &'static [&'static str],
-    unit: Unit,
-    /// Studio's command, run from `unit.root`, as its lint or typecheck rung runs it.
-    studio: &'static [&'static str],
-    /// The same command with the tool's report flag.
-    report: &'static [&'static str],
-    fault: (&'static str, &'static str),
-}
-
-fn unit(
-    name: &str,
-    tool: Tool,
-    root: &str,
-    paths: &[&str],
-    launcher: &[&str],
-    version: &str,
-) -> Unit {
-    let owned = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect();
-    Unit {
-        name: name.to_owned(),
-        tool,
-        root: root.to_owned(),
-        paths: owned(paths),
-        launcher: owned(launcher),
-        version: version.to_owned(),
-        args: Vec::new(),
-    }
-}
+use fast_gate_lint::{Fix, Level, Tool};
+use planted::{Case, Spec, check};
 
 const PY: &[&str] = &["apps/platform-api"];
 const PY_LINKS: &[&str] = &["apps/platform-api/.venv"];
@@ -62,251 +27,279 @@ const JS_LINKS: &[&str] = &[
     "apps/packages/web-shared/node_modules",
     "scripts/node_modules",
 ];
-const OXLINT: &[&str] = &["bun", "--bun", "node_modules/.bin/oxlint"];
 const OXFMT: &[&str] = &["bun", "--bun", "run", "./scripts/node_modules/.bin/oxfmt"];
 /// The files Studio's oxfmt step checks in web-admin, from the project root.
 const GLOB: &str = "apps/web-admin/**/*.{ts,tsx,mts,cts}";
-const TSC: &[&str] = &["bun", "--bun", "node_modules/.bin/tsc"];
+const API_FAULT: &str = "apps/platform-api/app/fg_fault.py";
+const WEB_FAULT: &str = "apps/web-admin/src/fg-fault.ts";
 
-fn run(argv: &[&str], cwd: &Path) -> Output {
-    let out = Command::new(argv[0])
-        .args(&argv[1..])
-        .current_dir(cwd)
-        .env("NO_COLOR", "1")
-        .env("FORCE_COLOR", "0")
-        .output()
-        .unwrap_or_else(|e| panic!("{argv:?} does not start: {e}"));
-    Output {
-        code: out.status.code(),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-    }
-}
+const RUFF: Case = Case {
+    folders: PY,
+    links: PY_LINKS,
+    unit: Spec {
+        name: "platform-api-ruff",
+        tool: Tool::Ruff,
+        root: "apps/platform-api",
+        paths: &["."],
+        launcher: &[".venv/bin/ruff"],
+        version: "0.17.6",
+    },
+    studio: &[".venv/bin/ruff", "check", "."],
+    report: &[".venv/bin/ruff", "check", "--output-format", "json", "."],
+    faults: &[(API_FAULT, "import os\nimport sys\n")],
+    found: &[
+        (
+            API_FAULT,
+            Some(1),
+            Some(8),
+            "F401",
+            Level::Error,
+            Fix::Safe,
+            "`os` imported but unused",
+            "`os` imported but unused",
+        ),
+        (
+            API_FAULT,
+            Some(2),
+            Some(8),
+            "F401",
+            Level::Error,
+            Fix::Safe,
+            "`sys` imported but unused",
+            "`sys` imported but unused",
+        ),
+    ],
+};
 
-type Key = (
-    Option<String>,
-    Option<u32>,
-    Option<u32>,
-    Option<String>,
-    String,
-);
+/// mypy's JSON columns count from 0; a note rides beside the two errors.
+const MYPY: Case = Case {
+    folders: PY,
+    links: PY_LINKS,
+    unit: Spec {
+        name: "platform-api-mypy",
+        tool: Tool::Mypy,
+        root: "apps/platform-api",
+        paths: &["app"],
+        launcher: &[".venv/bin/mypy"],
+        version: "2.4.1",
+    },
+    studio: &[".venv/bin/mypy", "app"],
+    report: &[".venv/bin/mypy", "-O", "json", "app"],
+    faults: &[(
+        API_FAULT,
+        "count: int = \"one\"\nname: str = 2\nreveal_type(count)\n",
+    )],
+    found: &[
+        (
+            API_FAULT,
+            Some(1),
+            Some(14),
+            "assignment",
+            Level::Error,
+            Fix::None,
+            "Incompatible types in assignment (expression has type \"str\", variable has type \"int\")",
+            "\"line\": 1, \"column\": 13",
+        ),
+        (
+            API_FAULT,
+            Some(2),
+            Some(13),
+            "assignment",
+            Level::Error,
+            Fix::None,
+            "Incompatible types in assignment (expression has type \"int\", variable has type \"str\")",
+            "\"line\": 2, \"column\": 12",
+        ),
+        (
+            API_FAULT,
+            Some(3),
+            Some(13),
+            "misc",
+            Level::Note,
+            Fix::None,
+            "Revealed type is \"int\"",
+            "\"severity\": \"note\"",
+        ),
+    ],
+};
 
-fn keys(findings: &[Finding]) -> Vec<Key> {
-    let mut k: Vec<Key> = findings
-        .iter()
-        .map(|f| {
-            (
-                f.file.clone(),
-                f.line,
-                f.column,
-                f.rule.clone(),
-                f.message.clone(),
-            )
-        })
-        .collect();
-    k.sort();
-    k
-}
+/// oxlint reports a help line apart; fast-gate puts it under the message.
+const OXLINT: Case = Case {
+    folders: JS,
+    links: JS_LINKS,
+    unit: Spec {
+        name: "web-admin-oxlint",
+        tool: Tool::Oxlint,
+        root: "apps/web-admin",
+        paths: &["src"],
+        launcher: &["bun", "--bun", "node_modules/.bin/oxlint"],
+        version: "1.95.0",
+    },
+    studio: &["bun", "--bun", "run", "lint"],
+    report: &[
+        "bun",
+        "--bun",
+        "node_modules/.bin/oxlint",
+        "-f",
+        "json",
+        "src",
+    ],
+    faults: &[(
+        WEB_FAULT,
+        "export const isMissing = (x: number) => x === NaN;\nexport function stop(): void {\n  debugger;\n}\n",
+    )],
+    found: &[
+        (
+            WEB_FAULT,
+            Some(1),
+            Some(47),
+            "eslint(use-isnan)",
+            Level::Error,
+            Fix::Unknown,
+            "Checking equality with NaN will always return false\nhelp: Use the `isNaN` function to compare with NaN.",
+            "\"line\": 1,\"column\": 47",
+        ),
+        (
+            WEB_FAULT,
+            Some(3),
+            Some(3),
+            "eslint(no-debugger)",
+            Level::Error,
+            Fix::Unknown,
+            "`debugger` statement is not allowed\nhelp: Remove the debugger statement",
+            "\"line\": 3,\"column\": 3",
+        ),
+    ],
+};
 
-/// Studio's verdict and findings, then fast-gate's twice (the second from its cache), on the
-/// copy as it stands; panics on any difference.
-fn compare(case: &Case, scratch: &Scratch, cache: &Cache, faulty: bool) -> usize {
-    let cwd = case.unit.cwd(scratch.root());
-    let studio = run(case.studio, &cwd);
-    assert_eq!(
-        studio.code == Some(0),
-        !faulty,
-        "Studio's {:?} on the {} copy exited {:?}:\n{}{}",
-        case.studio,
-        if faulty { "faulty" } else { "clean" },
-        studio.code,
-        studio.stdout,
-        studio.stderr
-    );
-    let place = fast_gate_lint::finding::Place {
-        root: scratch.root(),
-        cwd: &cwd,
-    };
-    let expected = read(case.tool, Mode::Check, &run(case.report, &cwd), place)
-        .unwrap_or_else(|e| panic!("Studio's report for {} is unreadable: {e}", case.unit.name));
-    for pass in ["first", "cached"] {
-        let ctx = Ctx {
-            root: scratch.root(),
-            project_files: scratch.files(),
-            cache: Some(cache),
-            mode: Mode::Check,
-            threads: 2,
-            limit: Duration::from_secs(600),
-        };
-        let got = run_all(std::slice::from_ref(&case.unit), ctx, 2).remove(0);
-        let want = if faulty {
-            Status::Failed
-        } else {
-            Status::Passed
-        };
-        assert_eq!(
-            got.status, want,
-            "{} ({pass} run): {:#?}",
-            case.unit.name, got.problems
-        );
-        assert_eq!(
-            keys(&got.findings),
-            keys(&expected),
-            "{} ({pass} run)",
-            case.unit.name
-        );
-        if pass == "cached" && case.tool.scope() == fast_gate_lint::Scope::File {
-            assert_eq!(
-                got.cached, got.files,
-                "{}: an unchanged copy is answered from the cache",
-                case.unit.name
-            );
-        }
-    }
-    expected.len()
-}
+/// oxfmt names the files only, so the message is fast-gate's own.
+const OXFMT_CASE: Case = Case {
+    folders: JS,
+    links: JS_LINKS,
+    unit: Spec {
+        name: "web-admin-oxfmt",
+        tool: Tool::Oxfmt,
+        root: "",
+        paths: &[GLOB],
+        launcher: OXFMT,
+        version: "0.80.0",
+    },
+    studio: &[
+        "bun",
+        "--bun",
+        "run",
+        "./scripts/node_modules/.bin/oxfmt",
+        "--check",
+        GLOB,
+    ],
+    report: &[
+        "bun",
+        "--bun",
+        "run",
+        "./scripts/node_modules/.bin/oxfmt",
+        "--list-different",
+        GLOB,
+    ],
+    faults: &[
+        (WEB_FAULT, "export const  spaced={a:1}\n"),
+        (
+            "apps/web-admin/src/fg-fault-two.ts",
+            "export const   other = [1,2]\n",
+        ),
+    ],
+    found: &[
+        (
+            "apps/web-admin/src/fg-fault-two.ts",
+            None,
+            None,
+            "format",
+            Level::Error,
+            Fix::Safe,
+            "the formatter would change this file",
+            "apps/web-admin/src/fg-fault-two.ts",
+        ),
+        (
+            WEB_FAULT,
+            None,
+            None,
+            "format",
+            Level::Error,
+            Fix::Safe,
+            "the formatter would change this file",
+            "apps/web-admin/src/fg-fault.ts\n",
+        ),
+    ],
+};
 
-fn check(case: Case) {
-    let studio = Studio::locate();
-    let mut scratch = Scratch::copy(&studio, case.folders, case.links);
-    let cache_dir = tempfile::tempdir().expect("a cache folder");
-    let cache = Cache::new(cache_dir.path().to_path_buf());
-    compare(&case, &scratch, &cache, false);
-    let (path, text) = case.fault;
-    scratch.plant(path, text);
-    let found = compare(&case, &scratch, &cache, true);
-    assert!(found > 0, "{}: the planted fault was found", case.unit.name);
-}
+const TSC: Case = Case {
+    folders: JS,
+    links: JS_LINKS,
+    unit: Spec {
+        name: "web-admin-tsc",
+        tool: Tool::Tsc,
+        root: "apps/web-admin",
+        paths: &[],
+        launcher: &["bun", "--bun", "node_modules/.bin/tsc"],
+        version: "7.0.2",
+    },
+    studio: &["bun", "--bun", "run", "typecheck"],
+    report: &[
+        "bun",
+        "--bun",
+        "node_modules/.bin/tsc",
+        "--noEmit",
+        "--pretty",
+        "false",
+    ],
+    faults: &[(
+        WEB_FAULT,
+        "export const count: number = \"one\";\nexport const name: string = 2;\n",
+    )],
+    found: &[
+        (
+            WEB_FAULT,
+            Some(1),
+            Some(14),
+            "TS2322",
+            Level::Error,
+            Fix::None,
+            "Type 'string' is not assignable to type 'number'.",
+            "src/fg-fault.ts(1,14): error TS2322",
+        ),
+        (
+            WEB_FAULT,
+            Some(2),
+            Some(14),
+            "TS2322",
+            Level::Error,
+            Fix::None,
+            "Type 'number' is not assignable to type 'string'.",
+            "src/fg-fault.ts(2,14): error TS2322",
+        ),
+    ],
+};
 
 #[test]
 fn ruff_finds_what_studios_lint_finds() {
-    check(Case {
-        tool: Tool::Ruff,
-        folders: PY,
-        links: PY_LINKS,
-        unit: unit(
-            "platform-api-ruff",
-            Tool::Ruff,
-            "apps/platform-api",
-            &["."],
-            &[".venv/bin/ruff"],
-            "0.17.6",
-        ),
-        studio: &[".venv/bin/ruff", "check", "."],
-        report: &[".venv/bin/ruff", "check", "--output-format", "json", "."],
-        fault: ("apps/platform-api/app/fg_fault.py", "import os\n"),
-    });
+    check(&RUFF);
 }
 
 #[test]
 fn mypy_finds_what_studios_typecheck_finds() {
-    check(Case {
-        tool: Tool::Mypy,
-        folders: PY,
-        links: PY_LINKS,
-        unit: unit(
-            "platform-api-mypy",
-            Tool::Mypy,
-            "apps/platform-api",
-            &["app"],
-            &[".venv/bin/mypy"],
-            "2.4.1",
-        ),
-        studio: &[".venv/bin/mypy", "app"],
-        report: &[".venv/bin/mypy", "-O", "json", "app"],
-        fault: (
-            "apps/platform-api/app/fg_fault.py",
-            "count: int = \"one\"\n",
-        ),
-    });
+    check(&MYPY);
 }
 
 #[test]
 fn oxlint_finds_what_studios_lint_finds() {
-    check(Case {
-        tool: Tool::Oxlint,
-        folders: JS,
-        links: JS_LINKS,
-        unit: unit(
-            "web-admin-oxlint",
-            Tool::Oxlint,
-            "apps/web-admin",
-            &["src"],
-            OXLINT,
-            "1.95.0",
-        ),
-        studio: &["bun", "--bun", "run", "lint"],
-        report: &[
-            "bun",
-            "--bun",
-            "node_modules/.bin/oxlint",
-            "-f",
-            "json",
-            "src",
-        ],
-        fault: (
-            "apps/web-admin/src/fg-fault.ts",
-            "export const isMissing = (x: number) => x === NaN;\n",
-        ),
-    });
+    check(&OXLINT);
 }
 
 #[test]
 fn oxfmt_finds_what_studios_lint_finds() {
-    check(Case {
-        tool: Tool::Oxfmt,
-        folders: JS,
-        links: JS_LINKS,
-        unit: unit("web-admin-oxfmt", Tool::Oxfmt, "", &[GLOB], OXFMT, "0.80.0"),
-        studio: &[
-            "bun",
-            "--bun",
-            "run",
-            "./scripts/node_modules/.bin/oxfmt",
-            "--check",
-            GLOB,
-        ],
-        report: &[
-            "bun",
-            "--bun",
-            "run",
-            "./scripts/node_modules/.bin/oxfmt",
-            "--list-different",
-            GLOB,
-        ],
-        fault: (
-            "apps/web-admin/src/fg-fault.ts",
-            "export const  spaced={a:1}\n",
-        ),
-    });
+    check(&OXFMT_CASE);
 }
 
 #[test]
 fn tsc_finds_what_studios_typecheck_finds() {
-    check(Case {
-        tool: Tool::Tsc,
-        folders: JS,
-        links: JS_LINKS,
-        unit: unit(
-            "web-admin-tsc",
-            Tool::Tsc,
-            "apps/web-admin",
-            &[],
-            TSC,
-            "7.0.2",
-        ),
-        studio: &["bun", "--bun", "run", "typecheck"],
-        report: &[
-            "bun",
-            "--bun",
-            "node_modules/.bin/tsc",
-            "--noEmit",
-            "--pretty",
-            "false",
-        ],
-        fault: (
-            "apps/web-admin/src/fg-fault.ts",
-            "export const count: number = \"one\";\n",
-        ),
-    });
+    check(&TSC);
 }

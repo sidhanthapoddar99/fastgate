@@ -43,7 +43,38 @@ pub struct File {
     pub checked: Checked,
 }
 
-pub fn read_all(studio: &Studio) -> Vec<File> {
+/// Every test file read, and those that could not be read, with why.
+pub struct Inventory {
+    pub files: Vec<File>,
+    pub unread: Vec<(String, String)>,
+}
+
+impl Inventory {
+    /// The report's line on its coverage: complete, or the files left out and why.
+    pub fn coverage(&self) -> String {
+        if self.unread.is_empty() {
+            return "Coverage: every test file was read.\n\n".to_owned();
+        }
+        let mut out = format!(
+            "**Coverage incomplete**: {} test file(s) could not be read and are counted nowhere below.\n\n",
+            self.unread.len()
+        );
+        for (path, why) in &self.unread {
+            out.push_str(&format!("- `{path}`: {why}\n"));
+        }
+        out.push('\n');
+        out
+    }
+}
+
+/// What reading one candidate gave.
+enum Read {
+    Kept(File),
+    Empty,
+    Unread(String, String),
+}
+
+pub fn read_all(studio: &Studio) -> Inventory {
     let candidates: Vec<(String, Lang)> = studio
         .tracked()
         .into_iter()
@@ -52,14 +83,14 @@ pub fn read_all(studio: &Studio) -> Vec<File> {
     let chunks: Vec<_> = candidates
         .chunks(candidates.len().div_ceil(16).max(1))
         .collect();
-    std::thread::scope(|s| {
+    let read: Vec<Read> = std::thread::scope(|s| {
         let handles: Vec<_> = chunks
             .iter()
             .map(|chunk| {
                 s.spawn(|| {
                     chunk
                         .iter()
-                        .filter_map(|(path, lang)| one(studio, path, *lang))
+                        .map(|(path, lang)| one(studio, path, *lang))
                         .collect::<Vec<_>>()
                 })
             })
@@ -68,20 +99,41 @@ pub fn read_all(studio: &Studio) -> Vec<File> {
             .into_iter()
             .flat_map(|h| h.join().expect("a reader"))
             .collect()
-    })
+    });
+    let mut inventory = Inventory {
+        files: Vec::new(),
+        unread: Vec::new(),
+    };
+    for r in read {
+        match r {
+            Read::Kept(f) => inventory.files.push(f),
+            Read::Unread(path, why) => inventory.unread.push((path, why)),
+            Read::Empty => {}
+        }
+    }
+    inventory
 }
 
-fn one(studio: &Studio, path: &str, lang: Lang) -> Option<File> {
-    let text = std::fs::read_to_string(studio.root.join(path)).ok()?;
-    let checked = check_file(path, lang, &text, &Policy::default()).expect("a grammar loads");
+fn one(studio: &Studio, path: &str, lang: Lang) -> Read {
+    let bytes = match std::fs::read(studio.root.join(path)) {
+        Ok(b) => b,
+        Err(e) => return Read::Unread(path.to_owned(), e.to_string()),
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Read::Unread(path.to_owned(), "not UTF-8 text".to_owned());
+    };
+    let checked = match check_file(path, lang, &text, &Policy::default()) {
+        Ok(c) => c,
+        Err(why) => return Read::Unread(path.to_owned(), why),
+    };
     if checked.tests.is_empty()
         && checked.waits.is_empty()
         && checked.shares.is_empty()
         && checked.broken.is_none()
     {
-        return None;
+        return Read::Empty;
     }
-    Some(File {
+    Read::Kept(File {
         path: path.to_owned(),
         lang,
         origin: origin(path, &text),

@@ -11,7 +11,8 @@ source "$CTL_ROOT/scripts/common/_test-settings.sh"
 usage() { print_help "parity" "Compare fast-gate's selection and lint findings with Studio's own." \
   "parity [filter] [-h]" \
 "Checks  (tools/parity/tests/: parity.rs holds checks 1 to 3, git_fixtures.rs check 4,
-         faults.rs the lint and typecheck checks, testcode_inventory.rs and
+         faults.rs the lint and typecheck findings, check_parity.rs their selection,
+         testcode_inventory.rs and
          testcode_shared.rs the test-code reports; mutations.rs proves a wrong port fails,
          port.rs checks Studio's file on its own)
   check_1   every tracked file of the Studio checkout alone
@@ -22,8 +23,15 @@ usage() { print_help "parity" "Compare fast-gate's selection and lint findings w
             documentation only, and a project below the git root
   *_finds_what_studios_*
             one per tool (Ruff, mypy, oxlint, oxfmt, tsc): a scratch copy of one Studio unit,
-            clean and then with one planted fault, checked by Studio's own command and by
-            fast-gate, which must agree on the verdict and on every finding, also from its cache
+            clean and then with planted faults, checked by Studio's own command and by
+            fast-gate, which must agree on the verdict, and fast-gate must report findings
+            written out by hand from the tool's output, also from its cache
+  each_check_rung_selects_the_units_studio_checks
+            Studio's CHECK_UNITS as fast-gate check units: for one changed file per owner, pairs
+            of them, a path no rule owns and the full run, each lint and typecheck plan holds the
+            units Studio's check_select checks; only explained extras are allowed
+  a_wrong_mapping_is_seen
+            the same comparison with platform-api's mapping dropped must differ
   studios_tests_through_the_test_code_rules
             Studio's recognized test declarations by language, vendored and generated code
             apart, each rule's count, partly parsed files and a sample on either side of the

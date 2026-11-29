@@ -94,6 +94,43 @@ pub fn run_cases_with(studio: &Path, targets: Option<&Path>, cases: &[Vec<String
     answers
 }
 
+/// Studio's lint or typecheck selection for each case, in order: the CHECK_UNITS lines the rung
+/// would check, as Studio expands them. A case with no path is the rung's full run.
+pub fn run_checks(studio: &Path, rung: &str, cases: &[Vec<String>]) -> Vec<BTreeSet<String>> {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let file = dir.path().join("cases.txt");
+    let mut text = String::new();
+    for case in cases {
+        assert!(
+            case.iter().all(|p| !p.contains(['\t', '\n'])),
+            "the oracle cannot take {case:?}"
+        );
+        text.push_str(&case.join("\t"));
+        text.push('\n');
+    }
+    std::fs::write(&file, text).expect("the cases file is written");
+    let out = oracle(&[
+        "--checks".as_ref(),
+        rung.as_ref(),
+        studio.as_os_str(),
+        file.as_os_str(),
+    ]);
+    let answers: Vec<BTreeSet<String>> = out
+        .lines()
+        .map(|line| {
+            let mut fields = line.split('\t');
+            let status = fields.next().unwrap_or("");
+            assert_eq!(
+                status, "units",
+                "the oracle's check selection failed: {line}"
+            );
+            fields.filter(|f| !f.is_empty()).map(String::from).collect()
+        })
+        .collect();
+    assert_eq!(answers.len(), cases.len(), "the oracle answered every case");
+    answers
+}
+
 /// Studio's answer in a real git repo, with Studio's own changed_paths, and the paths it counted.
 pub fn run_repo(studio: &Path, repo: &Path, reference: &str) -> (Answer, Vec<String>) {
     let out = oracle(&[
