@@ -121,7 +121,10 @@ impl Store {
 
     fn retirement_complete(&self, victim: &Registration) -> Result<bool> {
         let Some(record) = self.launch_record(&victim.run)? else {
-            return Ok(!self.lease_path(&victim.run).exists());
+            return Ok(self
+                .lease_path(&victim.run)
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
         };
         Ok(record.registered.is_some_and(|seq| seq != victim.seq)
             || record.stage == Stage::Ended

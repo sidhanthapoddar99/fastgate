@@ -2,8 +2,8 @@
 //!
 //! A run asks [`Machine::reserve`] for its share before any prepare step, and holds the [`Share`]
 //! until every target's process tree has retired, not only until its top process exits. The
-//! machine queue implements [`Machine`]; until it is wired in, [`NoQueue`] reserves nothing and
-//! says so, never silently.
+//! CLI supplies a machine-queue implementation of [`Machine`]. Library callers using
+//! [`NoQueue`] get an explicit warning when no resources were reserved.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

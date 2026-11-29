@@ -121,6 +121,12 @@ impl Lease {
         }
     }
 
+    /// Registers a runner's already-claimed scratch directory for its enclosing temp budget.
+    pub fn register_scratch(&self, path: &std::path::Path) -> fast_gate_diag::Result<()> {
+        crate::launch::temp::register_scratch(&self.record.ticket.registration(), path)
+            .map_err(|e| crate::store::io(path, "registered for RAM accounting", &e))
+    }
+
     pub fn record(&self) -> &model::Lease {
         &self.record
     }

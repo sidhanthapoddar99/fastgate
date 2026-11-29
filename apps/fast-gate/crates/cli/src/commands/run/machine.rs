@@ -37,6 +37,10 @@ impl Reserved {
         }
         Ok(Self { lease, slice })
     }
+
+    pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {
+        Ok(self.lease.register_scratch(path)?)
+    }
 }
 
 struct ShareOf {
@@ -112,6 +116,9 @@ pub(super) fn launch(
             severity: fast_gate_diag::Severity::Warning,
             ..*d
         });
+    }
+    if matches!(finished.0.ended, Ended::Retired(_)) {
+        fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
     finish(
         ctx,
@@ -214,7 +221,13 @@ fn finish<'a>(
                 let peak = peak.map_or_else(|| "unmeasured".to_owned(), fast_gate_queue::bytes);
                 d.notes.push(format!("target {target} peak {peak}"));
             }
-            return Err(d.into());
+            if let Some(usage) = finished.temp {
+                d.notes.push(usage.summary());
+            }
+            return Ok(Outcome::new()
+                .field("tmpfs", finished.temp)
+                .diagnostics(warnings)
+                .diagnostic(d));
         }
         Ended::NotRun(why) => return Err(fault(why)),
         Ended::Cancelled(_) if interrupted => 130,
@@ -242,11 +255,20 @@ fn finish<'a>(
         stderr: String::new(),
         exit,
     };
-    relay(ctx.json, printed, warnings).map(Outcome::supervised)
+    relay(ctx.json, printed, warnings, finished.temp).map(Outcome::supervised)
 }
 
-fn relay(json: bool, mut printed: Printed, warnings: Vec<Diagnostic>) -> Result<Printed, Failure> {
+fn relay(
+    json: bool,
+    mut printed: Printed,
+    warnings: Vec<Diagnostic>,
+    temp: Option<fast_gate_queue::launch::TempUsage>,
+) -> Result<Printed, Failure> {
     if !json {
+        if let Some(usage) = temp {
+            printed.stdout.push_str(&usage.summary());
+            printed.stdout.push('\n');
+        }
         printed.stderr = warnings.iter().map(fast_gate_diag::render::text).collect();
         return Ok(printed);
     }
@@ -262,6 +284,11 @@ fn relay(json: bool, mut printed: Printed, warnings: Vec<Diagnostic>) -> Result<
             .as_array_mut()
             .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
         entries.extend(warnings.iter().map(fast_gate_diag::render::json));
+    }
+    if let Some(usage) = temp {
+        doc["tmpfs"] = serde_json::to_value(usage).map_err(output_fault)?;
+    }
+    if temp.is_some() || !warnings.is_empty() {
         printed.stdout = serde_json::to_string_pretty(&doc).map_err(output_fault)? + "\n";
     }
     Ok(printed)

@@ -1,0 +1,93 @@
+use super::*;
+
+fn fixture() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .expect("test root")
+}
+
+fn registration() -> Registration {
+    Registration {
+        run: crate::RunId::new("fixture").expect("ID"),
+        seq: 1,
+    }
+}
+
+#[test]
+fn a_sweep_removes_only_claims_whose_tree_is_gone() {
+    let fixture = fixture();
+    let root = fixture.path();
+    let live_tree = root.join("live-slice");
+    std::fs::create_dir(&live_tree).expect("slice");
+    std::fs::write(live_tree.join("cgroup.events"), "populated 1\n").expect("live");
+    let live = TempRun::start(root, registration(), Owner::Slice(live_tree), 16 * MIB)
+        .expect("live claim");
+    let live_path = live.path.clone();
+    drop(live); // Lose the launcher lock while a descendant still holds the cgroup.
+
+    let dead = TempRun::start(
+        root,
+        registration(),
+        Owner::Slice(root.join("gone")),
+        16 * MIB,
+    )
+    .expect("dead claim");
+    let dead_path = dead.path.clone();
+    let outside = root.join("outside");
+    std::fs::write(&outside, "keep").expect("outside file");
+    std::os::unix::fs::symlink(&outside, dead.path.join(DATA).join("link")).expect("link");
+    sweep(root).expect("sweep");
+    assert!(dead_path.exists(), "the in-process claim lock is held");
+    let unclaimed = root.join("run-unclaimed");
+    private_dir(&unclaimed).expect("unclaimed dir");
+    std::fs::copy(dead_path.join(CLAIM), unclaimed.join(CLAIM)).expect("copied marker");
+    drop(dead);
+    sweep(root).expect("sweep");
+    assert!(!dead_path.exists());
+    assert!(live_path.exists());
+    assert!(unclaimed.exists());
+    assert_eq!(
+        std::fs::read_to_string(outside).expect("outside intact"),
+        "keep"
+    );
+}
+
+#[test]
+fn tmpdir_and_registered_scratch_have_separate_caps() {
+    let fixture = fixture();
+    let root = fixture.path();
+    let mut temp = TempRun::start(
+        root,
+        registration(),
+        Owner::Slice(root.join("fake")),
+        8 * MIB,
+    )
+    .expect("claim");
+    let scratch = root.join("runner");
+    private_dir(&scratch).expect("scratch");
+    std::fs::write(scratch.join(CLAIM), "").expect("claim marker");
+    std::fs::write(
+        temp.path.join(SCRATCH).join("runner"),
+        scratch.as_os_str().as_bytes(),
+    )
+    .expect("register");
+    let tmp = temp.path.join(DATA).join("tmp");
+    std::fs::write(&tmp, vec![1; 3 * MIB as usize]).expect("bounded fixture file");
+    let over = temp.sample().expect("sample").expect("temp limit");
+    assert!(over.contains("TMPDIR memory cap exceeded"), "{over}");
+    std::fs::remove_file(tmp).expect("release temp");
+    std::fs::write(scratch.join("raw"), vec![1; MIB as usize]).expect("bounded scratch file");
+    let over = temp.sample().expect("sample").expect("scratch limit");
+    assert!(
+        over.contains("runner scratch memory cap exceeded"),
+        "{over}"
+    );
+    let usage = temp.finish().expect("retire");
+    assert_eq!(usage.tmpdir_peak_bytes, 3 * MIB);
+    assert_eq!(usage.scratch_peak_bytes, MIB);
+    assert!(
+        scratch.exists(),
+        "scratch is removed by its own claim owner"
+    );
+}

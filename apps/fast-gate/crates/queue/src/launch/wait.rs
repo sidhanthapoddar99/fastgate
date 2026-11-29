@@ -85,7 +85,8 @@ impl Started {
             ended,
             wall_ms,
             measured,
-            left: ack.map_or(0, |a| a.left),
+            left: ack.as_ref().map_or(0, |a| a.left),
+            temp: ack.and_then(|a| a.temp),
             unmeasured: match &self.slice {
                 None => Some(super::FALLBACK_WARNING.to_owned()),
                 Some(_) => Some("its memory was not sampled while it ran".to_owned()),
@@ -267,6 +268,7 @@ mod tests {
         let mut ack = Ack {
             start: Start::Started(7, 19),
             retired: None,
+            temp: None,
             interrupted: false,
             trouble: Some("tree unavailable".to_owned()),
             left: 0,

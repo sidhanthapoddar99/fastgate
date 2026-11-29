@@ -69,6 +69,7 @@ struct Report {
     signal: Option<i32>,
     /// What the run's scope measured, shown only; `None` when it was not measured.
     measured: Option<Measured>,
+    tmpfs: Option<fast_gate_queue::launch::TempUsage>,
     /// Processes left in the run's slice after the command exited, which were stopped.
     left: usize,
     /// Under `--json`, the file that holds the command's output.
@@ -133,6 +134,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         exit_code: status.and_then(|s| s.code()),
         signal: status.and_then(|s| s.signal()),
         left: finished.as_ref().map_or(0, |f| f.left),
+        tmpfs: finished.as_ref().and_then(|f| f.temp),
         measured: finished.and_then(|f| f.measured),
         output,
     };
@@ -332,7 +334,7 @@ fn outcome(
         (_, None, Some(s)) => format!("was ended by signal {s}"),
         _ => "ended".to_owned(),
     };
-    let text = format!(
+    let mut text = format!(
         "run {} ran `{shown}` with {} threads and {} after waiting {}: {how} in {}{peak}\n",
         r.run,
         r.threads,
@@ -340,6 +342,10 @@ fn outcome(
         duration(r.waited_ms),
         duration(r.wall_ms)
     );
+    if let Some(usage) = r.tmpfs {
+        text.push_str(&usage.summary());
+        text.push('\n');
+    }
     let failure = match (ended, r.exit_code) {
         (Ended::Exited(_), Some(0)) => None,
         (Ended::Cancelled(_), _) => Some(Diagnostic::error(

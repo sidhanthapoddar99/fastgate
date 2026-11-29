@@ -1,6 +1,4 @@
-//! The floor while a run works. No new run starts while available memory is below the floor, and a
-//! running one is retired when it falls below, or cannot be read, so the machine never runs out of
-//! memory under work fast-gate started.
+//! The live memory and PSI readings the queue uses for admission and to choose memory retirements.
 
 use crate::machine::{self, parse};
 use std::path::PathBuf;

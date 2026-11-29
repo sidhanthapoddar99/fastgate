@@ -13,6 +13,7 @@
 
 use super::ack::AckFile;
 use super::handoff::{ExecProof, Handoff};
+use super::temp::{self, Owner, TempRun};
 use super::{Watch, ack_name};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
@@ -192,7 +193,24 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     };
-    let Attached { mut child, proof } = match call.start(&store, &asked) {
+    let temp_root = if call.tree == Tree::Child {
+        None
+    } else {
+        match TempRun::root().and_then(|p| temp::sweep(&p).map(|()| p)) {
+            Ok(root) => Some(root),
+            Err(e) => {
+                let _ = ack.line(&format!(
+                    "failed private RAM temporary space is unavailable: {e}"
+                ));
+                return 3;
+            }
+        }
+    };
+    let Attached {
+        mut child,
+        proof,
+        temp,
+    } = match call.start(&store, &asked, temp_root.as_deref()) {
         Ok(Some(attached)) => attached,
         Ok(None) => {
             let _ = ack.line("cancelled");
@@ -231,6 +249,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         &mut child,
         &mut ack,
         &asked,
+        temp,
         troubled || !written,
     )
 }
@@ -238,12 +257,18 @@ pub fn launcher(args: &[OsString]) -> i32 {
 struct Attached {
     child: Child,
     proof: ExecProof,
+    temp: Option<TempRun>,
 }
 
 impl Call {
     /// The final launch decision, including spawn, shares the lock with cancel.
     /// An unattached launcher has no right to start after its starter's lease lock drops.
-    fn start(&self, store: &Store, asked: &AtomicBool) -> Result<Option<Attached>, String> {
+    fn start(
+        &self,
+        store: &Store,
+        asked: &AtomicBool,
+        temp_root: Option<&Path>,
+    ) -> Result<Option<Attached>, String> {
         let a = store.admission().map_err(|d| d.cause)?;
         store.check_pinned().map_err(|d| d.cause)?;
         let run = &self.registration.run;
@@ -264,12 +289,30 @@ impl Call {
                 .map_err(|d| d.cause)?;
         }
         self.tree.confirm()?;
-        if self.tree == Tree::Child {
-            Self::confirm_inherited(&record)?;
-        } else {
-            self.attach(store, &a, record)?;
-        }
-        let attached = self.spawn_payload()?;
+        let temp = match (&self.tree, temp_root) {
+            (Tree::Child, None) => {
+                Self::confirm_inherited(&record)?;
+                None
+            }
+            (tree, Some(root)) => {
+                let owner = match tree {
+                    Tree::Slice(dir) => Owner::Slice(dir.clone()),
+                    Tree::Group => {
+                        let (pid, birth) = procs::this_process().map_err(|d| d.cause)?;
+                        Owner::Group(pid, birth)
+                    }
+                    Tree::Child => return Err("an inherited launch has its own temp root".into()),
+                };
+                let budget = self.attach(store, &a, record)?;
+                Some(
+                    TempRun::start(root, self.registration.clone(), owner, budget).map_err(
+                        |e| format!("private RAM temporary space could not be claimed: {e}"),
+                    )?,
+                )
+            }
+            _ => return Err("private RAM temporary space was not prepared".into()),
+        };
+        let attached = self.spawn_payload(temp)?;
         drop(a);
         Ok(Some(attached))
     }
@@ -279,7 +322,7 @@ impl Call {
         store: &Store,
         a: &crate::store::Admission,
         mut record: crate::store::LaunchRecord,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let run = &self.registration.run;
         if record.stage != Stage::Launching || record.ack.as_deref() != Some(ack_name(&self.ack)) {
             return Err("the registration does not own this launch".into());
@@ -308,12 +351,16 @@ impl Call {
         // Publish the attached tree before forking the command. If this process dies
         // between the write and spawn, recovery will observe an empty tree.
         record.stage = Stage::Running;
-        store.write_launch(a, run, &record).map_err(|d| d.cause)
+        store.write_launch(a, run, &record).map_err(|d| d.cause)?;
+        Ok(lease.grant.memory)
     }
 
-    fn spawn_payload(&self) -> Result<Attached, String> {
+    fn spawn_payload(&self, temp: Option<TempRun>) -> Result<Attached, String> {
         let handoff = Handoff::prepare(&self.ack).map_err(|e| e.to_string())?;
-        let cmd = handoff.command(&self.executable, &self.command);
+        let mut cmd = handoff.command(&self.executable, &self.command);
+        if let Some(temp) = &temp {
+            temp.env(&mut cmd);
+        }
         if self.tree == Tree::Group {
             let path = crate::machine::group::witness_dir(&self.ack);
             std::fs::create_dir(&path).map_err(|e| format!("group witness folder: {e}"))?;
@@ -330,7 +377,7 @@ impl Call {
                 return Err(e.to_string());
             }
         };
-        Ok(Attached { child, proof })
+        Ok(Attached { child, proof, temp })
     }
 
     fn confirm_inherited(record: &crate::store::LaunchRecord) -> Result<(), String> {

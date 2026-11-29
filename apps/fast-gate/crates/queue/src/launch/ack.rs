@@ -24,6 +24,7 @@ pub(super) enum Start {
 pub(super) struct Ack {
     pub start: Start,
     pub retired: Option<String>,
+    pub temp: Option<super::TempUsage>,
     pub interrupted: bool,
     pub trouble: Option<String>,
     pub left: usize,
@@ -203,6 +204,7 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
     let mut ack = Ack {
         start,
         retired: None,
+        temp: None,
         interrupted: false,
         trouble: None,
         left: 0,
@@ -212,6 +214,9 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         match line.split_once(' ') {
             None if line == "interrupted" => ack.interrupted = true,
             Some(("retired", why)) => ack.retired = Some(why.to_owned()),
+            Some(("tmpfs", rest)) if ack.temp.is_none() => {
+                ack.temp = Some(super::TempUsage::from_line(rest).ok_or_else(|| odd(line))?);
+            }
             Some(("trouble", why)) => ack.trouble = Some(why.to_owned()),
             Some(("left", n)) => ack.left = n.parse().map_err(|_| odd(line))?,
             Some(("end", raw))

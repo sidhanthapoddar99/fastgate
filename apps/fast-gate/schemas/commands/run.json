@@ -34,6 +34,7 @@
           "type": "string",
           "description": "The queue that granted the run's share of the machine, or `none` when nothing was reserved."
         },
+        "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
         "width": {
           "type": "integer",
           "minimum": 0,

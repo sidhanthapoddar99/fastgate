@@ -91,6 +91,10 @@ impl Scratch {
         }
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn record_slice(&self, name: &str) -> fast_gate_diag::Result<()> {
         record(&self.path, "scope", name.as_bytes()).map_err(cannot)
     }

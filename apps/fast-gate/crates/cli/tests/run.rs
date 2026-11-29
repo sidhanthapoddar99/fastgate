@@ -530,3 +530,38 @@ command = ["sh", "-c", "printf '%s' \"$1\" >/dev/null; cat bare-output.txt", "pr
     );
     assert!(kept.lines().any(|line| line == "[redacted]"));
 }
+
+#[test]
+fn a_runner_that_exceeds_its_scratch_cap_is_retired_and_cleaned() {
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[share]
+memory = "64MiB"
+[target.t]
+runner = "command"
+junit = true
+command = ["sh", "-c", 'dd if=/dev/zero of="$FASTGATE_JUNIT" bs=1M count=8 status=none; sleep 5']
+"#,
+    )
+    .expect("config");
+    let (doc, out) = s.json(&["run"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(
+        doc["diagnostics"]
+            .to_string()
+            .contains("runner scratch memory cap exceeded"),
+        "{doc}"
+    );
+    assert!(
+        doc["tmpfs"]["scratch_peak_bytes"].as_u64().expect("sample") >= 8 << 20,
+        "{doc}"
+    );
+    let root = common::scratch_runtime(s.home.path()).join("fastgate/scratch");
+    assert!(
+        std::fs::read_dir(root)
+            .expect("scratch root")
+            .all(|entry| !entry.expect("entry").file_type().expect("type").is_dir())
+    );
+}

@@ -205,6 +205,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         }
         (None, Some(machine)) => {
             let scratch = Scratch::start(home.root(), &run_id, &mut scratch_warnings)?;
+            machine.register_scratch(scratch.path())?;
             let run = Started {
                 loaded: &loaded,
                 home: &home,

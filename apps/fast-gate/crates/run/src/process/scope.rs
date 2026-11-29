@@ -1,9 +1,8 @@
 //! The run's cgroups: one transient systemd user slice for the whole run, with swap off, and inside
 //! it one slice per target, each child of the target in a scope of its own. The run's slice makes
 //! swap off hold for everything below it, because cgroup v2 applies an ancestor's `memory.swap.max`
-//! to every descendant: a wrapper that starts its own scope in `FASTGATE_SLICE` is covered too. RAM
-//! stays uncapped, so a tree that outgrows memory fails fast instead of pushing the machine into
-//! swap.
+//! to every descendant. A wrapper that starts its own scope in `FASTGATE_SLICE` is covered too.
+//! Under a queue lease, these slices inherit the owning run's memory limits.
 //!
 //! A target's slice gives the peak memory of its whole process tree, tells when the tree has
 //! retired, and kills it. Stopping the run's slice stops every slice below it.

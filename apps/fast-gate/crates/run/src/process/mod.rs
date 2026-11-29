@@ -393,6 +393,9 @@ impl Launcher {
         if let Some(slice) = lock(&self.slice).as_ref() {
             env.push((SLICE_ENV.to_owned(), slice.name.clone()));
         }
+        if self.work_check.is_some() && std::env::var_os("FG_TEMP_CONTROL").is_some() {
+            env.retain(|(name, _)| !matches!(name.as_str(), "TMPDIR" | "FG_TEMP_CONTROL"));
+        }
         env
     }
 

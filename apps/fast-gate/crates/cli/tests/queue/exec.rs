@@ -483,3 +483,51 @@ fn a_nested_secret_is_filtered_before_both_streams_enter_the_same_pipe() {
     assert!(text.contains("piped: [redacted]"), "{text:?}");
     assert!(!text.contains("synthetic-pipe-"), "{text:?}");
 }
+
+#[test]
+fn a_run_gets_a_private_tmpdir_that_is_measured_and_removed() {
+    let s = super::sample();
+    let out = s.run(&[
+        "queue", "exec", "--edit", "--memory", "64MiB", "--json", "--", "sh", "-c",
+        r#"printf '%s\n' "$TMPDIR" > temp-location; dd if=/dev/zero of="$TMPDIR/work" bs=1M count=2 status=none"#,
+    ]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    let result: serde_json::Value = serde_json::from_str(&text).expect("report");
+    assert_eq!(
+        result["exec"]["tmpfs"]["tmpdir_peak_bytes"],
+        2 << 20,
+        "{result}"
+    );
+    let path = std::fs::read_to_string(s.dir.path().join("temp-location")).expect("directory used");
+    let path = std::path::Path::new(path.trim());
+    assert!(path.starts_with("/tmp"));
+    assert!(!path.exists(), "{path:?} survived retirement");
+}
+
+#[test]
+fn a_tmpdir_over_its_cap_cannot_pass_even_if_the_command_exits_zero() {
+    let s = super::sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--memory",
+        "16MiB",
+        "--json",
+        "--",
+        "sh",
+        "-c",
+        r#"dd if=/dev/zero of="$TMPDIR/work" bs=1M count=5 status=none"#,
+    ]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(3), "{text}");
+    let result: serde_json::Value = serde_json::from_str(&text).expect("report");
+    assert_eq!(result["exec"]["ended"], "retired");
+    assert!(text.contains("TMPDIR memory cap exceeded"), "{text}");
+    assert_eq!(
+        result["exec"]["tmpfs"]["tmpdir_peak_bytes"],
+        5 << 20,
+        "{result}"
+    );
+}

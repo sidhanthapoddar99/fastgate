@@ -18,6 +18,7 @@ pub(super) fn run(
     child: &mut Child,
     ack: &mut AckFile,
     asked: &AtomicBool,
+    temp: Option<super::temp::TempRun>,
     unknown: bool,
 ) -> i32 {
     let mut supervisor = Supervisor {
@@ -26,6 +27,7 @@ pub(super) fn run(
         child,
         ack,
         asked,
+        temp,
         troubled: false,
         witness: GroupWitness::new(&call.ack),
     };
@@ -43,6 +45,7 @@ struct Supervisor<'a> {
     child: &'a mut Child,
     ack: &'a mut AckFile,
     asked: &'a AtomicBool,
+    temp: Option<super::temp::TempRun>,
     troubled: bool,
     witness: GroupWitness,
 }
@@ -158,7 +161,7 @@ impl Supervisor<'_> {
     }
 
     /// Memory retirement takes priority over a regular, graceful cancellation.
-    fn why_end(&self) -> Result<Option<Signal>, String> {
+    fn why_end(&mut self) -> Result<Option<Signal>, String> {
         if let Some(watch) = &self.call.watch
             && self
                 .store
@@ -167,6 +170,15 @@ impl Supervisor<'_> {
                 .is_some()
         {
             return Ok(Some(Signal::KILL));
+        }
+        if let Some(temp) = &mut self.temp {
+            let over = temp
+                .sample()
+                .map_err(|e| format!("tmpfs use could not be measured: {e}"))?;
+            if let Some(why) = over {
+                self.note(&format!("retired {why}"));
+                return Ok(Some(Signal::KILL));
+            }
         }
         if self.asked.load(Ordering::Relaxed)
             || self
@@ -216,6 +228,14 @@ impl Supervisor<'_> {
                 return 3;
             }
         };
+        if let Some(temp) = self.temp.take() {
+            match temp.finish() {
+                Ok(usage) => self.note(&usage.line()),
+                Err(e) => self.trouble(&format!(
+                    "private RAM temporary space could not be cleaned: {e}"
+                )),
+            }
+        }
         let _admission = match self.store.admission() {
             Ok(a) => a,
             Err(d) => {

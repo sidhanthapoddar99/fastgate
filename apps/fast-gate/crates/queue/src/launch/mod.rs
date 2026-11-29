@@ -18,6 +18,8 @@ mod handoff;
 pub(crate) use handoff::spawn as spawn_bounded;
 mod launcher;
 mod supervise;
+pub(crate) mod temp;
+pub use temp::TempUsage;
 mod wait;
 mod watch;
 
@@ -133,6 +135,8 @@ pub struct Finished {
     pub left: usize,
     /// What the starter could not do and the run went on without.
     pub warnings: Vec<String>,
+    /// Sampled tmpfs use of the owned lease, when there was one.
+    pub temp: Option<TempUsage>,
     /// Why `measured` is `None`, when that is known.
     pub unmeasured: Option<String>,
 }
