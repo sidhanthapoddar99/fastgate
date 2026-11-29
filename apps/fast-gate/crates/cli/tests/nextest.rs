@@ -97,7 +97,7 @@ fn refusing_priorities(folder: &std::path::Path) -> String {
     let bin = folder.join("bin");
     std::fs::create_dir_all(&bin).expect("mkdir");
     let script = format!(
-        "#!/bin/sh\nprev=\nfor a in \"$@\"; do\n  if [ \"$prev\" = --tool-config-file ] && grep -q '^priority' \"${{a#*:}}\"; then\n    echo 'error: the config was refused' >&2; exit 96\n  fi\n  prev=$a\ndone\nexec '{}' \"$@\"\n",
+        "#!/bin/sh\nprev=\nfor a in \"$@\"; do\n  if [ \"$prev\" = --tool-config-file ] && grep -q '^priority' \"${{a#*:}}\"; then\n    echo \"error: for config file \\`${{a#*:}}\\` provided by tool \\`fast-gate\\`, failed to parse profile.fast-gate.overrides at index 0\" >&2; exit 96\n  fi\n  prev=$a\ndone\nexec '{}' \"$@\"\n",
         real.display()
     );
     let cargo = bin.join("cargo");

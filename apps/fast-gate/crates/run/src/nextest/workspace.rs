@@ -84,7 +84,8 @@ fn entry_is(
 
 fn read(path: &Path) -> Result<Value, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    toml::from_str(&text).map_err(|e| format!("{} is not valid TOML: {e}", path.display()))
+    toml::from_str(&text)
+        .map_err(|e| format!("{} is not valid TOML: {}", path.display(), e.message()))
 }
 
 /// Whether the workspace at `dir` lists `package` under `exclude`.
@@ -99,7 +100,7 @@ fn excludes(table: &Value, dir: &Path, package: &Path) -> bool {
 }
 
 /// `path` with `.` and `..` resolved by text, as Cargo resolves manifest paths.
-fn normal(path: &Path) -> PathBuf {
+pub(super) fn normal(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in path.components() {
         match c {

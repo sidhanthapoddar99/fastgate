@@ -8,6 +8,7 @@
 
 mod counts;
 
+use super::list::Unique;
 use crate::case::{CaseId, CaseResult, Reported};
 use counts::{Binary, Counts};
 use serde_json::Value;
@@ -32,7 +33,14 @@ pub enum Line {
 struct Suite {
     binaries: BTreeMap<String, Binary>,
     /// Case ends as they appeared, before any private binary is assigned.
-    ends: Vec<(String, Reported)>,
+    ends: Vec<End>,
+}
+
+#[derive(Debug)]
+struct End {
+    test: String,
+    reported: Reported,
+    candidates: Vec<String>,
 }
 
 impl Suite {
@@ -70,18 +78,31 @@ pub struct Stream {
 impl Stream {
     /// Reads one line.
     pub fn read(&mut self, line: &str) -> Line {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
+        let Ok(Unique(v)) = serde_json::from_str::<Unique<Value>>(line) else {
             if line.contains("\"type\"") {
                 self.malformed.push("malformed JSON event".to_owned());
             }
             return Line::Other;
         };
-        match v.get("type").and_then(Value::as_str) {
+        let value = Value::Object(v.into_iter().collect());
+        match value.get("type").and_then(Value::as_str) {
             Some("suite") => {
-                self.suite(&v);
+                #[derive(serde::Deserialize)]
+                struct Fields {
+                    nextest: Unique<Value>,
+                }
+                match serde_json::from_str::<Fields>(line) {
+                    Ok(fields) => {
+                        let _ = fields.nextest;
+                        self.suite(&value);
+                    }
+                    Err(e) => self
+                        .malformed
+                        .push(format!("a suite event is malformed: {e}")),
+                }
                 Line::Event
             }
-            Some("test") => self.test(&v),
+            Some("test") => self.test(&value),
             Some(_) => Line::Event,
             None => Line::Other,
         }
@@ -241,28 +262,53 @@ impl Stream {
         };
         // A case whose program is unknown gets an ID no real case has, `?` and the prefix, because
         // no crate name holds `?`: it shows as progress but never stands for a selected case.
-        let id = match self.suites.get_mut(prefix) {
-            Some(suite) => {
-                suite.ends.push((test.to_owned(), reported));
-                suite.id().map(|binary| CaseId(format!("{binary} {test}")))
-            }
-            None => {
-                self.malformed
-                    .push(format!("test `{name}` ended without a suite"));
-                None
-            }
+        if test.trim().is_empty() {
+            self.malformed
+                .push("a test ended with an empty name".into());
+            return Line::Event;
         }
-        .unwrap_or_else(|| {
-            self.unresolved = true;
-            CaseId(format!("?{prefix} {test}"))
-        });
+        let candidates: Vec<String> = self
+            .suites
+            .get(prefix)
+            .into_iter()
+            .flat_map(|suite| &suite.binaries)
+            .filter(|(_, state)| state.open)
+            .map(|(id, _)| id.clone())
+            .collect();
+        if candidates.is_empty() {
+            self.malformed
+                .push(format!("test `{name}` ended without an open suite"));
+        }
+        let id = match candidates.as_slice() {
+            [binary] => CaseId(format!("{binary} {test}")),
+            _ => {
+                self.unresolved = true;
+                CaseId(format!("?{prefix} {test}"))
+            }
+        };
+        if let Some(suite) = self.suites.get_mut(prefix) {
+            suite.ends.push(End {
+                test: test.to_owned(),
+                reported,
+                candidates,
+            });
+        }
         if reported != Reported::Skipped && self.seen.insert(id.clone()) {
             self.cases.push(id.clone());
         }
-        let duration = v
-            .get("exec_time")
-            .and_then(Value::as_f64)
-            .and_then(|s| Duration::try_from_secs_f64(s).ok());
+        let duration = v.get("exec_time").and_then(|value| {
+            match value
+                .as_f64()
+                .and_then(|s| Duration::try_from_secs_f64(s).ok())
+            {
+                Some(duration) => Some(duration),
+                None => {
+                    self.malformed
+                        .push(format!("test `{name}` supplied an invalid execution time"));
+                    None
+                }
+            }
+        });
         let mut r = CaseResult::new(id, reported, duration);
         if let Some(out) = v.get("stdout").and_then(Value::as_str) {
             r.output = out.to_owned();
@@ -273,7 +319,7 @@ impl Stream {
 
 impl Suite {
     fn reconcile(&self, rows: &[CaseResult]) -> Result<(), String> {
-        let mut expected = BTreeMap::new();
+        let mut expected: BTreeMap<(&str, u8), Vec<&str>> = BTreeMap::new();
         let mut ignored = 0u64;
         for (id, binary) in &self.binaries {
             binary.complete()?;
@@ -286,9 +332,10 @@ impl Suite {
                 .filter(|r| r.id.group() == Some(id) && r.reported != Reported::Skipped)
             {
                 counts.observe(row.reported);
-                *expected
+                expected
                     .entry((row.id.name(), outcome(row.reported)))
-                    .or_insert(0usize) += 1;
+                    .or_default()
+                    .push(id);
             }
             if counts.passed != binary.counts.passed || counts.failed != binary.counts.failed {
                 return Err(format!(
@@ -297,25 +344,83 @@ impl Suite {
                 ));
             }
         }
-        let mut actual = BTreeMap::new();
+        self.matches_report(expected, ignored)
+    }
+
+    fn matches_report<'a>(
+        &'a self,
+        mut expected: BTreeMap<(&'a str, u8), Vec<&'a str>>,
+        ignored: u64,
+    ) -> Result<(), String> {
+        let mut actual: BTreeMap<(&str, u8), Vec<&End>> = BTreeMap::new();
         let mut ignored_ends = 0;
-        for (name, reported) in &self.ends {
-            if *reported == Reported::Skipped {
+        for end in &self.ends {
+            if end.reported == Reported::Skipped {
                 ignored_ends += 1;
             } else {
-                *actual
-                    .entry((name.as_str(), outcome(*reported)))
-                    .or_insert(0usize) += 1;
+                actual
+                    .entry((end.test.as_str(), outcome(end.reported)))
+                    .or_default()
+                    .push(end);
             }
         }
-        // Nextest may count a filtered ignored case without emitting its test end.
-        if actual != expected || ignored_ends > ignored {
+        if ignored_ends > ignored || actual.len() != expected.len() {
             return Err(
-                "its streamed test ends disagree with its report or declared counts".to_owned(),
+                "its streamed test ends disagree with its report or declared counts".into(),
             );
+        }
+        for (case, ends) in actual {
+            let rows = expected
+                .remove(&case)
+                .ok_or("a streamed test end has no report row")?;
+            if !match_candidates(&ends, &rows) {
+                return Err(format!(
+                    "streamed ends for `{}` cannot be assigned to their reported binaries",
+                    case.0
+                ));
+            }
         }
         Ok(())
     }
+}
+
+fn match_candidates(ends: &[&End], rows: &[&str]) -> bool {
+    if ends.len() != rows.len() {
+        return false;
+    }
+    let mut matched = vec![None; rows.len()];
+    for index in 0..ends.len() {
+        if !assign(
+            index,
+            ends,
+            rows,
+            &mut matched,
+            &mut vec![false; rows.len()],
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
+fn assign(
+    end: usize,
+    ends: &[&End],
+    rows: &[&str],
+    matched: &mut [Option<usize>],
+    seen: &mut [bool],
+) -> bool {
+    for (i, row) in rows.iter().enumerate() {
+        if seen[i] || !ends[end].candidates.iter().any(|id| id == row) {
+            continue;
+        }
+        seen[i] = true;
+        if matched[i].is_none_or(|previous| assign(previous, ends, rows, matched, seen)) {
+            matched[i] = Some(end);
+            return true;
+        }
+    }
+    false
 }
 
 fn outcome(reported: Reported) -> u8 {

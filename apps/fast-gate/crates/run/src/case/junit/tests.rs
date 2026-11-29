@@ -124,7 +124,8 @@ fn an_element_whose_text_lies_inside_another_is_still_kept() {
 /// A run's folder for a report, claimed, and the time its runner starts.
 fn claimed(dir: &tempfile::TempDir) -> (crate::folder::Folder, std::time::SystemTime) {
     let folder = crate::folder::Folder::claim(&dir.path().join("run")).expect("claim");
-    (folder, std::time::SystemTime::now())
+    let at = folder.checkpoint().expect("launch checkpoint");
+    (folder, at)
 }
 
 #[test]
@@ -252,4 +253,15 @@ fn disabled_and_not_run_rows_can_never_be_passes() {
 fn distinct_nonempty_whitespace_elements_are_kept() {
     let xml = "<testsuite><testcase name=\"a\"><system-out>  </system-out><system-err>\t </system-err></testcase></testsuite>";
     assert_eq!(parse(xml).expect("report")[0].output, "  \n\t ");
+}
+
+#[test]
+fn unknown_outcomes_or_orphan_reruns_never_default_to_pass() {
+    for outcome in ["<aborted/>", "<rerunError/>", "<rerunFailure/>"] {
+        let xml = format!("<testsuite><testcase name='a'>{outcome}</testcase></testsuite>");
+        assert!(parse(&xml).is_err(), "{xml}");
+    }
+    let wrong =
+        "<testsuite failures='1' errors='0'><testcase name='a'><error/></testcase></testsuite>";
+    assert!(parse(wrong).is_err());
 }

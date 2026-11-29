@@ -80,6 +80,7 @@ pub fn drive<R: Runner>(
             selection,
             end: executed.end,
             tool: executed.tool,
+            tool_required: caps.grain == Grain::Case,
             prior_attempts: executed.prior_attempts,
             streamed: sink.results,
             faults: executed.faults,

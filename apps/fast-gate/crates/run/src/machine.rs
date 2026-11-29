@@ -109,6 +109,13 @@ impl Seen {
 struct Records {
     run: Seen,
     window: Option<Seen>,
+    pressure_files: PressureFiles,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct PressureFiles {
+    cpu: bool,
+    memory: bool,
 }
 
 impl LoadWatch {
@@ -141,7 +148,8 @@ impl LoadWatch {
         let Ok(mut seen) = self.seen.lock() else {
             return UNREAD;
         };
-        add_sample(&mut seen, sample());
+        let value = sample(&mut seen.pressure_files);
+        add_sample(&mut seen, value);
         seen.window.take().unwrap_or(UNREAD)
     }
 
@@ -178,9 +186,12 @@ fn forget_window(seen: &Mutex<Records>) {
 
 /// The read and its commit hold the same lock as the window's final snapshot.
 fn record(seen: &Mutex<Records>) {
-    record_sample(seen, sample);
+    let Ok(mut records) = seen.lock() else { return };
+    let value = sample(&mut records.pressure_files);
+    add_sample(&mut records, value);
 }
 
+#[cfg(test)]
 fn record_sample(seen: &Mutex<Records>, read: impl FnOnce() -> Result<(f64, bool), ()>) {
     let Ok(mut s) = seen.lock() else {
         return;
@@ -199,12 +210,13 @@ fn add_sample(s: &mut Records, value: Result<(f64, bool), ()>) {
     }
 }
 
-fn sample() -> Result<(f64, bool), ()> {
+fn sample(files: &mut PressureFiles) -> Result<(f64, bool), ()> {
     let cpus = std::thread::available_parallelism().map_err(|_| ())?.get() as f64;
     let load = loadavg().ok_or(())? / cpus;
     let memory = available_memory_share().ok_or(())?;
-    let cpu = pressure("cpu", "some")?;
-    let mem = pressure("memory", "full")?;
+    let cpu = pressure("cpu", "some", &mut files.cpu);
+    let mem = pressure("memory", "full", &mut files.memory);
+    let (cpu, mem) = (cpu?, mem?);
     let over = over_full(Some(load), Some(memory), cpu, mem);
     Ok((load, over))
 }
@@ -233,30 +245,36 @@ fn over_full(
 /// The `avg10` of one line of `/proc/pressure/<resource>`, as a percentage: `Ok(None)` on a kernel
 /// that keeps no pressure, which the load average and memory then stand for, and an error when
 /// the file is there but cannot be read.
-fn pressure(resource: &str, line: &str) -> Result<Option<f64>, ()> {
+fn pressure(resource: &str, line: &str, seen: &mut bool) -> Result<Option<f64>, ()> {
     match std::fs::read_to_string(format!("/proc/pressure/{resource}")) {
-        Ok(text) => avg10(&text, line).map(Some).ok_or(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(text) => {
+            *seen = true;
+            avg10(&text, line).map(Some).ok_or(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !*seen => Ok(None),
         Err(_) => Err(()),
     }
 }
 
 fn avg10(text: &str, line: &str) -> Option<f64> {
-    text.lines()
+    let value: f64 = text
+        .lines()
         .find(|l| l.starts_with(line))?
         .split_whitespace()
         .find_map(|f| f.strip_prefix("avg10="))?
         .parse()
-        .ok()
+        .ok()?;
+    (0.0..=100.0).contains(&value).then_some(value)
 }
 
 fn loadavg() -> Option<f64> {
-    std::fs::read_to_string("/proc/loadavg")
+    let value: f64 = std::fs::read_to_string("/proc/loadavg")
         .ok()?
         .split_whitespace()
         .next()?
         .parse()
-        .ok()
+        .ok()?;
+    (value.is_finite() && value >= 0.0).then_some(value)
 }
 
 fn available_memory_share() -> Option<f64> {
@@ -269,7 +287,9 @@ fn available_memory_share() -> Option<f64> {
             .parse()
             .ok()
     };
-    Some(field("MemAvailable:")? / field("MemTotal:")?)
+    let (available, total) = (field("MemAvailable:")?, field("MemTotal:")?);
+    let share = available / total;
+    (total.is_finite() && total > 0.0 && (0.0..=1.0).contains(&share)).then_some(share)
 }
 
 #[cfg(test)]

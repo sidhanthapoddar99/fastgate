@@ -212,8 +212,18 @@ fn shown_anyway(e: &Evidence, diags: &mut Vec<Diagnostic>) -> Vec<Judged> {
 }
 
 fn attempt_faults(e: &Evidence, diags: &mut Vec<Diagnostic>) {
-    if let ToolObservation::Failed(why) = &e.tool {
-        diags.push(why.clone());
+    match &e.tool {
+        ToolObservation::Failed(why) => diags.push(why.clone()),
+        ToolObservation::NotApplicable if e.tool_required && e.end.is_some() => {
+            diags.push(Diagnostic::error(
+                &code::CANNOT_START,
+                format!(
+                    "target `{}`: the runner's version was not observed",
+                    e.target
+                ),
+            ));
+        }
+        _ => {}
     }
     for attempt in &e.prior_attempts {
         diags.extend(attempt.faults.iter().cloned());

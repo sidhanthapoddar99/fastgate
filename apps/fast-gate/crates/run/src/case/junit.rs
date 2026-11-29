@@ -10,12 +10,15 @@
 //! A runner that retries writes each earlier failed attempt as a `flakyFailure`, `flakyError`,
 //! `rerunFailure` or `rerunError` inside the case; each is kept as an earlier attempt.
 
-use crate::case::{CaseId, CaseResult, Reported};
+use crate::case::{CaseResult, Reported};
+use attributes::{attr, declared_kind, testcase, time_of, totals, unescape};
+mod attributes;
 pub use file::read_copy;
 #[cfg(test)]
 use file::read_kept;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
+#[cfg(test)]
 use std::time::Duration;
 
 /// The cases in a JUnit document, or why it could not be read.
@@ -39,6 +42,8 @@ pub fn parse(xml: &str) -> Result<Vec<CaseResult>, String> {
 struct Doc {
     cases: Vec<CaseResult>,
     open: Option<CaseResult>,
+    case_depth: usize,
+    earlier_kind: Option<Earlier>,
     /// The text of the failure or output element being read, whole.
     part: Option<String>,
     depth: usize,
@@ -60,6 +65,7 @@ enum Kind {
     Failed,
     Errored,
     TimedOut,
+    TimeoutError,
     Skipped,
     Disabled,
     NotRun,
@@ -70,10 +76,16 @@ impl Kind {
         match self {
             Self::Passed => Reported::Passed,
             Self::Failed | Self::Errored => Reported::Failed,
-            Self::TimedOut => Reported::TimedOut,
+            Self::TimedOut | Self::TimeoutError => Reported::TimedOut,
             Self::Skipped | Self::Disabled | Self::NotRun => Reported::Skipped,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Earlier {
+    Flaky,
+    Rerun,
 }
 
 /// One suite's totals: those it declares and those of its cases.
@@ -81,12 +93,13 @@ impl Kind {
 struct Totals {
     name: String,
     declared_tests: Option<usize>,
-    /// `failures` and `errors` together, when either is given.
     declared_failed: Option<usize>,
+    declared_errors: Option<usize>,
     declared_skipped: Option<usize>,
     declared_disabled: Option<usize>,
     tests: usize,
     failed: usize,
+    errors: usize,
     skipped: usize,
     disabled: usize,
 }
@@ -110,15 +123,15 @@ impl Doc {
                     self.closed = true;
                 }
             }
-            Event::Text(t) => self.text(&t.xml10_content()),
-            Event::CData(t) => self.text(&t.xml10_content()),
-            Event::GeneralRef(r) => self.text(&unescape(&format!("&{};", r.into_inner()))),
+            Event::Text(t) => self.text(&t.xml10_content())?,
+            Event::CData(t) => self.text(&t.xml10_content())?,
+            Event::GeneralRef(r) => self.text(&unescape(&format!("&{};", r.into_inner())))?,
             Event::End(e) => {
                 self.depth -= 1;
                 if self.depth == 0 {
                     self.closed = true;
                 }
-                self.end(e.name().as_ref());
+                self.end(e.name().as_ref())?;
                 if is_suite(e.name().as_ref()) {
                     self.close_suite()?;
                 }
@@ -158,6 +171,10 @@ impl Doc {
     fn start(&mut self, e: &BytesStart<'_>, empty: bool) -> Result<(), String> {
         let name = e.name();
         let name: &str = name.as_ref();
+        let depth = self.depth + usize::from(empty);
+        if self.open.is_some() && depth == self.case_depth + 1 && !case_child(name) {
+            return Err(format!("unknown testcase element <{name}>"));
+        }
         match name {
             "testsuite" | "testsuites" => self.suites.push(totals(e)?),
             "testcase" => {
@@ -166,12 +183,14 @@ impl Doc {
                 }
                 let case = testcase(e)?;
                 self.parts.clear();
+                self.case_depth = depth;
+                self.earlier_kind = None;
                 self.kind = declared_kind(e, "status")?;
                 if let Some(result) = declared_kind(e, "result")? {
                     self.set_kind(result)?;
                 }
                 if empty {
-                    self.close_case(case);
+                    self.close_case(case)?;
                 } else {
                     self.open = Some(case);
                 }
@@ -179,7 +198,11 @@ impl Doc {
             "failure" | "error" => {
                 self.case_of(name)?;
                 let kind = if attr(e, "type")?.is_some_and(|t| t.contains("timeout")) {
-                    Kind::TimedOut
+                    if name == "error" {
+                        Kind::TimeoutError
+                    } else {
+                        Kind::TimedOut
+                    }
                 } else if name == "failure" {
                     Kind::Failed
                 } else {
@@ -193,10 +216,23 @@ impl Doc {
             "flakyFailure" | "flakyError" | "rerunFailure" | "rerunError" => {
                 let time = time_of(e)?;
                 self.case_of(name)?.earlier.push(time);
+                let earlier = if name.starts_with("flaky") {
+                    Earlier::Flaky
+                } else {
+                    Earlier::Rerun
+                };
+                if self
+                    .earlier_kind
+                    .is_some_and(|previous| previous != earlier)
+                {
+                    return Err("a testcase has both flaky and rerun attempts".into());
+                }
+                self.earlier_kind = Some(earlier);
             }
-            "skipped" | "disabled" | "notrun" | "not-run" => {
+            "passed" | "skipped" | "disabled" | "notrun" | "not-run" | "not_run" => {
                 self.case_of(name)?;
                 let kind = match name {
+                    "passed" => Kind::Passed,
                     "skipped" => Kind::Skipped,
                     "disabled" => Kind::Disabled,
                     _ => Kind::NotRun,
@@ -214,7 +250,13 @@ impl Doc {
             Some(old) if old.reported() != kind.reported() => {
                 // A timeout is a more precise failure, and some producers mark the same
                 // failed case as timed out in its detail element.
-                if matches!((old, kind), (Kind::Failed, Kind::TimedOut)) {
+                if matches!(
+                    (old, kind),
+                    (
+                        Kind::Failed | Kind::Errored,
+                        Kind::TimedOut | Kind::TimeoutError
+                    )
+                ) {
                     self.kind = Some(kind);
                 } else {
                     return Err(format!("a case has both {old:?} and {kind:?} outcomes"));
@@ -227,20 +269,31 @@ impl Doc {
     }
 
     /// A case is whole: it is kept, and every open suite counts it.
-    fn close_case(&mut self, mut case: CaseResult) {
-        // A plain JUnit testcase records success by having no outcome element.
+    fn close_case(&mut self, mut case: CaseResult) -> Result<(), String> {
         let kind = self.kind.take().unwrap_or(Kind::Passed);
         case.reported = kind.reported();
+        let failed = matches!(case.reported, Reported::Failed | Reported::TimedOut);
+        if matches!(self.earlier_kind, Some(Earlier::Rerun)) && !failed
+            || matches!(self.earlier_kind, Some(Earlier::Flaky))
+                && case.reported != Reported::Passed
+        {
+            return Err(format!(
+                "case `{}` has attempts inconsistent with its final outcome",
+                case.id
+            ));
+        }
         for s in &mut self.suites {
             s.tests += 1;
             match kind {
                 Kind::Passed => {}
-                Kind::Failed | Kind::Errored | Kind::TimedOut => s.failed += 1,
+                Kind::Failed | Kind::TimedOut => s.failed += 1,
+                Kind::Errored | Kind::TimeoutError => s.errors += 1,
                 Kind::Skipped => s.skipped += 1,
                 Kind::Disabled | Kind::NotRun => s.disabled += 1,
             }
         }
         self.cases.push(case);
+        Ok(())
     }
 
     /// A suite ends: the totals it declares must be those of its cases, because a suite that
@@ -251,7 +304,8 @@ impl Doc {
         };
         for (what, declared, held) in [
             ("cases", t.declared_tests, t.tests),
-            ("failed or errored cases", t.declared_failed, t.failed),
+            ("failed cases", t.declared_failed, t.failed),
+            ("errored cases", t.declared_errors, t.errors),
             ("skipped cases", t.declared_skipped, t.skipped),
             ("disabled cases", t.declared_disabled, t.disabled),
         ] {
@@ -275,19 +329,23 @@ impl Doc {
             .ok_or_else(|| format!("a <{element}> lies outside any <testcase>"))
     }
 
-    fn text(&mut self, text: &str) {
+    fn text(&mut self, text: &str) -> Result<(), String> {
+        if self.depth == 0 && !text.trim().is_empty() {
+            return Err("text outside the JUnit root element".into());
+        }
         if let Some(part) = self.part.as_mut() {
             part.push_str(text);
         }
+        Ok(())
     }
 
     /// Ends an element. A failure's or an output's whole text joins the case's output, unless the
     /// output already holds that whole text, as when a runner writes the same output twice.
-    fn end(&mut self, name: &str) {
+    fn end(&mut self, name: &str) -> Result<(), String> {
         match name {
             "testcase" => {
                 if let Some(c) = self.open.take() {
-                    self.close_case(c);
+                    self.close_case(c)?;
                 }
             }
             "failure" | "error" | "system-out" | "system-err" => {
@@ -311,126 +369,35 @@ impl Doc {
             }
             _ => {}
         }
+        Ok(())
     }
+}
+
+fn case_child(name: &str) -> bool {
+    matches!(
+        name,
+        "testcase"
+            | "passed"
+            | "failure"
+            | "error"
+            | "skipped"
+            | "disabled"
+            | "notrun"
+            | "not-run"
+            | "not_run"
+            | "system-out"
+            | "system-err"
+            | "flakyFailure"
+            | "flakyError"
+            | "rerunFailure"
+            | "rerunError"
+            | "properties"
+            | "property"
+    )
 }
 
 fn is_suite(name: &str) -> bool {
     name == "testsuite" || name == "testsuites"
-}
-
-/// The totals a suite element declares.
-fn totals(e: &BytesStart<'_>) -> Result<Totals, String> {
-    let count = |key: &str| -> Result<Option<usize>, String> {
-        attr(e, key)?
-            .map(|n| {
-                n.trim()
-                    .parse()
-                    .map_err(|_| format!("a suite's `{key}` is `{n}`, not a count"))
-            })
-            .transpose()
-    };
-    let (failures, errors) = (count("failures")?, count("errors")?);
-    let declared_failed = match (failures, errors) {
-        (Some(failures), Some(errors)) => Some(
-            failures
-                .checked_add(errors)
-                .ok_or("the suite's failure and error counts overflow")?,
-        ),
-        (failures, errors) => failures.or(errors),
-    };
-    Ok(Totals {
-        name: attr(e, "name")?.unwrap_or_default(),
-        declared_tests: count("tests")?,
-        declared_failed,
-        declared_skipped: count("skipped")?,
-        declared_disabled: count("disabled")?,
-        ..Totals::default()
-    })
-}
-
-/// The JUnit outcome spellings produced by supported runners. A run/completed
-/// marker describes execution, and leaves the outcome to the testcase child.
-fn declared_kind(e: &BytesStart<'_>, key: &str) -> Result<Option<Kind>, String> {
-    match attr(e, key)?.as_deref() {
-        None | Some("run" | "completed") => Ok(None),
-        Some("passed" | "pass" | "success" | "ok") => Ok(Some(Kind::Passed)),
-        Some("failed" | "failure") => Ok(Some(Kind::Failed)),
-        Some("error" | "errored") => Ok(Some(Kind::Errored)),
-        Some("timeout" | "timed_out") => Ok(Some(Kind::TimedOut)),
-        Some("skipped" | "ignored" | "suppressed") => Ok(Some(Kind::Skipped)),
-        Some("disabled") => Ok(Some(Kind::Disabled)),
-        Some("notrun" | "not-run" | "not_run") => Ok(Some(Kind::NotRun)),
-        Some(other) => Err(format!("a testcase has unknown {key} `{other}`")),
-    }
-}
-
-fn testcase(e: &BytesStart<'_>) -> Result<CaseResult, String> {
-    let name = attr(e, "name")?.ok_or("a <testcase> has no name")?;
-    let id = match attr(e, "classname")? {
-        Some(class) if !class.is_empty() => format!("{class} {name}"),
-        _ => name,
-    };
-    Ok(CaseResult::new(CaseId(id), Reported::Passed, time_of(e)?))
-}
-
-/// An element's `time`, in seconds, when it has one.
-fn time_of(e: &BytesStart<'_>) -> Result<Option<Duration>, String> {
-    attr(e, "time")?.map(|t| seconds(&t)).transpose()
-}
-
-fn attr(e: &BytesStart<'_>, key: &str) -> Result<Option<String>, String> {
-    for a in e.attributes() {
-        let a = a.map_err(|err| err.to_string())?;
-        if a.key.as_ref() == key {
-            return Ok(Some(unescape(&a.value)));
-        }
-    }
-    Ok(None)
-}
-
-fn seconds(text: &str) -> Result<Duration, String> {
-    let secs: f64 = text
-        .trim()
-        .parse()
-        .map_err(|_| format!("`{text}` is not a time in seconds"))?;
-    Duration::try_from_secs_f64(secs).map_err(|_| format!("`{text}` is not a time in seconds"))
-}
-
-/// XML's five named entities and numeric character references.
-fn unescape(s: &str) -> String {
-    if !s.contains('&') {
-        return s.to_owned();
-    }
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        let tail = &rest[at..];
-        let Some(end) = tail.find(';') else {
-            out.push_str(tail);
-            return out;
-        };
-        let entity = &tail[1..end];
-        let ch = match entity {
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "amp" => Some('&'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            _ => entity
-                .strip_prefix("#x")
-                .and_then(|h| u32::from_str_radix(h, 16).ok())
-                .or_else(|| entity.strip_prefix('#').and_then(|d| d.parse().ok()))
-                .and_then(char::from_u32),
-        };
-        match ch {
-            Some(c) => out.push(c),
-            None => out.push_str(&tail[..=end]),
-        }
-        rest = &tail[end + 1..];
-    }
-    out.push_str(rest);
-    out
 }
 
 mod file;

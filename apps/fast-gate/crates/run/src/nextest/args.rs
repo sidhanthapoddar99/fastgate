@@ -131,7 +131,7 @@ pub fn expression(filter: Option<&str>, text: Option<&Filter>) -> String {
 }
 
 /// `text` as a regex that matches it literally, with `/` escaped for the filterset's delimiters.
-fn regex_escape(text: &str) -> String {
+pub(crate) fn regex_escape(text: &str) -> String {
     text.chars()
         .flat_map(|c| {
             let meta = "\\.+*?()|[]{}^$/".contains(c);

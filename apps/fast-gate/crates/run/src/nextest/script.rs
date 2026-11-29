@@ -15,6 +15,7 @@ use std::time::SystemTime;
 /// through the folder, so a link a child leaves in it is never followed.
 pub struct Files<'f> {
     pub folder: &'f Folder,
+    version_folder: Folder,
     pub run_script: PathBuf,
     pub list_script: PathBuf,
     pub version: PathBuf,
@@ -28,19 +29,21 @@ pub struct Files<'f> {
 }
 
 impl<'f> Files<'f> {
-    pub fn in_folder(folder: &'f Folder) -> Self {
+    pub fn in_folder(folder: &'f Folder) -> Result<Self, String> {
         let dir = folder.path();
-        Self {
+        let version_folder = Folder::claim(&dir.join("version"))?;
+        Ok(Self {
             folder,
             run_script: dir.join("nextest-run.sh"),
             list_script: dir.join("nextest-list.sh"),
-            version: dir.join("version.txt"),
-            version_status: dir.join("version.status"),
+            version: version_folder.path().join("version.txt"),
+            version_status: version_folder.path().join("version.status"),
+            version_folder,
             list: dir.join("list.json"),
             tool_config: dir.join("nextest-tool.toml"),
             project_config: dir.join("nextest-project.toml"),
             junit: dir.join("junit.xml"),
-        }
+        })
     }
 
     /// Writes a private input before launching its producer.
@@ -56,7 +59,8 @@ impl<'f> Files<'f> {
     pub fn version(&self, since: SystemTime) -> Result<String, String> {
         let required = |path: &Path| {
             let bytes = self
-                .read(path, since)?
+                .version_folder
+                .read(name(path), Some(since))?
                 .ok_or_else(|| format!("{} was not written", path.display()))?;
             String::from_utf8(bytes).map_err(|e| format!("{}: {e}", path.display()))
         };
@@ -137,8 +141,8 @@ mod tests {
     fn the_run_streams_and_the_version_lands_beside_it() {
         let dir = tempfile::tempdir().expect("temp");
         let folder = folder(&dir);
-        let files = Files::in_folder(&folder);
-        let since = SystemTime::now();
+        let files = Files::in_folder(&folder).expect("files");
+        let since = folder.checkpoint().expect("launch checkpoint");
         let text = run_script(&files, &own(&["sh", "-c", "echo ran; exit 7"]))
             .replace("'cargo' 'nextest' '--version'", "echo 'cargo-nextest 0.9'");
         let out = sh(&files.run_script, &text);
@@ -156,8 +160,8 @@ mod tests {
     fn a_missing_tool_shows_in_the_version_status() {
         let dir = tempfile::tempdir().expect("temp");
         let folder = folder(&dir);
-        let files = Files::in_folder(&folder);
-        let since = SystemTime::now();
+        let files = Files::in_folder(&folder).expect("files");
+        let since = folder.checkpoint().expect("launch checkpoint");
         let text =
             run_script(&files, &own(&["true"])).replace("'cargo' 'nextest' '--version'", "false");
         sh(&files.run_script, &text);
@@ -168,7 +172,7 @@ mod tests {
     fn the_list_goes_to_its_file_without_standard_error() {
         let dir = tempfile::tempdir().expect("temp");
         let folder = folder(&dir);
-        let files = Files::in_folder(&folder);
+        let files = Files::in_folder(&folder).expect("files");
         let list = own(&["sh", "-c", "echo noise >&2; echo \"{'a'}\""]);
         let out = sh(&files.list_script, &list_script(&files, &list));
         assert!(out.status.success());

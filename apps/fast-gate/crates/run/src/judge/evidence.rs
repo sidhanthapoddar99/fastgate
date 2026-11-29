@@ -17,6 +17,7 @@ pub struct Evidence {
     /// How the run step ended; `None` when it never started.
     pub end: Option<RunEnd>,
     pub tool: ToolObservation,
+    pub tool_required: bool,
     pub prior_attempts: Vec<PriorityRefusal>,
     /// What the runner streamed as cases ended.
     pub streamed: Vec<CaseResult>,
@@ -56,6 +57,7 @@ impl Evidence {
             selection,
             end,
             tool: ToolObservation::NotApplicable,
+            tool_required: false,
             prior_attempts: Vec::new(),
             streamed: Vec::new(),
             faults: Vec::new(),

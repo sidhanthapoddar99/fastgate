@@ -2,7 +2,6 @@
 
 use crate::case::CaseId;
 use serde::{Deserialize, Deserializer, de};
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What one list gives.
@@ -63,8 +62,11 @@ fn cases(suite: &Suite, id: &str, out: &mut Listed) -> Result<(), String> {
         .as_ref()
         .ok_or_else(|| format!("suite `{id}` is listed but has no `testcases`"))?;
     for (name, case) in &cases.0 {
+        if name.trim().is_empty() {
+            return Err(format!("suite `{id}` listed a case without a name"));
+        }
         let case_id = CaseId(format!("{id} {name}"));
-        match case.pointer("/filter-match/status").and_then(Value::as_str) {
+        match case.filter_match.as_ref().and_then(|m| m.status.as_deref()) {
             Some("matches") => out.selected.push(case_id.clone()),
             Some("mismatch") => {}
             other => {
@@ -91,11 +93,22 @@ struct Suite {
     #[serde(rename = "binary-id")]
     id: Option<String>,
     status: Option<String>,
-    testcases: Option<Unique<Value>>,
+    testcases: Option<Unique<TestCase>>,
+}
+
+#[derive(Deserialize)]
+struct TestCase {
+    #[serde(rename = "filter-match")]
+    filter_match: Option<FilterMatch>,
+}
+
+#[derive(Deserialize)]
+struct FilterMatch {
+    status: Option<String>,
 }
 
 /// JSON objects carrying private IDs must never let a repeated key replace its first value.
-struct Unique<T>(BTreeMap<String, T>);
+pub(super) struct Unique<T>(pub BTreeMap<String, T>);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Unique<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

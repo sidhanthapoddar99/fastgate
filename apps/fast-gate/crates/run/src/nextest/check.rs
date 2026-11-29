@@ -84,8 +84,12 @@ pub fn check(path: &Path, cap: Option<Duration>) -> Vec<Diagnostic> {
 fn checked(path: &Path, cap: Option<Duration>) -> Result<String, Vec<Diagnostic>> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| vec![observation(path, format!("it could not be read: {e}"))])?;
-    let doc = toml::from_str::<Value>(&text)
-        .map_err(|e| vec![fault(path, format!("it is not valid TOML: {e}"))])?;
+    let doc = toml::from_str::<Value>(&text).map_err(|e| {
+        vec![fault(
+            path,
+            format!("it is not valid TOML: {}", e.message()),
+        )]
+    })?;
     let found = faults(path, &doc, cap);
     if found.is_empty() {
         Ok(text)

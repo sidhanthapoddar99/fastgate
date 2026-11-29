@@ -122,19 +122,24 @@ impl CommandRunner<'_> {
             .map(|a| a.replace(JUNIT_PLACEHOLDER, &shown))
             .collect();
         let env = [(JUNIT_ENV.to_owned(), shown.clone())];
-        let since = std::time::SystemTime::now();
+        let since = producer
+            .folder
+            .checkpoint()
+            .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
         let ended = ctx
             .launcher
             .run(&argv, &env, ctx.target_cap(), &mut |_| true)?;
-        ctx.launcher.freeze();
-        let kept = junit::read_copy(
-            &producer.folder,
-            REPORT,
-            since,
-            ctx.folder,
-            REPORT,
-            &|xml| ctx.launcher.redact_xml(xml),
-        );
+        let frozen = ctx.launcher.freeze();
+        let kept = frozen.map_err(|d| d.cause).and_then(|_| {
+            junit::read_copy(
+                &producer.folder,
+                REPORT,
+                since,
+                ctx.folder,
+                "report.json",
+                &|xml| ctx.launcher.redact_sensitive(xml),
+            )
+        });
         let report = match kept {
             Ok(Some(rows)) => Report::Read(rows),
             Ok(None) => Report::Missing,

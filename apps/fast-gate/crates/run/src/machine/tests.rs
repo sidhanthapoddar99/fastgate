@@ -39,6 +39,7 @@ fn a_new_window_forgets_the_last_targets_load_and_the_run_keeps_it() {
     let seen = Mutex::new(Records {
         run: busy,
         window: Some(busy),
+        ..Records::default()
     });
     forget_window(&seen);
     let s = seen.lock().expect("lock");

@@ -7,9 +7,7 @@ use std::time::SystemTime;
 
 /// The cases in the report a runner started at `since` wrote as `name` in `folder`: `None` when it
 /// wrote none, an error when the file is not the runner's own (see [`Folder::read`]), is not
-/// UTF-8, or is not a whole JUnit document. Whatever it holds, the file is then replaced by its
-/// text through `mask`, read lossily when it is not UTF-8, because a file kept in the run's folder
-/// holds raw test output, secrets included.
+/// UTF-8, or is not a whole JUnit document. Retained summaries contain masked decoded fields.
 #[cfg(test)]
 pub fn read_kept(
     folder: &Folder,
@@ -32,12 +30,28 @@ pub fn read_copy(
     let Some(bytes) = folder.read(name, Some(since))? else {
         return Ok(None);
     };
-    let text = String::from_utf8_lossy(&bytes);
-    let masked = retained.replace(retained_name, mask(&text).as_bytes());
     let parsed = match std::str::from_utf8(&bytes) {
         Ok(xml) => parse(xml),
         Err(e) => Err(format!("it is not UTF-8: {e}")),
     };
-    masked.map_err(|e| format!("it could not be replaced masked: {e}"))?;
+    let kept = match &parsed {
+        Ok(rows) => {
+            let rows: Vec<CaseResult> = rows
+                .iter()
+                .map(|row| {
+                    let mut row = row.clone();
+                    row.id.0 = mask(&row.id.0);
+                    row.output = mask(&row.output);
+                    row.message = row.message.as_deref().map(mask);
+                    row
+                })
+                .collect();
+            serde_json::to_vec(&rows).map_err(|e| e.to_string())?
+        }
+        Err(_) => br#"{"error":"the producer's report was unreadable"}"#.to_vec(),
+    };
+    retained
+        .replace(retained_name, &kept)
+        .map_err(|e| format!("the masked report summary could not be written: {e}"))?;
     parsed.map(Some)
 }

@@ -27,7 +27,7 @@ use crate::contract::{
 };
 use crate::folder::Producer;
 use crate::junit;
-use crate::process::Ended;
+use crate::process::{Ended, Retire};
 use events::{Line, Stream};
 use fast_gate_config::{Nextest, RunKind};
 use fast_gate_diag::{Diagnostic, codes::run as code};
@@ -82,11 +82,15 @@ struct Attempt {
     stream: Stream,
     report: Report,
     tool: ToolObservation,
+    refused_priority: bool,
+    frozen: Result<Retire, Diagnostic>,
 }
 
 impl Attempt {
     fn priority_refused(&self, requested: bool) -> bool {
         requested
+            && self.refused_priority
+            && self.frozen == Ok(Retire::Clean)
             && self.ended.exit == Some(SETUP_ERROR)
             && !self.ended.killed
             && self.stream.pristine()
@@ -96,6 +100,9 @@ impl Attempt {
 
     fn faults(&self, ctx: &RunCtx<'_>) -> Vec<Diagnostic> {
         let mut faults = self.stream.doubts(ctx.target);
+        if let Err(d) = &self.frozen {
+            faults.push(d.clone());
+        }
         if !self.ended.killed
             && matches!(self.ended.exit, Some(0 | TEST_RUN_FAILED))
             && let Report::Read(rows) = &self.report
@@ -143,7 +150,12 @@ impl NextestRunner<'_> {
         };
         let mut prior_attempts = Vec::new();
         let mut warnings = Vec::new();
-        let last = if first.priority_refused(!p.ctx.priorities.is_empty()) {
+        let last = if first.priority_refused(
+            p.ctx
+                .priorities
+                .iter()
+                .any(|(id, _)| args::priority_expr(id).is_some()),
+        ) {
             prior_attempts.push(PriorityRefusal {
                 tool: first.tool.clone(),
                 faults: first.faults(p.ctx),
@@ -162,7 +174,10 @@ impl NextestRunner<'_> {
         } else {
             first
         };
-        let inventory = self.cases(p, &last);
+        let inventory = match &last.frozen {
+            Ok(_) => self.cases(p, &last),
+            Err(d) => Listing::Unknown(d.clone()),
+        };
         let tool = last.tool.clone();
         let faults = last.faults(p.ctx);
         Executed {
@@ -204,44 +219,53 @@ impl NextestRunner<'_> {
     ) -> fast_gate_diag::Result<Attempt> {
         let ctx = p.ctx;
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
-        let files = Files::in_folder(&producer.folder);
+        let files = Files::in_folder(&producer.folder).map_err(|why| fault::cannot(&why))?;
         let configs = prepare(p, &files, priorities, prefix)?;
         let run = args::run_command(self.settings, &configs, ctx.width, filter);
         let text = script::run_script(&files, &run);
-        input(
-            ctx,
-            &files,
-            &files.run_script,
-            prefix,
-            "nextest-run.sh",
-            &text,
-        )?;
-        let env = [(args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned())];
+        fault::write(&files, &files.run_script, &text)?;
+        ctx.launcher.note("nextest-run.sh");
+        let env = [
+            (args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned()),
+            ("NO_COLOR".to_owned(), "1".to_owned()),
+        ];
         let mut stream = Stream::default();
-        let since = SystemTime::now();
-        let ended = ctx.launcher.run(
+        let since = producer
+            .folder
+            .checkpoint()
+            .map_err(|why| fault::cannot(&why))?;
+        let priority_count = priorities
+            .iter()
+            .filter(|(id, _)| args::priority_expr(id).is_some())
+            .count();
+        let mut rejected_priority = false;
+        let ended = ctx.launcher.run_observed(
             &sh(&files.run_script),
             &env,
             ctx.target_cap(),
             &mut |line| take_line(ctx, &mut stream, sink, line),
+            &mut |line| {
+                rejected_priority |=
+                    priority_rejection(line, ctx.root, &files.tool_config, priority_count);
+            },
         );
-        ctx.launcher.freeze();
+        let frozen = ctx.launcher.freeze().map_err(|d| *d);
         let ended = ended?;
-        let tool = match files.version(since) {
-            Ok(version) => {
-                let version = ctx.launcher.redact(&version);
-                keep_fault(ctx, prefix, "version.txt", &version);
-                ToolObservation::Read(version)
-            }
-            Err(why) => ToolObservation::Failed(*fault::no_tool(ctx, ended.exit, &why)),
+        let (tool, report) = match &frozen {
+            Ok(_) => observe_run_files(ctx, &files, since, prefix, ended.exit),
+            Err(d) => (
+                ToolObservation::Failed(d.clone()),
+                Report::Unreadable(d.cause.clone()),
+            ),
         };
-        let report = report(ctx, &files, since, prefix);
         log_report(ctx, &stream, &report);
         Ok(Attempt {
             ended,
             stream,
             report,
             tool,
+            refused_priority: rejected_priority,
+            frozen,
         })
     }
 
@@ -255,25 +279,22 @@ impl NextestRunner<'_> {
     fn list_once(&self, p: &Pass<'_>) -> fast_gate_diag::Result<Listing> {
         let ctx = p.ctx;
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
-        let files = Files::in_folder(&producer.folder);
+        let files = Files::in_folder(&producer.folder).map_err(|why| fault::cannot(&why))?;
         let configs = prepare(p, &files, &[], "list-")?;
         let list = args::list_command(self.settings, &configs);
         let text = script::list_script(&files, &list);
-        input(
-            ctx,
-            &files,
-            &files.list_script,
-            "",
-            "nextest-list.sh",
-            &text,
-        )?;
-        let since = SystemTime::now();
+        fault::write(&files, &files.list_script, &text)?;
+        ctx.launcher.note("nextest-list.sh");
+        let since = producer
+            .folder
+            .checkpoint()
+            .map_err(|why| fault::cannot(&why))?;
         let ended = ctx
             .launcher
             .run(&sh(&files.list_script), &[], ctx.target_cap(), &mut |_| {
                 true
             });
-        ctx.launcher.freeze();
+        ctx.launcher.freeze()?;
         let listed = read_list(ctx, &files, since);
         let ended = ended?;
         let listing = match ended.exit {
@@ -307,11 +328,48 @@ impl NextestRunner<'_> {
     }
 }
 
+fn priority_rejection(
+    line: &str,
+    root: &std::path::Path,
+    path: &std::path::Path,
+    count: usize,
+) -> bool {
+    let Some((_, text)) = line.split_once("for config file `") else {
+        return false;
+    };
+    let Some((named, index)) = text.split_once(
+        "` provided by tool `fast-gate`, failed to parse profile.fast-gate.overrides at index ",
+    ) else {
+        return false;
+    };
+    let index = index.trim_matches(|c: char| c == ':' || c.is_whitespace());
+    workspace::normal(&root.join(named)) == path
+        && index.parse::<usize>().is_ok_and(|index| index < count)
+}
+
+fn observe_run_files(
+    ctx: &RunCtx<'_>,
+    files: &Files<'_>,
+    since: SystemTime,
+    prefix: &str,
+    exit: Option<i32>,
+) -> (ToolObservation, Report) {
+    let tool = match files.version(since) {
+        Ok(version) => {
+            let version = ctx.launcher.redact_sensitive(&version);
+            keep_fault(ctx, prefix, "version.txt", &version);
+            ToolObservation::Read(version)
+        }
+        Err(why) => ToolObservation::Failed(*fault::no_tool(ctx, exit, &why)),
+    };
+    (tool, report(ctx, files, since, prefix))
+}
+
 fn priority_warning(ctx: &RunCtx<'_>) -> Diagnostic {
     Diagnostic::warning(
         &code::PRIORITIES_REJECTED,
         format!(
-            "target `{}`: nextest refused the config with the slow-first order; ran again without it, see {}",
+            "target `{}`: nextest refused a slow-first override; retrying without priorities, see {}",
             ctx.target,
             ctx.launcher.log_path().display()
         ),
@@ -326,43 +384,22 @@ fn prepare<'f>(
 ) -> fast_gate_diag::Result<args::Configs<'f>> {
     let ctx = p.ctx;
     let config = args::tool_config(ctx.run.budget, ctx.run.timeout, &files.junit, priorities);
-    input(
+    fault::write(files, &files.tool_config, &config)?;
+    keep_fault(
         ctx,
-        files,
-        &files.tool_config,
         prefix,
         "nextest-tool.toml",
-        &config,
-    )?;
-    input(
-        ctx,
+        &ctx.launcher.redact(&config),
+    );
+    fault::write(
         files,
         &files.project_config,
-        prefix,
-        "nextest-project.toml",
         p.project.as_deref().unwrap_or(""),
     )?;
     Ok(args::Configs {
         project: &files.project_config,
         tool: &files.tool_config,
     })
-}
-
-fn input(
-    ctx: &RunCtx<'_>,
-    files: &Files<'_>,
-    path: &std::path::Path,
-    prefix: &str,
-    name: &str,
-    text: &str,
-) -> fast_gate_diag::Result<()> {
-    ctx.folder
-        .replace(
-            &format!("{prefix}{name}"),
-            ctx.launcher.redact(text).as_bytes(),
-        )
-        .map_err(|why| fault::cannot(&why))?;
-    fault::write(files, path, text)
 }
 
 fn keep_fault(ctx: &RunCtx<'_>, prefix: &str, name: &str, text: &str) {
@@ -396,6 +433,7 @@ fn log_report(ctx: &RunCtx<'_>, stream: &Stream, report: &Report) {
 /// points there. Event lines stay out of the log, so the log is readable. Whether the line is
 /// logged.
 fn take_line(ctx: &RunCtx<'_>, stream: &mut Stream, sink: &mut dyn ResultSink, line: &str) -> bool {
+    let line = line.trim_start();
     if !line.starts_with('{') {
         return true;
     }
@@ -426,17 +464,20 @@ fn read_list(
     let Some(bytes) = files.read(&files.list, since)? else {
         return Ok(None);
     };
-    keep_fault(
-        ctx,
-        "",
-        "list.json",
-        &ctx.launcher.redact(&String::from_utf8_lossy(&bytes)),
-    );
     let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
     if text.trim().is_empty() {
         Ok(None)
     } else {
-        list::parse(text).map(Some)
+        let list = list::parse(text)?;
+        let value = |ids: &[CaseId]| {
+            ids.iter()
+                .map(|id| ctx.launcher.redact_sensitive(&id.0))
+                .collect::<Vec<_>>()
+        };
+        let kept =
+            serde_json::json!({ "selected": value(&list.selected), "all": value(&list.all) });
+        keep_fault(ctx, "", "list.json", &kept.to_string());
+        Ok(Some(list))
     }
 }
 
@@ -447,8 +488,8 @@ fn report(ctx: &RunCtx<'_>, files: &Files<'_>, since: SystemTime, prefix: &str) 
         name,
         since,
         ctx.folder,
-        &format!("{prefix}{name}"),
-        &|xml| ctx.launcher.redact_xml(xml),
+        &format!("{prefix}report.json"),
+        &|xml| ctx.launcher.redact_sensitive(xml),
     ) {
         Ok(Some(rows)) => Report::Read(rows),
         Ok(None) => Report::Missing,
