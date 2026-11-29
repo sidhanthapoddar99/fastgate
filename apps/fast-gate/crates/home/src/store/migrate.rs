@@ -38,6 +38,11 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: TIMINGS,
         oldest_usable: 1,
     },
+    Migration {
+        version: 3,
+        sql: CASE_KEYS,
+        oldest_usable: 1,
+    },
 ];
 
 /// Step 2: the time of every run, every target in it and every test case in it, which
@@ -82,6 +87,25 @@ CREATE TABLE case_run (
   PRIMARY KEY (run_id, target, whole, case_id, attempt)
 ) STRICT;
 CREATE INDEX case_run_by_case ON case_run (target, whole, case_id);
+";
+
+// Existing case rows only hold a display ID, from which private identity cannot be recovered.
+// The new table preserves their old schema for older readers, and uses keys for new runs.
+const CASE_KEYS: &str = "
+CREATE TABLE keyed_case_run (
+  run_id TEXT NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+  target TEXT NOT NULL,
+  whole INTEGER NOT NULL,
+  case_key TEXT NOT NULL,
+  case_id TEXT NOT NULL,
+  attempt INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  duration_ns INTEGER,
+  cpu_ns INTEGER,
+  peak_bytes INTEGER,
+  PRIMARY KEY (run_id, target, whole, case_key, attempt)
+) STRICT;
+CREATE INDEX keyed_case_run_by_key ON keyed_case_run (target, whole, case_key);
 ";
 
 /// The two numbers of a store.

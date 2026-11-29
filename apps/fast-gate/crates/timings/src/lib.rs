@@ -65,6 +65,7 @@ pub struct TargetRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaseRow {
     pub target: String,
+    pub case_key: String,
     pub case_id: String,
     /// The row stands for a whole command with no report, so it never shares a key with a
     /// reported case of the same name.
@@ -85,6 +86,8 @@ pub struct CaseRow {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CaseStats {
     pub target: String,
+    #[serde(skip)]
+    pub case_key: Option<String>,
     pub case_id: String,
     /// The case is a whole command with no report.
     pub whole: bool,

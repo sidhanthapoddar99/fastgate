@@ -159,6 +159,7 @@ pub fn priorities(
     home: &Home,
     project: &ProjectId,
     targets: &[String],
+    keys: Option<&fast_gate_home::CaseKeys>,
 ) -> fast_gate_diag::Result<BTreeMap<String, Vec<(CaseId, i32)>>> {
     let mut out = BTreeMap::new();
     let Some(reader) = fast_gate_timings::open_reader(home)? else {
@@ -169,7 +170,14 @@ pub fn priorities(
         cases.sort_by(|a, b| b.stats.p95_ms.total_cmp(&a.stats.p95_ms));
         let top: Vec<(CaseId, i32)> = cases
             .into_iter()
-            .filter(|c| !c.whole)
+            .filter(|c| {
+                !c.whole
+                    && keys.is_some_and(|keys| {
+                        c.case_key
+                            .as_ref()
+                            .is_some_and(|key| *key == keys.for_case(&c.case_id))
+                    })
+            })
             .take(SLOW_FIRST)
             .zip((1..=100).rev())
             .map(|(c, p)| (CaseId(c.case_id), p))

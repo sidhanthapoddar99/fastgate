@@ -47,6 +47,8 @@ pub enum Why {
 /// One judged case.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Judged {
+    #[serde(skip)]
+    pub case_key: Option<String>,
     #[serde(flatten)]
     pub result: CaseResult,
     pub status: CaseStatus,

@@ -75,13 +75,14 @@ fn insert_target(tx: &Transaction<'_>, run_id: &str, t: &TargetRow) -> rusqlite:
 
 fn insert_case(tx: &Transaction<'_>, run_id: &str, c: &CaseRow) -> rusqlite::Result<usize> {
     tx.execute(
-        "INSERT OR REPLACE INTO case_run
-           (run_id, target, whole, case_id, attempt, status, duration_ns, cpu_ns, peak_bytes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO keyed_case_run
+           (run_id, target, whole, case_key, case_id, attempt, status, duration_ns, cpu_ns, peak_bytes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             run_id,
             c.target,
             c.whole,
+            c.case_key,
             c.case_id,
             c.attempt,
             c.status,
@@ -109,6 +110,10 @@ fn prune(tx: &Transaction<'_>, project: &str, target: &str, keep: usize) -> rusq
               OR (r.filter IS NOT NULL AND t.run_id NOT IN ({filtered})))"
     );
     let keep = i64::try_from(keep).unwrap_or(i64::MAX);
+    tx.execute(
+        &format!("DELETE FROM keyed_case_run WHERE target = ?2 AND run_id IN ({old})"),
+        params![project, target, keep],
+    )?;
     tx.execute(
         &format!("DELETE FROM case_run WHERE target = ?2 AND run_id IN ({old})"),
         params![project, target, keep],

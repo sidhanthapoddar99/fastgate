@@ -9,9 +9,14 @@ use fast_gate_diag::Diagnostic;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `v` with `redact` applied to everything it shows.
-pub fn shown(mut v: Verdict, redact: &dyn Fn(&str) -> String) -> Verdict {
+pub fn shown(
+    mut v: Verdict,
+    redact: &dyn Fn(&str) -> String,
+    key: &dyn Fn(&str) -> Option<String>,
+) -> Verdict {
     let ids = shown_ids(v.cases.iter().map(|c| &c.result.id), redact);
     for (c, id) in v.cases.iter_mut().zip(ids) {
+        c.case_key = key(&c.result.id.0);
         c.result.id = id;
         c.result.output = redact(&c.result.output);
         c.result.message = c.result.message.as_deref().map(redact);

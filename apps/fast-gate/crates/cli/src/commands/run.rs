@@ -236,7 +236,8 @@ fn targets(
         severity: fast_gate_diag::Severity::Warning,
         ..*d
     };
-    let priorities = runview::priorities(run.home, run.project, &picked.targets)
+    let keys = run.home.case_keys().map_err(|d| diags.push(warn(d))).ok();
+    let priorities = runview::priorities(run.home, run.project, &picked.targets, keys.as_ref())
         .unwrap_or_else(|d| {
             diags.push(warn(d));
             Default::default()
@@ -250,6 +251,7 @@ fn targets(
         filter,
         priorities: &priorities,
         machine: &NoQueue,
+        case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
         threads: u32::MAX,
         guard,
@@ -257,7 +259,9 @@ fn targets(
     let commit = head_of(&run.loaded.root);
     let report = session::run(&req, &mut |e| progress.event(e))?;
     let at = (run.loaded.root.as_path(), commit);
-    if let Err(d) = record::record(run.home, run.project, at, run.run_id, &report) {
+    if keys.is_some()
+        && let Err(d) = record::record(run.home, run.project, at, run.run_id, &report)
+    {
         diags.push(warn(d));
     }
     Ok(report)

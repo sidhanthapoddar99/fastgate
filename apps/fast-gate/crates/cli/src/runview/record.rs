@@ -54,8 +54,12 @@ fn target_row(t: &TargetReport) -> TargetRow {
 
 /// One row per attempt of a case: each earlier one failed, the last has the case's own status.
 fn attempts(target: &str, c: &fast_gate_run::verdict::Judged) -> Vec<CaseRow> {
+    let Some(case_key) = &c.case_key else {
+        return Vec::new();
+    };
     let row = |attempt: usize, status: &str, duration| CaseRow {
         target: target.to_owned(),
+        case_key: case_key.clone(),
         case_id: c.result.id.0.clone(),
         whole: c.result.whole,
         attempt: u32::try_from(attempt).unwrap_or(u32::MAX),
@@ -105,6 +109,7 @@ mod tests {
         let mut result = CaseResult::new(CaseId("s x".into()), Reported::Passed, None);
         result.earlier = vec![Some(Duration::from_millis(5)), None];
         let c = Judged {
+            case_key: Some("opaque".into()),
             result,
             status: CaseStatus::Passed,
             why: None,

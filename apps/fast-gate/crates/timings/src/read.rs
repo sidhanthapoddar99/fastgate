@@ -58,20 +58,31 @@ pub fn case_stats(
     project: &str,
     target: Option<&str>,
 ) -> fast_gate_diag::Result<Vec<CaseStats>> {
+    let source = if reader.schema()?.written >= 3 {
+        "SELECT run_id, target, whole, case_key, case_id, attempt, status, duration_ns, NULL AS legacy_id FROM keyed_case_run
+         UNION ALL
+         SELECT run_id, target, whole, NULL, case_id, attempt, status, duration_ns, case_id FROM case_run"
+    } else {
+        "SELECT c.*, NULL AS case_key, c.case_id AS legacy_id FROM case_run c"
+    };
     let rows = query(
         reader,
-        "SELECT c.target, c.whole, c.case_id, c.status, c.duration_ns FROM case_run c
-         JOIN run r ON r.id = c.run_id
+        &format!(
+            "SELECT c.target, c.whole, c.case_key, c.case_id, c.status, c.duration_ns, c.legacy_id
+         FROM ({source}) c JOIN run r ON r.id = c.run_id
          WHERE r.project = ?1 AND (?2 = '' OR c.target = ?2)
-         ORDER BY r.started_ms DESC, r.id DESC, c.attempt DESC",
+         ORDER BY r.started_ms DESC, r.id DESC, c.attempt DESC"
+        ),
         &[project, target.unwrap_or("")],
         |row| {
             Ok(Row {
                 target: row.get(0)?,
                 whole: row.get(1)?,
-                case_id: row.get(2)?,
-                status: row.get(3)?,
-                ns: row.get(4)?,
+                case_key: row.get(2)?,
+                case_id: row.get(3)?,
+                status: row.get(4)?,
+                ns: row.get(5)?,
+                legacy_id: row.get(6)?,
             })
         },
     )?;
@@ -84,25 +95,28 @@ pub fn case_stats(
 /// passed case's time says how long the case takes, because a failed one may stop early and a
 /// timed-out one stops at its cap. A case that never passed has no stats and is left out.
 fn by_case(rows: Vec<Row>) -> Vec<CaseStats> {
-    let mut cases: BTreeMap<(String, bool, String), (String, Vec<Duration>)> = BTreeMap::new();
+    let mut cases = BTreeMap::new();
     for r in rows {
         let passed = r.status == "passed";
         let entry = cases
-            .entry((r.target, r.whole, r.case_id))
-            .or_insert_with(|| (r.status, Vec::new()));
-        entry.1.extend(r.ns.filter(|_| passed).map(nanos));
+            .entry((r.target, r.whole, r.case_key, r.legacy_id))
+            .or_insert_with(|| (r.case_id, r.status, Vec::new()));
+        entry.2.extend(r.ns.filter(|_| passed).map(nanos));
     }
     cases
         .into_iter()
-        .filter_map(|((target, whole, case_id), (last_status, times))| {
-            Some(CaseStats {
-                target,
-                case_id,
-                whole,
-                stats: Stats::of(&times)?,
-                last_status,
-            })
-        })
+        .filter_map(
+            |((target, whole, case_key, _), (case_id, last_status, times))| {
+                Some(CaseStats {
+                    target,
+                    case_key,
+                    case_id,
+                    whole,
+                    stats: Stats::of(&times)?,
+                    last_status,
+                })
+            },
+        )
         .collect()
 }
 
@@ -110,6 +124,8 @@ fn by_case(rows: Vec<Row>) -> Vec<CaseStats> {
 struct Row {
     target: String,
     whole: bool,
+    case_key: Option<String>,
+    legacy_id: Option<String>,
     case_id: String,
     status: String,
     ns: Option<i64>,
@@ -145,7 +161,7 @@ mod tests {
     use crate::{CaseRow, RunRow, TargetRow, record};
     use fast_gate_home::Store;
 
-    fn run(id: &str, at: i64) -> RunRow {
+    pub(super) fn run(id: &str, at: i64) -> RunRow {
         RunRow {
             id: id.into(),
             project: "p".into(),
@@ -160,7 +176,7 @@ mod tests {
         }
     }
 
-    fn target(secs: u64) -> TargetRow {
+    pub(super) fn target(secs: u64) -> TargetRow {
         TargetRow {
             target: "t".into(),
             status: "passed".into(),
@@ -172,9 +188,10 @@ mod tests {
         }
     }
 
-    fn case(id: &str, ms: u64) -> CaseRow {
+    pub(super) fn case(id: &str, ms: u64) -> CaseRow {
         CaseRow {
             target: "t".into(),
+            case_key: id.into(),
             case_id: id.into(),
             whole: false,
             attempt: 1,
@@ -276,5 +293,84 @@ mod tests {
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
         rusqlite::Connection::open(&path).expect("an empty store");
         assert!(open_reader_at(dir.path()).expect("no error").is_none());
+    }
+}
+
+#[cfg(test)]
+mod case_key_tests {
+    use super::tests::{case, run, target};
+    use super::*;
+    use crate::record;
+    use fast_gate_home::Store;
+
+    #[test]
+    fn history_groups_by_key_when_display_names_change_or_collide() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("store.sqlite");
+        let mut store = Store::open_at(&path, MIGRATIONS).expect("store");
+        let mut first = case("same display", 10);
+        first.case_key = "opaque-1".to_owned();
+        let mut second = case("same display", 20);
+        second.case_key = "opaque-2".to_owned();
+        record(
+            &mut store,
+            &run("first", 1),
+            &[target(1)],
+            &[first.clone(), second],
+            5,
+        )
+        .expect("first");
+        first.case_id = "different display".to_owned();
+        record(&mut store, &run("second", 2), &[target(1)], &[first], 5).expect("second");
+        let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+        let cases = case_stats(&reader, "p", None).expect("case stats");
+        assert_eq!(cases.len(), 2);
+        let first = cases
+            .iter()
+            .find(|r| r.case_key.as_deref() == Some("opaque-1"))
+            .expect("first");
+        assert_eq!(
+            (first.case_id.as_str(), first.stats.runs),
+            ("different display", 2)
+        );
+    }
+
+    #[test]
+    fn a_v2_store_upgrades_without_guessing_old_cases_private_ids() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("store.sqlite");
+        let mut old = Store::open_at(&path, &MIGRATIONS[..2]).expect("v2");
+        old.batch(|tx| {
+            tx.execute_batch(
+                "INSERT INTO run (id, project, started_ms, worktree, width, over_full, fast_gate)
+                 VALUES ('legacy', 'p', 1, 'w', 1, 0, 'old');
+                 INSERT INTO case_run (run_id, target, whole, case_id, attempt, status, duration_ns)
+                 VALUES ('legacy', 't', 0, 'same display', 1, 'passed', 2000000);",
+            )
+        })
+        .expect("legacy history");
+        drop(old);
+        let mut store = Store::open_at(&path, MIGRATIONS).expect("upgrade");
+        record(
+            &mut store,
+            &run("keyed", 2),
+            &[target(1)],
+            &[case("same display", 10)],
+            5,
+        )
+        .expect("new row");
+        let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+        let cases = case_stats(&reader, "p", None).expect("case stats");
+        assert_eq!(cases.len(), 2);
+        assert!(
+            cases
+                .iter()
+                .any(|row| row.case_key.is_none() && row.stats.runs == 1)
+        );
+        assert!(
+            cases
+                .iter()
+                .any(|row| row.case_key.is_some() && row.stats.runs == 1)
+        );
     }
 }

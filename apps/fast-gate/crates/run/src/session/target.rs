@@ -69,7 +69,11 @@ pub fn run(
     evidence
         .faults
         .extend(retire_fault(t.name, finished.retire));
-    let verdict = mask::shown(verdict::decide(&evidence), &|s| launcher.redact(s));
+    let verdict = mask::shown(
+        verdict::decide(&evidence),
+        &|s| launcher.redact(s),
+        req.case_key,
+    );
     let peak_bytes = finished.peak_bytes;
     TargetReport {
         name: t.name.to_owned(),

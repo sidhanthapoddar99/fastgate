@@ -36,6 +36,7 @@ pub struct Request<'a> {
     /// Cases to start first, per target.
     pub priorities: &'a BTreeMap<String, Vec<(CaseId, i32)>>,
     pub machine: &'a dyn Machine,
+    pub case_key: &'a dyn Fn(&str) -> Option<String>,
     pub scratch: &'a crate::folder::Scratch,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,

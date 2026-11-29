@@ -153,6 +153,7 @@ pub(super) fn case(
 
 fn judged(result: CaseResult, status: CaseStatus, why: Option<Why>) -> Judged {
     Judged {
+        case_key: None,
         result,
         status,
         why,
