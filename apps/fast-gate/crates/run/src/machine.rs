@@ -119,38 +119,36 @@ struct PressureFiles {
 }
 
 impl LoadWatch {
-    pub fn start() -> Self {
+    pub fn start() -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let seen = Arc::new(Mutex::new(Records::default()));
         let (s, w) = (Arc::clone(&stop), Arc::clone(&seen));
-        let handle = std::thread::spawn(move || {
-            // One sample a second; `stop` unparks the thread, so stopping costs no wait.
-            while !s.load(Ordering::Relaxed) {
-                record(&w);
-                std::thread::park_timeout(Duration::from_secs(1));
-            }
-        });
-        Self {
+        let handle = std::thread::Builder::new()
+            .name("fast-gate pressure".into())
+            .spawn(move || {
+                // One sample a second; `stop` unparks the thread, so stopping costs no wait.
+                while !s.load(Ordering::Relaxed) {
+                    record(&w, sample);
+                    std::thread::park_timeout(Duration::from_secs(1));
+                }
+            })
+            .map_err(|e| format!("the machine-pressure watcher could not start: {e}"))?;
+        Ok(Self {
             stop,
             seen,
             handle: Some(handle),
-        }
+        })
     }
 
     /// Starts a new target's window, with a sample taken now.
     pub fn begin_window(&self) {
         forget_window(&self.seen);
-        record(&self.seen);
+        record(&self.seen, sample);
     }
 
     /// What the current target's window has seen, with a sample taken now.
     pub fn window(&self) -> Seen {
-        let Ok(mut seen) = self.seen.lock() else {
-            return UNREAD;
-        };
-        let value = sample(&mut seen.pressure_files);
-        add_sample(&mut seen, value);
-        seen.window.take().unwrap_or(UNREAD)
+        take_window(&self.seen, sample)
     }
 
     /// What has been seen so far in the whole run.
@@ -185,18 +183,28 @@ fn forget_window(seen: &Mutex<Records>) {
 }
 
 /// The read and its commit hold the same lock as the window's final snapshot.
-fn record(seen: &Mutex<Records>) {
+fn record(seen: &Mutex<Records>, read: impl FnOnce(&mut PressureFiles) -> Result<(f64, bool), ()>) {
     let Ok(mut records) = seen.lock() else { return };
-    let value = sample(&mut records.pressure_files);
-    add_sample(&mut records, value);
+    read_sample(&mut records, read);
 }
 
-#[cfg(test)]
-fn record_sample(seen: &Mutex<Records>, read: impl FnOnce() -> Result<(f64, bool), ()>) {
-    let Ok(mut s) = seen.lock() else {
-        return;
+fn take_window(
+    seen: &Mutex<Records>,
+    read: impl FnOnce(&mut PressureFiles) -> Result<(f64, bool), ()>,
+) -> Seen {
+    let Ok(mut records) = seen.lock() else {
+        return UNREAD;
     };
-    add_sample(&mut s, read());
+    read_sample(&mut records, read);
+    records.window.take().unwrap_or(UNREAD)
+}
+
+fn read_sample(
+    records: &mut Records,
+    read: impl FnOnce(&mut PressureFiles) -> Result<(f64, bool), ()>,
+) {
+    let value = read(&mut records.pressure_files);
+    add_sample(records, value);
 }
 
 fn add_sample(s: &mut Records, value: Result<(f64, bool), ()>) {

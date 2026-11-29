@@ -11,9 +11,8 @@
 
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::process::Child;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -45,7 +44,9 @@ struct Exit {
 type Slot = Arc<Mutex<Option<Exit>>>;
 
 /// What the wait saw.
+#[derive(Default)]
 pub struct Drained {
+    pub setup: Option<String>,
     /// The exit code; `None` when a signal ended the child or its exit was not seen.
     pub exit: Option<i32>,
     pub wall: Option<Duration>,
@@ -87,47 +88,56 @@ impl Limits {
 /// Waits for `child`, giving each stdout line to `out` and each stderr line to `err`, and calling
 /// `kill` once when a deadline passes. The limits must have passed [`Limits::check`].
 pub fn wait(
-    mut child: Child,
+    child: Child,
     limits: &Limits,
     started: Instant,
     out: &mut dyn FnMut(&str),
     err: &mut dyn FnMut(&str),
     kill: &mut dyn FnMut(),
 ) -> Drained {
+    wait_with(child, limits, started, out, err, kill, &mut |name, run| {
+        std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(run)?;
+        Ok(())
+    })
+}
+
+type Spawner<'a> = dyn FnMut(&str, Box<dyn FnOnce() + Send>) -> io::Result<()> + 'a;
+
+fn wait_with(
+    mut child: Child,
+    limits: &Limits,
+    started: Instant,
+    out: &mut dyn FnMut(&str),
+    err: &mut dyn FnMut(&str),
+    kill: &mut dyn FnMut(),
+    spawn: &mut Spawner<'_>,
+) -> Drained {
     let (tx, rx) = mpsc::channel();
-    let mut open = 0;
-    let physical_open = Arc::new(AtomicUsize::new(
-        usize::from(child.stdout.is_some()) + usize::from(child.stderr.is_some()),
-    ));
-    if let Some(o) = child.stdout.take() {
-        read_lines(o, tx.clone(), Msg::Out, Arc::clone(&physical_open));
-        open += 1;
-    }
-    if let Some(e) = child.stderr.take() {
-        read_lines(e, tx.clone(), Msg::Err, Arc::clone(&physical_open));
-        open += 1;
+    let open = usize::from(child.stdout.is_some()) + usize::from(child.stderr.is_some());
+    let pipes = Arc::new(Mutex::new(Pipes::open(open)));
+    if let Err(why) = readers(&mut child, &tx, &pipes, spawn) {
+        return setup_failed(why, child, kill);
     }
     let slot: Slot = Arc::new(Mutex::new(None));
-    watch_exit(child, Arc::clone(&slot), tx);
+    if let Err((error, child)) = watch_exit(child, Arc::clone(&slot), tx, spawn) {
+        return setup_failed(
+            format!("the exit watcher could not start: {error}"),
+            child,
+            kill,
+        );
+    }
     let mut loop_ = Loop {
         rx,
         slot,
         open,
-        physical_open,
+        pipes,
         started,
         exited: None,
         deadline: limits.cap.map(|c| later(started, c)),
         killed_at: None,
-        d: Drained {
-            exit: None,
-            wall: None,
-            capped: false,
-            leftovers: false,
-            abandoned: false,
-            unseen: None,
-            unread: None,
-            child: None,
-        },
+        d: Drained::default(),
     };
     loop_.run(limits.grace, out, err, kill);
     // An exit that came after the wait stopped watching still hands back its child, so the
@@ -142,6 +152,70 @@ pub fn wait(
     loop_.d
 }
 
+fn readers(
+    child: &mut Child,
+    tx: &Sender<Msg>,
+    pipes: &Arc<Mutex<Pipes>>,
+    spawn: &mut Spawner<'_>,
+) -> Result<(), String> {
+    if let Some(stdout) = child.stdout.take() {
+        read_lines(
+            stdout,
+            tx.clone(),
+            Msg::Out,
+            Arc::clone(pipes),
+            spawn,
+            "stdout",
+        )
+        .map_err(|e| format!("the stdout reader could not start: {e}"))?;
+    }
+    if let Some(stderr) = child.stderr.take() {
+        read_lines(
+            stderr,
+            tx.clone(),
+            Msg::Err,
+            Arc::clone(pipes),
+            spawn,
+            "stderr",
+        )
+        .map_err(|e| format!("the stderr reader could not start: {e}"))?;
+    }
+    Ok(())
+}
+
+fn setup_failed(why: String, child: Child, kill: &mut dyn FnMut()) -> Drained {
+    kill();
+    Drained {
+        setup: Some(why),
+        child: Some(child),
+        ..Drained::default()
+    }
+}
+
+#[derive(Debug)]
+struct Pipes {
+    open: usize,
+    latest_close: Option<Instant>,
+}
+
+impl Pipes {
+    fn open(count: usize) -> Self {
+        Self {
+            open: count,
+            latest_close: None,
+        }
+    }
+
+    fn close(&mut self, at: Instant) {
+        self.open -= 1;
+        self.latest_close = Some(self.latest_close.map_or(at, |previous| previous.max(at)));
+    }
+
+    fn closed_by(&self, deadline: Instant) -> bool {
+        self.open == 0 && self.latest_close.is_none_or(|at| at <= deadline)
+    }
+}
+
 /// `at + by`, which [`Limits::check`] has shown fits; the moment itself if it ever did not, so a
 /// deadline is kept early rather than never.
 fn later(at: Instant, by: Duration) -> Instant {
@@ -149,47 +223,63 @@ fn later(at: Instant, by: Duration) -> Instant {
 }
 
 /// Sees the child exit on a thread of its own, without reaping it, and keeps how and when.
-fn watch_exit(child: Child, slot: Slot, tx: Sender<Msg>) {
-    std::thread::spawn(move || {
-        let pid = Pid::from_raw(child.id() as i32);
-        let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT;
-        let code = loop {
-            match waitid(Id::Pid(pid), flags) {
-                Ok(WaitStatus::Exited(_, c)) => break Ok(Some(c)),
-                Ok(WaitStatus::Signaled(..)) => break Ok(None),
-                Ok(_) | Err(nix::errno::Errno::EINTR) => {}
-                Err(e) => break Err(format!("the child's exit could not be seen: {e}")),
-            }
-        };
-        let exit = Exit {
-            code,
-            at: Instant::now(),
-            child,
-        };
-        match slot.lock() {
-            Ok(mut s) => *s = Some(exit),
-            Err(poisoned) => *poisoned.into_inner() = Some(exit),
+fn watch_exit(
+    child: Child,
+    slot: Slot,
+    tx: Sender<Msg>,
+    spawn: &mut Spawner<'_>,
+) -> Result<(), (io::Error, Child)> {
+    let owned = Arc::new(Mutex::new(Some(child)));
+    let working = Arc::clone(&owned);
+    spawn(
+        "waitpid",
+        Box::new(move || {
+            let child = super::lock(&working).take().expect("registered child");
+            watch(child, slot, tx);
+        }),
+    )
+    .map_err(|err| (err, super::lock(&owned).take().expect("unmonitored child")))
+}
+
+fn watch(child: Child, slot: Slot, tx: Sender<Msg>) {
+    let pid = Pid::from_raw(child.id() as i32);
+    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT;
+    let code = loop {
+        match waitid(Id::Pid(pid), flags) {
+            Ok(WaitStatus::Exited(_, c)) => break Ok(Some(c)),
+            Ok(WaitStatus::Signaled(..)) => break Ok(None),
+            Ok(_) | Err(nix::errno::Errno::EINTR) => {}
+            Err(e) => break Err(format!("the child's exit could not be seen: {e}")),
         }
-        if tx.send(Msg::Exited).is_err() {
-            // Nobody waits any more: the child is reaped here, so it never lingers.
-            let taken = match slot.lock() {
-                Ok(mut s) => s.take(),
-                Err(poisoned) => poisoned.into_inner().take(),
-            };
-            if let Some(e) = taken
-                && let Err(why) = super::owned::reap(e.child)
-            {
-                eprintln!("fast-gate: {why}");
-            }
+    };
+    let exit = Exit {
+        code,
+        at: Instant::now(),
+        child,
+    };
+    match slot.lock() {
+        Ok(mut s) => *s = Some(exit),
+        Err(poisoned) => *poisoned.into_inner() = Some(exit),
+    }
+    if tx.send(Msg::Exited).is_err() {
+        // Nobody waits any more: the child is reaped here, so it never lingers.
+        let taken = match slot.lock() {
+            Ok(mut s) => s.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        if let Some(e) = taken
+            && let Err(why) = super::owned::reap(e.child)
+        {
+            eprintln!("fast-gate: {why}");
         }
-    });
+    }
 }
 
 struct Loop {
     rx: Receiver<Msg>,
     slot: Slot,
     open: usize,
-    physical_open: Arc<AtomicUsize>,
+    pipes: Arc<Mutex<Pipes>>,
     started: Instant,
     exited: Option<Instant>,
     deadline: Option<Instant>,
@@ -205,7 +295,7 @@ impl Loop {
         err: &mut dyn FnMut(&str),
         kill: &mut dyn FnMut(),
     ) {
-        while self.exited.is_none() || self.open > 0 {
+        loop {
             // A deadline is checked before each message, because a child that prints without a
             // pause never lets the channel wait out its timeout; and the exit is looked for first,
             // because it may have come in time behind queued output.
@@ -215,7 +305,7 @@ impl Loop {
                 if self.exited.is_none() && self.take_exit(grace, Some(at)) {
                     continue;
                 }
-                if self.exited.is_some() && self.physical_open.load(Ordering::Acquire) == 0 {
+                if self.exited.is_some() && super::lock(&self.pipes).closed_by(at) {
                     self.deadline = None;
                     continue; // The pipes are closed; only buffered output remains.
                 }
@@ -225,6 +315,9 @@ impl Loop {
                 }
                 self.deadline_passed(kill);
                 continue;
+            }
+            if self.exited.is_some() && self.open == 0 {
+                return;
             }
             let msg = match self.deadline {
                 Some(at) => self
@@ -298,32 +391,38 @@ fn read_lines(
     stream: impl Read + Send + 'static,
     tx: Sender<Msg>,
     wrap: fn(String) -> Msg,
-    physical_open: Arc<AtomicUsize>,
-) {
-    std::thread::spawn(move || {
-        let mut reader = BufReader::new(stream);
-        let mut buf = Vec::new();
-        loop {
-            buf.clear();
-            match reader.read_until(b'\n', &mut buf) {
-                Ok(0) => break,
-                Err(e) => {
-                    let _ = tx.send(Msg::Unread(format!(
-                        "the child's output could not be read: {e}"
-                    )));
-                    break;
-                }
-                Ok(_) => {
-                    while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
-                        buf.pop();
+    pipes: Arc<Mutex<Pipes>>,
+    spawn: &mut Spawner<'_>,
+    name: &str,
+) -> io::Result<()> {
+    spawn(
+        name,
+        Box::new(move || {
+            let mut reader = BufReader::new(stream);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf) {
+                    Ok(0) => break,
+                    Err(e) => {
+                        let _ = tx.send(Msg::Unread(format!(
+                            "the child's output could not be read: {e}"
+                        )));
+                        break;
                     }
-                    let _ = tx.send(wrap(String::from_utf8_lossy(&buf).into_owned()));
+                    Ok(_) => {
+                        while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+                            buf.pop();
+                        }
+                        let _ = tx.send(wrap(String::from_utf8_lossy(&buf).into_owned()));
+                    }
                 }
             }
-        }
-        physical_open.fetch_sub(1, Ordering::AcqRel);
-        let _ = tx.send(Msg::Closed);
-    });
+            let at = Instant::now();
+            super::lock(&pipes).close(at);
+            let _ = tx.send(Msg::Closed);
+        }),
+    )
 }
 
 #[cfg(test)]

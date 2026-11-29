@@ -14,7 +14,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, Once};
+use std::sync::{Mutex, OnceLock};
 
 /// Set the moment a signal arrives, before anything is killed.
 static STOPPING: AtomicBool = AtomicBool::new(false);
@@ -51,26 +51,28 @@ static OWNED: Mutex<Owned> = Mutex::new(Owned {
 /// Starts the thread that stops the run on a signal. Called once per process; a later call does
 /// nothing.
 pub fn install() -> Result<(), String> {
-    static ONCE: Once = Once::new();
-    let mut result = Ok(());
-    ONCE.call_once(|| {
-        result = Signals::new([SIGINT, SIGTERM, SIGHUP])
-            .map(|mut signals| {
-                std::thread::spawn(move || {
-                    if signals.forever().next().is_some() {
-                        STOPPING.store(true, Ordering::SeqCst);
-                        // A start under way ends before anything is killed, so its child is seen.
-                        drop(LAUNCH.lock());
-                        if stop_everything() {
-                            clean_scratch();
-                        }
-                        std::process::exit(STOPPED_EXIT);
-                    }
-                });
-            })
-            .map_err(|e| format!("fast-gate could not catch SIGINT and SIGTERM: {e}"));
-    });
-    result
+    static INSTALLED: OnceLock<Result<(), String>> = OnceLock::new();
+    INSTALLED.get_or_init(install_watcher).clone()
+}
+
+fn install_watcher() -> Result<(), String> {
+    let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])
+        .map_err(|e| format!("fast-gate could not catch SIGINT, SIGTERM and SIGHUP: {e}"))?;
+    std::thread::Builder::new()
+        .name("fast-gate signals".into())
+        .spawn(move || {
+            if signals.forever().next().is_some() {
+                STOPPING.store(true, Ordering::SeqCst);
+                // A start under way ends before anything is killed, so its child is seen.
+                drop(LAUNCH.lock());
+                if stop_everything() {
+                    clean_scratch();
+                }
+                std::process::exit(STOPPED_EXIT);
+            }
+        })
+        .map_err(|e| format!("fast-gate could not start the signal watcher: {e}"))?;
+    Ok(())
 }
 
 /// Never returns once a signal has arrived. The signal's thread kills the run's processes, so the

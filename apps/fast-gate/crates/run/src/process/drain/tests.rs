@@ -77,6 +77,15 @@ fn physical_eof_before_the_deadline_keeps_all_queued_output() {
 
 #[test]
 fn queued_eof_cannot_trigger_a_kill_after_physical_eof() {
+    assert_pipe_grace(Duration::ZERO, false);
+}
+
+#[test]
+fn queued_eof_after_grace_cannot_hide_late_physical_eof() {
+    assert_pipe_grace(Duration::from_millis(2), true);
+}
+
+fn assert_pipe_grace(close_after: Duration, late: bool) {
     let mut child = spawn("exit 0");
     child.wait().expect("exited");
     let (tx, rx) = mpsc::channel();
@@ -92,28 +101,70 @@ fn queued_eof_cannot_trigger_a_kill_after_physical_eof() {
         rx,
         slot,
         open: 1,
-        physical_open: Arc::new(AtomicUsize::new(0)),
+        pipes: Arc::new(Mutex::new(Pipes {
+            open: 0,
+            latest_close: Some(started + close_after),
+        })),
         started,
         exited: None,
         deadline: Some(started + Duration::from_secs(1)),
         killed_at: None,
-        d: Drained {
-            exit: None,
-            wall: None,
-            capped: false,
-            leftovers: false,
-            abandoned: false,
-            unseen: None,
-            unread: None,
-            child: None,
-        },
+        d: Drained::default(),
     };
+    let mut killed = false;
     let mut kept = String::new();
     loop_.run(
         Duration::from_millis(1),
         &mut |line| kept.push_str(line),
         &mut |_| {},
-        &mut || panic!("buffered output cannot keep a process alive"),
+        &mut || killed = true,
     );
     assert_eq!(kept, "already buffered");
+    assert_eq!(killed, late);
+    assert_eq!(loop_.d.leftovers, late);
+}
+
+#[test]
+fn each_monitor_start_failure_retires_an_owned_child() {
+    for failed in ["stdout", "stderr", "waitpid"] {
+        let child = spawn("exec sleep 60");
+        let pid = Pid::from_raw(child.id() as i32);
+        let mut killed = false;
+        let d = wait_with(
+            child,
+            &Limits {
+                cap: None,
+                grace: Duration::from_secs(1),
+            },
+            Instant::now(),
+            &mut |_| {},
+            &mut |_| {},
+            &mut || {
+                killed = true;
+                nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL)
+                    .expect("kill owned child");
+            },
+            &mut |name, run| {
+                if name == failed {
+                    return Err(io::Error::other("fixture thread limit"));
+                }
+                std::thread::Builder::new().spawn(run)?;
+                Ok(())
+            },
+        );
+        let mut child = d.child.expect("still owned");
+        if !killed {
+            child.kill().expect("clean up the fixture");
+        }
+        let status = child.wait().expect("reaped");
+        assert!(
+            killed && !status.success(),
+            "the child started before {failed} failed"
+        );
+        assert!(
+            d.setup
+                .expect("could not start")
+                .contains("fixture thread limit")
+        );
+    }
 }

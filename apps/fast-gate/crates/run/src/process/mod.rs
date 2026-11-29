@@ -232,6 +232,11 @@ impl Launcher {
         if let Some(child) = drained.child.take() {
             lock(&self.exited).push(child);
         }
+        if let Some(why) = drained.setup {
+            let _ = self.freeze();
+            let _ = std::fs::remove_file(&marker);
+            return Err(Box::new(Diagnostic::error(&code::CANNOT_START, why)));
+        }
         let ended = self.ended(&drained, started);
         self.started(&marker, exec)?;
         Ok(ended)

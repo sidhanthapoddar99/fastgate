@@ -55,7 +55,7 @@ fn a_window_reset_waits_for_a_sample_that_has_begun() {
         let (started, wait) = std::sync::mpsc::channel();
         let (finish, ready) = std::sync::mpsc::channel();
         let worker = threads.spawn(|| {
-            record_sample(&seen, move || {
+            record(&seen, move |_| {
                 started.send(()).expect("started");
                 ready.recv().expect("continue");
                 Ok((3.0, true))
@@ -66,12 +66,10 @@ fn a_window_reset_waits_for_a_sample_that_has_begun() {
         finish.send(()).expect("finish");
         worker.join().expect("sample");
     });
+    let snapshot = take_window(&seen, |_| Ok((0.1, false)));
     assert!(
-        seen.lock()
-            .expect("record")
-            .window
-            .expect("window")
-            .over_full
+        snapshot.over_full,
+        "the target's final snapshot includes the in-flight sample"
     );
     forget_window(&seen);
     let s = seen.lock().expect("record");
@@ -81,7 +79,7 @@ fn a_window_reset_waits_for_a_sample_that_has_begun() {
 
 #[test]
 fn the_watch_reads_the_load() {
-    let w = LoadWatch::start();
+    let w = LoadWatch::start().expect("start watcher");
     std::thread::sleep(Duration::from_millis(50));
     assert!(w.stop().load_max.is_some());
 }
@@ -90,7 +88,7 @@ fn the_watch_reads_the_load() {
 fn a_window_whose_load_could_not_be_read_is_never_taken_for_a_calm_one() {
     let seen = Mutex::new(Records::default());
     forget_window(&seen);
-    record_sample(&seen, || Ok((0.1, false)));
+    record(&seen, |_| Ok((0.1, false)));
     assert_eq!(
         seen.lock()
             .expect("lock")
@@ -99,7 +97,7 @@ fn a_window_whose_load_could_not_be_read_is_never_taken_for_a_calm_one() {
             .pressure(),
         Ok(false)
     );
-    record_sample(&seen, || Err(()));
+    record(&seen, |_| Err(()));
     let s = *seen.lock().expect("lock");
     assert!(
         s.window.expect("window").pressure().is_err() && !s.window.expect("window").over_full,

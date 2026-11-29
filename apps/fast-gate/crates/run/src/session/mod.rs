@@ -140,8 +140,14 @@ pub fn run(
         connections: 0,
     })?;
     let mut diagnostics: Vec<Diagnostic> = no_queue(share.as_ref()).into_iter().collect();
-    let slice = guarded(req, &mut diagnostics)?;
-    let watch = LoadWatch::start();
+    let watch = LoadWatch::start().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
+    let slice = match guarded(req, &mut diagnostics) {
+        Ok(slice) => slice,
+        Err(d) => {
+            watch.stop();
+            return Err(d);
+        }
+    };
     let mut done = steps::Done::default();
     let mut targets = each_target(
         req,
