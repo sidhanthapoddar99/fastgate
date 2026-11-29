@@ -16,7 +16,8 @@
             "exists",
             "version",
             "known_version",
-            "entries"
+            "entries",
+            "store_schema"
           ],
           "properties": {
             "path": {
@@ -77,6 +78,13 @@
                 }
               },
               "minItems": 1
+            },
+            "store_schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
             }
           }
         }

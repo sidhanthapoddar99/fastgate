@@ -95,7 +95,14 @@ fn text(s: &Status) -> String {
         (true, None) => "no VERSION file yet".to_owned(),
         (true, Some(v)) => format!("state format {v}"),
     };
-    let mut out = format!("home: {} (from {source})\nstate: {state}\n\n", s.path.display());
+    let store = match s.store_schema {
+        Some(v) => format!("schema version {v}"),
+        None => "not created yet".to_owned(),
+    };
+    let mut out = format!(
+        "home: {} (from {source})\nstate: {state}\nstore: {store}\n\n",
+        s.path.display()
+    );
     for e in &s.entries {
         let mark = if e.present { "present" } else { "absent" };
         let _ = writeln!(out, "  {:<13} {:<8} {:<17} {}", e.name, mark, e.owner, e.holds);

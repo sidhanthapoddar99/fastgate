@@ -2,6 +2,7 @@
 
 use crate::layout::{Area, Kind};
 use crate::locate::{Located, Source};
+use crate::store::{MIGRATIONS, Store};
 use crate::version::{self, STATE_FORMAT};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -15,6 +16,8 @@ pub struct Status {
     pub version: Option<u32>,
     /// The newest format this build knows.
     pub known_version: u32,
+    /// The store's schema version, or `None` before the store exists.
+    pub store_schema: Option<u32>,
     pub entries: Vec<Entry>,
 }
 
@@ -32,12 +35,19 @@ pub fn status(located: &Located) -> crate::Result<Status> {
     let root = &located.path;
     let exists = root.is_dir();
     let version = if exists { version::read(root)? } else { None };
+    let store = Area::Store.path(root);
+    let store_schema = if store.is_file() {
+        Some(Store::open_read_only(&store, MIGRATIONS)?.schema_version()?)
+    } else {
+        None
+    };
     Ok(Status {
         path: root.clone(),
         source: located.source,
         exists,
         version,
         known_version: STATE_FORMAT,
+        store_schema,
         entries: Area::ALL
             .iter()
             .map(|a| Entry {

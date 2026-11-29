@@ -49,6 +49,25 @@ pub fn parse(text: &str) -> Option<u32> {
     digits.parse().ok().filter(|v| *v > 0)
 }
 
+/// The file's text for this build's format.
+pub fn text() -> String {
+    format!("{STATE_FORMAT}\n")
+}
+
+/// An error unless this build can use a home in `format`.
+pub fn check(root: &Path, format: u32) -> crate::Result<()> {
+    if format > STATE_FORMAT {
+        return Err(Box::new(Diagnostic::error(
+            &code::NEWER_HOME,
+            format!(
+                "{} is in state format {format}; this fast-gate knows formats up to {STATE_FORMAT}",
+                root.display()
+            ),
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,5 +88,12 @@ mod tests {
         std::fs::write(dir.path().join(VERSION_FILE), "two\n").expect("write");
         let d = read(dir.path()).expect_err("bad");
         assert_eq!(d.code.id, code::BAD_VERSION_FILE.id);
+    }
+
+    #[test]
+    fn a_newer_format_is_refused() {
+        let d = check(Path::new("/h"), STATE_FORMAT + 1).expect_err("newer");
+        assert_eq!(d.code.id, code::NEWER_HOME.id);
+        assert!(check(Path::new("/h"), STATE_FORMAT).is_ok());
     }
 }
