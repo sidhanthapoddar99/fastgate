@@ -70,7 +70,7 @@ fn a_check_tells_the_tool_last_that_it_may_not_fix() {
     let check = p
         .calls()
         .lines()
-        .find(|l| !l.contains("--show-files"))
+        .find(|l| l.contains("--output-format"))
         .map(str::to_owned);
     let check = check.expect("a check call");
     let at = |w: &str| {
@@ -163,4 +163,63 @@ fn a_mypy_version_suffix_must_be_its_compiled_status() {
     let r = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
     assert_eq!(r.status, Status::NotRun);
     assert_eq!(codes(&r), ["FG9003"]);
+}
+
+#[test]
+fn a_helper_with_closed_pipes_keeps_the_unit_under_supervision() {
+    let p = ruff_project();
+    p.set(
+        "fake.sh",
+        r#"
+if [ "$1" = --version ]; then echo 'ruff 0.17.6'; exit 0; fi
+case "$*" in
+  *--show-files*) echo pkg/a.py ;;
+  *)
+    sleep 30 </dev/null >/dev/null 2>&1 &
+    echo "$!" >helper.pid
+    echo '[]'
+    ;;
+esac
+"#,
+    );
+    let r = p.run_limit(
+        &p.unit(Tool::Ruff, &["pkg"], &[]),
+        std::time::Duration::from_millis(500),
+    );
+    assert_eq!(r.status, Status::NotRun);
+    assert_eq!(codes(&r), ["FG9004"]);
+    let pid = std::fs::read_to_string(p.root().join("app/helper.pid")).expect("helper started");
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
+    if let Ok(stat) = stat {
+        assert!(
+            stat.rsplit_once(')')
+                .is_some_and(|(_, fields)| fields.starts_with(" Z "))
+        );
+    }
+}
+
+#[test]
+fn version_discovery_and_check_all_start_with_the_core_grant() {
+    let p = ruff_project();
+    p.set(
+        "fake.sh",
+        r#"
+awk '/Cpus_allowed_list:/ { print $2 }' "/proc/$$/status" >> cores.log
+if [ "$1" = --version ]; then echo 'ruff 0.17.6'; exit 0; fi
+case "$*" in
+  *--show-files*) echo pkg/a.py ;;
+  *) echo '[]' ;;
+esac
+"#,
+    );
+    let r = p.run_with(&p.unit(Tool::Ruff, &["pkg"], &[]), Mode::Check, 1);
+    assert_eq!(r.status, Status::Passed, "{:?}", r.problems);
+    let masks = std::fs::read_to_string(p.root().join("app/cores.log")).expect("three phases");
+    let cpus: Vec<_> = masks.lines().map(str::parse::<usize>).collect();
+    assert_eq!(cpus.len(), 3, "{masks}");
+    let available = cpus[0].as_ref().expect("one CPU in the mask");
+    assert!(
+        cpus.iter().all(|cpu| cpu.as_ref() == Ok(available)),
+        "{masks}"
+    );
 }

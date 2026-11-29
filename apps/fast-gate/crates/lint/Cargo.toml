@@ -12,6 +12,7 @@ fast-gate-findings.workspace = true
 fast-gate-home.workspace = true
 globset.workspace = true
 jsonc-parser.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

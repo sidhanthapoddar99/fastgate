@@ -32,7 +32,7 @@ fn checked(
     paths: &Paths,
     result: &mut UnitResult,
 ) -> invoke::Result<Vec<Finding>> {
-    let files = checked_files(unit, ctx, paths)?;
+    let files = checked_files(unit, ctx, argv, paths)?;
     result.files = files.len();
     let resolved = configs::resolve(unit, ctx.root, &files);
     let watched: Vec<String> = files.iter().chain(&resolved).cloned().collect();
@@ -74,8 +74,13 @@ fn fresh(
 
 /// The files the tool checks, as project-root paths, or `Err` when there are none, because a check
 /// of nothing proves nothing.
-fn checked_files(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths) -> invoke::Result<Vec<String>> {
-    let files = listed_files(unit, ctx, paths)?;
+fn checked_files(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    paths: &Paths,
+) -> invoke::Result<Vec<String>> {
+    let files = listed_files(unit, ctx, argv, paths)?;
     if files.is_empty() {
         let why = format!(
             "{}: {} lists no file to check under {:?}",
@@ -93,14 +98,20 @@ fn checked_files(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths) -> invoke::Result<Ve
 
 /// The files the tool checks, as project-root paths: its own listing where it has one, else every
 /// file under the unit's paths.
-fn listed_files(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths) -> invoke::Result<Vec<String>> {
+fn listed_files(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    grant: &Argv,
+    paths: &Paths,
+) -> invoke::Result<Vec<String>> {
     let Discovery::Lists(words) = unit.tool.discovery() else {
         return Ok(paths.tree.clone());
     };
     let mut argv: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
     argv.extend(unit.args.iter().cloned());
+    argv.extend(grant.threads.iter().cloned());
     argv.extend(paths.given.iter().cloned());
-    let out = invoke::call(unit, ctx, &argv, &[])?;
+    let out = invoke::call(unit, ctx, &argv, &grant.env)?;
     if out.code != Some(0) {
         return Err(invoke::unreadable(
             unit,

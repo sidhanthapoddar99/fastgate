@@ -13,25 +13,37 @@ use std::sync::{Condvar, Mutex};
 /// Every unit's result, in the order of `units`. `ctx.threads` is ignored: each tool's share comes
 /// from `cores`.
 pub fn run_all(units: &[Unit], ctx: Ctx<'_>, cores: usize) -> Vec<UnitResult> {
-    let cores = cores.max(1);
+    let available = std::thread::available_parallelism().map_or(1, usize::from);
+    let cores = cores.clamp(1, available);
     let lanes = units.len().clamp(1, cores);
     let share = (cores / lanes).max(1);
     let next = Mutex::new(0usize);
     let budget = Budget::new(cores);
     let results: Mutex<Vec<Option<UnitResult>>> = Mutex::new(vec![None; units.len()]);
     std::thread::scope(|s| {
-        for _ in 0..lanes {
-            s.spawn(|| {
-                while let Some(i) = take(&next, units.len()) {
+        for lane in 0..lanes {
+            let (next, budget, results) = (&next, &budget, &results);
+            s.spawn(move || {
+                let affinity = crate::process::set_lane(lane * share, share);
+
+                while let Some(i) = take(next, units.len()) {
                     let need = need(units[i].tool, share);
                     budget.acquire(need);
-                    let r = run(
-                        &units[i],
-                        Ctx {
-                            threads: need,
-                            ..ctx
-                        },
-                    );
+                    let r = match &affinity {
+                        Ok(()) => run(
+                            &units[i],
+                            Ctx {
+                                threads: need,
+                                ..ctx
+                            },
+                        ),
+                        Err(e) => UnitResult::new(&units[i].name, units[i].tool.name()).not_run(
+                            fast_gate_diag::Diagnostic::error(
+                                &fast_gate_diag::codes::lint::TOOL_MISSING,
+                                format!("the unit's core grant could not be applied: {e}"),
+                            ),
+                        ),
+                    };
                     budget.release(need);
                     if let Ok(mut all) = results.lock() {
                         all[i] = Some(r);

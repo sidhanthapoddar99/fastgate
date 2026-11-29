@@ -2,6 +2,7 @@
 //! from `tests/fakes/`, so each test states only its case.
 #![allow(dead_code)]
 
+use fast_gate_lint::run::run;
 use fast_gate_lint::{Ctx, Mode, Tool, Unit, UnitResult, run_all};
 use std::fs;
 use std::path::Path;
@@ -88,6 +89,19 @@ impl Project {
 
     pub fn run(&self, unit: &Unit) -> UnitResult {
         self.run_with(unit, Mode::Check, 4)
+    }
+
+    pub fn run_limit(&self, unit: &Unit, limit: Duration) -> UnitResult {
+        run(
+            unit,
+            Ctx {
+                root: self.root(),
+                project_files: &self.files,
+                mode: Mode::Check,
+                threads: 1,
+                limit,
+            },
+        )
     }
 
     pub fn run_with(&self, unit: &Unit, mode: Mode, cores: usize) -> UnitResult {

@@ -265,6 +265,7 @@ dependencies = [
  "fast-gate-home",
  "globset",
  "jsonc-parser",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

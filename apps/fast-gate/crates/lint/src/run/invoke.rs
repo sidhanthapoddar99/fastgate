@@ -14,8 +14,8 @@ pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
     let mut argv = unit.launcher.clone();
     argv.push("--version".to_owned());
-    let out =
-        process::run(&argv, &[], &unit.cwd(ctx.root), ctx.limit).map_err(|f| failed(unit, f))?;
+    let out = process::run(&argv, &[], &unit.cwd(ctx.root), ctx.threads, ctx.limit)
+        .map_err(|f| failed(unit, f))?;
 
     let found = match out.code {
         Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
@@ -51,7 +51,8 @@ pub fn call(
 ) -> Result<Output> {
     let mut argv = unit.launcher.clone();
     argv.extend(words.iter().cloned());
-    process::run(&argv, env, &unit.cwd(ctx.root), ctx.limit).map_err(|f| failed(unit, f))
+    process::run(&argv, env, &unit.cwd(ctx.root), ctx.threads, ctx.limit)
+        .map_err(|f| failed(unit, f))
 }
 
 /// The tool run over `paths` in the context's mode, its report read whole.

@@ -28,6 +28,7 @@ all = { level = "warn", priority = -1 }
 
 # One entry per dependency a crate needs, pinned here and taken with `<name>.workspace = true`.
 [workspace.dependencies]
+rustix = { version = "1.1.6", features = ["fs", "process", "thread"] }
 clap = "4.6.10"
 fast-gate-config = { path = "crates/config" }
 fast-gate-diag = { path = "crates/diag" }
