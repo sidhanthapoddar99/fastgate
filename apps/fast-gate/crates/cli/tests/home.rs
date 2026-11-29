@@ -18,14 +18,28 @@ fn a_missing_home_is_reported_and_not_created() {
 }
 
 #[test]
-fn a_relative_fastgate_home_exits_2() {
-    let out = Sample::new().run_env(&["home", "status"], &[("FASTGATE_HOME", "rel/fg")]);
+fn an_empty_fastgate_home_exits_2() {
+    let out = Sample::new().run_env(&["home", "status"], &[("FASTGATE_HOME", "")]);
     assert_eq!(code(&out), 2);
     assert!(
         stderr(&out).starts_with("error[FG5001]: "),
         "{}",
         stderr(&out)
     );
+}
+
+#[test]
+fn a_relative_fastgate_home_is_taken_from_the_start_folder() {
+    let s = Sample::new();
+    let out = s.run_env(
+        &["home", "status", "--json"],
+        &[("FASTGATE_HOME", "rel/fg")],
+    );
+    assert_eq!(code(&out), 0);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let path = std::path::PathBuf::from(doc["home"]["path"].as_str().expect("path"));
+    assert!(path.is_absolute(), "{}", path.display());
+    assert!(path.ends_with("rel/fg"), "{}", path.display());
 }
 
 #[test]

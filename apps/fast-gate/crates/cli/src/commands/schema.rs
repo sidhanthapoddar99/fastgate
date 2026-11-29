@@ -32,6 +32,10 @@ pub const SPEC: Spec = Spec {
                 does: "List every command that has a JSON Schema",
             },
         ],
+        failing: &[Example {
+            run: "fast-gate schema no-such-command",
+            does: "Exit 2: no command has that name",
+        }],
         related: &["help json"],
         schema: Some(include_str!("../../../../schemas/commands/schema.json")),
         ..Doc::EMPTY

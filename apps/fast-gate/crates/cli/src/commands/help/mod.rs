@@ -30,6 +30,10 @@ pub const SPEC: Spec = Spec {
                 does: "Print every command, flag, default and example as one JSON document",
             },
         ],
+        failing: &[Example {
+            run: "fast-gate help no-such-topic",
+            does: "Exit 2: no topic or command has that name",
+        }],
         related: &["explain", "schema"],
         schema: Some(include_str!("../../../../../schemas/commands/help.json")),
         ..Doc::EMPTY

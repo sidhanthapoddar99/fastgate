@@ -39,6 +39,10 @@ pub const SPEC: Spec = Spec {
                     does: "The same as one JSON document",
                 },
             ],
+            failing: &[Example {
+                run: "FASTGATE_HOME= fast-gate home status",
+                does: "Exit 2: FASTGATE_HOME is set but empty",
+            }],
             related: &["help home"],
             schema: Some(include_str!("../../../../schemas/commands/home-status.json")),
             ..Doc::EMPTY

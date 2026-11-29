@@ -32,6 +32,8 @@ pub struct Entry {
     pub description: String,
     pub usage: String,
     pub examples: Vec<Example>,
+    /// Command lines that fail; each may start with `NAME=value` words.
+    pub failing: Vec<Example>,
     pub related: Vec<String>,
     pub exit_codes: Vec<ExitPair>,
     pub flags: Vec<Flag>,
@@ -111,6 +113,7 @@ pub fn entry(cmd: &Command, path: &str) -> Entry {
             .unwrap_or_default(),
         usage: usage(cmd),
         examples: doc.map(|d| d.examples.to_vec()).unwrap_or_default(),
+        failing: doc.map(|d| d.failing.to_vec()).unwrap_or_default(),
         related: doc
             .map(|d| d.related.iter().map(|r| (*r).to_owned()).collect())
             .unwrap_or_default(),

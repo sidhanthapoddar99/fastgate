@@ -59,6 +59,11 @@ pub struct Doc {
     pub path: &'static str,
     /// Two or three examples. Together they use every flag the command defines.
     pub examples: &'static [Example],
+    /// Command lines that fail, at least one for a command with a schema, so a test checks the
+    /// failure document against the schema too. Each may start with `NAME=value` words that set
+    /// variables, such as `FASTGATE_HOME= fast-gate home status`. They are in the catalog, not in
+    /// help.
+    pub failing: &'static [Example],
     /// Related command paths, such as `check`.
     pub related: &'static [&'static str],
     /// This command's own exit codes and their meaning. Empty means the codes every command uses.
@@ -74,6 +79,7 @@ impl Doc {
     pub const EMPTY: Doc = Doc {
         path: "",
         examples: &[],
+        failing: &[],
         related: &[],
         exit_codes: &[],
         schema: None,

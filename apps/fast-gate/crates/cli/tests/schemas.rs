@@ -21,8 +21,41 @@ fn check(v: &jsonschema::Validator, doc: &Value, what: &str) {
     assert!(errors.is_empty(), "{what}: {errors:#?}\n{doc:#}");
 }
 
+/// Splits `NAME=value … fast-gate <args>` into the variables and the arguments after `fast-gate`.
+fn split(run: &str) -> (Vec<(&str, &str)>, Vec<&str>) {
+    let mut words = run.split(' ');
+    let mut env = Vec::new();
+    for w in words.by_ref() {
+        if w == "fast-gate" {
+            break;
+        }
+        let (name, value) = w
+            .split_once('=')
+            .unwrap_or_else(|| panic!("`{run}`: `{w}`"));
+        env.push((name, value));
+    }
+    (env, words.filter(|w| *w != "--json").collect())
+}
+
+/// Runs one example under `--json`, checks it against `v`, and returns whether it succeeded.
+fn run_example(sample: &Sample, v: &jsonschema::Validator, path: &str, run: &str) -> bool {
+    let (env, mut args) = split(run);
+    args.push("--json");
+    let out = sample.run_env(&args, &env);
+    let doc: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("`{run}` printed no JSON document: {e}"));
+    check(v, &doc, run);
+    assert_eq!(doc["command"], path, "{run}");
+    assert_eq!(
+        i64::from(code(&out)),
+        doc["exit_code"].as_i64().unwrap_or(-1),
+        "{run}"
+    );
+    doc["ok"] == true
+}
+
 #[test]
-fn every_example_passes_its_commands_schema() {
+fn every_example_and_failing_example_passes_its_commands_schema() {
     let sample = Sample::new();
     let catalog = common::catalog();
     for c in catalog["commands"].as_array().expect("commands") {
@@ -38,32 +71,25 @@ fn every_example_passes_its_commands_schema() {
         let (schema_doc, out) = sample.json(&[&["schema"], words.as_slice()].concat());
         assert_eq!(code(&out), 0, "schema {path}");
         let v = validator(&schema_doc["schema"]);
-        let mut passed = 0;
-        for e in c["examples"].as_array().expect("examples") {
-            let run = e["run"].as_str().expect("run");
-            let args: Vec<&str> = run.split(' ').skip(1).filter(|w| *w != "--json").collect();
-            let (doc, out) = sample.json(&args);
-            check(&v, &doc, run);
-            assert_eq!(doc["command"], path, "{run}");
-            assert_eq!(
-                i64::from(code(&out)),
-                doc["exit_code"].as_i64().unwrap_or(-1),
-                "{run}"
-            );
-            passed += usize::from(doc["ok"] == true);
-        }
+        let runs = |key: &str| -> Vec<String> {
+            c[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e["run"].as_str().map(str::to_owned))
+                .collect()
+        };
+        let passed = runs("examples")
+            .iter()
+            .filter(|run| run_example(&sample, &v, path, run))
+            .count();
         assert!(passed > 0, "no example of `{path}` succeeds");
+        let failing = runs("failing");
+        assert!(!failing.is_empty(), "`{path}` has no failing example");
+        for run in &failing {
+            assert!(!run_example(&sample, &v, path, run), "`{run}` succeeded");
+        }
     }
-}
-
-#[test]
-fn an_error_document_passes_the_envelope() {
-    let sample = Sample::new();
-    let (schema_doc, _) = sample.json(&["schema", "explain"]);
-    let v = validator(&schema_doc["schema"]);
-    let (doc, out) = sample.json(&["explain", "FG0000"]);
-    assert_eq!(code(&out), 2);
-    check(&v, &doc, "explain FG0000");
 }
 
 #[test]

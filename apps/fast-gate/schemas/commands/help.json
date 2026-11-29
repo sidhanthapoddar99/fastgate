@@ -131,6 +131,7 @@
                   "description",
                   "usage",
                   "examples",
+                  "failing",
                   "related",
                   "exit_codes",
                   "flags",
@@ -362,6 +363,26 @@
                   },
                   "has_schema": {
                     "type": "boolean"
+                  },
+                  "failing": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "run",
+                        "does"
+                      ],
+                      "properties": {
+                        "run": {
+                          "type": "string",
+                          "pattern": "^([A-Z_][A-Z0-9_]*=[^ ]* )*fast-gate( |$)"
+                        },
+                        "does": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
                   }
                 }
               },
@@ -416,6 +437,7 @@
             "description",
             "usage",
             "examples",
+            "failing",
             "related",
             "exit_codes",
             "flags",
@@ -647,6 +669,26 @@
             },
             "has_schema": {
               "type": "boolean"
+            },
+            "failing": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "run",
+                  "does"
+                ],
+                "properties": {
+                  "run": {
+                    "type": "string",
+                    "pattern": "^([A-Z_][A-Z0-9_]*=[^ ]* )*fast-gate( |$)"
+                  },
+                  "does": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
             }
           }
         }

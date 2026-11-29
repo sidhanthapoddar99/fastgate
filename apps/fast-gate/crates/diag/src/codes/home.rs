@@ -2,14 +2,15 @@
 
 use crate::{Code, ExitClass};
 
-pub const RELATIVE_HOME: Code = Code {
+pub const EMPTY_HOME: Code = Code {
     id: "FG5001",
     exit: ExitClass::Usage,
-    title: "FASTGATE_HOME is not an absolute path",
+    title: "FASTGATE_HOME is set but empty",
     explain: "`FASTGATE_HOME` moves the home, the folder every fast-gate process on the machine shares. \
-A relative path would name a different folder from each working folder, so two runs would not share \
-one home. Set it to an absolute path, such as `FASTGATE_HOME=/var/tmp/fastgate`, or unset it to use \
-`~/.fastgate`.",
+It is set to nothing, which is most often a variable a script meant to fill, so fast-gate does not \
+guess between the default and some other folder. Set it to a folder, such as \
+`FASTGATE_HOME=/var/tmp/fastgate`, or unset it to use `~/.fastgate`. A relative path is taken \
+from the folder fast-gate starts in.",
     next: Some("fast-gate help home"),
 };
 
@@ -17,9 +18,9 @@ pub const NO_HOME: Code = Code {
     id: "FG5002",
     exit: ExitClass::Usage,
     title: "no home folder could be found",
-    explain: "fast-gate keeps its home in `$FASTGATE_HOME`, else in `$HOME/.fastgate`. Neither variable \
-is set to a usable absolute path, so there is no place to keep shared state. Set `FASTGATE_HOME` to an \
-absolute path.",
+    explain: "fast-gate keeps its home in `$FASTGATE_HOME`, else in `$HOME/.fastgate`. `FASTGATE_HOME` \
+is unset and `HOME` is unset or relative, or `FASTGATE_HOME` is relative and the current folder cannot \
+be read, so there is no place to keep shared state. Set `FASTGATE_HOME` to an absolute path.",
     next: Some("fast-gate help home"),
 };
 
@@ -94,7 +95,7 @@ at once; run the command again.",
 };
 
 pub const ALL: &[&Code] = &[
-    &RELATIVE_HOME,
+    &EMPTY_HOME,
     &NO_HOME,
     &NEWER_HOME,
     &BAD_VERSION_FILE,

@@ -24,6 +24,10 @@ pub const SPEC: Spec = Spec {
                 does: "List every error code with its exit code and title",
             },
         ],
+        failing: &[Example {
+            run: "fast-gate explain FG0000",
+            does: "Exit 2: no error code has that id",
+        }],
         related: &["help exit-codes", "schema"],
         schema: Some(include_str!("../../../../schemas/commands/explain.json")),
         ..Doc::EMPTY

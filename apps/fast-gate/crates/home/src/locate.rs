@@ -4,7 +4,7 @@
 use fast_gate_diag::{Diagnostic, codes::home as code};
 use serde::Serialize;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The variable that moves the home.
 pub const HOME_ENV: &str = "FASTGATE_HOME";
@@ -29,26 +29,45 @@ pub struct Located {
     pub source: Source,
 }
 
-/// The home for this process's environment.
+/// The home for this process's environment and working folder.
 pub fn locate() -> crate::Result<Located> {
-    locate_from(std::env::var_os(HOME_ENV), std::env::var_os("HOME"))
+    let cwd = std::env::current_dir().ok();
+    locate_from(
+        std::env::var_os(HOME_ENV),
+        std::env::var_os("HOME"),
+        cwd.as_deref(),
+    )
 }
 
-/// The home for these values of `FASTGATE_HOME` and `HOME`. An empty value counts as unset, as a
-/// shell's `FASTGATE_HOME= cmd` means. A relative path is an error, because it would name a
-/// different folder from each working folder.
+/// The home for these values of `FASTGATE_HOME` and `HOME`, and the folder fast-gate started in.
+/// A relative `FASTGATE_HOME` is made absolute once, against `cwd`, so the rest of the run uses one
+/// path. An empty one is an error, because it is most often a variable that was meant to be set.
 pub fn locate_from(
     fastgate_home: Option<OsString>,
     home: Option<OsString>,
+    cwd: Option<&Path>,
 ) -> crate::Result<Located> {
-    if let Some(value) = fastgate_home.filter(|v| !v.is_empty()) {
-        let path = PathBuf::from(&value);
-        if !path.is_absolute() {
+    if let Some(value) = fastgate_home {
+        if value.is_empty() {
             return Err(Box::new(Diagnostic::error(
-                &code::RELATIVE_HOME,
-                format!("FASTGATE_HOME is `{}`, a relative path", path.display()),
+                &code::EMPTY_HOME,
+                "FASTGATE_HOME is set but empty",
             )));
         }
+        let path = PathBuf::from(&value);
+        let path = match (path.is_absolute(), cwd) {
+            (true, _) => path,
+            (false, Some(cwd)) if cwd.is_absolute() => cwd.join(path),
+            (false, _) => {
+                return Err(Box::new(Diagnostic::error(
+                    &code::NO_HOME,
+                    format!(
+                        "FASTGATE_HOME is `{}`, a relative path, and the current folder is unknown",
+                        path.display()
+                    ),
+                )));
+            }
+        };
         return Ok(Located {
             path,
             source: Source::Variable,
@@ -81,32 +100,42 @@ mod tests {
         Some(OsString::from(s))
     }
 
+    fn cwd() -> Option<&'static Path> {
+        Some(Path::new("/work"))
+    }
+
     #[test]
     fn the_variable_wins() {
-        let l = locate_from(os("/srv/fg"), os("/home/a")).expect("located");
+        let l = locate_from(os("/srv/fg"), os("/home/a"), cwd()).expect("located");
         assert_eq!(l.path, PathBuf::from("/srv/fg"));
         assert_eq!(l.source, Source::Variable);
     }
 
     #[test]
-    fn unset_or_empty_falls_back_to_home() {
-        for var in [None, os("")] {
-            let l = locate_from(var, os("/home/a")).expect("located");
-            assert_eq!(l.path, PathBuf::from("/home/a/.fastgate"));
-            assert_eq!(l.source, Source::Default);
-        }
+    fn unset_falls_back_to_home() {
+        let l = locate_from(None, os("/home/a"), cwd()).expect("located");
+        assert_eq!(l.path, PathBuf::from("/home/a/.fastgate"));
+        assert_eq!(l.source, Source::Default);
     }
 
     #[test]
-    fn a_relative_variable_is_an_error() {
-        let d = locate_from(os("rel/fg"), os("/home/a")).expect_err("relative");
-        assert_eq!(d.code.id, code::RELATIVE_HOME.id);
+    fn an_empty_variable_is_an_error() {
+        let d = locate_from(os(""), os("/home/a"), cwd()).expect_err("empty");
+        assert_eq!(d.code.id, code::EMPTY_HOME.id);
+    }
+
+    #[test]
+    fn a_relative_variable_is_made_absolute_against_the_start_folder() {
+        let l = locate_from(os("rel/fg"), os("/home/a"), cwd()).expect("located");
+        assert_eq!(l.path, PathBuf::from("/work/rel/fg"));
+        let d = locate_from(os("rel/fg"), os("/home/a"), None).expect_err("no cwd");
+        assert_eq!(d.code.id, code::NO_HOME.id);
     }
 
     #[test]
     fn no_usable_home_is_an_error() {
         for home in [None, os(""), os("relative")] {
-            let d = locate_from(None, home).expect_err("no home");
+            let d = locate_from(None, home, cwd()).expect_err("no home");
             assert_eq!(d.code.id, code::NO_HOME.id);
         }
     }
