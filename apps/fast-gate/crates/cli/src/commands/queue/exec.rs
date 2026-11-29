@@ -76,12 +76,26 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (home, queue, mut warnings) = open()?;
     let project = project(&queue, &home, &mut warnings)?;
     let request = request(&project, m)?;
-    let wait = if m.get_flag("no-wait") { Wait::No } else { Wait::yes() };
+    let wait = if m.get_flag("no-wait") {
+        Wait::No
+    } else {
+        Wait::yes()
+    };
     let (target, class, priority) = (request.target.clone(), request.class, request.priority);
     let mut lease = queue.admit(request, wait, &mut |_| {})?;
-    let argv: Vec<OsString> = m.get_many::<OsString>("command").into_iter().flatten().cloned().collect();
+    let argv: Vec<OsString> = m
+        .get_many::<OsString>("command")
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
     let output = ctx.json.then(|| queue.store.output_path(lease.run()));
-    let finished = launch(&mut lease, &argv, output.as_deref())?;
+    let finished = launch(
+        &mut lease,
+        &argv,
+        output.as_deref(),
+        std::fs::File::try_clone,
+    )?;
     // The log is kept for a week from now, when its run is known to have ended.
     if let Some(path) = &output {
         let _ = std::fs::File::options()
@@ -89,7 +103,9 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             .open(path)
             .and_then(|f| f.set_modified(std::time::SystemTime::now()));
     }
-    let ended = finished.as_ref().map_or(Ended::Cancelled(None), |f| f.ended.clone());
+    let ended = finished
+        .as_ref()
+        .map_or(Ended::Cancelled(None), |f| f.ended.clone());
     warnings.extend(warn(&lease, &ended, finished.as_ref()));
     let status = match &ended {
         Ended::Exited(s) | Ended::Cancelled(Some(s)) => Some(*s),
@@ -126,13 +142,14 @@ fn launch(
     lease: &mut fast_gate_queue::Lease,
     argv: &[OsString],
     output: Option<&std::path::Path>,
+    duplicate: impl FnOnce(&std::fs::File) -> std::io::Result<std::fs::File>,
 ) -> Result<Option<Finished>, Failure> {
     // Both descriptors are made before the command starts, so a failure is an error rather than a
     // command whose output lands in the JSON document.
     let streams = match output {
         Some(path) => {
             let log = log_file(path)?;
-            let copy = log.try_clone().map_err(|e| {
+            let copy = duplicate(&log).map_err(|e| {
                 Failure::from(Diagnostic::error(
                     &code::QUEUE_IO,
                     format!("{} could not be opened twice: {e}", path.display()),
@@ -154,15 +171,24 @@ fn launch(
 }
 
 /// The warnings a finished run earns: a run that could not be measured, and processes it left.
-fn warn(lease: &fast_gate_queue::Lease, ended: &Ended, finished: Option<&Finished>) -> Vec<Diagnostic> {
+fn warn(
+    lease: &fast_gate_queue::Lease,
+    ended: &Ended,
+    finished: Option<&Finished>,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let unmeasured = finished.and_then(|f| f.unmeasured.as_deref());
-    if let Some(why) = unmeasured.filter(|_| !lease.is_inherited() && matches!(ended, Ended::Exited(_))) {
+    if let Some(why) =
+        unmeasured.filter(|_| !lease.is_inherited() && matches!(ended, Ended::Exited(_)))
+    {
         let why = format!("run {}: {why}, so the run was not measured", lease.run());
         out.push(Diagnostic::warning(&code::NOT_MEASURED, why));
     }
     for why in finished.map_or(&[][..], |f| &f.warnings[..]) {
-        out.push(Diagnostic::warning(&code::WEIGHT_REFUSED, format!("run {}: {why}", lease.run())));
+        out.push(Diagnostic::warning(
+            &code::WEIGHT_REFUSED,
+            format!("run {}: {why}", lease.run()),
+        ));
     }
     let left = finished.map_or(0, |f| f.left);
     if left > 0 {
@@ -177,19 +203,26 @@ fn warn(lease: &fast_gate_queue::Lease, ended: &Ended, finished: Option<&Finishe
 
 /// The file a `--json` run's output goes to, new.
 fn log_file(path: &std::path::Path) -> Result<std::fs::File, Failure> {
-    std::fs::File::options().write(true).create_new(true).open(path).map_err(|e| {
-        Diagnostic::error(
-            &code::QUEUE_IO,
-            format!("{} could not be created: {e}", path.display()),
-        )
-        .into()
-    })
+    std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| {
+            Diagnostic::error(
+                &code::QUEUE_IO,
+                format!("{} could not be created: {e}", path.display()),
+            )
+            .into()
+        })
 }
 
 /// The request the flags and the project make.
 fn request(project: &Project, m: &ArgMatches) -> Result<Request, Failure> {
     let (min, max) = threads(m.get_one::<String>("threads").map_or("1", String::as_str))?;
-    let target = m.get_one::<String>("target").cloned().unwrap_or_else(|| "exec".into());
+    let target = m
+        .get_one::<String>("target")
+        .cloned()
+        .unwrap_or_else(|| "exec".into());
     let memory = match m.get_one::<String>("memory") {
         Some(text) => memory(text)?,
         None => u64::from(max) << 30,
@@ -203,8 +236,16 @@ fn request(project: &Project, m: &ArgMatches) -> Result<Request, Failure> {
         project: project.id.clone(),
         worktree: project.root.clone(),
         target,
-        class: if m.get_flag("edit") { Class::Edit } else { Class::Suite },
-        priority: if m.get_flag("landing") { Priority::Landing } else { Priority::Normal },
+        class: if m.get_flag("edit") {
+            Class::Edit
+        } else {
+            Class::Suite
+        },
+        priority: if m.get_flag("landing") {
+            Priority::Landing
+        } else {
+            Priority::Normal
+        },
         ask: Ask {
             threads_min: min,
             threads_max: max,
@@ -242,9 +283,21 @@ fn memory(text: &str) -> Result<u64, Failure> {
     }
 }
 
-fn outcome(r: Report, ended: &Ended, argv: &[OsString], warnings: Vec<Diagnostic>) -> Result<Outcome, Failure> {
-    let shown = argv.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ");
-    let peak = r.measured.map(|m| format!(", peak {}", bytes(m.peak))).unwrap_or_default();
+fn outcome(
+    r: Report,
+    ended: &Ended,
+    argv: &[OsString],
+    warnings: Vec<Diagnostic>,
+) -> Result<Outcome, Failure> {
+    let shown = argv
+        .iter()
+        .map(|a| a.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let peak = r
+        .measured
+        .map(|m| format!(", peak {}", bytes(m.peak)))
+        .unwrap_or_default();
     let how = match (ended, r.exit_code, r.signal) {
         (Ended::NotRun(why), ..) => format!("could not start it: {why}"),
         (Ended::Retired(why), ..) => format!("was stopped: {why}"),
@@ -264,13 +317,31 @@ fn outcome(r: Report, ended: &Ended, argv: &[OsString], warnings: Vec<Diagnostic
     );
     let failure = match (ended, r.exit_code) {
         (Ended::Exited(_), Some(0)) => None,
-        (Ended::Cancelled(_), _) => Some(Diagnostic::error(&code::CANCELLED, format!("run {} was cancelled", r.run))),
-        (Ended::NotRun(why), _) => Some(Diagnostic::error(&code::COMMAND_NOT_RUN, format!("`{shown}` could not be started: {why}"))),
-        (Ended::Retired(why), _) => Some(Diagnostic::error(&code::FLOOR_BROKEN, format!("run {} was stopped: {why}", r.run))),
+        (Ended::Cancelled(_), _) => Some(Diagnostic::error(
+            &code::CANCELLED,
+            format!("run {} was cancelled", r.run),
+        )),
+        (Ended::NotRun(why), _) => Some(Diagnostic::error(
+            &code::COMMAND_NOT_RUN,
+            format!("`{shown}` could not be started: {why}"),
+        )),
+        (Ended::Retired(why), _) => Some(Diagnostic::error(
+            &code::FLOOR_BROKEN,
+            format!("run {} was stopped: {why}", r.run),
+        )),
         // A command's own exit 3 says it could not run, as fast-gate's does.
-        (_, Some(3)) => Some(Diagnostic::error(&code::COMMAND_NOT_RUN, format!("`{shown}` exited 3: it could not run"))),
-        (_, Some(c)) => Some(Diagnostic::error(&code::COMMAND_FAILED, format!("`{shown}` exited {c}"))),
-        (_, None) => Some(Diagnostic::error(&code::COMMAND_NOT_RUN, format!("`{shown}` {how}"))),
+        (_, Some(3)) => Some(Diagnostic::error(
+            &code::COMMAND_NOT_RUN,
+            format!("`{shown}` exited 3: it could not run"),
+        )),
+        (_, Some(c)) => Some(Diagnostic::error(
+            &code::COMMAND_FAILED,
+            format!("`{shown}` exited {c}"),
+        )),
+        (_, None) => Some(Diagnostic::error(
+            &code::COMMAND_NOT_RUN,
+            format!("`{shown}` {how}"),
+        )),
     };
     let out = Outcome::new().text(text).diagnostics(warnings);
     let out = match failure {
@@ -278,4 +349,65 @@ fn outcome(r: Report, ended: &Ended, argv: &[OsString], warnings: Vec<Diagnostic
         None => out,
     };
     Ok(out.field("exec", &r).next("fast-gate queue"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fast_gate_queue::{Limits, Probe, Queue, Store, machine::Machine, model::Amount};
+
+    #[test]
+    fn the_command_never_starts_when_json_log_duplication_fails() {
+        let dir = tempfile::tempdir().expect("working folder");
+        let mut queue = Queue::new(
+            Store::at(&dir.path().join("queue")).expect("queue"),
+            Limits {
+                reserve_cpu: Amount::Count(0),
+                reserve_memory: Amount::Count(0),
+                memory_floor: Amount::Count(1),
+                edit_lane: 0,
+                starve_after: std::time::Duration::from_secs(600),
+            },
+        );
+        queue.scopes = false;
+        queue.probe = Probe::Fixed(Machine::fixed(4, 8 << 30, 8 << 30));
+        let mut lease = queue
+            .admit(
+                Request {
+                    run: RunId::new("io-error").expect("id"),
+                    project: "p".into(),
+                    worktree: dir.path().into(),
+                    target: "t".into(),
+                    class: Class::Suite,
+                    priority: Priority::Normal,
+                    ask: Ask {
+                        threads_min: 1,
+                        threads_max: 1,
+                        memory: 1 << 20,
+                        slots: Default::default(),
+                        locks: Default::default(),
+                        alone: false,
+                    },
+                    cap: Default::default(),
+                },
+                Wait::No,
+                &mut |_| {},
+            )
+            .expect("admitted");
+        let marker = dir.path().join("ran");
+        let argv = ["touch".into(), marker.clone().into_os_string()];
+        let d = launch(&mut lease, &argv, Some(&dir.path().join("out")), |_| {
+            Err(std::io::Error::other("duplicate descriptor failed"))
+        })
+        .expect_err("log duplication must fail before spawn");
+        assert_eq!(d.0[0].code.id, code::QUEUE_IO.id);
+        assert!(d.0[0].cause.contains("duplicate descriptor failed"));
+        let record = queue
+            .store
+            .launch_record(lease.run())
+            .expect("record")
+            .expect("lease");
+        assert_eq!(record.stage, fast_gate_queue::store::Stage::Admitted);
+        assert!(!marker.exists());
+    }
 }

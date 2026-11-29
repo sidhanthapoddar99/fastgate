@@ -13,12 +13,14 @@
 //! gone the run's slice, or the launcher's group, keeps the lease for as long as anything of the
 //! run is left.
 
+mod ack;
 mod launcher;
+mod supervise;
 mod wait;
 mod watch;
 
+use ack::{Ack, Start, read_ack, reserve_ack};
 pub use launcher::launcher;
-use launcher::{Ack, Start, read_ack, reserve_ack};
 pub use watch::Watch;
 
 use crate::history::Measured;

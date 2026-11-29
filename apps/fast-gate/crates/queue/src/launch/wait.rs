@@ -155,7 +155,7 @@ impl Started {
             return Err(self.unknown(why));
         }
         if let Some(end) = ack.end
-            && status.code() != Some(super::launcher::exit_code(end))
+            && status.code() != Some(super::supervise::exit_code(end))
         {
             return Err(self.unknown("the launcher exit contradicts its acknowledgement"));
         }

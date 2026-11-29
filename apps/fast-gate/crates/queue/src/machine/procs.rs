@@ -13,6 +13,12 @@ pub fn this_process() -> fast_gate_diag::Result<(u32, u64)> {
     Ok((pid, start))
 }
 
+/// Procfs can report ENOENT before opening or ESRCH when a process vanishes during read.
+pub(crate) fn vanished(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::NotFound
+        || e.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
+}
+
 /// A process's start time in clock ticks since boot, or `None` when it is gone.
 pub fn start_of(pid: u32) -> Option<u64> {
     let stat = crate::bounded_io::text(Path::new(&format!("/proc/{pid}/stat"))).ok()?;

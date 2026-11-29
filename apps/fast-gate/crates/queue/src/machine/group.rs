@@ -38,7 +38,7 @@ pub(crate) fn members_of(group: Pid) -> Result<BTreeSet<u32>, String> {
 fn member_group(path: &Path) -> Result<Option<i32>, String> {
     let stat = match crate::bounded_io::text(path) {
         Ok(stat) => stat,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if crate::machine::procs::vanished(&e) => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
     let malformed = || format!("{}: no process group and state", path.display());

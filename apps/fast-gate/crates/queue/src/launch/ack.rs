@@ -1,0 +1,203 @@
+//! The launcher's reserved acknowledgement. The owner line binds every event to a particular
+//! invocation and its enclosing lease registration.
+
+use super::ack_name;
+use crate::model::Registration;
+use crate::store::Store;
+use std::io::Write;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// How the command's start went, the acknowledgement's first line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Start {
+    /// The command started, as process `pid` with start time `start`.
+    Started(u32, u64),
+    Cancelled,
+    Failed(String),
+    Uncertain,
+}
+
+/// What the launcher wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Ack {
+    pub start: Start,
+    pub retired: Option<String>,
+    pub trouble: Option<String>,
+    pub left: usize,
+    pub end: Option<ExitStatus>,
+}
+
+/// Reserve before spawning. Exclusive creation, a process-local counter and the durable sequence
+/// keep simultaneous launches, including ones sharing an inherited registration, independent.
+pub(super) fn reserve_ack(
+    store: &Store,
+    registration: &Registration,
+) -> fast_gate_diag::Result<PathBuf> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let parent = std::path::absolute(store.dir("launch"))
+        .map_err(|e| crate::store::io(store.root(), "resolved", &e))?;
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!(
+            "{}+{:x}-{:x}-{n:x}.ack",
+            registration.run,
+            std::process::id(),
+            crate::model::now_ms()
+        );
+        let path = parent.join(name);
+        match AckFile::create(&path) {
+            Ok(mut file) => {
+                file.line(&owner(&path, registration.seq))
+                    .map_err(|e| crate::store::io(&path, "reserved", &e))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(crate::store::io(&path, "reserved", &e)),
+        }
+    }
+}
+
+fn owner(path: &Path, seq: u64) -> String {
+    format!("owner {seq} {}", ack_name(path))
+}
+
+/// A reserved acknowledgement is claimed once and then receives complete event lines.
+pub(super) struct AckFile(std::fs::File);
+
+impl AckFile {
+    fn create(path: &Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create_new(true)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(path)
+            .map(Self)
+    }
+
+    pub(super) fn claim(path: &Path, seq: u64) -> std::io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .append(true)
+            .custom_flags(flags.bits() as i32)
+            .open(path)?;
+        if !file.metadata()?.is_file() || file.try_lock().is_err() {
+            return Err(std::io::Error::other(
+                "the acknowledgement is busy or invalid",
+            ));
+        }
+        let reserved = format!(
+            "{}
+",
+            owner(path, seq)
+        );
+        let bytes =
+            crate::bounded_io::bytes(&file, reserved.len(), crate::bounded_io::READ_TIMEOUT)?;
+        if bytes != reserved.as_bytes() {
+            return Err(std::io::Error::other(
+                "the acknowledgement has another owner",
+            ));
+        }
+        let mut file = Self(file);
+        file.line("ready")?;
+        Ok(file)
+    }
+
+    pub(super) fn line(&mut self, text: &str) -> std::io::Result<()> {
+        let one = text.replace('\n', " ");
+        self.0.write_all(format!("{one}\n").as_bytes())
+    }
+}
+
+/// What the launcher at `path` wrote: `None` when it wrote nothing yet. One that cannot be read,
+/// or holds a line this fast-gate does not know, is an error.
+pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
+    let text = match crate::bounded_io::text(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{} cannot be read: {e}", path.display())),
+    };
+    let mut lines = text.lines();
+    if lines.next() != Some(owner(path, seq).as_str()) {
+        return Err(format!(
+            "{} holds another launch's acknowledgement",
+            path.display()
+        ));
+    }
+    match lines.next() {
+        Some("ready") => {}
+        None => return Ok(None),
+        _ => return Err(format!("{} was not claimed by a launcher", path.display())),
+    }
+    let Some(first) = lines.next() else {
+        return Ok(None);
+    };
+    let odd = |line: &str| format!("{} holds `{line}`", path.display());
+    let start = match first.split_once(' ') {
+        None if first == "cancelled" => Start::Cancelled,
+        None if first == "unknown" => Start::Uncertain,
+        Some(("failed", why)) => Start::Failed(why.to_owned()),
+        Some(("started", rest)) => {
+            let (pid, start) = rest.split_once(' ').ok_or_else(|| odd(first))?;
+            let pid = pid.parse().map_err(|_| odd(first))?;
+            Start::Started(pid, start.parse().map_err(|_| odd(first))?)
+        }
+        _ => return Err(odd(first)),
+    };
+    let mut ack = Ack {
+        start,
+        retired: None,
+        trouble: None,
+        left: 0,
+        end: None,
+    };
+    for line in lines {
+        match line.split_once(' ') {
+            Some(("retired", why)) => ack.retired = Some(why.to_owned()),
+            Some(("trouble", why)) => ack.trouble = Some(why.to_owned()),
+            Some(("left", n)) => ack.left = n.parse().map_err(|_| odd(line))?,
+            Some(("end", raw))
+                if ack.end.is_none()
+                    && matches!(ack.start, Start::Started(..) | Start::Uncertain) =>
+            {
+                ack.end = Some(ExitStatus::from_raw(raw.parse().map_err(|_| odd(line))?));
+            }
+            _ => return Err(odd(line)),
+        }
+    }
+    Ok(Some(ack))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_acknowledgement_is_never_written_through_a_link_and_an_odd_one_is_an_error() {
+        let dir = tempfile::tempdir().expect("temp");
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"keep").expect("write");
+        let ack = dir.path().join("a.ack");
+        std::os::unix::fs::symlink(&target, &ack).expect("link");
+        assert!(AckFile::create(&ack).is_err());
+        assert_eq!(std::fs::read(&target).expect("read"), b"keep");
+        let odd = dir.path().join("odd.ack");
+        std::fs::write(&odd, "started 1 2\nsomething else\n").expect("write");
+        assert!(read_ack(&odd, 1).is_err());
+        assert_eq!(read_ack(&dir.path().join("none.ack"), 1), Ok(None));
+        let text = format!(
+            "{}\nready\nstarted 1 2\nretired low\nend 3840\n",
+            owner(&odd, 1)
+        );
+        std::fs::write(&odd, text).expect("write");
+        let read = read_ack(&odd, 1).expect("reads").expect("written");
+        assert_eq!(read.start, Start::Started(1, 2));
+        assert_eq!(read.retired.as_deref(), Some("low"));
+        assert_eq!(read.end.and_then(|s| s.code()), Some(15));
+    }
+}

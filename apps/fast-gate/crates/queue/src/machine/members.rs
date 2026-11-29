@@ -98,7 +98,7 @@ fn signal_one(pid: u32, dir: &Path, sig: Signal) -> Result<bool, String> {
     // Read through the pin: while the pidfd's process lives, the ID is its own.
     let text = match crate::bounded_io::text(Path::new(&format!("/proc/{pid}/cgroup"))) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if crate::machine::procs::vanished(&e) => return Ok(false),
         Err(e) => return Err(format!("the cgroup of process {pid} cannot be read: {e}")),
     };
     let inside = parse::cgroup_path(&text).is_some_and(|rel| cgroup_dir(rel).starts_with(dir));
