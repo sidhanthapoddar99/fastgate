@@ -37,6 +37,10 @@ fn checked(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Re
     paths
         .ensure_covered(unit, &observed.files)
         .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
+    if custom_walk(unit) {
+        let native = invoke::check(unit, &check, &check_argv, &paths.formatter_paths())?;
+        consistent(unit, native, &observed)?;
+    }
     if ctx.mode != Mode::Check {
         observed.findings = write(unit, ctx, argv, &observed.files)?;
     }
@@ -45,6 +49,16 @@ fn checked(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &Paths) -> invoke::Re
         .record(&paths.tree, &observed.files, observed.findings)
         .map_err(|why| invoke::unreadable(unit, why))?;
     Ok(evidence)
+}
+
+/// These options can include files which Git's standard ignore rules keep out of its inventory.
+fn custom_walk(unit: &Unit) -> bool {
+    unit.launcher.iter().skip(1).chain(&unit.args).any(|arg| {
+        matches!(
+            arg.split('=').next(),
+            Some("--ignore-path" | "--with-node-modules")
+        )
+    })
 }
 
 #[derive(Default)]

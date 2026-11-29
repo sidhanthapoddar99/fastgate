@@ -246,3 +246,19 @@ fn tsc_checks_the_files_its_project_selects_instead_of_the_git_candidates() {
     assert_eq!(r.checked(), 1);
     assert!(p.calls().contains("--listFilesOnly"));
 }
+
+#[test]
+fn an_alternative_formatter_ignore_list_cannot_hide_an_eligible_file() {
+    let p = Project::new(Tool::Oxfmt, &[("app/src/a.ts", "let x = 1;\n")]);
+    p.set("rules.ignore", "");
+    std::fs::write(p.root().join("app/src/git-ignored.ts"), "let y = 1;\n").expect("file");
+    p.set("fake.sh", r#"
+if [ "$1" = --version ]; then echo 'Version: 0.80.0'; exit 0; fi
+n=1
+case "$*" in *' src') n=2 ;; esac
+printf 'Checking formatting...\n\nAll matched files use the correct format.\nFinished in 1ms on %s files using 1 threads.\n' "$n"
+"#);
+    let r = p.run(&p.unit(Tool::Oxfmt, &["src"], &["--ignore-path=rules.ignore"]));
+    assert_eq!(r.status(), Status::NotRun);
+    assert_eq!(codes(&r), ["FG9004"]);
+}

@@ -72,6 +72,20 @@ impl Paths {
         Ok(())
     }
 
+    /// The original path declarations in the formatter's own path syntax.
+    pub(super) fn formatter_paths(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .map(|entry| {
+                if entry.normalized.is_empty() {
+                    ".".to_owned()
+                } else {
+                    word(&entry.normalized)
+                }
+            })
+            .collect()
+    }
+
     /// Refuse a tool listing outside every supplied path.
     pub fn includes(&self, unit: &Unit, file: &str) -> bool {
         self.entries.is_empty() || self.entries.iter().any(|entry| entry.matches(unit, file))

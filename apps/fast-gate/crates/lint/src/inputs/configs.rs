@@ -130,7 +130,7 @@ fn named_files(unit: &Unit, root: &Path) -> Vec<PathBuf> {
 fn file_option(tool: Tool, flag: &str) -> bool {
     match tool {
         Tool::Ruff => flag == "--config",
-        Tool::Mypy => flag.len() >= "--config-f".len() && "--config-file".starts_with(flag),
+        Tool::Mypy => flag.len() > 2 && "--config-file".starts_with(flag),
         Tool::Oxlint | Tool::Oxfmt => {
             matches!(flag, "-c" | "--config" | "--ignore-path" | "--tsconfig")
         }
