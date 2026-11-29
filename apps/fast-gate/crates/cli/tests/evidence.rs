@@ -488,3 +488,87 @@ fi"#
         }
     }
 }
+
+#[test]
+fn zero_retries_rejects_an_earlier_stream_attempt() {
+    // The pinned nextest reporter appends the number of attempts to a retried test end.
+    // A matching report row cannot explain a suffixed end with no matching literal start.
+    retry_evidence(
+        "works#2",
+        "ok",
+        0,
+        0,
+        r#"<testcase classname="probe" name="works#2" time="0.01"/>"#,
+        Some("stream"),
+    );
+    retry_evidence(
+        "works#02",
+        "ok",
+        0,
+        0,
+        r#"<testcase classname="probe" name="works#02" time="0.01"/>"#,
+        None,
+    );
+}
+
+#[test]
+fn zero_retries_rejects_a_flaky_failure_in_junit() {
+    retry_evidence(
+        "works",
+        "ok",
+        0,
+        0,
+        r#"<testcase classname="probe" name="works" time="0.01"><flakyFailure/></testcase>"#,
+        Some("JUnit"),
+    );
+}
+
+#[test]
+fn zero_retries_rejects_a_rerun_failure_in_junit() {
+    retry_evidence(
+        "works",
+        "failed",
+        1,
+        100,
+        r#"<testcase classname="probe" name="works" time="0.01"><failure/><rerunFailure/></testcase>"#,
+        Some("JUnit"),
+    );
+}
+
+fn retry_evidence(
+    name: &str,
+    event: &str,
+    failed: u32,
+    exit: u32,
+    testcase: &str,
+    source: Option<&str>,
+) {
+    let passed = 1 - failed;
+    let (home, _tools, path) = with_cargo(&format!(
+        r#"{REPORT_ARGUMENT}
+if [ "$1 $2" = 'nextest run' ]; then
+    printf '%s\n' '{{"type":"suite","event":"started","test_count":1,"nextest":{{"crate":"probe","test_binary":"probe","kind":"lib"}}}}'
+    printf '%s\n' '{{"type":"test","event":"{event}","name":"probe::probe${name}","exec_time":0.01}}'
+    printf '%s\n' '{{"type":"suite","event":"{event}","passed":{passed},"failed":{failed},"ignored":0,"nextest":{{"crate":"probe","test_binary":"probe","kind":"lib"}}}}'
+    printf '%s\n' '<testsuite tests="1">{testcase}</testsuite>' > "$dir/junit.xml"
+    exit {exit}
+fi"#
+    ));
+    let out = fixture::run(
+        &fixture::workspace(),
+        home.path(),
+        &["run", "all", "--json"],
+        &[("PATH", &path)],
+    );
+    let doc = json(&out);
+    if let Some(source) = source {
+        assert_eq!(code(&out), 3, "{doc}");
+        assert!(
+            doc.to_string()
+                .contains(&format!("{source} reports an earlier attempt")),
+            "{doc}"
+        );
+    } else {
+        assert_eq!(code(&out), 0, "{doc}");
+    }
+}

@@ -102,15 +102,25 @@ impl Attempt {
         if let Err(d) = &self.frozen {
             faults.push(d.clone());
         }
-        if !self.ended.killed
-            && matches!(self.ended.exit, Some(0 | TEST_RUN_FAILED))
-            && let Report::Read(rows) = &self.report
-            && let Err(why) = self.stream.reconcile(rows, ctx.run.budget)
-        {
-            faults.push(Diagnostic::error(
-                &code::REPORT_DISAGREES,
-                format!("target `{}`: {why}", ctx.target),
-            ));
+        if let Report::Read(rows) = &self.report {
+            if let Some(row) = rows.iter().find(|row| !row.earlier.is_empty()) {
+                faults.push(Diagnostic::error(
+                    &code::REPORT_DISAGREES,
+                    format!(
+                        "target `{}`: JUnit reports an earlier attempt for test `{}` with retries disabled",
+                        ctx.target, row.id
+                    ),
+                ));
+            }
+            if !self.ended.killed
+                && matches!(self.ended.exit, Some(0 | TEST_RUN_FAILED))
+                && let Err(why) = self.stream.reconcile(rows, ctx.run.budget)
+            {
+                faults.push(Diagnostic::error(
+                    &code::REPORT_DISAGREES,
+                    format!("target `{}`: {why}", ctx.target),
+                ));
+            }
         }
         faults
     }

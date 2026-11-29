@@ -259,6 +259,13 @@ impl Stream {
                 return Line::Event;
             }
         };
+        if reported != Reported::Skipped
+            && earlier_attempt(v, name, self.running.contains_key(name))
+        {
+            self.malformed.push(format!(
+                "stream reports an earlier attempt for test `{name}` with retries disabled"
+            ));
+        }
         if let Some(open) = self.running.get_mut(name) {
             *open -= 1;
             if *open == 0 {
@@ -326,6 +333,20 @@ impl Stream {
         }
         Line::Case(r)
     }
+}
+
+fn earlier_attempt(event: &Value, name: &str, literal_start: bool) -> bool {
+    // The nextest reporter appends #<attempt count> to a retried test's end only.
+    // A literal test name ending in digits can also have an exact, unsuffixed start.
+    let retry_suffix = !literal_start
+        && name
+            .split_once('$')
+            .and_then(|(_, case)| case.rsplit_once('#'))
+            .filter(|(_, count)| !count.starts_with(['0', '+']))
+            .and_then(|(_, count)| count.parse::<u64>().ok())
+            .is_some_and(|count| count > 1);
+    retry_suffix
+        || event.get("reason").and_then(Value::as_str) == Some("flaky test treated as failure")
 }
 
 impl Suite {
