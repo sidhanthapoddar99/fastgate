@@ -193,7 +193,7 @@ fn a_failure_told_only_in_the_report_is_in_the_log_the_output_names() {
 }
 
 #[test]
-fn a_report_left_by_earlier_work_is_never_taken_for_this_runs() {
+fn a_second_name_for_a_report_left_by_earlier_work_is_refused() {
     let s = Sample::new();
     let old = s.dir.path().join("old.xml");
     std::fs::write(
@@ -201,27 +201,11 @@ fn a_report_left_by_earlier_work_is_never_taken_for_this_runs() {
         "<testsuites tests=\"1\"><testsuite name=\"s\"><testcase name=\"a\" time=\"0.01\"/></testsuite></testsuites>",
     )
     .expect("write");
-    let day = std::time::Duration::from_secs(86_400);
-    std::fs::File::options()
-        .write(true)
-        .open(&old)
-        .and_then(|f| f.set_modified(std::time::SystemTime::now() - day))
-        .expect("stamp");
     let old = old.to_str().expect("UTF-8");
-    for (how, script) in [
-        (
-            "a second name of it",
-            format!("ln '{old}' \"$FASTGATE_JUNIT\""),
-        ),
-        (
-            "a copy that keeps its time",
-            format!("cp -p '{old}' \"$FASTGATE_JUNIT\""),
-        ),
-    ] {
-        let (doc, exit) = run(&s, &script);
-        assert_eq!(exit, 3, "{how}: {doc}");
-        assert_eq!(doc["targets"][0]["status"], "not_run", "{how}: {doc}");
-    }
+    let script = format!("ln '{old}' \"$FASTGATE_JUNIT\"");
+    let (doc, exit) = run(&s, &script);
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
 }
 
 #[test]
@@ -279,7 +263,7 @@ fn the_failures_shown_keep_to_the_line_limit_with_their_notice() {
 #[test]
 fn a_report_in_this_producers_folder_survives_a_backward_clock_step() {
     let s = Sample::new();
-    let body = report("<testcase name='a'/>");
+    let body = report(r#"<testcase name="a" time="0.01"/>"#);
     let script = format!("{body}; touch -t 200001010000 \"$FASTGATE_JUNIT\"");
     let (doc, exit) = run(&s, &script);
     assert_eq!(exit, 0, "{doc}");

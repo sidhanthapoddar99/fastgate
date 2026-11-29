@@ -265,7 +265,7 @@ fn metadata_cannot_supply_cases_or_outcomes() {
 
 #[test]
 fn all_junit_attributes_are_validated_even_after_deciding_fields() {
-    let xml = "<testsuite><testcase name='a' time='0' status='passed' result='passed' status='failed'/></testsuite>";
+    let xml = "<testsuite><testcase name='a' classname='s' time='0' status='passed' result='passed' status='failed'/></testsuite>";
     assert!(parse(xml).is_err());
 }
 
