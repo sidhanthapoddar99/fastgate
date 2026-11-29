@@ -238,12 +238,12 @@ fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
     )
 }
 
-/// A step and every part can exchange inputs through this run's own directory.
+/// A step and every part can exchange inputs through private scratch.
 fn run_env(req: &Request<'_>, env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut env = env.clone();
     env.insert(
         "FASTGATE_RUN_DIR".to_owned(),
-        req.dir.path().to_string_lossy().into_owned(),
+        req.scratch.staging().to_string_lossy().into_owned(),
     );
     env
 }

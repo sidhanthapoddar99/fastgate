@@ -169,6 +169,37 @@ command = ["sh", "-c", 'set -- "$FASTGATE_HOME"/runs/*/*; test "$#" = 1 && ln -s
 }
 
 #[test]
+fn shared_stage_is_private_and_removed_after_success_or_failure() {
+    let config_text = r#"
+[target.mix]
+runner = "parts"
+parts = ["use-stage"]
+needs = ["stage"]
+
+[step.stage]
+command = ["sh", "-c", 'printf %s "$FASTGATE_RUN_DIR" > stage-path; printf "fixture input" > "$FASTGATE_RUN_DIR/raw"']
+
+[target.use-stage]
+runner = "command"
+selection = "opt-in"
+command = ["sh", "-c", 'test "$(cat "$FASTGATE_RUN_DIR/raw")" = "fixture input" || exit 2; chmod 000 "$FASTGATE_RUN_DIR"; exit "$FIXTURE_EXIT"']
+"#;
+    for expected in ["0", "1"] {
+        let sample = Sample::new();
+        config(&sample, config_text);
+        let out = sample.run_env(&["run", "mix", "--json"], &[("FIXTURE_EXIT", expected)]);
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(code(&out).to_string(), expected, "{doc}");
+        let stage = fs::read_to_string(sample.dir.path().join("stage-path")).unwrap();
+        let path = std::path::Path::new(&stage);
+        let evidence = doc["run_dir"].as_str().unwrap();
+        assert!(!path.starts_with(evidence), "{path:?} inside {evidence}");
+        assert!(!path.exists(), "{path:?} survived the run");
+        assert!(!std::path::Path::new(evidence).join("raw").exists());
+    }
+}
+
+#[test]
 fn the_same_case_name_in_two_parts_keeps_two_histories() {
     let sample = Sample::new();
     let report = "printf '%s' \"<testsuite name='suite'><testcase classname='suite' name='same' time='0.01'/></testsuite>\" > \"$FASTGATE_JUNIT\"";

@@ -16,6 +16,8 @@ use recovery::{BootId, Recovered, recover};
 const CLAIM: &str = ".fastgate-claim";
 const LOCK: &str = ".lock";
 const ROOT_LOCK: &str = ".sweep-lock";
+// The producer prefix puts shared inputs under the same secure cleanup and recovery walk.
+const STAGING: &str = "producer-stage";
 
 pub struct Scratch {
     path: PathBuf,
@@ -31,6 +33,10 @@ impl Scratch {
         warnings: &mut Vec<Diagnostic>,
     ) -> fast_gate_diag::Result<Self> {
         let scratch = Self::start_with_open(home, &scratch_runtime(), run, warnings, open_run)?;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(scratch.staging())
+            .map_err(cannot)?;
         crate::process::owned::own_scratch(&scratch.path);
         Ok(scratch)
     }
@@ -53,6 +59,11 @@ impl Scratch {
 
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The private directory shared by a run's preparation steps and their consumers.
+    pub fn staging(&self) -> PathBuf {
+        self.path.join(STAGING)
     }
 
     fn start_with_open(
