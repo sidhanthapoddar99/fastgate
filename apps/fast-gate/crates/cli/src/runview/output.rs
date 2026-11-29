@@ -145,8 +145,14 @@ fn target_line(t: &TargetReport, c: Counts) -> String {
         |why| format!("writes unknown ({why})"),
         |used| format!("{} written ({})", bytes(used.bytes), used.source),
     );
+    let placement = t.build_placement.name();
+    let placement_reason = t
+        .build_placement
+        .reason()
+        .map(|why| format!(" ({why})"))
+        .unwrap_or_default();
     format!(
-        "  {:<8} {}  {} case(s){extra}  {:.1}s{peak}  {writes}\n",
+        "  {:<8} {}  {} case(s){extra}  {:.1}s{peak}  {writes}  build {placement}{placement_reason}\n",
         t.status.name(),
         t.name,
         c.selected,
@@ -285,6 +291,8 @@ fn target_json(report: &Report, t: &TargetReport) -> Value {
         "write_bytes": t.writes.ok().map(|used| used.bytes),
         "write_source": t.writes.map_or("unknown", |used| used.source),
         "write_reason": t.writes.err(),
+        "build_placement": t.build_placement.name(),
+        "build_placement_reason": t.build_placement.reason(),
         "log": t.log,
         "cases": counts(report, t),
     });

@@ -47,6 +47,7 @@ pub struct Request<'a> {
     pub machine: &'a dyn Machine,
     pub case_key: &'a dyn Fn(&str) -> Option<String>,
     pub scratch: &'a crate::folder::Scratch,
+    pub build_cache: Result<&'a Path, &'a str>,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,
     /// Stop admitting work after the first failure the runner can verify.
@@ -71,6 +72,7 @@ pub struct TargetReport {
     pub filterable: bool,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
+    pub build_placement: crate::builds::Placement,
     pub writes: Result<fast_gate_process::process::writes::Usage, &'static str>,
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
@@ -430,6 +432,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         filterable: false,
         wall: Duration::ZERO,
         peak_bytes: None,
+        build_placement: crate::builds::Placement::Disk("no workload started".into()),
         writes: Err("no workload started"),
         peak_scope: "none",
         log,

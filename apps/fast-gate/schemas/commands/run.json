@@ -249,6 +249,8 @@
         "write_bytes",
         "write_source",
         "write_reason",
+        "build_placement",
+        "build_placement_reason",
         "log",
         "cases"
       ],
@@ -314,6 +316,14 @@
             "null"
           ],
           "description": "Why the charge is unknown, or null when measured."
+        },
+        "build_placement": {
+          "enum": ["disk", "ram", "ram-build-dir", "mixed"],
+          "description": "Where the target kept its native build outputs."
+        },
+        "build_placement_reason": {
+          "type": ["string", "null"],
+          "description": "Why the outputs used disk or the split build directory."
         },
         "log": {
           "type": "string",

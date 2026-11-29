@@ -4,6 +4,7 @@
 
 use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
+use crate::builds::{self, Placement};
 use crate::cargo_test::CargoTestRunner;
 use crate::command::CommandRunner;
 use crate::contract::{Filter, Listing, RunCtx};
@@ -81,7 +82,8 @@ pub(super) fn run(
 ) -> Leaf {
     let log_name = format!("{}.log", t.name);
     let log = t.dir.path().join(&log_name);
-    let (folder, launcher) = match launcher(req, t, &log_name) {
+    let placement = builds::placement(req.root, t.run, req.build_cache);
+    let (folder, launcher) = match launcher(req, t, &log_name, &placement) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
@@ -132,6 +134,7 @@ pub(super) fn run(
         },
         peak_bytes,
         writes: launcher.writes(),
+        build_placement: placement,
         log,
         parts: Vec::new(),
     };
@@ -192,6 +195,7 @@ fn launcher(
     req: &Request<'_>,
     t: &In<'_>,
     log_name: &str,
+    placement: &Placement,
 ) -> fast_gate_diag::Result<(Folder, Launcher)> {
     let folder = t
         .dir
@@ -201,17 +205,12 @@ fn launcher(
         Some((_, part)) => s.part(t.index, part),
         None => s.target(t.index),
     });
-    let launcher = Launcher::new(
-        req.root,
-        &t.run.wrap,
-        &super::run_env(req, &t.run.env),
-        t.dir,
-        log_name,
-        slice,
-    )?
-    .with_redactor(super::run_redactor(req.config, req.filter))
-    .with_work_check(t.share.work_check())
-    .with_unit_evidence(t.share.hold_unit());
+    let mut env = super::run_env(req, &t.run.env);
+    env.extend(placement.environment());
+    let launcher = Launcher::new(req.root, &t.run.wrap, &env, t.dir, log_name, slice)?
+        .with_redactor(super::run_redactor(req.config, req.filter))
+        .with_work_check(t.share.work_check())
+        .with_unit_evidence(t.share.hold_unit());
     Ok((folder, launcher))
 }
 

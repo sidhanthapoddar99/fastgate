@@ -230,6 +230,7 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         filterable: false,
         wall: Duration::ZERO,
         peak_bytes: None,
+        build_placement: crate::builds::Placement::Disk("no workload started".into()),
         writes: Err("no workload started"),
         peak_scope: "none",
         log: PathBuf::new(),
@@ -259,6 +260,11 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
             Part::Observed(mut leaf) => {
                 if !combined.filter_missed {
                     spare_filter_miss(&mut leaf);
+                }
+                if exit.is_none() {
+                    combined.build_placement = leaf.build_placement.clone();
+                } else if combined.build_placement.name() != leaf.build_placement.name() {
+                    combined.build_placement = crate::builds::Placement::Mixed;
                 }
                 combined.writes = if exit.is_none() {
                     leaf.writes

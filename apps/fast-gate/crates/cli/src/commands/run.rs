@@ -317,6 +317,13 @@ fn targets(
             diags.push(warn(d));
             Default::default()
         });
+    let cache = if matches!(guard, Guard::Required)
+        && targets_use_cargo(&run.loaded.config, &picked.targets)
+    {
+        run.machine.build_cache(run.home.root())
+    } else {
+        Err("this run has no guarded native Cargo target".to_owned())
+    };
     let req = Request {
         root: &run.loaded.root,
         config: &run.loaded.config,
@@ -328,6 +335,10 @@ fn targets(
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
+        build_cache: cache
+            .as_ref()
+            .map(fast_gate_queue::builds::Cache::directory)
+            .map_err(String::as_str),
         threads: u32::MAX,
         guard,
         fail_fast: run.fail_fast,
@@ -341,6 +352,18 @@ fn targets(
         diags.push(warn(d));
     }
     Ok(report)
+}
+
+fn targets_use_cargo(config: &fast_gate_config::Config, names: &[String]) -> bool {
+    names
+        .iter()
+        .filter_map(|name| config.runs.get(name))
+        .any(|run| {
+            if let fast_gate_config::RunKind::Parts(parts) = &run.kind {
+                return targets_use_cargo(config, parts);
+            }
+            fast_gate_run::builds::native(run)
+        })
 }
 
 /// The commit the run tests, read before any target starts, because with the guard off every

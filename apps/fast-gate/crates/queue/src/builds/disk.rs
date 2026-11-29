@@ -9,8 +9,31 @@ use std::path::{Path, PathBuf};
 const MARK: &str = "owner.json";
 pub(super) const PAYLOAD: &str = "target";
 
+pub(super) fn path(store: &Store) -> PathBuf {
+    let uid = rustix::process::geteuid().as_raw();
+    let tmp = Path::new("/tmp");
+    let shared = store
+        .root()
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == ".fastgate-queue");
+    if shared && rx::statfs(tmp).is_ok_and(|fs| fs.f_type == 0x0102_1994) {
+        tmp.join(format!("fastgate-{NAME}-{uid}"))
+    } else {
+        store.root().join(NAME)
+    }
+}
+
 pub(super) fn root(store: &Store) -> io::Result<PathBuf> {
-    let root = store.root().join(NAME);
+    let root = path(store);
+    let parent = root
+        .parent()
+        .ok_or_else(|| io::Error::other("RAM build root has no parent"))?;
+    if rx::statfs(parent)?.f_type != 0x0102_1994 {
+        return Err(io::Error::other(
+            "the RAM build root's parent is not on tmpfs",
+        ));
+    }
     match DirBuilder::new().mode(0o700).create(&root) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}

@@ -39,6 +39,27 @@ impl Reserved {
         Ok(Self { lease, slice })
     }
 
+    pub(super) fn build_cache(
+        &self,
+        home: &Path,
+    ) -> Result<fast_gate_queue::builds::Cache, String> {
+        let global = fast_gate_config::load_global(home).map_err(|faults| {
+            faults.first().map_or_else(
+                || "machine configuration is unreadable".into(),
+                |fault| fault.cause.clone(),
+            )
+        })?;
+        let config = global.global.builds;
+        if config.ram_budget.is_none() {
+            return Err("no machine RAM build budget is set".into());
+        }
+        let machine = fast_gate_queue::machine::probe().map_err(|d| d.cause)?;
+        let budget = config
+            .budget_bytes(machine.memory_total)
+            .ok_or("the machine RAM build budget is zero")?;
+        self.lease.ram_builds(budget)
+    }
+
     pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {
         Ok(self.lease.register_scratch(path)?)
     }
@@ -209,12 +230,13 @@ fn supervised(
         .first()
         .and_then(|name| work.loaded.config.runs.get(name))
         .map_or(fast_gate_config::DEFAULT_TIMEOUT, |run| run.timeout);
-    let Launch::Started(started) = lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
-        cmd.stdout(out);
-        if ctx.json {
-            cmd.stderr(std::process::Stdio::null());
-        }
-    })?
+    let Launch::Started(started) =
+        lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
+            cmd.stdout(out);
+            if ctx.json {
+                cmd.stderr(std::process::Stdio::null());
+            }
+        })?
     else {
         return Err(
             Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
