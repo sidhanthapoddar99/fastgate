@@ -42,6 +42,13 @@ impl<'a> Paths<'a> {
         }
     }
 
+    /// The path as written, for matching changes to a link or an ancestor of a path.
+    pub fn written(&self, key: &Sourced<String>) -> Result<PathBuf, String> {
+        expand(&self.root, self.home, &key.value)
+            .map(|path| by_spelling(&path))
+            .map_err(str::to_owned)
+    }
+
     pub fn literal(&self, key: &Sourced<String>) -> Result<PathBuf, String> {
         let path = expand(&self.root, self.home, &key.value).map_err(str::to_owned)?;
         self.checked_path(&path)

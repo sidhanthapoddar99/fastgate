@@ -276,6 +276,7 @@ slow-timeout = "10m"
             cwd: None,
             kind: RunKind::Nextest(fast_gate_config::Nextest {
                 manifest: manifest.into(),
+                manifest_declared: manifest.into(),
                 packages: Vec::new(),
                 features: Vec::new(),
                 filter: None,

@@ -156,3 +156,68 @@ fn clearing_an_external_include_still_selects_its_consumers() {
     assert_eq!(code(&output), 0, "{run}");
     assert!(root.join("proof").is_file());
 }
+
+#[test]
+fn tracked_inputs_select_their_consumers_even_when_a_rule_ignores_them() {
+    let s = Sample::new();
+    let root = s.dir.path();
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        r#"[target.consumer]
+runner = "command"
+command = ["touch", "proof"]
+selection = "affected"
+needs = ["prepare"]
+[target.rust]
+runner = "nextest"
+manifest = "linked.toml"
+selection = "affected"
+[step.prepare]
+command = ["true"]
+inputs = ["input.txt"]
+[[rule]]
+paths = ["input.txt", "linked.toml", "Cargo*.toml"]
+ignore = true
+"#,
+    )
+    .expect("config");
+    std::fs::write(root.join("input.txt"), "before").expect("step input");
+    for name in ["Cargo.toml", "Cargo2.toml"] {
+        std::fs::write(root.join(name), "[workspace]\n").expect("Cargo input");
+    }
+    let alias = root.join("linked.toml");
+    std::os::unix::fs::symlink("Cargo.toml", &alias).expect("manifest alias");
+    git(
+        root,
+        &[
+            "add",
+            "fast-gate.toml",
+            "input.txt",
+            "linked.toml",
+            "Cargo.toml",
+            "Cargo2.toml",
+        ],
+    );
+    git(root, &["commit", "-qm", "declared tracked inputs"]);
+
+    std::fs::write(root.join("input.txt"), "after").expect("ignored change");
+    let (plan, output) = s.json(&["plan", "--changed", "HEAD"]);
+    assert_eq!(code(&output), 0, "{plan}");
+    assert_eq!(names(&plan), ["consumer"]);
+    let (run, output) = s.json(&["run", "--changed", "HEAD"]);
+    assert_eq!(code(&output), 0, "{run}");
+    assert!(root.join("proof").is_file());
+    std::fs::remove_file(root.join("proof")).expect("run proof fixture");
+    std::fs::write(root.join("input.txt"), "before").expect("restore input fixture");
+
+    std::fs::write(root.join("Cargo.toml"), "[workspace]\n# changed\n").expect("manifest edit");
+    let (plan, output) = s.json(&["plan", "--changed", "HEAD"]);
+    assert_eq!(code(&output), 0, "{plan}");
+    assert_eq!(names(&plan), ["rust"]);
+    std::fs::write(root.join("Cargo.toml"), "[workspace]\n").expect("restore manifest fixture");
+    std::fs::remove_file(&alias).expect("replace alias fixture");
+    std::os::unix::fs::symlink("Cargo2.toml", &alias).expect("repoint the tracked alias");
+    let (plan, output) = s.json(&["plan", "--changed", "HEAD"]);
+    assert_eq!(code(&output), 0, "{plan}");
+    assert_eq!(names(&plan), ["rust"]);
+}

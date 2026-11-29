@@ -17,7 +17,7 @@ pub(crate) fn unverified(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec
             .extend(external.targets.iter().cloned());
     }
     let tracked = repo.tracked().ok();
-    runners(loaded, tracked.as_deref(), &mut inputs);
+    runners(loaded, tracked.as_deref(), changes, &mut inputs);
     if config_unknown(loaded, tracked.as_deref(), changes) {
         inputs
             .entry(loaded.file.display().to_string())
@@ -92,7 +92,7 @@ fn repo_path<'a>(root: &Path, file: &'a Path) -> Option<&'a str> {
     file.strip_prefix(root).ok()?.to_str()
 }
 
-fn runners(loaded: &Loaded, tracked: Option<&[String]>, inputs: &mut Inputs) {
+fn runners(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes, inputs: &mut Inputs) {
     let root = loaded
         .root
         .canonicalize()
@@ -103,7 +103,7 @@ fn runners(loaded: &Loaded, tracked: Option<&[String]>, inputs: &mut Inputs) {
         }
         if let RunKind::Nextest(settings) = &run.kind {
             let path = Path::new(&settings.manifest);
-            if !tracked_input(path, &root, tracked) {
+            if !accounted_for(path, &settings.manifest_declared, &root, tracked, changes) {
                 add(inputs, name, path);
             }
             if let Some(target_dir) = &settings.target_dir {
@@ -117,7 +117,7 @@ fn runners(loaded: &Loaded, tracked: Option<&[String]>, inputs: &mut Inputs) {
         {
             for pattern in &step.inputs {
                 let path = Path::new(&pattern.glob);
-                if !tracked_input(path, &root, tracked) {
+                if !accounted_for(path, &pattern.declared, &root, tracked, changes) {
                     add(inputs, name, path);
                 }
             }
@@ -125,15 +125,41 @@ fn runners(loaded: &Loaded, tracked: Option<&[String]>, inputs: &mut Inputs) {
     }
 }
 
-fn tracked_input(path: &Path, root: &Path, tracked: Option<&[String]>) -> bool {
-    let local = if path.is_absolute() {
-        path.strip_prefix(root).ok()
-    } else {
-        Some(path)
+fn accounted_for(
+    resolved: &Path,
+    declared: &Path,
+    root: &Path,
+    tracked: Option<&[String]>,
+    changes: &Changes,
+) -> bool {
+    let Some(tracked) = tracked else {
+        return false;
     };
-    local.and_then(Path::to_str).is_some_and(|path| {
-        !path.contains(['*', '?', '[', '{']) && tracked.is_some_and(|files| git_tracks(path, files))
-    })
+    let (Some(resolved), Some(declared)) = (relative(root, resolved), relative(root, declared))
+    else {
+        return false;
+    };
+    if resolved.contains(['*', '?', '[', '{']) || !git_tracks(resolved, tracked) {
+        return false;
+    }
+    // Git records a symlink as its own path, including links used as an input directory.
+    let links_known = resolved == declared
+        || Path::new(declared)
+            .ancestors()
+            .filter_map(Path::to_str)
+            .any(|name| git_tracks(name, tracked));
+    links_known
+        && !changes.paths.iter().any(|changed| {
+            Path::new(resolved).starts_with(changed) || Path::new(declared).starts_with(changed)
+        })
+}
+
+fn relative<'a>(root: &Path, path: &'a Path) -> Option<&'a str> {
+    if path.is_absolute() {
+        repo_path(root, path)
+    } else {
+        path.to_str()
+    }
 }
 
 fn external(path: &Path, root: &Path, target: &str, inputs: &mut Inputs) {

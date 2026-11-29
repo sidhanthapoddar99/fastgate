@@ -51,6 +51,7 @@ pub enum RunKind {
 pub struct Nextest {
     /// The `Cargo.toml` to test, relative to the project root.
     pub manifest: String,
+    pub manifest_declared: PathBuf,
     pub packages: Vec<String>,
     pub features: Vec<String>,
     /// A nextest filterset.
@@ -64,12 +65,20 @@ pub struct Nextest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
     pub argv: Vec<String>,
-    pub inputs: Vec<Pattern>,
-    pub outputs: Vec<Pattern>,
+    pub inputs: Vec<StepPath>,
+    pub outputs: Vec<StepPath>,
     pub wrap: Vec<String>,
     pub env: BTreeMap<String, String>,
     /// The step's time limit.
     pub timeout: Duration,
+}
+
+/// One filesystem pattern and the spelling by which Git can see its links change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepPath {
+    pub glob: String,
+    pub declared: PathBuf,
+    pub source: fast_gate_diag::Location,
 }
 
 /// The run of one target. `fast_budget` is `defaults.budget`, which a fast-tier target takes when
@@ -223,12 +232,17 @@ fn nextest_kind(
             None
         })?,
     };
+    let manifest_declared = match &def.manifest {
+        Some(key) => resolved(key, paths.written(key), faults)?,
+        None => PathBuf::from("Cargo.toml"),
+    };
     let target_dir = def
         .target_dir
         .as_ref()
         .and_then(|key| resolved(key, paths.runner_path(key, different_cwd), faults));
     Some(RunKind::Nextest(Nextest {
         manifest,
+        manifest_declared,
         packages: strings(&def.packages),
         features: strings(&def.features),
         filter: def.filter.as_ref().map(|f| f.value.clone()),
@@ -252,12 +266,13 @@ fn step_paths(
     values: &[Sourced<String>],
     what: &str,
     faults: &mut Vec<Diagnostic>,
-) -> Vec<Pattern> {
+) -> Vec<StepPath> {
     let patterns: Vec<_> = values
         .iter()
         .filter_map(|value| {
-            Some(Pattern {
+            Some(StepPath {
                 glob: resolved(value, paths.glob(value), faults)?,
+                declared: resolved(value, paths.written(value), faults)?,
                 source: location(value, faults),
             })
         })
