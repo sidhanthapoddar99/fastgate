@@ -1,0 +1,186 @@
+//! Changed paths and tracked files, read from real git repos in temporary folders.
+
+use fast_gate_git::Repo;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+/// Runs git in `dir` with no user or system config, so the machine's settings cannot change a
+/// fixture, and fails the test when git fails.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn write(dir: &Path, path: &str, text: &str) {
+    let file = dir.join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, text).unwrap();
+}
+
+/// A repo with one commit on `main` holding these files, and HEAD on branch `work`.
+fn repo(files: &[&str]) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q"]);
+    for f in files {
+        write(dir, f, "one\n");
+    }
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", "start"]);
+    git(dir, &["checkout", "-q", "-b", "work"]);
+    tmp
+}
+
+fn commit(dir: &Path) {
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", "change"]);
+}
+
+fn none(_: &str) -> bool {
+    false
+}
+
+#[test]
+fn a_clean_tree_has_no_changed_paths() {
+    let tmp = repo(&["a.txt"]);
+    let changed = Repo::open(tmp.path())
+        .unwrap()
+        .changed("main", none)
+        .unwrap();
+    assert!(changed.paths.is_empty() && changed.outside.is_empty());
+    assert_eq!(changed.base, git(tmp.path(), &["rev-parse", "main"]));
+}
+
+#[test]
+fn a_rename_counts_at_both_ends() {
+    let tmp = repo(&["old/name.txt"]);
+    fs::create_dir_all(tmp.path().join("new")).unwrap();
+    git(tmp.path(), &["mv", "old/name.txt", "new/name.txt"]);
+    commit(tmp.path());
+    let changed = Repo::open(tmp.path())
+        .unwrap()
+        .changed("main", none)
+        .unwrap();
+    assert_eq!(changed.paths, ["new/name.txt", "old/name.txt"]);
+}
+
+#[test]
+fn a_deletion_counts() {
+    let tmp = repo(&["gone.txt", "kept.txt"]);
+    fs::remove_file(tmp.path().join("gone.txt")).unwrap();
+    let changed = Repo::open(tmp.path())
+        .unwrap()
+        .changed("main", none)
+        .unwrap();
+    assert_eq!(changed.paths, ["gone.txt"]);
+}
+
+#[test]
+fn committed_staged_unstaged_and_untracked_changes_all_count() {
+    let tmp = repo(&["c.txt", "s.txt", "u.txt"]);
+    let dir = tmp.path();
+    write(dir, "c.txt", "two\n");
+    commit(dir);
+    write(dir, "s.txt", "two\n");
+    git(dir, &["add", "s.txt"]);
+    write(dir, "u.txt", "two\n");
+    write(dir, "new/file.txt", "new\n");
+    let changed = Repo::open(dir).unwrap().changed("main", none).unwrap();
+    assert_eq!(changed.paths, ["c.txt", "new/file.txt", "s.txt", "u.txt"]);
+}
+
+#[test]
+fn ignored_untracked_files_do_not_count() {
+    let tmp = repo(&[".gitignore"]);
+    let dir = tmp.path();
+    write(dir, ".gitignore", "*.log\n");
+    commit(dir);
+    write(dir, "debug.log", "x\n");
+    write(dir, "Binary/setup.exe", "x\n");
+    write(dir, "keep.txt", "x\n");
+    let changed = Repo::open(dir)
+        .unwrap()
+        .changed("main", |p| p.starts_with("Binary/"))
+        .unwrap();
+    assert_eq!(changed.paths, [".gitignore", "keep.txt"]);
+    assert_eq!(changed.skipped_untracked, 1);
+}
+
+#[test]
+fn a_project_below_the_git_root_sees_its_own_paths_and_the_rest_as_outside() {
+    let tmp = repo(&["top.txt", "sub/proj/in.txt"]);
+    let dir = tmp.path();
+    write(dir, "top.txt", "two\n");
+    write(dir, "sub/proj/in.txt", "two\n");
+    write(dir, "sub/proj/fresh.txt", "x\n");
+    write(dir, "sub/other.txt", "x\n");
+    let r = Repo::open(&dir.join("sub/proj")).unwrap();
+    assert_eq!(r.prefix, "sub/proj/");
+    let changed = r.changed("main", |p| p == "fresh.txt").unwrap();
+    assert_eq!(changed.paths, ["in.txt"]);
+    assert_eq!(changed.outside, ["sub/other.txt", "top.txt"]);
+    assert_eq!(r.tracked().unwrap(), ["in.txt"]);
+}
+
+#[test]
+fn tracked_files_are_listed_relative_to_the_project_root() {
+    let tmp = repo(&["b.txt", "a/x.txt"]);
+    write(tmp.path(), "untracked.txt", "x\n");
+    assert_eq!(
+        Repo::open(tmp.path()).unwrap().tracked().unwrap(),
+        ["a/x.txt", "b.txt"]
+    );
+}
+
+#[test]
+fn an_unknown_ref_is_a_usage_error() {
+    let tmp = repo(&["a.txt"]);
+    let r = Repo::open(tmp.path()).unwrap();
+    for bad in ["no-such-branch", "--output=/tmp/x"] {
+        let d = r.changed(bad, none).unwrap_err();
+        assert_eq!(d.code.id, "FG3002", "{bad}: {d}");
+        assert_eq!(d.exit_code(), 2);
+    }
+}
+
+#[test]
+fn unrelated_histories_have_no_merge_base() {
+    let tmp = repo(&["a.txt"]);
+    let dir = tmp.path();
+    git(dir, &["checkout", "-q", "--orphan", "island"]);
+    commit(dir);
+    let d = Repo::open(dir).unwrap().changed("main", none).unwrap_err();
+    assert_eq!(d.code.id, "FG3003");
+    assert_eq!(d.exit_code(), 2);
+}
+
+#[test]
+fn a_folder_outside_git_is_not_a_repo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = Repo::open(tmp.path()).unwrap_err();
+    assert_eq!(d.code.id, "FG3001", "{d}");
+    assert_eq!(d.exit_code(), 2);
+}

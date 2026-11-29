@@ -1,0 +1,251 @@
+//! A validated model: every glob compiled and every name checked, ready to select from.
+//!
+//! [`Compiled::new`] is the one way to get one, so selection never meets a dangling name or a glob
+//! that was never compiled.
+
+use crate::matcher::{PatternSet, RuleMatcher};
+use crate::model::{DEFAULT_SET, GroupEdges, Model, RuleAction};
+use fast_gate_diag::{Diagnostic, Location, codes};
+use std::collections::BTreeMap;
+
+/// A model whose globs compiled and whose names all refer to something.
+#[derive(Debug, Clone)]
+pub struct Compiled {
+    model: Model,
+    rules: RuleMatcher,
+    /// Each target's `reads`, for the targets that have any.
+    reads: BTreeMap<String, PatternSet>,
+    ignore_untracked: PatternSet,
+}
+
+impl Compiled {
+    /// Validates the model. Every fault is returned, not only the first, so one `check` run shows
+    /// all of them.
+    pub fn new(model: Model) -> Result<Self, Vec<Diagnostic>> {
+        let mut faults = Vec::new();
+        check_names(&model, &mut faults);
+        check_covers(&model, &mut faults);
+        let rules = RuleMatcher::new(&model.rules, &mut faults);
+        let mut reads = BTreeMap::new();
+        for (name, target) in &model.targets {
+            if let Some(set) = PatternSet::new(&target.reads, &mut faults)
+                && !set.is_empty()
+            {
+                reads.insert(name.clone(), set);
+            }
+        }
+        let ignore_untracked = PatternSet::new(&model.ignore_untracked, &mut faults);
+        match (rules, ignore_untracked) {
+            (Some(rules), Some(ignore_untracked)) if faults.is_empty() => Ok(Self {
+                model,
+                rules,
+                reads,
+                ignore_untracked,
+            }),
+            _ => Err(faults),
+        }
+    }
+
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    pub fn rules(&self) -> &RuleMatcher {
+        &self.rules
+    }
+
+    /// The targets whose `reads` match the path, each with the glob that matched.
+    pub fn readers<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> impl Iterator<Item = (&'a str, &'a crate::model::Pattern)> + 'a {
+        self.reads
+            .iter()
+            .filter_map(move |(name, set)| set.first_match(path).map(|p| (name.as_str(), p)))
+    }
+
+    /// True when an untracked path never counts as changed.
+    pub fn ignores_untracked(&self, path: &str) -> bool {
+        self.ignore_untracked.is_match(path)
+    }
+}
+
+/// Every fault in the model: bad globs, names that refer to nothing, clashing names and bad
+/// `covered-by`. Empty when the model is valid. Two `owns` matching one path is found per path, by
+/// selection and by the tree check, because it depends on the paths that exist.
+pub fn validate(model: &Model) -> Vec<Diagnostic> {
+    Compiled::new(model.clone()).err().unwrap_or_default()
+}
+
+/// One name to check, and where it was written.
+struct NameRef<'a> {
+    name: &'a str,
+    at: Location,
+}
+
+fn keyed(at: &Location, key: String) -> Location {
+    at.clone().key(key)
+}
+
+/// Every name the model refers to, with its place.
+fn name_refs(model: &Model) -> Vec<NameRef<'_>> {
+    let mut refs = Vec::new();
+    for rule in &model.rules {
+        if let RuleAction::Owner(name) = &rule.action {
+            refs.push(NameRef {
+                name,
+                at: rule.source.clone(),
+            });
+        }
+    }
+    for (group_name, group) in &model.groups {
+        let (kind, names) = match &group.edges {
+            GroupEdges::Reaches(n) => ("reaches", n),
+            GroupEdges::Selects(n) => ("selects", n),
+        };
+        let at = keyed(&group.source, format!("group.{group_name}.{kind}"));
+        refs.extend(names.iter().map(|name| NameRef {
+            name,
+            at: at.clone(),
+        }));
+    }
+    for (target_name, target) in &model.targets {
+        let at = keyed(&target.source, format!("target.{target_name}.reaches"));
+        refs.extend(target.reaches.iter().map(|name| NameRef {
+            name,
+            at: at.clone(),
+        }));
+    }
+    refs
+}
+
+fn check_names(model: &Model, faults: &mut Vec<Diagnostic>) {
+    for (name, group) in &model.groups {
+        if model.targets.contains_key(name) {
+            faults.push(
+                Diagnostic::error(
+                    &codes::select::NAME_CLASH,
+                    format!("`{name}` is both a target and a group"),
+                )
+                .at(group.source.clone()),
+            );
+        }
+    }
+    if let Some(t) = model.targets.get(DEFAULT_SET) {
+        faults.push(reserved(t.source.clone()));
+    }
+    if let Some(g) = model.groups.get(DEFAULT_SET) {
+        faults.push(reserved(g.source.clone()));
+    }
+    for r in name_refs(model) {
+        let known = r.name == DEFAULT_SET
+            || model.targets.contains_key(r.name)
+            || model.groups.contains_key(r.name);
+        if !known {
+            faults.push(
+                Diagnostic::error(
+                    &codes::select::UNKNOWN_NAME,
+                    format!("`{}` is no target or group", r.name),
+                )
+                .at(r.at)
+                .note(declared(model)),
+            );
+        }
+    }
+}
+
+fn reserved(at: Location) -> Diagnostic {
+    Diagnostic::error(
+        &codes::select::NAME_CLASH,
+        format!("`{DEFAULT_SET}` is reserved for every default target"),
+    )
+    .at(at)
+}
+
+fn declared(model: &Model) -> String {
+    let names: Vec<&str> = model
+        .targets
+        .keys()
+        .chain(model.groups.keys())
+        .map(String::as_str)
+        .collect();
+    format!("declared: {DEFAULT_SET}, {}", names.join(", "))
+}
+
+/// Each `covered-by` names another target, and the covering relation has no loop.
+fn check_covers(model: &Model, faults: &mut Vec<Diagnostic>) {
+    for (name, target) in &model.targets {
+        let at = keyed(&target.source, format!("target.{name}.covered-by"));
+        for by in &target.covered_by {
+            let why = if by == name {
+                Some(format!("`{name}` cannot be covered by itself"))
+            } else if !model.targets.contains_key(by) {
+                Some(format!(
+                    "`{by}` is not a target, so it cannot cover `{name}`"
+                ))
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                faults.push(Diagnostic::error(&codes::select::BAD_COVER, why).at(at.clone()));
+            }
+        }
+    }
+    if let Some(cycle) = cover_cycle(model) {
+        let first = &model.targets[&cycle[0]];
+        faults.push(
+            Diagnostic::error(
+                &codes::select::BAD_COVER,
+                format!("`covered-by` loops: {}", cycle.join(" → ")),
+            )
+            .at(keyed(
+                &first.source,
+                format!("target.{}.covered-by", cycle[0]),
+            )),
+        );
+    }
+}
+
+/// A loop in `covered-by`, as the names around it with the first repeated at the end.
+fn cover_cycle(model: &Model) -> Option<Vec<String>> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mark {
+        Open,
+        Done,
+    }
+    fn visit(
+        model: &Model,
+        name: &str,
+        marks: &mut BTreeMap<String, Mark>,
+        stack: &mut Vec<String>,
+    ) -> Option<Vec<String>> {
+        match marks.get(name) {
+            Some(Mark::Done) => return None,
+            Some(Mark::Open) => {
+                let from = stack.iter().position(|n| n == name).unwrap_or(0);
+                let mut cycle = stack[from..].to_vec();
+                cycle.push(name.to_string());
+                return Some(cycle);
+            }
+            None => {}
+        }
+        marks.insert(name.to_string(), Mark::Open);
+        stack.push(name.to_string());
+        let next = model.targets.get(name).map(|t| t.covered_by.as_slice());
+        for by in next.unwrap_or_default() {
+            if by != name
+                && let Some(c) = visit(model, by, marks, stack)
+            {
+                return Some(c);
+            }
+        }
+        stack.pop();
+        marks.insert(name.to_string(), Mark::Done);
+        None
+    }
+    let mut marks = BTreeMap::new();
+    model
+        .targets
+        .keys()
+        .find_map(|name| visit(model, name, &mut marks, &mut Vec::new()))
+}

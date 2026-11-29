@@ -1,0 +1,133 @@
+//! What a selection returns: the targets to run, the targets covered by them, what happened to each
+//! changed path, and the reason behind every choice.
+
+use crate::model::Pattern;
+
+/// The changed paths selection reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Changes {
+    /// Paths relative to the project root, with `/` between folders.
+    pub paths: Vec<String>,
+    /// Changed paths outside the project root, relative to the git top level. No rule can place
+    /// them, so they count as unowned and run every default target.
+    pub outside: Vec<String>,
+}
+
+/// A rule as a reason names it: its place in the rule list and the glob that matched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleRef {
+    /// The rule's index in the model's rule list, from 0.
+    pub index: usize,
+    /// The glob of the rule that matched, with its own place in the file.
+    pub pattern: Pattern,
+}
+
+/// Why one target is in a plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// The target's `reads` matched the path, whatever the path's owner.
+    Reads { pattern: Pattern },
+    /// The path's owner is the target, or reaches it. `via` is each `reaches` step after the owner,
+    /// ending with the target, so it is empty when the owner is the target itself. `@default` is a
+    /// step of its own.
+    Owner {
+        rule: RuleRef,
+        owner: String,
+        via: Vec<String>,
+    },
+    /// The path's owner, or a group the owner reaches, selects the target directly. `via` is as for
+    /// [`Why::Owner`].
+    Selects {
+        rule: RuleRef,
+        owner: String,
+        via: Vec<String>,
+    },
+    /// The path matched no rule, so every default target runs.
+    Unowned,
+    /// The path is outside the project root, so every default target runs.
+    OutsideRoot,
+    /// Paths changed, but the rules reach no target from them, so the rules are wrong and every
+    /// default target runs.
+    NoTargetReached,
+    /// No change set was given: the full run is every default target.
+    FullRun,
+}
+
+/// One reason: a changed path, when there is one, and why it led here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reason {
+    pub path: Option<String>,
+    pub why: Why,
+}
+
+/// A target in a plan, with every reason that put it there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Planned {
+    pub name: String,
+    pub reasons: Vec<Reason>,
+}
+
+/// A selected target that does not run, because a target it names in `covered-by` runs its work.
+/// It keeps its own reasons, so a later results cache can keep its inputs in the covering target's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Covered {
+    pub target: Planned,
+    pub by: String,
+}
+
+/// What happened to one changed path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fate {
+    /// A rule gave the path an owner.
+    Owned { rule: RuleRef, owner: String },
+    /// A rule ignores the path. A target's `reads` may still select it.
+    Ignored { rule: RuleRef },
+    /// No rule matched the path.
+    Unowned,
+    /// The path is outside the project root.
+    OutsideRoot,
+}
+
+/// One changed path: its fate, and the targets whose `reads` matched it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathTrace {
+    pub path: String,
+    pub fate: Fate,
+    pub readers: Vec<(String, Pattern)>,
+}
+
+/// Which case of the selection produced the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// No change set was given: every default target.
+    FullRun,
+    /// The changes selected these targets.
+    Selected,
+    /// A path matched no rule or sat outside the project root: every default target.
+    Unowned,
+    /// Paths changed but reached no target: every default target.
+    NoTargetReached,
+    /// Every changed path was ignored and no target reads one: nothing to run, and a run passes.
+    AllIgnored,
+    /// No path changed: nothing to run, and a run exits 3, because nothing was checked.
+    NothingChanged,
+}
+
+/// What a run would do, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub outcome: Outcome,
+    /// The targets to run, in name order.
+    pub run: Vec<Planned>,
+    /// Selected targets that do not run, because a covering target runs.
+    pub covered: Vec<Covered>,
+    /// Every changed path, in the order given, with its fate.
+    pub paths: Vec<PathTrace>,
+}
+
+impl Plan {
+    /// The names of the targets to run.
+    pub fn run_names(&self) -> impl Iterator<Item = &str> {
+        self.run.iter().map(|p| p.name.as_str())
+    }
+}

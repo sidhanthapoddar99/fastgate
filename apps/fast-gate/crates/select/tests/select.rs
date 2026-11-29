@@ -1,0 +1,271 @@
+//! Selection, one test per step of the algorithm, on small models built in code.
+
+mod common;
+
+use common::{M, changes, plan, run};
+use fast_gate_select::{Changes, Fate, Outcome, SelectionKind, Why, explain, full, select};
+
+/// The shape of Studio's map in small: docs ignored first, ordered owners, a group that reaches,
+/// a group that selects, a covered target and an opt-in one.
+fn studio_like() -> M {
+    M::new()
+        .owner(&["apps/agent-protocol/README.md"], "agent-protocol")
+        .ignore(&["**/README.md", "**/AGENTS.md"], &[])
+        .ignore(&["**/*.md"], &["apps/**"])
+        .owner(&["Cargo.toml", "Cargo.lock"], "rust-workspace")
+        .owner(&["apps/web/src/layout/**"], "web-editor")
+        .owner(&["apps/web/**"], "web")
+        .owner(&["apps/api/**"], "api")
+        .owner(&["apps/agent-protocol/**"], "agent-protocol")
+        .owner(&["apps/service/**"], "service")
+        .owner(&["scripts/common/**"], "every-suite")
+        .reaches("rust-workspace", &["service", "ctl"])
+        .reaches("agent-protocol", &["service", "web"])
+        .reaches("every-suite", &["@default"])
+        .selects("web-editor", &["web-frontend", "web", "typecheck-only"])
+        .reaches("typecheck-only", &[])
+        .target("web")
+        .reaching("api", &["service-db"])
+        .reaching("service", &["service-db"])
+        .target("service-db")
+        .target_with(
+            "ctl",
+            SelectionKind::Default,
+            &[],
+            &["apps/*/package.json", "docs/ctl.md"],
+            &[],
+        )
+        .target_with("web-frontend", SelectionKind::Affected, &[], &[], &["web"])
+        .target_with("canvas", SelectionKind::OptIn, &[], &[], &[])
+        .reaches("database", &["service", "canvas"])
+        .owner(&["apps/database/**"], "database")
+}
+
+#[test]
+fn an_owner_and_everything_it_reaches_are_selected() {
+    let c = studio_like().compile();
+    let p = plan(&c, &["apps/service/src/lib.rs"]);
+    assert_eq!(p.outcome, Outcome::Selected);
+    assert_eq!(run(&p), ["service", "service-db"]);
+}
+
+#[test]
+fn reaches_are_followed_until_nothing_new_is_added() {
+    let c = studio_like().compile();
+    let p = plan(&c, &["Cargo.lock"]);
+    assert_eq!(run(&p), ["ctl", "service", "service-db"]);
+    let db = &p
+        .run
+        .iter()
+        .find(|t| t.name == "service-db")
+        .unwrap()
+        .reasons[0];
+    match &db.why {
+        Why::Owner { owner, via, rule } => {
+            assert_eq!(owner, "rust-workspace");
+            assert_eq!(via, &["service", "service-db"]);
+            assert_eq!(rule.index, 3);
+            assert_eq!(rule.pattern.glob, "Cargo.lock");
+        }
+        other => panic!("unexpected reason {other:?}"),
+    }
+}
+
+#[test]
+fn the_first_matching_rule_wins() {
+    let c = studio_like().compile();
+    let p = plan(&c, &["apps/agent-protocol/README.md"]);
+    assert_eq!(run(&p), ["service", "service-db", "web"]);
+    let p = plan(&c, &["apps/web/README.md"]);
+    assert_eq!(p.outcome, Outcome::AllIgnored);
+}
+
+#[test]
+fn except_lets_a_path_fall_through_to_a_later_rule() {
+    let c = studio_like().compile();
+    // `**/*.md` except `apps/**`: Markdown in apps/ keeps its owner.
+    let p = plan(&c, &["apps/api/notes.md"]);
+    assert_eq!(run(&p), ["api", "service-db"]);
+    let p = plan(&c, &["docs/guide.md"]);
+    assert_eq!(p.outcome, Outcome::AllIgnored);
+    assert!(p.run.is_empty());
+}
+
+#[test]
+fn reads_select_a_target_even_when_the_path_is_ignored() {
+    let c = studio_like().compile();
+    let p = plan(&c, &["docs/ctl.md"]);
+    assert_eq!(p.outcome, Outcome::Selected);
+    assert_eq!(run(&p), ["ctl"]);
+    assert!(matches!(p.run[0].reasons[0].why, Why::Reads { .. }));
+    let p = plan(&c, &["apps/api/package.json"]);
+    assert_eq!(run(&p), ["api", "ctl", "service-db"]);
+}
+
+#[test]
+fn a_selects_group_picks_targets_without_following_them() {
+    let c = M::new()
+        .owner(&["web/layout/**"], "editor")
+        .selects("editor", &["web"])
+        .reaching("web", &["other"])
+        .target("other")
+        .compile();
+    let p = plan(&c, &["web/layout/a.tsx"]);
+    assert_eq!(run(&p), ["web"]);
+    assert!(
+        matches!(&p.run[0].reasons[0].why, Why::Selects { owner, via, .. } if owner == "editor" && via == &["web"])
+    );
+}
+
+#[test]
+fn a_selects_group_reached_through_reaches_still_picks_directly() {
+    let c = M::new()
+        .owner(&["x/**"], "outer")
+        .reaches("outer", &["inner"])
+        .selects("inner", &["web"])
+        .reaching("web", &["other"])
+        .target("other")
+        .compile();
+    assert_eq!(run(&plan(&c, &["x/a"])), ["web"]);
+}
+
+#[test]
+fn a_covered_target_is_kept_with_its_reasons_but_not_run() {
+    let c = studio_like().compile();
+    let p = plan(&c, &["apps/web/src/layout/nav.tsx"]);
+    assert_eq!(run(&p), ["web"]);
+    assert_eq!(p.covered.len(), 1);
+    assert_eq!(p.covered[0].target.name, "web-frontend");
+    assert_eq!(p.covered[0].by, "web");
+    assert!(!p.covered[0].target.reasons.is_empty());
+}
+
+#[test]
+fn a_cover_counts_only_when_the_covering_target_runs() {
+    let c = M::new()
+        .owner(&["x/**"], "all")
+        .reaches("all", &["a", "b", "c"])
+        .target_with("a", SelectionKind::Default, &[], &[], &["b"])
+        .target_with("b", SelectionKind::Default, &[], &[], &["c"])
+        .target("c")
+        .compile();
+    let p = plan(&c, &["x/1"]);
+    // c runs and covers b; b does not run, so it covers nothing, and a runs.
+    assert_eq!(run(&p), ["a", "c"]);
+    assert_eq!(p.covered[0].target.name, "b");
+}
+
+#[test]
+fn opt_in_targets_are_never_selected_by_changes() {
+    let c = studio_like().compile();
+    let p = plan(&c, &["apps/database/migrations/1.sql"]);
+    assert_eq!(run(&p), ["service", "service-db"]);
+}
+
+#[test]
+fn an_unowned_path_runs_every_default_target() {
+    let c = studio_like().compile();
+    let p = plan(&c, &["apps/service/a.rs", "mystery.txt"]);
+    assert_eq!(p.outcome, Outcome::Unowned);
+    assert_eq!(run(&p), ["api", "ctl", "service", "service-db", "web"]);
+    for t in &p.run {
+        assert_eq!(t.reasons.len(), 1);
+        assert_eq!(t.reasons[0].path.as_deref(), Some("mystery.txt"));
+        assert_eq!(t.reasons[0].why, Why::Unowned);
+    }
+}
+
+#[test]
+fn a_path_outside_the_project_root_runs_every_default_target() {
+    let c = studio_like().compile();
+    let p = select(
+        &c,
+        &Changes {
+            paths: vec!["apps/service/a.rs".into()],
+            outside: vec!["../other/x".into()],
+        },
+    )
+    .unwrap();
+    assert_eq!(p.outcome, Outcome::Unowned);
+    assert_eq!(p.run.len(), 5);
+    assert_eq!(p.run[0].reasons[0].why, Why::OutsideRoot);
+    assert_eq!(p.paths.last().unwrap().fate, Fate::OutsideRoot);
+}
+
+#[test]
+fn every_suite_reaches_every_default_target_through_at_default() {
+    let c = studio_like().compile();
+    let p = plan(&c, &["scripts/common/lib.sh"]);
+    assert_eq!(p.outcome, Outcome::Selected);
+    assert_eq!(run(&p), ["api", "ctl", "service", "service-db", "web"]);
+    let api = &p.run[0].reasons[0].why;
+    assert!(matches!(api, Why::Owner { via, .. } if via == &["@default", "api"]));
+}
+
+#[test]
+fn rules_that_reach_no_target_run_every_default_target() {
+    let c = M::new()
+        .owner(&["x/**"], "nothing")
+        .reaches("nothing", &[])
+        .target("a")
+        .target("b")
+        .compile();
+    let p = plan(&c, &["x/1"]);
+    assert_eq!(p.outcome, Outcome::NoTargetReached);
+    assert_eq!(run(&p), ["a", "b"]);
+    assert_eq!(p.run[0].reasons[0].why, Why::NoTargetReached);
+}
+
+#[test]
+fn no_change_is_an_empty_plan_that_says_so() {
+    let c = studio_like().compile();
+    let p = select(&c, &changes(&[])).unwrap();
+    assert_eq!(p.outcome, Outcome::NothingChanged);
+    assert!(p.run.is_empty() && p.covered.is_empty());
+}
+
+#[test]
+fn the_full_run_is_every_default_target() {
+    let c = studio_like().compile();
+    let p = full(&c);
+    assert_eq!(p.outcome, Outcome::FullRun);
+    assert_eq!(run(&p), ["api", "ctl", "service", "service-db", "web"]);
+}
+
+#[test]
+fn explain_traces_one_path() {
+    let c = studio_like().compile();
+    let p = explain(&c, "apps/api/package.json").unwrap();
+    assert_eq!(p.paths.len(), 1);
+    let t = &p.paths[0];
+    assert!(matches!(&t.fate, Fate::Owned { owner, rule } if owner == "api" && rule.index == 6));
+    assert_eq!(t.readers.len(), 1);
+    assert_eq!(t.readers[0].0, "ctl");
+    assert_eq!(t.readers[0].1.glob, "apps/*/package.json");
+}
+
+#[test]
+fn two_owns_matching_one_path_is_an_error() {
+    let c = M::new()
+        .owns("a", &["src/**"])
+        .owns("b", &["src/b/**"])
+        .target("a")
+        .target("b")
+        .compile();
+    assert_eq!(run(&plan(&c, &["src/a.rs"])), ["a"]);
+    let faults = select(&c, &changes(&["src/b/x.rs"])).unwrap_err();
+    assert_eq!(faults[0].code.id, "FG4005");
+    assert!(faults[0].cause.contains("`a`") && faults[0].cause.contains("`b`"));
+}
+
+#[test]
+fn an_explicit_rule_settles_an_owns_overlap() {
+    let c = M::new()
+        .owner(&["src/b/**"], "b")
+        .owns("a", &["src/**"])
+        .owns("b", &["src/b/**"])
+        .target("a")
+        .target("b")
+        .compile();
+    assert_eq!(run(&plan(&c, &["src/b/x.rs"])), ["b"]);
+}

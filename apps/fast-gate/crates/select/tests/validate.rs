@@ -1,0 +1,111 @@
+//! Model validation and the tree check.
+
+mod common;
+
+use common::M;
+use fast_gate_select::{SelectionKind, check_tree, validate};
+
+fn ids(faults: &[fast_gate_diag::Diagnostic]) -> Vec<&str> {
+    faults.iter().map(|d| d.code.id).collect()
+}
+
+#[test]
+fn a_valid_model_has_no_faults() {
+    let m = M::new().owner(&["a/**"], "a").target("a");
+    assert!(validate(&m.0).is_empty());
+}
+
+#[test]
+fn every_unknown_name_is_reported_with_its_key() {
+    let faults = M::new()
+        .owner(&["a/**"], "nobody")
+        .reaches("g", &["ghost"])
+        .selects("s", &["phantom"])
+        .reaching("t", &["missing"])
+        .faults();
+    assert_eq!(ids(&faults), ["FG4002"; 4]);
+    let keys: Vec<_> = faults
+        .iter()
+        .filter_map(|d| d.location.as_ref()?.key.clone())
+        .collect();
+    assert_eq!(
+        keys,
+        ["group.g.reaches", "group.s.selects", "target.t.reaches"]
+    );
+}
+
+#[test]
+fn at_default_is_a_known_name_but_not_a_declarable_one() {
+    let m = M::new().reaches("all", &["@default"]).target("a");
+    assert!(validate(&m.0).is_empty());
+    let faults = M::new().target("@default").faults();
+    assert_eq!(ids(&faults), ["FG4003"]);
+}
+
+#[test]
+fn a_name_cannot_be_both_a_target_and_a_group() {
+    let faults = M::new().target("x").reaches("x", &[]).faults();
+    assert_eq!(ids(&faults), ["FG4003"]);
+}
+
+#[test]
+fn covered_by_must_name_another_target_without_a_loop() {
+    let faults = M::new()
+        .reaches("g", &[])
+        .target_with("a", SelectionKind::Default, &[], &[], &["g", "a"])
+        .faults();
+    assert_eq!(ids(&faults), ["FG4004", "FG4004"]);
+    let faults = M::new()
+        .target_with("a", SelectionKind::Default, &[], &[], &["b"])
+        .target_with("b", SelectionKind::Default, &[], &[], &["a"])
+        .faults();
+    assert_eq!(ids(&faults), ["FG4004"]);
+    assert!(faults[0].cause.contains("a → b → a"), "{}", faults[0].cause);
+}
+
+#[test]
+fn bad_globs_anywhere_are_reported() {
+    let faults = M::new()
+        .owner_except(&["/abs"], &["x**"], "a")
+        .target_with("a", SelectionKind::Default, &[], &["[z-a]"], &[])
+        .untracked_ignored(&["../up"])
+        .faults();
+    assert_eq!(ids(&faults), ["FG4001"; 4]);
+}
+
+fn tracked(paths: &[&str]) -> Vec<String> {
+    paths.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn the_tree_check_finds_dead_rules_shadowed_rules_and_unowned_files() {
+    let c = M::new()
+        .owner(&["src/**"], "a")
+        .owner(&["src/lib.rs"], "a")
+        .owner(&["gone/**"], "a")
+        .ignore(&["**/*.md"], &[])
+        .target("a")
+        .compile();
+    let found = check_tree(
+        &c,
+        &tracked(&["src/lib.rs", "src/main.rs", "README.md", "Makefile"]),
+    );
+    assert_eq!(ids(&found), ["FG4011", "FG4010", "FG4012"]);
+    assert!(found.iter().all(|d| d.exit_code() == 0), "only warnings");
+    assert!(found[0].notes[0].contains("src/lib.rs"));
+    assert!(found[2].cause.contains("Makefile"));
+}
+
+#[test]
+fn the_tree_check_reports_an_owns_overlap_once_as_an_error() {
+    let c = M::new()
+        .owns("a", &["src/**"])
+        .owns("b", &["src/b/**"])
+        .target("a")
+        .target("b")
+        .compile();
+    let found = check_tree(&c, &tracked(&["src/a.rs", "src/b/1.rs", "src/b/2.rs"]));
+    assert_eq!(ids(&found), ["FG4005", "FG4011"]);
+    assert!(found[0].cause.contains("2 tracked file"));
+    assert_eq!(found[0].exit_code(), 2);
+}

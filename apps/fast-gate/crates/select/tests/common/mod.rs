@@ -1,0 +1,151 @@
+//! A small builder for selection models, so each test states only the rules it is about.
+#![allow(dead_code)]
+
+use fast_gate_diag::Location;
+use fast_gate_select::model::Group;
+use fast_gate_select::{
+    Changes, Compiled, GroupEdges, Model, Pattern, Plan, Rule, RuleAction, RuleOrigin,
+    SelectionKind, Target,
+};
+
+pub fn pat(glob: &str) -> Pattern {
+    Pattern {
+        glob: glob.into(),
+        source: Location::file("fast-gate.toml"),
+    }
+}
+
+#[derive(Default)]
+pub struct M(pub Model);
+
+impl M {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn rule(mut self, globs: &[&str], except: &[&str], action: RuleAction) -> Self {
+        let line = u32::try_from(self.0.rules.len()).unwrap_or(0) + 1;
+        self.0.rules.push(Rule {
+            paths: globs.iter().map(|g| pat(g)).collect(),
+            except: except.iter().map(|g| pat(g)).collect(),
+            action,
+            origin: RuleOrigin::Explicit,
+            source: Location::file("fast-gate.toml").at(line, 1),
+        });
+        self
+    }
+
+    pub fn owner(self, globs: &[&str], owner: &str) -> Self {
+        self.rule(globs, &[], RuleAction::Owner(owner.into()))
+    }
+
+    pub fn owner_except(self, globs: &[&str], except: &[&str], owner: &str) -> Self {
+        self.rule(globs, except, RuleAction::Owner(owner.into()))
+    }
+
+    pub fn ignore(self, globs: &[&str], except: &[&str]) -> Self {
+        self.rule(globs, except, RuleAction::Ignore)
+    }
+
+    pub fn owns(mut self, target: &str, globs: &[&str]) -> Self {
+        self.0.rules.push(Rule {
+            paths: globs.iter().map(|g| pat(g)).collect(),
+            except: Vec::new(),
+            action: RuleAction::Owner(target.into()),
+            origin: RuleOrigin::Owns {
+                target: target.into(),
+            },
+            source: Location::file("fast-gate.toml"),
+        });
+        self
+    }
+
+    pub fn target(self, name: &str) -> Self {
+        self.target_with(name, SelectionKind::Default, &[], &[], &[])
+    }
+
+    pub fn target_with(
+        mut self,
+        name: &str,
+        selection: SelectionKind,
+        reaches: &[&str],
+        reads: &[&str],
+        covered_by: &[&str],
+    ) -> Self {
+        self.0.targets.insert(
+            name.into(),
+            Target {
+                rung: Default::default(),
+                selection,
+                tier: Default::default(),
+                reaches: reaches.iter().map(|s| s.to_string()).collect(),
+                reads: reads.iter().map(|g| pat(g)).collect(),
+                covered_by: covered_by.iter().map(|s| s.to_string()).collect(),
+                description: None,
+                source: Location::file("fast-gate.toml"),
+            },
+        );
+        self
+    }
+
+    pub fn reaching(self, name: &str, reaches: &[&str]) -> Self {
+        self.target_with(name, SelectionKind::Default, reaches, &[], &[])
+    }
+
+    fn group(mut self, name: &str, edges: GroupEdges) -> Self {
+        self.0.groups.insert(
+            name.into(),
+            Group {
+                edges,
+                description: None,
+                source: Location::file("fast-gate.toml"),
+            },
+        );
+        self
+    }
+
+    pub fn reaches(self, name: &str, names: &[&str]) -> Self {
+        self.group(
+            name,
+            GroupEdges::Reaches(names.iter().map(|s| s.to_string()).collect()),
+        )
+    }
+
+    pub fn selects(self, name: &str, names: &[&str]) -> Self {
+        self.group(
+            name,
+            GroupEdges::Selects(names.iter().map(|s| s.to_string()).collect()),
+        )
+    }
+
+    pub fn untracked_ignored(mut self, globs: &[&str]) -> Self {
+        self.0.ignore_untracked = globs.iter().map(|g| pat(g)).collect();
+        self
+    }
+
+    pub fn compile(self) -> Compiled {
+        match Compiled::new(self.0) {
+            Ok(c) => c,
+            Err(faults) => panic!("the model is invalid: {faults:#?}"),
+        }
+    }
+
+    pub fn faults(self) -> Vec<fast_gate_diag::Diagnostic> {
+        Compiled::new(self.0).expect_err("the model should be invalid")
+    }
+}
+
+pub fn changes(paths: &[&str]) -> Changes {
+    Changes {
+        paths: paths.iter().map(|s| s.to_string()).collect(),
+        outside: Vec::new(),
+    }
+}
+
+pub fn plan(c: &Compiled, paths: &[&str]) -> Plan {
+    fast_gate_select::select(c, &changes(paths)).expect("selection succeeds")
+}
+
+pub fn run(plan: &Plan) -> Vec<&str> {
+    plan.run_names().collect()
+}

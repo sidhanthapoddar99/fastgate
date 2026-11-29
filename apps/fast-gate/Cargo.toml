@@ -27,7 +27,9 @@ all = { level = "warn", priority = -1 }
 [workspace.dependencies]
 clap = "4.6.10"
 fast-gate-diag = { path = "crates/diag" }
+globset = "0.4.22"
 serde = { version = "1.0.229", features = ["derive"] }
+tempfile = "3.27.0"
 
 # Dev and test builds (the test profile inherits dev): line numbers for this workspace's own crates,
 # so a panic or a backtrace still names the file and line, and no debug info for dependencies. Each
