@@ -1,0 +1,178 @@
+//! The keys of one `[target.<name>]` and one `[step.<name>]`: what a check runs, how it is guarded
+//! and timed, and the steps it needs first.
+
+use crate::de::Sourced;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// One check fast-gate can run.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+#[schemars(extend(
+    "required" = ["runner"],
+    "allOf" = [
+        {"if": {"properties": {"runner": {"const": "command"}}}, "then": {"required": ["command"]}},
+    ]
+))]
+pub struct TargetDef {
+    /// The gate rung this target belongs to.
+    #[serde(default)]
+    pub rung: Rung,
+    /// How the target runs.
+    pub runner: Runner,
+    /// For `runner = "command"`: the program and its arguments, run from the project root.
+    /// Required for that runner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
+    pub command: Option<Sourced<Vec<String>>>,
+    /// For `runner = "command"`: a JUnit XML file the command writes, relative to the project
+    /// root, for one result per test case. Without it the command is one case.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub junit: Option<Sourced<String>>,
+    /// For `runner = "nextest"`: the `Cargo.toml` of the workspace or package to test, relative to
+    /// the project root. Defaults to `Cargo.toml`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<Sourced<String>>,
+    /// For `runner = "nextest"`: the packages to test, as `cargo -p` takes them. Empty means what
+    /// Cargo tests by default for the manifest.
+    #[serde(default)]
+    pub packages: Vec<Sourced<String>>,
+    /// For `runner = "nextest"`: Cargo features to turn on.
+    #[serde(default)]
+    pub features: Vec<Sourced<String>>,
+    /// For `runner = "nextest"`: a nextest filterset that picks this target's cases, such as
+    /// `not test(/slow/)`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub filter: Option<Sourced<String>>,
+    /// For `runner = "nextest"`: whether cases marked `#[ignore]` run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_ignored: Option<RunIgnored>,
+    /// For `runner = "nextest"`: Cargo's build folder, relative to the project root. Defaults to
+    /// what Cargo picks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_dir: Option<Sourced<String>>,
+    /// A command prefix every child of this target runs under, such as a memory guard:
+    /// `["scripts/common/memory-scope.sh", "--"]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
+    pub wrap: Option<Sourced<Vec<String>>>,
+    /// Variables set for every child of this target.
+    #[serde(default)]
+    pub env: BTreeMap<String, Sourced<String>>,
+    /// The time budget of one test case. Defaults to `defaults.budget` in the fast tier; a
+    /// heavy-tier target sets its own. A case over its budget fails.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = crate::build::duration::PATTERN), length(min = 1))]
+    pub budget: Option<Sourced<String>>,
+    /// Steps, by name, that run before this target, once per run.
+    #[serde(default)]
+    pub needs: Vec<Sourced<String>>,
+    /// Which runs include this target.
+    #[serde(default)]
+    pub selection: Selection,
+    /// The tier this target runs in. Defaults to `defaults.tier`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier: Option<Tier>,
+    /// Globs of paths this target owns. Each target's `owns` becomes a rule after every
+    /// `[[rule]]`; a path that two targets' `owns` match is an error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub owns: Option<Sourced<Vec<Sourced<String>>>>,
+    /// Targets or groups this target's own changes reach, followed until nothing new is added.
+    #[serde(default)]
+    pub reaches: Vec<Sourced<String>>,
+    /// Globs of paths that select this target whatever their owner, even when a rule ignores them.
+    #[serde(default)]
+    pub reads: Vec<Sourced<String>>,
+    /// Targets that run this one's work too. When one of them is selected, this one is not run.
+    #[serde(default)]
+    pub covered_by: Vec<Sourced<String>>,
+    /// What the target checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// A step several targets share, such as staging a build their tests read. It runs from the
+/// project root, at most once per run, before the first target that needs it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+#[schemars(extend("required" = ["command"]))]
+pub struct StepDef {
+    /// The program and its arguments.
+    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
+    pub command: Sourced<Vec<String>>,
+    /// Globs, relative to the project root, of the files the step reads.
+    #[serde(default)]
+    pub inputs: Vec<Sourced<String>>,
+    /// Globs, relative to the project root, of the files the step writes.
+    #[serde(default)]
+    pub outputs: Vec<Sourced<String>>,
+    /// A command prefix the step runs under, as a target's `wrap`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
+    pub wrap: Option<Sourced<Vec<String>>>,
+    /// Variables set for the step.
+    #[serde(default)]
+    pub env: BTreeMap<String, Sourced<String>>,
+    /// What the step does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// The gate rung a target belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Rung {
+    Lint,
+    Format,
+    Typecheck,
+    #[default]
+    Test,
+}
+
+/// How a target runs. Each runner arrives with the stage that builds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Runner {
+    /// Runs `command` and judges it by its exit code, or by the JUnit file it writes.
+    Command,
+    /// Runs Rust tests with `cargo nextest`, one result per test case.
+    Nextest,
+}
+
+/// Which cases marked `#[ignore]` a nextest target runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunIgnored {
+    /// Only cases not marked `#[ignore]`.
+    #[default]
+    Default,
+    /// Only cases marked `#[ignore]`.
+    Only,
+    /// Both.
+    All,
+}
+
+/// Which runs include a target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Selection {
+    /// In the full run, and selected by changes.
+    #[default]
+    Default,
+    /// Selected by changes, but not part of the full run.
+    Affected,
+    /// Only by name: never selected by changes, never in the full run.
+    OptIn,
+}
+
+/// The tier a target runs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tier {
+    #[default]
+    Fast,
+    Heavy,
+}

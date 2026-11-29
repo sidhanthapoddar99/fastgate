@@ -73,8 +73,8 @@ impl Area {
             Self::Store => "fast-gate-home",
             Self::Cache => "fast-gate-cache",
             Self::Queue => "fast-gate-sched",
-            Self::Runs => "fast-gate-runner",
-            Self::Tools => "fast-gate-runner",
+            Self::Runs => "fast-gate-run",
+            Self::Tools => "fast-gate-run",
             Self::Db => "fast-gate-db",
         }
     }

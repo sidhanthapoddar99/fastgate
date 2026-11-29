@@ -1,7 +1,7 @@
 //! Loading whole project configs from disk: finding the file, the model it builds, and the
 //! file, line and key of every fault.
 
-use fast_gate_config::{Find, LoadOptions, Loaded, Run};
+use fast_gate_config::{Find, LoadOptions, Loaded, RunKind};
 use fast_gate_diag::Diagnostic;
 use fast_gate_select::{GroupEdges, Name, RuleAction, RuleOrigin, SelectionKind, Tier};
 use std::path::{Path, PathBuf};
@@ -63,12 +63,23 @@ fn the_sample_with_every_key_loads_its_options() {
     assert_eq!(c.project_id.as_deref(), Some("sample"));
     assert_eq!(c.budget, Duration::from_secs(30));
     assert_eq!(c.model.ignore_untracked.len(), 2);
+    let api = &c.runs["platform-api"];
     assert_eq!(
-        c.runs["platform-api"],
-        Run::Command {
-            argv: vec!["./ctl".into(), "test".into(), "platform-api".into()]
+        api.kind,
+        RunKind::Command {
+            argv: vec!["./ctl".into(), "test".into(), "platform-api".into()],
+            junit: Some("logs/platform-api/junit.xml".into()),
         }
     );
+    assert_eq!(api.budget, Some(Duration::from_secs(120)));
+    assert_eq!(api.needs, ["stage-registry"]);
+    assert_eq!(api.wrap, ["scripts/common/memory-scope.sh", "--"]);
+    let RunKind::Nextest(n) = &c.runs["gateway-crates"].kind else {
+        panic!("gateway-crates is a nextest target");
+    };
+    assert_eq!(n.manifest, "apps/agent-gateway/Cargo.toml");
+    assert_eq!(c.runs["gateway-crates"].budget, Some(Duration::from_secs(30)));
+    assert_eq!(c.steps["stage-registry"].argv[0], "bun");
 }
 
 #[test]

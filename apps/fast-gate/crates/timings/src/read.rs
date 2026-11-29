@@ -1,0 +1,179 @@
+//! Reading the history: one target's run times, and each of its cases' times, for one project.
+
+use super::{CaseStats, Stats};
+use fast_gate_home::{Area, Home, Reader, store::MIGRATIONS};
+use rusqlite::Connection;
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+/// The schema step that created the timing tables.
+const TIMINGS_SCHEMA: u32 = 2;
+
+/// The home's store open for reading, or `None` when it holds no timings yet: no store file, or a
+/// store an older build set up before the timing tables existed. A store that cannot be read is
+/// an error.
+pub fn open_reader(home: &Home) -> fast_gate_diag::Result<Option<Reader>> {
+    let path = home.path(Area::Store);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let reader = Reader::open(&path, MIGRATIONS)?;
+    Ok((reader.schema()?.written >= TIMINGS_SCHEMA).then_some(reader))
+}
+
+/// The wall time of the target's runs that ended `passed` or `failed`, newest first, summarised.
+pub fn target_stats(
+    reader: &Reader,
+    project: &str,
+    target: &str,
+) -> fast_gate_diag::Result<Option<Stats>> {
+    let times = query(
+        reader,
+        "SELECT t.wall_ns FROM target_run t JOIN run r ON r.id = t.run_id
+         WHERE r.project = ?1 AND t.target = ?2 AND t.status IN ('passed', 'failed')
+         ORDER BY r.started_ms DESC, r.id DESC",
+        &[project, target],
+        |row| Ok(nanos(row.get(0)?)),
+    )?;
+    Ok(Stats::of(&times))
+}
+
+/// Every case of the project, or of one target, with its history, slowest newest time first.
+pub fn case_stats(
+    reader: &Reader,
+    project: &str,
+    target: Option<&str>,
+) -> fast_gate_diag::Result<Vec<CaseStats>> {
+    let rows = query(
+        reader,
+        "SELECT c.target, c.case_id, c.status, c.duration_ns FROM case_run c
+         JOIN run r ON r.id = c.run_id
+         WHERE r.project = ?1 AND (?2 = '' OR c.target = ?2)
+         ORDER BY r.started_ms DESC, r.id DESC, c.attempt DESC",
+        &[project, target.unwrap_or("")],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+            ))
+        },
+    )?;
+    let mut by_case: BTreeMap<(String, String), (String, Vec<Duration>)> = BTreeMap::new();
+    for (t, case, status, ns) in rows {
+        let entry = by_case
+            .entry((t, case))
+            .or_insert_with(|| (status, Vec::new()));
+        entry.1.extend(ns.map(nanos));
+    }
+    let mut all: Vec<CaseStats> = by_case
+        .into_iter()
+        .filter_map(|((target, case_id), (last_status, times))| {
+            Some(CaseStats {
+                target,
+                case_id,
+                stats: Stats::of(&times)?,
+                last_status,
+            })
+        })
+        .collect();
+    all.sort_by(|a, b| b.stats.last_ms.total_cmp(&a.stats.last_ms));
+    Ok(all)
+}
+
+fn query<T>(
+    reader: &Reader,
+    sql: &str,
+    args: &[&str],
+    map: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> fast_gate_diag::Result<Vec<T>> {
+    let conn: &Connection = reader.connection();
+    let run = || -> rusqlite::Result<Vec<T>> {
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args), map)?;
+        rows.collect()
+    };
+    run().map_err(|e| {
+        Box::new(fast_gate_diag::Diagnostic::error(
+            &fast_gate_diag::codes::home::STORE_OPEN,
+            format!("reading timings from the store failed: {e}"),
+        ))
+    })
+}
+
+fn nanos(ns: i64) -> Duration {
+    Duration::from_nanos(u64::try_from(ns).unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CaseRow, RunRow, TargetRow, record};
+    use fast_gate_home::Store;
+
+    fn run(id: &str, at: i64) -> RunRow {
+        RunRow {
+            id: id.into(),
+            project: "p".into(),
+            started_ms: at,
+            commit: None,
+            worktree: "/w".into(),
+            width: 4,
+            load_max: None,
+            over_full: false,
+            fast_gate: "0".into(),
+        }
+    }
+
+    fn target(secs: u64) -> TargetRow {
+        TargetRow {
+            target: "t".into(),
+            status: "passed".into(),
+            wall: Duration::from_secs(secs),
+            tool: None,
+            peak_bytes: None,
+            peak_scope: None,
+            log: None,
+        }
+    }
+
+    fn case(id: &str, ms: u64) -> CaseRow {
+        CaseRow {
+            target: "t".into(),
+            case_id: id.into(),
+            attempt: 1,
+            status: "passed".into(),
+            duration: Some(Duration::from_millis(ms)),
+            cpu: None,
+            peak_bytes: None,
+        }
+    }
+
+    #[test]
+    fn a_run_is_written_read_back_and_pruned() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("store.sqlite");
+        let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
+        for (i, secs) in [5u64, 7, 6].into_iter().enumerate() {
+            let at = i64::try_from(i).expect("small");
+            let cases = [case("slow", 100 * secs), case("fast", 1)];
+            record(&mut store, &run(&format!("r{i}"), at), &[target(secs)], &cases, 2)
+                .expect("record");
+        }
+        let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+        let st = target_stats(&reader, "p", "t").expect("stats").expect("some");
+        assert_eq!(st.runs, 2, "pruned to the last two runs");
+        assert_eq!(st.last_ms, 6000.0);
+        assert_eq!(st.previous_ms, Some(7000.0));
+        let cases = case_stats(&reader, "p", Some("t")).expect("cases");
+        assert_eq!(cases[0].case_id, "slow", "slowest first");
+        assert_eq!(cases[0].stats.runs, 2);
+        let runs: i64 = reader
+            .connection()
+            .query_row("SELECT count(*) FROM run", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(runs, 2, "a run with no target left is dropped");
+        assert!(target_stats(&reader, "other", "t").expect("ok").is_none());
+    }
+}

@@ -15,7 +15,8 @@ pub mod load;
 pub mod tree;
 pub mod view;
 
-pub use build::resolve::{Config, Run};
+pub use build::resolve::Config;
+pub use build::runs::{Nextest, Run, RunKind, Step};
 pub use keys::options::{CONFIG_ENV, FlagValue, OPTIONS, OptionDef};
 pub use keys::{global, options, project};
 pub use load::process::env_vars;

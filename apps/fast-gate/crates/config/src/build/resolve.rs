@@ -5,7 +5,7 @@
 
 use super::names::check_name;
 use super::rules::{explicit_rule, owns_rule, patterns};
-use super::values::command_fault;
+use super::runs::{Run, Step, check_needs, run_of, step_of};
 use crate::build::duration;
 use crate::de::Sourced;
 use crate::keys::project::{self, ProjectFile, TargetDef};
@@ -28,13 +28,8 @@ pub struct Config {
     pub model: Model,
     /// What each target runs, by target name.
     pub runs: BTreeMap<String, Run>,
-}
-
-/// What one target runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Run {
-    /// A program and its arguments, run from the project root.
-    Command { argv: Vec<String> },
+    /// The steps targets share, by name.
+    pub steps: BTreeMap<String, Step>,
 }
 
 /// Builds the config, or every fault found on the way.
@@ -60,11 +55,18 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
     let mut runs = BTreeMap::new();
     for (name, target) in &file.target {
         check_name(name, target, "target", &mut faults);
-        runs.extend(run_of(target, &mut faults).map(|run| (name.clone(), run)));
         model.rules.extend(owns_rule(name, target, &mut faults));
         let t = target_of(target, tier, &mut faults);
+        let heavy = t.tier == Tier::Heavy;
+        runs.extend(run_of(target, heavy, budget, &mut faults).map(|run| (name.clone(), run)));
         model.targets.insert(name.clone(), t);
     }
+    let mut steps = BTreeMap::new();
+    for (name, step) in &file.step {
+        check_name(name, step, "step", &mut faults);
+        steps.extend(step_of(name, step, &mut faults).map(|s| (name.clone(), s)));
+    }
+    check_needs(&file.target, &file.step, &mut faults);
     if !faults.is_empty() {
         return Err(faults);
     }
@@ -74,6 +76,7 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
         budget,
         model,
         runs,
+        steps,
     })
 }
 
@@ -131,33 +134,6 @@ fn group_of(group: &Sourced<project::GroupDef>, faults: &mut Vec<Diagnostic>) ->
         description: def.description.clone(),
         source: location(group, faults),
     })
-}
-
-fn run_of(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Option<Run> {
-    match target.value.runner {
-        project::Runner::Command => match &target.value.command {
-            None => {
-                let mut d = target.diagnostic(
-                    &codes::config::MISSING_KEY,
-                    "`command` is required when `runner = \"command\"`",
-                );
-                if let Some(loc) = &mut d.location {
-                    loc.key = Some(format!("{}.command", target.key));
-                }
-                faults.push(d);
-                None
-            }
-            Some(argv) => match command_fault(argv) {
-                Some(d) => {
-                    faults.push(d);
-                    None
-                }
-                None => Some(Run::Command {
-                    argv: argv.value.clone(),
-                }),
-            },
-        },
-    }
 }
 
 fn target_of(

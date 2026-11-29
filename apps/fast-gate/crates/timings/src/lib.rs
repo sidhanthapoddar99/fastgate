@@ -1,0 +1,86 @@
+//! The time of every run, target and test case, kept in the home's store, so budgets, slowest-first
+//! order, `plan` and `times` read one history.
+//!
+//! A run writes its rows in one batch with [`record`], which also prunes each target to its last
+//! [`KEEP_RUNS`] runs. Readers ask for one target's history with [`target_stats`] and for its cases
+//! with [`case_stats`]; a store that holds no timings yet gives an empty history, never an error.
+
+mod read;
+mod stats;
+mod write;
+
+pub use read::{case_stats, open_reader, target_stats};
+pub use stats::{Stats, percentile};
+pub use write::{KEEP_RUNS, record};
+
+use serde::Serialize;
+use std::time::Duration;
+
+/// One run of `fast-gate run`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunRow {
+    /// Unique per run, such as `20261129T083000-4f2a`.
+    pub id: String,
+    /// The project ID the run belongs to.
+    pub project: String,
+    /// When the run started, in milliseconds since the Unix epoch.
+    pub started_ms: i64,
+    /// The commit checked out, when git could say.
+    pub commit: Option<String>,
+    /// The worktree's root folder.
+    pub worktree: String,
+    /// How many test processes ran at once.
+    pub width: u32,
+    /// The highest load average the run saw, per CPU.
+    pub load_max: Option<f64>,
+    /// Whether the machine was over-full at some point in the run.
+    pub over_full: bool,
+    /// fast-gate's version.
+    pub fast_gate: String,
+}
+
+/// One target in a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetRow {
+    pub target: String,
+    /// `passed`, `failed`, `not_run` or `no_tests`.
+    pub status: String,
+    /// The target's wall time, from prepare to the end of its run.
+    pub wall: Duration,
+    /// The runner's tool and version, such as `cargo-nextest 0.9.152`.
+    pub tool: Option<String>,
+    /// The peak memory of the target's process tree, in bytes, when a cgroup measured it.
+    pub peak_bytes: Option<u64>,
+    /// What the peak covers, such as `cgroup scope` or `none`.
+    pub peak_scope: Option<String>,
+    /// The target's log file.
+    pub log: Option<String>,
+}
+
+/// One attempt of one test case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaseRow {
+    pub target: String,
+    pub case_id: String,
+    /// 1 for the first attempt.
+    pub attempt: u32,
+    /// `passed`, `failed`, `not_run` or `unjudged`.
+    pub status: String,
+    /// The case's own time, when it ran.
+    pub duration: Option<Duration>,
+    /// The case's CPU time, when the runner reports it.
+    pub cpu: Option<Duration>,
+    /// The case's peak memory, when the runner reports it.
+    pub peak_bytes: Option<u64>,
+}
+
+/// One case's history, newest run first.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CaseStats {
+    pub target: String,
+    pub case_id: String,
+    #[serde(flatten)]
+    pub stats: Stats,
+    /// The status of the newest attempt.
+    pub last_status: String,
+}

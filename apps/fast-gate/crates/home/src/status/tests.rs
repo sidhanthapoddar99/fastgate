@@ -1,5 +1,6 @@
 use super::*;
 use crate::layout::{Area, VERSION_FILE};
+use crate::store::MIGRATIONS;
 use crate::{Home, Store};
 
 fn located(path: PathBuf) -> Located {
@@ -49,7 +50,10 @@ fn status_creates_nothing_and_reads_the_store_schema() {
     let s = status(&l).expect("status");
     assert_eq!(listing(home.root()), before, "status changed the home");
     assert_eq!(s.store.state, StoreState::Ready);
-    assert_eq!(s.store.schema.map(|x| x.written), Some(1));
+    assert_eq!(
+        s.store.schema.map(|x| x.written),
+        MIGRATIONS.last().map(|m| m.version)
+    );
     assert!(s.findings.is_empty(), "{:?}", s.findings);
 }
 

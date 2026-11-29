@@ -1,0 +1,117 @@
+//! Writing a run's times in one batch, and pruning each target's history to its last runs.
+
+use super::{CaseRow, RunRow, TargetRow};
+use fast_gate_home::Store;
+use rusqlite::{Transaction, params};
+use std::time::Duration;
+
+/// How many runs of each target the store keeps. Older runs of that target, and their cases, are
+/// dropped by the batch that writes a newer one.
+pub const KEEP_RUNS: usize = 50;
+
+/// Writes one run, its targets and its cases in one transaction, then prunes each target it ran to
+/// its last `keep` runs. A run row with no target left is dropped too.
+pub fn record(
+    store: &mut Store,
+    run: &RunRow,
+    targets: &[TargetRow],
+    cases: &[CaseRow],
+    keep: usize,
+) -> fast_gate_diag::Result<()> {
+    store.batch(|tx| {
+        insert_run(tx, run)?;
+        for t in targets {
+            insert_target(tx, &run.id, t)?;
+        }
+        for c in cases {
+            insert_case(tx, &run.id, c)?;
+        }
+        for t in targets {
+            prune(tx, &run.project, &t.target, keep)?;
+        }
+        tx.execute(
+            "DELETE FROM run WHERE project = ?1 AND id NOT IN (SELECT run_id FROM target_run)",
+            [&run.project],
+        )?;
+        Ok(())
+    })
+}
+
+fn insert_run(tx: &Transaction<'_>, run: &RunRow) -> rusqlite::Result<usize> {
+    tx.execute(
+        "INSERT INTO run (id, project, started_ms, commit_id, worktree, width, load_max, over_full, fast_gate)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            run.id,
+            run.project,
+            run.started_ms,
+            run.commit,
+            run.worktree,
+            run.width,
+            run.load_max,
+            run.over_full,
+            run.fast_gate,
+        ],
+    )
+}
+
+fn insert_target(tx: &Transaction<'_>, run_id: &str, t: &TargetRow) -> rusqlite::Result<usize> {
+    tx.execute(
+        "INSERT INTO target_run (run_id, target, status, wall_ns, tool, peak_bytes, peak_scope, log)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            run_id,
+            t.target,
+            t.status,
+            nanos(t.wall),
+            t.tool,
+            t.peak_bytes.map(clamp),
+            t.peak_scope,
+            t.log,
+        ],
+    )
+}
+
+fn insert_case(tx: &Transaction<'_>, run_id: &str, c: &CaseRow) -> rusqlite::Result<usize> {
+    tx.execute(
+        "INSERT OR REPLACE INTO case_run
+           (run_id, target, case_id, attempt, status, duration_ns, cpu_ns, peak_bytes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            run_id,
+            c.target,
+            c.case_id,
+            c.attempt,
+            c.status,
+            c.duration.map(nanos),
+            c.cpu.map(nanos),
+            c.peak_bytes.map(clamp),
+        ],
+    )
+}
+
+/// Drops the target's rows from every run of the project but its newest `keep`.
+fn prune(tx: &Transaction<'_>, project: &str, target: &str, keep: usize) -> rusqlite::Result<()> {
+    let old = "SELECT t.run_id FROM target_run t JOIN run r ON r.id = t.run_id
+               WHERE r.project = ?1 AND t.target = ?2
+               ORDER BY r.started_ms DESC, r.id DESC LIMIT -1 OFFSET ?3";
+    let keep = i64::try_from(keep).unwrap_or(i64::MAX);
+    tx.execute(
+        &format!("DELETE FROM case_run WHERE target = ?2 AND run_id IN ({old})"),
+        params![project, target, keep],
+    )?;
+    tx.execute(
+        &format!("DELETE FROM target_run WHERE target = ?2 AND run_id IN ({old})"),
+        params![project, target, keep],
+    )?;
+    Ok(())
+}
+
+/// A duration in whole nanoseconds, capped at what SQLite's integer holds.
+pub(crate) fn nanos(d: Duration) -> i64 {
+    i64::try_from(d.as_nanos()).unwrap_or(i64::MAX)
+}
+
+fn clamp(bytes: u64) -> i64 {
+    i64::try_from(bytes).unwrap_or(i64::MAX)
+}

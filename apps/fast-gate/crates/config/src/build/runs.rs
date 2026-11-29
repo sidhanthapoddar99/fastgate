@@ -1,0 +1,267 @@
+//! What each target runs and each step does: the runner's own keys, the guard prefix, the
+//! variables, the budget of one case and the steps it needs. A key that belongs to another runner
+//! is an error, because a key that is read by nothing is a setting that silently does nothing.
+
+use super::duration;
+use super::resolve::location;
+use super::rules::patterns;
+use super::values::command_fault;
+use crate::de::Sourced;
+use crate::keys::target::{self, Runner, StepDef, TargetDef};
+use fast_gate_diag::{Diagnostic, codes};
+use fast_gate_select::Pattern;
+use fast_gate_select::matcher::PatternSet;
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+/// What one target runs, and how.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub kind: RunKind,
+    /// A prefix every child runs under, such as a memory guard. Empty for none.
+    pub wrap: Vec<String>,
+    /// Variables set for every child.
+    pub env: BTreeMap<String, String>,
+    /// The budget of one case. `None` only for a command with no JUnit file and no `budget` of its
+    /// own, which is one case with no time limit.
+    pub budget: Option<Duration>,
+    /// The steps that run first, by name.
+    pub needs: Vec<String>,
+}
+
+/// The runner and its own settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunKind {
+    /// A program and its arguments, run from the project root, with the JUnit file it writes.
+    Command {
+        argv: Vec<String>,
+        junit: Option<String>,
+    },
+    /// `cargo nextest` over one Cargo manifest.
+    Nextest(Nextest),
+}
+
+/// A nextest target's settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nextest {
+    /// The `Cargo.toml` to test, relative to the project root.
+    pub manifest: String,
+    pub packages: Vec<String>,
+    pub features: Vec<String>,
+    /// A nextest filterset.
+    pub filter: Option<String>,
+    pub run_ignored: target::RunIgnored,
+    /// Cargo's build folder, relative to the project root.
+    pub target_dir: Option<String>,
+}
+
+/// A step several targets share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub argv: Vec<String>,
+    pub inputs: Vec<Pattern>,
+    pub outputs: Vec<Pattern>,
+    pub wrap: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+/// The run of one target. `fast_budget` is `defaults.budget`, which a fast-tier target takes when
+/// it sets no budget of its own.
+pub(super) fn run_of(
+    target: &Sourced<TargetDef>,
+    heavy: bool,
+    fast_budget: Duration,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<Run> {
+    let def = &target.value;
+    let before = faults.len();
+    foreign_keys(target, faults);
+    let kind = match def.runner {
+        Runner::Command => command_kind(target, faults),
+        Runner::Nextest => Some(nextest_kind(def)),
+    };
+    let per_case = !matches!(&kind, Some(RunKind::Command { junit: None, .. }));
+    let budget = budget_of(target, heavy, per_case, fast_budget, faults);
+    let wrap = wrap_of(def.wrap.as_ref(), faults);
+    let run = Run {
+        kind: kind?,
+        wrap,
+        env: values(&def.env),
+        budget,
+        needs: def.needs.iter().map(|n| n.value.clone()).collect(),
+    };
+    (faults.len() == before).then_some(run)
+}
+
+/// Every step, checked: a command with a program, and inputs and outputs that are valid globs.
+pub(super) fn step_of(
+    name: &str,
+    step: &Sourced<StepDef>,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<Step> {
+    let def = &step.value;
+    let before = faults.len();
+    faults.extend(command_fault(&def.command));
+    let inputs = patterns(&def.inputs, faults);
+    let outputs = patterns(&def.outputs, faults);
+    let _ = PatternSet::new(&inputs, &format!("the `inputs` of step `{name}`"), faults);
+    let _ = PatternSet::new(&outputs, &format!("the `outputs` of step `{name}`"), faults);
+    let wrap = wrap_of(def.wrap.as_ref(), faults);
+    let _ = location(step, faults);
+    let made = Step {
+        argv: def.command.value.clone(),
+        inputs,
+        outputs,
+        wrap,
+        env: values(&def.env),
+    };
+    (faults.len() == before).then_some(made)
+}
+
+/// An error for each `needs` entry that names no step.
+pub(super) fn check_needs(
+    targets: &BTreeMap<String, Sourced<TargetDef>>,
+    steps: &BTreeMap<String, Sourced<StepDef>>,
+    faults: &mut Vec<Diagnostic>,
+) {
+    for need in targets.values().flat_map(|t| &t.value.needs) {
+        if !steps.contains_key(&need.value) {
+            let declared: Vec<&str> = steps.keys().map(String::as_str).collect();
+            let list = if declared.is_empty() {
+                "none is declared".to_owned()
+            } else {
+                format!("declared: {}", declared.join(", "))
+            };
+            faults.push(need.diagnostic(
+                &codes::run::UNKNOWN_STEP,
+                format!("`{}` names no `[step.<name>]`; {list}", need.value),
+            ));
+        }
+    }
+}
+
+fn values(env: &BTreeMap<String, Sourced<String>>) -> BTreeMap<String, String> {
+    env.iter().map(|(k, v)| (k.clone(), v.value.clone())).collect()
+}
+
+fn wrap_of(wrap: Option<&Sourced<Vec<String>>>, faults: &mut Vec<Diagnostic>) -> Vec<String> {
+    let Some(wrap) = wrap else {
+        return Vec::new();
+    };
+    if wrap.value.is_empty() || wrap.value[0].is_empty() {
+        faults.push(wrap.diagnostic(
+            &codes::config::BAD_VALUE,
+            "the prefix is empty; give the program and its arguments, or leave `wrap` out",
+        ));
+    }
+    wrap.value.clone()
+}
+
+fn command_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Option<RunKind> {
+    let def = &target.value;
+    let Some(argv) = &def.command else {
+        let mut d = target.diagnostic(
+            &codes::config::MISSING_KEY,
+            "`command` is required when `runner = \"command\"`",
+        );
+        if let Some(loc) = &mut d.location {
+            loc.key = Some(format!("{}.command", target.key));
+        }
+        faults.push(d);
+        return None;
+    };
+    if let Some(d) = command_fault(argv) {
+        faults.push(d);
+        return None;
+    }
+    Some(RunKind::Command {
+        argv: argv.value.clone(),
+        junit: def.junit.as_ref().map(|j| j.value.clone()),
+    })
+}
+
+fn nextest_kind(def: &TargetDef) -> RunKind {
+    let strings = |list: &[Sourced<String>]| list.iter().map(|s| s.value.clone()).collect();
+    RunKind::Nextest(Nextest {
+        manifest: def
+            .manifest
+            .as_ref()
+            .map_or_else(|| "Cargo.toml".to_owned(), |m| m.value.clone()),
+        packages: strings(&def.packages),
+        features: strings(&def.features),
+        filter: def.filter.as_ref().map(|f| f.value.clone()),
+        run_ignored: def.run_ignored.unwrap_or_default(),
+        target_dir: def.target_dir.as_ref().map(|t| t.value.clone()),
+    })
+}
+
+/// The case budget: the target's own, else `defaults.budget` for a fast-tier target whose runner
+/// reports cases. A heavy target that reports cases must set its own, because the fast budget
+/// would fail it and no other number is written down.
+fn budget_of(
+    target: &Sourced<TargetDef>,
+    heavy: bool,
+    per_case: bool,
+    fast_budget: Duration,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<Duration> {
+    if let Some(b) = &target.value.budget {
+        return match duration::parse(&b.value) {
+            Ok(d) => Some(d),
+            Err(_) => {
+                faults.extend(duration::fault(&b.value, &b.source, &b.key));
+                None
+            }
+        };
+    }
+    if !per_case {
+        return None;
+    }
+    if heavy {
+        let mut d = target.diagnostic(
+            &codes::run::HEAVY_WITHOUT_BUDGET,
+            "a heavy-tier target needs its own `budget`",
+        );
+        if let Some(loc) = &mut d.location {
+            loc.key = Some(format!("{}.budget", target.key));
+        }
+        faults.push(d);
+        return None;
+    }
+    Some(fast_budget)
+}
+
+/// An error for each key set on a target whose runner does not read it.
+fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
+    let def = &target.value;
+    let (runner, set): (&str, Vec<(&str, bool)>) = match def.runner {
+        Runner::Command => (
+            "command",
+            vec![
+                ("manifest", def.manifest.is_some()),
+                ("packages", !def.packages.is_empty()),
+                ("features", !def.features.is_empty()),
+                ("filter", def.filter.is_some()),
+                ("run-ignored", def.run_ignored.is_some()),
+                ("target-dir", def.target_dir.is_some()),
+            ],
+        ),
+        Runner::Nextest => (
+            "nextest",
+            vec![
+                ("command", def.command.is_some()),
+                ("junit", def.junit.is_some()),
+            ],
+        ),
+    };
+    for (key, _) in set.into_iter().filter(|(_, is_set)| *is_set) {
+        let mut d = target.diagnostic(
+            &codes::run::FOREIGN_KEY,
+            format!("`{key}` is not read by `runner = \"{runner}\"`; remove it or change the runner"),
+        );
+        if let Some(loc) = &mut d.location {
+            loc.key = Some(format!("{}.{key}", target.key));
+        }
+        faults.push(d);
+    }
+}
