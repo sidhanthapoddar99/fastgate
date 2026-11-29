@@ -72,23 +72,42 @@ fn a_bad_value_from_a_variable_names_the_variable() {
 }
 
 #[test]
-fn the_global_config_takes_only_its_own_sections() {
-    let s = Setup::new(
-        &[("fast-gate.toml", TARGET)],
-        &[("config.toml", "[cache]\nmax-size = \"10G\"\n")],
-    );
-    let err = s.load(&[], &[]).expect_err("unknown section");
-    assert_eq!(err[0].code.id, "FG2010");
-    assert_eq!(
-        err[0].location.as_ref().and_then(|l| l.key.as_deref()),
-        Some("cache")
-    );
+fn a_key_the_global_config_does_not_know_is_a_warning_and_a_project_key_an_error() {
+    let global = "[cache]\nmax-size = \"10G\"\n[reserve]\nnew-knob = 1\n[defaults]\nlater = true\n";
+    let s = Setup::new(&[("fast-gate.toml", TARGET)], &[("config.toml", global)]);
+    let l = s.load(&[], &[]).expect("an older version still loads");
+    let keys: Vec<&str> = l
+        .warnings
+        .iter()
+        .filter(|w| w.code.id == "FG2010")
+        .filter_map(|w| w.location.as_ref().and_then(|l| l.key.as_deref()))
+        .collect();
+    assert_eq!(keys, ["cache", "defaults.later", "reserve.new-knob"]);
     assert!(
-        err[0]
-            .location
-            .as_ref()
-            .is_some_and(|l| l.file.is_absolute())
+        l.warnings
+            .iter()
+            .all(|w| w.location.as_ref().is_some_and(|l| l.file.is_absolute()))
     );
+    let global = fast_gate_config::load_global(s.home.path()).expect("loads");
+    assert_eq!(global.warnings.len(), 3, "{:?}", global.warnings);
+    let project = format!("[cache]\nmax-size = \"10G\"\n{TARGET}");
+    std::fs::write(s.project.path().join("fast-gate.toml"), project).expect("write");
+    let err = s.load(&[], &[]).expect_err("a project file stays strict");
+    assert_eq!(err[0].code.id, "FG2010");
+}
+
+#[test]
+fn a_quoted_key_the_global_config_does_not_know_is_left_out_whole() {
+    let global = "[reserve]\n\"new.knob\" = 1\n\"odd key\" = { inner = 2 }\n";
+    let s = Setup::new(&[("fast-gate.toml", TARGET)], &[("config.toml", global)]);
+    let l = s.load(&[], &[]).expect("an older version still loads");
+    let keys: Vec<&str> = l
+        .warnings
+        .iter()
+        .filter(|w| w.code.id == "FG2010")
+        .filter_map(|w| w.location.as_ref().and_then(|l| l.key.as_deref()))
+        .collect();
+    assert_eq!(keys, ["reserve.\"new.knob\"", "reserve.\"odd key\""]);
 }
 
 #[cfg(unix)]

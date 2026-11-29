@@ -1,0 +1,360 @@
+//! The pure core of the queue: given the machine, the budget, the running leases and the waiting
+//! tickets, which waiters start now and why each other one waits.
+//!
+//! Every waiting process runs [`plan`] on the same files under the admission lock, and starts only
+//! when the plan grants its own ticket, so the queue keeps one order with no daemon to hold it.
+
+mod order;
+mod room;
+mod walk;
+
+pub use order::starved;
+pub use room::PRESSURE_STOP;
+
+use crate::machine::Machine;
+use crate::machine::cgroup::CgroupMemory;
+use crate::model::{Ask, Budget, Cap, Class, Lease, Registration, RunId, Ticket};
+use room::Room;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use walk::{Walk, spent_under};
+
+/// A lease that is alive, with what its cgroup measures now when it names one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Live {
+    pub lease: Lease,
+    pub memory_now: Option<u64>,
+    /// The CPU time its cgroup has used so far, in microseconds.
+    pub cpu_usec: Option<u64>,
+    /// The CPU it kept busy over the sampling window, in threads; `None` when it has no cgroup or
+    /// was not sampled twice, and then its grant stands in for it.
+    pub cpu_threads: Option<f64>,
+    /// How long ago it was granted.
+    pub age_ms: u64,
+    /// The cgroup folder of its slice, when it has one.
+    pub slice: Option<PathBuf>,
+}
+
+impl Live {
+    /// What the lease counts for in fast-gate's ledger: its grant, or more if it uses more.
+    pub fn charged(&self) -> u64 {
+        self.lease.grant.memory.max(self.memory_now.unwrap_or(0))
+    }
+}
+
+/// A waiting ticket, the hold on it if there is one, the limits of its bounds as read now, and its
+/// project's last grant.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waiter {
+    pub ticket: Ticket,
+    pub held: Option<HoldBy>,
+    pub bounds: Vec<Bound>,
+    /// When its project last got a grant here, 0 for never: of two projects with as many runs
+    /// going, the one served longer ago goes first.
+    pub served_ms: u64,
+}
+
+/// One cgroup that limits a waiter's memory, as read for this plan: its limit and use, or why it
+/// could not be read. A bound that is gone is left out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bound {
+    pub dir: PathBuf,
+    pub read: Result<CgroupMemory, String>,
+}
+
+/// What a hold names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HoldBy {
+    Run,
+    Project,
+}
+
+/// Why a run waits.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Reason {
+    /// `fast-gate queue hold` holds it, or its project.
+    Held {
+        by: HoldBy,
+    },
+    /// Memory pressure is at or above [`PRESSURE_STOP`].
+    Pressure {
+        full10: f64,
+    },
+    Threads {
+        need: u32,
+        free: u32,
+    },
+    Memory {
+        need: u64,
+        free: u64,
+    },
+    /// Available memory, less grants not taken up yet, would fall below the floor.
+    Floor {
+        available: u64,
+        floor: u64,
+        need: u64,
+    },
+    /// A cgroup above the process that asked leaves less room than it needs, counting the runs
+    /// already granted under it.
+    Cgroup {
+        need: u64,
+        room: u64,
+    },
+    /// A cgroup above the process that asked could not be read, so its room is unknown.
+    Unprobed {
+        why: String,
+    },
+    /// Its project's share leaves fewer threads than it needs.
+    ShareThreads {
+        need: u32,
+        free: u32,
+    },
+    /// Its project's share leaves less memory than it needs.
+    ShareMemory {
+        need: u64,
+        free: u64,
+    },
+    Slot {
+        name: String,
+        need: u32,
+        free: u32,
+    },
+    Lock {
+        name: String,
+    },
+    /// A run that asked earlier waits for the same lock in a mode that conflicts, and nothing
+    /// passes it on that lock.
+    BehindLock {
+        name: String,
+        run: RunId,
+    },
+    /// An earlier run has waited past the bound for room every run shares, and nothing passes it
+    /// outside the edit lane, nor takes a slot or lock it asks for.
+    BehindStarved {
+        run: RunId,
+    },
+    /// A landing gate waits for room every run shares, and nothing passes it outside the edit
+    /// lane, nor takes a slot or lock it asks for.
+    BehindLanding {
+        run: RunId,
+    },
+    /// It runs alone, and other runs hold leases.
+    RunsAlone,
+    /// A run that runs alone holds a lease, and nothing starts beside it.
+    BehindAlone {
+        run: RunId,
+    },
+    /// A live lease cannot be read, so the room it holds is unknown and nothing starts.
+    Damaged {
+        run: String,
+    },
+    /// The run's process has not checked the queue for a while: it is stopped or stuck. It keeps
+    /// its place, and the plan keeps no room for it until it checks again.
+    Stalled,
+}
+
+/// What the plan says about one waiter.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "verdict", rename_all = "kebab-case")]
+pub enum Verdict {
+    Granted {
+        threads: u32,
+        memory: u64,
+    },
+    /// `place` counts from 1 among the runs that are not held; a held run's place is 0.
+    Waits {
+        reason: Reason,
+        place: usize,
+    },
+}
+
+/// The plan: each waiter's verdict, in the order they were considered, held runs last.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Plan {
+    pub entries: Vec<(RunId, Verdict)>,
+}
+
+impl Plan {
+    pub fn verdict(&self, run: &RunId) -> Option<&Verdict> {
+        self.entries.iter().find(|(r, _)| r == run).map(|(_, v)| v)
+    }
+
+    /// Makes every run that would start wait for `reason` instead, keeping its place.
+    pub fn wait_all(&mut self, reason: &Reason) {
+        let mut place = 0;
+        for (_, v) in &mut self.entries {
+            match v {
+                Verdict::Granted { .. } => {
+                    place += 1;
+                    *v = Verdict::Waits {
+                        reason: reason.clone(),
+                        place,
+                    };
+                }
+                Verdict::Waits { place: p, .. } if *p > 0 => {
+                    place += 1;
+                    *p = place;
+                }
+                Verdict::Waits { .. } => {}
+            }
+        }
+    }
+}
+
+/// How many runs each project has running.
+fn per_project(leases: &[Live]) -> BTreeMap<&str, usize> {
+    let mut running: BTreeMap<&str, usize> = BTreeMap::new();
+    for l in leases {
+        *running
+            .entry(l.lease.ticket.who.project.as_str())
+            .or_default() += 1;
+    }
+    running
+}
+
+fn nested_claim(ticket: &Ticket) -> bool {
+    ticket.parent.is_some() && ticket.ask.claims_only()
+}
+
+/// The plan for these waiters on this machine now.
+pub fn plan(
+    budget: &Budget,
+    machine: &Machine,
+    leases: &[Live],
+    waiters: &[Waiter],
+    now_ms: u64,
+) -> Plan {
+    let order = order::order(
+        waiters,
+        &per_project(leases),
+        now_ms,
+        budget.starve_after_ms,
+    );
+    let room = Room::new(budget, machine, leases);
+    let mut kept: Vec<_> = leases.iter().filter_map(|l| l.lease.kept).collect();
+    let mut claims: BTreeMap<Registration, Vec<Ask>> = BTreeMap::new();
+    let spent = spent_under(leases, waiters);
+    let mut walk = Walk {
+        room,
+        ahead: None,
+        spent,
+        claims: walk::claims(waiters),
+    };
+    let (mut entries, mut held) = (Vec::new(), Vec::new());
+    let mut place = 0;
+    for (position, &i) in order.iter().enumerate() {
+        let w = &waiters[i];
+        if let Some(by) = w.held {
+            let reason = Reason::Held { by };
+            held.push((w.ticket.run.clone(), Verdict::Waits { reason, place: 0 }));
+            continue;
+        }
+        place += 1;
+        let policy = w.ticket.policy;
+        let candidate = policy
+            .map_or(*budget, |p| p.budget(machine))
+            .strictest(&kept);
+        walk.room.set_budget(candidate);
+        let mut adjusted;
+        let w = match w
+            .ticket
+            .parent
+            .as_ref()
+            .and_then(|parent| claims.get(parent))
+        {
+            Some(previous) => {
+                adjusted = w.clone();
+                let ask =
+                    crate::admit::uncovered(&previous.iter().collect::<Vec<_>>(), &w.ticket.ask, 0);
+                match ask {
+                    Ok(ask) => adjusted.ticket.ask = ask,
+                    Err(e) => {
+                        let reason = Reason::Unprobed { why: e.to_string() };
+                        entries.push((w.ticket.run.clone(), Verdict::Waits { reason, place }));
+                        continue;
+                    }
+                }
+                &adjusted
+            }
+            None => w,
+        };
+        let starved = order::starved(&w.ticket, now_ms, candidate.starve_after_ms);
+        let edits = order[position..]
+            .iter()
+            .map(|&index| &waiters[index])
+            .filter(|edit| edit.held.is_none() && edit.ticket.who.class == Class::Edit)
+            .map(|edit| {
+                let policy = edit.ticket.policy.map_or(*budget, |p| p.budget(machine));
+                (edit, policy.strictest(&kept))
+            });
+        walk.share_edit_lane(w, starved, edits);
+        let verdict = walk.decide(w, starved, place);
+        if matches!(verdict, Verdict::Granted { .. })
+            && !w.ticket.ask.claims_only()
+            && let Some(p) = policy
+        {
+            kept.push(p.kept);
+        }
+        if matches!(verdict, Verdict::Granted { .. })
+            && let Some(parent) = &w.ticket.parent
+        {
+            claims
+                .entry(parent.clone())
+                .or_default()
+                .push(w.ticket.ask.clone());
+        }
+        entries.push((w.ticket.run.clone(), verdict));
+    }
+    entries.append(&mut held);
+    Plan { entries }
+}
+
+/// The most threads and memory a run of `class` under `cap` could ever be granted here, with
+/// nothing else running.
+pub fn most(budget: &Budget, machine: &Machine, class: Class, cap: Cap) -> (u32, u64) {
+    let (mut threads, mut memory) = (budget.threads, budget.memory);
+    if class == Class::Suite {
+        threads = threads.saturating_sub(budget.lane_threads);
+        memory = memory.saturating_sub(budget.lane_memory);
+    }
+    threads = cap.threads.map_or(threads, |c| c.min(threads));
+    memory = cap.memory.map_or(memory, |c| c.min(memory));
+    let kept = budget.floor.max(budget.reserve_memory);
+    (
+        threads,
+        memory.min(machine.memory_total.saturating_sub(kept)),
+    )
+}
+
+/// Why `t` could never start on this machine, whatever else runs, or `None` when it can.
+pub fn never_fits(budget: &Budget, machine: &Machine, t: &Ticket) -> Option<String> {
+    let ask = &t.ask;
+    let (threads, memory) = most(budget, machine, t.who.class, t.cap);
+    if ask.threads_min > threads {
+        return Some(format!(
+            "it needs at least {} threads, and fast-gate may hold at most {threads} for it",
+            ask.threads_min
+        ));
+    }
+    if ask.memory > memory {
+        return Some(format!(
+            "it needs {}, and fast-gate may hold at most {} for it",
+            crate::bytes(ask.memory),
+            crate::bytes(memory)
+        ));
+    }
+    let slot = ask
+        .slots
+        .iter()
+        .find(|(_, s)| s.taken(ask.threads_min) > s.capacity);
+    slot.map(|(name, s)| {
+        let need = s.taken(ask.threads_min);
+        format!("it needs {need} of `{name}`, which has {}", s.capacity)
+    })
+}
+
+#[cfg(test)]
+mod tests;

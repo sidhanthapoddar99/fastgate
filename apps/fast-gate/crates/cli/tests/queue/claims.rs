@@ -1,0 +1,150 @@
+//! Connections claimed inside `queue exec`, and processes a command leaves behind.
+
+use crate::common::{code, stderr};
+use crate::*;
+use serde_json::Value;
+use std::time::Duration;
+
+/// Not a test: the command a run in `connections_claimed_inside_queue_exec_…` runs. Inside the run's
+/// lease it claims 2 connections per thread of the pool `pg-test`, which holds 4, without waiting.
+/// It exits 0 once it holds them, 3 when it would wait, and with `FGQ_CLAIM=stay` holds them until
+/// it is ended.
+#[test]
+fn claim_helper() {
+    use fast_gate_queue::{Ask, Cap, Class, Priority, Request, RunId, Wait};
+    let Some(mode) = std::env::var_os("FGQ_CLAIM") else {
+        return;
+    };
+    let home = std::path::PathBuf::from(std::env::var_os("FASTGATE_HOME").expect("a home"));
+    let queue = helper_queue(&home);
+    let ask = Ask {
+        threads_min: 1,
+        threads_max: 1,
+        memory: 1,
+        slots: Default::default(),
+        locks: Default::default(),
+        alone: false,
+    };
+    let request = Request {
+        run: RunId::generate(),
+        project: "p".into(),
+        worktree: home.clone(),
+        target: "db".into(),
+        class: Class::Edit,
+        priority: Priority::Normal,
+        ask: ask.connections("pg-test", 2, 4).expect("a pool"),
+        cap: Cap::default(),
+    };
+    let code = match queue.admit(request, Wait::No, &mut |_| {}) {
+        Ok(lease) => {
+            assert!(lease.is_inherited(), "the claim is part of the run");
+            if mode == "stay" {
+                std::thread::sleep(Duration::from_secs(600));
+            }
+            0
+        }
+        Err(d) => i32::from(d.exit_code()),
+    };
+    std::process::exit(code);
+}
+
+/// The queue the helper claims in. The run's command must see the caller's runtime folder, so it
+/// claims in the same queue as the run.
+fn helper_queue(home: &std::path::Path) -> fast_gate_queue::Queue {
+    use fast_gate_queue::{Limits, Queue, Store, model::Amount};
+    let limits = Limits {
+        reserve_cpu: Amount::Count(0),
+        reserve_memory: Amount::Count(0),
+        memory_floor: Amount::Count(1),
+        edit_lane: 99,
+        starve_after: Duration::from_secs(600),
+    };
+    let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").expect("a runtime"));
+    let live = runtime.join("fastgate/queue");
+    Queue::new(
+        Store::split(&live, &home.join("queue")).expect("the queue"),
+        limits,
+    )
+}
+
+#[test]
+fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run() {
+    let s = sample();
+    let me = std::env::current_exe().expect("this test binary");
+    let me = me.to_str().expect("a UTF-8 path");
+    let exec = |run: &str| -> Vec<String> {
+        [
+            "queue",
+            "exec",
+            "--edit",
+            "--threads",
+            "2",
+            "--memory",
+            "8MiB",
+            "--run",
+            run,
+            "--",
+            me,
+            "--exact",
+            "claims::claim_helper",
+            "--nocapture",
+            "--test-threads=1",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    };
+    let args = exec("a");
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut holding = Bg::start_env(&s, &args, &[("FGQ_CLAIM", "stay")]);
+    settles(&s, 2, 0);
+    let args = exec("b");
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = s.run_env(&args, &[("FGQ_CLAIM", "once")]);
+    assert_eq!(
+        code(&out),
+        3,
+        "4 of 4 connections are claimed: {}",
+        stderr(&out)
+    );
+    let (doc, out) = s.json(&["queue", "cancel", "a"]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_ne!(doc["cancel"][0]["reached"]["kind"], "not-found", "{doc:#}");
+    assert_eq!(holding.ends(Duration::from_secs(10)), Some(3));
+    settles(&s, 0, 0);
+    let args = exec("c");
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = s.run_env(&args, &[("FGQ_CLAIM", "once")]);
+    assert_eq!(
+        code(&out),
+        0,
+        "run a's claim ended with it: {}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn processes_a_command_leaves_behind_are_stopped_and_named() {
+    let s = sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "8MiB",
+        "--",
+        "sh",
+        "-c",
+        "sleep 600 >/dev/null 2>&1 & exit 0",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
+    assert_eq!(doc["exec"]["left"], 1, "{doc:#}");
+    let codes: Vec<&str> = doc["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d["code"].as_str())
+        .collect();
+    assert!(codes.contains(&"FG8020"), "{doc:#}");
+}

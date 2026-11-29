@@ -1,0 +1,344 @@
+//! Starting a run's command, and waiting for it to end.
+//!
+//! The command starts through fast-gate's own launcher, `fast-gate __launch`: in the run's scope
+//! when this user has a systemd user manager, else in a process group of its own. The launcher
+//! looks for a cancel, starts the command, and stays its parent: it writes an acknowledgement of
+//! what came of the start and of how the command ended, and while the run lives it keeps the floor
+//! and ends the whole tree on a cancel. So the starter always knows whether the command ran, never
+//! starts it a second time, and a starter that is gone takes no watch with it. Each stage is
+//! recorded under the admission lock, so a cancel either finds the command where it runs, or is
+//! seen before the command starts.
+//!
+//! No lease descriptor reaches the command: the starter holds the lease's lock, and once it is
+//! gone the run's slice, or the launcher's group, keeps the lease for as long as anything of the
+//! run is left.
+
+mod ack;
+mod handoff;
+pub(crate) use handoff::spawn as spawn_bounded;
+mod launcher;
+mod supervise;
+mod wait;
+mod watch;
+
+use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
+pub use launcher::launcher;
+pub use watch::Watch;
+
+use crate::history::Measured;
+use crate::lease::Lease;
+use crate::model::{Registration, RunId};
+use crate::scope::{self, Slice};
+use crate::store::{Stage, Store};
+use fast_gate_diag::{Diagnostic, codes::queue as code};
+use std::ffi::OsString;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus};
+use std::time::{Duration, Instant};
+
+/// Why a fallback run is unmeasured and what its process group cannot retain on launcher loss.
+pub const FALLBACK_WARNING: &str = "process-group containment is in use without systemd. A detached process can outlive a killed launcher";
+
+/// The hidden command that starts a run's command.
+pub const LAUNCHER: &str = "__launch";
+
+/// How often a running command's memory is sampled.
+const POLL: Duration = Duration::from_millis(100);
+
+/// How long the run's slice may keep processes after its command exits, for a program that
+/// finishes writing in the background, before they are stopped.
+pub const GRACE: Duration = Duration::from_secs(3);
+
+/// What came of asking to start the command.
+#[derive(Debug)]
+pub enum Launch {
+    /// A cancel arrived first, and the command was never started.
+    Cancelled,
+    Started(Box<Started>),
+}
+
+/// A started command.
+#[derive(Debug)]
+pub struct Started {
+    child: Child,
+    store: Store,
+    registration: Registration,
+    /// Whether this run owns its launch record, rather than running inside an enclosing run.
+    owns: bool,
+    slice: Option<Slice>,
+    ack: PathBuf,
+    began: Instant,
+    /// What the starter could not do and the run goes on without, such as a CPU weight systemd
+    /// refused.
+    pub warnings: Vec<String>,
+}
+
+/// How the command ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    Exited(ExitStatus),
+    /// A cancel ended it; its status, when it had started.
+    Cancelled(Option<ExitStatus>),
+    /// It could not be started: why.
+    NotRun(String),
+    /// The floor stopped holding while it ran, so it was ended: why.
+    Retired(String),
+}
+
+/// A finished command.
+#[derive(Debug)]
+pub struct Finished {
+    pub ended: Ended,
+    pub wall_ms: u64,
+    /// What the run's slice measured; `None` without a slice of its own.
+    pub measured: Option<Measured>,
+    /// Processes still in the slice after the grace, which were stopped.
+    pub left: usize,
+    /// What the starter could not do and the run went on without.
+    pub warnings: Vec<String>,
+    /// Why `measured` is `None`, when that is known.
+    pub unmeasured: Option<String>,
+}
+
+impl Lease {
+    /// Starts `argv` as the run's command. `setup` sets its standard streams and anything else
+    /// before it starts. The command gets the lease's variables and its own copy of the lease.
+    pub fn launch(
+        &mut self,
+        argv: &[OsString],
+        setup: impl FnOnce(&mut Command),
+    ) -> fast_gate_diag::Result<Launch> {
+        let registration = self.record().ticket.registration();
+        let (store, owns) = (self.store.clone(), !self.is_inherited());
+        let slice = self.slice.clone();
+        let cap = match &slice {
+            Some(s) => self.cap_outside(s)?,
+            None => None,
+        };
+        let ack = reserve_ack(&store, &registration)?;
+        let ack_name = ack_name(&ack);
+        if !self.mark_launching(slice.as_ref(), &registration, ack_name)? {
+            let _ = std::fs::remove_file(&ack);
+            return Ok(Launch::Cancelled);
+        }
+        let starter = self.start_launcher(slice.as_ref(), cap, &ack, argv, setup);
+        let (child, warnings) = match starter {
+            Ok(launched) => launched,
+            Err(d) => {
+                // Nothing was spawned. Make this handoff recoverable even without a group.
+                if owns {
+                    let a = store.admission()?;
+                    store.end_launch(&a, &registration, ack_name)?;
+                }
+                let _ = std::fs::remove_file(&ack);
+                return Err(d);
+            }
+        };
+        Ok(Launch::Started(Box::new(Started {
+            child,
+            store,
+            registration,
+            owns,
+            slice,
+            ack,
+            began: Instant::now(),
+            warnings,
+        })))
+    }
+
+    fn start_launcher(
+        &self,
+        slice: Option<&Slice>,
+        cap: Option<u64>,
+        ack: &Path,
+        argv: &[OsString],
+        setup: impl FnOnce(&mut Command),
+    ) -> fast_gate_diag::Result<(Child, Vec<String>)> {
+        let mut warnings = Vec::new();
+        if let Some(s) = slice {
+            let weight = scope::weight(self.record().ticket.who.class);
+            if !s.weigh(weight) {
+                warnings.push(format!(
+                    "systemd did not take CPU weight {weight} for {}, so the run shares the CPU evenly",
+                    s.name
+                ));
+            }
+            if let Some(bytes) = cap {
+                s.cap(bytes)
+                    .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why))?;
+            }
+        }
+        let mut cmd = self.command(slice, cap, ack, argv)?;
+        setup(&mut cmd);
+        let program = cmd.get_program().to_owned();
+        let mut child =
+            handoff::spawn(cmd, handoff::SPAWN_TIMEOUT).map_err(|e| not_started(&program, &e))?;
+        if let Err(e) = AckFile::authorize(ack, self.record().ticket.seq) {
+            let _ = child.kill();
+            let _ = std::thread::Builder::new().spawn(move || child.wait());
+            return Err(crate::store::io(ack, "authorized", &e));
+        }
+        Ok((child, warnings))
+    }
+
+    /// The command that starts the launcher, with the lease's variables.
+    fn command(
+        &self,
+        slice: Option<&Slice>,
+        cap: Option<u64>,
+        ack: &Path,
+        argv: &[OsString],
+    ) -> fast_gate_diag::Result<Command> {
+        let cancel = std::path::absolute(self.store.cancel_path(self.run()))
+            .map_err(|e| crate::store::io(self.store.root(), "resolved", &e))?;
+        let owns = !self.is_inherited();
+        let watch = self.watch.as_ref().filter(|_| owns);
+        let dir = slice.map(Slice::dir);
+        let tail = launcher::args(
+            ack,
+            &cancel,
+            watch,
+            dir.as_deref(),
+            owns,
+            self.record().ticket.seq,
+        );
+        let launcher = launcher_argv(self.launcher.as_deref(), tail, argv)?;
+        let mut cmd = match slice {
+            Some(s) => s.command(&launcher, cap),
+            None => plain(&launcher, owns),
+        };
+        cmd.envs(self.env());
+        Ok(cmd)
+    }
+
+    /// Cap the whole destination if it can escape any of the caller's ancestors. That
+    /// includes ancestors whose limits are raised or lowered during launch.
+    fn cap_outside(&self, slice: &Slice) -> fast_gate_diag::Result<Option<u64>> {
+        crate::machine::cgroup::verify_grant(&self.record().ticket.bounds, self.memory())?;
+        let own = crate::machine::cgroup::own()?;
+        Ok((!slice.dir().starts_with(own)).then_some(self.memory()))
+    }
+
+    /// Moves the run to `Launching` under the admission lock, with where its command will run.
+    /// `false` when a cancel came first.
+    fn mark_launching(
+        &self,
+        slice: Option<&Slice>,
+        registration: &Registration,
+        ack: &str,
+    ) -> fast_gate_diag::Result<bool> {
+        let a = self.store.admission()?;
+        self.store.check_pinned()?;
+        let mut record = self.store.registered_launch(registration)?;
+        if self.store.cancelled(registration)? {
+            return Ok(false);
+        }
+        if self.is_inherited() {
+            return Ok(true);
+        }
+        if record.stage != Stage::Admitted {
+            return Err(launched_already(self.run(), record.stage));
+        }
+        record.stage = Stage::Launching;
+        record.ack = Some(ack.to_owned());
+        if let Some(s) = slice {
+            record.slice = Some(s.name.clone());
+            record.slice_dir = Some(s.dir());
+            record.scope = Some(s.scope.clone());
+        }
+        self.store.write_launch(&a, self.run(), &record)?;
+        Ok(true)
+    }
+}
+
+/// Use a start receipt as an identity only when it belongs to this registration.
+pub(crate) fn acknowledged_process(
+    store: &Store,
+    registration: &Registration,
+    name: &str,
+) -> Result<Option<(u32, u64)>, String> {
+    let prefix = format!("{}+", registration.run);
+    if !name.starts_with(&prefix) || ack_name(Path::new(name)) != name {
+        return Err("the acknowledgement does not belong to the run".into());
+    }
+    Ok(
+        match read_ack(&store.dir("launch").join(name), registration.seq)? {
+            Some(Ack {
+                start: Start::Started(pid, started),
+                ..
+            }) => Some((pid, started)),
+            _ => None,
+        },
+    )
+}
+
+pub(crate) fn acknowledged_end(store: &Store, run: &RunId, seq: u64, name: &str) -> bool {
+    if !name.starts_with(&format!("{run}+")) || ack_name(Path::new(name)) != name {
+        return false;
+    }
+    read_ack(&store.dir("launch").join(name), seq)
+        .is_ok_and(|ack| ack.is_some_and(|a| a.trouble.is_none() && a.end.is_some()))
+}
+
+fn ack_name(path: &Path) -> &str {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+}
+
+/// The launcher's command line: `launcher`, else this program's `__launch`, then `tail`, the
+/// launcher's own arguments, then the command.
+fn launcher_argv(
+    launcher: Option<&[OsString]>,
+    tail: Vec<OsString>,
+    argv: &[OsString],
+) -> fast_gate_diag::Result<Vec<OsString>> {
+    let mut out = match launcher {
+        Some(l) if !l.is_empty() => l.to_vec(),
+        _ => {
+            let exe = std::env::current_exe().map_err(|e| {
+                let why = format!("fast-gate cannot find itself: {e}");
+                Diagnostic::error(&code::COMMAND_NOT_RUN, why)
+            })?;
+            vec![exe.into_os_string(), LAUNCHER.into()]
+        }
+    };
+    let prefix = out.clone();
+    out.extend(tail);
+    out.push(prefix.len().to_string().into());
+    out.extend(prefix);
+    out.push("--".into());
+    out.extend(argv.iter().cloned());
+    Ok(out)
+}
+
+/// The launcher run as it is: in a process group of its own for a run of its own, so a cancel can
+/// end the command's whole group, and in the enclosing run's group otherwise.
+fn plain(launcher: &[OsString], own_group: bool) -> Command {
+    let mut cmd = Command::new(&launcher[0]);
+    cmd.args(&launcher[1..]);
+    if own_group {
+        cmd.process_group(0);
+    }
+    cmd
+}
+
+/// A launch asked of a run whose record is not where a launch starts.
+fn launched_already(run: &RunId, stage: Stage) -> Box<Diagnostic> {
+    let why = match stage {
+        Stage::Unknown => "its launch record is missing or from a later version".to_owned(),
+        s => format!("its command is already {s:?}").to_lowercase(),
+    };
+    Box::new(Diagnostic::error(
+        &code::COMMAND_NOT_RUN,
+        format!("run {run} was not launched again: {why}"),
+    ))
+}
+
+fn not_started(program: &std::ffi::OsStr, e: &std::io::Error) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::COMMAND_NOT_RUN,
+        format!("`{}` could not be started: {e}", program.to_string_lossy()),
+    ))
+}

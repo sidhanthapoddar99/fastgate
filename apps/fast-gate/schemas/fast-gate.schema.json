@@ -24,6 +24,11 @@
         "ignore-untracked": []
       }
     },
+    "share": {
+      "$ref": "#/$defs/ShareSection",
+      "description": "The most of fast-gate's machine budget this project's runs may hold at once, across all\nits worktrees. Without it, a project may use the whole budget.",
+      "default": {}
+    },
     "rule": {
       "type": "array",
       "items": {
@@ -125,6 +130,22 @@
           },
           "description": "Globs of untracked paths that never count as changed, such as installer output.",
           "default": []
+        }
+      }
+    },
+    "ShareSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "type": "string",
+          "description": "Threads: a count, such as `8`, or a percentage of fast-gate's thread budget, such as `50%`.",
+          "pattern": "^((100|[1-9]?[0-9])%|0|[1-9][0-9]*)$"
+        },
+        "memory": {
+          "type": "string",
+          "description": "Memory: a size, such as `32GiB`, or a percentage of fast-gate's memory budget.",
+          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
         }
       }
     },

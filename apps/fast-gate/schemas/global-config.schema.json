@@ -18,6 +18,44 @@
       },
       "type": "object"
     },
+    "Reserve": {
+      "additionalProperties": false,
+      "description": "`[reserve]`: the machine's reserve and the queue's rules.",
+      "properties": {
+        "cpu": {
+          "default": "25%",
+          "description": "CPU threads left free for everything else: a count, such as `8`, or a percentage of the\nmachine's threads, such as `25%`.",
+          "pattern": "^((100|[1-9]?[0-9])%|0|[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "edit-lane": {
+          "default": "15%",
+          "description": "The share of fast-gate's budget that only edit-loop runs, a single test or a name\nfilter, may use, so a machine full of suites still starts one test at once: a percentage.",
+          "pattern": "^(100|[1-9]?[0-9])%$",
+          "type": "string"
+        },
+        "memory": {
+          "default": "20%",
+          "description": "Memory left free for everything else: a size, such as `16GiB`, or a percentage of the\nmachine's memory, such as `20%`.",
+          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
+          "type": "string"
+        },
+        "memory-floor": {
+          "default": "1.5GiB",
+          "description": "No new run starts while the machine's available memory is below this, whatever the\nledger says: a size, such as `1.5GiB`, or a percentage of the machine's memory.",
+          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
+          "type": "string"
+        },
+        "starve-after": {
+          "default": "10m",
+          "description": "How long a run may wait before nothing new may pass it: whole numbers with units `h`, `m`,\n`s` and `ms`, such as `10m`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "Tier": {
       "description": "The tier a target runs in.",
       "enum": [
@@ -29,7 +67,7 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "`~/.fastgate/config.toml`, or `$FASTGATE_HOME/config.toml`. It holds only the sections whose\nowners exist in this version; any other section is an unknown key.",
+  "description": "`~/.fastgate/config.toml`, or `$FASTGATE_HOME/config.toml`. Every fast-gate version on the\nmachine reads it, so a section or key this version does not know is a warning, and is ignored.",
   "properties": {
     "defaults": {
       "$ref": "#/$defs/Defaults",
@@ -38,6 +76,17 @@
         "tier": "fast"
       },
       "description": "This machine's defaults for every project. A project's own `[defaults]` win over them."
+    },
+    "reserve": {
+      "$ref": "#/$defs/Reserve",
+      "default": {
+        "cpu": "25%",
+        "edit-lane": "15%",
+        "memory": "20%",
+        "memory-floor": "1.5GiB",
+        "starve-after": "10m"
+      },
+      "description": "How much of the machine fast-gate leaves free for everything else, and how its runs share\nthe rest. Every fast-gate run on the machine, from every project and worktree, waits in one\nqueue until its share fits."
     }
   },
   "title": "fast-gate global config",

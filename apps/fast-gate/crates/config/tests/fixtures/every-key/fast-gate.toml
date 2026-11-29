@@ -87,3 +87,7 @@ timeout = "5m"
 wrap = ["scripts/common/memory-scope.sh", "--"]
 env = { BUILD_JOBS = "8" }
 description = "stages the engine registry the service tests read"
+
+[share]
+cpu = "50%"
+memory = "32GiB"

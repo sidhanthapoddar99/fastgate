@@ -1,0 +1,145 @@
+//! Hold, release and cancel, and the list and `why` that show them.
+
+use crate::common::{code, stderr, stdout};
+use crate::*;
+use std::time::Duration;
+
+#[test]
+fn a_full_budget_makes_the_next_run_wait_and_why_says_so() {
+    let s = sample();
+    let _full = fill(&s);
+    let _next = wait_one(&s, "next");
+    let q = settles(&s, 1, 1);
+    assert_eq!(q["running"][0]["run"], "full");
+    assert_eq!(q["waiting"][0]["run"], "next");
+    assert_eq!(q["waiting"][0]["reason"]["kind"], "threads", "{q:#}");
+    let (doc, out) = s.json(&["queue", "why", "next"]);
+    assert_eq!(code(&out), 0);
+    assert_eq!(doc["why"][0]["state"], "waiting");
+    let text = stdout(&s.run(&["queue"]));
+    assert!(
+        text.contains("running (1):") && text.contains("waiting (1):"),
+        "{text}"
+    );
+    let folder = q["waiting"][0]["worktree"].as_str().expect("a worktree");
+    let folder = folder.rsplit('/').next().expect("a name");
+    let rows = text
+        .lines()
+        .filter(|l| l.contains(" full ") || l.contains(" next "));
+    assert!(
+        rows.clone().count() == 2 && rows.clone().all(|l| l.contains(folder)),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_held_run_waits_after_room_frees_and_starts_once_released() {
+    let s = sample();
+    let mut full = fill(&s);
+    let mut next = wait_one(&s, "next");
+    settles(&s, 1, 1);
+    assert_eq!(code(&s.run(&["queue", "hold", "next"])), 0);
+    launched(&s, "full");
+    let (doc, out) = s.json(&["queue", "cancel", "full"]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(doc["cancel"][0]["state"], "running");
+    assert_eq!(doc["cancel"][0]["reached"]["kind"], "scope", "{doc:#}");
+    conforms(&s, &["queue", "cancel"], &doc);
+    assert_eq!(
+        full.ends(Duration::from_secs(10)),
+        Some(3),
+        "SIGTERM ends the command; its starter cleans up and exits 3"
+    );
+    let q = settles(&s, 0, 1);
+    assert_eq!(q["waiting"][0]["reason"]["kind"], "held", "{q:#}");
+    let (doc, out) = s.json(&["queue", "release", "next"]);
+    assert_eq!(code(&out), 0);
+    assert_eq!(doc["release"]["was_held"], true);
+    assert_eq!(next.ends(Duration::from_secs(10)), Some(0));
+}
+
+#[test]
+fn a_cancelled_waiter_exits_3_and_a_running_run_cannot_be_held() {
+    let s = sample();
+    let _full = fill(&s);
+    let mut next = wait_one(&s, "next");
+    settles(&s, 1, 1);
+    let out = s.run(&["queue", "hold", "full"]);
+    assert_eq!(code(&out), 2);
+    assert!(
+        stderr(&out).starts_with("error[FG8009]"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(code(&s.run(&["queue", "cancel", "next"])), 0);
+    assert_eq!(next.ends(Duration::from_secs(10)), Some(3));
+    settles(&s, 1, 0);
+}
+
+#[test]
+fn a_run_id_already_in_the_queue_is_refused() {
+    let s = sample();
+    let _full = fill(&s);
+    let out = s.run(&[
+        "queue", "exec", "--edit", "--run", "full", "--memory", "8MiB", "--", "true",
+    ]);
+    assert_eq!(code(&out), 2);
+    assert!(
+        stderr(&out).starts_with("error[FG8016]"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn listing_the_queue_creates_nothing() {
+    let s = common::Sample::new();
+    let home = s.home.path().join("fastgate");
+    let queue = s.runtime().join("fastgate/queue");
+    for args in [&["queue", "--json"][..], &["queue", "why", "--json"]] {
+        let out = s.run(args);
+        assert_eq!(code(&out), 0, "{}", stderr(&out));
+        assert!(!home.exists(), "{args:?} made the home");
+        assert!(!queue.exists(), "{args:?} made the queue");
+    }
+    let doc: serde_json::Value =
+        serde_json::from_slice(&s.run(&["queue", "--json"]).stdout).expect("one document");
+    assert_eq!(doc["queue"]["running"], serde_json::json!([]));
+    assert!(doc["queue"]["machine"]["threads"].as_u64() > Some(0));
+    let made = s.run(&["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"]);
+    assert_eq!(code(&made), 0, "{}", stderr(&made));
+    assert!(queue.join("v1/leases").is_dir(), "a run makes the queue");
+    // A live folder that went missing is an error, never an empty queue, and is not made again.
+    std::fs::remove_dir(queue.join("v1/holds")).expect("an empty folder");
+    for args in [
+        &["queue", "--json"][..],
+        &["queue", "exec", "--edit", "--", "true"],
+    ] {
+        let out = s.run(args);
+        assert_eq!(code(&out), 3, "{args:?}: {}", stderr(&out));
+        assert!(
+            !queue.join("v1/holds").exists(),
+            "{args:?} made the folder again"
+        );
+    }
+}
+
+#[test]
+fn project_cancel_and_why_report_an_unreadable_published_ticket() {
+    let s = sample();
+    let _full = fill(&s);
+    let _waiter = wait_one(&s, "damaged");
+    let q = settles(&s, 1, 1);
+    let project = q["running"][0]["project"].as_str().expect("project");
+    let ticket = s.runtime().join("fastgate/queue/v1/tickets/damaged.json");
+    std::fs::write(ticket, "{partial").expect("damaged ticket");
+    let why = s.run(&["queue", "why"]);
+    assert_eq!(code(&why), 3);
+    assert!(stderr(&why).contains("FG8003"));
+    assert!(!stdout(&why).contains("nothing waits"));
+    let cancel = s.run(&["queue", "cancel", "--project", project]);
+    assert_eq!(code(&cancel), 3, "{}", stderr(&cancel));
+    assert!(stderr(&cancel).contains("FG8003"), "{}", stderr(&cancel));
+    let mark = s.runtime().join("fastgate/queue/v1/cancel/full.json");
+    assert!(mark.is_file(), "the verified match was marked");
+}

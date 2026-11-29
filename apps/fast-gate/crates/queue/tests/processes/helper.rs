@@ -1,0 +1,341 @@
+//! The other side of each test: this test binary, started again as a child with `FGQ_MODE` set,
+//! plays one run of another worktree. It signals each step by writing a file in the test's folder.
+
+use fast_gate_queue::machine::Machine;
+use fast_gate_queue::model::Amount;
+use fast_gate_queue::{
+    Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Store, Wait,
+};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+
+pub const GIB: u64 = 1 << 30;
+
+/// 8 threads and 64 GiB, all free; no reserve, so the budget is 8 threads with an edit lane of 2.
+pub fn queue(root: &Path) -> Queue {
+    let limits = Limits {
+        reserve_cpu: Amount::Count(0),
+        reserve_memory: Amount::Count(0),
+        memory_floor: Amount::Count(GIB),
+        edit_lane: 25,
+        starve_after: Duration::from_secs(600),
+    };
+    let mut q = Queue::new(Store::at(&root.join("queue")).expect("store"), limits);
+    q.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
+    q.launcher = Some(launcher());
+    // A helper reads the test's own memory reading when the test wrote one, and runs without
+    // systemd when the test asks.
+    if root.join("meminfo").exists() {
+        q.meminfo = root.join("meminfo");
+    }
+    q.scopes = std::env::var_os("FGQ_PLAIN").is_none();
+    q
+}
+
+/// fast-gate's own launcher, run by this test binary, which is not fast-gate: the helper test
+/// calls it for the arguments after `fgq-launch`.
+pub fn launcher() -> Vec<OsString> {
+    let exe = std::env::current_exe().expect("this test binary");
+    [exe.into_os_string()]
+        .into_iter()
+        .chain(
+            [
+                "--exact",
+                "helper",
+                "--quiet",
+                "--test-threads=1",
+                "--",
+                "fgq-launch",
+            ]
+            .map(OsString::from),
+        )
+        .collect()
+}
+
+pub fn request(run: &str, project: &str, class: Class, threads: u32) -> Request {
+    Request {
+        run: RunId::new(run).expect("id"),
+        project: project.into(),
+        worktree: PathBuf::from("/w"),
+        target: "t".into(),
+        class,
+        priority: Priority::Normal,
+        ask: Ask {
+            threads_min: threads,
+            threads_max: threads,
+            memory: GIB,
+            slots: Default::default(),
+            locks: Default::default(),
+            alone: false,
+        },
+        cap: Cap::default(),
+    }
+}
+
+/// What the child does.
+#[derive(Debug, Clone, Copy)]
+pub enum Mode {
+    /// Take a lease, then sleep until killed.
+    Hold,
+    /// Take a lease, start `sleep` that inherits it, and exit.
+    HoldChild,
+    /// Wait for a lease, then exit at once.
+    Wait,
+    /// Ask once with `--no-wait`.
+    NoWait,
+    /// Take the admission lock, then sleep until killed.
+    Admission,
+    /// Take a lease, launch `sleep` that closes its copy of the lease, and exit.
+    HoldClosed,
+    /// Take a lease, launch `sleep`, wait for it, and write how it ended.
+    Run,
+    /// Inside a run: claim 2 connections per thread of the pool `pg`, which holds 4, without
+    /// waiting; write the exit code, and stay while `FGQ_STAY` is set.
+    Claim,
+    /// Start a descendant in its own session.
+    Detached,
+    ManagerAppears,
+}
+
+/// A helper child, killed when the test lets go of it, so a failed test leaves no process behind.
+pub struct Kid(pub Child);
+
+impl Drop for Kid {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Kid {
+    pub fn code(&mut self) -> Option<i32> {
+        self.0.wait().expect("the helper exits").code()
+    }
+}
+
+/// Starts this test binary as a child in `mode`, for run `run` of `project` asking `threads`.
+pub fn spawn(root: &Path, mode: Mode, run: &str, project: &str, class: Class, threads: u32) -> Kid {
+    spawn_env(root, mode, run, project, class, threads, &[])
+}
+
+pub fn spawn_env(
+    root: &Path,
+    mode: Mode,
+    run: &str,
+    project: &str,
+    class: Class,
+    threads: u32,
+    env: &[(&str, &str)],
+) -> Kid {
+    let (argv, vars) = helper_command(root, mode, run, project, class, threads);
+    Command::new(&argv[0])
+        .args(&argv[1..])
+        .envs(vars)
+        .envs(env.iter().copied())
+        .spawn()
+        .map(Kid)
+        .expect("the helper starts")
+}
+
+/// The command line and variables that start this test binary as a helper.
+pub fn helper_command(
+    root: &Path,
+    mode: Mode,
+    run: &str,
+    project: &str,
+    class: Class,
+    threads: u32,
+) -> (Vec<OsString>, Vec<(String, String)>) {
+    let class = match class {
+        Class::Edit => "edit",
+        Class::Suite => "suite",
+    };
+    let exe = std::env::current_exe().expect("this test binary");
+    let argv = [exe.into_os_string()]
+        .into_iter()
+        .chain(["--exact", "helper", "--nocapture", "--test-threads=1"].map(OsString::from))
+        .collect();
+    let vars = [
+        ("FGQ_MODE", format!("{mode:?}")),
+        ("FGQ_ROOT", root.display().to_string()),
+        ("FGQ_RUN", run.to_owned()),
+        ("FGQ_PROJECT", project.to_owned()),
+        ("FGQ_CLASS", class.to_owned()),
+        ("FGQ_THREADS", threads.to_string()),
+    ];
+    (argv, vars.map(|(k, v)| (k.to_owned(), v)).to_vec())
+}
+
+/// Waits until `root/<name>` exists, and returns what it holds.
+pub fn await_file(root: &Path, name: &str) -> String {
+    let path = root.join(name);
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            return text;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("{} never appeared", path.display());
+}
+
+/// Whether `root/<name>` appears within `wait`.
+pub fn appears(root: &Path, name: &str, wait: Duration) -> bool {
+    let end = Instant::now() + wait;
+    loop {
+        if root.join(name).exists() {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+pub fn kill9(kid: &mut Kid) {
+    kid.0.kill().expect("SIGKILL");
+    kid.0.wait().expect("reaped");
+}
+
+/// The child's side. Runs only when `FGQ_MODE` is set.
+pub fn run_helper() {
+    let args: Vec<OsString> = std::env::args_os().collect();
+    if let Some(at) = args.iter().position(|a| a == "fgq-launch") {
+        std::process::exit(fast_gate_queue::launch::launcher(&args[at + 1..]));
+    }
+    let Ok(mode) = std::env::var("FGQ_MODE") else {
+        return;
+    };
+    let var = |k: &str| std::env::var(k).expect(k);
+    let root = PathBuf::from(var("FGQ_ROOT"));
+    let run = var("FGQ_RUN");
+    let class = if var("FGQ_CLASS") == "edit" {
+        Class::Edit
+    } else {
+        Class::Suite
+    };
+    let threads: u32 = var("FGQ_THREADS").parse().expect("threads");
+    let q = queue(&root);
+    let req = request(&run, &var("FGQ_PROJECT"), class, threads);
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).expect("signal");
+    match mode.as_str() {
+        "Admission" => {
+            let _lock = q.store.admission().expect("admission");
+            write(&format!("ready-{run}"), "");
+            std::thread::sleep(Duration::from_secs(600));
+        }
+        "ManagerAppears" => {
+            use std::os::unix::fs::PermissionsExt;
+            let mut lease = q.admit(req, Wait::No, &mut |_| {}).expect("admitted");
+            let fake = root.join("systemd-run");
+            std::fs::write(&fake, "#!/bin/sh\nexit 99\n").expect("manager client restored");
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700))
+                .expect("client");
+            let fast_gate_queue::Launch::Started(started) = lease
+                .launch(&["/bin/true".into()], |_| {})
+                .expect("planned fallback starts")
+            else {
+                panic!("unexpected cancel")
+            };
+            assert!(matches!(started.wait().expect("settled").ended,
+                fast_gate_queue::Ended::Exited(s) if s.success()));
+        }
+        "Detached" => {
+            // The launcher's subreaper owns this child after the helper exits.
+            #[allow(clippy::zombie_processes)]
+            let _detached = Command::new("setsid")
+                .args(["sh", "-c", "echo $$ > detached-pid; exec sleep 60"])
+                .current_dir(&root)
+                .spawn()
+                .expect("detached process");
+            await_file(&root, "detached-pid");
+        }
+        "Claim" => claim(&q, req, &root, &run),
+        "NoWait" => {
+            let code = match q.admit(req, Wait::No, &mut |_| {}) {
+                Ok(lease) => i32::from(lease.is_inherited()) + 10,
+                Err(d) => {
+                    eprintln!("{}", d.code.id);
+                    i32::from(d.exit_code())
+                }
+            };
+            std::process::exit(code);
+        }
+        _ => hold(&q, req, &mode, &root, &run, write),
+    }
+}
+
+fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl Fn(&str, &str)) {
+    let mut lease = match q.admit(req, Wait::yes(), &mut |_| {}) {
+        Ok(lease) => lease,
+        Err(d) => std::process::exit(i32::from(d.exit_code())),
+    };
+    write(&format!("started-{run}"), &lease.threads().to_string());
+    let launch = |lease: &mut fast_gate_queue::Lease, script: &str| {
+        let argv = ["sh", "-c", script].map(OsString::from);
+        match lease.launch(&argv, |_| {}).expect("launches") {
+            fast_gate_queue::Launch::Started(started) => started,
+            fast_gate_queue::Launch::Cancelled => std::process::exit(3),
+        }
+    };
+    match mode {
+        "HoldClosed" => {
+            let started = launch(&mut lease, "exec sleep 600");
+            write(&format!("child-{run}"), &command_pid(&started).to_string());
+            return;
+        }
+        "Run" => {
+            let started = launch(&mut lease, "exec sleep 600");
+            let finished = started.wait().expect("waits");
+            write(&format!("ended-{run}"), &format!("{:?}", finished.ended));
+            return;
+        }
+        _ => {}
+    }
+    match mode {
+        "Hold" => std::thread::sleep(Duration::from_secs(600)),
+        // The command must outlive this helper, so it is never waited on.
+        "HoldChild" => {
+            let argv = ["sleep", "600"].map(OsString::from);
+            let pid = match lease.launch(&argv, |_| {}).expect("launches") {
+                fast_gate_queue::Launch::Started(started) => command_pid(&started),
+                fast_gate_queue::Launch::Cancelled => std::process::exit(3),
+            };
+            write(&format!("child-{run}"), &pid.to_string());
+        }
+        _ => {}
+    }
+    let _ = root;
+}
+
+/// The started command's own process ID, once its launcher has written it.
+pub fn command_pid(started: &fast_gate_queue::Started) -> u32 {
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end {
+        if let Some(pid) = started.command_pid() {
+            return pid;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the launcher never said the command started");
+}
+
+fn claim(q: &Queue, req: Request, root: &Path, run: &str) {
+    let mut req = req;
+    req.ask = req.ask.connections("pg", 2, 4).expect("a pool");
+    let code = match q.admit(req, Wait::No, &mut |_| {}) {
+        Ok(_lease) => {
+            std::fs::write(root.join(format!("claim-{run}")), "11").expect("signal");
+            if std::env::var_os("FGQ_STAY").is_some() {
+                std::thread::sleep(Duration::from_secs(600));
+            }
+            11
+        }
+        Err(d) => i32::from(d.exit_code()),
+    };
+    std::fs::write(root.join(format!("claim-{run}")), code.to_string()).expect("signal");
+    std::process::exit(code);
+}

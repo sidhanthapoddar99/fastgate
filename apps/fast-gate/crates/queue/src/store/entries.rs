@@ -1,0 +1,443 @@
+//! Reading tickets and leases: which are alive, which are dead, and what each holds.
+//!
+//! A ticket is alive while its waiter holds its lock. A lease is alive while any process holds its
+//! lock or its run's slice holds a process: the kernel keeps a slice populated for the whole
+//! process tree, whatever descriptors its programs close, and the lock covers a run with no slice.
+//! A lease is set aside only when both are gone.
+
+use super::marks::Holds;
+use super::open::{Opened, locked, open, read};
+use super::{Presence, Store, io};
+use crate::model::{FORMAT, Lease, RunId, Ticket, now_ms};
+use crate::schedule::Live;
+use fast_gate_diag::{Diagnostic, codes::queue as code};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// A waiting run touches its ticket at every check. One untouched this long is stopped or stuck:
+/// it keeps its place, but the plan keeps no room for it until it checks again.
+pub const STALL_MS: u64 = 5_000;
+
+/// Whether an entry is alive. Only `Dead` lets an entry go: an observation that fails is
+/// `Unknown`, which keeps the entry and the room it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Liveness {
+    Alive,
+    Dead,
+    /// The file is gone.
+    Gone,
+    Unknown(String),
+}
+
+/// Whether the file at `path` is locked by a live holder.
+pub fn liveness(path: &Path) -> Liveness {
+    match open(path) {
+        Ok(None) => Liveness::Gone,
+        Ok(Some(o)) => match locked(&o, path) {
+            Ok(true) => Liveness::Alive,
+            Ok(false) => Liveness::Dead,
+            Err(d) => Liveness::Unknown(d.cause.clone()),
+        },
+        Err(d) => Liveness::Unknown(d.cause.clone()),
+    }
+}
+
+/// A live entry that cannot be read. The room it holds is unknown, so nothing is admitted while
+/// a lease is damaged; a damaged ticket holds no room and is only listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Damaged {
+    /// The entry's file name without `.json`.
+    pub run: String,
+    pub lease: bool,
+    pub why: String,
+    #[serde(skip)]
+    unknown_need: bool,
+}
+
+impl Damaged {
+    /// An unreadable lease hides capacity. A ticket whose feature is unknown hides how
+    /// it participates in the plan.
+    pub(crate) fn blocks_plan(&self) -> bool {
+        self.lease || self.unknown_need
+    }
+}
+
+/// Everything in the queue now.
+#[derive(Debug, Default)]
+pub struct Scan {
+    pub leases: Vec<Live>,
+    /// Waiting runs that checked the queue within [`STALL_MS`].
+    pub tickets: Vec<Ticket>,
+    /// Waiting runs that did not.
+    pub stalled: Vec<Ticket>,
+    pub damaged: Vec<Damaged>,
+    pub holds: Holds,
+    pub cancels: BTreeSet<RunId>,
+    /// Entries whose holders have exited, to set aside.
+    pub dead: Vec<PathBuf>,
+}
+
+impl Store {
+    /// Whether the lease at `path` is alive: its lock is held, or its run's slice holds a process.
+    pub fn lease_liveness(&self, path: &Path) -> Liveness {
+        match liveness(path) {
+            Liveness::Dead => self.unlocked(path),
+            other => other,
+        }
+    }
+
+    /// The liveness of a lease no one holds the lock of: what its run's processes show.
+    fn unlocked(&self, path: &Path) -> Liveness {
+        match self.presence_of(path) {
+            Presence::Present => Liveness::Alive,
+            Presence::Absent => Liveness::Dead,
+            Presence::Unknown(why) => Liveness::Unknown(why),
+        }
+    }
+
+    /// The lease at `path`, read through one descriptor, or `None` when it is gone.
+    pub(crate) fn read_lease(&self, path: &Path) -> fast_gate_diag::Result<Option<Lease>> {
+        match open(path)? {
+            Some(opened) => read_entry(&opened, path)
+                .map(Some)
+                .map_err(EntryError::diagnostic),
+            None => Ok(None),
+        }
+    }
+
+    /// Reads every ticket, lease, hold and cancel.
+    pub fn scan(&self) -> fast_gate_diag::Result<Scan> {
+        self.check_pinned()?;
+        let now = now_ms();
+        let mut scan = Scan::default();
+        for (_, lease, _) in self.entries::<Lease>("leases", &mut scan)? {
+            let slice = match self.launch_record(lease.run()) {
+                Ok(Some(record)) if record.registered.is_none_or(|seq| seq == lease.ticket.seq) => {
+                    record.slice_dir
+                }
+                result => {
+                    let why = match result {
+                        Ok(Some(_)) => {
+                            "the launch record belongs to another registration".to_owned()
+                        }
+                        Ok(None) => "the launch record is missing".to_owned(),
+                        Err(d) => d.cause,
+                    };
+                    scan.damaged
+                        .push(damaged(&self.lease_path(lease.run()), true, &why));
+                    None
+                }
+            };
+            // A claim follows the slice of the run it is part of, whose use that run counts.
+            let own = slice.as_deref().filter(|_| !lease.ticket.ask.claims_only());
+            let used = own.and_then(crate::machine::usage);
+            scan.leases.push(Live {
+                age_ms: now.saturating_sub(lease.grant.at_ms),
+                memory_now: used.as_ref().map(|u| u.memory),
+                cpu_usec: used.and_then(|u| u.cpu_usec),
+                cpu_threads: None,
+                slice: own.map(Path::to_path_buf),
+                lease,
+            });
+        }
+        for (_, ticket, touched) in self.entries::<Ticket>("tickets", &mut scan)? {
+            let clock = if ticket.registered_tick.is_some() {
+                SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(crate::model::boot_ms())
+            } else {
+                SystemTime::now()
+            };
+            let age = clock
+                .duration_since(touched)
+                .map_or(0, |d| d.as_millis() as u64);
+            if age > STALL_MS {
+                scan.stalled.push(ticket);
+            } else {
+                scan.tickets.push(ticket);
+            }
+        }
+        scan.holds = self.holds()?;
+        scan.cancels = self.cancels()?;
+        Ok(scan)
+    }
+
+    /// The live entries in `dir`, read, with when each was last touched. Dead ones go into
+    /// `scan.dead`. Live ones that cannot be read, and any whose liveness cannot be told, go into
+    /// `scan.damaged`: an entry is set aside only when it is known to be dead.
+    fn entries<T: DeserializeOwned + Format + Named>(
+        &self,
+        dir: &str,
+        scan: &mut Scan,
+    ) -> fast_gate_diag::Result<Vec<(PathBuf, T, SystemTime)>> {
+        let leases = dir == "leases";
+        let mut out = Vec::new();
+        for path in list(&self.dir(dir))? {
+            let opened = match open(&path) {
+                Ok(Some(opened)) => opened,
+                Ok(None) => continue,
+                Err(d) if is_new(&path) => {
+                    scan.damaged.push(damaged(&path, false, &d.cause));
+                    continue;
+                }
+                Err(d) => {
+                    scan.damaged.push(damaged(&path, leases, &d.cause));
+                    continue;
+                }
+            };
+            let alive = match locked(&opened, &path) {
+                Ok(true) => Liveness::Alive,
+                Ok(false) if leases && !is_new(&path) => self.unlocked(&path),
+                Ok(false) => Liveness::Dead,
+                Err(d) => Liveness::Unknown(d.cause.clone()),
+            };
+            match alive {
+                Liveness::Dead => scan.dead.push(path),
+                Liveness::Unknown(ref why) => scan.damaged.push(damaged(&path, leases, why)),
+                _ if is_new(&path) => {}
+                _ => match read_entry::<T>(&opened, &path) {
+                    Ok(record) => out.push((path, record, opened.modified)),
+                    Err(e) => {
+                        let unknown_need = matches!(e, EntryError::Need(_));
+                        let mut fault = damaged(&path, leases, &e.diagnostic().cause);
+                        fault.unknown_need = unknown_need;
+                        scan.damaged.push(fault);
+                    }
+                },
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn damaged(path: &Path, lease: bool, why: &str) -> Damaged {
+    let run = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Damaged {
+        run,
+        lease,
+        why: why.to_owned(),
+        unknown_need: false,
+    }
+}
+
+/// The format a record states, and the features it needs its readers to know.
+pub(crate) trait Format {
+    fn format(&self) -> u32;
+    fn needs(&self) -> &[String];
+}
+
+impl Format for Ticket {
+    fn format(&self) -> u32 {
+        self.format
+    }
+
+    fn needs(&self) -> &[String] {
+        &self.needs
+    }
+}
+
+impl Format for Lease {
+    fn format(&self) -> u32 {
+        self.ticket.format
+    }
+
+    fn needs(&self) -> &[String] {
+        &self.ticket.needs
+    }
+}
+
+/// The run a record names, which must be its file's name.
+pub(crate) trait Named {
+    fn run(&self) -> &RunId;
+}
+
+impl Named for Ticket {
+    fn run(&self) -> &RunId {
+        &self.run
+    }
+}
+
+impl Named for Lease {
+    fn run(&self) -> &RunId {
+        &self.ticket.run
+    }
+}
+
+enum EntryError {
+    Invalid(Box<Diagnostic>),
+    Need(Box<Diagnostic>),
+}
+
+impl EntryError {
+    fn diagnostic(self) -> Box<Diagnostic> {
+        match self {
+            Self::Invalid(d) | Self::Need(d) => d,
+        }
+    }
+}
+
+/// One live record, read through the descriptor its liveness was probed on. A record in another
+/// format, one that does not parse, or one that names another run than its file is FG8003.
+fn read_entry<T: DeserializeOwned + Format + Named>(
+    opened: &Opened,
+    path: &Path,
+) -> Result<T, EntryError> {
+    let text = read(opened, path).map_err(EntryError::Invalid)?;
+    let unreadable = |why: String| {
+        Box::new(Diagnostic::error(
+            &code::UNREADABLE_ENTRY,
+            format!("{} is alive but cannot be read: {why}", path.display()),
+        ))
+    };
+    let record: T = serde_json::from_slice(&text)
+        .map_err(|e| EntryError::Invalid(unreadable(e.to_string())))?;
+    if record.format() != FORMAT {
+        return Err(EntryError::Invalid(unreadable(format!(
+            "it is in format {}, and this fast-gate reads format {FORMAT}",
+            record.format()
+        ))));
+    }
+    let known = crate::model::KNOWN_NEEDS;
+    if let Some(need) = record.needs().iter().find(|n| !known.contains(&n.as_str())) {
+        return Err(EntryError::Need(unreadable(format!(
+            "it needs `{need}`, which this fast-gate does not know, so it cannot plan with it"
+        ))));
+    }
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    if record.run().as_str() != stem {
+        return Err(EntryError::Invalid(unreadable(format!(
+            "it names run {}",
+            record.run()
+        ))));
+    }
+    Ok(record)
+}
+
+/// Whether `path` is a record still being written, `.new-<run>`.
+pub(crate) fn is_new(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| n.as_encoded_bytes().starts_with(b".new-"))
+}
+
+/// The JSON files in `dir`, and records still being written, sorted.
+pub(crate) fn list(dir: &Path) -> fast_gate_diag::Result<Vec<PathBuf>> {
+    let path = dir.to_path_buf();
+    crate::bounded_io::with_deadline(move || list_now(&path)).map_err(|e| io(dir, "listed", &e))
+}
+
+fn list_now(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    // A folder that is missing is an error, never an empty one: the queue makes every folder
+    // when it first makes its format's folder, so a missing one was moved or removed, and its
+    // live entries may still be held where it went.
+    let entries = std::fs::read_dir(dir)?;
+    let mut out = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if is_json(&path) || is_new(&path) {
+            out.push(path);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+pub(crate) fn is_json(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| !n.as_encoded_bytes().starts_with(b"."))
+        && path.extension().is_some_and(|e| e == "json")
+}
+
+pub(crate) fn remove(path: &Path) -> fast_gate_diag::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io(path, "removed", &e)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Ask, Cap, Class, Grant, Priority, Who};
+    use crate::store::LaunchRecord;
+
+    fn lease(run: &str, threads: u32, memory: u64) -> Lease {
+        Lease {
+            ticket: Ticket {
+                format: FORMAT,
+                run: RunId::new(run).expect("id"),
+                who: Who {
+                    project: "p".into(),
+                    worktree: PathBuf::from("/w"),
+                    target: "t".into(),
+                    class: Class::Edit,
+                    priority: Priority::Normal,
+                    pid: 1,
+                    pid_start: 1,
+                    boot_id: None,
+                },
+                ask: Ask {
+                    threads_min: threads,
+                    threads_max: threads,
+                    memory,
+                    slots: Default::default(),
+                    locks: Default::default(),
+                    alone: false,
+                },
+                cap: Cap::default(),
+                bounds: Vec::new(),
+                asked_at_ms: 0,
+                seq: 0,
+                registered_tick: None,
+                policy: None,
+                parent: None,
+                needs: Vec::new(),
+            },
+            grant: Grant {
+                threads,
+                memory,
+                at_ms: 0,
+            },
+            kept: None,
+        }
+    }
+
+    #[test]
+    fn a_claim_in_a_runs_slice_leaves_the_slices_use_to_the_run() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let slice = dir.path().join("app-fastgate_r.slice");
+        std::fs::create_dir(&slice).expect("slice");
+        std::fs::write(slice.join("memory.current"), "1073741824\n").expect("write");
+        std::fs::write(slice.join("memory.stat"), "inactive_file 0\n").expect("write");
+        let a = store.admission().expect("lock");
+        let mut record = LaunchRecord::admitted();
+        record.slice_dir = Some(slice.clone());
+        let mut held = Vec::new();
+        for l in [lease("run", 1, 1 << 30), lease("claim", 0, 0)] {
+            held.push(store.write_lease(&a, &l).expect("lease"));
+            store.write_launch(&a, l.run(), &record).expect("record");
+        }
+        let scan = store.scan().expect("scan");
+        let live = |run: &str| {
+            let found = scan.leases.iter().find(|l| l.lease.run().as_str() == run);
+            found.expect("listed").clone()
+        };
+        assert_eq!(live("run").memory_now, Some(1 << 30));
+        assert_eq!(live("run").slice, Some(slice));
+        assert_eq!(
+            live("claim").memory_now,
+            None,
+            "the run counts its slice once"
+        );
+        assert_eq!(live("claim").slice, None);
+        assert_eq!(live("claim").charged(), 0);
+    }
+}

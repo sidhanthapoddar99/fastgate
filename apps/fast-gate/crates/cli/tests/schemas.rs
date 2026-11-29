@@ -62,7 +62,9 @@ fn promised(does: &str, failing: bool) -> i32 {
 fn run_json(sample: &Sample, v: &jsonschema::Validator, path: &str, run: &str, exit: i32) {
     let (env, mut args) = split(run);
     if !args.contains(&"--json") {
-        args.push("--json");
+        // Before a `--`, after which every word belongs to the command being run.
+        let at = args.iter().position(|a| *a == "--").unwrap_or(args.len());
+        args.insert(at, "--json");
     }
     let out = sample.run_env(&args, &env);
     assert_eq!(code(&out), exit, "`{run} --json` exits {exit}");

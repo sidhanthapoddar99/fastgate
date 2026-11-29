@@ -27,6 +27,7 @@ commands! {
     lint_tests,
     config,
     home,
+    queue,
 }
 
 pub(crate) mod load_args;

@@ -1,0 +1,727 @@
+//! The launcher as the run's supervisor: it keeps the floor and ends the tree for the run's whole
+//! life, whether or not the program that started it is still there; a run's command starts once;
+//! and no lease descriptor reaches the command or any other program.
+
+use super::{helper, id, serial};
+use fast_gate_queue::machine::procs;
+use fast_gate_queue::{Class, Launch, TreeState, Wait};
+use helper::{Mode, await_file, spawn_env};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// Waits for `file` to hold a whole line with a process ID, and returns it.
+fn await_line(file: &Path) -> u32 {
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        if let Some(pid) = text.strip_suffix('\n').and_then(|t| t.parse().ok()) {
+            return pid;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("{} never held a process ID", file.display());
+}
+
+/// Waits up to 15 s for `run`'s tree to be `want`.
+fn await_tree(q: &fast_gate_queue::Queue, run: &str, want: TreeState) -> bool {
+    let end = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < end {
+        if q.store.tree(&id(run)).expect("an answer") == want {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+fn floor_after_the_starter_is_gone(plain: bool) {
+    let dir = tempfile::tempdir().expect("temp");
+    let meminfo = dir.path().join("meminfo");
+    std::fs::write(&meminfo, "MemAvailable: 33554432 kB\n").expect("32 GiB free");
+    let q = helper::queue(dir.path());
+    let env: &[(&str, &str)] = if plain { &[("FGQ_PLAIN", "1")] } else { &[] };
+    let mut starter = spawn_env(dir.path(), Mode::HoldChild, "h", "p", Class::Suite, 2, env);
+    let pid: u32 = await_file(dir.path(), "child-h")
+        .parse()
+        .expect("a process ID");
+    assert_eq!(starter.code(), Some(0), "the starter is gone");
+    assert_eq!(q.store.tree(&id("h")).expect("tree"), TreeState::Running);
+    std::fs::write(&meminfo, "MemAvailable: 524288 kB\n").expect("512 MiB free, below 1 GiB");
+    assert!(
+        await_tree(&q, "h", TreeState::Exited),
+        "plain {plain}: the launcher retired the run with no starter left"
+    );
+    assert!(
+        procs::start_of(pid).is_none(),
+        "plain {plain}: the command is gone"
+    );
+}
+
+#[test]
+fn the_floor_is_kept_after_the_starter_is_gone() {
+    let _one = serial();
+    floor_after_the_starter_is_gone(false);
+}
+
+#[test]
+fn the_floor_is_kept_after_the_starter_is_gone_without_systemd() {
+    let _one = serial();
+    floor_after_the_starter_is_gone(true);
+}
+
+#[test]
+fn a_runs_command_starts_once() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = helper::queue(dir.path());
+    let mut lease = q
+        .admit(
+            helper::request("once", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("a lease");
+    let Launch::Started(s) = lease.launch(&["true".into()], |_| {}).expect("launch") else {
+        panic!("no cancel was asked for");
+    };
+    s.wait().expect("ends");
+    let again = lease.launch(&["true".into()], |_| {});
+    let d = again.expect_err("an ended run does not start again");
+    assert!(d.cause.contains("not launched again"), "{}", d.cause);
+}
+
+#[test]
+fn a_launcher_cannot_start_the_command_after_its_registration_has_been_reclaimed() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let mut q = helper::queue(root);
+    q.scopes = false;
+    let launcher = q.launcher.take().expect("test launcher");
+    let mut delayed: Vec<std::ffi::OsString> = [
+        "sh",
+        "-c",
+        r#"echo ready > attaching; while [ ! -f resume ]; do sleep 0.01; done; exec "$@""#,
+        "delayed-launcher",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    delayed.extend(launcher);
+    q.launcher = Some(delayed);
+    let req = || helper::request("again", "p", Class::Suite, 1);
+    let mut old = q
+        .admit(req(), Wait::No, &mut |_| {})
+        .expect("first registration");
+    let command = ["sh".into(), "-c".into(), "echo ran > ran".into()];
+    let Launch::Started(pending) = old
+        .launch(&command, |cmd| {
+            cmd.current_dir(root);
+        })
+        .expect("spawn pending launcher")
+    else {
+        panic!("unexpected cancellation");
+    };
+    await_file(root, "attaching");
+    drop(old);
+    let successor = q.admit(req(), Wait::No, &mut |_| {});
+    std::fs::write(root.join("resume"), "").expect("let the launcher finish");
+    let answer = pending.wait();
+    let _new = successor.expect("the unattached launch cannot retain a dead registration");
+    assert!(
+        answer.is_err(),
+        "it cannot update its successor: {answer:?}"
+    );
+    assert!(!root.join("ran").exists(), "the old command never started");
+    let record = q
+        .store
+        .launch_record(&id("again"))
+        .expect("record")
+        .expect("successor");
+    assert_eq!(record.stage, fast_gate_queue::store::Stage::Admitted);
+}
+
+#[test]
+fn a_group_is_supervised_after_its_command_exits() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let mut q = helper::queue(dir.path());
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("group", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("the group");
+    let command = [
+        "sh".into(),
+        "-c".into(),
+        r#"sh -c 'trap "" TERM; while :; do sleep 1; done' & echo $! > descendant"#.into(),
+    ];
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.current_dir(dir.path());
+        })
+        .expect("launch")
+    else {
+        panic!("unexpected cancellation");
+    };
+    let pid = await_line(&dir.path().join("descendant"));
+    let finished = started.wait().expect("group is gone");
+    assert!(finished.left >= 1, "the remaining processes were counted");
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        assert!(
+            stat.rsplit_once(") ")
+                .is_some_and(|(_, rest)| rest.starts_with("Z "))
+        );
+    }
+}
+
+#[test]
+fn fallback_cleans_detached_descendants() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let mut q = helper::queue(root);
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("detached", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let (argv, vars) = helper::helper_command(root, Mode::Detached, "inner", "p", Class::Suite, 1);
+    let Launch::Started(started) = lease
+        .launch(&argv, |cmd| {
+            cmd.envs(vars);
+        })
+        .expect("launch")
+    else {
+        panic!("unexpected cancellation");
+    };
+    let _detached = await_line(&root.join("detached-pid"));
+    let finished = started.wait().expect("the fallback completes");
+    assert_eq!(finished.left, 1, "the subreaper found the separate session");
+}
+
+#[test]
+fn an_interrupted_command_can_never_pass_even_if_it_exits_zero() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let mut q = helper::queue(dir.path());
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("interrupted", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let command = [
+        "sh".into(),
+        "-c".into(),
+        "trap 'exit 0' TERM; echo ready > ready; while :; do sleep 1; done".into(),
+    ];
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.current_dir(dir.path());
+        })
+        .expect("start")
+    else {
+        panic!("unexpected cancellation");
+    };
+    await_file(dir.path(), "ready");
+    let pid = started.pid();
+    let sent = procs::signal_pinned(pid, procs::start_of(pid).expect("launcher identity"));
+    assert_eq!(sent, Ok(true));
+    let ended = started.wait().expect("result").ended;
+    assert!(matches!(ended, fast_gate_queue::Ended::Cancelled(Some(s)) if s.success()));
+}
+
+#[test]
+fn a_cancel_after_finished_launcher_does_not_rewrite_success() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let mut q = helper::queue(dir.path());
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("done", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let Launch::Started(started) = lease.launch(&["true".into()], |_| {}).expect("start") else {
+        panic!("unexpected cancellation");
+    };
+    let pid = procs::pin(started.pid()).expect("pin launcher");
+    assert_eq!(
+        procs::exited_within(&pid, Duration::from_secs(10)),
+        Ok(true)
+    );
+    let cancelled = q.cancel(lease.run()).expect("the lease is still held");
+    assert_eq!(cancelled.reached, fast_gate_queue::Reached::Ended);
+    assert!(matches!(
+        started.wait().expect("result").ended,
+        fast_gate_queue::Ended::Exited(status) if status.success()
+    ));
+}
+
+#[test]
+fn a_legacy_ended_group_with_live_members_can_still_be_cancelled() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let mut q = helper::queue(dir.path());
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("legacy", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let Launch::Started(started) = lease
+        .launch(&["sleep".into(), "60".into()], |_| {})
+        .expect("start")
+    else {
+        panic!("unexpected cancellation");
+    };
+    helper::command_pid(&started);
+    let path = q.store.lease_path(lease.run()).with_extension("run");
+    let a = q.store.admission().expect("lock");
+    let mut record = q
+        .store
+        .launch_record(lease.run())
+        .expect("read")
+        .expect("exists");
+    record.stage = fast_gate_queue::store::Stage::Ended;
+    std::fs::write(&path, serde_json::to_vec(&record).expect("JSON")).expect("legacy sidecar");
+    drop(a);
+    let cancellation = q.cancel(lease.run());
+    let ended = started.wait().expect("ends");
+    assert!(matches!(
+        cancellation.expect("cancel").reached,
+        fast_gate_queue::Reached::Group { .. }
+    ));
+    assert!(matches!(ended.ended, fast_gate_queue::Ended::Cancelled(_)));
+}
+
+/// Whether any process but this one holds `file` open.
+fn held_elsewhere(file: &Path) -> Vec<u32> {
+    let me = std::process::id();
+    std::fs::read_dir("/proc")
+        .expect("/proc")
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|p| *p != me && has_open(*p, file))
+        .collect()
+}
+
+/// Whether process `pid` has `file` open, as far as its descriptors can be read.
+fn has_open(pid: u32, file: &Path) -> bool {
+    let Ok(file) = file.canonicalize() else {
+        return false;
+    };
+    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+        return false;
+    };
+    fds.filter_map(Result::ok)
+        .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == file))
+}
+
+#[test]
+fn no_lease_descriptor_reaches_the_command_or_a_program_started_beside_it() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = helper::queue(dir.path());
+    let mut lease = q
+        .admit(
+            helper::request("fd", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("a lease");
+    let lease_path = q.store.lease_path(&id("fd"));
+    // Programs started from another thread while the command starts.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = std::sync::Arc::clone(&stop);
+    let beside = std::thread::spawn(move || {
+        let mut kids = Vec::new();
+        while !flag.load(std::sync::atomic::Ordering::Relaxed) {
+            kids.push(
+                std::process::Command::new("sleep")
+                    .arg("5")
+                    .spawn()
+                    .expect("sleep"),
+            );
+        }
+        kids
+    });
+    let Launch::Started(s) = lease
+        .launch(&["sleep".into(), "5".into()], |_| {})
+        .expect("launch")
+    else {
+        panic!("no cancel was asked for");
+    };
+    let command = helper::command_pid(&s);
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut kids = beside.join().expect("the spawner");
+    let holders = held_elsewhere(&lease_path);
+    assert!(
+        !holders.contains(&command),
+        "the command holds the lease: {holders:?}"
+    );
+    assert_eq!(holders, Vec::<u32>::new(), "no other program holds it");
+    for k in &mut kids {
+        let _ = k.kill();
+        let _ = k.wait();
+    }
+    let _ = procs::signal_pinned(command, procs::start_of(command).unwrap_or(0));
+    s.wait().expect("ends");
+}
+
+#[test]
+fn a_cancel_reaches_every_process_in_the_runs_slice() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = helper::queue(dir.path());
+    let mut lease = q
+        .admit(
+            helper::request("wide", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("a lease");
+    let marker = dir.path().join("second");
+    // One of the command's processes moves itself out of the command's scope into a cgroup of
+    // its own in the run's slice, then waits; the command waits too.
+    let script = format!(
+        r#"d=/sys/fs/cgroup$(dirname "$(cut -d: -f3 /proc/self/cgroup)")/extra; mkdir "$d" && (echo 0 > "$d/cgroup.procs" && echo $(sh -c 'echo $PPID') > {m}; exec sleep 600) & exec sleep 600"#,
+        m = marker.display()
+    );
+    let Launch::Started(s) = lease
+        .launch(&["sh".into(), "-c".into(), script.into()], |_| {})
+        .expect("launch")
+    else {
+        panic!("no cancel was asked for");
+    };
+    let second = await_line(&marker);
+    let reached = q.cancel(&id("wide")).expect("cancelled");
+    assert!(
+        matches!(reached.reached, fast_gate_queue::Reached::Scope { .. }),
+        "{reached:?}"
+    );
+    let finished = s.wait().expect("ends");
+    assert!(
+        matches!(finished.ended, fast_gate_queue::Ended::Cancelled(_)),
+        "{:?}",
+        finished.ended
+    );
+    assert!(
+        procs::start_of(second).is_none(),
+        "the process outside the scope ended too"
+    );
+    // The cgroup the test made is not systemd's to remove.
+    let record = q
+        .store
+        .launch_record(&id("wide"))
+        .expect("reads")
+        .expect("a record");
+    let slice = record.slice_dir.expect("a slice");
+    let _ = std::fs::remove_dir(slice.join("extra"));
+    let _ = std::fs::remove_dir(&slice);
+}
+
+fn cancel_at_handoff(by_project: bool) {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let mut q = helper::queue(root);
+    q.scopes = false;
+    let launcher = q.launcher.take().expect("test launcher");
+    let mut delayed: Vec<std::ffi::OsString> = [
+        "sh",
+        "-c",
+        r#"echo ready > attaching; while [ ! -f resume ]; do sleep 0.01; done; exec "$@""#,
+        "delayed-launcher",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    delayed.extend(launcher);
+    q.launcher = Some(delayed);
+    let mut lease = q
+        .admit(
+            helper::request("racing", "race-project", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let command = ["touch".into(), root.join("ran").into_os_string()];
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.current_dir(root);
+        })
+        .expect("starts the launcher")
+    else {
+        panic!("unexpected cancellation")
+    };
+    await_file(root, "attaching");
+    let reached = if by_project {
+        q.cancel_project("race-project")
+            .expect("cancel project")
+            .remove(0)
+            .reached
+    } else {
+        q.cancel(lease.run()).expect("cancel run").reached
+    };
+    std::fs::write(root.join("resume"), "").expect("release handoff");
+    assert_eq!(reached, fast_gate_queue::Reached::BeforeLaunch);
+    assert!(matches!(
+        started.wait().expect("result").ended,
+        fast_gate_queue::Ended::Cancelled(None)
+    ));
+    assert!(!root.join("ran").exists());
+}
+
+#[test]
+fn a_run_cancel_that_wins_the_final_handoff_prevents_the_payload() {
+    cancel_at_handoff(false);
+}
+
+#[test]
+fn a_project_cancel_that_wins_the_final_handoff_reports_before_launch() {
+    cancel_at_handoff(true);
+}
+
+fn cancel_during_payload_authorization(by_project: bool) {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let mut q = helper::queue(root);
+    q.scopes = false;
+    let launcher = q.launcher.take().expect("test launcher");
+    let delayed = [
+        "sh",
+        "-c",
+        r#"for arg in "$@"; do
+               if [ "$arg" = --fastgate-payload ]; then
+                   : > at-payload
+                   while [ ! -f resume ]; do sleep 0.01; done
+                   break
+               fi
+           done
+           exec "$@""#,
+        "delayed-payload",
+    ];
+    q.launcher = Some(
+        delayed
+            .into_iter()
+            .map(Into::into)
+            .chain(launcher)
+            .collect(),
+    );
+    let run = if by_project {
+        "racing-project"
+    } else {
+        "racing-run"
+    };
+    let mut lease = q
+        .admit(
+            helper::request(run, "race-project", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let command = ["sleep".into(), "60".into()];
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.current_dir(root);
+        })
+        .expect("launcher spawned")
+    else {
+        panic!("unexpected cancellation");
+    };
+
+    // The payload wrapper is alive but has not reached the peer-checked socket. The final
+    // cancel check ran, and a real cancel must still contend for the same transaction.
+    await_file(root, "at-payload");
+    let record = q
+        .store
+        .launch_record(lease.run())
+        .expect("read record")
+        .expect("record");
+    let directory = std::fs::File::open(q.store.root()).expect("admission directory");
+    let locked = matches!(directory.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+    drop(directory);
+    let (attempting, attempt) = std::sync::mpsc::channel();
+    let (send, recv) = std::sync::mpsc::channel();
+    let other = q.clone();
+    let run = lease.run().clone();
+    let cancel = std::thread::spawn(move || {
+        attempting.send(()).expect("starting cancel");
+        let reached = if by_project {
+            other
+                .cancel_project("race-project")
+                .map(|mut runs| runs.remove(0))
+        } else {
+            other.cancel(&run)
+        };
+        send.send(reached).expect("cancel result");
+    });
+    attempt
+        .recv_timeout(Duration::from_secs(1))
+        .expect("cancel started");
+    let early = recv.recv_timeout(Duration::from_millis(200));
+    let not_marked = !q.store.is_cancelled(lease.run());
+    std::fs::write(root.join("resume"), "").expect("release payload");
+    let still_waiting = matches!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+    let result = early.unwrap_or_else(|_| {
+        recv.recv_timeout(Duration::from_secs(10))
+            .expect("cancel finishes")
+    });
+    cancel.join().expect("cancel thread");
+    let finished = started.wait().expect("result");
+
+    assert!(
+        locked && still_waiting && not_marked,
+        "cancel committed inside payload authorization"
+    );
+    if by_project {
+        assert_eq!(record.stage, fast_gate_queue::store::Stage::Running);
+        assert_eq!(record.group, record.supervisor);
+        assert!(record.group.is_some(), "the group already owns the launch");
+    }
+    assert!(matches!(
+        result.expect("cancel reached").reached,
+        fast_gate_queue::Reached::Group { .. }
+    ));
+    assert!(matches!(
+        finished.ended,
+        fast_gate_queue::Ended::Cancelled(_)
+    ));
+}
+
+#[test]
+fn a_run_cancel_cannot_enter_between_the_final_check_and_payload_authorization() {
+    cancel_during_payload_authorization(false);
+}
+
+#[test]
+fn a_project_cancel_sees_the_group_published_before_payload_authorization() {
+    cancel_during_payload_authorization(true);
+}
+
+#[test]
+fn a_cancel_during_leftover_cleanup_cannot_report_success() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let mut q = helper::queue(dir.path());
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("left", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let command = [
+        "sh".into(),
+        "-c".into(),
+        r#"sh -c 'trap "echo cleaning > cleaning" TERM; while :; do sleep 0.1; done' & exit 0"#
+            .into(),
+    ];
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.current_dir(dir.path());
+        })
+        .expect("launch")
+    else {
+        panic!("unexpected cancel")
+    };
+    await_file(dir.path(), "cleaning");
+    assert!(matches!(
+        q.cancel(lease.run()).expect("reached").reached,
+        fast_gate_queue::Reached::Group { .. }
+    ));
+    let result = started.wait().expect("result");
+    assert!(
+        matches!(result.ended, fast_gate_queue::Ended::Cancelled(Some(status)) if status.success())
+    );
+}
+
+#[test]
+fn a_populated_group_without_an_anchor_stays_charged_until_empty() {
+    use std::os::unix::process::CommandExt;
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = helper::queue(dir.path());
+    let req = || helper::request("ambiguous", "p", Class::Suite, 6);
+    let lease = q.admit(req(), Wait::No, &mut |_| {}).expect("lease");
+    let mut leader = std::process::Command::new("sleep")
+        .arg("60")
+        .process_group(0)
+        .spawn()
+        .map(helper::Kid)
+        .expect("leader");
+    let leader_id = leader.0.id();
+    // Reap both children ourselves. An exited orphan may still hold the group until
+    // its adopter reaps it, even after its pidfd says it exited.
+    let mut member = std::process::Command::new("sleep")
+        .arg("60")
+        .process_group(i32::try_from(leader_id).expect("group ID"))
+        .spawn()
+        .map(helper::Kid)
+        .expect("member");
+    let member_fd = procs::pin(member.0.id()).expect("member identity");
+    let start = procs::start_of(leader_id).expect("identity");
+    let path = q.store.lease_path(lease.run()).with_extension("run");
+    let a = q.store.admission().expect("lock");
+    let mut record = q
+        .store
+        .launch_record(lease.run())
+        .expect("read")
+        .expect("lease");
+    record.stage = fast_gate_queue::store::Stage::Running;
+    record.group = Some((leader_id, start));
+    std::fs::write(path, serde_json::to_vec(&record).expect("serialize")).expect("record");
+    drop(a);
+    leader.0.kill().expect("leader exits");
+    leader.0.wait().expect("leader reaped");
+    let cancel = q
+        .cancel(lease.run())
+        .expect_err("the group has no verifiable member");
+    let view = q.snapshot().expect("status");
+    let alive = procs::exited_within(&member_fd, Duration::ZERO);
+    member.0.kill().expect("member exits");
+    member.0.wait().expect("member reaped");
+    assert_eq!(
+        alive,
+        Ok(false),
+        "cancel must leave an ambiguous group alone"
+    );
+    assert!(cancel.cause.contains("no recorded member"), "{cancel:?}");
+    assert!(view.running[0].group_uncertainty.is_some());
+    drop(lease);
+    q.admit(req(), Wait::No, &mut |_| {})
+        .expect("an empty group frees the grant");
+}
+
+#[test]
+fn a_newly_available_manager_cannot_change_an_admitted_destination() {
+    let _one = serial();
+    let d = tempfile::tempdir().expect("temp");
+    std::os::unix::fs::symlink("/bin/sleep", d.path().join("sleep")).expect("timer runs");
+    let path = d.path().to_str().expect("path");
+    let mut helper = spawn_env(
+        d.path(),
+        Mode::ManagerAppears,
+        "fixed",
+        "p",
+        Class::Suite,
+        1,
+        &[("PATH", path)],
+    );
+    assert_eq!(helper.code(), Some(0));
+}

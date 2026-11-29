@@ -1,0 +1,253 @@
+//! A lease's launch record, `leases/<run>.run`: how far the run's command has got, and the slice,
+//! scope or process group it runs in. A cancel reads it to reach the command and nothing else, and
+//! liveness reads it to follow the run's slice. It changes only under the admission lock.
+
+use super::open::read_small;
+use super::{Admission, Store, io};
+use crate::model::{FORMAT, Registration, RunId};
+use fast_gate_diag::{Diagnostic, codes::queue as code};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// How far a run's command has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Stage {
+    /// The lease is granted; the command has not been started.
+    Admitted,
+    /// The command is being started in its scope.
+    Launching,
+    /// The command has started.
+    Running,
+    /// The command has exited; the run's leftovers are being stopped.
+    Ended,
+    /// A stage a later version wrote. Read as `Launching`: the command may run.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The launch record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchRecord {
+    pub format: u32,
+    pub stage: Stage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot_id: Option<String>,
+    /// The lease's durable registration sequence. Older records only named the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered: Option<u64>,
+    /// The unique acknowledgement reserved by the starter before spawning the launcher.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ack: Option<String>,
+    /// The run's slice, its unit name, and its cgroup folder.
+    #[serde(default)]
+    pub slice: Option<String>,
+    #[serde(default)]
+    pub slice_dir: Option<PathBuf>,
+    /// The scope the command runs in.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// The launcher itself, regardless of which tree it supervises.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor: Option<(u32, u64)>,
+    /// Without systemd: the command's process group leader, and its start time.
+    #[serde(default)]
+    pub group: Option<(u32, u64)>,
+}
+
+impl LaunchRecord {
+    pub fn admitted() -> Self {
+        Self {
+            format: FORMAT,
+            stage: Stage::Admitted,
+            boot_id: None,
+            registered: None,
+            ack: None,
+            slice: None,
+            slice_dir: None,
+            scope: None,
+            supervisor: None,
+            group: None,
+        }
+    }
+
+    pub(crate) fn on_this_boot(&self) -> fast_gate_diag::Result<bool> {
+        Ok(match self.boot_id.as_deref() {
+            Some(id) => id == super::boot_id()?,
+            None => true, // Accept format-1 records from before boot IDs were added.
+        })
+    }
+
+    /// Whether the run's own processes are still there, apart from its lease's lock: its slice
+    /// holds a process, or without systemd its process group still exists.
+    pub fn presence(&self) -> Presence {
+        match self.on_this_boot() {
+            Ok(true) => {}
+            Ok(false) => return Presence::Absent,
+            Err(d) => return Presence::Unknown(d.cause),
+        }
+        if let Some(dir) = &self.slice_dir {
+            return match populated(dir) {
+                Ok(true) => Presence::Present,
+                Ok(false) => Presence::Absent,
+                Err(why) => Presence::Unknown(why),
+            };
+        }
+        match (self.group, &self.stage) {
+            (Some((pid, start)), _) => crate::machine::procs::group_presence(pid, start),
+            // No slice and no group: the command never started, or has ended and left nothing.
+            (None, Stage::Admitted | Stage::Ended) => Presence::Absent,
+            // The launcher cannot start without acquiring the admission lock and finding the
+            // starter's lease still locked. A handoff that has lost that lock is revocable.
+            (None, Stage::Launching) if self.ack.is_some() => Presence::Absent,
+            (None, _) => Presence::Unknown(format!(
+                "its command may be running, but its launch record is at {:?} and names no slice \
+                 or process group",
+                self.stage
+            )),
+        }
+    }
+}
+
+/// What is known about a run's own processes, apart from its lease's lock. Only `Absent` lets a
+/// lease go; a reading that fails is `Unknown`, which keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Presence {
+    Present,
+    Absent,
+    Unknown(String),
+}
+
+/// Whether the cgroup at `dir` or any cgroup below it holds a process. A cgroup that is gone holds
+/// none, because the kernel removes only an empty one; a `cgroup.events` that cannot be read or
+/// says nothing about it is an error, never empty.
+pub fn populated(dir: &Path) -> Result<bool, String> {
+    let file = dir.join("cgroup.events");
+    let text = match crate::bounded_io::text(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return match std::fs::symlink_metadata(dir) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(format!("{} cannot be read: {e}", dir.display())),
+                Ok(_) => Err(format!("{} has no cgroup.events", dir.display())),
+            };
+        }
+        Err(e) => return Err(format!("{} cannot be read: {e}", file.display())),
+    };
+    match text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("populated "))
+    {
+        Some("1") => Ok(true),
+        Some("0") => Ok(false),
+        _ => Err(format!("{} says nothing of `populated`", file.display())),
+    }
+}
+
+impl Store {
+    /// Where `run`'s launch record is.
+    pub(crate) fn launch_path(&self, run: &RunId) -> PathBuf {
+        self.dir("leases").join(format!("{run}.run"))
+    }
+
+    /// `run`'s launch record, or `None` when there is none. One that cannot be read, or is in
+    /// another format, is FG8003: nothing is known about where the command runs.
+    pub fn launch_record(&self, run: &RunId) -> fast_gate_diag::Result<Option<LaunchRecord>> {
+        let path = self.launch_path(run);
+        let Some(bytes) = read_small(&path)? else {
+            return Ok(None);
+        };
+        let unreadable = |why: String| {
+            Box::new(Diagnostic::error(
+                &code::UNREADABLE_ENTRY,
+                format!("{} cannot be read: {why}", path.display()),
+            ))
+        };
+        let record: LaunchRecord =
+            serde_json::from_slice(&bytes).map_err(|e| unreadable(e.to_string()))?;
+        if record.format != FORMAT {
+            return Err(unreadable(format!("it is in format {}", record.format)));
+        }
+        Ok(Some(record))
+    }
+
+    /// Whether the processes of the lease at `lease` are still there, apart from its lock. A lease
+    /// with no launch record has lost it, because the record is written first and retired last.
+    pub(crate) fn presence_of(&self, lease: &Path) -> Presence {
+        let run = lease
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| RunId::new(s).ok());
+        let Some(run) = run else {
+            return Presence::Unknown(format!("{} names no run", lease.display()));
+        };
+        match self.launch_record(&run) {
+            Ok(Some(r)) => r.presence(),
+            Ok(None) => Presence::Unknown(format!("run {run} has a lease but no launch record")),
+            Err(d) => Presence::Unknown(d.cause.clone()),
+        }
+    }
+
+    /// Writes `run`'s launch record, under the admission lock.
+    pub(crate) fn write_launch(
+        &self,
+        _: &Admission,
+        run: &RunId,
+        record: &LaunchRecord,
+    ) -> fast_gate_diag::Result<()> {
+        let path = self.launch_path(run);
+        let tmp = self.dir("leases").join(format!(".launch-{run}"));
+        let mut record = record.clone();
+        record.boot_id = Some(super::boot_id()?.to_owned());
+        let bytes = serde_json::to_vec(&record).map_err(|e| io(&path, "written", &e.into()))?;
+        std::fs::write(&tmp, bytes).map_err(|e| io(&tmp, "written", &e))?;
+        std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
+    }
+
+    /// Get the launch state of this registration only. No caller may update a successor's
+    /// state using the same human-readable ID.
+    pub(crate) fn registered_launch(
+        &self,
+        registration: &Registration,
+    ) -> fast_gate_diag::Result<LaunchRecord> {
+        self.check_pinned()?;
+        let run = &registration.run;
+        let lease = self.read_lease(&self.lease_path(run))?;
+        let record = self.launch_record(run)?;
+        match (lease, record) {
+            (Some(l), Some(r))
+                if r.on_this_boot()?
+                    && l.ticket.seq == registration.seq
+                    && r.registered.is_none_or(|seq| seq == registration.seq) =>
+            {
+                Ok(r)
+            }
+            _ => Err(Box::new(Diagnostic::error(
+                &code::UNREADABLE_ENTRY,
+                format!("run {run} no longer has registration {}", registration.seq),
+            ))),
+        }
+    }
+
+    /// Move one owned launch, under the admission lock, without changing its identity.
+    pub(crate) fn end_launch(
+        &self,
+        a: &Admission,
+        registration: &Registration,
+        ack: &str,
+    ) -> fast_gate_diag::Result<()> {
+        let mut record = self.registered_launch(registration)?;
+        if record.ack.as_deref() != Some(ack) {
+            return Err(Box::new(Diagnostic::error(
+                &code::UNREADABLE_ENTRY,
+                format!(
+                    "run {} has a different launch acknowledgement",
+                    registration.run
+                ),
+            )));
+        }
+        record.stage = Stage::Ended;
+        self.write_launch(a, &registration.run, &record)?;
+        Ok(())
+    }
+}

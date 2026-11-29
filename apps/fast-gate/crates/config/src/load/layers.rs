@@ -34,12 +34,14 @@ impl Found {
     }
 }
 
-/// The global config. A missing or unreadable file is no layer.
+/// The global config, without the keys this version does not know, each a warning. A missing or
+/// unreadable file is no layer.
 pub(super) fn global_layer(file: &Path, found: &mut Found) -> Option<Layer> {
     if !found.keep(present(file).map_err(|d| vec![*d]))? {
         return None;
     }
     let tree = read_toml(Path::new(""), file, found)?;
+    let tree = super::lenient::drop_unknown(tree, &mut found.warnings);
     Some(file_layer(LayerKind::Global, file, tree))
 }
 

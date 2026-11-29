@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "group": null,
+  "scope": "app-fastgate_r.scope",
+  "slice": "app-fastgate_r.slice",
+  "slice_dir": "/sys/fs/cgroup/app.slice/app-fastgate_r.slice",
+  "stage": "running"
+}

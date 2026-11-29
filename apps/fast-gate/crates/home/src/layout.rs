@@ -72,7 +72,7 @@ impl Area {
             Self::Config => "fast-gate-config",
             Self::Store => "fast-gate-home",
             Self::Cache => "fast-gate-cache",
-            Self::Queue => "fast-gate-sched",
+            Self::Queue => "fast-gate-queue",
             Self::Runs => "fast-gate-run",
             Self::Tools => "fast-gate-run",
             Self::Db => "fast-gate-db",
@@ -89,7 +89,7 @@ impl Area {
             Self::Cache => {
                 "cached result records and logs, one folder per project, one subfolder per owner"
             }
-            Self::Queue => "reserve tokens and queue state",
+            Self::Queue => "measured peaks and run output of the machine queue",
             Self::Runs => "run records and logs, one folder per project",
             Self::Tools => "the runners and linters fast-gate installs",
             Self::Db => "each test database server's state, one folder per server",

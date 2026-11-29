@@ -25,6 +25,24 @@ impl Home {
         Self::open_as(located, Version::OURS)
     }
 
+    /// The home at `located` for a command that only reads, or `None` when no home is there yet.
+    /// Nothing is created or raised: a home that exists must name a format this build can read.
+    pub fn existing(located: &Located) -> fast_gate_diag::Result<Option<Self>> {
+        let root = match std::fs::canonicalize(&located.path) {
+            Ok(root) => root,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(fault::io(&located.path, "resolved", &e)),
+        };
+        let Some(found) = version::read(&root)? else {
+            return Ok(None);
+        };
+        version::check(&root, found, Version::OURS)?;
+        Ok(Some(Self {
+            root,
+            warnings: Vec::new(),
+        }))
+    }
+
     /// [`Home::open`] as a build that writes `ours`, so a test can play an older or a newer build.
     ///
     /// The first `VERSION` is published only if none is there, and the one that is there afterwards

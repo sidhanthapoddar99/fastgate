@@ -1,0 +1,212 @@
+//! The help sections of `fast-gate queue` and its subcommands.
+
+use crate::frame::spec::{Doc, EnvVar, Example};
+
+const HOME: EnvVar = EnvVar {
+    name: fast_gate_home::HOME_ENV,
+    meaning: "the home folder, which holds the global config.toml and the peaks and output runs leave",
+    default: Some(fast_gate_home::DEFAULT_TEXT),
+};
+
+const RUNTIME: EnvVar = EnvVar {
+    name: "XDG_RUNTIME_DIR",
+    meaning: "runtime folder for an isolated test queue when FASTGATE_PRIVATE_QUEUE=1",
+    default: None,
+};
+
+const PRIVATE: EnvVar = EnvVar {
+    name: fast_gate_queue::PRIVATE_QUEUE_ENV,
+    meaning: "1 puts an isolated test queue under XDG_RUNTIME_DIR. The normal queue lives under the account's home from the password database",
+    default: None,
+};
+
+const LEASE: EnvVar = EnvVar {
+    name: fast_gate_queue::LEASE_ENV,
+    meaning: "set by fast-gate in every process of a run: the run's ID, so a fast-gate started inside the run takes no second share",
+    default: None,
+};
+
+const HOME_ONLY: &[EnvVar] = &[HOME, RUNTIME, PRIVATE];
+
+/// Every variable the queue reads, and those it sets in a run, so a run's own variables never draw
+/// the unknown-variable warning.
+pub const ENV: &[EnvVar] = &[
+    HOME,
+    RUNTIME,
+    PRIVATE,
+    LEASE,
+    EnvVar {
+        name: fast_gate_queue::THREADS_ENV,
+        meaning: "set by fast-gate in a run: the threads its lease grants",
+        default: None,
+    },
+    EnvVar {
+        name: fast_gate_queue::MEMORY_ENV,
+        meaning: "set by fast-gate in a run: the memory its lease grants, in bytes",
+        default: None,
+    },
+    EnvVar {
+        name: fast_gate_queue::SLOTS_ENV,
+        meaning: "set by fast-gate in a run: the slots its lease holds, as name=count joined by commas",
+        default: None,
+    },
+];
+
+macro_rules! schema {
+    ($file:literal) => {
+        Some(include_str!(concat!(
+            "../../../../../schemas/commands/",
+            $file
+        )))
+    };
+}
+
+pub const QUEUE: Doc = Doc {
+    path: "queue",
+    examples: &[
+        Example {
+            run: "fast-gate queue",
+            does: "Show what runs and what waits on this machine, in every project",
+        },
+        Example {
+            run: "fast-gate queue --json",
+            does: "The same as one JSON document",
+        },
+    ],
+    failing: &[Example {
+        run: "FASTGATE_HOME= fast-gate queue",
+        does: "Exit 2: FASTGATE_HOME is set but empty",
+    }],
+    related: &["queue why", "home status"],
+    schema: schema!("queue.json"),
+    env: Some(HOME_ONLY),
+    ..Doc::EMPTY
+};
+
+pub const WHY: Doc = Doc {
+    path: "queue why",
+    examples: &[
+        Example {
+            run: "fast-gate queue why",
+            does: "Say what each waiting run waits for, and behind which runs",
+        },
+        Example {
+            run: "fast-gate queue why --json",
+            does: "The same as one JSON document",
+        },
+    ],
+    failing: &[Example {
+        run: "fast-gate queue why 19c8f0a2b31-3039-0",
+        does: "Exit 2: no run in the queue has this ID",
+    }],
+    related: &["queue"],
+    schema: schema!("queue-why.json"),
+    env: Some(HOME_ONLY),
+    ..Doc::EMPTY
+};
+
+pub const HOLD: Doc = Doc {
+    path: "queue hold",
+    examples: &[
+        Example {
+            run: "fast-gate queue hold --project studio",
+            does: "Keep every run of the project studio from starting until it is released",
+        },
+        Example {
+            run: "fast-gate queue hold --project studio --json",
+            does: "The same, as one JSON document",
+        },
+    ],
+    failing: &[Example {
+        run: "fast-gate queue hold 19c8f0a2b31-3039-0",
+        does: "Exit 2: no run in the queue has this ID",
+    }],
+    related: &["queue", "queue why"],
+    schema: schema!("queue-hold.json"),
+    env: Some(HOME_ONLY),
+    ..Doc::EMPTY
+};
+
+pub const RELEASE: Doc = Doc {
+    path: "queue release",
+    examples: &[
+        Example {
+            run: "fast-gate queue release --project studio",
+            does: "Let the project's held runs start again",
+        },
+        Example {
+            run: "fast-gate queue release --project studio --json",
+            does: "The same, as one JSON document",
+        },
+    ],
+    failing: &[Example {
+        run: "fast-gate queue release 19c8f0a2b31-3039-0",
+        does: "Exit 2: no run in the queue has this ID",
+    }],
+    related: &["queue", "queue why"],
+    schema: schema!("queue-release.json"),
+    env: Some(HOME_ONLY),
+    ..Doc::EMPTY
+};
+
+pub const CANCEL: Doc = Doc {
+    path: "queue cancel",
+    examples: &[
+        Example {
+            run: "fast-gate queue cancel --project studio",
+            does: "End every waiting and running run of the project studio",
+        },
+        Example {
+            run: "fast-gate queue cancel --project studio --json",
+            does: "The same, as one JSON document",
+        },
+    ],
+    failing: &[Example {
+        run: "fast-gate queue cancel 19c8f0a2b31-3039-0",
+        does: "Exit 2: no run in the queue has this ID",
+    }],
+    related: &["queue", "queue why"],
+    schema: schema!("queue-cancel.json"),
+    env: Some(HOME_ONLY),
+    ..Doc::EMPTY
+};
+
+pub const EXEC: Doc = Doc {
+    path: "queue exec",
+    examples: &[
+        Example {
+            run: "fast-gate queue exec --edit --threads 1 --memory 64MiB -- true",
+            does: "Run a one-test command once one thread and 64 MiB are free",
+        },
+        Example {
+            run: "fast-gate queue exec --edit --landing --target smoke --run smoke-1 --threads 1-2 --memory 64MiB -- true",
+            does: "Run a landing gate's smoke target ahead of other runs, with one or two threads",
+        },
+        Example {
+            run: "fast-gate queue exec --no-wait --edit --threads 1 --memory 64MiB -- true",
+            does: "Run it only if it fits now; otherwise exit 3 with its place in the queue",
+        },
+    ],
+    failing: &[
+        Example {
+            run: "fast-gate queue exec --edit --threads 1 --memory 64MiB -- false",
+            does: "Exit 1: the command under the lease failed",
+        },
+        Example {
+            run: "fast-gate queue exec --threads 100000 --memory 64MiB -- true",
+            does: "Exit 2: the run asks for more threads than fast-gate may ever use",
+        },
+    ],
+    related: &["queue", "queue why"],
+    exit_codes: &[
+        (0, "the command exited 0"),
+        (1, "the command exited with another code"),
+        (2, "bad usage or config, or an ask that can never fit"),
+        (
+            3,
+            "it would wait and --no-wait was given, it was cancelled, or the command could not run to its end",
+        ),
+    ],
+    schema: schema!("queue-exec.json"),
+    env: Some(&[HOME, RUNTIME, PRIVATE, LEASE]),
+};

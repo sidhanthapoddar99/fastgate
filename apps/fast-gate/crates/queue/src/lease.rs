@@ -1,0 +1,210 @@
+//! A granted lease, as its holder sees it: what it may use, and the variables that tell its tools.
+
+use crate::model::{self, RunId};
+use crate::store::{LeaseFile, Liveness, Store};
+use std::time::Duration;
+
+/// The variable that names the lease a process runs under, so a fast-gate started inside it
+/// takes no second share of the machine.
+pub const LEASE_ENV: &str = "FASTGATE_LEASE";
+
+/// The variable that lists the lease's slots, as `name=count` joined by `,`.
+pub const SLOTS_ENV: &str = "FASTGATE_LEASE_SLOTS";
+
+/// The variable that gives the lease's threads.
+pub const THREADS_ENV: &str = "FASTGATE_LEASE_THREADS";
+
+/// The variable that gives the lease's memory in bytes.
+pub const MEMORY_ENV: &str = "FASTGATE_LEASE_MEMORY";
+
+/// The variables the common build and test tools read their width from.
+const WIDTH_ENV: [&str; 5] = [
+    "CARGO_BUILD_JOBS",
+    "NEXTEST_TEST_THREADS",
+    "RUST_TEST_THREADS",
+    "CMAKE_BUILD_PARALLEL_LEVEL",
+    "CTEST_PARALLEL_LEVEL",
+];
+
+/// A share of the machine. Its starter holds it while this value lives; the run's command, launched
+/// through [`Lease::launch`], holds it while any process of the run's slice, or without systemd of
+/// its launcher's process group, lives.
+#[derive(Debug)]
+pub struct Lease {
+    pub(crate) store: Store,
+    pub(crate) launcher: Option<Vec<std::ffi::OsString>>,
+    /// The destination whose ancestors were charged at admission.
+    pub(crate) slice: Option<crate::scope::Slice>,
+    record: model::Lease,
+    /// `None` for the lease of an enclosing run, taken over rather than granted.
+    pub(crate) file: Option<LeaseFile>,
+    /// Slots and locks this process claimed under an enclosing run that did not hold them. Each is
+    /// a lease of no threads and no memory, released with the run.
+    claim_files: Vec<LeaseFile>,
+    /// Claims of this registration already charged to the enclosing run.
+    covered_claims: Vec<model::Ask>,
+    waited: Duration,
+    /// The floor its command keeps while it runs; `None` for an enclosing run's lease.
+    pub(crate) watch: Option<crate::launch::Watch>,
+}
+
+impl Lease {
+    pub(crate) fn held(
+        queue: &crate::Queue,
+        record: model::Lease,
+        file: LeaseFile,
+        waited: Duration,
+        floor: u64,
+    ) -> Self {
+        let watch = crate::launch::Watch {
+            floor,
+            meminfo: queue.meminfo.clone(),
+        };
+        Self {
+            store: queue.store.clone(),
+            launcher: queue.launcher.clone(),
+            slice: None,
+            record,
+            file: Some(file),
+            claim_files: Vec::new(),
+            covered_claims: Vec::new(),
+            waited,
+            watch: Some(watch),
+        }
+    }
+
+    pub fn run(&self) -> &RunId {
+        self.record.run()
+    }
+
+    pub fn threads(&self) -> u32 {
+        self.record.grant.threads
+    }
+
+    pub fn memory(&self) -> u64 {
+        self.record.grant.memory
+    }
+
+    /// How long the run waited for its turn.
+    pub fn waited(&self) -> Duration {
+        self.waited
+    }
+
+    /// Whether this is the lease of an enclosing run, taken over rather than granted.
+    pub fn is_inherited(&self) -> bool {
+        self.file.is_none()
+    }
+
+    pub fn record(&self) -> &model::Lease {
+        &self.record
+    }
+
+    /// The record and the file of a lease this process was granted.
+    pub(crate) fn into_parts(self) -> Option<(model::Lease, LeaseFile)> {
+        Some((self.record, self.file?))
+    }
+
+    pub(crate) fn set_covered_claims(&mut self, claims: Vec<model::Ask>) {
+        self.covered_claims = claims;
+    }
+
+    pub(crate) fn hold_claim(&mut self, file: LeaseFile) {
+        self.claim_files.push(file);
+    }
+
+    fn held_asks(&self) -> impl Iterator<Item = &model::Ask> {
+        std::iter::once(&self.record.ticket.ask).chain(&self.covered_claims)
+    }
+
+    /// The variables a run's tools read their width from, and the lease's own name.
+    pub fn env(&self) -> Vec<(String, String)> {
+        let n = self.threads().to_string();
+        let mut env = vec![
+            (LEASE_ENV.to_owned(), self.run().to_string()),
+            (THREADS_ENV.to_owned(), n.clone()),
+            (MEMORY_ENV.to_owned(), self.memory().to_string()),
+        ];
+        env.extend(WIDTH_ENV.iter().map(|v| ((*v).to_owned(), n.clone())));
+        let threads = self.threads();
+        let mut slots = std::collections::BTreeMap::<&str, u32>::new();
+        for (name, slot) in self.held_asks().flat_map(|a| &a.slots) {
+            let count = slots.entry(name).or_default();
+            *count = count.saturating_add(slot.taken(threads));
+        }
+        let slots: Vec<_> = slots
+            .into_iter()
+            .map(|(name, n)| format!("{name}={n}"))
+            .collect();
+        if !slots.is_empty() {
+            env.push((SLOTS_ENV.to_owned(), slots.join(",")));
+        }
+        env
+    }
+}
+
+/// The lease this process already runs under: the one `FASTGATE_LEASE` names, when it is alive and
+/// this process is part of it, by running inside its slice, or without systemd in its launcher's
+/// process group. A variable
+/// left over from elsewhere is ignored. The lease is read as admission reads it, so one in a format
+/// this fast-gate does not read is FG8003, never taken on trust.
+pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<Lease>> {
+    let store = &queue.store;
+    let Some(run) = std::env::var(LEASE_ENV)
+        .ok()
+        .and_then(|r| RunId::new(&r).ok())
+    else {
+        return Ok(None);
+    };
+    let path = store.lease_path(&run);
+    match store.lease_liveness(&path) {
+        Liveness::Alive => {}
+        Liveness::Unknown(why) => {
+            return Err(Box::new(fast_gate_diag::Diagnostic::error(
+                &fast_gate_diag::codes::queue::UNREADABLE_ENTRY,
+                format!("whether the enclosing run {run} still runs cannot be told: {why}"),
+            )));
+        }
+        Liveness::Dead | Liveness::Gone => return Ok(None),
+    }
+    let Some(launch) = store.launch_record(&run)? else {
+        return Err(Box::new(fast_gate_diag::Diagnostic::error(
+            &fast_gate_diag::codes::queue::UNREADABLE_ENTRY,
+            format!("enclosing run {run} has no launch record"),
+        )));
+    };
+    // Where this process runs must be read: a nested run that took itself for a new one would
+    // wait on its own run's share.
+    let in_slice = match &launch.slice_dir {
+        Some(dir) => crate::machine::cgroup::own()?.starts_with(dir),
+        None => false,
+    };
+    let in_group = crate::machine::group::within(&launch).map_err(|why| {
+        fast_gate_diag::Diagnostic::error(&fast_gate_diag::codes::queue::UNREADABLE_ENTRY, why)
+    })?;
+    if !in_slice && !in_group {
+        let pgid = rustix::process::getpgrp().as_raw_nonzero().get() as u32;
+        if launch.group.is_some_and(|(group, _)| group == pgid) {
+            return Err(Box::new(fast_gate_diag::Diagnostic::error(
+                &fast_gate_diag::codes::queue::UNREADABLE_ENTRY,
+                format!(
+                    "run {run} still holds this process group, but its launcher ancestry cannot be verified"
+                ),
+            )));
+        }
+        return Ok(None);
+    }
+    let Some(record) = store.read_lease(&path)? else {
+        return Ok(None);
+    };
+    Ok(Some(Lease {
+        store: store.clone(),
+        launcher: queue.launcher.clone(),
+        slice: None,
+        record,
+        file: None,
+        claim_files: Vec::new(),
+        covered_claims: Vec::new(),
+        waited: Duration::ZERO,
+        watch: None,
+    }))
+}

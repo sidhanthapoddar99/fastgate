@@ -21,6 +21,10 @@ pub struct ProjectFile {
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
+    /// The most of fast-gate's machine budget this project's runs may hold at once, across all
+    /// its worktrees. Without it, a project may use the whole budget.
+    #[serde(default)]
+    pub share: ShareSection,
     /// Ownership rules, tried in order: a changed path takes the owner of the first rule whose
     /// `paths` match it and whose `except` does not. A path no rule matches runs every default
     /// target. Each target's `owns` adds a rule after all of these.
@@ -50,6 +54,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "project",
     "defaults",
     "selection",
+    "share",
     "rule",
     "group",
     "target",
@@ -102,6 +107,19 @@ pub struct SelectionSection {
     /// Globs of untracked paths that never count as changed, such as installer output.
     #[serde(default)]
     pub ignore_untracked: Vec<Sourced<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ShareSection {
+    /// Threads: a count, such as `8`, or a percentage of fast-gate's thread budget, such as `50%`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = crate::build::amount::THREADS_PATTERN))]
+    pub cpu: Option<Sourced<String>>,
+    /// Memory: a size, such as `32GiB`, or a percentage of fast-gate's memory budget.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = crate::build::amount::MEMORY_PATTERN))]
+    pub memory: Option<Sourced<String>>,
 }
 
 /// One ownership rule. It needs exactly one of `owner` and `ignore`.

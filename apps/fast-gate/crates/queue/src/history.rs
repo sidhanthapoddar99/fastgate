@@ -1,0 +1,423 @@
+//! What recent runs of a target measured: their peak memory, CPU time and wall time. The queue
+//! estimates a run's memory from its target's recent peaks, and how long a lease will last from
+//! its recent wall times. A file per project, target and class keeps the last runs, newest last:
+//! a one-test edit run of a target needs far less than its suite.
+//!
+//! Every update holds the file's own lock from the read to the rename, so two runs that finish at
+//! once both keep their sample, and the largest peak is never lost. A run's fields that a later
+//! version adds survive a rewrite by this one. A file that cannot be read, or is in another format,
+//! is an error and stays as it is: only a missing one starts a history afresh.
+
+use crate::bounded_io::MAX_BYTES;
+use crate::model::{Class, FORMAT};
+use crate::store::{Store, io, make_dir, read_small};
+use fast_gate_diag::{Diagnostic, codes::queue as code};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// How many recent runs a target keeps.
+pub const KEEP: usize = 20;
+
+/// One measured run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Measured {
+    pub at_ms: u64,
+    /// Bytes at the peak of the run's whole process tree.
+    pub peak: u64,
+    pub cpu_usec: Option<u64>,
+    pub wall_ms: u64,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Peaks {
+    format: u32,
+    /// Each run as it was written, so a field this version does not know is kept.
+    runs: Vec<Sample>,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
+}
+
+/// Validate the v1 fields even when a writer has added fields we need to preserve.
+#[derive(Debug, Serialize, Deserialize)]
+struct Sample {
+    #[serde(flatten)]
+    measured: Measured,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
+}
+
+/// What the history says about a target's next run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Estimate {
+    /// The largest recent peak, with a quarter more for headroom, rounded up to a MiB.
+    pub memory: u64,
+    /// The median recent wall time.
+    pub wall_ms: u64,
+    /// How many runs it is drawn from.
+    pub runs: usize,
+}
+
+impl Store {
+    /// Adds one measured run of `target` in `project`, of `class`, under the file's lock.
+    pub fn record_run(
+        &self,
+        project: &str,
+        target: &str,
+        class: Class,
+        m: Measured,
+    ) -> fast_gate_diag::Result<()> {
+        let path = self.peaks_file(project, target, class);
+        if m.peak == 0 {
+            return Err(io(
+                &path,
+                "written",
+                &std::io::Error::other("zero is not a measured peak"),
+            ));
+        }
+        let dir = path.parent().unwrap_or(&path).to_path_buf();
+        make_dir(&dir)?;
+        let _lock = lock(&path.with_extension("lock"))?;
+        let mut peaks = read(&path)?.unwrap_or_default();
+        peaks.format = FORMAT;
+        peaks.runs.push(Sample {
+            measured: m,
+            rest: Map::new(),
+        });
+        let excess = peaks.runs.len().saturating_sub(KEEP);
+        peaks.runs.drain(..excess);
+        let tmp = temp_beside(&path);
+        let text = encode(&path, &mut peaks)?;
+        std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
+        std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
+    }
+
+    /// The estimate for the next run of `target` of `class`, or `None` before its first measured
+    /// run. A history that cannot be read is an error, never "no runs yet".
+    pub fn estimate(
+        &self,
+        project: &str,
+        target: &str,
+        class: Class,
+    ) -> fast_gate_diag::Result<Option<Estimate>> {
+        let peaks = read(&self.peaks_file(project, target, class))?;
+        Ok(peaks.and_then(|p| {
+            let samples: Vec<_> = p.runs.into_iter().map(|s| s.measured).collect();
+            estimate(&samples)
+        }))
+    }
+
+    fn peaks_file(&self, project: &str, target: &str, class: Class) -> PathBuf {
+        let class = match class {
+            Class::Edit => "edit",
+            Class::Suite => "suite",
+        };
+        self.dir("peaks")
+            .join(safe(project))
+            .join(format!("{}.{class}.json", safe(target)))
+    }
+}
+
+/// Keep the newest sample and the file's own fields. If they cannot fit, keep the previous file.
+fn encode(path: &Path, peaks: &mut Peaks) -> fast_gate_diag::Result<Vec<u8>> {
+    loop {
+        let bytes = serde_json::to_vec(peaks).map_err(|e| io(path, "written", &e.into()))?;
+        if bytes.len() <= MAX_BYTES {
+            return Ok(bytes);
+        }
+        if peaks.runs.len() == 1 {
+            return Err(io(
+                path,
+                "written",
+                &std::io::Error::other("history exceeds 1 MiB"),
+            ));
+        }
+        peaks.runs.remove(0);
+    }
+}
+
+/// Takes the lock at `path`, made if missing, waiting for it. Never through a link.
+fn lock(path: &Path) -> fast_gate_diag::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(path)
+        .map_err(|e| io(path, "opened", &e))?;
+    file.lock().map_err(|e| io(path, "locked", &e))?;
+    Ok(file)
+}
+
+/// A temporary file beside `path` that no other write uses: this process's ID and a count of its
+/// own writes, after the target file's own name.
+fn temp_beside(path: &Path) -> PathBuf {
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .map_or("peaks".into(), |n| n.to_string_lossy());
+    path.with_file_name(format!(".{name}.{}-{n}.new", std::process::id()))
+}
+
+/// The history at `path`; `None` only when there is no file.
+fn read(path: &Path) -> fast_gate_diag::Result<Option<Peaks>> {
+    let Some(bytes) = read_small(path)? else {
+        return Ok(None);
+    };
+    let bad = |why: String| {
+        Box::new(Diagnostic::error(
+            &code::UNREADABLE_ENTRY,
+            format!(
+                "{} cannot be read: {why}; it is kept as it is",
+                path.display()
+            ),
+        ))
+    };
+    let peaks: Peaks = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
+    if peaks.format != FORMAT {
+        return Err(bad(format!("it is in format {}", peaks.format)));
+    }
+    if peaks.runs.iter().any(|s| s.measured.peak == 0) {
+        return Err(bad("zero is not a measured peak".into()));
+    }
+    Ok(Some(peaks))
+}
+
+/// The estimate from these runs, or `None` for none.
+pub fn estimate(runs: &[Measured]) -> Option<Estimate> {
+    let top = runs.iter().map(|m| m.peak).max()?;
+    let mib = 1u64 << 20;
+    let memory = top
+        .saturating_add(top / 4)
+        .div_ceil(mib)
+        .saturating_mul(mib);
+    let mut walls: Vec<u64> = runs.iter().map(|m| m.wall_ms).collect();
+    walls.sort_unstable();
+    Some(Estimate {
+        memory,
+        wall_ms: walls[walls.len() / 2],
+        runs: runs.len(),
+    })
+}
+
+/// A name as one file name: letters, digits, `-`, `_` and `.` kept, anything else as `_`, and a
+/// hash of the whole name after it, so two names that map alike still differ.
+fn safe(name: &str) -> String {
+    let kept: String = name
+        .chars()
+        .take(48)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    format!("{}-{hash:016x}", kept.trim_start_matches('.'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn m(peak: u64, wall_ms: u64) -> Measured {
+        Measured {
+            at_ms: 0,
+            peak,
+            cpu_usec: None,
+            wall_ms,
+        }
+    }
+
+    #[test]
+    fn an_invalid_sample_is_neither_skipped_nor_overwritten() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let path = store.peaks_file("p", "t", Class::Edit);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("history dir");
+        let text = br#"{"format":1,"runs":[{"at_ms":1,"peak":"bad","wall_ms":3}]}"#;
+        std::fs::write(&path, text).expect("damaged sample");
+        let d = store
+            .estimate("p", "t", Class::Edit)
+            .expect_err("invalid v1 sample");
+        assert_eq!(d.code.id, code::UNREADABLE_ENTRY.id);
+        assert!(store.record_run("p", "t", Class::Edit, m(2, 3)).is_err());
+        assert_eq!(std::fs::read(path).expect("history"), text);
+    }
+
+    #[test]
+    fn the_estimate_takes_the_top_peak_with_headroom_and_the_median_time() {
+        let mib = 1 << 20;
+        let e = estimate(&[m(100 * mib, 10), m(400 * mib, 30), m(200 * mib, 20)]).expect("some");
+        assert_eq!(e.memory, 500 * mib);
+        assert_eq!(e.wall_ms, 20);
+        assert_eq!(estimate(&[]), None);
+    }
+
+    #[test]
+    fn a_target_keeps_its_last_runs_per_class() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("store");
+        for i in 0..(KEEP as u64 + 5) {
+            store
+                .record_run("p", "a/b c", Class::Suite, m(i + 1, i))
+                .expect("record");
+        }
+        let e = store
+            .estimate("p", "a/b c", Class::Suite)
+            .expect("reads")
+            .expect("estimate");
+        assert_eq!(e.runs, KEEP);
+        assert!(
+            store
+                .estimate("p", "other", Class::Suite)
+                .expect("reads")
+                .is_none()
+        );
+        assert!(
+            store
+                .estimate("p", "a/b c", Class::Edit)
+                .expect("reads")
+                .is_none(),
+            "a one-test run does not inherit its suite's peak"
+        );
+        assert_ne!(safe("a/b"), safe("a_b"));
+    }
+
+    #[test]
+    fn runs_that_finish_at_once_all_keep_their_samples() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("store");
+        std::thread::scope(|s| {
+            for t in 0..4u64 {
+                let store = &store;
+                s.spawn(move || {
+                    for i in 0..5 {
+                        let peak = 1 + t * 10 + i;
+                        store
+                            .record_run("p", "t", Class::Suite, m(peak, 1))
+                            .expect("record");
+                    }
+                });
+            }
+        });
+        let peaks = read(&store.peaks_file("p", "t", Class::Suite))
+            .expect("reads")
+            .expect("peaks");
+        assert_eq!(peaks.runs.len(), 20, "no sample was lost");
+        assert_eq!(peaks.runs.iter().map(|s| s.measured.peak).max(), Some(35));
+    }
+
+    #[test]
+    fn fields_a_later_version_adds_survive_a_rewrite() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("store");
+        let path = store.peaks_file("p", "t", Class::Edit);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
+        let later = r#"{"format":1,"runs":[{"at_ms":1,"peak":7,"cpu_usec":null,"wall_ms":2,"rss":9}],"note":"x"}"#;
+        std::fs::write(&path, later).expect("write");
+        store
+            .record_run("p", "t", Class::Edit, m(8, 3))
+            .expect("record");
+        let text = std::fs::read_to_string(&path).expect("read");
+        assert!(
+            text.contains(r#""rss":9"#) && text.contains(r#""note":"x""#),
+            "{text}"
+        );
+        assert_eq!(
+            store
+                .estimate("p", "t", Class::Edit)
+                .expect("reads")
+                .expect("estimate")
+                .runs,
+            2
+        );
+    }
+
+    #[test]
+    fn history_updates_stay_readable_at_the_byte_limit() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("store");
+        let path = store.peaks_file("p", "t", Class::Edit);
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+        let sample = r#"{"at_ms":1,"peak":7,"cpu_usec":null,"wall_ms":2}"#;
+        let write = |a: &str, b: &str| {
+            let text = format!("{a}{}{b}", "x".repeat(MAX_BYTES - a.len() - b.len()));
+            std::fs::write(&path, &text).expect("write near-limit history");
+            text
+        };
+
+        let start = r#"{"format":1,"note":"keep","runs":[{"extension":""#;
+        let tail = format!(r#"",{}]}}"#, &sample[1..]);
+        write(start, &tail);
+        store
+            .record_run("p", "t", Class::Edit, m(8, 3))
+            .expect("compact");
+        let compact = read(&path).expect("read").expect("history");
+        assert_eq!(compact.runs.len(), 1);
+        assert_eq!(compact.runs[0].measured.peak, 8);
+        assert_eq!(compact.rest["note"], "keep");
+
+        let before = write(r#"{"format":1,"runs":[],"note":""#, r#""}"#);
+        store
+            .record_run("p", "t", Class::Edit, m(8, 3))
+            .expect_err("extension leaves no room");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("preserved history"),
+            before
+        );
+    }
+
+    #[test]
+    fn a_history_that_cannot_be_read_is_kept_and_is_an_error() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("store");
+        let path = store.peaks_file("p", "t", Class::Suite);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
+        for text in ["{torn", r#"{"format":2,"runs":[]}"#] {
+            std::fs::write(&path, text).expect("write");
+            assert!(
+                store.record_run("p", "t", Class::Suite, m(1, 1)).is_err(),
+                "{text}"
+            );
+            assert_eq!(std::fs::read_to_string(&path).expect("read"), text, "kept");
+        }
+    }
+
+    #[test]
+    fn writes_to_different_targets_at_once_never_share_a_temporary_file() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("store");
+        std::thread::scope(|s| {
+            for t in 0..8u64 {
+                let store = &store;
+                s.spawn(move || {
+                    for _ in 0..KEEP {
+                        store
+                            .record_run("p", &format!("t{t}"), Class::Suite, m(t + 1, 1))
+                            .expect("record");
+                    }
+                });
+            }
+        });
+        for t in 0..8u64 {
+            let peaks = read(&store.peaks_file("p", &format!("t{t}"), Class::Suite))
+                .expect("reads")
+                .expect("peaks");
+            let mine: Vec<u64> = peaks.runs.iter().map(|s| s.measured.peak).collect();
+            assert_eq!(
+                mine,
+                vec![t + 1; KEEP],
+                "target t{t} holds only its own runs"
+            );
+        }
+    }
+}

@@ -1,0 +1,197 @@
+//! Writing a ticket and a lease. Each is written to a hidden name, locked, then renamed into place,
+//! so no reader ever sees a file that is half written or not yet locked.
+
+use super::{Admission, Store, io};
+use crate::model::{Lease, RunId, Ticket};
+use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, openat, renameat_with, statat, unlinkat};
+use std::fs::File;
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+/// A waiting run's ticket, locked while this value lives. Dropping it removes the ticket.
+#[derive(Debug)]
+pub struct TicketFile {
+    path: PathBuf,
+    file: File,
+    dir: File,
+    identity: (u64, u64),
+    monotonic: bool,
+}
+
+impl TicketFile {
+    /// Marks the ticket as checked now, so other waiters know this one still polls.
+    pub(crate) fn touch(&self) -> fast_gate_diag::Result<()> {
+        use std::time::{Duration, SystemTime};
+        let time = if self.monotonic {
+            SystemTime::UNIX_EPOCH + Duration::from_millis(crate::model::boot_ms())
+        } else {
+            SystemTime::now()
+        };
+        self.file
+            .set_modified(time)
+            .map_err(|e| io(&self.path, "touched", &e))
+    }
+}
+
+impl Drop for TicketFile {
+    fn drop(&mut self) {
+        if let Some(name) = self.path.file_name()
+            && statat(&self.dir, name, AtFlags::SYMLINK_NOFOLLOW)
+                .is_ok_and(|stat| (stat.st_dev, stat.st_ino) == self.identity)
+        {
+            let _ = unlinkat(&self.dir, name, AtFlags::empty());
+        }
+    }
+}
+
+/// A running run's lease, locked while this value lives. Its descriptor is closed to new programs,
+/// so no child of the holder ever holds it: once the holder is gone, the run's slice or group keeps
+/// the lease while anything of the run is left.
+#[derive(Debug)]
+pub struct LeaseFile {
+    path: PathBuf,
+    _file: File,
+}
+
+impl LeaseFile {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Store {
+    /// Writes `ticket` and locks it, under the admission lock.
+    pub fn write_ticket(
+        &self,
+        _: &Admission,
+        ticket: &Ticket,
+    ) -> fast_gate_diag::Result<TicketFile> {
+        let dir = self.entry_dir("tickets")?;
+        let (path, file) = self.place("tickets", &dir, &ticket.run, ticket)?;
+        let info = file.metadata().map_err(|e| io(&path, "read", &e))?;
+        let held = TicketFile {
+            path,
+            file,
+            dir,
+            identity: (info.dev(), info.ino()),
+            monotonic: ticket.registered_tick.is_some(),
+        };
+        held.touch()?;
+        Ok(held)
+    }
+
+    /// Writes `lease` and its launch record, and locks the lease, under the admission lock.
+    pub fn write_lease(&self, a: &Admission, lease: &Lease) -> fast_gate_diag::Result<LeaseFile> {
+        let mut launch = super::LaunchRecord::admitted();
+        launch.registered = Some(lease.ticket.seq);
+        self.write_lease_with_launch(a, lease, &launch)
+    }
+
+    pub(crate) fn write_lease_with_launch(
+        &self,
+        a: &Admission,
+        lease: &Lease,
+        launch: &super::LaunchRecord,
+    ) -> fast_gate_diag::Result<LeaseFile> {
+        let dir = self.entry_dir("leases")?;
+        self.write_launch(a, lease.run(), launch)?;
+        let placed = self.place("leases", &dir, lease.run(), lease);
+        if placed.is_err() {
+            let _ = std::fs::remove_file(self.launch_path(lease.run()));
+        }
+        let (path, file) = placed?;
+        Ok(LeaseFile { path, _file: file })
+    }
+
+    fn entry_dir(&self, name: &str) -> fast_gate_diag::Result<File> {
+        let path = self.dir(name);
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let dir = File::from(
+            rustix::fs::open(&path, flags, Mode::empty())
+                .map_err(|e| io(&path, "opened", &e.into()))?,
+        );
+        let info = dir.metadata().map_err(|e| io(&path, "read", &e))?;
+        if Some((info.dev(), info.ino())) != self.pinned(name) {
+            return Err(io(&path, "opened", &ErrorKind::NotFound.into()));
+        }
+        Ok(dir)
+    }
+
+    /// Writes `value` as `<dir>/<run>.json`, locked before it appears under that name.
+    fn place(
+        &self,
+        name: &str,
+        dir: &File,
+        run: &RunId,
+        value: &impl serde::Serialize,
+    ) -> fast_gate_diag::Result<(PathBuf, File)> {
+        let folder = self.dir(name);
+        let tmp_name = format!(".new-{run}");
+        let entry = format!("{run}.json");
+        let tmp = folder.join(&tmp_name);
+        let path = folder.join(&entry);
+        let text = serde_json::to_vec(value).map_err(|e| io(&path, "written", &e.into()))?;
+        if text.len() > crate::bounded_io::MAX_BYTES {
+            return Err(io(
+                &path,
+                "created",
+                &std::io::Error::other("the queue record is over 1 MiB"),
+            ));
+        }
+        let flags = OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC;
+        let mode = Mode::RUSR | Mode::WUSR;
+        let fd = openat(dir, tmp_name.as_str(), flags, mode)
+            .map_err(|e| io(&tmp, "created", &e.into()))?;
+        let mut file = File::from(fd);
+        let result = (|| {
+            file.lock().map_err(|e| io(&tmp, "locked", &e))?;
+            file.write_all(&text).map_err(|e| io(&tmp, "written", &e))?;
+            renameat_with(
+                dir,
+                tmp_name.as_str(),
+                dir,
+                entry.as_str(),
+                RenameFlags::NOREPLACE,
+            )
+            .map_err(|e| io(&path, "created", &e.into()))
+        })();
+        if result.is_err() {
+            let _ = unlinkat(dir, tmp_name.as_str(), AtFlags::empty());
+        }
+        result?;
+        Ok((path, file))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_a_ticket_from_an_old_runtime_leaves_its_successor() {
+        let d = tempfile::tempdir().expect("temp");
+        let runtime = d.path().join("runtime");
+        let store = Store::at(&runtime).expect("first ledger");
+        let a = store.admission().expect("first admission");
+        let ticket: Ticket =
+            serde_json::from_str(include_str!("../../tests/fixtures/v1/lease.json"))
+                .expect("known ticket");
+        let first = store.write_ticket(&a, &ticket).expect("old ticket");
+        drop(a);
+        std::fs::rename(&runtime, d.path().join("old")).expect("old runtime lost");
+
+        let successor = Store::at(&runtime).expect("new ledger");
+        let a = successor.admission().expect("new admission");
+        let _new = successor.write_ticket(&a, &ticket).expect("new ticket");
+        drop(first);
+
+        assert!(successor.ticket_path(&ticket.run).is_file());
+        assert!(
+            !d.path()
+                .join("old/v1/tickets")
+                .join(format!("{}.json", ticket.run))
+                .exists()
+        );
+    }
+}

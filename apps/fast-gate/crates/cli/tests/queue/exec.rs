@@ -1,0 +1,485 @@
+//! `queue exec`: the width it passes down, what it reports, and the run's slice.
+
+use crate::common::{code, stderr, stdout};
+use crate::*;
+use serde_json::Value;
+use std::time::Duration;
+
+#[test]
+fn exec_passes_the_lease_width_down() {
+    let s = sample();
+    let line =
+        "echo $CARGO_BUILD_JOBS $NEXTEST_TEST_THREADS $FASTGATE_LEASE_THREADS $FASTGATE_LEASE";
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--run",
+        "w",
+        "--threads",
+        "2",
+        "--memory",
+        "8MiB",
+        "--",
+        "sh",
+        "-c",
+        line,
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert!(stdout(&out).starts_with("2 2 2 w\n"), "{}", stdout(&out));
+}
+
+#[test]
+fn exec_shows_what_its_run_measured_and_the_next_run_keeps_its_declared_ask() {
+    let s = sample();
+    // Long enough to be sampled: a run that ends before its first sample is not measured.
+    let first = [
+        "queue", "exec", "--json", "--edit", "--target", "m", "--", "sleep", "0.3",
+    ];
+    let run = |args: &[&str]| -> (Value, std::process::Output) {
+        let out = s.run(args);
+        let doc = serde_json::from_slice(&out.stdout).expect("one JSON document");
+        (doc, out)
+    };
+    let (doc, out) = run(&first);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(doc["exec"]["memory"], 1u64 << 30, "a GiB per thread");
+    assert!(
+        doc["exec"]["measured"]["peak"].is_u64(),
+        "the run was measured"
+    );
+    let (doc, _) = run(&first);
+    assert_eq!(
+        doc["exec"]["memory"],
+        1u64 << 30,
+        "a command may move its work out of the scope, so its peak never becomes an ask"
+    );
+}
+
+#[test]
+fn json_output_stays_one_document_and_the_commands_output_goes_to_its_log() {
+    let s = sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "8MiB",
+        "--",
+        "sh",
+        "-c",
+        "echo to-out; echo to-err >&2",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("stdout is one document");
+    conforms(&s, &["queue", "exec"], &doc);
+    assert!(!stderr(&out).contains("to-err"), "{}", stderr(&out));
+    let log = doc["exec"]["output"].as_str().expect("the log's path");
+    let text = std::fs::read_to_string(log).expect("the log");
+    assert!(text.contains("to-out") && text.contains("to-err"), "{text}");
+}
+
+#[test]
+fn each_json_run_gets_a_log_of_its_own_with_a_repeated_id_and_inside_a_json_run() {
+    let s = sample();
+    let bin = env!("CARGO_BIN_EXE_fast-gate");
+    let args = [
+        "queue", "exec", "--json", "--edit", "--run", "again", "--memory", "8MiB", "--",
+    ];
+    let log = |out: &std::process::Output| -> String {
+        let doc: Value = serde_json::Deserializer::from_slice(&out.stdout)
+            .into_iter()
+            .last()
+            .expect("a document")
+            .expect("JSON");
+        doc["exec"]["output"]
+            .as_str()
+            .expect("the log's path")
+            .to_owned()
+    };
+    let first = s.run(&[&args[..], &["true"]].concat());
+    assert_eq!(code(&first), 0, "{}", stderr(&first));
+    let second = s.run(&[&args[..], &["true"]].concat());
+    assert_eq!(code(&second), 0, "the same ID again: {}", stderr(&second));
+    assert_ne!(log(&first), log(&second));
+    // A run inside it has its ID, and writes its own document to the outer run's log.
+    let nested = s.run(
+        &[
+            &args[..],
+            &[
+                bin, "queue", "exec", "--json", "--memory", "8MiB", "--", "true",
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(code(&nested), 0, "{}", stderr(&nested));
+    let outer_log = std::fs::read_to_string(log(&nested)).expect("the outer log");
+    let inner: Value = serde_json::from_str(&outer_log).expect("the inner run's document");
+    assert_eq!(inner["exec"]["run"], "again");
+    assert_ne!(
+        inner["exec"]["output"].as_str(),
+        Some(log(&nested).as_str())
+    );
+}
+
+#[test]
+fn a_program_that_cannot_start_and_a_commands_own_exit_3_are_could_not_run() {
+    let s = sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--memory",
+        "8MiB",
+        "--",
+        "/no/such/program",
+    ]);
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    assert!(
+        stderr(&out).starts_with("error[FG8011]"),
+        "{}",
+        stderr(&out)
+    );
+    let out = s.run(&[
+        "queue", "exec", "--edit", "--memory", "8MiB", "--", "sh", "-c", "exit 3",
+    ]);
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    let out = s.run(&[
+        "queue", "exec", "--edit", "--memory", "8MiB", "--", "sh", "-c", "exit 127",
+    ]);
+    assert_eq!(code(&out), 1, "a command that ran and chose 127 failed");
+}
+
+#[test]
+fn a_run_inside_a_lease_takes_no_second_share() {
+    let s = sample();
+    let bin = env!("CARGO_BIN_EXE_fast-gate");
+    let out = s.run(&[
+        "queue", "exec", "--edit", "--run", "outer", "--memory", "8MiB", "--", bin, "queue",
+        "exec", "--json", "--run", "inner", "--memory", "8MiB", "--", "true",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let inner: Value = serde_json::Deserializer::from_slice(&out.stdout)
+        .into_iter()
+        .next()
+        .expect("the inner run printed a document")
+        .expect("JSON");
+    assert_eq!(
+        inner["exec"]["run"], "outer",
+        "the inner run is the outer run's lease"
+    );
+    assert!(inner["exec"]["measured"].is_null());
+    assert!(stdout(&out).contains("run outer ran"), "{}", stdout(&out));
+}
+
+#[test]
+fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
+    let s = sample();
+    let full = fill(&s);
+    let record = s.runtime().join("fastgate/queue/v1/leases/full.run");
+    let named = Instant::now() + Duration::from_secs(10);
+    let slice = loop {
+        let doc: Value =
+            serde_json::from_slice(&std::fs::read(&record).expect("the launch record"))
+                .expect("JSON");
+        if let Some(dir) = doc["slice_dir"].as_str() {
+            break std::path::PathBuf::from(dir);
+        }
+        assert!(Instant::now() < named, "the run never got a slice: {doc}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // The record names the slice before systemd makes it.
+    let end = Instant::now() + Duration::from_secs(5);
+    while !slice.exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(slice.exists(), "{}", slice.display());
+    full.crash();
+    // The killed command, a grandchild nobody waits on, lets go of the lease a moment later.
+    settles(&s, 0, 0);
+    let out = s.run(&["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let end = Instant::now() + Duration::from_secs(3);
+    while slice.exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !slice.exists(),
+        "the dead run's slice is gone: {}",
+        slice.display()
+    );
+    assert!(!record.exists(), "the launch record went with the lease");
+}
+
+#[test]
+fn a_repository_with_no_config_is_a_project_too() {
+    let s = sample();
+    std::fs::remove_file(s.dir.path().join("fast-gate.toml")).expect("remove the config");
+    let out = s.run(&[
+        "queue", "exec", "--json", "--edit", "--memory", "8MiB", "--", "true",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert!(
+        !doc["exec"]["project"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
+    let s = sample();
+    let pinned = |args: &[&str]| {
+        std::process::Command::new("taskset")
+            .args(["-c", "0", env!("CARGO_BIN_EXE_fast-gate")])
+            .args(args)
+            .current_dir(s.dir.path())
+            .env("HOME", s.home.path())
+            .env("FASTGATE_HOME", s.home.path().join("fastgate"))
+            .env("XDG_RUNTIME_DIR", s.runtime())
+            .env("FASTGATE_PRIVATE_QUEUE", "1")
+            .output()
+            .expect("taskset runs")
+    };
+    let out = pinned(&["queue", "--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
+    let host = std::fs::read_to_string("/proc/stat")
+        .expect("stat")
+        .lines()
+        .filter(|l| l.starts_with("cpu") && l.as_bytes().get(3).is_some_and(u8::is_ascii_digit))
+        .count();
+    assert_eq!(
+        doc["queue"]["machine"]["threads"], host,
+        "every caller sees the same machine"
+    );
+    let out = pinned(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--threads",
+        "1-8",
+        "--memory",
+        "8MiB",
+        "--",
+        "true",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
+    assert_eq!(doc["exec"]["threads"], 1, "the caller may run on one CPU");
+    let out = pinned(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--threads",
+        "2",
+        "--memory",
+        "8MiB",
+        "--",
+        "true",
+    ]);
+    assert!(
+        stderr(&out).starts_with("error[FG8006]"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn queue_exec_keeps_command_arguments_and_printed_credentials_out_of_retained_logs() {
+    let s = sample();
+    let secret = "sensitive-queue-test-42";
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--",
+        "sh",
+        "-c",
+        "printf 'received: %s\\n' \"$2\"",
+        "label",
+        "--token",
+        secret,
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["exec"]["output"].as_str().expect("log");
+    let text = std::fs::read_to_string(log).expect("captured output");
+    assert_eq!(text, "received: [redacted]\n");
+
+    let bin = env!("CARGO_BIN_EXE_fast-gate");
+    let out = s.run(&[
+        "queue", "exec", "--json", "--edit", "--memory", "64MiB", "--", bin, "queue", "exec",
+        "--edit", "--memory", "64MiB", "--", "sh", "-c", "exit 4", "label", secret,
+    ]);
+    assert_eq!(code(&out), 1, "{}", stderr(&out));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["exec"]["output"].as_str().expect("nested log");
+    let text = std::fs::read_to_string(log).expect("nested output");
+    assert!(
+        !text.contains(secret),
+        "argument unexpectedly appeared in nested output"
+    );
+    assert!(text.contains("sh"), "the nested command must run: {text:?}");
+}
+
+#[test]
+fn passwords_shaped_like_credential_headers_are_masked_in_the_retained_log() {
+    let s = sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--",
+        "sh",
+        "-c",
+        r#"printf 'joined: %s\nseparate: %s\nlabel: %s\nheader: %s\nprogress=%s\n' "${1#*=}" "$3" "${4#*=}" "${5#*: }" "$6""#,
+        "echo-passwords",
+        "--password=token:",
+        "--password",
+        "secret:",
+        "--db:password=synthetic-colon-label",
+        "--token: synthetic-dashed-header",
+        "complete",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["exec"]["output"].as_str().expect("log path");
+    let text = std::fs::read_to_string(log).expect("output");
+    assert_eq!(
+        text,
+        "joined: [redacted]\nseparate: [redacted]\nlabel: [redacted]\nheader: [redacted]\nprogress=complete\n"
+    );
+}
+
+#[test]
+fn a_nested_plain_exec_filters_a_credential_only_it_knows() {
+    let s = sample();
+    let bin = env!("CARGO_BIN_EXE_fast-gate");
+    let script = r#"AUTH_TOKEN=fixture-nested-only exec "$1" queue exec --edit --memory 64MiB -- sh -c 'printf "inner: %s\n" "$AUTH_TOKEN"'"#;
+    let out = s.run(&[
+        "queue", "exec", "--json", "--edit", "--memory", "64MiB", "--", "sh", "-c", script,
+        "nested", bin,
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let path = doc["exec"]["output"].as_str().expect("log");
+    let text = std::fs::read_to_string(path).expect("output");
+    assert!(text.contains("inner: [redacted]"), "{text:?}");
+    assert!(!text.contains("fixture-nested-only"));
+}
+
+#[test]
+fn a_labelled_authorization_argument_is_redacted_before_retention() {
+    let s = sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--",
+        "sh",
+        "-c",
+        r#"printf '%s\n' "$1"; printf '%s\n' "${1##* }""#,
+        "echo-header",
+        "Authorization: Bearer synthetic-bearer==",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let path = doc["exec"]["output"].as_str().expect("log");
+    let text = std::fs::read_to_string(path).expect("output");
+    assert_eq!(text, "Authorization: Bearer [redacted]\n[redacted]\n");
+}
+
+#[test]
+fn a_nested_secret_stays_redacted_across_stdout_and_stderr() {
+    let s = sample();
+    let bin = env!("CARGO_BIN_EXE_fast-gate");
+    let script = r#"AUTH_TOKEN=fixture-nested-only exec "$1" queue exec --edit --memory 64MiB -- sh -c 'printf "inner: fixture-nested-"; printf "only\n" >&2'"#;
+    let out = s.run(&[
+        "queue", "exec", "--json", "--edit", "--memory", "64MiB", "--", "sh", "-c", script,
+        "nested", bin,
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let path = doc["exec"]["output"].as_str().expect("log");
+    let text = std::fs::read_to_string(path).expect("output");
+    assert!(text.contains("inner: [redacted]"), "{text:?}");
+    assert!(!text.contains("fixture-nested-"));
+}
+
+fn assert_authorization_header_values_are_masked(prefix: &str) {
+    let s = sample();
+    let script = r#"token=${1#*token=}; token=${token%%,*}
+        note=${1#*note=\"}; note=${note%%\"*}
+        third=${1##*third=}
+        padded=${2##* }
+        printf 'key: %s\n' "$token" "$note" "$third" "$padded"
+        printf 'progress=complete\n'"#;
+    let token = r#"Authorization: Token token=synthetic-bare, note="synthetic quoted, token", third=synthetic-third"#;
+    let padded = "Authorization: Bearer synthetic-padded-token==";
+    let token = format!("{prefix}{token}");
+    let padded = format!("{prefix}{padded}");
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--",
+        "sh",
+        "-c",
+        script,
+        "echo-token",
+        &token,
+        &padded,
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["exec"]["output"].as_str().expect("log path");
+    let text = std::fs::read_to_string(log).expect("output");
+    assert_eq!(
+        text,
+        "key: [redacted]\nkey: [redacted]\nkey: [redacted]\nkey: [redacted]\nprogress=complete\n",
+        "header prefix: {prefix:?}",
+    );
+}
+
+#[test]
+fn separate_authorization_header_values_are_masked() {
+    assert_authorization_header_values_are_masked("");
+}
+
+#[test]
+fn joined_authorization_header_values_are_masked() {
+    assert_authorization_header_values_are_masked("--header=");
+}
+
+#[test]
+fn a_nested_secret_is_filtered_before_both_streams_enter_the_same_pipe() {
+    let s = sample();
+    let bin = env!("CARGO_BIN_EXE_fast-gate");
+    let script = r#"AUTH_TOKEN=synthetic-pipe-only "$1" queue exec --edit --memory 64MiB -- sh -c 'printf "piped: synthetic-pipe-"; printf "only\n" >&2' 2>&1 | cat"#;
+    let out = s.run(&[
+        "queue", "exec", "--json", "--edit", "--memory", "64MiB", "--", "sh", "-c", script,
+        "nested", bin,
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["exec"]["output"].as_str().expect("log path");
+    let text = std::fs::read_to_string(log).expect("output");
+    assert!(text.contains("piped: [redacted]"), "{text:?}");
+    assert!(!text.contains("synthetic-pipe-"), "{text:?}");
+}
