@@ -341,10 +341,10 @@ impl Call {
         deadline: Option<Instant>,
     ) -> Result<Option<Resources>, String> {
         let a = store.admission_for_start(deadline).map_err(|d| d.cause)?;
-        let Some(record) = self.start_registration(store, asked).map_err(|d| d.cause)? else {
+        let Some(_) = self.start_registration(store, asked).map_err(|d| d.cause)? else {
             return Ok(None);
         };
-        let owner = self.prepare_owned(store, record)?;
+        let owner = self.prepare_owned(store)?;
         a.release().map_err(|e| e.to_string())?;
         let temp = match (owner, temp_root) {
             (None, None) => None,
@@ -433,6 +433,9 @@ impl Call {
             return Ok(None);
         }
         self.tree.confirm().map_err(start_fault)?;
+        if self.tree != Tree::Child {
+            self.check_starter(store, &record).map_err(start_fault)?;
+        }
         Ok(Some(record))
     }
 
@@ -453,11 +456,7 @@ impl Call {
         Ok(Some(Watch::for_lease(&parent)))
     }
 
-    fn prepare_owned(
-        &self,
-        store: &Store,
-        record: LaunchRecord,
-    ) -> Result<Option<(Owner, u64)>, String> {
+    fn prepare_owned(&self, store: &Store) -> Result<Option<(Owner, u64)>, String> {
         let owner = match &self.tree {
             Tree::Child => return Ok(None),
             Tree::Group => {
@@ -466,7 +465,6 @@ impl Call {
             }
             Tree::Slice(dir) => Owner::Slice(dir.clone()),
         };
-        self.check_starter(store, &record)?;
         let lease = store
             .read_lease(&store.lease_path(&self.registration.run))
             .map_err(|d| d.cause)?
@@ -483,9 +481,17 @@ impl Call {
         if record.stage != Stage::Launching || record.ack.as_deref() != Some(ack_name(&self.ack)) {
             return Err("the registration does not own this launch".into());
         }
-        if crate::store::liveness(&store.lease_path(&self.registration.run))
-            != crate::store::Liveness::Alive
-        {
+        let path = store.lease_path(&self.registration.run);
+        let holder = store
+            .read_lease(&path)
+            .map_err(|d| d.cause)?
+            .filter(|lease| lease.ticket.registration() == self.registration)
+            .ok_or("the launch lease disappeared")?
+            .ticket
+            .who;
+        let alive = procs::running(holder.pid, holder.pid_start)
+            .map_err(|why| format!("the starter could not be verified: {why}"))?;
+        if !alive || crate::store::liveness(&path) != crate::store::Liveness::Alive {
             return Err("the starter no longer holds the lease".into());
         }
         Ok(())

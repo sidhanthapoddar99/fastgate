@@ -97,6 +97,7 @@ pub enum Mode {
     /// Start a descendant in its own session.
     Detached,
     ManagerAppears,
+    WaitMemory,
 }
 
 /// A helper child, killed when the test lets go of it, so a failed test leaves no process behind.
@@ -238,6 +239,23 @@ pub fn run_helper() {
     let req = request(&run, &var("FGQ_PROJECT"), class, threads);
     let write = |name: &str, text: &str| std::fs::write(root.join(name), text).expect("signal");
     match mode.as_str() {
+        "WaitMemory" => {
+            let mut lease = q.admit(req, Wait::No, &mut |_| {}).expect("admitted");
+            let result = lease
+                .launch_with_memory_wait(
+                    &[
+                        "touch".into(),
+                        root.join("payload-started").into_os_string(),
+                    ],
+                    fast_gate_queue::launch::StartWait::Unlimited,
+                    |_| {},
+                )
+                .expect("staged");
+            let fast_gate_queue::Launch::Started(started) = result else {
+                panic!("unexpected cancellation");
+            };
+            let _ = started.wait();
+        }
         "Admission" => {
             let _lock = q.store.admission().expect("admission");
             write(&format!("ready-{run}"), "");

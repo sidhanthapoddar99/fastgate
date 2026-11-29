@@ -888,3 +888,63 @@ fn await_receipt(path: &std::path::Path, test: impl Fn(&str) -> bool) {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn an_uncapped_memory_wait_ends_when_its_starter_dies() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("fixture");
+    let root = dir.path();
+    std::fs::write(root.join("meminfo"), "MemAvailable: 524288 kB\n").expect("below the floor");
+    let queue = helper::queue(root);
+    let mut starter = super::spawn(
+        root,
+        super::Mode::WaitMemory,
+        "abandoned",
+        "p",
+        Class::Suite,
+        1,
+    );
+    let receipt = queue.store.root().join("launch");
+    let limit = std::time::Instant::now() + Duration::from_secs(10);
+    let receipt = loop {
+        if let Some(found) = std::fs::read_dir(&receipt)
+            .expect("launch folder")
+            .flatten()
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("abandoned+")
+            })
+        {
+            break found.path();
+        }
+        assert!(
+            std::time::Instant::now() < limit,
+            "launcher did not reserve its receipt"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    await_receipt(&receipt, |line| line == "waiting-memory");
+    super::kill9(&mut starter);
+    await_receipt(&receipt, |line| {
+        line.contains("the starter no longer holds the lease")
+    });
+    assert!(!root.join("payload-started").exists());
+    let path = queue.store.root().join("leases/abandoned.json");
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        use fast_gate_queue::store::Liveness;
+        if matches!(
+            queue.store.lease_liveness(&path),
+            Liveness::Dead | Liveness::Gone
+        ) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < end,
+            "abandoned launcher kept its lease"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
