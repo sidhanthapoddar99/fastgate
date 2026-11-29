@@ -196,7 +196,20 @@ fn run_redactor(req: &Request<'_>) -> crate::process::redact::Redactor {
         .flat_map(|r| &r.env)
         .chain(req.config.steps.values().flat_map(|s| &s.env))
         .map(|(k, v)| (k.as_str(), v.as_str()));
-    let redactor = crate::process::redact::Redactor::from_process_and(vars);
+    let target_args = req.config.runs.values().flat_map(|run| {
+        let argv = match &run.kind {
+            fast_gate_config::RunKind::Command { argv, .. } => argv.as_slice(),
+            fast_gate_config::RunKind::Nextest(_) => &[],
+        };
+        run.wrap.iter().chain(argv)
+    });
+    let step_args = req
+        .config
+        .steps
+        .values()
+        .flat_map(|step| step.wrap.iter().chain(&step.argv));
+    let redactor = crate::process::redact::Redactor::from_process_and(vars)
+        .with_arguments(target_args.chain(step_args));
     match req.filter {
         Some(filter) => redactor.with_filter(filter),
         None => redactor,
@@ -204,7 +217,7 @@ fn run_redactor(req: &Request<'_>) -> crate::process::redact::Redactor {
 }
 
 fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
-    format!("{} {}", f.flag(), run_redactor(req).sensitive(f.text()))
+    format!("{} {}", f.flag(), run_redactor(req).apply(f.text()))
 }
 
 /// The warning of a run with no machine queue, whose width comes from this machine alone.

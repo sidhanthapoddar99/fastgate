@@ -132,7 +132,7 @@ impl CommandRunner<'_> {
                 REPORT,
                 ctx.folder,
                 "report.json",
-                &|xml| ctx.launcher.redact_sensitive(xml),
+                &|xml| ctx.launcher.redact(xml),
             )
         });
         let report = match kept {

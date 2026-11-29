@@ -4,15 +4,10 @@
 use fast_gate_config::secret::url_password;
 pub use fast_gate_config::secret::{MASK, is_secret_name};
 
-/// Values shorter than this are not replaced, because a short value such as `1` would blank out
-/// ordinary text everywhere.
-const SHORTEST: usize = 6;
-
-/// The secret values to hide.
+/// The secret values and literal encodings to hide, longest first.
 #[derive(Debug, Clone, Default)]
 pub struct Redactor {
     values: Vec<String>,
-    short: Vec<String>,
 }
 
 impl Redactor {
@@ -28,29 +23,41 @@ impl Redactor {
             }
             values.extend(url_password(v).map(str::to_owned));
         }
-        let (mut values, short): (Vec<_>, Vec<_>) = values
-            .into_iter()
-            .filter(|v| !v.trim().is_empty())
-            .partition(|v| v.trim().len() >= SHORTEST);
-        let escaped: Vec<String> = values
-            .iter()
-            .flat_map(|v| {
-                let json = serde_json::to_string(v).expect("a string always serializes");
-                let json = json[1..json.len() - 1].to_owned();
-                let shell = v.replace('\'', "'\\''");
-                let xml = v
+        Self::default().with_values(values)
+    }
+
+    fn with_values(mut self, values: impl IntoIterator<Item = String>) -> Self {
+        for value in values {
+            if value.trim().is_empty() {
+                continue;
+            }
+            let json = serde_json::to_string(&value).expect("a string always serializes");
+            self.values.extend([
+                json[1..json.len() - 1].to_owned(),
+                value.replace('\'', "'\\''"),
+                value
                     .replace('&', "&amp;")
                     .replace('<', "&lt;")
                     .replace('>', "&gt;")
                     .replace('"', "&quot;")
-                    .replace('\'', "&apos;");
-                [json, shell, xml, crate::nextest::args::regex_escape(v)]
-            })
-            .collect();
-        values.extend(escaped);
-        values.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
-        values.dedup();
-        Self { values, short }
+                    .replace('\'', "&apos;"),
+                crate::nextest::args::regex_escape(&value),
+                value,
+            ]);
+        }
+        self.values
+            .sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
+        self.values.dedup();
+        self
+    }
+
+    /// Command arguments can carry a URL credential even when no environment variable has it.
+    pub fn with_arguments<'a>(self, args: impl IntoIterator<Item = &'a String>) -> Self {
+        self.with_values(
+            args.into_iter()
+                .filter_map(|arg| url_password(arg))
+                .map(str::to_owned),
+        )
     }
 
     /// The secrets in this process's environment and in `extra`. The environment is read as OS
@@ -82,38 +89,44 @@ impl Redactor {
         )
     }
 
-    pub fn sensitive(&self, text: &str) -> String {
-        self.short
-            .iter()
-            .fold(self.apply(text), |out, value| out.replace(value, MASK))
+    pub fn with_filter(self, filter: &crate::contract::Filter) -> Self {
+        if self.apply(filter.text()) == filter.text() {
+            return self;
+        }
+        let private_name = match filter {
+            crate::contract::Filter::Case(id) => id.name(),
+            crate::contract::Filter::Holds(text) => text,
+        };
+        self.with_values([filter.text().to_owned(), private_name.to_owned()])
     }
 
-    pub fn with_filter(mut self, filter: &crate::contract::Filter) -> Self {
-        if self.sensitive(filter.text()) != filter.text() {
-            let private_name = match filter {
-                crate::contract::Filter::Case(id) => id.name(),
-                crate::contract::Filter::Holds(text) => text,
-            };
-            for part in [filter.text(), private_name] {
-                self.values.push(part.to_owned());
-                self.values.push(crate::nextest::args::regex_escape(part));
-            }
-            self.values.retain(|part| !part.is_empty());
-            self.values
-                .sort_by_key(|part| std::cmp::Reverse(part.len()));
+    /// Masks the original text once. In particular a short secret inside the mask word must
+    /// not change markers already present or inserted for another secret.
+    pub fn apply(&self, mut text: &str) -> String {
+        if self.values.is_empty() {
+            return text.to_owned();
         }
-        self
-    }
-
-    /// `text` with every secret value replaced.
-    pub fn apply(&self, text: &str) -> String {
-        let mut out = text.to_owned();
-        for v in &self.values {
-            if out.contains(v.as_str()) {
-                out = out.replace(v.as_str(), MASK);
-            }
+        let mut out = String::with_capacity(text.len());
+        while let Some((at, len)) = self.next_match(text) {
+            out.push_str(&text[..at]);
+            out.push_str(MASK);
+            text = &text[at + len..];
         }
+        out.push_str(text);
         out
+    }
+
+    fn next_match(&self, text: &str) -> Option<(usize, usize)> {
+        text.char_indices().find_map(|(at, _)| {
+            let tail = &text[at..];
+            self.values
+                .iter()
+                .find(|value| tail.starts_with(value.as_str()))
+                .map(|value| value.len())
+                .filter(|len| *len > MASK.len() || !tail.starts_with(MASK))
+                .or_else(|| tail.starts_with(MASK).then_some(MASK.len()))
+                .map(|len| (at, len))
+        })
     }
 }
 
@@ -133,7 +146,7 @@ mod tests {
         let text = "token ghp_abcdef123 pass hunter22 key AKIA12345 home /home/someone x1";
         assert_eq!(
             r.apply(text),
-            "token [redacted] pass [redacted] key [redacted] home /home/someone x1"
+            "token [redacted] pass [redacted] key [redacted] home /home/someone [redacted]"
         );
     }
 
@@ -154,5 +167,11 @@ mod tests {
         );
         assert_eq!(r.apply("line-one-secret"), "[redacted]");
         assert_eq!(r.apply("<f>tok&lt;&amp;&gt;en99</f>"), "<f>[redacted]</f>");
+    }
+    #[test]
+    fn short_secrets_in_the_mask_word_do_not_change_it() {
+        let r = Redactor::from_vars([("A_TOKEN", "e"), ("B_TOKEN", "hello")]);
+        let text = "[redacted] 123 e hello";
+        assert_eq!(r.apply(text), "[redacted] 123 [redacted] [redacted]");
     }
 }

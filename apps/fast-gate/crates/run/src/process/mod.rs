@@ -113,7 +113,7 @@ impl Launcher {
             env: env.clone(),
             log: Arc::new(Mutex::new(log)),
             log_path: log_path.to_owned(),
-            redactor: Redactor::from_process(env),
+            redactor: Redactor::from_process(env).with_arguments(wrap),
             slice: Mutex::new(slice),
             grace: GRACE,
             forced: AtomicBool::new(false),
@@ -165,11 +165,6 @@ impl Launcher {
     /// Hides secrets in `text`.
     pub fn redact(&self, text: &str) -> String {
         self.redactor.apply(text)
-    }
-
-    /// Hides secrets in decoded report fields before publication.
-    pub fn redact_sensitive(&self, xml: &str) -> String {
-        self.redactor.sensitive(xml)
     }
 
     /// Runs `argv` under the target's guard and waits for it. Each stdout line goes to `on_line`

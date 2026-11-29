@@ -429,3 +429,25 @@ fn a_whole_command_killed_by_a_signal_is_exit_3() {
     assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
     assert_eq!(doc["failures"][0]["status"], "failed", "{doc}");
 }
+
+#[test]
+fn short_marked_secrets_and_argument_url_passwords_stay_out_of_logs() {
+    let s = Sample::new();
+    let settings = r#"
+[target.t]
+runner = "command"
+command = ["sh", "-c", "printf '%s\\n' \"$SHORT_SECRET\" \"$1\"", "probe", "https://user:argPass9@host"]
+wrap = ["sh", "-c", "printf '%s\\n' \"$1\"; shift; exec \"$@\"", "wrap", "https://user:wrapPass8@host"]
+env = { SHORT_SECRET = "qZ" }
+"#;
+    std::fs::write(s.dir.path().join("fast-gate.toml"), settings).expect("config");
+    let (doc, out) = s.json(&["run"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let log = doc["targets"][0]["log"].as_str().expect("log");
+    let kept = std::fs::read_to_string(log).expect("read");
+    for secret in ["qZ", "argPass9", "wrapPass8"] {
+        assert!(!kept.contains(secret), "an unmasked credential in the log");
+    }
+    assert!(kept.lines().any(|line| line == "[redacted]"));
+    assert_eq!(kept.matches("https://user:[redacted]@host").count(), 2);
+}

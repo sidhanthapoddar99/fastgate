@@ -354,7 +354,7 @@ fn observe_run_files(
 ) -> (ToolObservation, Report) {
     let tool = match files.version() {
         Ok(version) => {
-            let version = ctx.launcher.redact_sensitive(&version);
+            let version = ctx.launcher.redact(&version);
             keep_fault(ctx, prefix, "version.txt", &version);
             ToolObservation::Read(version)
         }
@@ -465,7 +465,7 @@ fn read_list(ctx: &RunCtx<'_>, files: &Files<'_>) -> Result<Option<list::Listed>
         let list = list::parse(text)?;
         let value = |ids: &[CaseId]| {
             ids.iter()
-                .map(|id| ctx.launcher.redact_sensitive(&id.0))
+                .map(|id| ctx.launcher.redact(&id.0))
                 .collect::<Vec<_>>()
         };
         let kept =
@@ -482,7 +482,7 @@ fn report(ctx: &RunCtx<'_>, files: &Files<'_>, prefix: &str) -> Report {
         name,
         ctx.folder,
         &format!("{prefix}report.json"),
-        &|xml| ctx.launcher.redact_sensitive(xml),
+        &|xml| ctx.launcher.redact(xml),
     ) {
         Ok(Some(rows)) => Report::Read(rows),
         Ok(None) => Report::Missing,
