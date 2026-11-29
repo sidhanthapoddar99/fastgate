@@ -1,0 +1,185 @@
+//! One file's tests measured and judged against its policy. Pure: the same file and policy give
+//! the same findings, so they can be cached by content.
+
+use crate::allow::Allows;
+use crate::complexity::Complexity;
+use crate::find::{Test, find};
+use crate::lang::Lang;
+use crate::measure::{Lines, code_rows};
+use crate::policy::{ALLOW, Policy, Rule};
+use fast_gate_lint::{Finding, Fix, Level};
+use tree_sitter::Node;
+
+/// One test, measured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Measured {
+    pub name: String,
+    /// 1-based.
+    pub line: u32,
+    pub lines: Lines,
+    pub complexity: Complexity,
+}
+
+/// What one file holds.
+#[derive(Debug, Clone, Default)]
+pub struct Checked {
+    pub findings: Vec<Finding>,
+    pub tests: Vec<Measured>,
+    /// The syntax tree holds errors, so a test may be missed.
+    pub broken: bool,
+}
+
+/// Measures and judges one file's tests. `Err` when the file's language cannot be parsed at all.
+pub fn check_file(path: &str, lang: Lang, text: &str, policy: &Policy) -> Result<Checked, String> {
+    let tree = lang.parse(text)?;
+    let src = text.as_bytes();
+    let root = tree.root_node();
+    let (tests, modules) = find(lang, &tree, src);
+    let allows = Allows::new(root, src, &code_rows(root));
+    let mut out = Checked {
+        broken: root.has_error(),
+        ..Checked::default()
+    };
+    let file = Place {
+        path,
+        allows: &allows,
+        policy,
+    };
+    for test in &tests {
+        let measured = measure(test, lang, src);
+        file.judge_test(test, &measured, &mut out.findings);
+        out.tests.push(measured);
+    }
+    let parts: Vec<Part<'_>> = if lang.whole_file_is_tests(path) {
+        let whole = Part {
+            what: "test file".to_owned(),
+            node: root,
+            head: 0,
+            body: first_code_row(root),
+        };
+        (!tests.is_empty()).then_some(whole).into_iter().collect()
+    } else {
+        modules
+            .iter()
+            .map(|m| Part {
+                what: format!("test module `{}`", m.name),
+                node: m.node,
+                head: m.head_row,
+                body: m.node.start_position().row,
+            })
+            .collect()
+    };
+    for part in &parts {
+        file.judge_part(part, lang, src, &mut out.findings);
+    }
+    file.judge_allows(&mut out.findings);
+    Ok(out)
+}
+
+fn measure(test: &Test<'_>, lang: Lang, src: &[u8]) -> Measured {
+    Measured {
+        name: test.name.clone(),
+        line: row(test.node),
+        lines: Lines::of(test.node, lang, src),
+        complexity: Complexity::of(test.body, lang, src),
+    }
+}
+
+fn row(node: Node<'_>) -> u32 {
+    u32::try_from(node.start_position().row + 1).unwrap_or(u32::MAX)
+}
+
+fn first_code_row(root: Node<'_>) -> usize {
+    code_rows(root).first().copied().unwrap_or(0)
+}
+
+/// A stretch of test code measured whole: a test file, or a Rust `#[cfg(test)]` module.
+struct Part<'t> {
+    what: String,
+    node: Node<'t>,
+    /// The first row, with attributes, and the row its own code starts on.
+    head: usize,
+    body: usize,
+}
+
+struct Place<'a> {
+    path: &'a str,
+    allows: &'a Allows,
+    policy: &'a Policy,
+}
+
+impl Place<'_> {
+    fn finding(&self, rule: &str, level: Level, at: Node<'_>, message: String) -> Finding {
+        let mut f = Finding::new(level, message);
+        f.file = Some(self.path.to_owned());
+        f.line = Some(row(at));
+        f.column = Some(u32::try_from(at.start_position().column + 1).unwrap_or(u32::MAX));
+        f.rule = Some(rule.to_owned());
+        f.fix = Fix::None;
+        f
+    }
+
+    /// The level a rule's finding takes on a part, or `None` when it is off or allowed there.
+    fn level(&self, rule: Rule, head: usize, body: usize) -> Option<Level> {
+        let level = self.policy.enforce(rule).level()?;
+        (!self.allows.allows(rule, head, body)).then_some(level)
+    }
+
+    fn judge_test(&self, test: &Test<'_>, m: &Measured, out: &mut Vec<Finding>) {
+        let (head, body) = (test.head_row, test.body.start_position().row);
+        let limit = self.policy.test_length as usize;
+        if m.lines.steps > limit
+            && let Some(level) = self.level(Rule::TestLength, head, body)
+        {
+            let data = match m.lines.data {
+                0 => String::new(),
+                n => format!(", besides {n} lines of literal data"),
+            };
+            let message = format!(
+                "test `{}` has {} lines of code{data}, over the limit of {limit}: split it into one test per case or behaviour, or move its setup into a helper",
+                m.name, m.lines.steps
+            );
+            out.push(self.finding(Rule::TestLength.id(), level, test.node, message));
+        }
+        let (cyc, cog) = (m.complexity.cyclomatic, m.complexity.cognitive);
+        if (cyc > self.policy.cyclomatic || cog > self.policy.cognitive)
+            && let Some(level) = self.level(Rule::TestLogic, head, body)
+        {
+            let message = format!(
+                "test `{}` has cyclomatic complexity {cyc} (limit {}) and cognitive complexity {cog} (limit {}): its loops and branches usually hold several cases, so make each case its own test or a row of a case table",
+                m.name, self.policy.cyclomatic, self.policy.cognitive
+            );
+            out.push(self.finding(Rule::TestLogic.id(), level, test.node, message));
+        }
+    }
+
+    fn judge_part(&self, part: &Part<'_>, lang: Lang, src: &[u8], out: &mut Vec<Finding>) {
+        let lines = Lines::of(part.node, lang, src).total();
+        let limit = self.policy.test_file_length as usize;
+        if lines > limit
+            && let Some(level) = self.level(Rule::TestFileLength, part.head, part.body)
+        {
+            let message = format!(
+                "{} has {lines} lines of code, over the limit of {limit}: split it by the behaviour its tests cover",
+                part.what
+            );
+            out.push(self.finding(Rule::TestFileLength.id(), level, part.node, message));
+        }
+    }
+
+    fn judge_allows(&self, out: &mut Vec<Finding>) {
+        for a in self.allows.all() {
+            let Some(problem) = a.problem() else { continue };
+            let fails = a
+                .named()
+                .any(|r| self.policy.enforce(r).level() == Some(Level::Error));
+            let mut f = Finding::new(if fails { Level::Error } else { Level::Warning }, problem);
+            f.file = Some(self.path.to_owned());
+            f.line = Some(u32::try_from(a.row + 1).unwrap_or(u32::MAX));
+            f.column = Some(u32::try_from(a.column + 1).unwrap_or(u32::MAX));
+            f.rule = Some(ALLOW.to_owned());
+            f.fix = Fix::None;
+            out.push(f);
+        }
+    }
+}

@@ -1,0 +1,109 @@
+//! A run over a project: test files found by name, unchanged ones answered from the cache, and a
+//! file that cannot be read whole reported, never passed in silence.
+
+use fast_gate_lint::{Cache, Status};
+use fast_gate_testcode::{Ctx, Enforce, Policy, Settings, check};
+use std::fs;
+use std::path::Path;
+
+const LONG_PY: &str = "def test_long():\n    a = 1\n    b = 2\n    c = 3\n";
+
+fn project() -> (tempfile::TempDir, Vec<String>) {
+    let dir = tempfile::tempdir().expect("temp");
+    let files = [
+        ("app/tests/test_a.py", LONG_PY),
+        ("app/tests/helpers.py", LONG_PY),
+        ("src/a.test.ts", "test('a', () => {\n  run();\n});\n"),
+        ("src/lib.rs", "pub fn f() {}\n"),
+        ("README.md", "# x\n"),
+    ];
+    for (path, text) in files {
+        let to = dir.path().join(path);
+        fs::create_dir_all(to.parent().expect("parent")).expect("mkdir");
+        fs::write(to, text).expect("write");
+    }
+    (dir, files.iter().map(|(p, _)| (*p).to_owned()).collect())
+}
+
+fn settings(level: Enforce) -> Settings {
+    Settings::new(Policy {
+        test_length: 3,
+        test_length_level: level,
+        ..Policy::default()
+    })
+    .expect("settings")
+}
+
+fn run(
+    root: &Path,
+    files: &[String],
+    settings: &Settings,
+    cache: &Cache,
+) -> fast_gate_lint::UnitResult {
+    check(&Ctx {
+        root,
+        files,
+        settings,
+        cache: Some(cache),
+        threads: 2,
+    })
+}
+
+#[test]
+fn only_test_files_are_read_and_unchanged_ones_come_from_the_cache() {
+    let (dir, files) = project();
+    let cache_dir = tempfile::tempdir().expect("cache");
+    let cache = Cache::new(cache_dir.path().to_path_buf());
+    let s = settings(Enforce::Warn);
+    let first = run(dir.path(), &files, &s, &cache);
+    assert_eq!(
+        (first.files, first.checked, first.cached),
+        (2, 2, 0),
+        "the Python test file and the TypeScript one"
+    );
+    assert_eq!(first.findings.len(), 1);
+    assert_eq!(first.status, Status::Passed, "a warning passes");
+    let second = run(dir.path(), &files, &s, &cache);
+    assert_eq!((second.checked, second.cached), (0, 2));
+    assert_eq!(second.findings, first.findings);
+    fs::write(
+        dir.path().join("src/a.test.ts"),
+        "test('a', () => {\n  run();\n  again();\n});\n",
+    )
+    .expect("edit");
+    let third = run(dir.path(), &files, &s, &cache);
+    assert_eq!((third.checked, third.cached), (1, 1));
+    assert_eq!(third.findings.len(), 2);
+    let fail = run(dir.path(), &files, &settings(Enforce::Fail), &cache);
+    assert_eq!(
+        (fail.checked, fail.status),
+        (2, Status::Failed),
+        "a new policy is a new key"
+    );
+}
+
+#[test]
+fn a_broken_test_file_is_reported_and_not_cached() {
+    let (dir, files) = project();
+    fs::write(
+        dir.path().join("app/tests/test_a.py"),
+        "def test_a(:\n    pass\n",
+    )
+    .expect("break");
+    let cache_dir = tempfile::tempdir().expect("cache");
+    let cache = Cache::new(cache_dir.path().to_path_buf());
+    let warn = run(dir.path(), &files, &settings(Enforce::Warn), &cache);
+    assert_eq!(warn.problems.len(), 1);
+    assert_eq!(warn.problems[0].code.id, "FG9010");
+    assert_eq!(
+        warn.status,
+        Status::Passed,
+        "a warning when every rule only warns"
+    );
+    let fail = run(dir.path(), &files, &settings(Enforce::Fail), &cache);
+    assert_eq!(
+        fail.status,
+        Status::NotRun,
+        "an error when a rule would fail"
+    );
+}

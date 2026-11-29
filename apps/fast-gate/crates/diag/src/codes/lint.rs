@@ -1,4 +1,5 @@
-//! Codes for the lint area, `fast-gate lint`, `fix`, `format` and `typecheck`: `FG9000` to `FG9999`.
+//! Codes for the lint area, `fast-gate lint`, `fix`, `format`, `typecheck` and `lint-tests`:
+//! `FG9000` to `FG9999`.
 //! Add each new code to `ALL`.
 //!
 //! A tool that could not run, or whose output could not be read, exits 3, because a check that
@@ -99,6 +100,28 @@ selected by its rules, so it has no `follows`.",
     next: Some("fast-gate check"),
 };
 
+pub const TEST_FILE_UNREAD: Code = Code {
+    id: "FG9010",
+    exit: ExitClass::CouldNotRun,
+    title: "a test file could not be read or parsed whole",
+    explain: "fast-gate reads each test file with its language's tree-sitter grammar to find its \
+tests. The file could not be read, or its syntax tree holds errors, so a test inside the broken part \
+may be missed and the file's tests were not all measured. It is an error when a rule that applies to \
+the file is set to fail, and a warning otherwise. Fix the syntax, or check that the file is in the \
+language its extension names.",
+    next: Some("fast-gate check"),
+};
+
+pub const TEST_RULE_SETTING: Code = Code {
+    id: "FG9011",
+    exit: ExitClass::Usage,
+    title: "a test-code rule's setting is wrong",
+    explain: "Each test-code rule takes a limit and a level, `off`, `warn` or `fail`, for the \
+project and for the paths an override names. An override's glob does not compile, or a limit is \
+zero. Correct the setting.",
+    next: Some("fast-gate check"),
+};
+
 pub const ALL: &[&Code] = &[
     &FINDINGS,
     &TOOL_MISSING,
@@ -109,4 +132,6 @@ pub const ALL: &[&Code] = &[
     &NO_FILES,
     &BAD_UNIT,
     &CHECK_UNIT_SHAPE,
+    &TEST_FILE_UNREAD,
+    &TEST_RULE_SETTING,
 ];

@@ -115,15 +115,19 @@ pub enum CacheShare {
     /// Each file's lint, format and typecheck findings, keyed by its content, the tool, its
     /// version, its arguments and its config files.
     Lint,
+    /// Each test file's test-code findings, keyed by its content, the rules' version and the
+    /// limits that apply to it.
+    TestCode,
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 1] = [Self::Lint];
+    pub const ALL: [CacheShare; 2] = [Self::Lint, Self::TestCode];
 
     /// The subfolder's name inside the project's cache folder.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Lint => "lint",
+            Self::TestCode => "testcode",
         }
     }
 
@@ -131,6 +135,7 @@ impl CacheShare {
     pub const fn owner(self) -> &'static str {
         match self {
             Self::Lint => "fast-gate-lint",
+            Self::TestCode => "fast-gate-testcode",
         }
     }
 }
