@@ -95,6 +95,43 @@ fn the_sample_with_every_key_loads_its_options() {
 }
 
 #[test]
+fn cargo_test_takes_cargo_selectors_and_rejects_other_runners_keys() {
+    let c = sample();
+    let RunKind::CargoTest(rust) = &c.runs["cargo"].kind else {
+        panic!("cargo target");
+    };
+    assert_eq!(rust.manifest, "Cargo.toml");
+    assert_eq!(rust.threads.map(|n| n.get()), Some(4));
+    assert_eq!(rust.profile.as_deref(), Some("verification-native"));
+    assert_eq!(
+        rust.selection,
+        fast_gate_config::CargoTestSelection::Binaries {
+            lib: true,
+            bins: true,
+            tests: true,
+            named: vec!["integration".into()],
+        }
+    );
+
+    for (runner, keys, key) in [
+        ("cargo-test", "doc = true\nlib = true", "doc"),
+        ("cargo-test", "filter = 'test(foo)'", "filter"),
+        ("cargo-test", "threads = 0", "threads"),
+        ("nextest", "doc = true", "doc"),
+        ("command", "command = ['true']\nbins = false", "bins"),
+    ] {
+        let config = format!("[target.t]\nrunner = '{runner}'\n{keys}\n");
+        let diags = errors(&[("fast-gate.toml", &config)]);
+        assert!(
+            places(&diags)
+                .iter()
+                .any(|(_, _, _, loc)| loc == &format!("target.t.{key}")),
+            "{config}: {diags:?}"
+        );
+    }
+}
+
+#[test]
 fn explicit_rules_come_in_file_order_then_one_rule_per_owns() {
     let m = sample().model;
     let origins: Vec<_> = m.rules.iter().map(|r| r.origin.clone()).collect();

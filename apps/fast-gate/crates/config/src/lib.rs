@@ -18,7 +18,9 @@ pub mod view;
 
 pub use build::amount::{self, Amount};
 pub use build::resolve::Config;
-pub use build::runs::{DEFAULT_TIMEOUT, Nextest, Run, RunKind, Step};
+pub use build::runs::{
+    CargoTest, CargoTestSelection, DEFAULT_TIMEOUT, Nextest, Run, RunKind, Step,
+};
 pub use keys::options::{CONFIG_ENV, FlagValue, OPTIONS, OptionDef};
 pub use keys::{global, options, project};
 pub use load::process::env_vars;

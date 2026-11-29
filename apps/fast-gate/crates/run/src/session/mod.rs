@@ -210,6 +210,7 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
         let argv = match &run.kind {
             fast_gate_config::RunKind::Command { argv, .. } => argv.as_slice(),
             fast_gate_config::RunKind::Nextest(nextest) => nextest.filter.as_slice(),
+            fast_gate_config::RunKind::CargoTest(_) => &[],
         };
         run.wrap.iter().chain(argv)
     });

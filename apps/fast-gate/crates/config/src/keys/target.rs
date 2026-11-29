@@ -5,6 +5,7 @@ use crate::de::Sourced;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 /// One check fast-gate can run.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -31,15 +32,15 @@ pub struct TargetDef {
     /// in place of `{junit}` in the command's arguments. Without it the command is one case.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub junit: Option<Sourced<bool>>,
-    /// For `runner = "nextest"`: the `Cargo.toml` of the workspace or package to test, relative to
+    /// For a Rust runner: the `Cargo.toml` of the workspace or package to test, relative to
     /// the project root. Defaults to `Cargo.toml`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manifest: Option<Sourced<String>>,
-    /// For `runner = "nextest"`: the packages to test, as `cargo -p` takes them. Empty means what
+    /// For a Rust runner: the packages to test, as `cargo -p` takes them. Empty means what
     /// Cargo tests by default for the manifest.
     #[serde(default)]
     pub packages: Vec<Sourced<String>>,
-    /// For `runner = "nextest"`: Cargo features to turn on.
+    /// For a Rust runner: Cargo features to turn on.
     #[serde(default)]
     pub features: Vec<Sourced<String>>,
     /// For `runner = "nextest"`: a nextest filterset that picks this target's cases, such as
@@ -47,13 +48,35 @@ pub struct TargetDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
     pub filter: Option<Sourced<String>>,
-    /// For `runner = "nextest"`: whether cases marked `#[ignore]` run.
+    /// For a Rust runner: whether cases marked `#[ignore]` run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_ignored: Option<RunIgnored>,
-    /// For `runner = "nextest"`: Cargo's build folder, relative to the project root. Defaults to
+    /// For a Rust runner: Cargo's build folder, relative to the project root. Defaults to
     /// what Cargo picks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_dir: Option<Sourced<String>>,
+    /// For `runner = "cargo-test"`: select library tests.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lib: Option<Sourced<bool>>,
+    /// For `runner = "cargo-test"`: select all binary targets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bins: Option<Sourced<bool>>,
+    /// For `runner = "cargo-test"`: select all test targets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tests: Option<Sourced<bool>>,
+    /// For `runner = "cargo-test"`: select named integration test targets.
+    #[serde(default)]
+    pub test: Vec<Sourced<String>>,
+    /// For `runner = "cargo-test"`: select only documentation tests.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc: Option<Sourced<bool>>,
+    /// For `runner = "cargo-test"`: the Cargo build profile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub profile: Option<Sourced<String>>,
+    /// For `runner = "cargo-test"`: the most libtest threads in one test binary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<NonZeroU32>>,
     /// A command prefix every child of this target runs under, such as a memory guard:
     /// `["scripts/common/memory-scope.sh", "--"]`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -151,9 +174,11 @@ pub enum Runner {
     Command,
     /// Runs Rust tests with `cargo nextest`, one result per test case.
     Nextest,
+    /// Runs Rust tests with `cargo test`, including documentation tests.
+    CargoTest,
 }
 
-/// Which cases marked `#[ignore]` a nextest target runs.
+/// Which cases marked `#[ignore]` a Rust target runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum RunIgnored {

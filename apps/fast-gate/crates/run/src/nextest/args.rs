@@ -39,17 +39,12 @@ pub fn case_args(n: &Nextest) -> Vec<String> {
 
 /// The arguments that build: the manifest, packages, features and build folder.
 pub fn build_args(n: &Nextest) -> Vec<String> {
-    let mut a = vec!["--manifest-path".into(), n.manifest.clone()];
-    for p in &n.packages {
-        a.extend(["-p".into(), p.clone()]);
-    }
-    if !n.features.is_empty() {
-        a.extend(["--features".into(), n.features.join(",")]);
-    }
-    if let Some(dir) = &n.target_dir {
-        a.extend(["--target-dir".into(), dir.clone()]);
-    }
-    a
+    crate::cargo_args(
+        &n.manifest,
+        &n.packages,
+        &n.features,
+        n.target_dir.as_deref(),
+    )
 }
 
 /// `cargo nextest list`: builds the test programs and lists every case with whether the target
