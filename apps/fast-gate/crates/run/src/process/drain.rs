@@ -43,17 +43,30 @@ struct Exit {
 
 type Slot = Arc<Mutex<Option<Exit>>>;
 
-/// What the wait saw.
-#[derive(Default)]
+/// The different reasons the drain can initiate a kill.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum Termination {
+    #[default]
+    Natural,
+    StartupCap,
+    WorkloadCap,
+    PipeGrace,
+}
+
+/// A monitor failed to start. The kill was requested, and the caller still owns the child.
+#[derive(Debug)]
+pub struct MonitorFailed {
+    pub why: String,
+    pub child: Child,
+}
+
+/// What the wait saw after monitoring started.
+#[derive(Debug, Default)]
 pub struct Drained {
-    pub setup: Option<String>,
     /// The exit code; `None` when a signal ended the child or its exit was not seen.
     pub exit: Option<i32>,
     pub wall: Option<Duration>,
-    /// Killed at the cap, before the child exited.
-    pub capped: bool,
-    /// Killed after the child exited, because its leftovers held its output open.
-    pub leftovers: bool,
+    pub termination: Termination,
     /// The tree was killed but never let go of its output, so the wait stopped watching it.
     pub abandoned: bool,
     /// Why the child's exit could not be seen, when it could not.
@@ -93,8 +106,8 @@ pub fn wait(
     started: Instant,
     out: &mut dyn FnMut(&str),
     err: &mut dyn FnMut(&str),
-    kill: &mut dyn FnMut(),
-) -> Drained {
+    kill: &mut dyn FnMut() -> bool,
+) -> Result<Drained, MonitorFailed> {
     wait_with(child, limits, started, out, err, kill, &mut |name, run| {
         std::thread::Builder::new()
             .name(name.to_owned())
@@ -111,22 +124,22 @@ fn wait_with(
     started: Instant,
     out: &mut dyn FnMut(&str),
     err: &mut dyn FnMut(&str),
-    kill: &mut dyn FnMut(),
+    kill: &mut dyn FnMut() -> bool,
     spawn: &mut Spawner<'_>,
-) -> Drained {
+) -> Result<Drained, MonitorFailed> {
     let (tx, rx) = mpsc::channel();
     let open = usize::from(child.stdout.is_some()) + usize::from(child.stderr.is_some());
     let pipes = Arc::new(Mutex::new(Pipes::open(open)));
     if let Err(why) = readers(&mut child, &tx, &pipes, spawn) {
-        return setup_failed(why, child, kill);
+        return Err(setup_failed(why, child, kill));
     }
     let slot: Slot = Arc::new(Mutex::new(None));
     if let Err((error, child)) = watch_exit(child, Arc::clone(&slot), tx, spawn) {
-        return setup_failed(
+        return Err(setup_failed(
             format!("the exit watcher could not start: {error}"),
             child,
             kill,
-        );
+        ));
     }
     let mut loop_ = Loop {
         rx,
@@ -149,7 +162,7 @@ fn wait_with(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         loop_.d.child = slot.take().map(|e| e.child);
     }
-    loop_.d
+    Ok(loop_.d)
 }
 
 fn readers(
@@ -183,13 +196,9 @@ fn readers(
     Ok(())
 }
 
-fn setup_failed(why: String, child: Child, kill: &mut dyn FnMut()) -> Drained {
+fn setup_failed(why: String, child: Child, kill: &mut dyn FnMut() -> bool) -> MonitorFailed {
     kill();
-    Drained {
-        setup: Some(why),
-        child: Some(child),
-        ..Drained::default()
-    }
+    MonitorFailed { why, child }
 }
 
 #[derive(Debug)]
@@ -293,7 +302,7 @@ impl Loop {
         grace: Duration,
         out: &mut dyn FnMut(&str),
         err: &mut dyn FnMut(&str),
-        kill: &mut dyn FnMut(),
+        kill: &mut dyn FnMut() -> bool,
     ) {
         loop {
             // A deadline is checked before each message, because a child that prints without a
@@ -374,13 +383,13 @@ impl Loop {
 
     /// The cap, or the grace after the exit, passed: the tree is killed, and the loop waits a
     /// last while for its output to close.
-    fn deadline_passed(&mut self, kill: &mut dyn FnMut()) {
-        if self.exited.is_some() {
-            self.d.leftovers = true;
-        } else {
-            self.d.capped = true;
-        }
-        kill();
+    fn deadline_passed(&mut self, kill: &mut dyn FnMut() -> bool) {
+        let workload_exec = kill();
+        self.d.termination = match (self.exited, workload_exec) {
+            (Some(_), _) => Termination::PipeGrace,
+            (None, true) => Termination::WorkloadCap,
+            (None, false) => Termination::StartupCap,
+        };
         let now = Instant::now();
         self.killed_at = Some(now);
         self.deadline = Some(later(now, AFTER_KILL));

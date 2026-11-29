@@ -25,9 +25,14 @@ fn a_child_that_exited_in_time_behind_queued_output_was_not_stopped_at_its_cap()
         Instant::now(),
         &mut |_| std::thread::sleep(Duration::from_millis(10)),
         &mut |_| {},
-        &mut || killed = true,
-    );
-    assert!(!d.capped && !killed, "it ended long before its cap");
+        &mut || {
+            killed = true;
+            true
+        },
+    )
+    .expect("monitors start");
+    assert_eq!(d.termination, Termination::Natural);
+    assert!(!killed, "it ended long before its cap");
     if let Some(c) = d.child {
         super::super::owned::reap(c).expect("reap");
     }
@@ -65,10 +70,15 @@ fn physical_eof_before_the_deadline_keeps_all_queued_output() {
             std::thread::sleep(Duration::from_millis(20));
         },
         &mut |_| {},
-        &mut || killed = true,
-    );
+        &mut || {
+            killed = true;
+            true
+        },
+    )
+    .expect("monitors start");
     assert_eq!(lines, 30);
-    assert!(!killed && !d.leftovers);
+    assert!(!killed);
+    assert_eq!(d.termination, Termination::Natural);
     assert!(d.wall.expect("exit time") < Duration::from_millis(500));
     if let Some(c) = d.child {
         super::super::owned::reap(c).expect("reap");
@@ -117,11 +127,19 @@ fn assert_pipe_grace(close_after: Duration, late: bool) {
         Duration::from_millis(1),
         &mut |line| kept.push_str(line),
         &mut |_| {},
-        &mut || killed = true,
+        &mut || {
+            killed = true;
+            true
+        },
     );
     assert_eq!(kept, "already buffered");
     assert_eq!(killed, late);
-    assert_eq!(loop_.d.leftovers, late);
+    let expected = if late {
+        Termination::PipeGrace
+    } else {
+        Termination::Natural
+    };
+    assert_eq!(loop_.d.termination, expected);
 }
 
 #[test]
@@ -143,6 +161,7 @@ fn each_monitor_start_failure_retires_an_owned_child() {
                 killed = true;
                 nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL)
                     .expect("kill owned child");
+                false
             },
             &mut |name, run| {
                 if name == failed {
@@ -151,8 +170,9 @@ fn each_monitor_start_failure_retires_an_owned_child() {
                 std::thread::Builder::new().spawn(run)?;
                 Ok(())
             },
-        );
-        let mut child = d.child.expect("still owned");
+        )
+        .expect_err("monitor fails before draining");
+        let mut child = d.child;
         if !killed {
             child.kill().expect("clean up the fixture");
         }
@@ -161,10 +181,30 @@ fn each_monitor_start_failure_retires_an_owned_child() {
             killed && !status.success(),
             "the child started before {failed} failed"
         );
-        assert!(
-            d.setup
-                .expect("could not start")
-                .contains("fixture thread limit")
-        );
+        assert!(d.why.contains("fixture thread limit"));
+    }
+}
+
+#[test]
+fn a_cap_distinguishes_startup_from_the_running_workload() {
+    for (exec, expected) in [
+        (false, Termination::StartupCap),
+        (true, Termination::WorkloadCap),
+    ] {
+        let (_, rx) = mpsc::channel();
+        let mut wait = Loop {
+            rx,
+            slot: Arc::new(Mutex::new(None)),
+            open: 0,
+            pipes: Arc::new(Mutex::new(Pipes::open(0))),
+            started: Instant::now(),
+            exited: None,
+            deadline: None,
+            killed_at: None,
+            d: Drained::default(),
+        };
+        assert_eq!(wait.d.termination, Termination::Natural);
+        wait.deadline_passed(&mut || exec);
+        assert_eq!(wait.d.termination, expected);
     }
 }

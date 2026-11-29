@@ -208,8 +208,7 @@ impl Launcher {
         let child = self.spawn(&full, &env)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
-        let mut exec_at_kill = false;
-        let mut drained = drain::wait(
+        let drained = drain::wait(
             child,
             &limits,
             started,
@@ -223,22 +222,27 @@ impl Launcher {
                 on_err(line);
             },
             &mut || {
-                exec_at_kill = scope::workload_observed(pid, &marker);
+                let workload_exec = scope::workload_observed(pid, &marker);
                 self.kill_tree(pid);
+                workload_exec
             },
         );
         owned::hold_if_stopping();
+        let mut drained = match drained {
+            Ok(drained) => drained,
+            Err(failed) => {
+                lock(&self.exited).push(failed.child);
+                let _ = self.freeze();
+                let _ = std::fs::remove_file(&marker);
+                return Err(Box::new(Diagnostic::error(&code::CANNOT_START, failed.why)));
+            }
+        };
         if let Some(child) = drained.child.take() {
             lock(&self.exited).push(child);
         }
-        if let Some(why) = drained.setup {
-            let _ = self.freeze();
-            let _ = std::fs::remove_file(&marker);
-            return Err(Box::new(Diagnostic::error(&code::CANNOT_START, why)));
-        }
         let ended = self.ended(&drained, started);
         self.started(&marker, exec)?;
-        if drained.capped && !exec_at_kill {
+        if drained.termination == drain::Termination::StartupCap {
             return Err(Box::new(Diagnostic::error(
                 &code::CANNOT_START,
                 "the time cap expired before workload exec could be confirmed",
@@ -250,7 +254,7 @@ impl Launcher {
     /// How a drained child ended, noted in the log. Leftovers that held its output mark the tree
     /// as forced, so it is never taken as retired by itself.
     fn ended(&self, drained: &drain::Drained, started: Instant) -> Ended {
-        if drained.leftovers || drained.abandoned {
+        if drained.termination == drain::Termination::PipeGrace || drained.abandoned {
             self.forced.store(true, Ordering::Relaxed);
             self.note(
                 "processes the child left behind held its output past the grace, and were killed",
@@ -261,7 +265,7 @@ impl Launcher {
         }
         let ended = Ended {
             exit: drained.exit,
-            killed: drained.capped,
+            killed: drained.termination == drain::Termination::WorkloadCap,
             wall: drained.wall.unwrap_or_else(|| started.elapsed()),
         };
         self.note(&format!(
