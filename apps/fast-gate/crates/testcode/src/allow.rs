@@ -49,8 +49,10 @@ impl Allow {
             return Some(format!("`{MARKER}` names no rule"));
         }
         if let Some(unknown) = self.rules.iter().find(|r| Rule::from_id(r).is_none()) {
+            let known: Vec<&str> = Rule::ALL.iter().map(|r| r.id()).collect();
             return Some(format!(
-                "`{unknown}` is no test-code rule; the rules are test-length, test-file-length and test-logic"
+                "`{unknown}` is no test-code rule; the rules are {}",
+                known.join(", ")
             ));
         }
         if self.reason.is_none() {

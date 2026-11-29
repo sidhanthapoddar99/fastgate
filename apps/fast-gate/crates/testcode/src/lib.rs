@@ -4,8 +4,10 @@
 //!
 //! Three rules: `test-length`, a test's lines of code with literal data apart; `test-file-length`,
 //! a test file's or a Rust test module's lines of code; and `test-logic`, a test's cyclomatic and
-//! cognitive complexity. Each warns by default; a project may set either length rule to fail,
-//! while `test-logic`, a heuristic, warns at most.
+//! cognitive complexity. Two more find waits on the real clock: `test-sleep`, a fixed sleep, and
+//! `test-real-clock`, an assertion that real time passed. Each warns by default; a project may
+//! set either length rule to fail, while the heuristics, `test-logic` and the two wait rules,
+//! warn at most.
 
 pub mod allow;
 pub mod check;
@@ -16,8 +18,10 @@ pub mod lang;
 pub mod measure;
 pub mod policy;
 pub mod run;
+pub mod wait;
 
 pub use check::{Checked, Measured, check_file};
 pub use lang::Lang;
 pub use policy::{Enforce, Patch, Policy, Rule, Settings};
 pub use run::{Ctx, check};
+pub use wait::Wait;

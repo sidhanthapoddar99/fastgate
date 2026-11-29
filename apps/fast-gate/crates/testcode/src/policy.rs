@@ -16,20 +16,38 @@ pub enum Rule {
     /// A test whose cyclomatic or cognitive complexity is over its limit. A heuristic, so it
     /// warns at most: a project may not set it to fail.
     TestLogic,
+    /// A fixed sleep in test code. A heuristic, so it warns at most.
+    TestSleep,
+    /// An assertion that real time passed, so the test waits for a real timer. A heuristic, so
+    /// it warns at most.
+    TestRealClock,
 }
 
 /// The rule id of a finding about an allow comment itself, such as one with no reason.
 pub const ALLOW: &str = "allow";
 
 impl Rule {
-    pub const ALL: [Rule; 3] = [Self::TestLength, Self::TestFileLength, Self::TestLogic];
+    pub const ALL: [Rule; 5] = [
+        Self::TestLength,
+        Self::TestFileLength,
+        Self::TestLogic,
+        Self::TestSleep,
+        Self::TestRealClock,
+    ];
 
     pub const fn id(self) -> &'static str {
         match self {
             Self::TestLength => "test-length",
             Self::TestFileLength => "test-file-length",
             Self::TestLogic => "test-logic",
+            Self::TestSleep => "test-sleep",
+            Self::TestRealClock => "test-real-clock",
         }
+    }
+
+    /// Whether a project may set the rule to fail: only a length, which is a count, may.
+    pub const fn may_fail(self) -> bool {
+        matches!(self, Self::TestLength | Self::TestFileLength)
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
@@ -72,6 +90,8 @@ pub struct Policy {
     pub cyclomatic: u32,
     pub cognitive: u32,
     pub test_logic_level: Enforce,
+    pub test_sleep_level: Enforce,
+    pub test_real_clock_level: Enforce,
 }
 
 impl Default for Policy {
@@ -84,6 +104,8 @@ impl Default for Policy {
             cyclomatic: 10,
             cognitive: 15,
             test_logic_level: Enforce::Warn,
+            test_sleep_level: Enforce::Warn,
+            test_real_clock_level: Enforce::Warn,
         }
     }
 }
@@ -94,6 +116,8 @@ impl Policy {
             Rule::TestLength => self.test_length_level,
             Rule::TestFileLength => self.test_file_length_level,
             Rule::TestLogic => self.test_logic_level,
+            Rule::TestSleep => self.test_sleep_level,
+            Rule::TestRealClock => self.test_real_clock_level,
         }
     }
 
@@ -113,6 +137,8 @@ pub struct Patch {
     pub cyclomatic: Option<u32>,
     pub cognitive: Option<u32>,
     pub test_logic_level: Option<Enforce>,
+    pub test_sleep_level: Option<Enforce>,
+    pub test_real_clock_level: Option<Enforce>,
 }
 
 impl Patch {
@@ -126,6 +152,10 @@ impl Patch {
         p.cyclomatic = self.cyclomatic.unwrap_or(p.cyclomatic);
         p.cognitive = self.cognitive.unwrap_or(p.cognitive);
         p.test_logic_level = self.test_logic_level.unwrap_or(p.test_logic_level);
+        p.test_sleep_level = self.test_sleep_level.unwrap_or(p.test_sleep_level);
+        p.test_real_clock_level = self
+            .test_real_clock_level
+            .unwrap_or(p.test_real_clock_level);
     }
 }
 
@@ -180,13 +210,16 @@ fn setting(cause: String) -> Box<Diagnostic> {
 }
 
 fn check_limits(p: &Policy) -> fast_gate_diag::Result<()> {
-    // Complexity only suggests that a test holds several cases; a length is a count.
-    if p.test_logic_level == Enforce::Fail {
-        return Err(setting(
-            "test-logic is a heuristic, so it warns at most; set it to `warn` or `off`. Only \
-             test-length and test-file-length may fail"
-                .to_owned(),
-        ));
+    // Complexity or a sleep only suggests a problem; a length is a count.
+    if let Some(rule) = Rule::ALL
+        .into_iter()
+        .find(|r| !r.may_fail() && p.enforce(*r) == Enforce::Fail)
+    {
+        return Err(setting(format!(
+            "{} is a heuristic, so it warns at most; set it to `warn` or `off`. Only \
+             test-length and test-file-length may fail",
+            rule.id()
+        )));
     }
     let limits = [
         ("test-length", p.test_length),
@@ -250,17 +283,24 @@ mod tests {
     }
 
     #[test]
-    fn test_logic_may_warn_but_never_fail() {
+    fn a_heuristic_may_warn_but_never_fail() {
         let fail = Policy {
             test_logic_level: Enforce::Fail,
             ..Policy::default()
         };
         assert_eq!(Settings::new(fail).expect_err("fail").code.id, "FG9011");
+        let sleep = Policy {
+            test_sleep_level: Enforce::Fail,
+            ..Policy::default()
+        };
+        assert_eq!(Settings::new(sleep).expect_err("sleep").code.id, "FG9011");
         let patch = Patch {
-            test_logic_level: Some(Enforce::Fail),
+            test_real_clock_level: Some(Enforce::Fail),
             ..Patch::default()
         };
         let over = Settings::default().with_override("apps/**", patch);
         assert_eq!(over.expect_err("override").code.id, "FG9011");
+        let allowed: Vec<_> = Rule::ALL.into_iter().filter(|r| r.may_fail()).collect();
+        assert_eq!(allowed, [Rule::TestLength, Rule::TestFileLength]);
     }
 }

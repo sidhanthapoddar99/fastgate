@@ -3,10 +3,11 @@
 
 use crate::allow::Allows;
 use crate::complexity::Complexity;
-use crate::find::{Test, find};
+use crate::find::{Test, TestModule, find};
 use crate::lang::Lang;
 use crate::measure::{Lines, code_rows};
 use crate::policy::{ALLOW, Policy, Rule};
+use crate::wait::{self, Wait};
 use fast_gate_lint::{Finding, Fix, Level};
 use tree_sitter::Node;
 
@@ -25,6 +26,8 @@ pub struct Measured {
 pub struct Checked {
     pub findings: Vec<Finding>,
     pub tests: Vec<Measured>,
+    /// Every wait on the real clock in its test code, reported or not.
+    pub waits: Vec<Wait>,
     /// Where the syntax tree first holds an error, 1-based line and column, so a test may be
     /// missed.
     pub broken: Option<(u32, u32)>,
@@ -73,8 +76,38 @@ pub fn check_file(path: &str, lang: Lang, text: &str, policy: &Policy) -> Result
     for part in &parts {
         file.judge_part(part, lang, src, &mut out.findings);
     }
+    out.waits = wait::find(
+        lang,
+        src,
+        &test_code(lang, path, root, &tests, &modules),
+        &tests,
+    );
+    for w in &out.waits {
+        file.judge_wait(w, &mut out.findings);
+    }
     file.judge_allows(&mut out.findings);
     Ok(out)
+}
+
+/// The parts of the file that are test code: all of it, or its test modules and the tests
+/// outside them.
+fn test_code<'t>(
+    lang: Lang,
+    path: &str,
+    root: Node<'t>,
+    tests: &[Test<'t>],
+    modules: &[TestModule<'t>],
+) -> Vec<Node<'t>> {
+    if lang.whole_file_is_tests(path) {
+        return vec![root];
+    }
+    let inside =
+        |n: Node<'_>, m: Node<'_>| m.start_byte() <= n.start_byte() && n.end_byte() <= m.end_byte();
+    let loose = tests
+        .iter()
+        .filter(|t| !modules.iter().any(|m| inside(t.node, m.node)))
+        .map(|t| t.node);
+    modules.iter().map(|m| m.node).chain(loose).collect()
 }
 
 fn measure(test: &Test<'_>, lang: Lang, src: &[u8]) -> Measured {
@@ -124,13 +157,31 @@ struct Place<'a> {
 
 impl Place<'_> {
     fn finding(&self, rule: &str, level: Level, at: Node<'_>, message: String) -> Finding {
+        let column = u32::try_from(at.start_position().column + 1).unwrap_or(u32::MAX);
+        self.finding_at(rule, level, (row(at), column), message)
+    }
+
+    fn finding_at(&self, rule: &str, level: Level, at: (u32, u32), message: String) -> Finding {
         let mut f = Finding::new(level, message);
         f.file = Some(self.path.to_owned());
-        f.line = Some(row(at));
-        f.column = Some(u32::try_from(at.start_position().column + 1).unwrap_or(u32::MAX));
+        f.line = Some(at.0);
+        f.column = Some(at.1);
         f.rule = Some(rule.to_owned());
         f.fix = Fix::None;
         f
+    }
+
+    /// A wait a fake clock does not already make free, unless allowed on its line or its test.
+    fn judge_wait(&self, w: &Wait, out: &mut Vec<Finding>) {
+        let on_test = w
+            .test_rows
+            .is_some_and(|(head, body)| self.allows.allows(w.rule, head, body));
+        if w.faked || on_test {
+            return;
+        }
+        if let Some(level) = self.level(w.rule, w.row, w.row) {
+            out.push(self.finding_at(w.rule.id(), level, (w.line, w.column), w.message()));
+        }
     }
 
     /// The level a rule's finding takes on a part, or `None` when it is off or allowed there.

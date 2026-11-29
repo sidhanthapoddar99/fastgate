@@ -1,5 +1,6 @@
 //! `fast-gate lint-tests`: the project's tests measured against its limits: a test too long, a
-//! test file too long, a test with too much logic. Reads only; it reports and suggests a split.
+//! test file too long, a test with too much logic, and waits on the real clock. Reads only; it
+//! reports and suggests a split or a fake clock.
 
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
@@ -20,7 +21,7 @@ pub const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fast-gate lint-tests",
-                does: "Every test in the project against the limits: length, file length and logic",
+                does: "Every test in the project against the rules: length, file length, logic and real waits",
             },
             Example {
                 run: "fast-gate lint-tests --changed main --threads 2 --sarif tests.sarif --config fast-gate.toml --tier heavy --budget 1m",
@@ -46,16 +47,20 @@ pub const SPEC: Spec = Spec {
 
 fn command() -> Command {
     Command::new("lint-tests")
-        .about("Find tests that are too long, test files that are too long, and tests with too much logic")
+        .about("Find tests that are too long or hold too much logic, and tests that wait on the real clock")
         .long_about(
             "Find each test by its language's own marks (Rust test attributes, pytest's test \
              functions and Test classes, bun's and vitest's test and it calls) and check three \
              rules: test-length, a test's lines of code with literal data apart (40); \
              test-file-length, a test file's or a Rust test module's lines of code (500); \
-             test-logic, a test's cyclomatic (10) and cognitive (15) complexity. Each rule warns; \
-             a project may set test-length or test-file-length to fail, while test-logic, a \
-             heuristic, warns at most. A comment `fast-gate: allow <rule> -- <reason>` \
-             on a test allows it. Reads only: no test is changed.",
+             test-logic, a test's cyclomatic (10) and cognitive (15) complexity; test-sleep, a \
+             fixed sleep in test code; test-real-clock, an assertion that real time passed. Each \
+             wait finding names the fake clock or the wait to use instead, and a wait a fake \
+             clock in force already makes free is not reported. Each rule warns; a project may \
+             set test-length or test-file-length to fail, while the heuristics, test-logic, \
+             test-sleep and test-real-clock, warn at most. A comment \
+             `fast-gate: allow <rule> -- <reason>` on a test, or on the line above a wait, allows \
+             it. Reads only: no test is changed.",
         )
         .arg(
             Arg::new("changed")

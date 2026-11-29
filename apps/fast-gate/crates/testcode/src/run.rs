@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 /// Changes whenever a rule counts differently, so no cached finding outlives its rule.
-pub const RULES_VERSION: &str = "3";
+pub const RULES_VERSION: &str = "4";
 
 /// The checker's name in results and SARIF.
 pub const TOOL: &str = "fast-gate";
@@ -125,7 +125,14 @@ fn one(path: &str, lang: Lang, ctx: &Ctx<'_>) -> Outcome {
     }
     match check_file(path, lang, text, &policy) {
         Err(why) => unread(path, &policy, why),
-        Ok(c) if c.tests.is_empty() && c.broken.is_none() && lang == Lang::Rust => Outcome::Passed,
+        Ok(c)
+            if c.tests.is_empty()
+                && c.findings.is_empty()
+                && c.broken.is_none()
+                && lang == Lang::Rust =>
+        {
+            Outcome::Passed
+        }
         Ok(c) => {
             let problem = c.broken.map(|(line, column)| {
                 let cause = format!(

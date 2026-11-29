@@ -67,7 +67,7 @@ These bind every agent on every change.
 | `select` | `fast-gate-select` | pure: the rule model, the path matcher, selection with reasons |
 | `home` | `fast-gate-home` | the `~/.fastgate` layout, its `VERSION`, atomic writes, the SQLite store |
 | `lint` | `fast-gate-lint` | lint, format and typecheck units: runs each project's own tool at its pinned version, reads its report into one finding format, caches each file's findings under the home's `cache/<project>/lint/` |
-| `testcode` | `fast-gate-testcode` | reads test code: finds each test by its language's own marks with tree-sitter, measures its length and complexity against the project's limits, reports findings in the lint crate's format, caches each file's findings under the home's `cache/<project>/testcode/` |
+| `testcode` | `fast-gate-testcode` | reads test code: finds each test by its language's own marks with tree-sitter, measures its length and complexity against the project's limits, finds fixed sleeps and real-clock waits with the fake clock to use instead, reports findings in the lint crate's format, caches each file's findings under the home's `cache/<project>/testcode/` |
 
 The workspace sets edition 2024, `rust-version = "1.100"`, `unsafe_code = "forbid"` and clippy `all` as warnings, which the lint rung turns into errors. Every crate takes `[lints] workspace = true`. A dependency is declared once in `[workspace.dependencies]` and taken with `<name>.workspace = true`, so one version serves every crate.
 
