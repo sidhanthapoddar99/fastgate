@@ -32,7 +32,6 @@ use events::{Line, Stream};
 use fast_gate_config::{Nextest, RunKind};
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use script::Files;
-use std::time::SystemTime;
 
 pub use list::Listed as NextestList;
 
@@ -230,10 +229,6 @@ impl NextestRunner<'_> {
             ("NO_COLOR".to_owned(), "1".to_owned()),
         ];
         let mut stream = Stream::default();
-        let since = producer
-            .folder
-            .checkpoint()
-            .map_err(|why| fault::cannot(&why))?;
         let priority_count = priorities
             .iter()
             .filter(|(id, _)| args::priority_expr(id).is_some())
@@ -260,7 +255,7 @@ impl NextestRunner<'_> {
         let frozen = ctx.launcher.freeze().map_err(|d| *d);
         let ended = ended?;
         let (tool, report) = match &frozen {
-            Ok(_) => observe_run_files(ctx, &files, since, prefix, ended.exit),
+            Ok(_) => observe_run_files(ctx, &files, prefix, ended.exit),
             Err(d) => (
                 ToolObservation::Failed(d.clone()),
                 Report::Unreadable(d.cause.clone()),
@@ -293,17 +288,13 @@ impl NextestRunner<'_> {
         let text = script::list_script(&files, &list);
         fault::write(&files, &files.list_script, &text)?;
         ctx.launcher.note("nextest-list.sh");
-        let since = producer
-            .folder
-            .checkpoint()
-            .map_err(|why| fault::cannot(&why))?;
         let ended = ctx
             .launcher
             .run(&sh(&files.list_script), &[], ctx.target_cap(), &mut |_| {
                 true
             });
         ctx.launcher.freeze()?;
-        let listed = read_list(ctx, &files, since);
+        let listed = read_list(ctx, &files);
         let ended = ended?;
         let listing = match ended.exit {
             Some(0) if !ended.killed => match &listed {
@@ -358,11 +349,10 @@ fn priority_rejection(
 fn observe_run_files(
     ctx: &RunCtx<'_>,
     files: &Files<'_>,
-    since: SystemTime,
     prefix: &str,
     exit: Option<i32>,
 ) -> (ToolObservation, Report) {
-    let tool = match files.version(since) {
+    let tool = match files.version() {
         Ok(version) => {
             let version = ctx.launcher.redact_sensitive(&version);
             keep_fault(ctx, prefix, "version.txt", &version);
@@ -370,7 +360,7 @@ fn observe_run_files(
         }
         Err(why) => ToolObservation::Failed(*fault::no_tool(ctx, exit, &why)),
     };
-    (tool, report(ctx, files, since, prefix))
+    (tool, report(ctx, files, prefix))
 }
 
 fn priority_warning(ctx: &RunCtx<'_>) -> Diagnostic {
@@ -464,12 +454,8 @@ fn sh(script: &std::path::Path) -> [String; 2] {
     ["sh".to_owned(), script.to_string_lossy().into_owned()]
 }
 
-fn read_list(
-    ctx: &RunCtx<'_>,
-    files: &Files<'_>,
-    since: SystemTime,
-) -> Result<Option<list::Listed>, String> {
-    let Some(bytes) = files.read(&files.list, since)? else {
+fn read_list(ctx: &RunCtx<'_>, files: &Files<'_>) -> Result<Option<list::Listed>, String> {
+    let Some(bytes) = files.read(&files.list)? else {
         return Ok(None);
     };
     let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
@@ -489,12 +475,11 @@ fn read_list(
     }
 }
 
-fn report(ctx: &RunCtx<'_>, files: &Files<'_>, since: SystemTime, prefix: &str) -> Report {
+fn report(ctx: &RunCtx<'_>, files: &Files<'_>, prefix: &str) -> Report {
     let name = "junit.xml";
     match junit::read_copy(
         files.folder,
         name,
-        since,
         ctx.folder,
         &format!("{prefix}report.json"),
         &|xml| ctx.launcher.redact_sensitive(xml),

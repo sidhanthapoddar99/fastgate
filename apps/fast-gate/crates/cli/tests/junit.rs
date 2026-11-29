@@ -275,3 +275,13 @@ fn the_failures_shown_keep_to_the_line_limit_with_their_notice() {
         "one notice only: {text}"
     );
 }
+
+#[test]
+fn a_report_in_this_producers_folder_survives_a_backward_clock_step() {
+    let s = Sample::new();
+    let body = report("<testcase name='a'/>");
+    let script = format!("{body}; touch -t 200001010000 \"$FASTGATE_JUNIT\"");
+    let (doc, exit) = run(&s, &script);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 1);
+}

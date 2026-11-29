@@ -122,10 +122,6 @@ impl CommandRunner<'_> {
             .map(|a| a.replace(JUNIT_PLACEHOLDER, &shown))
             .collect();
         let env = [(JUNIT_ENV.to_owned(), shown.clone())];
-        let since = producer
-            .folder
-            .checkpoint()
-            .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
         let ended = ctx
             .launcher
             .run(&argv, &env, ctx.target_cap(), &mut |_| true)?;
@@ -134,7 +130,6 @@ impl CommandRunner<'_> {
             junit::read_copy(
                 &producer.folder,
                 REPORT,
-                since,
                 ctx.folder,
                 "report.json",
                 &|xml| ctx.launcher.redact_sensitive(xml),

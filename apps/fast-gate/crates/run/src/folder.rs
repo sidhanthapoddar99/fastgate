@@ -1,9 +1,8 @@
 //! A target's own folder for one run: made by this run alone, private to its user, and every file in
 //! it reached only through the folder fast-gate made, never through a link.
 //!
-//! A report, a list or a version a child wrote is evidence, so it is read only when it is a regular
-//! file of the folder's owner with one name, written after the child started: a link, a hard link
-//! to a file from elsewhere, or a file older than the child is refused, never read as this run's.
+//! The folder starts empty. For each producer, use a distinct folder and expect its output at
+//! names the caller did not write. Read only regular files with the folder's owner and one name.
 //! Every write replaces the name with a new file, so nothing outside the folder is ever written
 //! through a name in it.
 
@@ -19,7 +18,6 @@ use nix::unistd::{UnlinkatFlags, unlinkat};
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A folder this run made.
 #[derive(Debug)]
@@ -28,7 +26,6 @@ pub struct Folder {
     dev: u64,
     ino: u64,
     uid: u32,
-    created: SystemTime,
 }
 
 impl Folder {
@@ -44,12 +41,9 @@ impl Folder {
             dev: 0,
             ino: 0,
             uid: 0,
-            created: UNIX_EPOCH,
         };
         let st = stat_of(&f.open_raw()?, path)?;
         (f.dev, f.ino, f.uid) = (st.st_dev, st.st_ino, st.st_uid);
-        f.created =
-            stamp(&st).ok_or_else(|| format!("{} has no readable timestamp", path.display()))?;
         Ok(f)
     }
 
@@ -57,22 +51,8 @@ impl Folder {
         &self.path
     }
 
-    /// Captures launch time on the same timestamp clock as the producer's output files.
-    pub fn checkpoint(&self) -> Result<SystemTime, String> {
-        let name = ".started";
-        let dir = self.open()?;
-        let path = self.path.join(name);
-        let flags =
-            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        let fd = openat(&dir, name, flags, Mode::from_bits_truncate(0o600))
-            .map_err(|e| format!("{} could not record producer start: {e}", path.display()))?;
-        stamp(&stat_of(&fd, &path)?)
-            .ok_or_else(|| format!("{} has no readable timestamp", path.display()))
-    }
-
-    /// The bytes of `name` in the folder, `None` when there is none. With `since`, the file must
-    /// have been written by a child started then: one name, the folder's owner, stamped after it.
-    pub fn read(&self, name: &str, since: Option<SystemTime>) -> Result<Option<Vec<u8>>, String> {
+    /// The bytes of a regular file in this exact folder, or `None` when the name is absent.
+    pub fn read(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
         let dir = self.open()?;
         let shown = self.path.join(name);
         let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
@@ -88,7 +68,7 @@ impl Folder {
             Err(e) => return Err(format!("{}: {e}", shown.display())),
         };
         let st = stat_of(&fd, &shown)?;
-        self.own(&st, &shown, since)?;
+        self.own(&st, &shown)?;
         let mut bytes = Vec::new();
         std::fs::File::from(fd)
             .read_to_end(&mut bytes)
@@ -146,8 +126,8 @@ impl Folder {
     }
 
     /// Whether the file `st` is one a child of this run wrote: a regular file of the folder's owner
-    /// with one name, and with `since`, stamped no earlier than then.
-    fn own(&self, st: &FileStat, shown: &Path, since: Option<SystemTime>) -> Result<(), String> {
+    /// with one name.
+    fn own(&self, st: &FileStat, shown: &Path) -> Result<(), String> {
         let refuse = |why: &str| Err(format!("{} {why}", shown.display()));
         if st.st_mode & libc::S_IFMT != libc::S_IFREG {
             return refuse("is not a regular file");
@@ -158,24 +138,12 @@ impl Folder {
         if st.st_nlink != 1 {
             return refuse("has another name too, so it may be a file from elsewhere");
         }
-        if let Some(since) = since
-            && stamp(st).is_none_or(|t| t < self.created.max(since))
-        {
-            return refuse("was written before the child that should have written it started");
-        }
         Ok(())
     }
 }
 
 fn stat_of(fd: &OwnedFd, shown: &Path) -> Result<FileStat, String> {
     fstat(fd).map_err(|e| format!("{} could not be looked at: {e}", shown.display()))
-}
-
-/// When the file was last written, or `None` for a stamp before 1970 or out of range.
-fn stamp(st: &FileStat) -> Option<SystemTime> {
-    let secs = u64::try_from(st.st_mtime).ok()?;
-    let nanos = u32::try_from(st.st_mtime_nsec).ok()?;
-    UNIX_EPOCH.checked_add(Duration::new(secs, nanos))
 }
 
 #[cfg(test)]

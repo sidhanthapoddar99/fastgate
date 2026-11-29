@@ -121,11 +121,9 @@ fn an_element_whose_text_lies_inside_another_is_still_kept() {
     );
 }
 
-/// A run's folder for a report, claimed, and the time its runner starts.
-fn claimed(dir: &tempfile::TempDir) -> (crate::folder::Folder, std::time::SystemTime) {
-    let folder = crate::folder::Folder::claim(&dir.path().join("run")).expect("claim");
-    let at = folder.checkpoint().expect("launch checkpoint");
-    (folder, at)
+/// A producer's fresh folder for a report.
+fn claimed(dir: &tempfile::TempDir) -> crate::folder::Folder {
+    crate::folder::Folder::claim(&dir.path().join("run")).expect("claim")
 }
 
 #[test]
@@ -134,11 +132,9 @@ fn a_linked_report_is_refused_and_what_it_points_at_is_left_alone() {
     let outside = dir.path().join("outside.xml");
     let xml = r#"<testsuite tests="1"><testcase name="a" time="0.01"/></testsuite>"#;
     std::fs::write(&outside, xml).expect("write");
-    let (run, since) = claimed(&dir);
+    let run = claimed(&dir);
     std::os::unix::fs::symlink(&outside, run.path().join("junit.xml")).expect("link");
-    let read = read_kept(&run, "junit.xml", since, &|x: &str| {
-        x.replace("a", "MASKED")
-    });
+    let read = read_kept(&run, "junit.xml", &|x: &str| x.replace("a", "MASKED"));
     assert!(read.is_err(), "a link is not the runner's report: {read:?}");
     assert_eq!(
         std::fs::read_to_string(&outside).expect("read"),
@@ -148,38 +144,28 @@ fn a_linked_report_is_refused_and_what_it_points_at_is_left_alone() {
 }
 
 #[test]
-fn a_report_from_elsewhere_or_from_before_the_runner_is_refused() {
+fn a_hard_link_to_another_report_is_refused() {
     let dir = tempfile::tempdir().expect("temp");
     let xml = r#"<testsuite tests="1"><testcase name="a" time="0.01"/></testsuite>"#;
-    let (run, since) = claimed(&dir);
+    let run = claimed(&dir);
     let old = dir.path().join("old.xml");
     std::fs::write(&old, xml).expect("write");
     std::fs::hard_link(&old, run.path().join("junit.xml")).expect("link");
-    let read = read_kept(&run, "junit.xml", since, &|x: &str| x.to_owned());
+    let read = read_kept(&run, "junit.xml", &|x: &str| x.to_owned());
     assert!(read.is_err(), "a second name of another file: {read:?}");
-    std::fs::remove_file(run.path().join("junit.xml")).expect("rm");
-    std::fs::write(run.path().join("junit.xml"), xml).expect("write");
-    let day = std::time::Duration::from_secs(86_400);
-    std::fs::File::options()
-        .write(true)
-        .open(run.path().join("junit.xml"))
-        .and_then(|f| f.set_modified(since - day))
-        .expect("stamp");
-    let read = read_kept(&run, "junit.xml", since, &|x: &str| x.to_owned());
-    assert!(read.is_err(), "written before the runner started: {read:?}");
 }
 
 #[test]
 fn a_bad_report_is_masked_all_the_same() {
     let dir = tempfile::tempdir().expect("temp");
-    let (run, since) = claimed(&dir);
+    let run = claimed(&dir);
     let report = run.path().join("junit.xml");
     let mut not_utf8 = b"<testsuite>SECRET ".to_vec();
     not_utf8.push(0xff);
     not_utf8.extend_from_slice(b"</testsuite>");
     for raw in [b"<html>the token is SECRET</html>".to_vec(), not_utf8] {
         std::fs::write(&report, &raw).expect("write");
-        let read = read_kept(&run, "junit.xml", since, &|x: &str| {
+        let read = read_kept(&run, "junit.xml", &|x: &str| {
             x.replace("SECRET", "[masked]")
         });
         assert!(read.is_err(), "{read:?}");

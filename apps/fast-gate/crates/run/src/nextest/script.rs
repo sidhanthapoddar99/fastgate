@@ -9,7 +9,6 @@
 
 use crate::folder::Folder;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 /// The files of one target's steps, in its folder for this run. Every one is read and written
 /// through the folder, so a link a child leaves in it is never followed.
@@ -51,16 +50,16 @@ impl<'f> Files<'f> {
         self.folder.replace(name(path), text.as_bytes())
     }
 
-    pub fn read(&self, path: &Path, since: SystemTime) -> Result<Option<Vec<u8>>, String> {
-        self.folder.read(name(path), Some(since))
+    pub fn read(&self, path: &Path) -> Result<Option<Vec<u8>>, String> {
+        self.folder.read(name(path))
     }
 
     /// A version is evidence only when both files were produced and agree.
-    pub fn version(&self, since: SystemTime) -> Result<String, String> {
+    pub fn version(&self) -> Result<String, String> {
         let required = |path: &Path| {
             let bytes = self
                 .version_folder
-                .read(name(path), Some(since))?
+                .read(name(path))?
                 .ok_or_else(|| format!("{} was not written", path.display()))?;
             String::from_utf8(bytes).map_err(|e| format!("{}: {e}", path.display()))
         };
@@ -142,7 +141,6 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let folder = folder(&dir);
         let files = Files::in_folder(&folder).expect("files");
-        let since = folder.checkpoint().expect("launch checkpoint");
         let text = run_script(&files, &own(&["sh", "-c", "echo ran; exit 7"]))
             .replace("'cargo' 'nextest' '--version'", "echo 'cargo-nextest 0.9'");
         let out = sh(&files.run_script, &text);
@@ -153,7 +151,7 @@ mod tests {
             version, "cargo-nextest 0.9\n",
             "the version is whole when the script ends"
         );
-        assert_eq!(files.version(since).as_deref(), Ok("cargo-nextest 0.9"));
+        assert_eq!(files.version().as_deref(), Ok("cargo-nextest 0.9"));
     }
 
     #[test]
@@ -161,11 +159,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let folder = folder(&dir);
         let files = Files::in_folder(&folder).expect("files");
-        let since = folder.checkpoint().expect("launch checkpoint");
         let text =
             run_script(&files, &own(&["true"])).replace("'cargo' 'nextest' '--version'", "false");
         sh(&files.run_script, &text);
-        assert!(files.version(since).is_err());
+        assert!(files.version().is_err());
     }
 
     #[test]

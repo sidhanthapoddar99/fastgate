@@ -3,31 +3,28 @@
 use super::parse;
 use crate::case::CaseResult;
 use crate::folder::Folder;
-use std::time::SystemTime;
 
-/// The cases in the report a runner started at `since` wrote as `name` in `folder`: `None` when it
+/// The cases in the report a producer wrote as `name` in its fresh `folder`: `None` when it
 /// wrote none, an error when the file is not the runner's own (see [`Folder::read`]), is not
 /// UTF-8, or is not a whole JUnit document. Retained summaries contain masked decoded fields.
 #[cfg(test)]
 pub fn read_kept(
     folder: &Folder,
     name: &str,
-    since: SystemTime,
     mask: &dyn Fn(&str) -> String,
 ) -> Result<Option<Vec<CaseResult>>, String> {
-    read_copy(folder, name, since, folder, name, mask)
+    read_copy(folder, name, folder, name, mask)
 }
 
 /// Reads private evidence and publishes only the masked copy.
 pub fn read_copy(
     folder: &Folder,
     name: &str,
-    since: SystemTime,
     retained: &Folder,
     retained_name: &str,
     mask: &dyn Fn(&str) -> String,
 ) -> Result<Option<Vec<CaseResult>>, String> {
-    let Some(bytes) = folder.read(name, Some(since))? else {
+    let Some(bytes) = folder.read(name)? else {
         return Ok(None);
     };
     let parsed = match std::str::from_utf8(&bytes) {
