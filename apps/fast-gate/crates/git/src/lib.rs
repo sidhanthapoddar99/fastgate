@@ -1,13 +1,16 @@
 //! Reads changed paths, merge bases and tracked files from git, relative to the project root.
 //!
 //! fast-gate runs git as a child process, so its answers match what a person gets from the same
-//! checkout. Changed paths are counted as Studio's `ctl test --changed` counts them: from the merge
-//! base of the ref and HEAD, committed, staged, unstaged and untracked, with both ends of a rename.
+//! checkout. Changed paths are the union of three sets, from the merge base of the ref and HEAD: to
+//! the index, to the working tree, and the untracked files, with both ends of a rename. A union can
+//! only select more, and a staged file whose working copy is gone is still in the commit.
 
+mod inherited;
 mod run;
 
 use fast_gate_diag::codes;
-use run::{fail, git, line, nul_paths, value};
+pub use inherited::Inherited;
+use run::{fail, git, git_with, line, nul_paths, value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -18,6 +21,8 @@ pub struct Repo {
     pub top: PathBuf,
     /// The project root relative to `top`, with a trailing `/`, or empty when they are one folder.
     pub prefix: String,
+    /// The index to read instead of the checkout's own: a calling hook's, when it belongs here.
+    pub index: Option<PathBuf>,
 }
 
 /// The paths changed since a merge base.
@@ -34,9 +39,15 @@ pub struct Changed {
 }
 
 impl Repo {
-    /// The git work tree that holds `root`. A folder outside git, or inside a git directory with
-    /// no work tree, is FG3001.
+    /// The git work tree that holds `root`, with this process's inherited git variables checked
+    /// against it. A folder outside git, or inside a git directory with no work tree, is FG3001; a
+    /// variable that names another checkout is FG3006.
     pub fn open(root: &Path) -> fast_gate_diag::Result<Self> {
+        Self::open_with(root, &Inherited::from_process())
+    }
+
+    /// As [`Repo::open`], with the inherited variables given.
+    pub fn open_with(root: &Path, inherited: &Inherited) -> fast_gate_diag::Result<Self> {
         let inside = git(root, &["rev-parse", "--is-inside-work-tree"], &[128])?;
         if inside.code != Some(0) {
             return Err(fail(
@@ -61,8 +72,12 @@ impl Repo {
         // told apart.
         let top = git(root, &["rev-parse", "--show-toplevel"], &[])?;
         let prefix = git(root, &["rev-parse", "--show-prefix"], &[])?;
+        let git_dir = git(root, &["rev-parse", "--absolute-git-dir"], &[])?;
+        let top = PathBuf::from(value(top.stdout, "the work tree's path")?);
+        let git_dir = PathBuf::from(value(git_dir.stdout, "the git directory's path")?);
         Ok(Self {
-            top: PathBuf::from(value(top.stdout, "the work tree's path")?),
+            index: inherited.index_for(&top, &git_dir)?,
+            top,
             prefix: value(prefix.stdout, "the project's path in the work tree")?,
         })
     }
@@ -78,7 +93,7 @@ impl Repo {
             &spec,
         ];
         // With `--quiet`, a name that resolves to no commit exits 1; any other failure is git's.
-        let resolved = git(&self.top, &args, &[1])?;
+        let resolved = self.git(&args, &[1])?;
         if resolved.code != Some(0) {
             return Err(fail(
                 &codes::git::UNKNOWN_REF,
@@ -86,7 +101,7 @@ impl Repo {
             ));
         }
         let commit = line(&resolved.stdout);
-        let base = git(&self.top, &["merge-base", &commit, "HEAD"], &[1])?;
+        let base = self.git(&["merge-base", &commit, "HEAD"], &[1])?;
         if base.code != Some(0) {
             return Err(fail(
                 &codes::git::NO_MERGE_BASE,
@@ -96,8 +111,8 @@ impl Repo {
         Ok(line(&base.stdout))
     }
 
-    /// Every path changed since the merge base of `reference` and HEAD: tracked changes with both
-    /// ends of a rename, and untracked files that are not ignored. `skip_untracked` gets each
+    /// Every path changed since the merge base of `reference` and HEAD: in the index, in the working
+    /// tree with both ends of a rename, and untracked files that are not ignored. `skip_untracked` gets each
     /// untracked path under the project root, relative to it, and leaves out those it accepts.
     pub fn changed(
         &self,
@@ -105,19 +120,17 @@ impl Repo {
         skip_untracked: impl Fn(&str) -> bool,
     ) -> fast_gate_diag::Result<Changed> {
         let base = self.merge_base(reference)?;
-        let diff = [
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "--no-relative",
-            "--no-ext-diff",
-            "-z",
-            &base,
-            "--",
-        ];
-        let tracked = nul_paths(&git(&self.top, &diff, &[])?.stdout)?;
+        let diff = |cached: &[&str]| -> fast_gate_diag::Result<Vec<String>> {
+            let mut args = vec!["diff", "--name-only", "--no-renames", "--no-relative"];
+            args.extend(["--no-ext-diff", "-z"]);
+            args.extend(cached);
+            args.extend([base.as_str(), "--"]);
+            nul_paths(&self.git(&args, &[])?.stdout)
+        };
+        let mut tracked = diff(&["--cached"])?;
+        tracked.extend(diff(&[])?);
         let others = ["ls-files", "--others", "--exclude-standard", "-z"];
-        let untracked = nul_paths(&git(&self.top, &others, &[])?.stdout)?;
+        let untracked = nul_paths(&self.git(&others, &[])?.stdout)?;
         let mut inside = BTreeSet::new();
         let mut outside = BTreeSet::new();
         let mut skipped_untracked = 0;
@@ -148,7 +161,7 @@ impl Repo {
 
     /// Every file git tracks under the project root, relative to it, sorted.
     pub fn tracked(&self) -> fast_gate_diag::Result<Vec<String>> {
-        let all = nul_paths(&git(&self.top, &["ls-files", "-z"], &[])?.stdout)?;
+        let all = nul_paths(&self.git(&["ls-files", "-z"], &[])?.stdout)?;
         let mut paths: Vec<String> = all
             .iter()
             .filter_map(|p| self.relative(p).map(String::from))
@@ -156,6 +169,11 @@ impl Repo {
         paths.sort();
         paths.dedup();
         Ok(paths)
+    }
+
+    /// git at the top level, reading the index this repo was opened with.
+    fn git(&self, args: &[&str], allowed: &[i32]) -> fast_gate_diag::Result<run::Ran> {
+        git_with(&self.top, args, allowed, self.index.as_deref())
     }
 
     /// A top-level path relative to the project root, or `None` when it is outside it.

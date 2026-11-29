@@ -62,8 +62,22 @@ pub fn command(dir: &Path) -> fast_gate_diag::Result<Command> {
 /// `git -C <dir> <args>`. An exit code outside `allowed` (0 is always allowed) is an error naming
 /// the command and git's own message.
 pub fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> fast_gate_diag::Result<Ran> {
+    git_with(dir, args, allowed, None)
+}
+
+/// As [`git`], reading `index` instead of the checkout's own index when one is given.
+pub fn git_with(
+    dir: &Path,
+    args: &[&str],
+    allowed: &[i32],
+    index: Option<&Path>,
+) -> fast_gate_diag::Result<Ran> {
     let shown = format!("git {}", args.join(" "));
-    let out: Output = command(dir)?.args(args).output().map_err(|e| {
+    let mut c = command(dir)?;
+    if let Some(index) = index {
+        c.env("GIT_INDEX_FILE", index);
+    }
+    let out: Output = c.args(args).output().map_err(|e| {
         fail(
             &codes::git::GIT_FAILED,
             format!("`{shown}` could not start: {e}"),

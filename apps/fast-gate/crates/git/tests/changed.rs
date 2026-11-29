@@ -59,7 +59,13 @@ macro_rules! child_tests {
 
 /// Runs git in `dir` as an isolated child, and fails the test when git fails.
 fn git(dir: &Path, args: &[&str]) -> String {
+    git_env(dir, args, &[])
+}
+
+/// As [`git`], with `env` added, such as a hook's `GIT_INDEX_FILE`.
+fn git_env(dir: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> String {
     let out = isolated("git", dir)
+        .envs(env.iter().copied())
         .arg("-C")
         .arg(dir)
         .args([
@@ -280,5 +286,103 @@ child_tests! {
         assert_eq!(d.code.id, "FG3004", "{d}");
         assert_eq!(d.exit_code(), 3);
         assert!(d.cause.contains("exit 128"), "{d}");
+    }
+}
+
+child_tests! {
+    fn a_staged_file_whose_working_copy_is_gone_still_counts() {
+        let tmp = repo(&["a.txt"]);
+        let dir = tmp.path();
+        write(dir, "src/new.py", "x\n");
+        git(dir, &["add", "src/new.py"]);
+        fs::remove_file(dir.join("src/new.py")).unwrap();
+        let changed = Repo::open(dir).unwrap().changed("main", none).unwrap();
+        assert_eq!(changed.paths, ["src/new.py"]);
+    }
+}
+
+/// A repo whose hook index holds a force-added file that the checkout's own index lacks and that
+/// is ignored, so neither the working tree diff nor the untracked list can see it.
+fn hook_index() -> (tempfile::TempDir, std::path::PathBuf) {
+    let tmp = repo(&["README.md"]);
+    let dir = tmp.path();
+    fs::write(dir.join(".git/info/exclude"), "generated.py\n").unwrap();
+    write(dir, "README.md", "two\n");
+    write(dir, "api/generated.py", "x\n");
+    let index = dir.join(".git/next-index-1.lock");
+    fs::copy(dir.join(".git/index"), &index).unwrap();
+    git_env(
+        dir,
+        &["add", "-f", "api/generated.py", "README.md"],
+        &[("GIT_INDEX_FILE", index.as_os_str())],
+    );
+    (tmp, index)
+}
+
+#[test]
+fn a_hooks_own_index_is_read_when_it_belongs_to_this_checkout() {
+    const NAME: &str = "a_hooks_own_index_is_read_when_it_belongs_to_this_checkout";
+    if std::env::var_os(CHILD).is_some() {
+        let dir = Path::new(&std::env::var_os("FG_TEST_REPO").unwrap()).to_path_buf();
+        let changed = Repo::open(&dir).unwrap().changed("main", none).unwrap();
+        assert_eq!(changed.paths, ["README.md", "api/generated.py"]);
+        return;
+    }
+    let (tmp, index) = hook_index();
+    in_child(
+        NAME,
+        &[
+            ("FG_TEST_REPO", tmp.path().as_os_str()),
+            ("GIT_INDEX_FILE", index.as_os_str()),
+        ],
+        || {},
+    );
+    // Without the hook's index the file is invisible, which is what the test above guards.
+    let plain = Repo::open_with(tmp.path(), &fast_gate_git::Inherited::default()).unwrap();
+    assert_eq!(plain.changed("main", none).unwrap().paths, ["README.md"]);
+}
+
+#[test]
+fn a_git_variable_naming_another_checkout_stops_with_exit_3() {
+    const NAME: &str = "a_git_variable_naming_another_checkout_stops_with_exit_3";
+    if std::env::var_os(CHILD).is_some() {
+        let dir = Path::new(&std::env::var_os("FG_TEST_REPO").unwrap()).to_path_buf();
+        let opened = Repo::open(&dir);
+        match std::env::var("FG_TEST_EXPECT").unwrap().as_str() {
+            "foreign" => {
+                let d = opened.unwrap_err();
+                assert_eq!(d.code.id, "FG3006", "{d}");
+                assert_eq!(d.exit_code(), 3);
+            }
+            _ => assert!(opened.is_ok(), "{opened:?}"),
+        }
+        return;
+    }
+    let mine = repo(&["a.txt"]);
+    let other = repo(&["a.txt"]);
+    let m = mine.path();
+    let o = other.path();
+    let cases: [(&str, std::path::PathBuf, &str); 6] = [
+        ("GIT_DIR", o.join(".git"), "foreign"),
+        ("GIT_WORK_TREE", o.to_path_buf(), "foreign"),
+        ("GIT_INDEX_FILE", o.join(".git/index"), "foreign"),
+        (
+            "GIT_INDEX_FILE",
+            std::env::temp_dir().join("an-index"),
+            "foreign",
+        ),
+        ("GIT_DIR", m.join(".git"), "ours"),
+        ("GIT_WORK_TREE", m.to_path_buf(), "ours"),
+    ];
+    for (var, value, expect) in &cases {
+        in_child(
+            NAME,
+            &[
+                ("FG_TEST_REPO", m.as_os_str()),
+                ("FG_TEST_EXPECT", OsStr::new(expect)),
+                (var, value.as_os_str()),
+            ],
+            || {},
+        );
     }
 }

@@ -50,10 +50,23 @@ against them, and guessing its owner could skip a check. Rename the file to a UT
     next: Some("git -c core.quotePath=true status --short"),
 };
 
+pub const FOREIGN_CHECKOUT: Code = Code {
+    id: "FG3006",
+    exit: ExitClass::CouldNotRun,
+    title: "a git variable points at another checkout",
+    explain: "A git hook sets `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` for the repository that runs \
+it. fast-gate honours them when they name the checkout that holds the project, because a commit hook's \
+own index holds what is being committed. This one names another checkout, or a place fast-gate cannot \
+tie to this one, so the changes would come from another tree, and a missed target is the one failure a \
+gate must never have. Run fast-gate from the checkout the variables name, or unset them.",
+    next: Some("printenv GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE"),
+};
+
 pub const ALL: &[&Code] = &[
     &NOT_A_REPO,
     &UNKNOWN_REF,
     &NO_MERGE_BASE,
     &GIT_FAILED,
     &PATH_NOT_UTF8,
+    &FOREIGN_CHECKOUT,
 ];
