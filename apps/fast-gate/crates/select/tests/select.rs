@@ -169,10 +169,78 @@ fn an_unowned_path_runs_every_default_target() {
     assert_eq!(p.outcome, Outcome::Unowned);
     assert_eq!(run(&p), ["api", "ctl", "service", "service-db", "web"]);
     for t in &p.run {
-        assert_eq!(t.reasons.len(), 1);
         assert_eq!(t.reasons[0].path.as_deref(), Some("mystery.txt"));
         assert_eq!(t.reasons[0].why, Why::Unowned);
     }
+    // service keeps the reason its own change gave it, after the fallback's.
+    let service = p.run.iter().find(|t| t.name == "service").unwrap();
+    assert_eq!(service.reasons.len(), 2);
+    assert_eq!(
+        service.reasons[1].path.as_deref(),
+        Some("apps/service/a.rs")
+    );
+}
+
+/// An affected target no default target covers, beside two default targets.
+fn with_an_uncovered_affected_target() -> M {
+    M::new()
+        .owner(&["web/**"], "web-extra")
+        .owner(&["api/**"], "api")
+        .owner(&["covered/**"], "web-frontend")
+        .target("api")
+        .target("web")
+        .target_with("web-extra", SelectionKind::Affected, &[], &[], &[])
+        .target_with("web-frontend", SelectionKind::Affected, &[], &[], &["web"])
+}
+
+#[test]
+fn a_fallback_keeps_what_the_other_paths_selected_and_covers_it_as_usual() {
+    let c = with_an_uncovered_affected_target().compile();
+    let p = plan(&c, &["web/a.ts", "covered/b.ts", "mystery.txt"]);
+    assert_eq!(p.outcome, Outcome::Unowned);
+    assert_eq!(run(&p), ["api", "web", "web-extra"]);
+    let covered: Vec<(&str, &str)> = p
+        .covered
+        .iter()
+        .map(|c| (c.target.name.as_str(), c.by.as_str()))
+        .collect();
+    assert_eq!(covered, [("web-frontend", "web")]);
+    let extra = p.run.iter().find(|t| t.name == "web-extra").unwrap();
+    assert_eq!(extra.reasons[0].path.as_deref(), Some("web/a.ts"));
+}
+
+#[test]
+fn a_path_that_reaches_nothing_falls_back_even_beside_a_path_that_selects() {
+    let c = M::new()
+        .owner(&["x/**"], "nothing")
+        .reaches("nothing", &[])
+        .owner(&["b/**"], "b")
+        .ignore(&["docs/**"], &[])
+        .target("a")
+        .target("b")
+        .target_with(
+            "canvas",
+            SelectionKind::OptIn,
+            &[],
+            &["docs/canvas.md"],
+            &[],
+        )
+        .compile();
+    let alone = plan(&c, &["x/1"]);
+    let mixed = plan(&c, &["x/1", "b/2"]);
+    assert_eq!(alone.outcome, Outcome::NoTargetReached);
+    assert_eq!(
+        mixed.outcome,
+        Outcome::NoTargetReached,
+        "adding a path never narrows the plan"
+    );
+    assert_eq!(run(&mixed), ["a", "b"]);
+    let read_by_opt_in = plan(&c, &["docs/canvas.md", "b/2"]);
+    assert_eq!(read_by_opt_in.outcome, Outcome::NoTargetReached);
+    assert_eq!(run(&read_by_opt_in), ["a", "b"]);
+    // An ignored path that no target reads still selects nothing and changes nothing.
+    let docs = plan(&c, &["docs/guide.md", "b/2"]);
+    assert_eq!((docs.outcome, run(&docs)), (Outcome::Selected, vec!["b"]));
 }
 
 #[test]

@@ -87,7 +87,7 @@ fn verdict(plan: &Plan) -> String {
         Outcome::Selected => format!("{n} target(s) from {} changed path(s)", plan.paths.len()),
         Outcome::Unowned | Outcome::NoTargetReached => {
             format!(
-                "{n} target(s): every default target, because selection cannot narrow these changes"
+                "{n} target(s): every default target and what the changes selected, because selection cannot narrow these changes"
             )
         }
         Outcome::AllIgnored => {

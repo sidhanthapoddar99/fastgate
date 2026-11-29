@@ -6,13 +6,14 @@
 //! 3. An owner that is a `selects` group picks its targets directly; any other owner is reached.
 //! 4. `reaches` is followed from every reached name until nothing new is added; `@default` is every
 //!    default target.
-//! 5. A path that matched no rule, or sits outside the project root, makes the plan every default
-//!    target, because a guess would be worse than a full run.
-//! 6. Default and affected targets that were reached or picked are selected; opt-in ones never are.
+//! 5. Default and affected targets that were reached or picked are selected; opt-in ones never are.
+//! 6. Each path is judged on its own. One that matched no rule, sits outside the project root, or
+//!    selects no target although it was meant to (owned, or ignored but read) makes the plan every
+//!    default target as well as what the other paths selected, because a guess would be worse than
+//!    a full run, and another path's change must never hide it.
 //! 7. A selected target whose `covered-by` target runs is kept as covered, not run.
 //! 8. When every path was ignored and no target reads one, the plan is empty and a run passes.
-//! 9. When paths changed but no target was selected, the rules are wrong: every default target.
-//! 10. When no path changed, the plan is empty and a run exits 3, because nothing was checked.
+//! 9. When no path changed, the plan is empty and a run exits 3, because nothing was checked.
 
 use crate::compiled::Compiled;
 use crate::model::{Model, RuleAction, RuleOrigin, SelectionKind};
@@ -26,6 +27,41 @@ use std::collections::{BTreeMap, HashMap};
 /// The plan for these changes, or the config faults that make one impossible.
 pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagnostic>> {
     let model = compiled.model();
+    let traces = traces(compiled, changes)?;
+    if traces.is_empty() {
+        return Ok(empty(Outcome::NothingChanged, traces));
+    }
+    let Picked { reasons, by_path } = pick(model, &traces);
+    let fallback: Vec<Reason> = traces
+        .iter()
+        .zip(&by_path)
+        .filter_map(|(t, picked)| fallback_reason(t, *picked))
+        .collect();
+    if !fallback.is_empty() {
+        let unowned = fallback
+            .iter()
+            .any(|r| matches!(r.why, Why::Unowned | Why::OutsideRoot));
+        let outcome = if unowned {
+            Outcome::Unowned
+        } else {
+            Outcome::NoTargetReached
+        };
+        return everything(model, outcome, fallback, reasons, traces).map_err(|d| vec![*d]);
+    }
+    if reasons.is_empty() {
+        return Ok(empty(Outcome::AllIgnored, traces));
+    }
+    let (run, covered) = split_covered(model, reasons);
+    Ok(Plan {
+        outcome: Outcome::Selected,
+        run,
+        covered,
+        paths: traces,
+    })
+}
+
+/// Each changed path's trace, inside the root first, then those outside it.
+fn traces(compiled: &Compiled, changes: &Changes) -> Result<Vec<PathTrace>, Vec<Diagnostic>> {
     let mut traces = Vec::new();
     let mut faults = Vec::new();
     for path in &changes.paths {
@@ -43,31 +79,7 @@ pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagno
         readers: Vec::new(),
         shadowed: Vec::new(),
     }));
-    if traces.is_empty() {
-        return Ok(empty(Outcome::NothingChanged, traces));
-    }
-    let unowned = fallback_reasons(&traces);
-    if !unowned.is_empty() {
-        return everything(model, Outcome::Unowned, unowned, traces).map_err(|d| vec![*d]);
-    }
-    let picked = pick(model, &traces);
-    if picked.is_empty() {
-        let all_ignored = traces
-            .iter()
-            .all(|t| matches!(t.fate, Fate::Ignored { .. }) && t.readers.is_empty());
-        if all_ignored {
-            return Ok(empty(Outcome::AllIgnored, traces));
-        }
-        let why = traces.iter().filter_map(reached_nothing).collect();
-        return everything(model, Outcome::NoTargetReached, why, traces).map_err(|d| vec![*d]);
-    }
-    let (run, covered) = split_covered(model, picked);
-    Ok(Plan {
-        outcome: Outcome::Selected,
-        run,
-        covered,
-        paths: traces,
-    })
+    Ok(traces)
 }
 
 /// The full run: every default target, with no change set. A config with no default target is
@@ -77,7 +89,13 @@ pub fn full(compiled: &Compiled) -> fast_gate_diag::Result<Plan> {
         path: None,
         why: Why::FullRun,
     }];
-    everything(compiled.model(), Outcome::FullRun, why, Vec::new())
+    everything(
+        compiled.model(),
+        Outcome::FullRun,
+        why,
+        BTreeMap::new(),
+        Vec::new(),
+    )
 }
 
 /// What one path selects on its own, and why. A path outside the project root runs every default
@@ -171,48 +189,43 @@ fn empty(outcome: Outcome, paths: Vec<PathTrace>) -> Plan {
     }
 }
 
-/// The reason a path counts toward a fallback when the changes reach no target: the rule it took
-/// and its owner. An ignored path counts only when a target reads it, as only then was it meant
-/// to select something.
-fn reached_nothing(t: &PathTrace) -> Option<Reason> {
-    let (rule, owner) = match &t.fate {
-        Fate::Owned { rule, owner } => (rule.clone(), Some(owner.clone())),
-        Fate::Ignored { rule } if !t.readers.is_empty() => (rule.clone(), None),
-        _ => return None,
+/// Why one path makes the plan every default target, or `None`. `picked` says whether the path
+/// selected a target on its own. A path that matched no rule or sits outside the root always
+/// counts. An owned path counts when its owner reaches no selectable target, and an ignored path
+/// counts when targets read it but none of them is selectable, because each was meant to select
+/// something and selects nothing, so the rules are wrong.
+fn fallback_reason(t: &PathTrace, picked: bool) -> Option<Reason> {
+    let why = match &t.fate {
+        Fate::Unowned => Why::Unowned,
+        Fate::OutsideRoot => Why::OutsideRoot,
+        _ if picked => return None,
+        Fate::Owned { rule, owner } => Why::NoTargetReached {
+            rule: rule.clone(),
+            owner: Some(owner.clone()),
+        },
+        Fate::Ignored { rule } if !t.readers.is_empty() => Why::NoTargetReached {
+            rule: rule.clone(),
+            owner: None,
+        },
+        Fate::Ignored { .. } => return None,
     };
     Some(Reason {
         path: Some(t.path.clone()),
-        why: Why::NoTargetReached { rule, owner },
+        why,
     })
 }
 
-/// One reason per path that no rule can place, for a fallback to every default target.
-fn fallback_reasons(traces: &[PathTrace]) -> Vec<Reason> {
-    traces
-        .iter()
-        .filter_map(|t| {
-            let why = match t.fate {
-                Fate::Unowned => Why::Unowned,
-                Fate::OutsideRoot => Why::OutsideRoot,
-                _ => return None,
-            };
-            Some(Reason {
-                path: Some(t.path.clone()),
-                why,
-            })
-        })
-        .collect()
-}
-
-/// Every default target, each with the same reasons, then covering applied. With no default
-/// target the run would check nothing, which is FG4020.
+/// Every default target with the fallback's reasons, and every target the paths selected with its
+/// own, then covering applied. With no default target the run would check nothing, which is
+/// FG4020.
 fn everything(
     model: &Model,
     outcome: Outcome,
     why: Vec<Reason>,
+    selected: BTreeMap<String, Vec<Reason>>,
     paths: Vec<PathTrace>,
 ) -> fast_gate_diag::Result<Plan> {
-    let picked: BTreeMap<String, Vec<Reason>> = default_targets(model)
+    let mut picked: BTreeMap<String, Vec<Reason>> = default_targets(model)
         .map(|name| (name.to_string(), why.clone()))
         .collect();
     if picked.is_empty() {
@@ -223,6 +236,9 @@ fn everything(
                 fallback_cause(outcome, &why)
             ),
         )));
+    }
+    for (name, reasons) in selected {
+        picked.entry(name).or_default().extend(reasons);
     }
     let (run, covered) = split_covered(model, picked);
     Ok(Plan {
@@ -235,7 +251,12 @@ fn everything(
 
 /// Why a plan falls back to every default target, in words.
 fn fallback_cause(outcome: Outcome, why: &[Reason]) -> String {
-    let path = why.iter().find_map(|r| r.path.as_deref());
+    let unowned = |r: &&Reason| matches!(r.why, Why::Unowned | Why::OutsideRoot);
+    let first = match outcome {
+        Outcome::Unowned => why.iter().find(unowned),
+        _ => why.first(),
+    };
+    let path = first.and_then(|r| r.path.as_deref());
     match (outcome, path) {
         (Outcome::FullRun, _) => "no change set was given".to_string(),
         (Outcome::Unowned, Some(p)) => format!("`{p}` matches no rule or is outside the project"),
@@ -244,50 +265,74 @@ fn fallback_cause(outcome: Outcome, why: &[Reason]) -> String {
     }
 }
 
-/// Steps 1, 3, 4 and 6: the selectable targets the paths reach or pick, each with its reasons.
-fn pick(model: &Model, traces: &[PathTrace]) -> BTreeMap<String, Vec<Reason>> {
+/// What the paths select: each selectable target with its reasons, and for each path whether it
+/// selected one.
+struct Picked {
+    reasons: BTreeMap<String, Vec<Reason>>,
+    by_path: Vec<bool>,
+}
+
+/// Steps 1, 3, 4 and 5: the selectable targets the paths read or reach, each with its reasons.
+fn pick(model: &Model, traces: &[PathTrace]) -> Picked {
     let mut reasons: BTreeMap<String, Vec<Reason>> = BTreeMap::new();
+    let mut by_path = Vec::with_capacity(traces.len());
     let mut reaches: HashMap<&str, Reach> = HashMap::new();
     for t in traces {
-        for (target, pattern) in &t.readers {
-            reasons.entry(target.clone()).or_default().push(Reason {
-                path: Some(t.path.clone()),
-                why: Why::Reads {
-                    pattern: pattern.clone(),
-                },
-            });
+        let mut found = read_reasons(t);
+        if let Fate::Owned { rule, owner } = &t.fate {
+            let r = reaches
+                .entry(owner.as_str())
+                .or_insert_with(|| reach(model, owner));
+            found.extend(owner_reasons(model, r, rule, owner, &t.path));
         }
-        let Fate::Owned { rule, owner } = &t.fate else {
-            continue;
-        };
-        let r = reaches
-            .entry(owner.as_str())
-            .or_insert_with(|| reach(model, owner));
-        let found = r.followed.keys().map(|n| (n, false));
-        let found = found.chain(r.direct.keys().map(|n| (n, true)));
-        for (name, direct) in found {
-            if !model.targets.contains_key(name) {
-                continue;
-            }
-            let via = if direct {
-                r.direct_chain(name)
-            } else {
-                r.chain(name)
-            };
-            let (rule, owner) = (rule.clone(), owner.clone());
-            let why = if direct {
-                Why::Selects { rule, owner, via }
-            } else {
-                Why::Owner { rule, owner, via }
-            };
-            reasons.entry(name.clone()).or_default().push(Reason {
-                path: Some(t.path.clone()),
-                why,
-            });
+        found.retain(|(name, _)| model.targets[name].selection != SelectionKind::OptIn);
+        by_path.push(!found.is_empty());
+        for (name, reason) in found {
+            reasons.entry(name).or_default().push(reason);
         }
     }
-    reasons.retain(|name, _| model.targets[name].selection != SelectionKind::OptIn);
-    reasons
+    Picked { reasons, by_path }
+}
+
+/// Step 1: each target that reads the path.
+fn read_reasons(t: &PathTrace) -> Vec<(String, Reason)> {
+    t.readers
+        .iter()
+        .map(|(target, pattern)| {
+            let why = Why::Reads {
+                pattern: pattern.clone(),
+            };
+            let path = Some(t.path.clone());
+            (target.clone(), Reason { path, why })
+        })
+        .collect()
+}
+
+/// Steps 3 and 4: each target the owner reaches or a `selects` group picks, with its chain.
+fn owner_reasons(
+    model: &Model,
+    r: &Reach,
+    rule: &RuleRef,
+    owner: &str,
+    path: &str,
+) -> Vec<(String, Reason)> {
+    let found = r.followed.keys().map(|n| (n, false));
+    let found = found.chain(r.direct.keys().map(|n| (n, true)));
+    found
+        .filter(|(name, _)| model.targets.contains_key(*name))
+        .map(|(name, direct)| {
+            let (rule, owner) = (rule.clone(), owner.to_string());
+            let why = if direct {
+                let via = r.direct_chain(name);
+                Why::Selects { rule, owner, via }
+            } else {
+                let via = r.chain(name);
+                Why::Owner { rule, owner, via }
+            };
+            let path = Some(path.to_string());
+            (name.clone(), Reason { path, why })
+        })
+        .collect()
 }
 
 /// Step 7: a picked target runs unless a target in its `covered-by` runs. `covered-by` has no loop,

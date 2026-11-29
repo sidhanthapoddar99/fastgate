@@ -9,8 +9,9 @@ targets that read it, and the first [[rule]] that matches it.
      says no owner reads the path.
   3. An owner that is a group with `selects` selects those targets; any other owner is followed
      along `reaches` until nothing new is added. `@default` means every default target.
-  4. A path no rule matches runs every default target, because fast-gate cannot tell what reads it.
-     So does a change that reaches no target at all, because then the rules are wrong.
+  4. A path no rule matches adds every default target, because fast-gate cannot tell what reads it.
+     So does a path that was meant to select a target and selects none, because then the rules are
+     wrong. Each path is judged on its own, so another path in the change never hides it.
   5. A target `covered-by` a selected target is not run twice; the plan records it as covered.
 
 Example: `docs/api.md` changed. The target docs-lint reads `docs/**`, and the first rule that
