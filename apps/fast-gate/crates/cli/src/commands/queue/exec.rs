@@ -149,7 +149,14 @@ fn launch(
         &std::os::unix::net::UnixStream,
     ) -> std::io::Result<std::os::unix::net::UnixStream>,
 ) -> Result<Option<Finished>, Failure> {
-    let (capture, streams) = match output {
+    let run = lease.run().clone();
+    let failure = |e: std::io::Error| {
+        Failure::from(Diagnostic::error(
+            &code::QUEUE_IO,
+            format!("output for run {run} could not be recorded: {e}"),
+        ))
+    };
+    let (captures, streams) = match output {
         Some(path) => {
             let (capture, out, err) = capture::Capture::start(log_file(path)?, argv, duplicate)
                 .map_err(|e| {
@@ -158,26 +165,25 @@ fn launch(
                         format!("{} could not capture output: {e}", path.display()),
                     ))
                 })?;
-            (Some(capture), Some((out, err)))
+            (vec![capture], Some((out, err)))
         }
-        None => (None, None),
+        None if std::env::var_os(capture::INHERITED).is_some() => {
+            let (captures, out, err) = capture::Capture::forward(argv).map_err(failure)?;
+            (captures, Some((out, err)))
+        }
+        None => (Vec::new(), None),
     };
     let launched = lease.launch(argv, |cmd| {
         if let Some((out, err)) = streams {
-            cmd.stdout(out).stderr(err);
+            cmd.stdout(out).stderr(err).env(capture::INHERITED, "1");
         }
     });
     let finished = launched.and_then(|launched| match launched {
         Launch::Cancelled => Ok(None),
         Launch::Started(started) => started.wait().map(Some),
     });
-    if let Some(capture) = capture {
-        capture.finish().map_err(|e| {
-            Failure::from(Diagnostic::error(
-                &code::QUEUE_IO,
-                format!("output for run {} could not be recorded: {e}", lease.run()),
-            ))
-        })?;
+    for capture in captures {
+        capture.finish().map_err(failure)?;
     }
     Ok(finished?)
 }

@@ -5,17 +5,16 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::process::Stdio;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
+
+pub(super) const INHERITED: &str = "_FASTGATE_REDACT_OUTPUT";
 
 const REDACTED: &[u8] = b"[redacted]";
 
 pub(super) struct Capture {
-    done: Arc<AtomicBool>,
-    worker: Option<std::thread::JoinHandle<io::Result<()>>>,
+    done: Sender<()>,
+    worker: std::thread::JoinHandle<io::Result<()>>,
 }
 
 impl Capture {
@@ -26,37 +25,63 @@ impl Capture {
     ) -> io::Result<(Self, Stdio, Stdio)> {
         let (reader, writer) = UnixStream::pair()?;
         let copy = duplicate(&writer)?;
-        reader.set_read_timeout(Some(Duration::from_millis(100)))?;
-        let done = Arc::new(AtomicBool::new(false));
-        let finished = Arc::clone(&done);
-        let secrets = secrets(argv);
-        let worker = std::thread::Builder::new()
-            .name("fast-gate-output".into())
-            .spawn(move || filter(reader, log, &secrets, &finished))?;
-        let fd = |stream: UnixStream| Stdio::from(OwnedFd::from(stream));
-        Ok((
-            Self {
-                done,
-                worker: Some(worker),
-            },
-            fd(writer),
-            fd(copy),
-        ))
+        let capture = Self::reader(reader, log, secrets(argv))?;
+        Ok((capture, fd(writer), fd(copy)))
     }
 
-    pub(super) fn finish(mut self) -> io::Result<()> {
-        self.done.store(true, Ordering::Relaxed);
+    pub(super) fn forward(argv: &[OsString]) -> io::Result<(Vec<Self>, Stdio, Stdio)> {
+        let values = secrets(argv);
+        let (out, out_writer) = UnixStream::pair()?;
+        let (err, err_writer) = UnixStream::pair()?;
+        let out = Self::reader(out, io::stdout(), values.clone())?;
+        let err = Self::reader(err, io::stderr(), values)?;
+        Ok((vec![out, err], fd(out_writer), fd(err_writer)))
+    }
+
+    fn reader(
+        input: UnixStream,
+        sink: impl Write + Send + 'static,
+        secrets: Vec<Vec<u8>>,
+    ) -> io::Result<Self> {
+        input.set_read_timeout(Some(Duration::from_millis(100)))?;
+        let (done, signal) = mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("fast-gate-output".into())
+            .spawn(move || filter(input, sink, &secrets, signal))?;
+        Ok(Self { done, worker })
+    }
+
+    pub(super) fn finish(self) -> io::Result<()> {
+        let _ = self.done.send(());
         self.worker
-            .take()
-            .expect("a capture worker")
             .join()
             .map_err(|_| io::Error::other("the output filter stopped unexpectedly"))?
     }
 }
 
-impl Drop for Capture {
-    fn drop(&mut self) {
-        self.done.store(true, Ordering::Relaxed);
+fn fd(stream: UnixStream) -> Stdio {
+    Stdio::from(OwnedFd::from(stream))
+}
+
+enum Drain {
+    Running,
+    WaitingForEof(Instant),
+}
+
+impl Drain {
+    fn check(&mut self, done: &Receiver<()>) -> io::Result<()> {
+        if matches!(self, Self::Running)
+            && matches!(done.try_recv(), Ok(()) | Err(TryRecvError::Disconnected))
+        {
+            *self = Self::WaitingForEof(Instant::now() + Duration::from_secs(1));
+        }
+        if matches!(self, Self::WaitingForEof(end) if Instant::now() >= *end) {
+            return Err(io::Error::new(
+                ErrorKind::TimedOut,
+                "the captured output did not close",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -110,28 +135,24 @@ fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
 
 fn filter(
     mut input: UnixStream,
-    mut output: File,
+    mut output: impl Write,
     secrets: &[Vec<u8>],
-    done: &AtomicBool,
+    done: Receiver<()>,
 ) -> io::Result<()> {
     let mut pending = Vec::new();
     let mut chunk = [0_u8; 8192];
-    let mut deadline = None;
+    let mut drain = Drain::Running;
     loop {
-        if done.load(Ordering::Relaxed)
-            && Instant::now()
-                >= *deadline.get_or_insert_with(|| Instant::now() + Duration::from_secs(1))
-        {
-            break;
-        }
+        drain.check(&done)?;
         match input.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => pending.extend_from_slice(&chunk[..n]),
-            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
-                if done.load(Ordering::Relaxed) {
-                    break;
-                }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted
+                ) =>
+            {
                 continue;
             }
             Err(e) => return Err(e),
