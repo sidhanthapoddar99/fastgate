@@ -35,10 +35,7 @@ impl<T> Sourced<T> {
         cause: impl fmt::Display,
     ) -> Diagnostic {
         let diag = Diagnostic::error(code, format!("`{}`: {cause}", self.key));
-        match self.source.location(&self.key) {
-            Some(loc) => diag.at(loc),
-            None => diag,
-        }
+        self.source.place(diag, &self.key)
     }
 }
 

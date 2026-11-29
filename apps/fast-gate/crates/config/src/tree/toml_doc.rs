@@ -20,10 +20,7 @@ pub fn parse(text: &str, file: &Path) -> Result<Node, Vec<Diagnostic>> {
             &codes::config::TOML_SYNTAX,
             format!("{} is not valid TOML: {message}", file.display()),
         );
-        vec![match index.source(file, offset).location("") {
-            Some(loc) => diag.at(loc),
-            None => diag,
-        }]
+        vec![index.source(file, offset).place(diag, "")]
     })?;
     let start = doc.span().start;
     let mut reader = Reader {
@@ -95,10 +92,7 @@ impl Reader<'_> {
                 i64::MAX
             ),
         );
-        self.faults.push(match source.location(at) {
-            Some(loc) => diag.at(loc),
-            None => diag,
-        });
+        self.faults.push(source.place(diag, at));
     }
 }
 

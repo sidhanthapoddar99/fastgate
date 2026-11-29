@@ -11,10 +11,7 @@ pub fn fault(text: &str, source: &Source, key: &str) -> Option<Diagnostic> {
         &codes::config::BAD_DURATION,
         format!("`{key}`: `{text}` is not a duration: {why}"),
     );
-    Some(match source.location(key) {
-        Some(loc) => diag.at(loc),
-        None => diag,
-    })
+    Some(source.place(diag, key))
 }
 
 /// The form of a duration, for the schema and the loader alike: parts from largest to

@@ -63,19 +63,13 @@ impl DeError {
         } else {
             format!("`{}`", self.key)
         };
-        let mut cause = match &self.kind {
+        let cause = match &self.kind {
             Kind::UnknownKey { .. } => format!("unknown key {subject}"),
             Kind::MissingKey => format!("{subject} is required"),
             _ => format!("{subject}: {}", self.message),
         };
         let source = self.source.clone().unwrap_or_default();
-        if source.file().is_none() && source != Source::Default {
-            cause.push_str(&format!(" (from {source})"));
-        }
-        let mut diag = Diagnostic::error(code, cause);
-        if let Some(loc) = source.location(&self.key) {
-            diag = diag.at(loc);
-        }
+        let mut diag = source.place(Diagnostic::error(code, cause), &self.key);
         if let Kind::UnknownKey { allowed } = &self.kind {
             let field = self.key.rsplit('.').next().unwrap_or(&self.key);
             if let Some(near) = closest(field, allowed) {

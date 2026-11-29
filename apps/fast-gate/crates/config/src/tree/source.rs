@@ -1,6 +1,6 @@
 //! Where a value came from: a place in a file, an environment variable, a flag, or the built-in default.
 
-use fast_gate_diag::Location;
+use fast_gate_diag::{Diagnostic, Location};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::PathBuf;
@@ -34,6 +34,22 @@ impl Source {
                 Some(if key.is_empty() { loc } else { loc.key(key) })
             }
             Self::Env { .. } | Self::Flag { .. } | Self::Default => None,
+        }
+    }
+
+    /// `diag` placed at this source: at its file, line, column and key for a file; for a variable
+    /// or a flag, the cause names it, because it has no line to point at.
+    pub fn place(&self, mut diag: Diagnostic, key: &str) -> Diagnostic {
+        match self {
+            Self::File { .. } => match self.location(key) {
+                Some(loc) => diag.at(loc),
+                None => diag,
+            },
+            Self::Env { .. } | Self::Flag { .. } => {
+                diag.cause.push_str(&format!(" (from {self})"));
+                diag
+            }
+            Self::Default => diag,
         }
     }
 

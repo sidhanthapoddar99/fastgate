@@ -69,10 +69,7 @@ fn merge_leaf(base: &mut Node, top: Node, policy: Policy, key: &str, faults: &mu
                 format!("`{key}` is set in two project files"),
             )
             .note(format!("first set at {}", base.source));
-            faults.push(match top.source.location(key) {
-                Some(loc) => diag.at(loc),
-                None => diag,
-            });
+            faults.push(top.source.place(diag, key));
         }
     }
 }

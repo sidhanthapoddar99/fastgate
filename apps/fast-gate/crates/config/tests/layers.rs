@@ -633,3 +633,22 @@ fn a_rule_takes_exactly_one_action_and_owns_needs_a_glob() {
         );
     }
 }
+
+#[test]
+fn a_bad_duration_from_a_variable_or_flag_names_it() {
+    let s = Setup::new(&[("fast-gate.toml", TARGET)], &[]);
+    let err = s
+        .load(&[("FASTGATE_BUDGET", "soon")], &[])
+        .expect_err("var");
+    assert!(
+        err[0].cause.contains("(from env FASTGATE_BUDGET)"),
+        "{}",
+        err[0].cause
+    );
+    let err = s.load(&[], &[("defaults.budget", "0s")]).expect_err("flag");
+    assert!(
+        err[0].cause.contains("(from flag --budget)"),
+        "{}",
+        err[0].cause
+    );
+}

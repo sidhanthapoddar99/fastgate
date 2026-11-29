@@ -331,10 +331,7 @@ fn extra_root(mut tree: Node) -> Result<Node, Diagnostic> {
                 tree.value.kind()
             ),
         );
-        return Err(match tree.source.location("") {
-            Some(loc) => diag.at(loc),
-            None => diag,
-        });
+        return Err(tree.source.place(diag, ""));
     };
     if let Some(entry) = table.entries.remove("$schema")
         && !matches!(entry.node.value, Value::String(_))
@@ -343,10 +340,7 @@ fn extra_root(mut tree: Node) -> Result<Node, Diagnostic> {
             &codes::config::WRONG_TYPE,
             "`$schema`: expected a string, the schema's URL or path",
         );
-        return Err(match entry.node.source.location("$schema") {
-            Some(loc) => diag.at(loc),
-            None => diag,
-        });
+        return Err(entry.node.source.place(diag, "$schema"));
     }
     Ok(tree)
 }
@@ -370,10 +364,7 @@ fn refuse_key(tree: &Node, path: &[&str], what: &str, faults: &mut Vec<Diagnosti
             &codes::config::NOT_IN_INCLUDE,
             format!("`{key}` is set in {what}; set it in {PROJECT_FILE}"),
         );
-        faults.push(match node.source.location(&key) {
-            Some(loc) => diag.at(loc),
-            None => diag,
-        });
+        faults.push(node.source.place(diag, &key));
     }
 }
 
