@@ -1,18 +1,24 @@
 //! Bind mypy's reported source roots to the operands received by the checker.
 
-use super::{Ctx, invoke, whole::verified};
+use super::{Ctx, Watch, invoke, whole::verified};
 use crate::finding::Place;
 use crate::inputs::{self, Paths};
 use crate::result::{Evidence, UnitResult};
 use crate::tool::Argv;
 use crate::unit::Unit;
 use fast_gate_diag::codes::lint as code;
+use fast_gate_findings::input::{self, Identity};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::Metadata;
+use std::io;
+use std::path::{Path, PathBuf};
 
 pub(super) fn run(
     unit: &Unit,
     ctx: &Ctx<'_>,
     argv: &Argv,
     paths: &Paths,
+    watch: &Watch,
     result: &UnitResult,
 ) -> invoke::Result<Evidence> {
     let supplied = mypy_operands(unit, ctx, &paths.given)?;
@@ -46,10 +52,73 @@ pub(super) fn run(
             "the report omitted a supplied operand",
         ));
     }
+    let imports = watch
+        .namespaces
+        .imports(unit, &report.report.dependencies, place)?;
+    watch.require(unit, ctx, &imports)?;
     let deps =
         inputs::diagnostic_paths(&report.report.dependencies, &report.report.findings, place)
             .map_err(|why| invoke::unreadable(unit, why))?;
     verified(unit, result, files, report, &deps)
+}
+
+/// The directories mypy may report as source-less namespace packages.
+#[derive(Default)]
+pub(super) struct Namespaces(BTreeMap<PathBuf, Identity>);
+
+impl Namespaces {
+    pub(super) fn take(root: &Path, files: &[String]) -> io::Result<Self> {
+        let dirs: BTreeSet<_> = files
+            .iter()
+            .flat_map(|file| Path::new(file).ancestors().skip(1))
+            .collect();
+        let mut recorded = BTreeMap::new();
+        for dir in dirs {
+            if let Some(meta) = local_metadata(root, dir)?.filter(Metadata::is_dir) {
+                recorded.insert(dir.to_path_buf(), Identity::from(&meta));
+            }
+        }
+        Ok(Self(recorded))
+    }
+
+    fn imports(
+        &self,
+        unit: &Unit,
+        paths: &[String],
+        place: Place<'_>,
+    ) -> invoke::Result<Vec<String>> {
+        let local: BTreeSet<_> = paths
+            .iter()
+            .map(|path| crate::finding::lexical(&place.cwd.join(path)))
+            .filter_map(|absolute| {
+                absolute
+                    .strip_prefix(place.root)
+                    .ok()
+                    .map(Path::to_path_buf)
+            })
+            .collect();
+        let mut files = Vec::new();
+        for path in local {
+            let missing = || invoke::unreadable(unit, "a local import could not be verified");
+            let meta = local_metadata(place.root, &path)
+                .ok()
+                .flatten()
+                .ok_or_else(missing)?;
+            if meta.is_file() {
+                files.push(path.into_os_string().into_string().map_err(|_| missing())?);
+            } else if !meta.is_dir() || self.0.get(&path) != Some(&Identity::from(&meta)) {
+                return Err(missing());
+            }
+        }
+        Ok(files)
+    }
+}
+
+fn local_metadata(root: &Path, path: &Path) -> io::Result<Option<Metadata>> {
+    if path.as_os_str().is_empty() {
+        return root.symlink_metadata().map(Some);
+    }
+    input::metadata(root, path)
 }
 
 enum Operand {

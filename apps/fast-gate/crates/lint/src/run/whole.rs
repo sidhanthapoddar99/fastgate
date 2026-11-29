@@ -13,7 +13,7 @@ pub(super) fn run(
     ctx: &Ctx<'_>,
     argv: &Argv,
     paths: &Paths,
-    watch: &mut Watch,
+    watch: &Watch,
     result: UnitResult,
 ) -> UnitResult {
     match checked(unit, ctx, argv, paths, watch, &result) {
@@ -27,16 +27,16 @@ fn checked(
     ctx: &Ctx<'_>,
     argv: &Argv,
     paths: &Paths,
-    watch: &mut Watch,
+    watch: &Watch,
     result: &UnitResult,
 ) -> invoke::Result<Evidence> {
     match unit.tool {
-        Tool::Mypy => return super::mypy::run(unit, ctx, argv, paths, result),
+        Tool::Mypy => return super::mypy::run(unit, ctx, argv, paths, watch, result),
         Tool::Tsc => return tsc(unit, ctx, argv, watch, result),
         _ => {}
     }
     let files = checked_files(unit, ctx, argv, paths)?;
-    watch.extend(unit, ctx, &files)?;
+    watch.require(unit, ctx, &files)?;
     let given = match unit.tool.discovery() {
         Discovery::Lists(_) => files
             .iter()
@@ -78,7 +78,7 @@ fn tsc(
     unit: &Unit,
     ctx: &Ctx<'_>,
     argv: &Argv,
-    watch: &mut Watch,
+    watch: &Watch,
     result: &UnitResult,
 ) -> invoke::Result<Evidence> {
     let cwd = unit.cwd(ctx.root);
@@ -95,7 +95,7 @@ fn tsc(
             format!("{}: TypeScript listed no project source", unit.name),
         ));
     }
-    watch.extend(unit, ctx, &files)?;
+    watch.require(unit, ctx, &files)?;
     let report = invoke::check(unit, ctx, argv, &[])?;
     let after = inputs::tsc_inventory(report.report.sources.iter().map(String::as_str), place)
         .map_err(|why| invoke::unreadable(unit, why))?;

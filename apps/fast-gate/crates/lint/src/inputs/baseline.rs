@@ -36,11 +36,22 @@ pub(crate) fn candidates(unit: &Unit, root: &Path, paths: &Paths) -> Result<Vec<
                     .ok()
                     .and_then(Path::to_str)
                     .ok_or("could not represent a native input candidate")?;
-                if paths.includes(unit, relative) {
+                if paths.includes(unit, relative)
+                    && (discovery != Discovery::ProjectFile || typescript_source(&path))
+                {
                     files.push(relative.to_owned());
                 }
             }
         }
     }
     Ok(files)
+}
+
+// TypeScript inventories JavaScript, TypeScript, and JSON source. Any other project file
+// the compiler reports still needs a pre-launch record from Git or the config watch.
+fn typescript_source(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|suffix| suffix.to_str()),
+        Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "json")
+    )
 }

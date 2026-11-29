@@ -22,3 +22,73 @@ fn one_mypy_root_record_cannot_name_two_supplied_paths() {
     let result = p.run(&p.unit(Tool::Mypy, &["pkg/*.py"], &[]));
     assert_eq!(codes(&result), ["FG9004"]);
 }
+
+#[test]
+fn a_candidate_missing_from_native_discovery_still_has_its_baseline_checked() {
+    let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
+    p.set("pkg/ignored.py", "x = 1\n");
+    let clean = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    assert_eq!(clean.status(), Status::Passed);
+    p.set(
+        "fake.sh",
+        &common::fake(Tool::Ruff).replace(
+            "then cat version.txt",
+            "then rm pkg/ignored.py; cat version.txt",
+        ),
+    );
+    let changed = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    assert_eq!(codes(&changed), ["FG9013"]);
+    assert!(
+        changed.problems()[0]
+            .cause
+            .contains("candidate disappeared")
+    );
+}
+
+#[test]
+fn mypy_cannot_pass_after_parsing_a_local_import_without_a_baseline() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "import helper")]);
+    p.set("helper.py", "x = 1");
+    let fake = common::fake(Tool::Mypy).replace(
+        "echo \"LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\"",
+        "echo 'LOG:  Parsing helper.py (helper)' >&2\n\
+         echo 'LOG:  Build finished in 0.001 seconds with 2 modules, and 0 errors'",
+    );
+    p.set("fake.sh", &fake);
+    let result = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(codes(&result), ["FG9004"]);
+    assert!(
+        result.problems()[0]
+            .cause
+            .contains("no pre-launch observation")
+    );
+}
+
+#[test]
+fn mypy_namespace_directories_keep_their_prelaunch_identity() {
+    let p = Project::new(
+        Tool::Mypy,
+        &[
+            ("app/pkg/a.py", "import namespace"),
+            ("app/namespace/a.py", ""),
+        ],
+    );
+    let fake = common::fake(Tool::Mypy).replace(
+        "echo \"LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\"",
+        "echo 'LOG:  Parsing namespace (namespace)' >&2\n\
+         echo 'LOG:  Build finished in 0.001 seconds with 2 modules, and 0 errors'",
+    );
+    let unit = p.unit(Tool::Mypy, &["pkg"], &[]);
+    p.set("fake.sh", &fake);
+    assert_eq!(p.run(&unit).status(), Status::Passed);
+    p.set(
+        "fake.sh",
+        &fake.replace(
+            "then echo \"mypy",
+            "then touch namespace/ignored.py; echo \"mypy",
+        ),
+    );
+    let result = p.run(&unit);
+    assert_eq!(codes(&result), ["FG9004"]);
+    assert_eq!(result.status(), Status::NotRun);
+}

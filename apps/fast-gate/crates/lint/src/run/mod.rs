@@ -66,7 +66,7 @@ fn run_timed(unit: &Unit, ctx: &Ctx<'_>) -> UnitResult {
             ));
         }
     };
-    let mut watched = match Watch::start(unit, ctx, &paths) {
+    let watched = match Watch::start(unit, ctx, &paths) {
         Ok(watch) => watch,
         Err(d) => return result.not_run(*d),
     };
@@ -78,7 +78,7 @@ fn run_timed(unit: &Unit, ctx: &Ctx<'_>) -> UnitResult {
     let result = if unit.tool.formats() {
         by_file::run(unit, ctx, &argv, &paths, result)
     } else {
-        whole::run(unit, ctx, &argv, &paths, &mut watched, result)
+        whole::run(unit, ctx, &argv, &paths, &watched, result)
     };
     watched.verify(unit, ctx, result)
 }
@@ -110,7 +110,24 @@ fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
 #[derive(Default)]
 struct Watch {
     before: Snapshot,
-    observed: BTreeSet<String>,
+    namespaces: mypy::Namespaces,
+    candidates: Vec<(String, Candidate)>,
+}
+
+enum Candidate {
+    Before,
+    Observed,
+    Gone,
+}
+
+impl Candidate {
+    fn advance(self, after: &Snapshot, name: &str) -> Self {
+        match self {
+            Self::Before if after.has_file(name) => Self::Observed,
+            Self::Before => Self::Gone,
+            terminal => terminal,
+        }
+    }
 }
 
 impl Watch {
@@ -122,23 +139,45 @@ impl Watch {
             .map_err(|why| invoke::unreadable(unit, &why))?;
         let config_sources: Vec<_> = paths.tree.iter().chain(&candidates).cloned().collect();
         let configs = observed_configs(unit, ctx, &config_sources)?;
-        let observed: BTreeSet<_> = ctx
+        let mypy_project_files = (unit.tool == Tool::Mypy).then_some(ctx.project_files);
+        let names = ctx
             .tracked_files
             .iter()
             .chain(&paths.tree)
             .chain(&configs)
-            .cloned()
-            .collect();
-        let before = Snapshot::take(ctx.root, observed.iter().chain(&candidates))
-            .map_err(|why| invoke::unreadable(unit, &why))?;
+            .chain(&candidates)
+            .chain(mypy_project_files.into_iter().flatten());
+        let before =
+            Snapshot::take(ctx.root, names).map_err(|why| invoke::unreadable(unit, &why))?;
         if unit.tool == Tool::Mypy {
             inputs::writes::check_mypy(ctx.root, &configs)
                 .map_err(|why| invoke::error(&code::BAD_UNIT, format!("{}: {why}", unit.name)))?;
         }
-        Ok(Self { before, observed })
+        if candidates.iter().any(|path| !before.has_file(path)) {
+            return Err(invoke::unreadable(
+                unit,
+                "a native candidate went missing before launch",
+            ));
+        }
+        let candidates = candidates
+            .into_iter()
+            .map(|name| (name, Candidate::Before))
+            .collect();
+        let namespaces = if unit.tool == Tool::Mypy {
+            mypy::Namespaces::take(ctx.root, ctx.project_files).map_err(|_| {
+                invoke::unreadable(unit, "a namespace directory could not be inspected")
+            })?
+        } else {
+            mypy::Namespaces::default()
+        };
+        Ok(Self {
+            before,
+            namespaces,
+            candidates,
+        })
     }
 
-    fn extend(&mut self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {
+    fn require(&self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {
         if ctx.mode == Mode::Check {
             let configs = observed_configs(unit, ctx, files)?;
             if files.iter().any(|file| !self.before.has_file(file))
@@ -149,14 +188,12 @@ impl Watch {
                     "a native input had no pre-launch observation",
                 ));
             }
-            self.observed.extend(files.iter().cloned());
-            self.observed.extend(configs);
         }
         Ok(())
     }
 
     fn verify(self, unit: &Unit, ctx: &Ctx<'_>, result: UnitResult) -> UnitResult {
-        match unchanged(unit, ctx, &self) {
+        match unchanged(unit, ctx, self) {
             Ok(()) => result,
             Err(d) => result.not_run(*d),
         }
@@ -167,7 +204,7 @@ fn observed_configs(
     unit: &Unit,
     ctx: &Ctx<'_>,
     files: &[String],
-) -> invoke::Result<std::collections::BTreeSet<String>> {
+) -> invoke::Result<BTreeSet<String>> {
     let configs = inputs::configs::resolve(unit, ctx.root, files)
         .map_err(|why| invoke::unreadable(unit, &why))?;
     inputs::snapshot::check_configs(ctx.root, &configs)
@@ -176,12 +213,20 @@ fn observed_configs(
 }
 
 /// `Err` when a check's inputs changed while the tool ran. A fix changes them on purpose.
-fn unchanged(unit: &Unit, ctx: &Ctx<'_>, watch: &Watch) -> invoke::Result<()> {
+fn unchanged(unit: &Unit, ctx: &Ctx<'_>, watch: Watch) -> invoke::Result<()> {
     if ctx.mode != Mode::Check {
         return Ok(());
     }
-    let after = Snapshot::take(ctx.root, &watch.observed)
+    let after = Snapshot::take(ctx.root, watch.before.paths())
         .map_err(|why| invoke::error(&code::INPUT_CHANGED, format!("{}: {why}", unit.name)))?;
+    for (name, state) in watch.candidates {
+        if matches!(state.advance(&after, &name), Candidate::Gone) {
+            return Err(invoke::error(
+                &code::INPUT_CHANGED,
+                format!("{}: a native input candidate disappeared", unit.name),
+            ));
+        }
+    }
     let changed = after.changed_since(&watch.before);
     let Some(first) = changed.first() else {
         return Ok(());
