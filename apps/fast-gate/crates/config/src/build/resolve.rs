@@ -7,7 +7,7 @@ use crate::build::duration;
 use crate::de::Sourced;
 use crate::keys::project::{self, ProjectFile, RuleDef, TargetDef};
 use fast_gate_diag::{Diagnostic, Location, codes};
-use fast_gate_select::model::{DEFAULT_SET, Group};
+use fast_gate_select::model::{DEFAULT_SET, Group, Name};
 use fast_gate_select::{
     GroupEdges, Model, Pattern, Rule, RuleAction, RuleOrigin, Rung, SelectionKind, Target, Tier,
 };
@@ -120,6 +120,15 @@ fn location<T>(at: &Sourced<T>, faults: &mut Vec<Diagnostic>) -> Location {
     }
 }
 
+fn names(list: &[Sourced<String>], faults: &mut Vec<Diagnostic>) -> Vec<Name> {
+    list.iter()
+        .map(|n| Name {
+            name: n.value.clone(),
+            source: location(n, faults),
+        })
+        .collect()
+}
+
 fn patterns(globs: &[Sourced<String>], faults: &mut Vec<Diagnostic>) -> Vec<Pattern> {
     globs
         .iter()
@@ -170,8 +179,8 @@ fn explicit_rule(rule: &Sourced<RuleDef>, faults: &mut Vec<Diagnostic>) -> Optio
 fn group_of(group: &Sourced<project::GroupDef>, faults: &mut Vec<Diagnostic>) -> Option<Group> {
     let def = &group.value;
     let edges = match (&def.reaches, &def.selects) {
-        (Some(r), None) => GroupEdges::Reaches(r.clone()),
-        (None, Some(s)) => GroupEdges::Selects(s.clone()),
+        (Some(r), None) => GroupEdges::Reaches(names(r, faults)),
+        (None, Some(s)) => GroupEdges::Selects(names(s, faults)),
         (both, _) => {
             let cause = if both.is_some() {
                 "the group sets both `reaches` and `selects`; keep one"
@@ -236,9 +245,9 @@ fn target_of(
             project::Selection::OptIn => SelectionKind::OptIn,
         },
         tier: def.tier.map_or(default_tier, tier),
-        reaches: def.reaches.clone(),
+        reaches: names(&def.reaches, faults),
         reads: patterns(&def.reads, faults),
-        covered_by: def.covered_by.clone(),
+        covered_by: names(&def.covered_by, faults),
         description: def.description.clone(),
         source: location(target, faults),
     }

@@ -552,3 +552,28 @@ fn a_fault_in_an_included_rule_names_its_place_in_that_file() {
         ("FG2011", Path::new("part.toml"), Some("rule[0].paths"))
     );
 }
+
+#[test]
+fn a_name_keeps_the_file_that_wrote_it() {
+    // The target is in the project file; the extra JSON sets its `reaches` and `covered-by`.
+    let json = r#"{"target": {"t": {"reaches": ["u"], "covered-by": ["v"]}}}"#;
+    let s = Setup::new(
+        &[("fast-gate.toml", TARGET), ("fast-gate.extra.json", json)],
+        &[],
+    );
+    let l = s.load(&[], &[]).expect("loads");
+    let t = &l.config.model.targets["t"];
+    assert_eq!(t.source.file, Path::new("fast-gate.toml"));
+    for name in [&t.reaches[0], &t.covered_by[0]] {
+        assert_eq!(
+            name.source.file,
+            Path::new("fast-gate.extra.json"),
+            "{}",
+            name.name
+        );
+    }
+    assert_eq!(
+        t.reaches[0].source.key.as_deref(),
+        Some("target.t.reaches[0]")
+    );
+}

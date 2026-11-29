@@ -118,10 +118,10 @@ pub struct GroupDef {
     /// Targets or groups this group's changes reach, followed until nothing new is added.
     /// `@default` stands for every default target.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub reaches: Option<Vec<String>>,
+    pub reaches: Option<Vec<Sourced<String>>>,
     /// Targets this group selects directly; their own `reaches` are not followed.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selects: Option<Vec<String>>,
+    pub selects: Option<Vec<Sourced<String>>>,
     /// What the group stands for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -152,13 +152,13 @@ pub struct TargetDef {
     pub owns: Option<Sourced<Vec<Sourced<String>>>>,
     /// Targets or groups this target's own changes reach, followed until nothing new is added.
     #[serde(default)]
-    pub reaches: Vec<String>,
+    pub reaches: Vec<Sourced<String>>,
     /// Globs of paths that select this target whatever their owner, even when a rule ignores them.
     #[serde(default)]
     pub reads: Vec<Sourced<String>>,
     /// Targets that run this one's work too. When one of them is selected, this one is not run.
     #[serde(default)]
-    pub covered_by: Vec<String>,
+    pub covered_by: Vec<Sourced<String>>,
     /// What the target checks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,

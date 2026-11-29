@@ -3,7 +3,7 @@
 
 use fast_gate_config::{Find, LoadOptions, Loaded, Run};
 use fast_gate_diag::Diagnostic;
-use fast_gate_select::{GroupEdges, RuleAction, RuleOrigin, SelectionKind, Tier};
+use fast_gate_select::{GroupEdges, Name, RuleAction, RuleOrigin, SelectionKind, Tier};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -114,20 +114,24 @@ fn every_rule_and_pattern_knows_its_place() {
     assert_eq!(m.targets["platform-api"].reads[0].source.line, Some(46));
 }
 
+fn names(list: &[Name]) -> Vec<&str> {
+    list.iter().map(|n| n.name.as_str()).collect()
+}
+
 #[test]
 fn groups_and_targets_take_their_keys_and_defaults() {
     let m = sample().model;
-    assert_eq!(
-        m.groups["web-editor"].edges,
-        GroupEdges::Selects(vec!["web-frontend".into()])
-    );
+    let GroupEdges::Selects(selects) = &m.groups["web-editor"].edges else {
+        panic!("web-editor selects");
+    };
+    assert_eq!(names(selects), ["web-frontend"]);
     let api = &m.targets["platform-api"];
     assert_eq!(api.tier, Tier::Heavy);
-    assert_eq!(api.reaches, ["agent-protocol"]);
+    assert_eq!(names(&api.reaches), ["agent-protocol"]);
     assert_eq!(m.targets["agent-protocol"].tier, Tier::Fast);
     let frontend = &m.targets["web-frontend"];
     assert_eq!(frontend.selection, SelectionKind::Affected);
-    assert_eq!(frontend.covered_by, ["web-browser"]);
+    assert_eq!(names(&frontend.covered_by), ["web-browser"]);
     assert_eq!(m.targets["web-browser"].selection, SelectionKind::OptIn);
 }
 

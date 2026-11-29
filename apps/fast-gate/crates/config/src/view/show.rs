@@ -96,7 +96,8 @@ fn shadows(loaded: &Loaded, path: &[Step], winner: &Source) -> Vec<Shadow> {
         .collect()
 }
 
-/// Calls `f` on each leaf: a value that is not a table, and not a list of tables.
+/// Calls `f` on each leaf: a value that is not a table or a non-empty list. Each element of a
+/// list is its own leaf, because layers and includes can write the elements in different files.
 fn leaves(node: &Node, path: &mut Vec<Step>, f: &mut impl FnMut(&[Step], &Node)) {
     match &node.value {
         Value::Table(t) => {
@@ -106,7 +107,7 @@ fn leaves(node: &Node, path: &mut Vec<Step>, f: &mut impl FnMut(&[Step], &Node))
                 path.pop();
             }
         }
-        Value::Array(items) if !items.is_empty() && items.iter().all(|i| i.table().is_some()) => {
+        Value::Array(items) if !items.is_empty() => {
             for (i, item) in items.iter().enumerate() {
                 path.push(Step::Index(i));
                 leaves(item, path, f);
@@ -126,7 +127,7 @@ fn json_leaves(v: &Json, path: &mut Vec<Step>, f: &mut impl FnMut(&[Step], &Json
                 path.pop();
             }
         }
-        Json::Array(items) if !items.is_empty() && items.iter().all(Json::is_object) => {
+        Json::Array(items) if !items.is_empty() => {
             for (i, item) in items.iter().enumerate() {
                 path.push(Step::Index(i));
                 json_leaves(item, path, f);

@@ -21,12 +21,13 @@ fn every_value_set_in_the_sample_names_its_file_and_line() {
         assert_eq!(file, Path::new("fast-gate.toml"), "{}", row.key);
         assert!(*line > 1, "{}", row.key);
     }
-    let paths = rows
+    // Each element of a list is its own row, with its own place.
+    let except = rows
         .iter()
-        .find(|r| r.key == "rule[2].except")
+        .find(|r| r.key == "rule[2].except[0]")
         .expect("row");
-    assert_eq!(paths.value, serde_json::json!(["apps/**"]));
-    assert_eq!(paths.source.to_string(), "fast-gate.toml:24:10");
+    assert_eq!(except.value, serde_json::json!("apps/**"));
+    assert_eq!(except.source.to_string(), "fast-gate.toml:24:11");
 }
 
 #[test]
@@ -66,7 +67,14 @@ fn the_effective_view_adds_defaults_and_inherited_values() {
         "reads",
         "covered-by",
     ] {
-        get(&format!("target.web-browser.{key}"));
+        // A list with elements shows them one per row; an empty one shows as `[]`.
+        let key = format!("target.web-browser.{key}");
+        if !rows
+            .iter()
+            .any(|r| r.key == key || r.key.starts_with(&format!("{key}[")))
+        {
+            panic!("no {key}");
+        }
     }
 }
 
