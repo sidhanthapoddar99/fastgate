@@ -65,6 +65,8 @@ pub struct RuleRef {
 /// Why one target is in a plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
+    /// A native tool configuration file changed.
+    ToolConfig,
     /// The target's `reads` matched the path, whatever the path's owner.
     Reads { pattern: Pattern },
     /// The path's owner is the target, or reaches it. `via` is each `reaches` step after the owner,
@@ -182,6 +184,7 @@ pub struct Plan {
     pub run: Vec<Planned>,
     /// Selected targets that do not run, because a covering target runs.
     pub covered: Vec<Covered>,
+    pub(crate) fallback: Vec<Reason>,
     /// Every changed path, in the order given, with its fate.
     pub paths: Vec<PathTrace>,
     /// Every target and group a changed path reached, with the paths that reached it: each owner,

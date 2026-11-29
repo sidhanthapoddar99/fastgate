@@ -22,6 +22,6 @@ pub use model::{
 pub use plan::{
     Changes, Covered, Fate, Outcome, PathTrace, Place, Plan, Planned, Reason, RuleRef, Why,
 };
-pub use rung::for_rung;
-pub use select::{explain, full, select, trace};
+pub use rung::{for_rung, for_rung_with_configs};
+pub use select::{explain, full, select, select_checks, trace};
 pub use tree::check_tree;

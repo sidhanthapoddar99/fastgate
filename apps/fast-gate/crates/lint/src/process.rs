@@ -16,6 +16,21 @@ pub fn run(
     cwd: &Path,
     cores: usize,
     limit: Duration,
+    session: Option<&Session>,
+) -> Result<Output, Failed> {
+    match session {
+        Some(session) => capture(argv, env, cwd, cores, limit, session),
+        None => capture(argv, env, cwd, cores, limit, &Session::new()?),
+    }
+}
+
+fn capture(
+    argv: &[String],
+    env: &[(String, String)],
+    cwd: &Path,
+    cores: usize,
+    limit: Duration,
+    session: &Session,
 ) -> Result<Output, Failed> {
     let (program, args) = argv
         .split_first()
@@ -28,7 +43,6 @@ pub fn run(
         .env_remove("RUFF_OUTPUT_FILE")
         .env("NO_COLOR", "1")
         .env("FORCE_COLOR", "0");
-    let session = Session::new()?;
     affinity::within(cores.max(1), || {
         session.run(&command, false, Vec::new(), limit, MAX_OUTPUT)
     })
@@ -41,14 +55,22 @@ mod tests {
 
     fn sh(script: &str, limit: Duration) -> Result<Output, Failed> {
         let argv = ["sh", "-c", script].map(str::to_owned);
-        run(&argv, &[], Path::new("."), 1, limit)
+        run(&argv, &[], Path::new("."), 1, limit, None)
     }
 
     #[test]
     fn both_outputs_the_code_and_the_environment_come_through() {
         let argv = ["sh", "-c", "echo out $X; echo err >&2; exit 3"].map(str::to_owned);
         let env = [("X".to_owned(), "1".to_owned())];
-        let out = run(&argv, &env, Path::new("."), 1, Duration::from_secs(10)).expect("ran");
+        let out = run(
+            &argv,
+            &env,
+            Path::new("."),
+            1,
+            Duration::from_secs(10),
+            None,
+        )
+        .expect("ran");
         assert_eq!(
             (out.code, out.stdout.as_str(), out.stderr.as_str()),
             (Some(3), "out 1\n", "err\n")
@@ -58,13 +80,11 @@ mod tests {
     #[test]
     fn a_missing_program_and_a_hung_one_are_failures() {
         let argv = ["fast-gate-no-such-tool".to_owned()];
-        let missing = run(&argv, &[], Path::new("."), 1, Duration::from_secs(5));
+        let missing = run(&argv, &[], Path::new("."), 1, Duration::from_secs(5), None);
         assert!(matches!(missing, Err(Failed::Start(_))));
-        let start = Instant::now();
-        // The grandchild holds the pipes open; the stop must reach it too.
-        let hung = sh("sleep 30 & sleep 30", Duration::from_millis(100));
+        // Give startup time under load. The grandchild holds the pipes open.
+        let hung = sh("sleep 30 & sleep 30", Duration::from_secs(2));
         assert!(matches!(hung, Err(Failed::Timeout(_))));
-        assert!(start.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

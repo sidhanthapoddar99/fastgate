@@ -38,6 +38,7 @@ fast-gate-diag = { path = "crates/diag" }
 fast-gate-findings = { path = "crates/findings" }
 fast-gate-git = { path = "crates/git" }
 fast-gate-home = { path = "crates/home" }
+fast-gate-lint = { path = "crates/lint" }
 fast-gate-process = { path = "crates/process" }
 fast-gate-queue = { path = "crates/queue" }
 fast-gate-run = { path = "crates/run" }

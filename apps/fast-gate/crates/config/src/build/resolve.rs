@@ -30,6 +30,8 @@ pub struct Config {
     pub model: Model,
     /// What each target runs, by target name.
     pub runs: BTreeMap<String, Run>,
+    /// Native check runners, by target name.
+    pub checks: BTreeMap<String, super::checks::Check>,
     /// The steps targets share, by name.
     pub steps: BTreeMap<String, Step>,
 }
@@ -55,12 +57,20 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
         }
     }
     let mut runs = BTreeMap::new();
+    let mut checks = BTreeMap::new();
     for (name, target) in &file.target {
         check_name(name, target, "target", &mut faults);
         model.rules.extend(owns_rule(name, target, &mut faults));
         let t = target_of(target, tier, &mut faults);
         let heavy = t.tier == Tier::Heavy;
-        runs.extend(run_of(target, heavy, budget, &mut faults).map(|run| (name.clone(), run)));
+        if let Some(tool) = target.value.runner.tool() {
+            checks.extend(
+                super::checks::resolve(name, target, tool, &mut faults)
+                    .map(|check| (name.clone(), check)),
+            );
+        } else {
+            runs.extend(run_of(target, heavy, budget, &mut faults).map(|run| (name.clone(), run)));
+        }
         model.targets.insert(name.clone(), t);
     }
     super::runs::check_parts(&file.target, &mut faults);
@@ -75,6 +85,7 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
         fail_fast: file.defaults.fail_fast.value,
         model,
         runs,
+        checks,
         steps,
     })
 }
@@ -168,8 +179,7 @@ fn target_of(
         reaches: names(&def.reaches, faults),
         reads: patterns(&def.reads, faults),
         covered_by: names(&def.covered_by, faults),
-        // The `follows` key arrives with the lint and typecheck runners.
-        follows: Vec::new(),
+        follows: names(&def.follows, faults),
         description: def.description.clone(),
         source: location(target, faults),
     }

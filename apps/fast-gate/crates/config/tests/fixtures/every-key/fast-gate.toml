@@ -108,3 +108,15 @@ selection = "opt-in"
 [share]
 cpu = "50%"
 memory = "32GiB"
+
+[target.web-types]
+rung = "typecheck"
+runner = "tsc"
+root = "apps/web"
+paths = []
+launcher = ["bun", "run"]
+executable = "./node_modules/.bin/tsc"
+version = "7.0.2"
+project-file = "tsconfig.json"
+args = []
+follows = ["web-frontend"]

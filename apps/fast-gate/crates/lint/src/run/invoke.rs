@@ -5,7 +5,7 @@ use crate::finding::Place;
 use crate::parse::{self, Output, Report, Warnings};
 use crate::process::{self, Failed};
 use crate::result::InvocationExit;
-use crate::tool::{Argv, Exit, is_version, meaning, version_in};
+use crate::tool::{Argv, Exit, meaning, version_in};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 
@@ -13,12 +13,6 @@ pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
 /// The tool's version, which must be the one the unit pins.
 pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
-    if !is_version(&unit.version) {
-        return Err(error(
-            &code::TOOL_VERSION,
-            format!("{}: the configured tool version is invalid", unit.name),
-        ));
-    }
     let out = call(unit, ctx, &["--version".into()], &[])?;
 
     let found = match out.code {
@@ -58,8 +52,19 @@ pub fn call(
             .into(),
     );
     argv.extend(words.iter().cloned());
-    process::run(&argv, env, &unit.cwd(ctx.root), ctx.threads, ctx.limit)
-        .map_err(|f| failed(unit, f))
+    if let Some(check) = ctx.control.before_child {
+        let deadline = std::time::Instant::now().checked_add(ctx.limit);
+        check(deadline)?;
+    }
+    process::run(
+        &argv,
+        env,
+        &unit.cwd(ctx.root),
+        ctx.threads,
+        ctx.limit,
+        ctx.control.session,
+    )
+    .map_err(|f| failed(unit, f))
 }
 
 pub(super) struct Checked {

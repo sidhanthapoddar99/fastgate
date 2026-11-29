@@ -1,6 +1,6 @@
 //! Evidence from a check whose tool runs the entire unit once.
 
-use super::{Ctx, Watch, invoke};
+use super::{Ctx, Scope, Watch, invoke};
 use crate::finding::Place;
 use crate::inputs::{self, Paths};
 use crate::result::{Evidence, Invocation, UnitResult};
@@ -14,30 +14,22 @@ pub(super) fn run(
     argv: &Argv,
     paths: &Paths,
     watch: &Watch,
-    result: UnitResult,
-) -> UnitResult {
-    match checked(unit, ctx, argv, paths, watch, &result) {
-        Ok(evidence) => evidence.finish(),
-        Err(d) => result.not_run(*d),
-    }
-}
-
-fn checked(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    argv: &Argv,
-    paths: &Paths,
-    watch: &Watch,
+    scope: Scope<'_>,
     result: &UnitResult,
-) -> invoke::Result<Evidence> {
+) -> invoke::Result<Option<Evidence>> {
     match unit.tool {
-        Tool::Mypy => return super::mypy::run(unit, ctx, argv, paths, watch, result),
-        Tool::Tsc => return tsc(unit, ctx, argv, watch, result),
+        Tool::Mypy => return super::mypy::run(unit, ctx, argv, paths, watch, result).map(Some),
+        Tool::Tsc => return tsc(unit, ctx, argv, watch, result).map(Some),
         _ => {}
     }
-    let files = checked_files(unit, ctx, argv, paths)?;
+    let mut files = checked_files(unit, ctx, argv, paths)?;
+    files.retain(|file| scope.allows(file));
+    if files.is_empty() {
+        return Ok(None);
+    }
     watch.require(unit, ctx, &files)?;
     let given = match unit.tool.discovery() {
+        Discovery::Lists(_) if !scope.partial() && !paths.walks_for_globs() => paths.given.clone(),
         Discovery::Lists(_) => files
             .iter()
             .filter_map(|f| unit.from_root(f))
@@ -49,7 +41,7 @@ fn checked(
     if unit.tool == Tool::Ruff {
         verify_ruff(unit, ctx, &files, &report.report.sources)?;
     }
-    verified(unit, result, files, report, &[])
+    verified(unit, result, files, report, &[]).map(Some)
 }
 
 fn verify_ruff(

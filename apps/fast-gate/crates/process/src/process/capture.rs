@@ -36,16 +36,33 @@ pub struct Session {
     index: AtomicUsize,
 }
 
+enum Placement<'a> {
+    Independent,
+    Leased(Option<&'a Path>),
+}
+
 type InputWriter = JoinHandle<io::Result<()>>;
 
 static SLICES: Mutex<BTreeMap<String, PathBuf>> = Mutex::new(BTreeMap::new());
 
 impl Session {
     pub fn new() -> Result<Self, Failed> {
-        tree::with_parallel_children(Self::prepare).map_err(Failed::Start)?
+        tree::with_parallel_children(|| Self::prepare(Placement::Independent))
+            .map_err(Failed::Start)?
     }
 
-    fn prepare() -> Result<Self, Failed> {
+    /// Use a verified enclosing lease. A fallback lease keeps each capture in its tree.
+    pub fn under(
+        parent: Option<&Path>,
+        register: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<Self, Failed> {
+        let session = tree::with_parallel_children(|| Self::prepare(Placement::Leased(parent)))
+            .map_err(Failed::Start)??;
+        register(session.scratch.path()).map_err(Failed::Start)?;
+        Ok(session)
+    }
+
+    fn prepare(placement: Placement<'_>) -> Result<Self, Failed> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -58,11 +75,17 @@ impl Session {
         );
         owned::install().map_err(Failed::Start)?;
         let scratch = Scratch::for_capture(&id).map_err(|d| Failed::Start(d.cause))?;
-        let slice = if manager::available().is_ok() {
-            Some(owned::launching(|| open_slice(&id, &scratch))?)
-        } else {
-            guard::verify_no_swap().map_err(|d| Failed::Start(d.cause))?;
-            None
+        let slice = match placement {
+            Placement::Independent if manager::available().is_ok() => {
+                Some(owned::launching(|| open_slice(&id, &scratch, None))?)
+            }
+            Placement::Leased(Some(parent)) => Some(owned::launching(|| {
+                open_slice(&id, &scratch, Some(parent))
+            })?),
+            Placement::Independent | Placement::Leased(None) => {
+                guard::verify_no_swap().map_err(|d| Failed::Start(d.cause))?;
+                None
+            }
         };
         Ok(Self {
             scratch,
@@ -259,8 +282,12 @@ impl Drop for Session {
     }
 }
 
-fn open_slice(id: &str, scratch: &Scratch) -> Result<scope::RunSlice, Failed> {
-    let slice = scope::RunSlice::start(id, None, |name| {
+fn open_slice(
+    id: &str,
+    scratch: &Scratch,
+    parent: Option<&Path>,
+) -> Result<scope::RunSlice, Failed> {
+    let slice = scope::RunSlice::start(id, parent, |name| {
         scratch.record_slice(name).map_err(|d| d.cause)
     })
     .map_err(|failure| match failure {

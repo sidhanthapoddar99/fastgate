@@ -217,6 +217,7 @@ name = "fast-gate-config"
 version = "0.1.11"
 dependencies = [
  "fast-gate-diag",
+ "fast-gate-lint",
  "fast-gate-select",
  "globset",
  "jsonc-parser",

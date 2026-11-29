@@ -175,6 +175,10 @@ pub fn paths(unit: &Unit, root: &Path, project_files: &[String]) -> Result<Paths
     Ok(out)
 }
 
+pub(crate) fn validate_paths(unit: &Unit) -> Result<(), String> {
+    entries(unit, unit.tool.discovery()).map(drop)
+}
+
 fn entries(unit: &Unit, discovery: Discovery) -> Result<Vec<Entry>, String> {
     if discovery == Discovery::ProjectFile && !unit.paths.is_empty() {
         return Err(format!(

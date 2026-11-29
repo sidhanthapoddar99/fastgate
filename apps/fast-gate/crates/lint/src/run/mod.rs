@@ -7,15 +7,16 @@ mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
 use crate::result::UnitResult;
-use crate::tool::{Argv, Mode, Tool, refused_launcher, refused_unit_args};
+use crate::tool::{Argv, Mode, Tool};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
+use fast_gate_process::process::capture::Session;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// What every unit of one run shares.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     /// The project root, absolute.
     pub root: &'a Path,
@@ -29,18 +30,74 @@ pub struct Ctx<'a> {
     pub threads: usize,
     /// How long one tool process may run.
     pub limit: Duration,
+    pub control: Control<'a>,
+}
+
+pub type WorkCheck<'a> = &'a (dyn Fn(Option<Instant>) -> fast_gate_diag::Result<()> + Sync);
+
+/// Containment and the live machine check from an enclosing lease.
+#[derive(Default, Clone, Copy)]
+pub struct Control<'a> {
+    pub session: Option<&'a Session>,
+    pub before_child: Option<WorkCheck<'a>>,
+}
+
+/// A full unit or the Git paths eligible for a partial check.
+#[derive(Default, Debug, Clone, Copy)]
+pub enum Scope<'a> {
+    #[default]
+    Full,
+    Changed(&'a BTreeSet<String>),
+}
+
+impl Scope<'_> {
+    fn allows(&self, file: &str) -> bool {
+        match self {
+            Self::Full => true,
+            Self::Changed(paths) => paths.contains(file),
+        }
+    }
+
+    fn partial(&self) -> bool {
+        matches!(self, Self::Changed(_))
+    }
 }
 
 pub fn run(unit: &Unit, ctx: Ctx<'_>) -> UnitResult {
-    let start = Instant::now();
-    let mut result = match normalized(unit, ctx.root) {
-        Ok(unit) => run_timed(&unit, &ctx),
-        Err(why) => UnitResult::new(&unit.name, unit.tool.name()).not_run(Diagnostic::error(
+    scoped(unit, ctx, Scope::Full).unwrap_or_else(|| {
+        UnitResult::new(&unit.name, unit.tool.name()).not_run(Diagnostic::error(
             &code::NO_FILES,
-            format!("{}: {why}", unit.name),
-        )),
-    };
-    result.millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+            format!("{}: the full unit checked no files", unit.name),
+        ))
+    })
+}
+
+/// A partial unit can establish that none of the changed paths is eligible.
+pub(crate) fn scoped(unit: &Unit, ctx: Ctx<'_>, scope: Scope<'_>) -> Option<UnitResult> {
+    let start = Instant::now();
+    if let Some(fault) = unit.validate().into_iter().next() {
+        let code = if fault.key == "version" {
+            &code::TOOL_VERSION
+        } else {
+            &code::BAD_UNIT
+        };
+        return Some(
+            UnitResult::new(&unit.name, unit.tool.name()).not_run(Diagnostic::error(
+                code,
+                format!("{}: {}", unit.name, fault.reason),
+            )),
+        );
+    }
+    let mut result =
+        match normalized(unit, ctx.root) {
+            Ok(unit) => run_timed(&unit, &ctx, scope),
+            Err(why) => Some(UnitResult::new(&unit.name, unit.tool.name()).not_run(
+                Diagnostic::error(&code::NO_FILES, format!("{}: {why}", unit.name)),
+            )),
+        };
+    if let Some(result) = &mut result {
+        result.millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    }
     result
 }
 
@@ -54,36 +111,45 @@ fn normalized(unit: &Unit, root: &Path) -> Result<Unit, String> {
     Ok(unit)
 }
 
-fn run_timed(unit: &Unit, ctx: &Ctx<'_>) -> UnitResult {
-    let mut result = UnitResult::new(&unit.name, unit.tool.name());
-    let argv = match checked_args(unit, ctx) {
-        Ok(argv) => argv,
-        Err(d) => return result.not_run(*d),
-    };
-    let paths = match inputs::paths(unit, ctx.root, ctx.project_files) {
-        Ok(p) => p,
-        Err(why) => {
-            return result.not_run(Diagnostic::error(
-                &code::NO_FILES,
-                format!("{}: {why}", unit.name),
-            ));
+fn run_timed(unit: &Unit, ctx: &Ctx<'_>, scope: Scope<'_>) -> Option<UnitResult> {
+    let result = UnitResult::new(&unit.name, unit.tool.name());
+    match checked(unit, ctx, scope, &result) {
+        Ok(measured) => measured,
+        Err(d) => Some(result.clone().not_run(*d)),
+    }
+}
+
+fn checked(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    scope: Scope<'_>,
+    result: &UnitResult,
+) -> invoke::Result<Option<UnitResult>> {
+    let argv = checked_args(unit, ctx)?;
+    let paths = inputs::paths(unit, ctx.root, ctx.project_files)
+        .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
+    let watched = Watch::start(unit, ctx, &paths)?;
+    let scope = watched.scope(unit.tool, scope);
+    let mut result = result.clone();
+    let measured = match invoke::version(unit, ctx) {
+        Err(d) => Err(d),
+        Ok(version) => {
+            result.version = Some(version);
+            if unit.tool.formats() {
+                by_file::run(unit, ctx, &argv, &paths, scope, &result)
+            } else {
+                whole::run(unit, ctx, &argv, &paths, &watched, scope, &result)
+            }
         }
     };
-    let watched = match Watch::start(unit, ctx, &paths) {
-        Ok(watch) => watch,
-        Err(d) => return result.not_run(*d),
+    let checked = match measured {
+        Ok(evidence) => evidence.map(crate::result::Evidence::finish),
+        Err(d) => Some(result.clone().not_run(*d)),
     };
-    let version = match invoke::version(unit, ctx) {
-        Ok(v) => v,
-        Err(d) => return watched.verify(unit, ctx, &paths, result.not_run(*d)),
-    };
-    result.version = Some(version);
-    let result = if unit.tool.formats() {
-        by_file::run(unit, ctx, &argv, &paths, result)
-    } else {
-        whole::run(unit, ctx, &argv, &paths, &watched, result)
-    };
-    watched.verify(unit, ctx, &paths, result)
+    match unchanged(unit, ctx, &paths, watched) {
+        Ok(()) => Ok(checked),
+        Err(d) => Ok(Some(checked.unwrap_or(result).not_run(*d))),
+    }
 }
 
 fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
@@ -99,15 +165,6 @@ fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
         )
     })?;
     if let Some(file) = &unit.project_file {
-        if unit.tool != Tool::Tsc || file.is_empty() {
-            return Err(invoke::error(
-                &code::BAD_UNIT,
-                format!(
-                    "{}: project-file must name a TypeScript config file",
-                    unit.name
-                ),
-            ));
-        }
         let file = unit.cwd(ctx.root).join(file);
         let Some(file) = file.to_str() else {
             return Err(invoke::error(
@@ -117,23 +174,6 @@ fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
         };
         argv.head.extend(["--project".into(), file.to_owned()]);
     }
-    if let Some(why) = refused_unit_args(unit.tool, &unit.args)
-        .or_else(|| refused_launcher(unit.tool, &unit.launcher))
-        .or_else(|| {
-            unit.executable.as_deref().and_then(|path| {
-                (path.starts_with('-')
-                    || Path::new(path)
-                        .file_name()
-                        .is_none_or(|name| name != unit.tool.name()))
-                .then(|| "executable path must end with the tool name".into())
-            })
-        })
-    {
-        return Err(invoke::error(
-            &code::BAD_UNIT,
-            format!("{}: {why}", unit.name),
-        ));
-    }
     Ok(argv)
 }
 
@@ -142,6 +182,7 @@ struct Watch {
     before: Snapshot,
     namespaces: mypy::Namespaces,
     candidates: BTreeMap<String, Candidate>,
+    configs: BTreeSet<String>,
 }
 
 enum Candidate {
@@ -204,6 +245,7 @@ impl Watch {
             before,
             namespaces,
             candidates,
+            configs,
         })
     }
 
@@ -222,10 +264,15 @@ impl Watch {
         Ok(())
     }
 
-    fn verify(self, unit: &Unit, ctx: &Ctx<'_>, paths: &Paths, result: UnitResult) -> UnitResult {
-        match unchanged(unit, ctx, paths, self) {
-            Ok(()) => result,
-            Err(d) => result.not_run(*d),
+    fn scope<'a>(&self, tool: Tool, scope: Scope<'a>) -> Scope<'a> {
+        match scope {
+            Scope::Changed(paths)
+                if matches!(tool, Tool::Mypy | Tool::Tsc)
+                    || self.configs.iter().any(|file| paths.contains(file)) =>
+            {
+                Scope::Full
+            }
+            _ => scope,
         }
     }
 }

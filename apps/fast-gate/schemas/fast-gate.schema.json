@@ -252,6 +252,54 @@
           "$ref": "#/$defs/Runner",
           "description": "How the target runs."
         },
+        "root": {
+          "type": "string",
+          "description": "For a tool runner: the working folder relative to the project root."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a tool runner: files, directories or globs relative to its working folder.",
+          "default": []
+        },
+        "launcher": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a tool runner: wrapper words before fast-gate appends the tool.",
+          "default": []
+        },
+        "executable": {
+          "type": "string",
+          "description": "For a tool runner: path to the tool binary."
+        },
+        "version": {
+          "type": "string",
+          "description": "For a tool runner: the exact version the project accepts."
+        },
+        "project-file": {
+          "type": "string",
+          "description": "For tsc: the TypeScript project file, relative to the tool's working folder."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Extra options for tools that report per-file coverage.",
+          "default": []
+        },
+        "follows": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a check rung: test targets, groups or check units whose selection selects this unit.",
+          "default": []
+        },
         "parts": {
           "type": "array",
           "items": {
@@ -466,6 +514,26 @@
               "parts"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "runner": {
+                "enum": [
+                  "ruff",
+                  "oxlint",
+                  "oxfmt",
+                  "mypy",
+                  "tsc"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "version"
+            ]
+          }
         }
       ]
     },
@@ -481,6 +549,16 @@
     },
     "Runner": {
       "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ruff",
+            "oxlint",
+            "oxfmt",
+            "mypy",
+            "tsc"
+          ]
+        },
         {
           "type": "string",
           "const": "command",

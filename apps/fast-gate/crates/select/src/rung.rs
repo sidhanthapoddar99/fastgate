@@ -17,7 +17,17 @@ use fast_gate_diag::{Diagnostic, codes};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The plan of `rung` alone.
-pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_diag::Result<Plan> {
+pub fn for_rung(compiled: &Compiled, plan: Plan, rung: Rung) -> fast_gate_diag::Result<Plan> {
+    for_rung_with_configs(compiled, plan, rung, &BTreeMap::new())
+}
+
+/// Include the native config files that changed for each unit in this plan's triggers.
+pub fn for_rung_with_configs(
+    compiled: &Compiled,
+    mut plan: Plan,
+    rung: Rung,
+    configs: &BTreeMap<String, BTreeSet<String>>,
+) -> fast_gate_diag::Result<Plan> {
     let model = compiled.model();
     if rung == Rung::Test {
         for path in &mut plan.paths {
@@ -26,8 +36,8 @@ pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_di
         }
         return Ok(plan);
     }
-    let triggers = check_triggers(compiled, &mut plan, rung);
-    let wide = fallback(&plan);
+    let triggers = check_triggers(compiled, &mut plan, rung, configs);
+    let wide = &plan.fallback;
     let units = model.targets.iter().filter(|(_, t)| t.rung == rung);
     if !wide.is_empty()
         && !units
@@ -43,6 +53,10 @@ pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_di
     for (name, t) in units.filter(|(_, t)| t.selection != SelectionKind::OptIn) {
         let mut reasons = follows(&triggers, t.follows.iter().map(|f| f.name.as_str()));
         reasons.extend(reads(&plan, name));
+        reasons.extend(configs.get(name).into_iter().flatten().map(|path| Reason {
+            path: Some(path.clone()),
+            why: Why::ToolConfig,
+        }));
         if t.selection == SelectionKind::Default {
             reasons.extend(wide.iter().cloned());
         }
@@ -56,7 +70,7 @@ pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_di
         // Paths changed, but no unit of this rung follows what they reached: nothing to check, and
         // that passes.
         Outcome::Selected if run.is_empty() && covered.is_empty() => Outcome::AllIgnored,
-        Outcome::AllIgnored if !run.is_empty() => Outcome::Selected,
+        Outcome::AllIgnored | Outcome::NothingChanged if !run.is_empty() => Outcome::Selected,
         o => o,
     };
     Ok(Plan {
@@ -114,6 +128,7 @@ fn check_triggers(
     compiled: &Compiled,
     plan: &mut Plan,
     rung: Rung,
+    configs: &BTreeMap<String, BTreeSet<String>>,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let model = compiled.model();
     let mut triggers = plan.reached.clone();
@@ -134,6 +149,12 @@ fn check_triggers(
                 path.readers.push((name.to_owned(), pattern.clone()));
             }
         }
+    }
+    for (name, paths) in configs {
+        triggers
+            .entry(name.clone())
+            .or_default()
+            .extend(paths.iter().cloned());
     }
     propagate(model, &mut triggers);
     triggers
@@ -205,30 +226,4 @@ fn reads(plan: &Plan, unit: &str) -> Vec<Reason> {
             },
         })
         .collect()
-}
-
-/// The test plan's reasons for running every default target, when it is the full run or a
-/// fallback; none otherwise.
-fn fallback(plan: &Plan) -> Vec<Reason> {
-    if !matches!(
-        plan.outcome,
-        Outcome::FullRun | Outcome::Unowned | Outcome::NoTargetReached
-    ) {
-        return Vec::new();
-    }
-    let all = plan
-        .run
-        .iter()
-        .chain(plan.covered.iter().map(|c| &c.target));
-    let mut out: Vec<Reason> = Vec::new();
-    for r in all.flat_map(|p| &p.reasons) {
-        let wide = matches!(
-            r.why,
-            Why::FullRun | Why::Unowned | Why::OutsideRoot | Why::NoTargetReached { .. }
-        );
-        if wide && !out.contains(r) {
-            out.push(r.clone());
-        }
-    }
-    out
 }
