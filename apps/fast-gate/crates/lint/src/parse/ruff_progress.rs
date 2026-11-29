@@ -44,7 +44,7 @@ fn record(line: &str) -> Result<Record<'_>, &'static str> {
     match target {
         "ruff::diagnostics" => message
             .strip_prefix("Checking: ")
-            .filter(|path| !path.is_empty())
+            .filter(|path| path_value(path))
             .map(Record::File)
             .ok_or("invalid Ruff check record"),
         "ruff::commands::check" => {
@@ -66,14 +66,43 @@ fn debug(line: &str) -> Option<(&str, &str)> {
     let (header, message) = line.split_once("][DEBUG] ")?;
     let (date, rest) = header.strip_prefix('[')?.split_once("][")?;
     let (time, target) = rest.split_once("][")?;
-    if date.len() != 10
-        || time.len() != 8
-        || !date.bytes().all(|b| b.is_ascii_digit() || b == b'-')
-        || !time.bytes().all(|b| b.is_ascii_digit() || b == b':')
-    {
-        return None;
-    }
-    Some((target, message))
+    (valid_date(date) && valid_time(time)).then_some((target, message))
+}
+
+fn valid_date(date: &str) -> bool {
+    let fields: Vec<_> = date.split('-').collect();
+    let [year, month, day] = fields.as_slice() else {
+        return false;
+    };
+    let (Some(year), Some(month), Some(day)) = (digits(year, 4), digits(month, 2), digits(day, 2))
+    else {
+        return false;
+    };
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let limit = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    year > 0 && (1..=limit).contains(&day)
+}
+
+fn valid_time(time: &str) -> bool {
+    let fields: Vec<_> = time.split(':').collect();
+    let [hour, minute, second] = fields.as_slice() else {
+        return false;
+    };
+    digits(hour, 2).is_some_and(|n| n < 24)
+        && digits(minute, 2).is_some_and(|n| n < 60)
+        && digits(second, 2).is_some_and(|n| n < 60)
+}
+
+fn digits(text: &str, width: usize) -> Option<u32> {
+    (text.len() == width && text.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
 }
 
 fn summary(message: &str) -> Option<usize> {
@@ -93,22 +122,128 @@ fn duration(value: &str) -> bool {
 }
 
 fn progress(target: &str, message: &str) -> bool {
-    if target == "ruff_workspace::pyproject" {
-        return message
-            .strip_prefix("Detected minimum supported `requires-python` version: ")
-            .is_some_and(crate::tool::is_version)
-            || message.starts_with("No `target-version` found in `");
+    match target {
+        "ruff::resolve" => resolve_note(message),
+        "ruff_workspace::pyproject" => config_note(message),
+        "ruff_workspace::resolver" => walker_note(message),
+        "ignore::gitignore" => message
+            .strip_prefix("opened gitignore file: ")
+            .is_some_and(path_value),
+        "ignore::walk" => ignore_note(message).is_some(),
+        _ => false,
     }
-    let prefixes: &[&str] = match target {
-        "ruff::resolve" => &["Using configuration file", "Using defaults"],
-        "ignore::gitignore" => &["opened gitignore file: "],
-        "ignore::walk" => &["ignoring "],
-        "ruff_workspace::resolver" => {
-            &["Included path via ", "Excluded path via ", "Ignoring path"]
-        }
-        _ => &[],
+}
+
+fn resolve_note(message: &str) -> bool {
+    matches!(
+        message,
+        "Using Ruff default settings" | "Isolated mode, not reading any pyproject.toml"
+    ) || [
+        "Using configuration file (via parent) at: ",
+        "Using configuration file (via cwd) at: ",
+        "Using user-specified configuration file at: ",
+    ]
+    .iter()
+    .any(|prefix| message.strip_prefix(prefix).is_some_and(path_value))
+        || message
+            .strip_prefix(
+                "Derived `target-version` from found `requires-python`: PythonVersion { major: ",
+            )
+            .and_then(|rest| rest.strip_suffix(" }"))
+            .and_then(|rest| rest.split_once(", minor: "))
+            .is_some_and(|(major, minor)| {
+                major.parse::<u8>().is_ok() && minor.parse::<u8>().is_ok()
+            })
+}
+
+fn config_note(message: &str) -> bool {
+    message
+        .strip_prefix("Detected minimum supported `requires-python` version: ")
+        .and_then(|v| v.split_once('.'))
+        .is_some_and(|(major, minor)| major.parse::<u32>().is_ok() && minor.parse::<u32>().is_ok())
+        || message
+            .strip_prefix("No `target-version` found in `")
+            .and_then(|path| path.strip_suffix('`'))
+            .is_some_and(path_value)
+}
+
+fn walker_note(message: &str) -> bool {
+    [
+        "Included path via `include`: ",
+        "Included path via `extend-include`: ",
+        "Ignored path via `exclude`: ",
+        "Ignored path via `extend-exclude`: ",
+        "Ignored path due to error in parsing: ",
+    ]
+    .iter()
+    .any(|prefix| {
+        message
+            .strip_prefix(prefix)
+            .and_then(quoted)
+            .is_some_and(|(path, rest)| path_value(&path) && rest.is_empty())
+    })
+}
+
+fn ignore_note(message: &str) -> Option<()> {
+    if let Some(size) = message
+        .strip_prefix("ignoring ")
+        .and_then(|rest| rest.strip_suffix(" bytes"))
+        && let Some((path, bytes)) = size.rsplit_once(": ")
+        && path_value(path)
+        && bytes.bytes().all(|b| b.is_ascii_digit())
+        && bytes.parse::<u64>().is_ok()
+    {
+        return Some(());
+    }
+    let (path, reason, whitelist) = if let Some(rest) = message.strip_prefix("ignoring ") {
+        let (path, reason) = rest.rsplit_once(": Ignore(IgnoreMatch(")?;
+        (path, reason, "false")
+    } else {
+        let rest = message.strip_prefix("whitelisting ")?;
+        let (path, reason) = rest.rsplit_once(": Whitelist(IgnoreMatch(")?;
+        (path, reason, "true")
     };
-    prefixes.iter().any(|prefix| message.starts_with(prefix))
+    let reason = reason.strip_suffix("))")?;
+    if !path_value(path) {
+        return None;
+    }
+    if reason == "Hidden" && whitelist == "false" {
+        return Some(());
+    }
+    gitignore_note(reason, whitelist)
+}
+
+fn gitignore_note(reason: &str, expected_whitelist: &str) -> Option<()> {
+    let from = reason.strip_prefix("Gitignore(Glob { from: ")?;
+    let rest = if let Some(rest) = from.strip_prefix("None") {
+        rest
+    } else {
+        let (path, rest) = quoted(from.strip_prefix("Some(")?)?;
+        if !path_value(&path) {
+            return None;
+        }
+        rest.strip_prefix(')')?
+    };
+    let (_, rest) = quoted(rest.strip_prefix(", original: ")?)?;
+    let (_, rest) = quoted(rest.strip_prefix(", actual: ")?)?;
+    let (whitelist, directory) = rest
+        .strip_prefix(", is_whitelist: ")?
+        .strip_suffix(" })")?
+        .split_once(", is_only_dir: ")?;
+    (whitelist == expected_whitelist && matches!(directory, "true" | "false")).then_some(())
+}
+
+fn quoted(value: &str) -> Option<(String, &str)> {
+    if !value.starts_with('"') {
+        return None;
+    }
+    let mut json = serde_json::Deserializer::from_str(value).into_iter::<String>();
+    let path = json.next()?.ok()?;
+    Some((path, &value[json.byte_offset()..]))
+}
+
+fn path_value(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control)
 }
 
 #[cfg(test)]

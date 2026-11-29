@@ -9,9 +9,11 @@ pub(super) struct Inventory {
 
 mod phase;
 use phase::{Phase, Record};
+use std::collections::BTreeSet;
 
 pub(super) fn read(stderr: &str, findings: usize, exit: i32) -> Result<Inventory, String> {
     let mut inventory = Inventory::default();
+    let mut modules_seen = BTreeSet::new();
     let mut phase = Phase::Reading;
     for line in stderr.lines().filter(|line| !line.is_empty()) {
         let words = line
@@ -21,14 +23,18 @@ pub(super) fn read(stderr: &str, findings: usize, exit: i32) -> Result<Inventory
         phase = phase.advance(record, exit == 2 && findings > 0)?;
         match record {
             Record::Summary(modules, errors) => {
-                if errors != findings || (exit != 2 && modules < inventory.sources.len()) {
+                if errors != findings || (exit != 2 && modules != modules_seen.len()) {
                     return Err(
                         "mypy’s build summary disagrees with its inventory or findings".into(),
                     );
                 }
             }
-            Record::Source(source_record) => inventory.sources.push(source(source_record)?),
-            Record::Progress => read_progress(words, &mut inventory)?,
+            Record::Source(source_record) => {
+                let (path, module) = source(source_record)?;
+                inventory.sources.push(path);
+                modules_seen.insert(module);
+            }
+            Record::Progress => read_progress(words, &mut inventory, &mut modules_seen)?,
             Record::Graph(_) | Record::Stopped => {}
         }
     }
@@ -38,10 +44,15 @@ pub(super) fn read(stderr: &str, findings: usize, exit: i32) -> Result<Inventory
     Ok(inventory)
 }
 
-fn read_progress(words: &str, inventory: &mut Inventory) -> Result<(), &'static str> {
+fn read_progress(
+    words: &str,
+    inventory: &mut Inventory,
+    modules_seen: &mut BTreeSet<String>,
+) -> Result<(), &'static str> {
     if let Some(record) = words.strip_prefix("Parsing ") {
-        let path = module_path(record).ok_or("invalid mypy parsing record")?;
+        let (path, module) = module_path(record).ok_or("invalid mypy parsing record")?;
         inventory.imports.push(path.to_owned());
+        modules_seen.insert(module.to_owned());
     } else if !progress(words) {
         return Err("an unknown mypy progress record");
     }
@@ -91,9 +102,10 @@ fn other_progress(words: &str) -> bool {
             .is_some_and(|count| count.parse::<usize>().is_ok())
 }
 
-fn module_path(record: &str) -> Option<&str> {
+fn module_path(record: &str) -> Option<(&str, &str)> {
     let (path, name) = record.rsplit_once(" (")?;
-    (!path.is_empty() && name.strip_suffix(')').is_some_and(module)).then_some(path)
+    let name = name.strip_suffix(')')?;
+    (!path.is_empty() && module(name)).then_some((path, name))
 }
 
 fn scheduling(record: &str) -> bool {
@@ -144,11 +156,11 @@ fn summary_counts(summary: &str) -> Option<(usize, usize)> {
     ))
 }
 
-fn source(record: &str) -> Result<String, String> {
+fn source(record: &str) -> Result<(String, String), String> {
     source_record(record).ok_or_else(|| "an invalid mypy source record".into())
 }
 
-fn source_record(record: &str) -> Option<String> {
+fn source_record(record: &str) -> Option<(String, String)> {
     let (path, rest) = python_string(record.strip_prefix("BuildSource(path=")?)?;
     let (name, rest) = python_string(rest.strip_prefix(", module=")?)?;
     if path.is_empty() || !module(&name) {
@@ -160,7 +172,7 @@ fn source_record(record: &str) -> Option<String> {
         Some(rest) => rest,
         None => python_string(base)?.1,
     };
-    matches!(rest, ", followed=False)" | ", followed=True)").then_some(path)
+    matches!(rest, ", followed=False)" | ", followed=True)").then_some((path, name))
 }
 
 fn python_string(literal: &str) -> Option<(String, &str)> {

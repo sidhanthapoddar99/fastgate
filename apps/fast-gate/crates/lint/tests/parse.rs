@@ -135,7 +135,7 @@ fn malformed_report_errors_keep_secrets_out_of_the_cause() {
 fn a_mypy_build_summary_must_count_every_message() {
     let source = "LOG:  Found source:           BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\n";
     let clean = format!(
-        "{source}LOG:  Found 2 SCCs; largest has 53 nodes\nLOG:  Build finished in 0.1 seconds with 54 modules, and 0 errors\n"
+        "{source}LOG:  Found 1 SCCs; largest has 1 nodes\nLOG:  Build finished in 0.1 seconds with 1 modules, and 0 errors\n"
     );
     assert_eq!(
         read(Tool::Mypy, Mode::Check, &out(0, "", &clean), place())
@@ -240,5 +240,55 @@ fn mypy_graph_receipt_freezes_roots_and_agrees_with_the_summary() {
         ),
     ] {
         assert!(read(Tool::Mypy, Mode::Check, &out(0, "", &text), place()).is_err());
+    }
+}
+
+#[test]
+fn mypy_completion_counts_distinct_roots_and_parsed_imports() {
+    let inventory = "LOG:  Found source: BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\nLOG:  Parsing a.py (a)\nLOG:  Parsing helper.py (helper)\n";
+    let summary = "LOG:  Build finished in 0.001 seconds with 2 modules, and 0 errors\n";
+    let valid = out(0, "", &format!("{inventory}{summary}"));
+    assert!(read(Tool::Mypy, Mode::Check, &valid, place()).is_ok());
+    for count in [1, 3] {
+        let invalid = out(
+            0,
+            "",
+            &format!(
+                "{inventory}{}",
+                summary.replace("2 modules", &format!("{count} modules"))
+            ),
+        );
+        assert!(read(Tool::Mypy, Mode::Check, &invalid, place()).is_err());
+    }
+}
+
+#[test]
+fn ruff_progress_requires_a_real_timestamp_and_a_complete_message_shape() {
+    let files = "[2026-11-29][16:20:00][ruff::diagnostics][DEBUG] Checking: a.py\n[2026-11-29][16:20:00][ruff::commands::check][DEBUG] Checked 1 files in: 1ms\n";
+    let known = "[2026-11-29][16:20:00][ruff::resolve][DEBUG] Using configuration file (via cwd) at: /p/ruff.toml";
+    assert!(
+        read(
+            Tool::Ruff,
+            Mode::Check,
+            &out(0, "[]", &format!("{known}\n{files}")),
+            place()
+        )
+        .is_ok()
+    );
+    for note in [
+        known.replace("2026-11-29", "2026-02-30"),
+        known.replace("16:20:00", "99:99:99"),
+        known.replace("(via cwd) at: /p/ruff.toml", "arbitrary text"),
+        known.replace(" (via cwd) at: /p/ruff.toml", ""),
+    ] {
+        assert!(
+            read(
+                Tool::Ruff,
+                Mode::Check,
+                &out(0, "[]", &format!("{note}\n{files}")),
+                place()
+            )
+            .is_err()
+        );
     }
 }
