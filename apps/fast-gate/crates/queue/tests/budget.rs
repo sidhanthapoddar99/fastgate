@@ -93,3 +93,49 @@ fn a_lowered_estimate_waits_for_an_edit_in_the_lane_to_end() {
         .expect_err("nothing starts beside it");
     assert!(d.cause.contains("runs alone"), "{}", d.cause);
 }
+
+#[test]
+fn a_live_lease_that_needs_what_this_version_does_not_know_holds_every_waiter() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path(), 0);
+    let _later = q
+        .admit(request("later", Class::Suite, GIB), Wait::No, &mut |_| {})
+        .expect("a run a later version will have written");
+    let path = q.store.root().join("leases/later.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("JSON");
+    doc["needs"] = serde_json::json!(["from-the-future"]);
+    // In place: the run's lock stays on the file.
+    std::fs::write(&path, serde_json::to_vec(&doc).expect("JSON")).expect("rewrite");
+    let d = q
+        .admit(request("now", Class::Suite, GIB), Wait::No, &mut |_| {})
+        .expect_err("this version cannot keep a rule it does not know");
+    assert_eq!(
+        d.code.id,
+        fast_gate_diag::codes::queue::WOULD_WAIT.id,
+        "{}",
+        d.cause
+    );
+    let snap = q.snapshot().expect("the queue");
+    assert!(
+        snap.damaged
+            .iter()
+            .any(|x| x.why.contains("from-the-future")),
+        "{:?}",
+        snap.damaged
+    );
+}
+
+#[test]
+fn a_run_alone_lease_names_the_need_its_readers_must_know() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path(), 0);
+    let _big = q
+        .admit(lowered(&q, "big"), Wait::No, &mut |_| {})
+        .expect("alone");
+    let doc: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(q.store.root().join("leases/big.json")).expect("read"),
+    )
+    .expect("JSON");
+    assert_eq!(doc["needs"], serde_json::json!(["alone"]));
+}

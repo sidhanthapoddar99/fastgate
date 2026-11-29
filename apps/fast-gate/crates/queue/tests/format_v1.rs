@@ -59,6 +59,7 @@ fn lease() -> Lease {
             bounds: vec![PathBuf::from("/sys/fs/cgroup/user.slice/capped.slice")],
             asked_at_ms: 1_000,
             seq: 0,
+            needs: Vec::new(),
         },
         grant: Grant {
             threads: 6,

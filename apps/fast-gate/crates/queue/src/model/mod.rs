@@ -8,8 +8,8 @@ pub use fast_gate_config::Amount;
 pub use ids::RunId;
 pub use limits::{Budget, Limits};
 pub use record::{
-    Ask, Cap, Class, FORMAT, Grant, Kept, Lease, LockMode, POOL_PREFIX, Priority, Slot, Ticket,
-    Who, connection_pool,
+    ALONE, Ask, Cap, Class, FORMAT, Grant, KNOWN_NEEDS, Kept, Lease, LockMode, POOL_PREFIX,
+    Priority, Slot, Ticket, Who, connection_pool,
 };
 
 use std::time::{SystemTime, UNIX_EPOCH};

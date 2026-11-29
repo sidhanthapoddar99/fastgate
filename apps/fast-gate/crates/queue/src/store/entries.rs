@@ -188,20 +188,29 @@ fn damaged(path: &Path, lease: bool, d: &Diagnostic) -> Damaged {
     }
 }
 
-/// The format a record states.
+/// The format a record states, and the features it needs its readers to know.
 pub(crate) trait Format {
     fn format(&self) -> u32;
+    fn needs(&self) -> &[String];
 }
 
 impl Format for Ticket {
     fn format(&self) -> u32 {
         self.format
     }
+
+    fn needs(&self) -> &[String] {
+        &self.needs
+    }
 }
 
 impl Format for Lease {
     fn format(&self) -> u32 {
         self.ticket.format
+    }
+
+    fn needs(&self) -> &[String] {
+        &self.ticket.needs
     }
 }
 
@@ -240,6 +249,12 @@ pub(crate) fn read_entry<T: DeserializeOwned + Format + Named>(
         return Err(unreadable(format!(
             "it is in format {}, and this fast-gate reads format {FORMAT}",
             record.format()
+        )));
+    }
+    let known = crate::model::KNOWN_NEEDS;
+    if let Some(need) = record.needs().iter().find(|n| !known.contains(&n.as_str())) {
+        return Err(unreadable(format!(
+            "it needs `{need}`, which this fast-gate does not know, so it cannot plan with it"
         )));
     }
     let stem = path
@@ -319,6 +334,7 @@ mod tests {
                 bounds: Vec::new(),
                 asked_at_ms: 0,
                 seq: 0,
+                needs: Vec::new(),
             },
             grant: Grant {
                 threads,

@@ -49,6 +49,7 @@ fn ticket(
         bounds: Vec::new(),
         asked_at_ms: at,
         seq: 0,
+        needs: Vec::new(),
     }
 }
 

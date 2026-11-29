@@ -13,6 +13,15 @@ use std::path::PathBuf;
 /// The format every record in `queue/v1/` is written in.
 pub const FORMAT: u32 = 1;
 
+/// The features of format 1 a record may need its readers to know, beyond the format itself. A
+/// writer lists each one its record uses in `needs`; a reader that finds one it does not know reads
+/// the record as damaged, which holds every waiter, rather than plan without it. So a later version
+/// that adds a rule every admitter must keep can share the queue with this one safely.
+pub const KNOWN_NEEDS: &[&str] = &[ALONE];
+
+/// The run runs alone: nothing starts beside it.
+pub const ALONE: &str = "alone";
+
 /// What kind of run asks: the edit loop goes ahead of a suite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", from = "String")]
@@ -197,6 +206,9 @@ pub struct Ticket {
     /// asked in one millisecond go in the order they arrived. `0` from a writer that did not count.
     #[serde(default)]
     pub seq: u64,
+    /// The features its readers must know to plan with it, from [`KNOWN_NEEDS`] for this version.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
 }
 
 impl Ticket {

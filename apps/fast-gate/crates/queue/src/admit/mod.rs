@@ -165,6 +165,9 @@ impl Queue {
         let mut file: Option<TicketFile> = None;
         let admission = self.store.admission()?;
         self.register(&admission, &own.run)?;
+        if own.ask.alone {
+            own.needs.push(model::ALONE.to_owned());
+        }
         // The run arrives now, under the lock, in the order every run arrives in.
         own.seq = self.store.next_seq(&admission)?;
         own.asked_at_ms = now_ms();
@@ -285,6 +288,7 @@ impl Queue {
             bounds: self.bounds()?,
             asked_at_ms: now_ms(),
             seq: 0,
+            needs: Vec::new(),
         };
         match never_starts(too_wide, &budget, &machine, &ticket)? {
             Some(why) => Err(Box::new(
