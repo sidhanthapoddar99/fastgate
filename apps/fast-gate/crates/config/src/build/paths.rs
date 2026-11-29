@@ -79,18 +79,6 @@ impl<'a> Paths<'a> {
             .ok_or_else(|| "this runner needs a nonempty UTF-8 path".into())
     }
 
-    pub fn default_manifest(&self, different_cwd: bool) -> Option<String> {
-        if different_cwd {
-            self.root
-                .join("Cargo.toml")
-                .into_os_string()
-                .into_string()
-                .ok()
-        } else {
-            Some("Cargo.toml".into())
-        }
-    }
-
     pub fn glob(&self, key: &Sourced<String>) -> Result<String, String> {
         expand(&self.root, self.home, &key.value)?;
         let parts: Vec<_> = key.value.split('/').collect();

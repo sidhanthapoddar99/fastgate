@@ -178,3 +178,32 @@ fn a_step_output_can_name_a_sibling_folder_relative_to_the_project() {
         format!("{}/generated/*", p.project.path().display())
     );
 }
+
+#[test]
+fn the_default_manifest_resolves_links_using_the_same_boundary_as_an_explicit_manifest() {
+    let external = tempfile::tempdir().expect("outside project");
+    let manifest = external.path().join("Cargo.toml");
+    std::fs::write(&manifest, "[workspace]\n").expect("external manifest");
+    let target = "[target.t]\nrunner = \"nextest\"\n";
+    let p = Setup::new(&[("fast-gate.toml", target)], &[]);
+    let root = p.project.path();
+    symlink(&manifest, root.join("Cargo.toml")).expect("outward default link");
+
+    let errors = p.load(&[], &[]).expect_err("unapproved external manifest");
+    assert!(errors.iter().any(|d| {
+        d.cause.contains("outside the project")
+            && d.location.as_ref().and_then(|loc| loc.key.as_deref()) == Some("target.t.manifest")
+    }));
+
+    let declaration = format!(
+        "{target}\n[external.workspace]\nroot = {:?}\ntargets = [\"t\"]\n",
+        external.path().to_str().unwrap()
+    );
+    std::fs::write(root.join("fast-gate.toml"), declaration).expect("declared manifest root");
+    let loaded = p.load(&[], &[]).expect("approved external manifest");
+    let RunKind::Nextest(settings) = &loaded.config.runs["t"].kind else {
+        panic!("expected nextest");
+    };
+    assert_eq!(settings.manifest, manifest.to_str().unwrap());
+    assert_eq!(settings.manifest_declared, root.join("Cargo.toml"));
+}

@@ -223,19 +223,14 @@ fn nextest_kind(
 ) -> Option<RunKind> {
     let def = &target.value;
     let strings = |list: &[Sourced<String>]| list.iter().map(|s| s.value.clone()).collect();
-    let manifest = match &def.manifest {
-        Some(key) => resolved(key, paths.runner_path(key, different_cwd), faults)?,
-        None => paths.default_manifest(different_cwd).or_else(|| {
-            faults.push(
-                target.diagnostic(&codes::config::BAD_VALUE, "the manifest path is not UTF-8"),
-            );
-            None
-        })?,
+    let default = Sourced {
+        value: "Cargo.toml".into(),
+        key: format!("{}.manifest", target.key),
+        source: target.source.clone(),
     };
-    let manifest_declared = match &def.manifest {
-        Some(key) => resolved(key, paths.written(key), faults)?,
-        None => PathBuf::from("Cargo.toml"),
-    };
+    let key = def.manifest.as_ref().unwrap_or(&default);
+    let manifest = resolved(key, paths.runner_path(key, different_cwd), faults)?;
+    let manifest_declared = resolved(key, paths.written(key), faults)?;
     let target_dir = def
         .target_dir
         .as_ref()
