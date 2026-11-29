@@ -176,10 +176,10 @@ fn watch_exit(child: Child, slot: Slot, tx: Sender<Msg>) {
                 Ok(mut s) => s.take(),
                 Err(poisoned) => poisoned.into_inner().take(),
             };
-            if let Some(e) = taken {
-                if let Err(why) = super::owned::reap(e.child) {
-                    eprintln!("fast-gate: {why}");
-                }
+            if let Some(e) = taken
+                && let Err(why) = super::owned::reap(e.child)
+            {
+                eprintln!("fast-gate: {why}");
             }
         }
     });

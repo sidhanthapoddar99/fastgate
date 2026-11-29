@@ -1,7 +1,7 @@
 use super::*;
 
 #[cfg(test)]
-mod tests {
+mod stat_tests {
     use super::*;
 
     pub(super) fn stat(prefix: &str) -> String {
@@ -53,7 +53,7 @@ mod thread_tests {
         let d = tempfile::tempdir().expect("temp");
         std::fs::write(
             d.path().join("stat"),
-            super::tests::stat(&format!("9 (w) {leader} 1 9")),
+            super::stat_tests::stat(&format!("9 (w) {leader} 1 9")),
         )
         .expect("write");
         for (i, state) in threads.iter().enumerate() {
@@ -61,7 +61,7 @@ mod thread_tests {
             std::fs::create_dir_all(&t).expect("mkdir");
             std::fs::write(
                 t.join("stat"),
-                super::tests::stat(&format!("9 (w) {state} 1 9")),
+                super::stat_tests::stat(&format!("9 (w) {state} 1 9")),
             )
             .expect("write");
         }

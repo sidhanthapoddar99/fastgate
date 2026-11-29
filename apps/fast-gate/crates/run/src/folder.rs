@@ -158,10 +158,10 @@ impl Folder {
         if st.st_nlink != 1 {
             return refuse("has another name too, so it may be a file from elsewhere");
         }
-        if let Some(since) = since {
-            if stamp(st).is_none_or(|t| t < self.created.max(since)) {
-                return refuse("was written before the child that should have written it started");
-            }
+        if let Some(since) = since
+            && stamp(st).is_none_or(|t| t < self.created.max(since))
+        {
+            return refuse("was written before the child that should have written it started");
         }
         Ok(())
     }
