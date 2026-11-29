@@ -25,11 +25,6 @@ pub fn is_secret_name(name: &str) -> bool {
     SECRET_WORDS.iter().any(|w| upper.contains(w)) || upper.ends_with("_KEY")
 }
 
-/// The first URL password in text, for callers showing a single value.
-pub fn url_password(value: &str) -> Option<&str> {
-    url_passwords(value).next()
-}
-
 /// The userinfo password in every URL within an environment value, filter or argument.
 pub fn url_passwords(value: &str) -> impl Iterator<Item = &str> {
     url_password_ranges(value).map(|span| &value[span])
@@ -135,10 +130,10 @@ mod tests {
         assert!(is_secret_name("AWS_ACCESS_KEY"));
         assert!(!is_secret_name("HOME"));
         assert_eq!(
-            url_password("postgres://app:s3cret@db:5432/x"),
-            Some("s3cret")
+            url_passwords("postgres://app:s3cret@db:5432/x").collect::<Vec<_>>(),
+            ["s3cret"]
         );
-        assert_eq!(url_password("https://example.com/a@b"), None);
-        assert_eq!(url_password("https://user@example.com"), None);
+        assert_eq!(url_passwords("https://example.com/a@b").next(), None);
+        assert_eq!(url_passwords("https://user@example.com").next(), None);
     }
 }
