@@ -67,7 +67,8 @@ pub(super) fn writes<'t>(node: Node<'t>, lang: Lang, src: &[u8], out: &mut Vec<W
 /// Whether `o` puts back what `w` changed: the same key written in a teardown, or later in the
 /// same function with a removal or a value that is not a literal, such as a saved one.
 fn restores(o: &Write<'_>, w: &Write<'_>) -> bool {
-    let same_key = o.key == w.key || o.key == ALL || w.key == ALL;
+    // A key held in a variable, as in a loop over saved names, may be any key.
+    let same_key = o.key == w.key || o.key == ALL || w.key == ALL || held_in_variable(&o.key);
     let later = o.node.start_byte() > w.node.start_byte();
     same_key && (o.teardown || (later && !o.literal && o.function == w.function))
 }
@@ -92,6 +93,13 @@ pub(super) fn unrestored<'t>(writes: &[Write<'t>]) -> Vec<Hit<'t>> {
             node: w.node,
         })
         .collect()
+}
+
+/// Whether a key is a variable's name rather than the key itself: `name` in
+/// `process.env[name]`, where a constant such as `WRITE_VARIABLE` names one key.
+fn held_in_variable(key: &str) -> bool {
+    key.starts_with(|c: char| c.is_ascii_lowercase())
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 fn key_of(node: Node<'_>, src: &[u8]) -> String {

@@ -62,7 +62,13 @@ pub struct Share {
 pub use path::Spot;
 
 /// Every use of shared state in `scopes`, the parts of the file that are test code.
-pub fn find(lang: Lang, src: &[u8], scopes: &[Node<'_>], tests: &[Test<'_>]) -> Vec<Share> {
+pub fn find(
+    lang: Lang,
+    path: &str,
+    src: &[u8],
+    scopes: &[Node<'_>],
+    tests: &[Test<'_>],
+) -> Vec<Share> {
     let mut hits = Vec::new();
     for scope in scopes {
         walk(*scope, lang, src, &mut hits);
@@ -71,7 +77,10 @@ pub fn find(lang: Lang, src: &[u8], scopes: &[Node<'_>], tests: &[Test<'_>]) -> 
     for scope in scopes {
         env::writes(*scope, lang, src, &mut writes);
     }
-    hits.extend(env::unrestored(&writes));
+    // A helper run as its own process changes only that process's environment.
+    if !runs_as_script(lang, path, src) {
+        hits.extend(env::unrestored(&writes));
+    }
     hits.into_iter().map(|h| place(h, lang, tests)).collect()
 }
 
@@ -101,6 +110,18 @@ fn place(hit: Hit<'_>, lang: Lang, tests: &[Test<'_>]) -> Share {
         row: at.row,
         test_rows: test.map(|t| (t.head_row, t.body.start_position().row)),
     }
+}
+
+/// Whether a helper, not a test file, runs as a program of its own: a Python `__main__` guard,
+/// or JavaScript that reads its command line or checks `import.meta.main`.
+fn runs_as_script(lang: Lang, path: &str, src: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(src);
+    let marks: &[&str] = match lang {
+        Lang::Python => &["__name__ == \"__main__\"", "__name__ == '__main__'"],
+        Lang::Rust => &[],
+        _ => &["process.argv", "Bun.argv", "import.meta.main"],
+    };
+    !lang.may_hold_tests(path) && marks.iter().any(|m| text.contains(m))
 }
 
 /// The callee's last name: `bind` for `TcpListener::bind`, `serve` for `Bun.serve`.

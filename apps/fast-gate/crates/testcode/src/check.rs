@@ -89,7 +89,7 @@ pub fn check_file(path: &str, lang: Lang, text: &str, policy: &Policy) -> Result
     for w in &out.waits {
         file.judge_wait(w, &mut out.findings);
     }
-    out.shares = shared::find(lang, src, &code, &tests);
+    out.shares = shared::find(lang, path, src, &code, &tests);
     for s in &out.shares {
         file.judge_share(s, &mut out.findings);
     }

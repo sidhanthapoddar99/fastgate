@@ -217,3 +217,16 @@ fn a_helper_in_a_tests_folder_is_read_whole() {
     assert!(Lang::Python.is_test_code("app/tests/conftest.py"));
     assert!(!Lang::Python.is_test_code("app/src/settings.py"));
 }
+
+#[test]
+fn a_loop_over_saved_names_restores_and_a_script_keeps_its_environment_to_itself() {
+    let restored = "test(\"t\", () => {\n  const saved = { A: process.env.A };\n  try {\n    \
+                    process.env.A = \"1\";\n  } finally {\n    for (const name of [\"A\"]) process.env[name] = saved[name];\n  }\n});\n";
+    assert_eq!(summary("src/a.test.ts", restored), []);
+    let script = "const [input] = process.argv.slice(2);\nprocess.env.MODE = \"fixture\";\n";
+    assert_eq!(summary("scripts/test/start.ts", script), []);
+    let python = "import os\n\ndef main():\n    os.environ[\"A\"] = \"1\"\n\nif __name__ == \"__main__\":\n    main()\n";
+    assert_eq!(summary("app/tests/support/serve.py", python), []);
+    let imported = "import os\n\ndef start():\n    os.environ[\"A\"] = \"1\"\n";
+    assert_eq!(summary("app/tests/support/serve.py", imported).len(), 1);
+}
