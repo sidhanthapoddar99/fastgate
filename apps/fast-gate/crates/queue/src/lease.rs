@@ -182,6 +182,15 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
         fast_gate_diag::Diagnostic::error(&fast_gate_diag::codes::queue::UNREADABLE_ENTRY, why)
     })?;
     if !in_slice && !in_group {
+        let pgid = rustix::process::getpgrp().as_raw_nonzero().get() as u32;
+        if launch.group.is_some_and(|(group, _)| group == pgid) {
+            return Err(Box::new(fast_gate_diag::Diagnostic::error(
+                &fast_gate_diag::codes::queue::UNREADABLE_ENTRY,
+                format!(
+                    "run {run} still holds this process group, but its launcher ancestry cannot be verified"
+                ),
+            )));
+        }
         return Ok(None);
     }
     let Some(record) = store.read_lease(&path)? else {

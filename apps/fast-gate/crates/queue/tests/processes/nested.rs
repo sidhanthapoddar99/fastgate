@@ -131,3 +131,56 @@ fn a_nested_fallback_command_keeps_its_lease_after_starting_a_new_session() {
         fast_gate_queue::Ended::Exited(exit_status(11))
     );
 }
+
+#[test]
+fn a_nested_process_cannot_take_a_fresh_grant_after_its_group_loses_its_launcher() {
+    use fast_gate_queue::machine::procs;
+    use rustix::process::{Signal, pidfd_send_signal};
+    use std::time::Duration;
+
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let mut q = queue(root);
+    q.scopes = false;
+    let mut outer = q
+        .admit(
+            request("outer", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("outer leaves room for a fresh grant");
+    let (argv, vars) = helper::helper_command(root, Mode::NoWait, "inner", "p", Class::Suite, 1);
+    let command: Vec<_> = [
+        "sh".into(),
+        "-c".into(),
+        r#"echo ready > ready; while [ ! -f go ]; do sleep 0.01; done;
+           "$@" 2> diagnostic; echo $? > result"#
+            .into(),
+        "paused-inner".into(),
+    ]
+    .into_iter()
+    .chain(argv)
+    .collect();
+    let fast_gate_queue::Launch::Started(started) = outer
+        .launch(&command, |cmd| {
+            cmd.envs(vars).current_dir(root);
+        })
+        .expect("launch")
+    else {
+        panic!("unexpected cancellation");
+    };
+    await_file(root, "ready");
+    let launcher = procs::pin(started.pid()).expect("launcher");
+    pidfd_send_signal(&launcher, Signal::KILL).expect("kill the launcher");
+    assert_eq!(
+        procs::exited_within(&launcher, Duration::from_secs(5)),
+        Ok(true)
+    );
+    std::fs::write(root.join("go"), "").expect("run nested admission");
+    let code = await_file(root, "result");
+    let diagnostic = std::fs::read_to_string(root.join("diagnostic")).expect("diagnostic");
+    let _ = started.wait();
+    assert_eq!(code.trim(), "3");
+    assert!(diagnostic.contains("FG8003"), "{diagnostic}");
+}

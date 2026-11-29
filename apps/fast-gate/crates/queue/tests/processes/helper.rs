@@ -257,7 +257,10 @@ pub fn run_helper() {
         "NoWait" => {
             let code = match q.admit(req, Wait::No, &mut |_| {}) {
                 Ok(lease) => i32::from(lease.is_inherited()) + 10,
-                Err(d) => i32::from(d.exit_code()),
+                Err(d) => {
+                    eprintln!("{}", d.code.id);
+                    i32::from(d.exit_code())
+                }
             };
             std::process::exit(code);
         }
