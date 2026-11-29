@@ -21,12 +21,16 @@ use std::path::Path;
 use std::time::Instant;
 
 /// One target as the run hands it over.
+#[derive(Clone, Copy)]
 pub struct In<'a> {
     pub name: &'a str,
     pub run: &'a Run,
     pub index: usize,
     pub width: u32,
     pub slice: Option<&'a OwnedSlice>,
+    pub dir: &'a Path,
+    pub filter: Option<&'a Filter>,
+    pub part: Option<(&'a str, usize)>,
 }
 
 /// Runs one target. Every fault becomes part of the target's evidence, judged once its tree has
@@ -38,7 +42,7 @@ pub(super) fn run(
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
 ) -> TargetReport {
-    let log = req.dir.join(format!("{}.log", t.name));
+    let log = t.dir.join(format!("{}.log", t.name));
     let (folder, launcher) = match launcher(req, t, &log) {
         Ok(made) => made,
         Err(d) => return faulted(t.name, log, *d),
@@ -61,12 +65,16 @@ pub(super) fn run(
     } else {
         Schedule::Full
     };
-    let mut pass = judged(&ctx, watch, req.filter, schedule, phase, progress);
+    let mut pass = judged(&ctx, watch, t.filter, schedule, phase, progress);
     if req.fail_fast {
-        around::after(&ctx, watch, req.filter, &mut pass, phase, progress);
+        around::after(&ctx, watch, t.filter, &mut pass, phase, progress);
         around::mask(phase, &ctx);
     }
-    let verdict = mask::shown(pass.verdict, &|s| launcher.redact(s), req.case_key);
+    let key = |raw: &str| match t.part {
+        Some((part, _)) => (req.case_key)(&super::parts::case_name(part, raw)),
+        None => (req.case_key)(raw),
+    };
+    let verdict = mask::shown(pass.verdict, &|s| launcher.redact(s), &key);
     let peak_bytes = pass.peak_bytes;
     TargetReport {
         name: t.name.to_owned(),
@@ -85,6 +93,7 @@ pub(super) fn run(
         },
         peak_bytes,
         log,
+        parts: Vec::new(),
     }
 }
 
@@ -138,11 +147,20 @@ fn launcher(
     t: &In<'_>,
     log: &Path,
 ) -> fast_gate_diag::Result<(Folder, Launcher)> {
-    let folder = Folder::claim(&req.dir.join(t.name))
+    let folder = Folder::claim(&t.dir.join(t.name))
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
-    let slice = t.slice.map(|s| s.target(t.index));
-    let launcher = Launcher::new(req.root, &t.run.wrap, &t.run.env, log, slice)?
-        .with_redactor(super::run_redactor(req.config, req.filter));
+    let slice = t.slice.map(|s| match t.part {
+        Some((_, part)) => s.part(t.index, part),
+        None => s.target(t.index),
+    });
+    let launcher = Launcher::new(
+        req.root,
+        &t.run.wrap,
+        &super::run_env(req, &t.run.env),
+        log,
+        slice,
+    )?
+    .with_redactor(super::run_redactor(req.config, req.filter));
     Ok((folder, launcher))
 }
 

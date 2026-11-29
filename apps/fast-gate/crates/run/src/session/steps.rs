@@ -68,7 +68,13 @@ fn one(req: &Request<'_>, name: &str, slice: Option<crate::process::scope::Slice
     let Some(step) = req.config.steps.get(name) else {
         return failed(log, format!("the config has no step `{name}`"));
     };
-    let launcher = match Launcher::new(req.root, &step.wrap, &step.env, &log, slice) {
+    let launcher = match Launcher::new(
+        req.root,
+        &step.wrap,
+        &super::run_env(req, &step.env),
+        &log,
+        slice,
+    ) {
         Ok(l) => l.with_redactor(super::run_redactor(req.config, req.filter)),
         Err(d) => return failed(log, d.cause.clone()),
     };

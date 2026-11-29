@@ -93,7 +93,16 @@ impl RunSlice {
 
     /// The slice of the run's `index`th target or step, inside this one.
     pub fn target(&self, index: usize) -> Slice {
-        let name = format!("{}-{index}.slice", self.name.trim_end_matches(".slice"));
+        self.child(&index.to_string())
+    }
+
+    /// One part of a target, with a separate memory peak and scope names.
+    pub fn part(&self, target: usize, part: usize) -> Slice {
+        self.child(&format!("{target}p{part}"))
+    }
+
+    fn child(&self, suffix: &str) -> Slice {
+        let name = format!("{}-{suffix}.slice", self.name.trim_end_matches(".slice"));
         Slice {
             dir: self.dir.join(&name),
             name,

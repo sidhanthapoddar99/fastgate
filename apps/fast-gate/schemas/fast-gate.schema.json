@@ -252,6 +252,14 @@
           "$ref": "#/$defs/Runner",
           "description": "How the target runs."
         },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For `runner = \"parts\"`: names of opt-in leaf targets, in execution order.",
+          "minItems": 1
+        },
         "command": {
           "type": "array",
           "items": {
@@ -444,6 +452,20 @@
               "command"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "runner": {
+                "const": "parts"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "parts"
+            ]
+          }
         }
       ]
     },
@@ -473,6 +495,11 @@
           "type": "string",
           "const": "cargo-test",
           "description": "Runs Rust tests with `cargo test`, including documentation tests."
+        },
+        {
+          "type": "string",
+          "const": "parts",
+          "description": "Runs named leaf targets in a fixed order as one target."
         }
       ],
       "description": "How a target runs. Each runner arrives with the stage that builds it."

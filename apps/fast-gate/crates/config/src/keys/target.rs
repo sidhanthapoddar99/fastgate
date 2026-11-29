@@ -14,6 +14,7 @@ use std::num::NonZeroU32;
     "required" = ["runner"],
     "allOf" = [
         {"if": {"properties": {"runner": {"const": "command"}}}, "then": {"required": ["command"]}},
+        {"if": {"properties": {"runner": {"const": "parts"}}}, "then": {"required": ["parts"]}},
     ]
 ))]
 pub struct TargetDef {
@@ -22,6 +23,10 @@ pub struct TargetDef {
     pub rung: Rung,
     /// How the target runs.
     pub runner: Runner,
+    /// For `runner = "parts"`: names of opt-in leaf targets, in execution order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub parts: Option<Sourced<Vec<Sourced<String>>>>,
     /// For `runner = "command"`: the program and its arguments, run from the project root.
     /// Required for that runner.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -176,6 +181,8 @@ pub enum Runner {
     Nextest,
     /// Runs Rust tests with `cargo test`, including documentation tests.
     CargoTest,
+    /// Runs named leaf targets in a fixed order as one target.
+    Parts,
 }
 
 /// Which cases marked `#[ignore]` a Rust target runs.
