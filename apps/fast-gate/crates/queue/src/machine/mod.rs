@@ -105,6 +105,12 @@ pub fn cgroup_room() -> fast_gate_diag::Result<Option<u64>> {
 
 const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
+/// The cgroup folder this process runs in, or `None` without cgroup v2.
+pub fn own_cgroup() -> Option<PathBuf> {
+    let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    parse::cgroup_path(&text).map(cgroup_dir)
+}
+
 /// The folder of a cgroup path such as `/user.slice/x.scope`.
 pub fn cgroup_dir(rel: &str) -> PathBuf {
     Path::new(CGROUP_ROOT).join(rel.trim_start_matches('/'))
@@ -126,14 +132,23 @@ fn limit_room(dir: &Path) -> fast_gate_diag::Result<Option<u64>> {
 /// What a cgroup holds now: its memory, its peak and its CPU time. `None` once the cgroup is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Usage {
+    /// Bytes in use that the kernel cannot simply drop: `memory.current` less the inactive page
+    /// cache, which it gives back on demand. A build that reads gigabytes of files is not charged
+    /// for keeping them cached.
     pub memory: u64,
+    /// `memory.peak`, which counts cache too: an upper bound.
     pub peak: Option<u64>,
     pub cpu_usec: Option<u64>,
 }
 
 /// Reads the usage of the cgroup at `dir`.
 pub fn usage(dir: &Path) -> Option<Usage> {
-    let memory = parse::count(&std::fs::read_to_string(dir.join("memory.current")).ok()?)?;
+    let current = parse::count(&std::fs::read_to_string(dir.join("memory.current")).ok()?)?;
+    let inactive = std::fs::read_to_string(dir.join("memory.stat"))
+        .ok()
+        .and_then(|t| parse::keyed(&t, "inactive_file"))
+        .unwrap_or(0);
+    let memory = current.saturating_sub(inactive);
     let peak = std::fs::read_to_string(dir.join("memory.peak"))
         .ok()
         .and_then(|t| parse::count(&t));

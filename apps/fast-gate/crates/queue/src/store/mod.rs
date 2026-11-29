@@ -1,61 +1,80 @@
-//! The queue's files under `queue/` in the home. Format 1 lives in `queue/v1/`:
+//! The queue's files under `queue/` in the home:
 //!
 //! ```text
-//! admit.lock          one admission at a time, machine-wide
-//! tickets/<run>.json  a waiting run, locked by the process that waits
-//! leases/<run>.json   a running run, locked through a descriptor its whole process tree inherits
-//! retired/<run>.json  a lease whose process tree has exited, kept a week for `tree::state`
-//! holds/<name>.json   `run-<run>` or `project-<id>`: a hold `fast-gate queue hold` placed
-//! cancel/<run>.json   a waiting run `fast-gate queue cancel` named
-//! peaks/<project>/<target>.json  the measured peaks of recent runs
+//! admit.lock             one admission at a time, machine-wide, for every format
+//! v1/tickets/<run>.json  a waiting run, locked by the process that waits, touched at each check
+//! v1/leases/<run>.json   a running run, locked by its starter and its command
+//! v1/leases/<run>.run    how far the run's command has got, and where it runs
+//! v1/launch/<run>.ack    what the run's launcher did: started, failed to start, or cancelled
+//! v1/retired/<run>.json  a lease whose run has ended, kept a week for `tree`
+//! v1/cleanup/<slice>.json  a slice a dead run left, to stop
+//! v1/holds/<name>.json   `run-<run>` or `project-<id>`: a hold `fast-gate queue hold` placed
+//! v1/cancel/<run>.json   a run `fast-gate queue cancel` named
+//! v1/peaks/<project>/<target>.json  the measured peaks of recent runs
+//! v1/output/<run>.log    a `--json` run's command output, kept a week
+//! v1/cpu.json            the CPU sampler's recent readings
 //! ```
 //!
-//! A ticket or a lease is alive exactly while its file is locked. The kernel drops a lock when the
-//! last process holding the file open exits, so a killed run frees its share with no clean-up step,
-//! and a reused process ID can never keep it alive.
+//! Format 1 lives in `v1/`. A record only ever gains fields, and an enum value a reader does not
+//! know reads as the most cautious one it does. Anything else is a new format in a new folder beside
+//! `v1/`: its writer also writes `v1/` while any supported version reads only that, and every
+//! version takes the one `admit.lock`. The plan's order is part of the format, because two versions
+//! that order differently could each keep room for the other's runs.
 
 mod cpu;
 mod entries;
 mod files;
+mod launch;
 mod marks;
+mod open;
+mod reclaim;
 
-pub use entries::{Liveness, Scan, liveness};
+pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
+pub use launch::{LaunchRecord, Stage, populated};
 pub use marks::{Holds, Mark};
 
 use crate::model::RunId;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_home::{Area, Home};
 use std::fs::File;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-/// The folder of format 1 inside `queue/`. A change that cannot be made by adding fields goes in
-/// a new folder beside it, and the version that makes it also writes here while any version that
-/// reads only this one is supported.
+/// The folder of format 1 inside `queue/`.
 pub const GENERATION: &str = "v1";
 
-const DIRS: [&str; 6] = ["tickets", "leases", "retired", "holds", "cancel", "peaks"];
+const DIRS: [&str; 9] = [
+    "tickets", "leases", "launch", "retired", "cleanup", "holds", "cancel", "peaks", "output",
+];
 
 /// The queue's folder in one home.
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+    lock: PathBuf,
 }
 
 impl Store {
     /// The queue in `home`, its folders created.
     pub fn open(home: &Home) -> fast_gate_diag::Result<Self> {
-        Self::at(&home.path(Area::Queue).join(GENERATION))
+        Self::at(&home.path(Area::Queue))
     }
 
-    /// The queue at `root`, its folders created: for tests, and for a home opened elsewhere.
-    pub fn at(root: &Path) -> fast_gate_diag::Result<Self> {
-        for dir in DIRS {
-            let path = root.join(dir);
-            std::fs::create_dir_all(&path).map_err(|e| io(&path, "created", &e))?;
+    /// The queue in the folder `queue`, its folders created: for tests, and for a home opened
+    /// elsewhere. Every folder must be a real folder of this user, never a link, so no write or
+    /// removal in the queue can land elsewhere.
+    pub fn at(queue: &Path) -> fast_gate_diag::Result<Self> {
+        let root = queue.join(GENERATION);
+        for dir in [queue.to_path_buf(), root.clone()]
+            .into_iter()
+            .chain(DIRS.iter().map(|d| root.join(d)))
+        {
+            make_dir(&dir)?;
         }
         Ok(Self {
-            root: root.to_path_buf(),
+            lock: queue.join("admit.lock"),
+            root,
         })
     }
 
@@ -72,28 +91,68 @@ impl Store {
         self.dir("leases").join(format!("{run}.json"))
     }
 
-    /// Whether `run` waits, runs, or is not in the queue.
-    pub fn state(&self, run: &RunId) -> fast_gate_diag::Result<Option<RunState>> {
-        if liveness(&self.lease_path(run))? == Liveness::Alive {
-            return Ok(Some(RunState::Running));
-        }
-        let ticket = self.dir("tickets").join(format!("{run}.json"));
-        Ok((liveness(&ticket)? == Liveness::Alive).then_some(RunState::Waiting))
+    /// The file a run started under `--json` writes its command's output to.
+    pub fn output_path(&self, run: &RunId) -> PathBuf {
+        self.dir("output").join(format!("{run}.log"))
     }
 
-    /// Takes the machine-wide admission lock, waiting for it. Every change to tickets and leases
-    /// happens under it; reading does not need it.
-    pub fn admission(&self) -> fast_gate_diag::Result<Admission> {
-        let path = self.root.join("admit.lock");
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .map_err(|e| io(&path, "opened", &e))?;
-        file.lock().map_err(|e| io(&path, "locked", &e))?;
-        Ok(Admission { _file: file })
+    /// Where `run`'s ticket is, whether or not it exists.
+    pub fn ticket_path(&self, run: &RunId) -> PathBuf {
+        self.dir("tickets").join(format!("{run}.json"))
     }
+
+    /// Whether `run` waits, runs, or is not in the queue.
+    pub fn state(&self, run: &RunId) -> fast_gate_diag::Result<Option<RunState>> {
+        if self.lease_liveness(&self.lease_path(run))? == Liveness::Alive {
+            return Ok(Some(RunState::Running));
+        }
+        let ticket = liveness(&self.ticket_path(run))?;
+        Ok((ticket == Liveness::Alive).then_some(RunState::Waiting))
+    }
+
+    /// Takes the machine-wide admission lock, waiting for it. Every change to tickets, leases and
+    /// marks happens under it. The lock is taken on the file that has the lock's name once it is
+    /// held: a waiter that locked a file since replaced takes the new one, so two processes never
+    /// both hold the admission.
+    pub fn admission(&self) -> fast_gate_diag::Result<Admission> {
+        let path = &self.lock;
+        loop {
+            let file = File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+                .open(path)
+                .map_err(|e| io(path, "opened", &e))?;
+            let held = file.metadata().map_err(|e| io(path, "read", &e))?;
+            if !held.is_file() {
+                return Err(io(path, "opened", &std::io::ErrorKind::InvalidInput.into()));
+            }
+            file.lock().map_err(|e| io(path, "locked", &e))?;
+            let named = std::fs::symlink_metadata(path).ok();
+            if named.is_some_and(|m| m.dev() == held.dev() && m.ino() == held.ino()) {
+                return Ok(Admission { _file: file });
+            }
+        }
+    }
+}
+
+use std::os::unix::fs::OpenOptionsExt;
+
+/// Creates `dir` if it is missing, and checks it is a real folder this user owns.
+fn make_dir(dir: &Path) -> fast_gate_diag::Result<()> {
+    match std::fs::create_dir(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(io(dir, "created", &e)),
+    }
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| io(dir, "read", &e))?;
+    let own = meta.uid() == rustix::process::geteuid().as_raw();
+    if meta.file_type().is_symlink() || !meta.is_dir() || !own {
+        let why = "it must be a folder of this user, not a link";
+        return Err(io(dir, "used", &std::io::Error::other(why)));
+    }
+    Ok(())
 }
 
 /// Where a run is in the queue.
@@ -115,4 +174,32 @@ pub(crate) fn io(path: &Path, verb: &str, e: &std::io::Error) -> Box<Diagnostic>
         &code::QUEUE_IO,
         format!("{} could not be {verb}: {e}", path.display()),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_linked_queue_folder_is_refused() {
+        let dir = tempfile::tempdir().expect("temp");
+        let queue = dir.path().join("queue");
+        Store::at(&queue).expect("a real queue opens");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).expect("dir");
+        let retired = queue.join(GENERATION).join("retired");
+        std::fs::remove_dir(&retired).expect("rmdir");
+        std::os::unix::fs::symlink(&elsewhere, &retired).expect("link");
+        assert!(Store::at(&queue).is_err(), "a linked retired/ is refused");
+    }
+
+    #[test]
+    fn a_replaced_admission_lock_is_taken_afresh() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let first = store.admission().expect("lock");
+        std::fs::remove_file(&store.lock).expect("remove");
+        let second = store.admission().expect("a new lock file is taken");
+        drop((first, second));
+    }
 }

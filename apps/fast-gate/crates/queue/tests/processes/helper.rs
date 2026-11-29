@@ -6,6 +6,7 @@ use fast_gate_queue::model::Amount;
 use fast_gate_queue::{
     Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Store, Wait,
 };
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -23,8 +24,18 @@ pub fn queue(root: &Path) -> Queue {
     };
     let mut q = Queue::new(Store::at(&root.join("queue")).expect("store"), limits);
     q.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
+    q.launcher = Some(LAUNCHER.iter().map(OsString::from).collect());
     q
 }
+
+/// A launcher that keeps fast-gate's protocol, for this test binary, which is not fast-gate: it
+/// refuses after a cancel, acknowledges, and replaces itself with the command.
+const LAUNCHER: [&str; 4] = [
+    "sh",
+    "-c",
+    r#"if [ -e "$2" ]; then echo cancelled > "$1"; exit 3; fi; echo started > "$1" || exit 3; shift 3; exec "$@""#,
+    "launcher",
+];
 
 pub fn request(run: &str, project: &str, class: Class, threads: u32) -> Request {
     Request {
@@ -58,6 +69,13 @@ pub enum Mode {
     NoWait,
     /// Take the admission lock, then sleep until killed.
     Admission,
+    /// Take a lease, launch `sleep` that closes its copy of the lease, and exit.
+    HoldClosed,
+    /// Take a lease, launch `sleep`, wait for it, and write how it ended.
+    Run,
+    /// Inside a run: claim 2 connections per thread of the pool `pg`, which holds 4, without
+    /// waiting; write the exit code, and stay while `FGQ_STAY` is set.
+    Claim,
 }
 
 /// A helper child, killed when the test lets go of it, so a failed test leaves no process behind.
@@ -90,22 +108,43 @@ pub fn spawn_env(
     threads: u32,
     env: &[(&str, &str)],
 ) -> Kid {
-    let class = match class {
-        Class::Edit => "edit",
-        Class::Suite => "suite",
-    };
-    Command::new(std::env::current_exe().expect("this test binary"))
-        .args(["--exact", "helper", "--nocapture", "--test-threads=1"])
-        .env("FGQ_MODE", format!("{mode:?}"))
-        .env("FGQ_ROOT", root)
-        .env("FGQ_RUN", run)
-        .env("FGQ_PROJECT", project)
-        .env("FGQ_CLASS", class)
-        .env("FGQ_THREADS", threads.to_string())
+    let (argv, vars) = helper_command(root, mode, run, project, class, threads);
+    Command::new(&argv[0])
+        .args(&argv[1..])
+        .envs(vars)
         .envs(env.iter().copied())
         .spawn()
         .map(Kid)
         .expect("the helper starts")
+}
+
+/// The command line and variables that start this test binary as a helper.
+pub fn helper_command(
+    root: &Path,
+    mode: Mode,
+    run: &str,
+    project: &str,
+    class: Class,
+    threads: u32,
+) -> (Vec<OsString>, Vec<(String, String)>) {
+    let class = match class {
+        Class::Edit => "edit",
+        Class::Suite => "suite",
+    };
+    let exe = std::env::current_exe().expect("this test binary");
+    let argv = [exe.into_os_string()]
+        .into_iter()
+        .chain(["--exact", "helper", "--nocapture", "--test-threads=1"].map(OsString::from))
+        .collect();
+    let vars = [
+        ("FGQ_MODE", format!("{mode:?}")),
+        ("FGQ_ROOT", root.display().to_string()),
+        ("FGQ_RUN", run.to_owned()),
+        ("FGQ_PROJECT", project.to_owned()),
+        ("FGQ_CLASS", class.to_owned()),
+        ("FGQ_THREADS", threads.to_string()),
+    ];
+    (argv, vars.map(|(k, v)| (k.to_owned(), v)).to_vec())
 }
 
 /// Waits until `root/<name>` exists, and returns what it holds.
@@ -163,6 +202,7 @@ pub fn run_helper() {
             write(&format!("ready-{run}"), "");
             std::thread::sleep(Duration::from_secs(600));
         }
+        "Claim" => claim(&q, req, &root, &run),
         "NoWait" => {
             let code = match q.admit(req, Wait::No, &mut |_| {}) {
                 Ok(lease) => i32::from(lease.is_inherited()) + 10,
@@ -175,23 +215,64 @@ pub fn run_helper() {
 }
 
 fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl Fn(&str, &str)) {
-    let lease = match q.admit(req, Wait::yes(), &mut |_| {}) {
+    let mut lease = match q.admit(req, Wait::yes(), &mut |_| {}) {
         Ok(lease) => lease,
         Err(d) => std::process::exit(i32::from(d.exit_code())),
     };
     write(&format!("started-{run}"), &lease.threads().to_string());
+    let launch = |lease: &mut fast_gate_queue::Lease, script: &str| {
+        let argv = ["sh", "-c", script].map(OsString::from);
+        match lease.launch(&argv, |_| {}).expect("launches") {
+            fast_gate_queue::Launch::Started(started) => started,
+            fast_gate_queue::Launch::Cancelled => std::process::exit(3),
+        }
+    };
+    match mode {
+        "HoldClosed" => {
+            let started = launch(
+                &mut lease,
+                r#"eval "exec $FASTGATE_LEASE_FD>&-"; exec sleep 600"#,
+            );
+            write(&format!("child-{run}"), &started.pid().to_string());
+            return;
+        }
+        "Run" => {
+            let started = launch(&mut lease, "exec sleep 600");
+            let finished = started.wait().expect("waits");
+            write(&format!("ended-{run}"), &format!("{:?}", finished.ended));
+            return;
+        }
+        _ => {}
+    }
     match mode {
         "Hold" => std::thread::sleep(Duration::from_secs(600)),
-        // The child must outlive this helper, so it is never waited on.
-        #[expect(
-            clippy::zombie_processes,
-            reason = "the child outlives the helper on purpose"
-        )]
+        // The command must outlive this helper, so it is never waited on.
         "HoldChild" => {
-            let child = Command::new("sleep").arg("600").spawn().expect("sleep");
-            write(&format!("child-{run}"), &child.id().to_string());
+            let argv = ["sleep", "600"].map(OsString::from);
+            let pid = match lease.launch(&argv, |_| {}).expect("launches") {
+                fast_gate_queue::Launch::Started(started) => started.pid(),
+                fast_gate_queue::Launch::Cancelled => std::process::exit(3),
+            };
+            write(&format!("child-{run}"), &pid.to_string());
         }
         _ => {}
     }
     let _ = root;
+}
+
+fn claim(q: &Queue, req: Request, root: &Path, run: &str) {
+    let mut req = req;
+    req.ask = req.ask.connections("pg", 2, 4).expect("a pool");
+    let code = match q.admit(req, Wait::No, &mut |_| {}) {
+        Ok(_lease) => {
+            std::fs::write(root.join(format!("claim-{run}")), "11").expect("signal");
+            if std::env::var_os("FGQ_STAY").is_some() {
+                std::thread::sleep(Duration::from_secs(600));
+            }
+            11
+        }
+        Err(d) => i32::from(d.exit_code()),
+    };
+    std::fs::write(root.join(format!("claim-{run}")), code.to_string()).expect("signal");
+    std::process::exit(code);
 }

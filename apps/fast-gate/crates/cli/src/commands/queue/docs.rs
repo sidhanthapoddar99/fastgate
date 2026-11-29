@@ -41,11 +41,6 @@ pub const ENV: &[EnvVar] = &[
         meaning: "set by fast-gate in a run: the slots its lease holds, as name=count joined by commas",
         default: None,
     },
-    EnvVar {
-        name: fast_gate_queue::scope::SLICE_ENV,
-        meaning: "set by fast-gate in a measured run: its systemd slice, where a project's own guard may put its scope",
-        default: None,
-    },
 ];
 
 macro_rules! schema {

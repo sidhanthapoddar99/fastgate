@@ -2,26 +2,31 @@
 //! lease on CPU threads and memory before it builds or tests, and waits its turn while the machine
 //! is full, so the reserve the global config sets stays free for everything else.
 //!
-//! There is no daemon. Each running run holds a lease file locked through a descriptor its whole
-//! process tree inherits, and each waiting run a locked ticket. A waiting run takes the admission
-//! lock, reads every live lease and ticket, runs the pure [`schedule::plan`], and starts only when
-//! the plan grants its own ticket. The kernel drops a lock when its last holder exits, so a crash
-//! frees its share with no clean-up step.
+//! There is no daemon. Each waiting run holds a locked ticket. A running run holds a locked lease,
+//! and its command runs in a systemd slice of its own: the lease lives while its lock is held or
+//! its slice holds a process. A waiting run takes the admission lock, reads every live lease and
+//! ticket, runs the pure [`schedule::plan`], and starts only when the plan grants its own ticket.
+//! The kernel drops a lock when its last holder exits, and empties a slice when its last process
+//! does, so a crash frees its share with no clean-up step.
 
 pub mod admit;
 pub mod history;
+pub mod launch;
 pub mod lease;
 pub mod machine;
 pub mod model;
 pub mod schedule;
 pub mod scope;
+pub mod steer;
 pub mod store;
 pub mod tree;
 pub mod view;
 
 pub use admit::{Probe, Queue, Request, Wait};
+pub use launch::{Ended, Finished, LAUNCHER, Launch, Started};
 pub use lease::{LEASE_ENV, LEASE_FD_ENV, Lease, MEMORY_ENV, SLOTS_ENV, THREADS_ENV};
 pub use model::{Ask, Cap, Class, Limits, POOL_PREFIX, Priority, RunId, Slot, connection_pool};
+pub use steer::{Cancelled, Reached};
 pub use store::{Mark, RunState, Store};
 pub use tree::TreeState;
 pub use view::Snapshot;

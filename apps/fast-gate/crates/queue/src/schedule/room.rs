@@ -86,6 +86,9 @@ impl Room {
     /// The threads `t` gets, or why it waits. The floor is checked first, because below it
     /// nothing starts whatever the ledger says.
     pub fn fits(&self, t: &Ticket) -> Result<u32, Reason> {
+        if t.ask.claims_only() {
+            return self.claims_fit(t).map(|()| 0);
+        }
         if let Some(p) = self.pressure.filter(|p| *p >= PRESSURE_STOP) {
             return Err(Reason::Pressure { full10: p });
         }

@@ -15,7 +15,8 @@
             "budget",
             "running",
             "waiting",
-            "holds"
+            "holds",
+            "damaged"
           ],
           "properties": {
             "machine": {
@@ -150,6 +151,28 @@
                   }
                 }
               }
+            },
+            "damaged": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "run",
+                  "lease",
+                  "why"
+                ],
+                "properties": {
+                  "run": {
+                    "type": "string"
+                  },
+                  "lease": {
+                    "type": "boolean"
+                  },
+                  "why": {
+                    "type": "string"
+                  }
+                }
+              }
             }
           }
         }
@@ -174,7 +197,9 @@
             "slot",
             "lock",
             "behind-lock",
-            "behind-starved"
+            "behind-starved",
+            "damaged",
+            "stalled"
           ]
         }
       }

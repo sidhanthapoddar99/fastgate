@@ -15,7 +15,7 @@
             "required": [
               "run",
               "state",
-              "signalled"
+              "reached"
             ],
             "properties": {
               "run": {
@@ -27,11 +27,29 @@
                   "running"
                 ]
               },
-              "signalled": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "minimum": 0
+              "reached": {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "waiter",
+                      "before-launch",
+                      "scope",
+                      "group",
+                      "ended",
+                      "not-found"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "leader": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
                 }
               }
             }

@@ -102,6 +102,14 @@ impl Ask {
     }
 }
 
+impl Ask {
+    /// Whether this asks for named slots and locks alone: a claim under an enclosing run, which
+    /// adds no load to the machine.
+    pub fn claims_only(&self) -> bool {
+        self.threads_max == 0 && self.memory == 0
+    }
+}
+
 /// What a run asks for. Threads are a range, because a runner fixes its width when it starts:
 /// it gets as many as fit, up to `threads_max`, and waits until at least `threads_min` fit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

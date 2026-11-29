@@ -79,7 +79,9 @@
             "slot",
             "lock",
             "behind-lock",
-            "behind-starved"
+            "behind-starved",
+            "damaged",
+            "stalled"
           ]
         }
       }

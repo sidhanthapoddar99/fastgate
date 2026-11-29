@@ -60,9 +60,22 @@ impl Store {
         self.place_mark("cancel", &format!("{run}.json"))
     }
 
+    /// Where the cancel for `run` is placed.
+    pub fn cancel_path(&self, run: &RunId) -> PathBuf {
+        self.dir("cancel").join(format!("{run}.json"))
+    }
+
     /// Whether a cancel for `run` is placed.
     pub fn is_cancelled(&self, run: &RunId) -> bool {
-        self.dir("cancel").join(format!("{run}.json")).exists()
+        self.cancel_path(run).exists()
+    }
+
+    /// Removes any hold or cancel left for `run` by an earlier run with its ID, which was killed
+    /// before it could. Called when a run first registers, under the admission lock: a mark that
+    /// exists then belongs to no live run, because steering refuses a run that is not in the queue.
+    pub(crate) fn clear_stale(&self, run: &RunId) -> fast_gate_diag::Result<()> {
+        remove(&self.dir("holds").join(Mark::Run(run.clone()).file_name()))?;
+        self.clear_cancel(run)
     }
 
     /// Removes the cancel for `run`, once it has left.

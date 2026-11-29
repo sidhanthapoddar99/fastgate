@@ -4,7 +4,7 @@ use crate::admit::{Queue, plan};
 use crate::machine::{Machine, procs};
 use crate::model::{Budget, Class, Priority, RunId, now_ms};
 use crate::schedule::{HoldBy, Live, Reason, Verdict};
-use crate::store::Holds;
+use crate::store::{Damaged, Holds};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -16,6 +16,8 @@ pub struct Snapshot {
     pub running: Vec<Running>,
     pub waiting: Vec<Waiting>,
     pub holds: Holds,
+    /// Live entries that cannot be read. A damaged lease holds every waiting run.
+    pub damaged: Vec<Damaged>,
 }
 
 /// A run that holds a lease.
@@ -70,7 +72,10 @@ impl Queue {
         let machine = self.measured(&admission, &mut scan)?;
         drop(admission);
         let budget = self.limits.budget(&machine)?;
-        let plan = plan(&self.limits, &machine, &scan, scan.tickets.clone())?;
+        let mut plan = plan(&self.limits, &machine, &scan, scan.tickets.clone())?;
+        if let Some(d) = scan.damaged.iter().find(|d| d.lease) {
+            plan.wait_all(&Reason::Damaged { run: d.run.clone() });
+        }
         let now = now_ms();
         let running: Vec<Running> = scan.leases.iter().map(|l| running(l, now)).collect();
         let mut waiting: Vec<Waiting> = Vec::new();
@@ -79,6 +84,11 @@ impl Queue {
                 waiting.push(waiting_row(t, verdict, now));
             }
         }
+        let stalled = Verdict::Waits {
+            reason: Reason::Stalled,
+            place: 0,
+        };
+        waiting.extend(scan.stalled.iter().map(|t| waiting_row(t, &stalled, now)));
         let ends = self.ends(&scan.leases);
         estimate_waits(&mut waiting, &ends);
         Ok(Snapshot {
@@ -87,6 +97,7 @@ impl Queue {
             running,
             waiting,
             holds: scan.holds,
+            damaged: scan.damaged,
         })
     }
 
@@ -219,6 +230,13 @@ pub fn reason_text(r: &Reason) -> String {
         Reason::BehindStarved { run } => format!(
             "run {run} has waited past the bound, and nothing passes it outside the edit lane"
         ),
+        Reason::Damaged { run } => format!(
+            "the lease of run {run} cannot be read, so the room it holds is unknown; \
+             `fast-gate queue cancel {run}` ends it"
+        ),
+        Reason::Stalled => "its process has not checked the queue for a while: it is stopped or \
+             stuck, and keeps its place but no room"
+            .into(),
     }
 }
 

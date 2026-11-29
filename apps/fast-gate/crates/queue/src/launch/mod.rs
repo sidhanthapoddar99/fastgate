@@ -1,0 +1,230 @@
+//! Starting a run's command, and waiting for it to end.
+//!
+//! The command starts through fast-gate's own launcher, `fast-gate __launch`: in the run's scope
+//! when this user has a systemd user manager, else in a process group of its own. The launcher
+//! looks for a cancel, writes an acknowledgement, and replaces itself with the command; when the
+//! command cannot be started, it writes why. So the starter always knows whether the command ran,
+//! and never starts it a second time. Each stage is recorded under the admission lock, so a cancel
+//! either finds the command where it runs, or is seen before the command starts.
+
+mod launcher;
+mod wait;
+
+pub use launcher::launcher;
+use launcher::{Ack, read_ack};
+
+use crate::history::Measured;
+use crate::lease::{LEASE_FD_ENV, Lease};
+use crate::machine::procs;
+use crate::model::{RunId, now_ms};
+use crate::scope::{self, Slice};
+use crate::store::{LaunchRecord, Stage, Store};
+use fast_gate_diag::{Diagnostic, codes::queue as code};
+use std::ffi::OsString;
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus};
+use std::time::{Duration, Instant};
+
+/// The hidden command that starts a run's command.
+pub const LAUNCHER: &str = "__launch";
+
+/// How often a running command's memory is sampled.
+const POLL: Duration = Duration::from_millis(100);
+
+/// How long the run's slice may keep processes after its command exits, for a program that
+/// finishes writing in the background, before they are stopped.
+pub const GRACE: Duration = Duration::from_secs(3);
+
+/// What came of asking to start the command.
+#[derive(Debug)]
+pub enum Launch {
+    /// A cancel arrived first, and the command was never started.
+    Cancelled,
+    Started(Box<Started>),
+}
+
+/// A started command.
+#[derive(Debug)]
+pub struct Started {
+    child: Child,
+    store: Store,
+    run: RunId,
+    /// Whether this run owns its launch record, rather than running inside an enclosing run.
+    owns: bool,
+    slice: Option<Slice>,
+    ack: PathBuf,
+    began: Instant,
+}
+
+/// How the command ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    Exited(ExitStatus),
+    /// A cancel ended it; its status, when it had started.
+    Cancelled(Option<ExitStatus>),
+    /// It could not be started: why.
+    NotRun(String),
+}
+
+/// A finished command.
+#[derive(Debug)]
+pub struct Finished {
+    pub ended: Ended,
+    pub wall_ms: u64,
+    /// What the run's slice measured; `None` without a slice of its own.
+    pub measured: Option<Measured>,
+    /// Processes still in the slice after the grace, which were stopped.
+    pub left: usize,
+}
+
+impl Lease {
+    /// Starts `argv` as the run's command. `setup` sets its standard streams and anything else
+    /// before it starts. The command gets the lease's variables and its own copy of the lease.
+    pub fn launch(
+        &mut self,
+        argv: &[OsString],
+        setup: impl FnOnce(&mut Command),
+    ) -> fast_gate_diag::Result<Launch> {
+        let (store, run, owns) = (self.store.clone(), self.run().clone(), !self.is_inherited());
+        let slice = (owns && scope::available()).then(|| Slice::for_run(&run));
+        if !self.mark_launching(slice.as_ref())? {
+            return Ok(Launch::Cancelled);
+        }
+        if let Some(s) = &slice {
+            s.weigh(scope::weight(self.record().ticket.who.class));
+        }
+        let name = format!("{run}-{:x}-{:x}.ack", std::process::id(), now_ms());
+        let ack = store.dir("launch").join(name);
+        let (mut cmd, copies) = self.command(slice.as_ref(), &ack, argv)?;
+        setup(&mut cmd);
+        let child = cmd
+            .spawn()
+            .map_err(|e| not_started(cmd.get_program(), &e))?;
+        drop(copies);
+        if owns && slice.is_none() {
+            self.record_group(&child)?;
+        }
+        Ok(Launch::Started(Box::new(Started {
+            child,
+            store,
+            run,
+            owns,
+            slice,
+            ack,
+            began: Instant::now(),
+        })))
+    }
+
+    /// The command that starts the launcher, with the lease's variables, and the copies of the
+    /// lease descriptors it inherits, to drop once it has started.
+    fn command(
+        &self,
+        slice: Option<&Slice>,
+        ack: &Path,
+        argv: &[OsString],
+    ) -> fast_gate_diag::Result<(Command, Vec<rustix::fd::OwnedFd>)> {
+        let cancel = self.store.cancel_path(self.run());
+        let launcher = launcher_argv(self.launcher.as_deref(), ack, &cancel, argv)?;
+        let mut cmd = match slice {
+            Some(s) => s.command(&launcher),
+            None => plain(&launcher, !self.is_inherited()),
+        };
+        cmd.envs(self.env());
+        let copies = self
+            .files()
+            .map(|f| f.inheritable())
+            .collect::<fast_gate_diag::Result<Vec<_>>>()?;
+        if let Some(fd) = copies.first() {
+            cmd.env(LEASE_FD_ENV, fd.as_raw_fd().to_string());
+        }
+        Ok((cmd, copies))
+    }
+
+    /// Moves the run to `Launching` under the admission lock, with where its command will run.
+    /// `false` when a cancel came first.
+    fn mark_launching(&self, slice: Option<&Slice>) -> fast_gate_diag::Result<bool> {
+        let a = self.store.admission()?;
+        if self.store.is_cancelled(self.run()) {
+            return Ok(false);
+        }
+        if self.is_inherited() {
+            return Ok(true);
+        }
+        let mut record = self
+            .store
+            .launch_record(self.run())
+            .unwrap_or_else(LaunchRecord::admitted);
+        record.stage = Stage::Launching;
+        if let Some(s) = slice {
+            record.slice = Some(s.name.clone());
+            record.slice_dir = Some(s.dir());
+            record.scope = Some(s.scope.clone());
+        }
+        self.store.write_launch(&a, self.run(), &record)?;
+        Ok(true)
+    }
+
+    /// Records the command's process group under the admission lock, and ends the group at once
+    /// when a cancel came between the launch and now: the cancel found no group to end.
+    fn record_group(&self, child: &Child) -> fast_gate_diag::Result<()> {
+        let a = self.store.admission()?;
+        let mut record = self
+            .store
+            .launch_record(self.run())
+            .unwrap_or_else(LaunchRecord::admitted);
+        let pid = child.id();
+        record.group = Some((pid, procs::start_of(pid).unwrap_or(0)));
+        self.store.write_launch(&a, self.run(), &record)?;
+        if self.store.is_cancelled(self.run()) {
+            procs::signal_child_group(pid);
+        }
+        Ok(())
+    }
+}
+
+/// The launcher's command line: `launcher`, else this program's `__launch`, the acknowledgement
+/// and cancel files, then the command.
+fn launcher_argv(
+    launcher: Option<&[OsString]>,
+    ack: &Path,
+    cancel: &Path,
+    argv: &[OsString],
+) -> fast_gate_diag::Result<Vec<OsString>> {
+    let mut out = match launcher {
+        Some(l) if !l.is_empty() => l.to_vec(),
+        _ => {
+            let exe = std::env::current_exe().map_err(|e| {
+                let why = format!("fast-gate cannot find itself: {e}");
+                Diagnostic::error(&code::COMMAND_NOT_RUN, why)
+            })?;
+            vec![exe.into_os_string(), LAUNCHER.into()]
+        }
+    };
+    out.extend([
+        ack.as_os_str().to_owned(),
+        cancel.as_os_str().to_owned(),
+        "--".into(),
+    ]);
+    out.extend(argv.iter().cloned());
+    Ok(out)
+}
+
+/// The launcher run as it is: in a process group of its own for a run of its own, so a cancel can
+/// end the command's whole group, and in the enclosing run's group otherwise.
+fn plain(launcher: &[OsString], own_group: bool) -> Command {
+    let mut cmd = Command::new(&launcher[0]);
+    cmd.args(&launcher[1..]);
+    if own_group {
+        cmd.process_group(0);
+    }
+    cmd
+}
+
+fn not_started(program: &std::ffi::OsStr, e: &std::io::Error) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::COMMAND_NOT_RUN,
+        format!("`{}` could not be started: {e}", program.to_string_lossy()),
+    ))
+}

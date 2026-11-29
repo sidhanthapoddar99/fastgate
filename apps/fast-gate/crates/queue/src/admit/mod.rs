@@ -1,10 +1,12 @@
 //! Asking for a share of the machine: take a lease now if the plan grants one, else wait in the
 //! queue with a ticket until it does.
 
+mod within;
+
 use crate::lease::{self, Lease};
 use crate::machine::{self, Machine};
 use crate::model::{self, Ask, Cap, Class, Grant, Limits, Priority, RunId, Ticket, Who, now_ms};
-use crate::schedule::{self, HoldBy, Plan, Verdict, Waiter};
+use crate::schedule::{self, HoldBy, Plan, Reason, Verdict, Waiter};
 use crate::store::{Admission, Scan, Store, TicketFile};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use std::path::PathBuf;
@@ -56,6 +58,16 @@ pub struct Queue {
     pub store: Store,
     pub limits: Limits,
     pub probe: Probe,
+    /// The program that starts a run's command, and its first arguments, before the
+    /// acknowledgement file, the cancel file, `--` and the command. `None` is this program's own
+    /// `__launch`, which is fast-gate; a test binary that is not names its own.
+    pub launcher: Option<Vec<std::ffi::OsString>>,
+}
+
+/// What one look at the queue decided.
+enum Step {
+    Granted(Box<Lease>),
+    Waits(Verdict, Duration),
 }
 
 impl Queue {
@@ -64,6 +76,7 @@ impl Queue {
             store,
             limits,
             probe: Probe::Live,
+            launcher: None,
         }
     }
 
@@ -98,57 +111,107 @@ impl Queue {
     }
 
     /// Takes a lease for `req`, waiting for its turn when `wait` says so. `waiting` is called each
-    /// time the run checks and must still wait, with why. A run started under a lease this process
-    /// already holds takes no second share: it gets the one it is part of.
+    /// time the run checks and must still wait, with why. A run started inside a lease this process
+    /// is part of takes no second share: it gets the one it is part of, with any slots and locks
+    /// that lease lacks claimed for it in the queue.
     pub fn admit(
         &self,
         req: Request,
         wait: Wait,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<Lease> {
-        if let Some(inherited) = lease::inherited(&self.store)? {
-            return Ok(inherited);
+        check_ask(&req.ask)?;
+        match lease::inherited(self)? {
+            Some(outer) => self.within(outer, req, wait, waiting),
+            None => self.take(req, wait, waiting),
         }
+    }
+
+    /// Waits in the queue for `req`'s own lease.
+    pub(crate) fn take(
+        &self,
+        req: Request,
+        wait: Wait,
+        waiting: &mut dyn FnMut(&Verdict),
+    ) -> fast_gate_diag::Result<Lease> {
         let started = Instant::now();
-        let ticket = self.ticket(req)?;
+        let own = self.ticket(req)?;
         let mut file: Option<TicketFile> = None;
+        let admission = self.store.admission()?;
+        self.register(&admission, &own.run)?;
+        let (mut ticket, mut admission) = (Some(own), Some(admission));
         loop {
-            let admission = self.store.admission()?;
-            let (scan, plan) = self.plan_with(&admission, &ticket)?;
-            if scan.cancels.contains(&ticket.run) {
-                drop(file.take());
-                self.store.clear_cancel(&ticket.run)?;
-                return Err(cancelled(&ticket.run));
-            }
-            match plan.verdict(&ticket.run).cloned() {
-                Some(Verdict::Granted { threads, memory }) => {
-                    return self.grant(&admission, ticket, threads, memory, started, file);
+            let a = match admission.take() {
+                Some(a) => a,
+                None => self.store.admission()?,
+            };
+            let step = self.step(&a, &mut ticket, &mut file, wait, started)?;
+            drop(a);
+            self.store.cleanup();
+            match step {
+                Step::Granted(lease) => return Ok(*lease),
+                Step::Waits(v, poll) => {
+                    waiting(&v);
+                    std::thread::sleep(poll);
                 }
-                Some(v @ Verdict::Waits { .. }) => match wait {
-                    Wait::No => return Err(would_wait(&ticket.run, &v)),
-                    Wait::Yes { poll } => {
-                        if file.is_none() {
-                            file = Some(self.store.write_ticket(&admission, &ticket)?);
-                        }
-                        drop(admission);
-                        waiting(&v);
-                        std::thread::sleep(poll);
-                    }
-                },
-                None => return Err(internal("the plan left out the run that asked")),
             }
         }
+    }
+
+    /// One look at the queue under the admission lock: the lease when the plan grants it, or the
+    /// verdict to wait on, with the ticket written or touched so other waiters plan around it.
+    fn step(
+        &self,
+        a: &Admission,
+        ticket: &mut Option<Ticket>,
+        file: &mut Option<TicketFile>,
+        wait: Wait,
+        started: Instant,
+    ) -> fast_gate_diag::Result<Step> {
+        let t = ticket
+            .as_ref()
+            .ok_or_else(|| internal("a ticket was granted twice"))?;
+        let (scan, plan) = self.plan_with(a, t)?;
+        if scan.cancels.contains(&t.run) {
+            drop(file.take());
+            self.store.clear_cancel(&t.run)?;
+            return Err(cancelled(&t.run));
+        }
+        match (plan.verdict(&t.run).cloned(), wait) {
+            (Some(Verdict::Granted { threads, memory }), _) => {
+                let t = ticket
+                    .take()
+                    .ok_or_else(|| internal("a ticket was granted twice"))?;
+                let lease = self.grant(a, t, threads, memory, started, file.take())?;
+                Ok(Step::Granted(Box::new(lease)))
+            }
+            (Some(v @ Verdict::Waits { .. }), Wait::No) => Err(would_wait(&t.run, &v)),
+            (Some(v @ Verdict::Waits { .. }), Wait::Yes { poll }) => {
+                match file {
+                    None => *file = Some(self.store.write_ticket(a, t)?),
+                    Some(f) => f.touch(),
+                }
+                Ok(Step::Waits(v, poll))
+            }
+            (None, _) => Err(internal("the plan left out the run that asked")),
+        }
+    }
+
+    /// Registers `run` under the admission lock: refuses an ID already in the queue, and clears
+    /// marks an earlier run with the ID left, so a retry starts with its own state.
+    fn register(&self, _: &Admission, run: &RunId) -> fast_gate_diag::Result<()> {
+        if self.store.state(run)?.is_some() {
+            return Err(Box::new(Diagnostic::error(
+                &code::RUN_IN_QUEUE,
+                format!("run {run} already waits or runs"),
+            )));
+        }
+        self.store.clear_stale(run)
     }
 
     /// The ticket for `req`, checked against the whole budget once: an ask that can never fit
     /// fails now rather than wait forever.
     fn ticket(&self, req: Request) -> fast_gate_diag::Result<Ticket> {
-        if self.store.state(&req.run)?.is_some() {
-            return Err(Box::new(Diagnostic::error(
-                &code::RUN_IN_QUEUE,
-                format!("run {} already waits or runs", req.run),
-            )));
-        }
         let machine = self.machine()?;
         let budget = self.limits.budget(&machine)?;
         let (pid, pid_start) = machine::procs::this_process();
@@ -198,7 +261,10 @@ impl Queue {
             .collect();
         tickets.push(own.clone());
         let machine = self.measured(a, &mut scan)?;
-        let plan = plan(&self.limits, &machine, &scan, tickets)?;
+        let mut plan = plan(&self.limits, &machine, &scan, tickets)?;
+        if let Some(d) = scan.damaged.iter().find(|d| d.lease) {
+            plan.wait_all(&Reason::Damaged { run: d.run.clone() });
+        }
         Ok((scan, plan))
     }
 
@@ -222,12 +288,7 @@ impl Queue {
         };
         let held = self.store.write_lease(admission, &record)?;
         drop(file);
-        Ok(Lease::held(
-            self.store.clone(),
-            record,
-            held,
-            started.elapsed(),
-        ))
+        Ok(Lease::held(self, record, held, started.elapsed()))
     }
 }
 
@@ -286,6 +347,38 @@ fn would_wait(run: &RunId, v: &Verdict) -> Box<Diagnostic> {
     )
 }
 
+/// Checks an ask before it reaches the queue: a library caller gets the same checks as the command
+/// line.
+fn check_ask(ask: &Ask) -> fast_gate_diag::Result<()> {
+    let why = if ask.threads_min == 0 {
+        Some("it asks for no threads at least; ask for one or more".to_owned())
+    } else if ask.threads_max < ask.threads_min {
+        Some(format!(
+            "it asks for {} to {} threads; the most must not be below the least",
+            ask.threads_min, ask.threads_max
+        ))
+    } else if ask.memory == 0 {
+        Some("it asks for no memory".to_owned())
+    } else {
+        ask.slots
+            .iter()
+            .find(|(_, slot)| slot.taken(ask.threads_min) > slot.capacity)
+            .map(|(name, slot)| {
+                format!(
+                    "it asks for {} of the slot `{name}` at {} threads, which holds {}: it \
+                     could never start",
+                    slot.taken(ask.threads_min),
+                    ask.threads_min,
+                    slot.capacity
+                )
+            })
+    };
+    match why {
+        Some(why) => Err(Box::new(Diagnostic::error(&code::BAD_ASK, why))),
+        None => Ok(()),
+    }
+}
+
 fn cancelled(run: &RunId) -> Box<Diagnostic> {
     Box::new(Diagnostic::error(
         &code::CANCELLED,
@@ -298,4 +391,37 @@ fn internal(why: &str) -> Box<Diagnostic> {
         &fast_gate_diag::codes::cli::INTERNAL,
         why,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask() -> Ask {
+        Ask {
+            threads_min: 2,
+            threads_max: 4,
+            memory: 1,
+            slots: Default::default(),
+            locks: Default::default(),
+        }
+    }
+
+    #[test]
+    fn an_ask_that_could_never_start_is_refused_before_it_waits() {
+        assert!(check_ask(&ask()).is_ok());
+        let mut none = ask();
+        none.threads_min = 0;
+        let mut upside = ask();
+        upside.threads_max = 1;
+        let mut nothing = ask();
+        nothing.memory = 0;
+        let pool = ask().connections("pg", 3, 5).expect("a pool");
+        for bad in [none, upside, nothing, pool] {
+            let d = check_ask(&bad).expect_err("refused");
+            assert_eq!(d.code.id, code::BAD_ASK.id, "{bad:?}");
+        }
+        let fits = ask().connections("pg", 2, 5).expect("a pool");
+        assert!(check_ask(&fits).is_ok(), "4 of 5 at the least threads");
+    }
 }

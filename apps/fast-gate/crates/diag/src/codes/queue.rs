@@ -33,8 +33,9 @@ pub const UNREADABLE_ENTRY: Code = Code {
     explain: "A run that is still alive holds a lease or a ticket file this fast-gate cannot read, so \
 it cannot know how much of the machine that run holds, and it admits nothing rather than guess. A \
 queue file only ever gains fields, so this means the file is damaged, or a fast-gate that broke the \
-format wrote it. The message names the file. When its run ends, the file is set aside on its own; \
-`fast-gate queue cancel` with the run's ID ends it now.",
+format wrote it. The message names the file. Waiting runs wait on it rather than guess, and \
+`fast-gate queue` lists it. When its run ends, the file is set aside on its own; `fast-gate queue \
+cancel` with the run's ID ends its command now.",
     next: Some("fast-gate queue"),
 };
 
@@ -52,9 +53,10 @@ waits for and its place. Run it again later, or without `--no-wait` to wait for 
 pub const CANCELLED: Code = Code {
     id: "FG8005",
     exit: ExitClass::CouldNotRun,
-    title: "the run was cancelled while it waited",
-    explain: "`fast-gate queue cancel` named this run, or its project, while it waited for its turn, \
-so it left the queue without running anything. Nothing it would have checked is known.",
+    title: "the run was cancelled",
+    explain: "`fast-gate queue cancel` named this run, or its project. A waiting run left the queue \
+without running anything; a running run's command was sent SIGTERM through its scope, or never \
+started when the cancel came first. Nothing it would have checked is known.",
     next: Some("fast-gate queue"),
 };
 
@@ -179,6 +181,40 @@ must be letters, digits and `._:-`, because the grant is listed in `FASTGATE_LEA
     next: Some("fast-gate queue"),
 };
 
+pub const BAD_ASK: Code = Code {
+    id: "FG8018",
+    exit: ExitClass::Usage,
+    title: "a run's ask is malformed",
+    explain: "A run asks for a range of threads and an amount of memory. The least it takes must be \
+at least one thread and no more than the most, and its memory must be above zero. The message names \
+what is wrong. Nothing was started.",
+    next: Some("fast-gate queue exec --help"),
+};
+
+pub const ASKS_MORE: Code = Code {
+    id: "FG8019",
+    exit: ExitClass::Usage,
+    title: "a run inside another run asks for more than that run holds",
+    explain: "A run started inside another run's lease shares that run's threads and memory; it \
+takes no second share, because two shares for one process tree would let it wait on itself. It asked \
+for more threads or memory than the enclosing run holds, so it could never get them. Ask for less, or \
+give the enclosing run more. Named slots and locks the enclosing run does not hold are claimed for it \
+in the queue instead.",
+    next: Some("fast-gate queue"),
+};
+
+pub const LEFT_BEHIND: Code = Code {
+    id: "FG8020",
+    exit: ExitClass::Failed,
+    title: "the command left processes running, and they were stopped",
+    explain: "A run's command runs in a systemd slice of its own, and the run's lease lasts while \
+the slice holds a process. When the command exited, processes it started were still running a few \
+seconds later, so fast-gate stopped the slice, which ended them. A server or build daemon meant to \
+outlive one run belongs in fast-gate's shared slice, where no run's end stops it. This is a warning; \
+the run's result stands.",
+    next: Some("fast-gate queue exec --help"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -197,4 +233,7 @@ pub const ALL: &[&Code] = &[
     &SIGNAL_FAILED,
     &RUN_IN_QUEUE,
     &BAD_POOL,
+    &BAD_ASK,
+    &ASKS_MORE,
+    &LEFT_BEHIND,
 ];

@@ -115,6 +115,13 @@ pub enum Reason {
     BehindStarved {
         run: RunId,
     },
+    /// A live lease cannot be read, so the room it holds is unknown and nothing starts.
+    Damaged {
+        run: String,
+    },
+    /// The run's process has not checked the queue for a while: it is stopped or stuck. It keeps
+    /// its place, and the plan keeps no room for it until it checks again.
+    Stalled,
 }
 
 /// What the plan says about one waiter.
@@ -142,9 +149,41 @@ impl Plan {
     pub fn verdict(&self, run: &RunId) -> Option<&Verdict> {
         self.entries.iter().find(|(r, _)| r == run).map(|(_, v)| v)
     }
+
+    /// Makes every run that would start wait for `reason` instead, keeping its place.
+    pub fn wait_all(&mut self, reason: &Reason) {
+        let mut place = 0;
+        for (_, v) in &mut self.entries {
+            match v {
+                Verdict::Granted { .. } => {
+                    place += 1;
+                    *v = Verdict::Waits {
+                        reason: reason.clone(),
+                        place,
+                    };
+                }
+                Verdict::Waits { place: p, .. } if *p > 0 => {
+                    place += 1;
+                    *p = place;
+                }
+                Verdict::Waits { .. } => {}
+            }
+        }
+    }
 }
 
 /// The plan for these waiters on this machine now.
+/// How many runs each project has running.
+fn per_project(leases: &[Live]) -> BTreeMap<&str, usize> {
+    let mut running: BTreeMap<&str, usize> = BTreeMap::new();
+    for l in leases {
+        *running
+            .entry(l.lease.ticket.who.project.as_str())
+            .or_default() += 1;
+    }
+    running
+}
+
 pub fn plan(
     budget: &Budget,
     machine: &Machine,
@@ -152,13 +191,12 @@ pub fn plan(
     waiters: &[Waiter],
     now_ms: u64,
 ) -> Plan {
-    let mut running: BTreeMap<&str, usize> = BTreeMap::new();
-    for l in leases {
-        *running
-            .entry(l.lease.ticket.who.project.as_str())
-            .or_default() += 1;
-    }
-    let order = order::order(waiters, &running, now_ms, budget.starve_after_ms);
+    let order = order::order(
+        waiters,
+        &per_project(leases),
+        now_ms,
+        budget.starve_after_ms,
+    );
     let mut room = Room::new(budget, machine, leases);
     room.set_edit_waiting(
         waiters

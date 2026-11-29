@@ -94,6 +94,15 @@ pub fn cpu_usage_usec(text: &str) -> Option<u64> {
         .ok()
 }
 
+/// A `<name> <value>` field of a flat keyed file such as `memory.stat`.
+pub fn keyed(text: &str, name: &str) -> Option<u64> {
+    text.lines()
+        .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '))?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// A process's start time from `/proc/<pid>/stat`, in clock ticks since boot: field 22, counted
 /// after the command name, which is in parentheses and may itself hold spaces and parentheses.
 pub fn start_time(stat: &str) -> Option<u64> {

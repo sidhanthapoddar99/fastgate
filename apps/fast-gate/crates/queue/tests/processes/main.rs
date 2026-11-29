@@ -1,8 +1,7 @@
 //! The queue across real processes: each test plays several worktrees' runs as children of this
 //! test binary, kills some with SIGKILL, and checks the queue carries on with no clean-up step.
 //!
-//! The tests run one at a time, because a lease's descriptor is inherited by every child this
-//! process starts, and a child of one test must not hold another test's lease.
+//! The tests run one at a time, so each test's children see only its own queue's load.
 
 mod helper;
 
@@ -171,7 +170,7 @@ fn a_killed_admission_lock_holder_blocks_nothing() {
 }
 
 #[test]
-fn a_live_entry_that_cannot_be_read_stops_admission() {
+fn a_live_lease_that_cannot_be_read_holds_every_waiter_and_is_listed() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
     let q = queue(dir.path());
@@ -182,7 +181,15 @@ fn a_live_entry_that_cannot_be_read_stops_admission() {
     let d = q
         .admit(request("a", "q", Class::Suite, 1), Wait::No, &mut |_| {})
         .expect_err("the room it holds is unknown");
-    assert_eq!(d.code.id, code::UNREADABLE_ENTRY.id);
+    assert_eq!(d.code.id, code::WOULD_WAIT.id);
+    assert!(d.cause.contains("cannot be read"), "{}", d.cause);
+    let snap = q.snapshot().expect("the queue still reads");
+    assert_eq!(snap.damaged.len(), 1);
+    assert_eq!(snap.damaged[0].run, "bad");
+    let c = q
+        .cancel(&id("bad"))
+        .expect("a damaged run can be cancelled");
+    assert_eq!(c.reached, fast_gate_queue::Reached::NotFound);
     drop(file);
     let lease = q.admit(request("a", "q", Class::Suite, 1), Wait::No, &mut |_| {});
     assert!(lease.is_ok(), "{lease:?}");
@@ -195,23 +202,163 @@ fn a_run_inside_a_lease_takes_no_second_share() {
     let dir = tempfile::tempdir().expect("temp");
     let root = dir.path();
     let q = queue(root);
-    let outer = q
+    let mut outer = q
         .admit(
             request("outer", "p", Class::Suite, 6),
             Wait::No,
             &mut |_| {},
         )
         .expect("the outer run");
-    let env = [(fast_gate_queue::LEASE_ENV, "outer")];
-    let mut inner = spawn_env(root, Mode::NoWait, "inner", "p", Class::Suite, 6, &env);
-    assert_eq!(inner.code(), Some(11));
-    let mut stranger = spawn(root, Mode::NoWait, "stranger", "p", Class::Suite, 6);
-    assert_eq!(stranger.code(), Some(3));
-    drop(outer);
-    let mut stale = spawn_env(root, Mode::NoWait, "late", "p", Class::Suite, 6, &env);
+    let (argv, vars) = helper::helper_command(root, Mode::NoWait, "inner", "p", Class::Suite, 6);
+    let inner = match outer.launch(&argv, |cmd| {
+        cmd.envs(vars);
+    }) {
+        Ok(fast_gate_queue::Launch::Started(s)) => s.wait().expect("waits"),
+        other => panic!("{other:?}"),
+    };
     assert_eq!(
-        stale.code(),
-        Some(10),
-        "a variable naming a lease this process does not hold is ignored"
+        inner.ended,
+        fast_gate_queue::Ended::Exited(exit_status(11)),
+        "the launched command is part of the outer run"
+    );
+    let env = [(fast_gate_queue::LEASE_ENV, "outer")];
+    let mut stranger = spawn_env(root, Mode::NoWait, "stranger", "p", Class::Suite, 6, &env);
+    assert_eq!(
+        stranger.code(),
+        Some(3),
+        "a variable naming a lease this process is not part of is ignored"
+    );
+}
+
+fn exit_status(code: i32) -> std::process::ExitStatus {
+    std::os::unix::process::ExitStatusExt::from_raw(code << 8)
+}
+
+#[test]
+fn a_run_lives_while_its_slice_holds_a_process_that_closed_the_lease() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let mut holder = spawn(dir.path(), Mode::HoldClosed, "h", "p", Class::Suite, 6);
+    let pid = await_file(dir.path(), "child-h");
+    assert_eq!(holder.code(), Some(0));
+    assert_eq!(
+        q.store.tree(&id("h")).expect("tree"),
+        TreeState::Running,
+        "no process holds the lease, but the run's slice still holds one"
+    );
+    let d = q
+        .admit(request("a", "q", Class::Suite, 1), Wait::No, &mut |_| {})
+        .expect_err("the run still holds its share");
+    assert_eq!(d.code.id, code::WOULD_WAIT.id);
+    let killed = std::process::Command::new("kill")
+        .args(["-9", &pid])
+        .status();
+    assert!(killed.expect("kill runs").success());
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while q.store.tree(&id("h")).expect("tree") == TreeState::Running {
+        assert!(
+            std::time::Instant::now() < end,
+            "the run outlived its slice"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_cancel_ends_the_command_through_its_scope_and_spares_the_starter() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let mut holder = spawn(dir.path(), Mode::Run, "r", "p", Class::Suite, 2);
+    await_file(dir.path(), "started-r");
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let running = || {
+        q.store
+            .launch_record(&id("r"))
+            .is_some_and(|r| r.stage == fast_gate_queue::store::Stage::Running)
+    };
+    while !running() {
+        assert!(std::time::Instant::now() < end, "the command never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let c = q.cancel(&id("r")).expect("cancel");
+    assert!(
+        matches!(c.reached, fast_gate_queue::Reached::Scope { .. }),
+        "{c:?}"
+    );
+    let ended = await_file(dir.path(), "ended-r");
+    assert!(ended.starts_with("Cancelled(Some("), "{ended}");
+    assert_eq!(holder.code(), Some(0), "the starter was not signalled");
+}
+
+#[test]
+fn a_cancel_before_launch_keeps_the_command_from_starting() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let mut lease = q
+        .admit(request("r", "p", Class::Suite, 1), Wait::No, &mut |_| {})
+        .expect("a lease");
+    let c = q.cancel(&id("r")).expect("cancel");
+    assert_eq!(c.reached, fast_gate_queue::Reached::BeforeLaunch);
+    let marker = dir.path().join("ran");
+    let argv = ["touch".into(), marker.clone().into_os_string()];
+    let launched = lease.launch(&argv, |_| {}).expect("launch");
+    assert!(matches!(launched, fast_gate_queue::Launch::Cancelled));
+    assert!(!marker.exists(), "the command never ran");
+}
+
+#[test]
+fn connections_claimed_inside_a_run_are_held_until_the_run_ends() {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let q = queue(root);
+    let mut a = q
+        .admit(request("a", "p", Class::Suite, 2), Wait::No, &mut |_| {})
+        .expect("run a");
+    let (argv, mut vars) = helper::helper_command(root, Mode::Claim, "ca", "p", Class::Suite, 1);
+    vars.push(("FGQ_STAY".into(), "1".into()));
+    let fast_gate_queue::Launch::Started(holding) = a
+        .launch(&argv, |c| {
+            c.envs(vars);
+        })
+        .expect("launch")
+    else {
+        panic!("cancelled")
+    };
+    assert_eq!(
+        await_file(root, "claim-ca"),
+        "11",
+        "2 per thread for 2 threads: 4 of 4"
+    );
+    let mut b = q
+        .admit(request("b", "p", Class::Suite, 2), Wait::No, &mut |_| {})
+        .expect("run b");
+    let (argv, vars) = helper::helper_command(root, Mode::Claim, "cb", "p", Class::Suite, 1);
+    let run_claim = |lease: &mut fast_gate_queue::Lease, vars: Vec<(String, String)>| match lease
+        .launch(&argv, |c| {
+            c.envs(vars);
+        }) {
+        Ok(fast_gate_queue::Launch::Started(s)) => s.wait().expect("waits").ended,
+        other => panic!("{other:?}"),
+    };
+    let waits = run_claim(&mut b, vars.clone());
+    assert_eq!(
+        waits,
+        fast_gate_queue::Ended::Exited(exit_status(3)),
+        "the pool is full"
+    );
+    q.cancel(&id("a")).expect("cancel a");
+    let ended = holding.wait().expect("a ends");
+    assert!(matches!(ended.ended, fast_gate_queue::Ended::Cancelled(_)));
+    drop(a);
+    std::fs::remove_file(root.join("claim-cb")).expect("reset");
+    let fits = run_claim(&mut b, vars);
+    assert_eq!(
+        fits,
+        fast_gate_queue::Ended::Exited(exit_status(11)),
+        "a's claim ended with a"
     );
 }

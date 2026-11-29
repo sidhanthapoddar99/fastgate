@@ -1,0 +1,184 @@
+//! `queue exec`: the width it passes down, what it reports, and the run's slice.
+
+use crate::common::{code, stderr, stdout};
+use crate::*;
+use serde_json::Value;
+use std::time::Duration;
+
+#[test]
+fn exec_passes_the_lease_width_down() {
+    let s = sample();
+    let line =
+        "echo $CARGO_BUILD_JOBS $NEXTEST_TEST_THREADS $FASTGATE_LEASE_THREADS $FASTGATE_LEASE";
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--run",
+        "w",
+        "--threads",
+        "2",
+        "--memory",
+        "8MiB",
+        "--",
+        "sh",
+        "-c",
+        line,
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert!(stdout(&out).starts_with("2 2 2 w\n"), "{}", stdout(&out));
+}
+
+#[test]
+fn exec_shows_what_its_run_measured_and_the_next_run_keeps_its_declared_ask() {
+    let s = sample();
+    let first = [
+        "queue", "exec", "--json", "--edit", "--target", "m", "--", "true",
+    ];
+    let run = |args: &[&str]| -> (Value, std::process::Output) {
+        let out = s.run(args);
+        let doc = serde_json::from_slice(&out.stdout).expect("one JSON document");
+        (doc, out)
+    };
+    let (doc, out) = run(&first);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(doc["exec"]["memory"], 1u64 << 30, "a GiB per thread");
+    assert!(
+        doc["exec"]["measured"]["peak"].is_u64(),
+        "the run was measured"
+    );
+    let (doc, _) = run(&first);
+    assert_eq!(
+        doc["exec"]["memory"],
+        1u64 << 30,
+        "a command may move its work out of the scope, so its peak never becomes an ask"
+    );
+}
+
+#[test]
+fn json_output_stays_one_document_and_the_commands_output_goes_to_its_log() {
+    let s = sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "8MiB",
+        "--",
+        "sh",
+        "-c",
+        "echo to-out; echo to-err >&2",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("stdout is one document");
+    conforms(&s, &["queue", "exec"], &doc);
+    assert!(!stderr(&out).contains("to-err"), "{}", stderr(&out));
+    let log = doc["exec"]["output"].as_str().expect("the log's path");
+    let text = std::fs::read_to_string(log).expect("the log");
+    assert!(text.contains("to-out") && text.contains("to-err"), "{text}");
+}
+
+#[test]
+fn a_program_that_cannot_start_and_a_commands_own_exit_3_are_could_not_run() {
+    let s = sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--memory",
+        "8MiB",
+        "--",
+        "/no/such/program",
+    ]);
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    assert!(
+        stderr(&out).starts_with("error[FG8011]"),
+        "{}",
+        stderr(&out)
+    );
+    let out = s.run(&[
+        "queue", "exec", "--edit", "--memory", "8MiB", "--", "sh", "-c", "exit 3",
+    ]);
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    let out = s.run(&[
+        "queue", "exec", "--edit", "--memory", "8MiB", "--", "sh", "-c", "exit 127",
+    ]);
+    assert_eq!(code(&out), 1, "a command that ran and chose 127 failed");
+}
+
+#[test]
+fn a_run_inside_a_lease_takes_no_second_share() {
+    let s = sample();
+    let bin = env!("CARGO_BIN_EXE_fast-gate");
+    let out = s.run(&[
+        "queue", "exec", "--edit", "--run", "outer", "--memory", "8MiB", "--", bin, "queue",
+        "exec", "--json", "--run", "inner", "--memory", "8MiB", "--", "true",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let inner: Value = serde_json::Deserializer::from_slice(&out.stdout)
+        .into_iter()
+        .next()
+        .expect("the inner run printed a document")
+        .expect("JSON");
+    assert_eq!(
+        inner["exec"]["run"], "outer",
+        "the inner run is the outer run's lease"
+    );
+    assert!(inner["exec"]["measured"].is_null());
+    assert!(stdout(&out).contains("run outer ran"), "{}", stdout(&out));
+}
+
+#[test]
+fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
+    let s = sample();
+    let full = fill(&s);
+    let record = s.home.path().join("fastgate/queue/v1/leases/full.run");
+    let slice = loop {
+        let doc: Value =
+            serde_json::from_slice(&std::fs::read(&record).expect("the launch record"))
+                .expect("JSON");
+        if let Some(dir) = doc["slice_dir"].as_str() {
+            break std::path::PathBuf::from(dir);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // The record names the slice before systemd makes it.
+    let end = Instant::now() + Duration::from_secs(5);
+    while !slice.exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(slice.exists(), "{}", slice.display());
+    full.crash();
+    // The killed command, a grandchild nobody waits on, lets go of the lease a moment later.
+    settles(&s, 0, 0);
+    let out = s.run(&["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let end = Instant::now() + Duration::from_secs(3);
+    while slice.exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !slice.exists(),
+        "the dead run's slice is gone: {}",
+        slice.display()
+    );
+    assert!(!record.exists(), "the launch record went with the lease");
+}
+
+#[test]
+fn a_repository_with_no_config_is_a_project_too() {
+    let s = sample();
+    std::fs::remove_file(s.dir.path().join("fast-gate.toml")).expect("remove the config");
+    let out = s.run(&[
+        "queue", "exec", "--json", "--edit", "--memory", "8MiB", "--", "true",
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert!(
+        !doc["exec"]["project"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+}

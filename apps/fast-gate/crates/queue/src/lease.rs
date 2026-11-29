@@ -1,9 +1,7 @@
-//! A granted lease, as its holder sees it: what it may use, the variables that tell its tools,
-//! and the cgroup that measures it.
+//! A granted lease, as its holder sees it: what it may use, and the variables that tell its tools.
 
 use crate::model::{self, RunId};
-use crate::store::{LeaseFile, Liveness, Store, liveness};
-use std::path::Path;
+use crate::store::{LeaseFile, Liveness, Store};
 use std::time::Duration;
 
 /// The variable that names the lease a process runs under, so a fast-gate started inside it
@@ -19,31 +17,46 @@ pub const THREADS_ENV: &str = "FASTGATE_LEASE_THREADS";
 /// The variable that gives the lease's memory in bytes.
 pub const MEMORY_ENV: &str = "FASTGATE_LEASE_MEMORY";
 
-/// The variable that gives the number of the descriptor that holds the lease, in every process
-/// of the run.
+/// The variable that gives the number of the descriptor that holds the lease in the run's command.
 pub const LEASE_FD_ENV: &str = "FASTGATE_LEASE_FD";
 
-/// A share of the machine. The lease lasts until every process its holder starts has exited:
-/// dropping this value closes only the holder's own descriptor.
+/// The variables the common build and test tools read their width from.
+const WIDTH_ENV: [&str; 5] = [
+    "CARGO_BUILD_JOBS",
+    "NEXTEST_TEST_THREADS",
+    "RUST_TEST_THREADS",
+    "CMAKE_BUILD_PARALLEL_LEVEL",
+    "CTEST_PARALLEL_LEVEL",
+];
+
+/// A share of the machine. Its starter holds it while this value lives; the run's command, launched
+/// through [`Lease::launch`], holds it while any process of the command's tree lives.
 #[derive(Debug)]
 pub struct Lease {
-    store: Store,
+    pub(crate) store: Store,
+    pub(crate) launcher: Option<Vec<std::ffi::OsString>>,
     record: model::Lease,
-    file: Option<LeaseFile>,
+    /// `None` for the lease of an enclosing run, taken over rather than granted.
+    pub(crate) file: Option<LeaseFile>,
+    /// Slots and locks this process claimed under an enclosing run that did not hold them. Each is
+    /// a lease of no threads and no memory, released with the run.
+    claims: Vec<(model::Lease, LeaseFile)>,
     waited: Duration,
 }
 
 impl Lease {
     pub(crate) fn held(
-        store: Store,
+        queue: &crate::Queue,
         record: model::Lease,
         file: LeaseFile,
         waited: Duration,
     ) -> Self {
         Self {
-            store,
+            store: queue.store.clone(),
+            launcher: queue.launcher.clone(),
             record,
             file: Some(file),
+            claims: Vec::new(),
             waited,
         }
     }
@@ -74,98 +87,75 @@ impl Lease {
         &self.record
     }
 
+    /// The record and the file of a lease this process was granted.
+    pub(crate) fn into_parts(self) -> Option<(model::Lease, LeaseFile)> {
+        Some((self.record, self.file?))
+    }
+
+    /// Adds a claim taken under this enclosing run.
+    pub(crate) fn add_claim(&mut self, record: model::Lease, file: LeaseFile) {
+        self.claims.push((record, file));
+    }
+
+    /// The lease files a launched command must hold: the run's own, and every claim's.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &LeaseFile> {
+        self.file.iter().chain(self.claims.iter().map(|(_, f)| f))
+    }
+
     /// The variables a run's tools read their width from, and the lease's own name.
     pub fn env(&self) -> Vec<(String, String)> {
         let n = self.threads().to_string();
         let mut env = vec![
             (LEASE_ENV.to_owned(), self.run().to_string()),
-            ("FASTGATE_LEASE_THREADS".to_owned(), n.clone()),
-            (
-                "FASTGATE_LEASE_MEMORY".to_owned(),
-                self.memory().to_string(),
-            ),
-            ("CARGO_BUILD_JOBS".to_owned(), n.clone()),
-            ("NEXTEST_TEST_THREADS".to_owned(), n.clone()),
-            ("CMAKE_BUILD_PARALLEL_LEVEL".to_owned(), n.clone()),
-            ("CTEST_PARALLEL_LEVEL".to_owned(), n),
+            (THREADS_ENV.to_owned(), n.clone()),
+            (MEMORY_ENV.to_owned(), self.memory().to_string()),
         ];
-        if let Some(file) = &self.file {
-            use std::os::fd::AsRawFd;
-            env.push((LEASE_FD_ENV.to_owned(), file.file().as_raw_fd().to_string()));
-        }
-        let slots = &self.record.ticket.ask.slots;
+        env.extend(WIDTH_ENV.iter().map(|v| ((*v).to_owned(), n.clone())));
+        let threads = self.threads();
+        let slots: Vec<String> = std::iter::once(&self.record)
+            .chain(self.claims.iter().map(|(r, _)| r))
+            .flat_map(|r| r.ticket.ask.slots.iter())
+            .map(|(name, s)| format!("{name}={}", s.taken(threads)))
+            .collect();
         if !slots.is_empty() {
-            let list: Vec<String> = slots
-                .iter()
-                .map(|(n, s)| format!("{n}={}", s.taken(self.threads())))
-                .collect();
-            env.push((SLOTS_ENV.to_owned(), list.join(",")));
+            env.push((SLOTS_ENV.to_owned(), slots.join(",")));
         }
         env
     }
-
-    /// Names the cgroup that measures the run's process tree, so admission counts what it really
-    /// uses rather than its estimate.
-    pub fn set_cgroup(&mut self, cgroup: &Path) -> fast_gate_diag::Result<()> {
-        if self.file.is_some() {
-            self.store.set_cgroup(self.run(), cgroup)?;
-            self.record.cgroup = Some(cgroup.to_path_buf());
-        }
-        Ok(())
-    }
-
-    /// The lease file, which the run's processes hold open.
-    pub fn file(&self) -> Option<&LeaseFile> {
-        self.file.as_ref()
-    }
-
-    /// Runs `start` with the lease's descriptor closed to new programs, so a process `start`
-    /// launches, such as a shared server meant to outlive the run, does not hold the run's share
-    /// of the machine after the run ends. Other threads that start programs meanwhile leave it
-    /// out too. A process that inherited the lease finds its descriptor in `FASTGATE_LEASE_FD`,
-    /// and can start such a server through a launcher that passes no descriptors on, such as
-    /// `systemd-run --user`.
-    pub fn outside<R>(&self, start: impl FnOnce() -> R) -> fast_gate_diag::Result<R> {
-        let Some(file) = &self.file else {
-            return Ok(start());
-        };
-        let set = |flags| {
-            rustix::io::fcntl_setfd(file.file(), flags)
-                .map_err(|e| crate::store::io(file.path(), "changed", &e.into()))
-        };
-        set(rustix::io::FdFlags::CLOEXEC)?;
-        let out = start();
-        set(rustix::io::FdFlags::empty())?;
-        Ok(out)
-    }
 }
 
-/// The lease this process already runs under: the one `FASTGATE_LEASE` names, when it is alive
-/// and this process holds it open. A variable left over from elsewhere is ignored.
-pub(crate) fn inherited(store: &Store) -> fast_gate_diag::Result<Option<Lease>> {
+/// The lease this process already runs under: the one `FASTGATE_LEASE` names, when it is alive and
+/// this process is part of it, by holding its descriptor or by running inside its slice. A variable
+/// left over from elsewhere is ignored. The lease is read as admission reads it, so one in a format
+/// this fast-gate does not read is FG8003, never taken on trust.
+pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<Lease>> {
+    let store = &queue.store;
     let Some(run) = std::env::var(LEASE_ENV)
         .ok()
         .and_then(|r| RunId::new(&r).ok())
     else {
         return Ok(None);
     };
-    let path = store.root().join("leases").join(format!("{run}.json"));
-    if liveness(&path)? != Liveness::Alive || !held_here(&path) {
+    let path = store.lease_path(&run);
+    if store.lease_liveness(&path)? != Liveness::Alive {
         return Ok(None);
     }
-    let text = std::fs::read(&path).map_err(|e| crate::store::io(&path, "read", &e))?;
-    let Ok(record) = serde_json::from_slice::<model::Lease>(&text) else {
+    let in_slice = store
+        .launch_record(&run)
+        .and_then(|r| r.slice_dir)
+        .is_some_and(|dir| crate::machine::own_cgroup().is_some_and(|own| own.starts_with(&dir)));
+    if !in_slice && !crate::machine::procs::has_open(std::process::id(), &path) {
+        return Ok(None);
+    }
+    let Some(record) = store.read_lease(&path)? else {
         return Ok(None);
     };
     Ok(Some(Lease {
         store: store.clone(),
+        launcher: queue.launcher.clone(),
         record,
         file: None,
+        claims: Vec::new(),
         waited: Duration::ZERO,
     }))
-}
-
-/// Whether this process has `path` open.
-fn held_here(path: &Path) -> bool {
-    crate::machine::procs::has_open(std::process::id(), path)
 }

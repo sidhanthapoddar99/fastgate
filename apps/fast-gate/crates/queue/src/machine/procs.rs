@@ -1,9 +1,7 @@
-//! Processes: a process's start time, the processes that hold a file open, and stopping them.
-//! A lease's lock lives in an open file every process of the run inherits, so "the processes that
-//! hold the lease open" is exactly the run's process tree.
+//! Processes: a process's start time, whether it holds a file open, and ending a process group
+//! without systemd.
 
 use super::parse;
-use fast_gate_diag::{Diagnostic, codes::queue as code};
 use std::path::Path;
 
 /// This process's ID and start time, as a record names its holder.
@@ -23,24 +21,6 @@ pub fn same_process(pid: u32, start: u64) -> bool {
     start_of(pid) == Some(start)
 }
 
-/// Every process this user can see that has `file` open. A process that exits during the scan is
-/// left out, and one whose descriptors cannot be read, such as another user's, is too.
-pub fn holders(file: &Path) -> Vec<u32> {
-    let Ok(file) = file.canonicalize() else {
-        return Vec::new();
-    };
-    let Ok(procs) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    let mut found: Vec<u32> = procs
-        .filter_map(Result::ok)
-        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|pid| holds(*pid, &file))
-        .collect();
-    found.sort_unstable();
-    found
-}
-
 /// Whether process `pid` has `file` open.
 pub fn has_open(pid: u32, file: &Path) -> bool {
     file.canonicalize().is_ok_and(|f| holds(pid, &f))
@@ -54,23 +34,26 @@ fn holds(pid: u32, file: &Path) -> bool {
         .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == file))
 }
 
-/// Sends SIGTERM to each process. A process that is already gone is not an error.
-pub fn terminate(pids: &[u32]) -> fast_gate_diag::Result<()> {
-    for &pid in pids {
-        let Some(p) = rustix::process::Pid::from_raw(pid as i32) else {
-            continue;
-        };
-        match rustix::process::kill_process(p, rustix::process::Signal::TERM) {
-            Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-            Err(e) => {
-                return Err(Box::new(Diagnostic::error(
-                    &code::SIGNAL_FAILED,
-                    format!("process {pid} could not be sent SIGTERM: {e}"),
-                )));
-            }
-        }
+/// Sends SIGTERM to the process group led by `pid`, when `pid` is still the process that started
+/// at `start`. The leader is pinned through a pidfd before its start time is checked, so a process
+/// ID reused since the record was written is never signalled. Says whether the group was signalled.
+pub fn signal_group(pid: u32, start: u64) -> bool {
+    let Some(p) = rustix::process::Pid::from_raw(pid as i32) else {
+        return false;
+    };
+    let Ok(_pinned) = rustix::process::pidfd_open(p, rustix::process::PidfdFlags::empty()) else {
+        return false;
+    };
+    same_process(pid, start)
+        && rustix::process::kill_process_group(p, rustix::process::Signal::TERM).is_ok()
+}
+
+/// Sends SIGTERM to the process group of this process's own child `pid`, which cannot have been
+/// reused, because the child is not reaped yet.
+pub fn signal_child_group(pid: u32) {
+    if let Some(p) = rustix::process::Pid::from_raw(pid as i32) {
+        let _ = rustix::process::kill_process_group(p, rustix::process::Signal::TERM);
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -85,8 +68,30 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let path = dir.path().join("held");
         let file = std::fs::File::create(&path).expect("create");
-        assert_eq!(holders(&path), vec![pid]);
+        assert!(has_open(pid, &path));
         drop(file);
-        assert!(holders(&path).is_empty());
+        assert!(!has_open(pid, &path));
+    }
+
+    #[test]
+    fn a_group_is_signalled_only_while_its_leader_is_the_recorded_process() {
+        use std::os::unix::process::CommandExt;
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .expect("sleep");
+        let pid = child.id();
+        let start = start_of(pid).expect("start");
+        assert!(
+            !signal_group(pid, start + 1),
+            "a different start time is another process"
+        );
+        assert!(signal_group(pid, start));
+        let status = child.wait().expect("waits");
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(15)
+        );
     }
 }

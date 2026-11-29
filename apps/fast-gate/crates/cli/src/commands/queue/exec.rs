@@ -1,6 +1,8 @@
 //! `fast-gate queue exec -- <command>`: run a command under a lease. It waits its turn, runs with
-//! the lease's width in the variables its tools read, is measured in a systemd scope of its own,
-//! and its lease lasts until every process it started has exited.
+//! the lease's width in the variables its tools read, in a systemd scope of its own, and its lease
+//! lasts until every process it started has exited. Its memory is shown, never used as a later
+//! ask: a command may move its work out of the scope, so only runs fast-gate starts itself teach
+//! the queue their peaks.
 
 use super::open;
 use super::project::{Project, project};
@@ -9,13 +11,11 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::history::Measured;
-use fast_gate_queue::scope::{self, Slice};
-use fast_gate_queue::{Ask, Class, Lease, Priority, Queue, Request, RunId, Wait, bytes};
+use fast_gate_queue::{Ask, Class, Ended, Finished, Launch, Priority, Request, RunId, Wait, bytes};
 use serde::Serialize;
 use std::ffi::OsString;
 use std::os::unix::process::ExitStatusExt;
-use std::process::{ExitStatus, Stdio};
-use std::time::Instant;
+use std::path::PathBuf;
 
 pub fn command() -> Command {
     Command::new("exec")
@@ -25,15 +25,16 @@ pub fn command() -> Command {
              other fast-gate run and the reserve, then run the command with the lease's width in \
              CARGO_BUILD_JOBS, NEXTEST_TEST_THREADS, CMAKE_BUILD_PARALLEL_LEVEL and \
              CTEST_PARALLEL_LEVEL. The lease lasts until every process the command started has \
-             exited. The command runs in a systemd user scope, which measures its peak memory and \
-             CPU time for the next estimate. The project is the one around the current folder.",
+             exited. The command runs in a systemd user scope with swap off; processes it leaves \
+             behind are stopped a few seconds after it exits. Under --json its output goes to a \
+             log file the report names. The project is the one around the current folder.",
         )
         .arg(Arg::new("threads").long("threads").value_name("N|MIN-MAX").default_value("1")
             .help("Threads to ask for: a count, or a range to take as many as fit"))
         .arg(Arg::new("memory").long("memory").value_name("SIZE")
-            .help("Memory to ask for, such as 4GiB [default: the target's recent peak with a quarter more, else 1GiB per thread]"))
+            .help("Memory to ask for, such as 4GiB [default: 1GiB per thread]"))
         .arg(Arg::new("target").long("target").value_name("NAME").default_value("exec")
-            .help("What the command checks, as `queue` shows it; its measured peaks set the next estimate"))
+            .help("What the command checks, as `queue` shows it"))
         .arg(Arg::new("edit").long("edit").action(ArgAction::SetTrue)
             .help("An edit-loop run, a single test or a filter: it goes ahead of suites and may use the edit lane"))
         .arg(Arg::new("landing").long("landing").action(ArgAction::SetTrue)
@@ -59,26 +60,34 @@ struct Report {
     memory: u64,
     waited_ms: u64,
     wall_ms: u64,
+    /// `exited`, `cancelled` or `not-run`.
+    ended: &'static str,
     exit_code: Option<i32>,
     signal: Option<i32>,
-    /// The peak and CPU time the scope measured, or `None` when it could not be measured.
+    /// What the run's scope measured, shown only; `None` when it was not measured.
     measured: Option<Measured>,
+    /// Processes left in the run's slice after the command exited, which were stopped.
+    left: usize,
+    /// Under `--json`, the file that holds the command's output.
+    output: Option<PathBuf>,
 }
 
 pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (home, queue, mut warnings) = open()?;
     let project = project(&queue, &home, &mut warnings)?;
-    let request = request(&queue, &project, m)?;
+    let request = request(&project, m)?;
     let wait = if m.get_flag("no-wait") { Wait::No } else { Wait::yes() };
     let (target, class, priority) = (request.target.clone(), request.class, request.priority);
     let mut lease = queue.admit(request, wait, &mut |_| {})?;
     let argv: Vec<OsString> = m.get_many::<OsString>("command").into_iter().flatten().cloned().collect();
-    let ran = run_child(ctx, &queue, &mut lease, &argv)?;
-    if let Some(measured) = ran.measured {
-        queue.store.record_run(&project.id, &target, measured)?;
-    } else if let Some(why) = &ran.why_unmeasured {
-        warnings.push(Diagnostic::warning(&code::NOT_MEASURED, format!("run {}: {why}", lease.run())));
-    }
+    let output = ctx.json.then(|| queue.store.output_path(lease.run()));
+    let finished = launch(&mut lease, &argv, output.as_deref())?;
+    let ended = finished.as_ref().map_or(Ended::Cancelled(None), |f| f.ended.clone());
+    warnings.extend(warn(&lease, &ended, finished.as_ref()));
+    let status = match &ended {
+        Ended::Exited(s) | Ended::Cancelled(Some(s)) => Some(*s),
+        _ => None,
+    };
     let report = Report {
         run: lease.run().clone(),
         project: project.id,
@@ -88,24 +97,80 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         threads: lease.threads(),
         memory: lease.memory(),
         waited_ms: lease.waited().as_millis() as u64,
-        wall_ms: ran.wall_ms,
-        exit_code: ran.status.code(),
-        signal: ran.status.signal(),
-        measured: ran.measured,
+        wall_ms: finished.as_ref().map_or(0, |f| f.wall_ms),
+        ended: match ended {
+            Ended::Exited(_) => "exited",
+            Ended::Cancelled(_) => "cancelled",
+            Ended::NotRun(_) => "not-run",
+        },
+        exit_code: status.and_then(|s| s.code()),
+        signal: status.and_then(|s| s.signal()),
+        left: finished.as_ref().map_or(0, |f| f.left),
+        measured: finished.and_then(|f| f.measured),
+        output,
     };
-    outcome(report, &argv, warnings)
+    outcome(report, &ended, &argv, warnings)
+}
+
+/// Starts the command under the lease, its output in the log at `output` when one is named, and
+/// waits for it; `None` when the run was cancelled before it started.
+fn launch(
+    lease: &mut fast_gate_queue::Lease,
+    argv: &[OsString],
+    output: Option<&std::path::Path>,
+) -> Result<Option<Finished>, Failure> {
+    let log = output.map(log_file).transpose()?;
+    let launched = lease.launch(argv, |cmd| {
+        if let Some(log) = &log
+            && let Ok(err) = log.try_clone()
+            && let Ok(out) = log.try_clone()
+        {
+            cmd.stdout(out).stderr(err);
+        }
+    })?;
+    Ok(match launched {
+        Launch::Cancelled => None,
+        Launch::Started(started) => Some(started.wait()?),
+    })
+}
+
+/// The warnings a finished run earns: a run that could not be measured, and processes it left.
+fn warn(lease: &fast_gate_queue::Lease, ended: &Ended, finished: Option<&Finished>) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let unmeasured = finished.is_some_and(|f| f.measured.is_none());
+    if unmeasured && !lease.is_inherited() && matches!(ended, Ended::Exited(_)) {
+        let why = "no systemd user scope could be made, so the run was not measured";
+        out.push(Diagnostic::warning(&code::NOT_MEASURED, format!("run {}: {why}", lease.run())));
+    }
+    let left = finished.map_or(0, |f| f.left);
+    if left > 0 {
+        let why = format!(
+            "run {}: {left} processes were still running after the command exited, and were stopped",
+            lease.run()
+        );
+        out.push(Diagnostic::warning(&code::LEFT_BEHIND, why));
+    }
+    out
+}
+
+/// The file a `--json` run's output goes to, new.
+fn log_file(path: &std::path::Path) -> Result<std::fs::File, Failure> {
+    std::fs::File::options().write(true).create_new(true).open(path).map_err(|e| {
+        Diagnostic::error(
+            &code::QUEUE_IO,
+            format!("{} could not be created: {e}", path.display()),
+        )
+        .into()
+    })
 }
 
 /// The request the flags and the project make.
-fn request(queue: &Queue, project: &Project, m: &ArgMatches) -> Result<Request, Failure> {
+fn request(project: &Project, m: &ArgMatches) -> Result<Request, Failure> {
     let (min, max) = threads(m.get_one::<String>("threads").map_or("1", String::as_str))?;
     let target = m.get_one::<String>("target").cloned().unwrap_or_else(|| "exec".into());
     let memory = match m.get_one::<String>("memory") {
         Some(text) => memory(text)?,
-        None => queue
-            .store
-            .estimate(&project.id, &target)
-            .map_or(u64::from(max) << 30, |e| e.memory),
+        None => u64::from(max) << 30,
     };
     let run = match m.get_one::<String>("run") {
         Some(id) => RunId::new(id)?,
@@ -154,111 +219,38 @@ fn memory(text: &str) -> Result<u64, Failure> {
     }
 }
 
-/// How the command ran.
-struct Ran {
-    status: ExitStatus,
-    wall_ms: u64,
-    measured: Option<Measured>,
-    /// Why a run that should have been measured was not; `None` for a run inside another run's
-    /// lease, which the outer run measures.
-    why_unmeasured: Option<String>,
-}
-
-/// Runs `argv` under `lease`: in a scope of its own when this user has a systemd user manager,
-/// else as it is. Its standard output goes to stderr under `--json`, so stdout keeps one document.
-/// A run inside another run's lease runs as it is: the outer run's scope already measures it, and
-/// its slice is the outer run's, which only the outer run may stop.
-fn run_child(
-    ctx: &Ctx,
-    queue: &Queue,
-    lease: &mut Lease,
-    argv: &[OsString],
-) -> Result<Ran, Failure> {
-    let started = Instant::now();
-    let slice = Slice::for_run(lease.run());
-    if !lease.is_inherited() && scope::available() {
-        // Named by the slice, unique on the machine, in this user's own queue folder: a file
-        // another run could remove would make this one run its command a second time.
-        let ready = queue.store.root().join(format!(".ready-{}", slice.name));
-        lease.set_cgroup(&slice.dir())?;
-        // Outside the lease, so a cancel never takes `systemctl` for the run's command. A run
-        // whose weight systemd refuses still runs, at the default weight.
-        let weight = scope::weight(lease.record().ticket.who.class);
-        lease.outside(|| slice.weigh(weight))?;
-        let status = spawn(ctx, queue, lease, slice.wrap(argv, &ready))?;
-        let ran_in_scope = std::fs::remove_file(&ready).is_ok();
-        let used = scope::usage(&slice.dir());
-        slice.stop();
-        if ran_in_scope {
-            let wall_ms = started.elapsed().as_millis() as u64;
-            let measured = used.and_then(|u| u.peak.map(|peak| Measured {
-                at_ms: fast_gate_queue::model::now_ms(),
-                peak,
-                cpu_usec: u.cpu_usec,
-                wall_ms,
-            }));
-            let why = Some("the scope's cgroup could not be read".to_owned());
-            return Ok(Ran { status, wall_ms, measured, why_unmeasured: why });
-        }
-    }
-    let mut cmd = std::process::Command::new(&argv[0]);
-    cmd.args(&argv[1..]);
-    let status = spawn(ctx, queue, lease, cmd)?;
-    Ok(Ran {
-        status,
-        wall_ms: started.elapsed().as_millis() as u64,
-        measured: None,
-        why_unmeasured: (!lease.is_inherited())
-            .then(|| "no systemd user scope could be made, so the run was not measured".into()),
-    })
-}
-
-/// Starts `cmd` and waits for it. A cancel placed before the fork found no command to end, so the
-/// mark is checked once the command holds the lease, and the command is ended here.
-fn spawn(
-    ctx: &Ctx,
-    queue: &Queue,
-    lease: &Lease,
-    mut cmd: std::process::Command,
-) -> Result<ExitStatus, Failure> {
-    cmd.envs(lease.env());
-    if ctx.json {
-        use std::os::fd::AsFd;
-        let err = std::io::stderr().as_fd().try_clone_to_owned();
-        cmd.stdout(err.map(Stdio::from).unwrap_or_else(|_| Stdio::null()));
-    }
-    let program = cmd.get_program().to_string_lossy().into_owned();
-    let not_run = |e: std::io::Error| -> Failure {
-        Diagnostic::error(&code::COMMAND_NOT_RUN, format!("`{program}` could not be started: {e}")).into()
-    };
-    let mut child = cmd.spawn().map_err(&not_run)?;
-    if queue.store.is_cancelled(lease.run()) {
-        fast_gate_queue::machine::procs::terminate(&[child.id()])?;
-    }
-    child.wait().map_err(not_run)
-}
-
-fn outcome(r: Report, argv: &[OsString], warnings: Vec<Diagnostic>) -> Result<Outcome, Failure> {
+fn outcome(r: Report, ended: &Ended, argv: &[OsString], warnings: Vec<Diagnostic>) -> Result<Outcome, Failure> {
     let shown = argv.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ");
     let peak = r.measured.map(|m| format!(", peak {}", bytes(m.peak))).unwrap_or_default();
-    let ended = match (r.exit_code, r.signal) {
-        (Some(c), _) => format!("exited {c}"),
-        (None, Some(s)) => format!("was ended by signal {s}"),
-        (None, None) => "ended".to_owned(),
+    let how = match (ended, r.exit_code, r.signal) {
+        (Ended::NotRun(why), ..) => format!("could not start it: {why}"),
+        (Ended::Cancelled(None), ..) => "was cancelled before it started".to_owned(),
+        (Ended::Cancelled(Some(_)), ..) => "was cancelled".to_owned(),
+        (_, Some(c), _) => format!("exited {c}"),
+        (_, None, Some(s)) => format!("was ended by signal {s}"),
+        _ => "ended".to_owned(),
     };
     let text = format!(
-        "run {} ran `{shown}` with {} threads and {} after waiting {}: {ended} in {}{peak}\n",
+        "run {} ran `{shown}` with {} threads and {} after waiting {}: {how} in {}{peak}\n",
         r.run,
         r.threads,
         bytes(r.memory),
         duration(r.waited_ms),
         duration(r.wall_ms)
     );
-    let mut out = Outcome::new().text(text).diagnostics(warnings);
-    out = match (r.exit_code, r.signal) {
-        (Some(0), _) => out,
-        (Some(c), _) => out.diagnostic(Diagnostic::error(&code::COMMAND_FAILED, format!("`{shown}` exited {c}"))),
-        (None, s) => out.diagnostic(Diagnostic::error(&code::COMMAND_NOT_RUN, format!("`{shown}` was ended by signal {}", s.unwrap_or(0)))),
+    let failure = match (ended, r.exit_code) {
+        (Ended::Exited(_), Some(0)) => None,
+        (Ended::Cancelled(_), _) => Some(Diagnostic::error(&code::CANCELLED, format!("run {} was cancelled", r.run))),
+        (Ended::NotRun(why), _) => Some(Diagnostic::error(&code::COMMAND_NOT_RUN, format!("`{shown}` could not be started: {why}"))),
+        // A command's own exit 3 says it could not run, as fast-gate's does.
+        (_, Some(3)) => Some(Diagnostic::error(&code::COMMAND_NOT_RUN, format!("`{shown}` exited 3: it could not run"))),
+        (_, Some(c)) => Some(Diagnostic::error(&code::COMMAND_FAILED, format!("`{shown}` exited {c}"))),
+        (_, None) => Some(Diagnostic::error(&code::COMMAND_NOT_RUN, format!("`{shown}` {how}"))),
+    };
+    let out = Outcome::new().text(text).diagnostics(warnings);
+    let out = match failure {
+        Some(d) => out.diagnostic(d),
+        None => out,
     };
     Ok(out.field("exec", &r).next("fast-gate queue"))
 }

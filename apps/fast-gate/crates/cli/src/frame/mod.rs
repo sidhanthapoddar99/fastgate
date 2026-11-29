@@ -24,6 +24,12 @@ use std::ffi::OsString;
 /// Runs fast-gate with this process's arguments and returns its exit code.
 pub fn main() -> std::process::ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
+    // The queue's launcher replaces itself with a run's command, so it prints nothing of its own and
+    // runs before the parser, which would read the command's own arguments as fast-gate's.
+    if args.get(1).is_some_and(|a| a == fast_gate_queue::LAUNCHER) {
+        let code = fast_gate_queue::launch::launcher(&args[2..]);
+        return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
     panic::set_json(wants_json(&args));
     panic::install();
     let (printed, panics) = panic::guard(|| invoke(&args));

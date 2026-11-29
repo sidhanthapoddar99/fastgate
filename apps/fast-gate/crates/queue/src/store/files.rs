@@ -14,15 +14,22 @@ pub struct TicketFile {
     _file: File,
 }
 
+impl TicketFile {
+    /// Marks the ticket as checked now, so other waiters know this one still polls.
+    pub fn touch(&self) {
+        let _ = self._file.set_modified(std::time::SystemTime::now());
+    }
+}
+
 impl Drop for TicketFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
     }
 }
 
-/// A running run's lease. Its descriptor is inherited by every process the holder starts, so the
-/// lock, and with it the lease, lasts until the whole process tree has exited. Dropping this value
-/// closes only the holder's own copy.
+/// A running run's lease, locked while this value lives. Its descriptor is closed to new programs;
+/// the run's command gets its own copy at launch, so the lock also lasts while the command's tree
+/// keeps it, and no other child of the holder ever holds it.
 #[derive(Debug)]
 pub struct LeaseFile {
     path: PathBuf,
@@ -34,10 +41,10 @@ impl LeaseFile {
         &self.path
     }
 
-    /// The descriptor that holds the lock, for a caller that must close it in one child, such as
-    /// a server meant to outlive the run.
-    pub fn file(&self) -> &File {
-        &self.file
+    /// A copy of the descriptor that a program started next inherits. Drop it once that program
+    /// has started.
+    pub(crate) fn inheritable(&self) -> fast_gate_diag::Result<rustix::fd::OwnedFd> {
+        rustix::io::dup(&self.file).map_err(|e| io(&self.path, "copied", &e.into()))
     }
 }
 
@@ -52,23 +59,15 @@ impl Store {
         Ok(TicketFile { path, _file: file })
     }
 
-    /// Writes `lease` and locks it through an inheritable descriptor, under the admission lock.
-    pub fn write_lease(&self, _: &Admission, lease: &Lease) -> fast_gate_diag::Result<LeaseFile> {
-        let (path, file) = self.place("leases", lease.run(), lease)?;
-        rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty())
-            .map_err(|e| io(&path, "made inheritable", &e.into()))?;
+    /// Writes `lease` and its launch record, and locks the lease, under the admission lock.
+    pub fn write_lease(&self, a: &Admission, lease: &Lease) -> fast_gate_diag::Result<LeaseFile> {
+        self.write_launch(a, lease.run(), &super::LaunchRecord::admitted())?;
+        let placed = self.place("leases", lease.run(), lease);
+        if placed.is_err() {
+            let _ = std::fs::remove_file(self.launch_path(lease.run()));
+        }
+        let (path, file) = placed?;
         Ok(LeaseFile { path, file })
-    }
-
-    /// Names the cgroup that measures a lease's process tree, beside the lease, so the lease file
-    /// itself is never rewritten while others read it.
-    pub fn set_cgroup(&self, run: &RunId, cgroup: &Path) -> fast_gate_diag::Result<()> {
-        let dir = self.dir("leases");
-        let tmp = dir.join(format!(".cgroup-{run}"));
-        let path = dir.join(format!("{run}.cgroup"));
-        std::fs::write(&tmp, cgroup.as_os_str().as_encoded_bytes())
-            .map_err(|e| io(&tmp, "written", &e))?;
-        std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
     }
 
     /// Writes `value` as `<dir>/<run>.json`, locked before it appears under that name.

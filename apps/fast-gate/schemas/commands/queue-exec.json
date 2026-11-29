@@ -22,7 +22,10 @@
             "wall_ms",
             "exit_code",
             "signal",
-            "measured"
+            "measured",
+            "ended",
+            "left",
+            "output"
           ],
           "properties": {
             "run": {
@@ -120,6 +123,27 @@
                       "minimum": 0
                     }
                   }
+                }
+              ]
+            },
+            "ended": {
+              "enum": [
+                "exited",
+                "cancelled",
+                "not-run"
+              ]
+            },
+            "left": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "output": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string"
                 }
               ]
             }

@@ -1,17 +1,13 @@
-//! Measuring a run: its command runs in a user systemd scope inside a slice of its own, so the
-//! slice's cgroup counts the run's whole process tree, including any scope a project's own memory
-//! guard makes in that slice. The slice outlives the command until it is stopped, so its peak and
-//! CPU time are read whole after the command exits.
+//! A run's slice: its command runs in a user systemd scope inside a slice of its own, so the slice's
+//! cgroup holds the run's whole process tree. The slice is the run: while it holds a process the
+//! run's lease lives, a cancel ends what is in it, and its usage is the run's. It outlives the
+//! command until it is stopped, so its CPU time is read whole after the command exits.
 
 use crate::machine::{self, Usage};
 use crate::model::RunId;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-/// The variable that names the run's slice, for a project guard that can place its own scope in
-/// a parent slice, such as Studio's `MEMORY_SCOPE_SLICE`.
-pub const SLICE_ENV: &str = "FASTGATE_SLICE";
 
 /// The CPU weight of an edit run's slice: systemd's default, so an edit run takes no CPU from work
 /// outside fast-gate, which keeps the same default.
@@ -37,7 +33,8 @@ const PREFIX: &str = "fastgate_";
 pub struct Slice {
     /// The unit name, such as `app-fastgate_19c8f0_3039_0_4d2_19c8f0a2b31.slice`.
     pub name: String,
-    scope: String,
+    /// The scope the command runs in.
+    pub scope: String,
     dir: PathBuf,
 }
 
@@ -79,19 +76,18 @@ impl Slice {
         })
     }
 
-    /// `argv` as a command that runs in a scope in this slice. Before the command starts, inside
-    /// the scope, the file `ready` is created: `systemd-run` exits 1 when it cannot make a scope,
-    /// as a failing command may, so only `ready` shows the command ran.
-    pub fn wrap(&self, argv: &[OsString], ready: &Path) -> Command {
+    /// `launcher` as a command that runs in a scope in this slice, with swap off, so a run that
+    /// outgrows its memory is stopped rather than slowing the whole machine, and a stop that gives
+    /// up on a process that ignores SIGTERM after ten seconds.
+    pub fn command(&self, launcher: &[OsString]) -> Command {
         let mut cmd = user_command("systemd-run");
         cmd.args(["--user", "--scope", "--quiet", "--collect"])
             .arg("--expand-environment=no")
             .arg(format!("--slice={}", self.name))
             .arg(format!("--unit={}", self.scope))
-            .args(["--", "sh", "-c", ": > \"$0\" && exec \"$@\""])
-            .arg(ready)
-            .args(argv)
-            .env(SLICE_ENV, &self.name);
+            .args(["-p", "MemorySwapMax=0", "-p", "TimeoutStopSec=10s"])
+            .arg("--")
+            .args(launcher);
         cmd
     }
 
@@ -111,7 +107,8 @@ impl Slice {
         )
     }
 
-    /// Stops the slice, removes its cgroup, and drops the weight given to it. Read its usage first.
+    /// Stops the slice, waiting for it, removes its cgroup, and drops the weight given to it. Read
+    /// its usage first.
     pub fn stop(&self) {
         quiet(user_command("systemctl").args(["--user", "stop", &self.name]));
         quiet(user_command("systemctl").args(["--user", "revert", &self.name]));
@@ -119,6 +116,62 @@ impl Slice {
         // removes only an empty cgroup with no children, so this takes nothing that still runs.
         let _ = std::fs::remove_dir(&self.dir);
     }
+
+    /// Asks systemd to stop the slice and drop its weight, without waiting, and removes the
+    /// slice's cgroup if it is already empty. Says whether the slice is gone; a later call finishes
+    /// what systemd had not done yet.
+    pub fn stop_now(&self) -> bool {
+        if self.dir.exists() {
+            quiet(user_command("systemctl").args(["--user", "stop", "--no-block", &self.name]));
+            quiet(user_command("systemctl").args(["--user", "revert", &self.name]));
+            let _ = std::fs::remove_dir(&self.dir);
+        }
+        !self.dir.exists()
+    }
+}
+
+/// Sends SIGTERM to every process in the scope `scope`, through systemd, which knows exactly which
+/// processes it holds. Says whether systemd found the scope.
+pub fn kill(scope: &str) -> bool {
+    quiet(user_command("systemctl").args(["--user", "kill", "--signal=SIGTERM", scope]))
+}
+
+/// The slice fast-gate starts shared servers and build daemons in: outside every run's slice, so
+/// stopping a run never ends a server other runs use, and a server never keeps a run's lease.
+pub const SHARED_SLICE: &str = "fastgate_shared.slice";
+
+/// `argv` as a command that runs in a scope of [`SHARED_SLICE`], for a program meant to outlive the
+/// run that starts it. Without systemd it runs as it is; it gets no lease descriptor either way,
+/// because lease descriptors are closed to new programs.
+pub fn shared(argv: &[OsString]) -> Command {
+    if available() {
+        let mut cmd = user_command("systemd-run");
+        cmd.args(["--user", "--scope", "--quiet", "--collect"])
+            .arg(format!("--slice={SHARED_SLICE}"))
+            .arg("--")
+            .args(argv);
+        cmd
+    } else {
+        let mut cmd = Command::new(&argv[0]);
+        cmd.args(&argv[1..]);
+        cmd
+    }
+}
+
+/// How many processes the cgroup at `dir` and every cgroup below it hold.
+pub fn processes(dir: &Path) -> usize {
+    let own = std::fs::read_to_string(dir.join("cgroup.procs"))
+        .map_or(0, |t| t.lines().filter(|l| !l.trim().is_empty()).count());
+    let below: usize = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .map(|e| processes(&e.path()))
+                .sum()
+        })
+        .unwrap_or(0);
+    own + below
 }
 
 /// The cgroup of this user's systemd manager, under which every slice it makes lives.
@@ -259,15 +312,24 @@ mod tests {
         .iter()
         .map(OsString::from)
         .collect();
-        let temp = tempfile::tempdir().expect("temp");
-        let ready = temp.path().join("ready");
         assert!(slice.weigh(SUITE_WEIGHT), "systemd takes the weight");
-        let status = slice
-            .wrap(&argv, &ready)
-            .status()
-            .expect("systemd-run starts");
-        assert!(status.success());
-        assert!(ready.exists(), "the command ran in the scope");
+        let swap = format!(
+            "cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.swap.max > {}",
+            "\"$0\""
+        );
+        let temp = tempfile::tempdir().expect("temp");
+        let swap_file = temp.path().join("swap");
+        let mut cmd = slice.command(&[
+            OsString::from("sh"),
+            "-c".into(),
+            swap.into(),
+            swap_file.into(),
+        ]);
+        assert!(cmd.status().expect("systemd-run starts").success());
+        let mut cmd = slice.command(&argv);
+        assert!(cmd.status().expect("systemd-run starts").success());
+        let swap = std::fs::read_to_string(temp.path().join("swap")).expect("the scope ran");
+        assert_eq!(swap.trim(), "0", "swap is off in the run's scope");
         let dir = slice.dir();
         let used = usage(&dir).expect("the slice outlives the command");
         let weight = std::fs::read_to_string(dir.join("cpu.weight")).expect("cpu.weight");
