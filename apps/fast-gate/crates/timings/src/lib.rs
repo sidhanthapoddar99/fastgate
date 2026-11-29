@@ -9,7 +9,7 @@ mod read;
 mod stats;
 mod write;
 
-pub use read::{case_stats, open_reader, target_stats};
+pub use read::{case_stats, open_reader, open_reader_at, target_stats};
 pub use stats::{Stats, percentile};
 pub use write::{KEEP_RUNS, record};
 

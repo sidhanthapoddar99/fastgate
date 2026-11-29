@@ -4,7 +4,8 @@
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
-use crate::selection::{self, json, text};
+use crate::runview;
+use crate::selection::{self, Times, json, text};
 use clap::{Arg, ArgMatches, Command};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::cli as cli_code};
@@ -96,12 +97,12 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let warnings = loaded.warnings.clone();
     if let Some(path) = m.get_one::<String>("explain") {
         let place = place(&loaded.root, path, "--explain")?;
-        return Ok(explained(compiled, path, &place)?
+        return Ok(explained(&loaded, path, &place)?
             .field("root", &loaded.root)
             .diagnostics(warnings));
     }
     let made = made(&loaded, compiled, m)?;
-    let mut o = outcome(compiled, &made)
+    let mut o = outcome(&loaded, &made)
         .field("root", &loaded.root)
         .field("base", made.base)
         .diagnostics(warnings);
@@ -223,28 +224,38 @@ fn paths_from(root: &Path, file: &PathBuf) -> Result<Changes, Failure> {
     Ok(changes)
 }
 
-fn explained(compiled: &Compiled, path: &str, place: &Place) -> Result<Outcome, Failure> {
+fn explained(loaded: &Loaded, path: &str, place: &Place) -> Result<Outcome, Failure> {
+    let compiled = &loaded.compiled;
     let plan = explain(compiled, place)?;
+    let (times, warnings) = times_of(loaded, &plan);
     let mut body = text::trace(&plan.paths[0]);
     body.push('\n');
-    body.push_str(&text::plan(compiled, &plan, &format!("for `{path}` alone")));
-    let mut o = Outcome::new().text(body);
-    for (key, value) in json::plan(compiled, &plan) {
+    body.push_str(&text::plan(compiled, &times, &plan, &format!("for `{path}` alone")));
+    let mut o = Outcome::new().text(body).diagnostics(warnings);
+    for (key, value) in json::plan(compiled, &times, &plan) {
         o = o.field(key, value);
     }
     Ok(o.field("base", None::<String>)
         .field("skipped_untracked", None::<usize>))
 }
 
-fn outcome(compiled: &Compiled, made: &Made) -> Outcome {
-    let mut body = text::plan(compiled, &made.plan, &made.header);
+/// The run times of every target the plan names, from the history.
+fn times_of(loaded: &Loaded, plan: &Plan) -> (Times, Vec<Diagnostic>) {
+    let names = plan.run.iter().chain(plan.covered.iter().map(|c| &c.target));
+    runview::last_times(loaded, names.map(|p| p.name.as_str()))
+}
+
+fn outcome(loaded: &Loaded, made: &Made) -> Outcome {
+    let compiled = &loaded.compiled;
+    let (times, warnings) = times_of(loaded, &made.plan);
+    let mut body = text::plan(compiled, &times, &made.plan, &made.header);
     if let Some(n) = made.skipped_untracked.filter(|n| *n > 0) {
         body.push_str(&format!(
             "\n{n} untracked path(s) left out, because `selection.ignore-untracked` matches them\n"
         ));
     }
-    let mut o = Outcome::new().text(body);
-    for (key, value) in json::plan(compiled, &made.plan) {
+    let mut o = Outcome::new().text(body).diagnostics(warnings);
+    for (key, value) in json::plan(compiled, &times, &made.plan) {
         o = o.field(key, value);
     }
     o.field("skipped_untracked", made.skipped_untracked)

@@ -71,8 +71,8 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         runview::named(&loaded, std::slice::from_ref(t))?;
     }
     let n = m.get_one::<usize>("slowest").copied().unwrap_or(20);
-    let (home, project) = runview::home_and_project(&loaded)?;
-    let cases: Vec<CaseStats> = match fast_gate_timings::open_reader(&home)? {
+    let (project, reader) = runview::history(&loaded)?;
+    let cases: Vec<CaseStats> = match reader {
         None => Vec::new(),
         Some(r) => fast_gate_timings::case_stats(&r, project.as_str(), target.as_deref())?,
     };

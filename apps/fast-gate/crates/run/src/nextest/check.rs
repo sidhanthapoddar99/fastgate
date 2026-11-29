@@ -5,7 +5,9 @@
 //! config.
 
 use super::args::PROFILE;
+use fast_gate_config::{Run, RunKind};
 use fast_gate_diag::{Diagnostic, Location, codes::run as code};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use toml::Value;
@@ -25,6 +27,29 @@ pub fn config_for(root: &Path, manifest: &str) -> Option<PathBuf> {
         }
         dir = dir.parent()?;
     }
+}
+
+/// Every fault in the nextest configs the project's nextest targets use. A config shared by several
+/// targets is checked once, against the smallest budget among them, because its cap must hold for
+/// each.
+pub fn targets(root: &Path, runs: &BTreeMap<String, Run>) -> Vec<Diagnostic> {
+    let mut configs: BTreeMap<PathBuf, Option<Duration>> = BTreeMap::new();
+    for run in runs.values() {
+        let RunKind::Nextest(n) = &run.kind else {
+            continue;
+        };
+        if let Some(path) = config_for(root, &n.manifest) {
+            let least = configs.entry(path).or_insert(run.budget);
+            *least = match (*least, run.budget) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+        }
+    }
+    configs
+        .iter()
+        .flat_map(|(path, budget)| check(path, *budget))
+        .collect()
 }
 
 /// Every fault in the nextest config at `path` for a target with this case budget.
@@ -184,5 +209,39 @@ slow-timeout = "10m"
         );
         assert_eq!(run("[profile.fast-gate]\nretries = 2\n").len(), 1);
         assert_eq!(run("[scripts.wrapper.db]\ncommand = \"x\"\n").len(), 1);
+    }
+
+    fn nextest(manifest: &str, secs: u64) -> Run {
+        Run {
+            kind: RunKind::Nextest(fast_gate_config::Nextest {
+                manifest: manifest.into(),
+                packages: Vec::new(),
+                features: Vec::new(),
+                filter: None,
+                run_ignored: fast_gate_config::project::RunIgnored::Default,
+                target_dir: None,
+            }),
+            wrap: Vec::new(),
+            env: BTreeMap::new(),
+            budget: Some(Duration::from_secs(secs)),
+            needs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_shared_config_is_checked_once_against_the_smallest_budget() {
+        let root = tempfile::tempdir().expect("temp");
+        std::fs::create_dir_all(root.path().join(".config")).expect("mkdir");
+        std::fs::create_dir_all(root.path().join("a")).expect("mkdir");
+        std::fs::write(
+            root.path().join(".config/nextest.toml"),
+            "[profile.default]\nslow-timeout = { period = \"20s\", terminate-after = 3 }\n",
+        )
+        .expect("write");
+        let wide = BTreeMap::from([("w".to_owned(), nextest("a/Cargo.toml", 30))]);
+        assert!(targets(root.path(), &wide).is_empty());
+        let mut both = wide;
+        both.insert("n".into(), nextest("Cargo.toml", 10));
+        assert_eq!(targets(root.path(), &both).len(), 1, "60s is over 3 × 10s");
     }
 }

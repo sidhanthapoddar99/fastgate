@@ -7,9 +7,10 @@ pub mod output;
 pub mod progress;
 
 use crate::frame::spec::Failure;
+use crate::selection::Times;
 use fast_gate_config::Loaded;
-use fast_gate_diag::{Diagnostic, codes::run as code};
-use fast_gate_home::{Home, ProjectId};
+use fast_gate_diag::{Diagnostic, Severity, codes::run as code};
+use fast_gate_home::{Home, ProjectId, Reader};
 use fast_gate_run::CaseId;
 use fast_gate_select::{Plan, SelectionKind};
 use std::collections::BTreeMap;
@@ -86,19 +87,63 @@ pub fn from_plan(loaded: &Loaded, plan: &Plan, header: String, base: Option<Stri
     }
 }
 
-/// The open home and the project's ID: `project.id`, or else the repository's shared git folder,
-/// so every worktree of a repository shares one history.
-pub fn home_and_project(loaded: &Loaded) -> Result<(Home, ProjectId), Failure> {
-    let located = fast_gate_home::locate()?;
-    let home = Home::open(&located)?;
-    let id = match &loaded.config.project_id {
+/// The project's ID: `project.id`, or else the repository's shared git folder, so every worktree
+/// of a repository shares one history.
+pub fn project_id(loaded: &Loaded) -> Result<ProjectId, Failure> {
+    Ok(match &loaded.config.project_id {
         Some(id) => ProjectId::explicit(id)?,
         None => {
             let repo = fast_gate_git::Repo::open(&loaded.root)?;
             ProjectId::from_git_common_dir(&repo.common_dir()?)
         }
+    })
+}
+
+/// The open home, created on first use, and the project's ID.
+pub fn home_and_project(loaded: &Loaded) -> Result<(Home, ProjectId), Failure> {
+    let home = Home::open(&fast_gate_home::locate()?)?;
+    Ok((home, project_id(loaded)?))
+}
+
+/// The project's ID and its history open for reading, without creating a home: `None` when there
+/// is no history yet.
+pub fn history(loaded: &Loaded) -> Result<(ProjectId, Option<Reader>), Failure> {
+    let located = fast_gate_home::locate()?;
+    let reader = fast_gate_timings::open_reader_at(&located.path)?;
+    Ok((project_id(loaded)?, reader))
+}
+
+/// Each named target's run times. History is a help, never a need: when it cannot be read, the
+/// times are missing and the reason is a warning.
+pub fn last_times<'a>(
+    loaded: &Loaded,
+    names: impl Iterator<Item = &'a str>,
+) -> (Times, Vec<Diagnostic>) {
+    let mut times = Times::new();
+    let read = || -> Result<(), Failure> {
+        let (project, Some(reader)) = history(loaded)? else {
+            return Ok(());
+        };
+        for name in names {
+            if let Some(s) = fast_gate_timings::target_stats(&reader, project.as_str(), name)? {
+                times.insert(name.to_owned(), s);
+            }
+        }
+        Ok(())
     };
-    Ok((home, id))
+    match read() {
+        Ok(()) => (times, Vec::new()),
+        Err(Failure(ds)) => {
+            let warnings = ds
+                .into_iter()
+                .map(|d| Diagnostic {
+                    severity: Severity::Warning,
+                    ..d
+                })
+                .collect();
+            (Times::new(), warnings)
+        }
+    }
 }
 
 /// Each target's slowest known cases, slowest first, with nextest priorities from 100 down.

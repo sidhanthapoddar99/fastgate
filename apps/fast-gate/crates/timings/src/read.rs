@@ -4,6 +4,7 @@ use super::{CaseStats, Stats};
 use fast_gate_home::{Area, Home, Reader, store::MIGRATIONS};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::Duration;
 
 /// The schema step that created the timing tables.
@@ -13,7 +14,13 @@ const TIMINGS_SCHEMA: u32 = 2;
 /// store an older build set up before the timing tables existed. A store that cannot be read is
 /// an error.
 pub fn open_reader(home: &Home) -> fast_gate_diag::Result<Option<Reader>> {
-    let path = home.path(Area::Store);
+    open_reader_at(home.root())
+}
+
+/// As [`open_reader`], for a home that may not exist yet, so a command that only reads never
+/// creates one: no home is `None`, as no store is.
+pub fn open_reader_at(home_root: &Path) -> fast_gate_diag::Result<Option<Reader>> {
+    let path = Area::Store.path(home_root);
     if !path.exists() {
         return Ok(None);
     }
