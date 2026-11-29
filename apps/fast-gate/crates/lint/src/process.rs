@@ -56,7 +56,7 @@ fn supervised(
     let deadline = Instant::now().checked_add(limit).ok_or_else(|| {
         Failed::Start("the tool's time limit exceeds the monotonic clock range".into())
     })?;
-    let mut running = Running::start(spawn()?)?;
+    let mut running = Running::start(group::before_launch(spawn)?)?;
     let captured = running.capture(deadline, limit);
     let code = running.finish(captured.is_err())?;
     captured.map(|out| Output { code, ..out })
