@@ -43,40 +43,37 @@ fn names(p: &fast_gate_select::Plan) -> Vec<&str> {
 #[test]
 fn the_test_rung_never_runs_a_check_unit() {
     let c = model().compile();
-    let p = for_rung(c.model(), plan(&c, &["apps/web/a.ts"]), Rung::Test);
+    let p = for_rung(&c, plan(&c, &["apps/web/a.ts"]), Rung::Test).expect("rung plan");
     assert_eq!(names(&p), ["web"]);
-    let all = for_rung(c.model(), full(&c).expect("full"), Rung::Test);
+    let all = for_rung(&c, full(&c).expect("full"), Rung::Test).expect("rung plan");
     assert_eq!(names(&all), ["api", "service", "web"]);
 }
 
 #[test]
 fn a_check_rung_runs_the_units_following_what_the_changes_select() {
     let c = model().compile();
-    let p = for_rung(c.model(), plan(&c, &["apps/web/a.ts"]), Rung::Lint);
+    let p = for_rung(&c, plan(&c, &["apps/web/a.ts"]), Rung::Lint).expect("rung plan");
     assert_eq!(
         names(&p),
         ["web-oxlint"],
         "the opt-in unit runs only by name"
     );
     assert_eq!(p.run[0].reasons[0].why, Why::Follows { name: "web".into() });
-    let t = for_rung(c.model(), plan(&c, &["apps/web/a.ts"]), Rung::Typecheck);
+    let t = for_rung(&c, plan(&c, &["apps/web/a.ts"]), Rung::Typecheck).expect("rung plan");
     assert_eq!(names(&t), ["web-tsc"]);
 }
 
 #[test]
 fn a_unit_follows_a_reached_target_and_a_reached_group() {
     let c = model().compile();
-    let p = for_rung(c.model(), plan(&c, &["Cargo.toml"]), Rung::Lint);
+    let p = for_rung(&c, plan(&c, &["Cargo.toml"]), Rung::Lint).expect("rung plan");
     assert_eq!(
         names(&p),
         ["service-clippy"],
         "through rust-workspace's reaches"
     );
-    let ctl = for_rung(
-        c.model(),
-        plan(&c, &["scripts/typecheck/x.ts"]),
-        Rung::Typecheck,
-    );
+    let ctl =
+        for_rung(&c, plan(&c, &["scripts/typecheck/x.ts"]), Rung::Typecheck).expect("rung plan");
     assert_eq!(
         names(&ctl),
         ["ctl-tsc"],
@@ -87,16 +84,16 @@ fn a_unit_follows_a_reached_target_and_a_reached_group() {
 #[test]
 fn a_change_no_unit_follows_passes_and_a_fallback_runs_every_default_unit() {
     let c = model().compile();
-    let none = for_rung(c.model(), plan(&c, &["apps/web/a.ts"]), Rung::Format);
+    let none = for_rung(&c, plan(&c, &["apps/web/a.ts"]), Rung::Format).expect("rung plan");
     assert!(none.run.is_empty());
     assert_eq!(none.outcome, Outcome::AllIgnored);
-    let unowned = for_rung(c.model(), plan(&c, &["nowhere/x"]), Rung::Lint);
+    let unowned = for_rung(&c, plan(&c, &["nowhere/x"]), Rung::Lint).expect("rung plan");
     assert_eq!(unowned.outcome, Outcome::Unowned);
     assert_eq!(
         names(&unowned),
         ["api-ruff", "service-clippy", "web-oxlint"]
     );
-    let all = for_rung(c.model(), full(&c).expect("full"), Rung::Typecheck);
+    let all = for_rung(&c, full(&c).expect("full"), Rung::Typecheck).expect("rung plan");
     assert_eq!(names(&all), ["ctl-tsc", "web-tsc"]);
 }
 

@@ -151,7 +151,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             .diagnostics(warnings));
     }
     let mut made = made(&loaded, compiled, m)?;
-    made.plan = for_rung(compiled.model(), made.plan, rung(m));
+    made.plan = for_rung(compiled, made.plan, rung(m))?;
     if let Some(word) = m.get_one::<String>("rung").filter(|r| *r != "test") {
         made.header = format!("{}, {word} units only", made.header);
     }
@@ -286,7 +286,7 @@ fn explained(
     place: &Place,
     rung: Rung,
 ) -> Result<Outcome, Failure> {
-    let plan = for_rung(compiled.model(), explain(compiled, place)?, rung);
+    let plan = for_rung(compiled, explain(compiled, place)?, rung)?;
     let mut body = text::trace(&plan.paths[0]);
     body.push('\n');
     body.push_str(&text::plan(compiled, &plan, &format!("for `{path}` alone")));

@@ -172,7 +172,7 @@ fn fast_gate(compiled: &Compiled, rung: Rung, case: &[String]) -> Answered {
         .expect("a plan")
     };
     let tests = plan.run_names().map(String::from).collect();
-    let checks = for_rung(compiled.model(), plan.clone(), rung);
+    let checks = for_rung(compiled, plan.clone(), rung).expect("rung plan");
     let units = checks.run_names().map(String::from).collect();
     Answered {
         units,

@@ -9,30 +9,46 @@
 //!   the same reasons, because a guess would be worse than a full run.
 //! - `covered-by` applies between the units of the rung, as between tests.
 
-use crate::model::{Model, Rung, SelectionKind};
+use crate::compiled::Compiled;
+use crate::model::{Rung, SelectionKind};
 use crate::plan::{Outcome, Plan, Reason, Why};
 use crate::select::split_covered;
-use std::collections::BTreeMap;
+use fast_gate_diag::{Diagnostic, codes};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The plan of `rung` alone.
-pub fn for_rung(model: &Model, mut plan: Plan, rung: Rung) -> Plan {
-    for path in &mut plan.paths {
-        path.readers
-            .retain(|(name, _)| model.targets[name].rung == rung);
-    }
+pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_diag::Result<Plan> {
+    let model = compiled.model();
     if rung == Rung::Test {
-        return plan;
+        for path in &mut plan.paths {
+            path.readers
+                .retain(|(name, _)| model.targets[name].rung == rung);
+        }
+        return Ok(plan);
+    }
+    let check_reads = check_readers(compiled, &mut plan, rung);
+    let wide = fallback(&plan);
+    let units = model.targets.iter().filter(|(_, t)| t.rung == rung);
+    if !wide.is_empty()
+        && !units
+            .clone()
+            .any(|(_, t)| t.selection == SelectionKind::Default)
+    {
+        return Err(Box::new(Diagnostic::error(
+            &codes::select::NO_DEFAULT_TARGETS,
+            format!("the {rung:?} rung needs a default unit for this plan"),
+        )));
     }
     let mut picked: BTreeMap<String, Vec<Reason>> = BTreeMap::new();
-    let units = model
-        .targets
-        .iter()
-        .filter(|(_, t)| t.rung == rung && t.selection != SelectionKind::OptIn);
-    for (name, t) in units {
-        let mut reasons = follows(&plan, t.follows.iter().map(|f| f.name.as_str()));
+    for (name, t) in units.filter(|(_, t)| t.selection != SelectionKind::OptIn) {
+        let mut reasons = follows(
+            &plan,
+            &check_reads,
+            t.follows.iter().map(|f| f.name.as_str()),
+        );
         reasons.extend(reads(&plan, name));
         if t.selection == SelectionKind::Default {
-            reasons.extend(fallback(&plan));
+            reasons.extend(wide.iter().cloned());
         }
         if !reasons.is_empty() {
             picked.insert(name.clone(), reasons);
@@ -46,19 +62,54 @@ pub fn for_rung(model: &Model, mut plan: Plan, rung: Rung) -> Plan {
         Outcome::AllIgnored if !run.is_empty() => Outcome::Selected,
         o => o,
     };
-    Plan {
+    Ok(Plan {
         outcome,
         run,
         covered,
         ..plan
+    })
+}
+
+// Check readers come from the compiled model, including when the input plan was already
+// projected to the test rung. Keep their trigger names separate from the test plan.
+fn check_readers(
+    compiled: &Compiled,
+    plan: &mut Plan,
+    rung: Rung,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let model = compiled.model();
+    let mut check_reads = BTreeMap::<String, BTreeSet<String>>::new();
+    for path in &mut plan.paths {
+        path.readers.clear();
+        if matches!(path.fate, crate::Fate::OutsideRoot) {
+            continue;
+        }
+        for (name, pattern) in compiled.readers(&path.path) {
+            let reader_rung = model.targets[name].rung;
+            if reader_rung != Rung::Test {
+                check_reads
+                    .entry(name.to_owned())
+                    .or_default()
+                    .insert(path.path.clone());
+            }
+            if reader_rung == rung {
+                path.readers.push((name.to_owned(), pattern.clone()));
+            }
+        }
     }
+    check_reads
 }
 
 /// A reason for each path that reached a name the unit follows.
-fn follows<'a>(plan: &Plan, names: impl Iterator<Item = &'a str>) -> Vec<Reason> {
+fn follows<'a>(
+    plan: &Plan,
+    check_reads: &BTreeMap<String, BTreeSet<String>>,
+    names: impl Iterator<Item = &'a str>,
+) -> Vec<Reason> {
     let mut out = Vec::new();
     for name in names {
-        for path in plan.reached.get(name).into_iter().flatten() {
+        let paths = plan.reached.get(name).or_else(|| check_reads.get(name));
+        for path in paths.into_iter().flatten() {
             out.push(Reason {
                 path: Some(path.clone()),
                 why: Why::Follows {
