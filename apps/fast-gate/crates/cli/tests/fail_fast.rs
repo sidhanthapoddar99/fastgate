@@ -321,7 +321,7 @@ command = ["touch", "later-ran"]
 }
 
 #[test]
-fn an_unrunnable_neighbourhood_gives_exit_three_and_keeps_the_first_failure() {
+fn an_unrunnable_neighbour_stays_unrun_and_keeps_the_first_failure() {
     let sample = Sample::new();
     let dir = sample.dir.path();
     write_fixture(dir, 1);
@@ -337,14 +337,7 @@ fi"#,
     let out = fixture::run(
         dir,
         &sample.home.path().join("fastgate"),
-        &[
-            "run",
-            "rust",
-            "zz-selected",
-            "--filter",
-            "a_selected_failure",
-            "--json",
-        ],
+        &["run", "rust", "zz-selected", "--json"],
         &[("PATH", &path)],
     );
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a JSON report");
@@ -354,8 +347,13 @@ fi"#,
         "{doc}"
     );
     assert_eq!(doc["failures"][0]["status"], "failed", "{doc}");
-    assert_eq!(
-        doc["stopped"]["neighbourhood"][0]["status"], "not_run",
+    let neighbour = &doc["stopped"]["neighbourhood"][0];
+    assert_eq!(neighbour["status"], "not_run", "{doc}");
+    assert!(
+        doc["stopped"]["not_run"]
+            .as_array()
+            .expect("known unrun cases")
+            .contains(&neighbour["case"]),
         "{doc}"
     );
     assert_eq!(

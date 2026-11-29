@@ -177,7 +177,11 @@ fn merge(
         });
     }
     if let Some(not_run) = &mut stop.not_run {
-        not_run.retain(|id| !accounted.contains_key(id));
+        not_run.retain(|id| {
+            accounted
+                .get(id)
+                .is_none_or(|status| *status == CaseStatus::NotRun)
+        });
     }
     if matches!(around.status, TargetStatus::NotRun | TargetStatus::NoTests)
         || stop
