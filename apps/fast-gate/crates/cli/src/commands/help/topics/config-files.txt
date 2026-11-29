@@ -1,8 +1,7 @@
 The config: one fast-gate.toml per project
 
 fast-gate.toml sits at the project root, which is the root of every path in it. fast-gate finds it
-by walking up from the current folder, or reads the file the --config flag or the FASTGATE_CONFIG
-variable names.
+by walking up from the current folder.
 
 It names the targets (the checks fast-gate can run), the groups, and the ordered [[rule]] list that
 gives each changed path an owner. `project.include` merges more TOML files in path order, and

@@ -39,7 +39,7 @@ pub const UNKNOWN_TOPIC: Code = Code {
     id: "FG1004",
     exit: ExitClass::Usage,
     title: "no help topic or command has this name",
-    explain: "`fast-gate help <name>` takes a topic, such as `config` or `exit-codes`, or a command, \
+    explain: "`fast-gate help <name>` takes a topic, such as `config-files` or `exit-codes`, or a command, \
 such as `explain`. `fast-gate help` with no name lists the topics and the commands.\n\nExample: \
 `fast-gate help exit-code` suggests `exit-codes`.",
     next: Some("fast-gate help"),
@@ -57,9 +57,12 @@ digits. `fast-gate explain` with no code lists every code with its title.",
 pub const MISSING_COMMAND: Code = Code {
     id: "FG1006",
     exit: ExitClass::Usage,
-    title: "this command needs a subcommand",
-    explain: "The command groups several subcommands and does nothing alone. The message lists them.\n\n\
-Example: `fast-gate config` needs one of its subcommands, such as `fast-gate config show`.",
+    title: "a command is missing",
+    explain: "`fast-gate` alone, or a command that groups subcommands, does nothing by itself. The \
+message's notes list the commands or subcommands that fit, and the hint names the help that \
+describes them. A gate that runs fast-gate with an empty command line fails here, with exit 2, \
+rather than passing.\n\nExample: `fast-gate home` needs one of its subcommands, such as \
+`fast-gate home status`.",
     next: Some("fast-gate --help"),
 };
 
@@ -88,7 +91,7 @@ pub const CURRENT_DIR: Code = Code {
     id: "FG1011",
     exit: ExitClass::CouldNotRun,
     title: "the current folder could not be read",
-    explain: "fast-gate finds the project from the current folder. The folder was deleted or cannot be \
+    explain: "fast-gate finds the project from the current folder. The folder no longer exists or cannot be \
 read, so no project can be found. `pwd -P` shows whether the folder still exists; change to the \
 project's folder and run the command again.",
     next: Some("pwd -P"),

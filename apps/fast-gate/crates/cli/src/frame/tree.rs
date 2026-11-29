@@ -199,71 +199,9 @@ pub fn doc_of(path: &str) -> Option<&'static Doc> {
     spec_of(path)?.doc(path)
 }
 
-/// The command path an argument list names: each word that names a subcommand of the one before,
-/// skipping flags and the values of flags that take one, until a word that names none.
-pub fn path_in_args(root: &Command, args: &[String]) -> Vec<String> {
-    let mut cmd = root;
-    let mut path = Vec::new();
-    let mut words = args.iter().skip(1);
-    while let Some(word) = words.next() {
-        if word == "--" {
-            break;
-        }
-        if word.starts_with('-') {
-            if takes_separate_value(cmd, word) {
-                words.next();
-            }
-            continue;
-        }
-        match cmd.find_subcommand(word) {
-            Some(sub) => {
-                path.push(word.clone());
-                cmd = sub;
-            }
-            None => break,
-        }
-    }
-    path
-}
-
-/// Whether `word`, a flag of `cmd`, takes its value as the next word: `--name value` or `-n value`,
-/// not `--name=value` or `-nvalue`.
-fn takes_separate_value(cmd: &Command, word: &str) -> bool {
-    let arg = if let Some(long) = word.strip_prefix("--") {
-        if long.contains('=') {
-            return false;
-        }
-        cmd.get_arguments().find(|a| a.get_long() == Some(long))
-    } else {
-        let mut chars = word.chars().skip(1);
-        match (chars.next(), chars.next()) {
-            (Some(c), None) => cmd.get_arguments().find(|a| a.get_short() == Some(c)),
-            _ => None,
-        }
-    };
-    arg.is_some_and(|a| a.get_action().takes_values())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn words(s: &str) -> Vec<String> {
-        s.split(' ').map(str::to_owned).collect()
-    }
-
-    #[test]
-    fn a_flag_value_is_not_a_command_word() {
-        let root = Command::new("fast-gate")
-            .arg(Arg::new("config").long("config").short('c'))
-            .subcommand(Command::new("home").subcommand(Command::new("status")))
-            .subcommand(Command::new("status"));
-        let at = |s: &str| path_in_args(&root, &words(s));
-        assert_eq!(at("fg --config status home status"), ["home", "status"]);
-        assert_eq!(at("fg -c status home"), ["home"]);
-        assert_eq!(at("fg --config=x home status"), ["home", "status"]);
-        assert_eq!(at("fg -- home"), Vec::<String>::new());
-    }
 
     /// Every argument in a module's own definition, before the frame adds anything.
     fn own_args(cmd: &Command, out: &mut Vec<(String, String)>) {

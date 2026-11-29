@@ -21,7 +21,7 @@ pub const DEFAULT_TEXT: &str = "$HOME/.fastgate";
 pub enum Source {
     /// `FASTGATE_HOME` named it.
     Variable,
-    /// `$HOME/.fastgate`, because `FASTGATE_HOME` is unset or empty.
+    /// `$HOME/.fastgate`, because `FASTGATE_HOME` is unset.
     Default,
 }
 

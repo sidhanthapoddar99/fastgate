@@ -107,31 +107,45 @@ pub fn status(located: &Located) -> Result<Status> {
         findings: Vec::new(),
     };
     let usable = exists && read_version(&mut s);
-    for area in Area::ALL {
-        let state = match (exists, usable) {
-            (false, _) => State::Absent,
-            (true, false) => State::NotChecked,
-            (true, true) => probe(&area.path(root), area.kind())?,
-        };
-        s.entries.push(Entry {
-            name: area.name(),
-            kind: area.kind(),
-            owner: area.owner(),
-            holds: area.holds(),
-            state,
-        });
-    }
+    s.entries = entries(root, exists, usable)?;
     if usable {
-        s.findings.extend(entry_findings(&s));
-        if s.version.is_none() {
-            s.findings.extend(unknown_state(root));
-        }
-        s.findings.extend(open_to_others(root));
-        s.store = store_info(&Area::Store.path(root), &s.entries, &mut s.findings);
+        describe_usable(&mut s);
     } else if exists {
         s.store = StoreInfo::unknown("the home's format is one this fast-gate cannot use or tell");
     }
     Ok(s)
+}
+
+/// Each layout entry: absent in a missing home, not checked in a home of another format, else
+/// what is on disk.
+fn entries(root: &Path, exists: bool, usable: bool) -> Result<Vec<Entry>> {
+    Area::ALL
+        .iter()
+        .map(|area| {
+            let state = match (exists, usable) {
+                (false, _) => State::Absent,
+                (true, false) => State::NotChecked,
+                (true, true) => probe(&area.path(root), area.kind())?,
+            };
+            Ok(Entry {
+                name: area.name(),
+                kind: area.kind(),
+                owner: area.owner(),
+                holds: area.holds(),
+                state,
+            })
+        })
+        .collect()
+}
+
+/// The findings and the store of a home whose format this build can use.
+fn describe_usable(s: &mut Status) {
+    s.findings.extend(entry_findings(s));
+    if s.version.is_none() {
+        s.findings.extend(unknown_state(&s.path));
+    }
+    s.findings.extend(open_to_others(&s.path));
+    s.store = store_info(&Area::Store.path(&s.path), &s.entries, &mut s.findings);
 }
 
 /// Whether the root exists as a folder. Anything else at the root means the home cannot be read.

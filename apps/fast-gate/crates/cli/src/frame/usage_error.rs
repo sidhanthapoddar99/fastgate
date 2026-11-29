@@ -39,8 +39,8 @@ pub fn diagnostic(err: &clap::Error, path: &[String], args: &[String]) -> Diagno
             )
         }
         ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-            Diagnostic::error(&code::MISSING_COMMAND, format!("`{at}` needs a subcommand"))
-                .next(help)
+            let d = Diagnostic::error(&code::MISSING_COMMAND, format!("`{at}` needs a subcommand"));
+            with_details(d, err).next(help)
         }
         _ => with_details(Diagnostic::error(&code::USAGE, first_line(err)), err).next(help),
     }
@@ -105,12 +105,17 @@ fn context(err: &clap::Error, kind: ContextKind) -> Option<String> {
     }
 }
 
+/// clap's suggestions, without the frame's hidden commands, whose names start with `__`: clap offers
+/// hidden names too, and a hint must never lead to a command that crashes on purpose.
 fn suggestions(err: &clap::Error, kind: ContextKind) -> Vec<String> {
-    match err.get(kind) {
+    let all = match err.get(kind) {
         Some(ContextValue::String(s)) => vec![s.clone()],
         Some(ContextValue::Strings(v)) => v.clone(),
         _ => Vec::new(),
-    }
+    };
+    all.into_iter()
+        .filter(|s| !s.split(' ').any(|w| w.starts_with("__")))
+        .collect()
 }
 
 /// clap's own message, without its `error: ` prefix and without the usage and tip lines.

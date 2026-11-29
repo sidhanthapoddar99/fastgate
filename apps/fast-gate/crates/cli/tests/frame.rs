@@ -219,6 +219,54 @@ fn text_mode_with_backtraces_on_adds_rusts_own_report() {
 }
 
 #[test]
+fn help_is_for_where_the_parser_stopped() {
+    let s = Sample::new();
+    let (doc, out) = s.json(&["--help", "explain"]);
+    assert_eq!(code(&out), 0);
+    assert!(doc.get("catalog").is_some(), "{doc:#}");
+    assert!(doc.get("entry").is_none(), "{doc:#}");
+    let text = stdout(&s.run(&["--help", "explain"]));
+    assert!(
+        text.contains("Start here:"),
+        "root help, as clap prints it: {text}"
+    );
+    let (doc, _) = s.json(&["home", "--help", "status"]);
+    assert_eq!(doc["entry"]["path"], "home");
+}
+
+#[test]
+fn a_hidden_command_is_never_suggested_or_described() {
+    let s = Sample::new();
+    let out = s.run(&["crash"]);
+    assert_eq!(code(&out), 2);
+    assert!(!stderr(&out).contains("__crash"), "{}", stderr(&out));
+    let out = s.run(&["help", "__crash"]);
+    assert_eq!(code(&out), 2);
+    assert!(
+        stderr(&out).starts_with("error[FG1004]: "),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn a_missing_command_lists_the_ones_that_fit() {
+    let s = Sample::new();
+    let (doc, out) = s.json(&[]);
+    assert_eq!(code(&out), 2);
+    let notes = doc["diagnostics"][0]["notes"].to_string();
+    assert!(
+        notes.contains("commands: help, explain, schema, home"),
+        "{notes}"
+    );
+    let out = s.run(&["home"]);
+    assert_eq!(code(&out), 2);
+    let err = stderr(&out);
+    assert!(err.starts_with("error[FG1006]: "), "{err}");
+    assert!(err.contains("status"), "{err}");
+}
+
+#[test]
 fn a_reader_that_stops_after_one_line_ends_fast_gate_quietly() {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};

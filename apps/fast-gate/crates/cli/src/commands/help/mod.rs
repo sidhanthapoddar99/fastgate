@@ -77,7 +77,8 @@ pub fn for_path(root: &Command, words: &[String]) -> Result<Outcome, Failure> {
         ));
     }
     let path: Vec<&str> = words.iter().map(String::as_str).collect();
-    if words.is_empty() || tree::find(root, &path).is_some() {
+    let visible = tree::find(root, &path).is_some_and(|c| !c.is_hide_set());
+    if words.is_empty() || visible {
         return entry_for(root, words);
     }
     Err(unknown(root, &joined).into())

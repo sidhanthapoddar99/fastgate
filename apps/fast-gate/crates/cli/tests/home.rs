@@ -120,3 +120,31 @@ fn a_home_path_json_cannot_hold_is_fg1012_and_errors_render_lossily() {
         .to_owned();
     assert!(file.contains('\u{fffd}'), "{file}");
 }
+
+#[test]
+fn a_broken_home_is_described_with_findings_and_one_it_cannot_read_exits_3() {
+    let s = Sample::new();
+    let root = s.home.path().join("fastgate");
+    assert_eq!(code(&s.run(&["home", "status"])), 0);
+    std::fs::create_dir_all(&root).expect("mkdir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    }
+    std::fs::write(root.join("VERSION"), "1 1\n").expect("version");
+    std::fs::write(root.join("runs"), "a file where a folder belongs").expect("write");
+    let (doc, out) = s.json(&["home", "status"]);
+    assert_eq!(code(&out), 0, "a finding is a warning");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG5008");
+    assert_eq!(doc["diagnostics"][0]["severity"], "warning");
+    assert!(stderr(&s.run(&["home", "status"])).starts_with("warning[FG5008]: "));
+
+    std::fs::remove_file(root.join("runs")).expect("rm");
+    std::fs::remove_file(root.join("VERSION")).expect("rm");
+    std::fs::remove_dir(&root).expect("rmdir");
+    std::fs::write(&root, "the home is a file").expect("write");
+    let (doc, out) = s.json(&["home", "status"]);
+    assert_eq!(code(&out), 3, "the home cannot be read at all");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG5008");
+}

@@ -11,6 +11,13 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::cli as code};
 use serde_json::Value;
 
+/// Documents the frame prints that belong to no command, by the name `fast-gate schema` takes:
+/// `version` is `fast-gate --version --json`. No command may take one of these names.
+pub const FRAME_DOCUMENTS: &[(&str, &str)] = &[(
+    "version",
+    include_str!("../../../../schemas/commands/version.json"),
+)];
+
 /// The envelope every document shares.
 pub const ENVELOPE: &str = include_str!("../../../../schemas/commands/envelope.json");
 
@@ -49,7 +56,10 @@ fn command() -> Command {
             Arg::new("command")
                 .value_name("COMMAND")
                 .action(ArgAction::Append)
-                .help("A command path, such as explain or config show; none lists them"),
+                .help(
+                    "A command path, such as explain or config show, or version for the \
+                     --version document; none lists them",
+                ),
         )
 }
 
@@ -67,6 +77,9 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             .next("fast-gate schema explain"));
     }
     let path = words.join(" ");
+    if let Some((_, schema)) = FRAME_DOCUMENTS.iter().find(|(name, _)| *name == path) {
+        return print(ctx, bundle(schema)?);
+    }
     if tree::find(root, &words).is_none() {
         return Err(unknown(root, &path).into());
     }
@@ -78,7 +91,10 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
                 format!("`fast-gate {path}` has no JSON document of its own"),
             )
         })?;
-    let bundled = bundle(schema)?;
+    print(ctx, bundle(schema)?)
+}
+
+fn print(ctx: &Ctx, bundled: Value) -> Result<Outcome, Failure> {
     let outcome = Outcome::new().field("schema", &bundled);
     if ctx.json {
         return Ok(outcome);
@@ -87,11 +103,12 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     Ok(outcome.text(text))
 }
 
-/// Every command path whose doc has a schema.
+/// Every command path whose doc has a schema, then the frame's own documents.
 pub fn with_schema(root: &Command) -> Vec<String> {
     tree::paths(root)
         .into_iter()
         .filter(|p| tree::doc_of(p).and_then(|d| d.schema).is_some())
+        .chain(FRAME_DOCUMENTS.iter().map(|(name, _)| (*name).to_owned()))
         .collect()
 }
 
@@ -128,8 +145,21 @@ fn unknown(root: &Command, path: &str) -> Diagnostic {
         &code::UNKNOWN_COMMAND,
         format!("`fast-gate` has no command `{path}`"),
         path,
-        &tree::paths(root),
+        &with_schema(root),
         |c| format!("fast-gate schema {c}"),
         "fast-gate schema",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_command_takes_a_frame_documents_name() {
+        let root = tree::tree();
+        for (name, _) in FRAME_DOCUMENTS {
+            assert!(tree::find(&root, &[name]).is_none(), "`{name}` is a command");
+        }
+    }
 }

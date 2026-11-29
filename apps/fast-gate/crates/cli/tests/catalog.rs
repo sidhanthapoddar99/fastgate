@@ -203,5 +203,35 @@ fn every_command_line_in_a_topic_runs_and_no_topic_hides_a_command() {
             let command = line.split("  ").next().unwrap_or(line).trim_end();
             s.assert_runs(&format!("fast-gate {command}"), &format!("topic {name}"));
         }
+        // A command line in prose sits in backticks.
+        for span in body.split('`').skip(1).step_by(2) {
+            if span.starts_with("fast-gate ") {
+                s.assert_runs(span, &format!("topic {name}, in prose"));
+            }
+        }
     }
+}
+
+#[test]
+fn no_error_code_advises_deleting_state() {
+    let (doc, _) = Sample::new().json(&["explain"]);
+    for c in doc["codes"].as_array().expect("codes") {
+        let text = c["explain"].as_str().unwrap_or_default().to_lowercase();
+        for word in ["delete", "remove", "rm -", "rm "] {
+            assert!(
+                !text.contains(word),
+                "{} advises `{word}`: a fix may move state aside, never destroy it",
+                c["code"]
+            );
+        }
+    }
+}
+
+#[test]
+fn the_selection_topic_applies_reads_and_rules_to_one_path() {
+    let body = common::stdout(&Sample::new().run(&["help", "selection"]));
+    assert!(body.contains("both apply to every path"), "{body}");
+    assert!(body.contains("Example: `docs/api.md` changed."), "{body}");
+    assert!(body.contains("selected by its reads"), "{body}");
+    assert!(body.contains("by the rule"), "{body}");
 }

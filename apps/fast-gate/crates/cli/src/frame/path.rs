@@ -1,0 +1,79 @@
+//! Where in a command line the parser stopped, for the help and the errors of a command line clap
+//! refused.
+
+use clap::Command;
+
+/// The command path where the parser stopped: each word that names a subcommand of the one before,
+/// skipping flags and the values of flags that take one, until a word that names none, or until
+/// `-h`, `--help`, `-V` or `--version`, which clap acts on where it meets them. So
+/// `fast-gate --help explain` is help for `fast-gate` itself, as clap prints it.
+pub fn path_in_args(root: &Command, args: &[String]) -> Vec<String> {
+    let mut cmd = root;
+    let mut path = Vec::new();
+    let mut words = args.iter().skip(1);
+    while let Some(word) = words.next() {
+        if word == "--" {
+            break;
+        }
+        if ["-h", "--help", "-V", "--version"].contains(&word.as_str()) {
+            break;
+        }
+        if word.starts_with('-') {
+            if takes_separate_value(cmd, word) {
+                words.next();
+            }
+            continue;
+        }
+        match cmd.find_subcommand(word) {
+            Some(sub) => {
+                path.push(word.clone());
+                cmd = sub;
+            }
+            None => break,
+        }
+    }
+    path
+}
+
+/// Whether `word`, a flag of `cmd`, takes its value as the next word: `--name value` or `-n value`,
+/// not `--name=value` or `-nvalue`.
+fn takes_separate_value(cmd: &Command, word: &str) -> bool {
+    let arg = if let Some(long) = word.strip_prefix("--") {
+        if long.contains('=') {
+            return false;
+        }
+        cmd.get_arguments().find(|a| a.get_long() == Some(long))
+    } else {
+        let mut chars = word.chars().skip(1);
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => cmd.get_arguments().find(|a| a.get_short() == Some(c)),
+            _ => None,
+        }
+    };
+    arg.is_some_and(|a| a.get_action().takes_values())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Arg;
+
+    fn words(s: &str) -> Vec<String> {
+        s.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_flag_value_is_not_a_command_word() {
+        let root = Command::new("fast-gate")
+            .arg(Arg::new("config").long("config").short('c'))
+            .subcommand(Command::new("home").subcommand(Command::new("status")))
+            .subcommand(Command::new("status"));
+        let at = |s: &str| path_in_args(&root, &words(s));
+        assert_eq!(at("fg --config status home status"), ["home", "status"]);
+        assert_eq!(at("fg -c status home"), ["home"]);
+        assert_eq!(at("fg --config=x home status"), ["home", "status"]);
+        assert_eq!(at("fg -- home"), Vec::<String>::new());
+        assert_eq!(at("fg --help home status"), Vec::<String>::new());
+        assert_eq!(at("fg home -h status"), ["home"]);
+    }
+}

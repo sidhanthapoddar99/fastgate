@@ -6,7 +6,9 @@ mod crash;
 pub mod emit;
 pub mod exits;
 mod flood;
+mod outcome;
 mod panic;
+mod path;
 pub mod spec;
 pub mod suggest;
 pub mod tree;
@@ -55,7 +57,7 @@ fn invoke(args: &[OsString]) -> Printed {
             dispatch(&root, &m, json)
         }
         Err(e) => {
-            let path = tree::path_in_args(&root, &words);
+            let path = path::path_in_args(&root, &words);
             parse_error(&root, &e, &path, &words, panic::json())
         }
     }
@@ -108,7 +110,9 @@ fn leaf_path(name: &str, mut m: &ArgMatches) -> Vec<String> {
 /// `fast-gate` with no command: the short help, and exit 2, because a gate that calls fast-gate with
 /// an empty command must fail, not pass.
 fn bare(root: &clap::Command, json: bool) -> Printed {
+    let names: Vec<&str> = crate::commands::ALL.iter().map(|s| s.name).collect();
     let d = Diagnostic::error(&code::MISSING_COMMAND, "`fast-gate` needs a command")
+        .note(format!("commands: {}", names.join(", ")))
         .next("fast-gate --help");
     let mut printed = emit::failed(json, "", &[d], 2);
     if !json {

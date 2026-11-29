@@ -20,7 +20,7 @@ pub const STATE_FORMAT: u32 = 1;
 pub const OLDEST_USABLE: u32 = 1;
 
 /// The most bytes a valid file holds: two ten-digit numbers, a space and a newline.
-const MAX_BYTES: u64 = 22;
+const MAX_BYTES: usize = 22;
 
 /// The two numbers of a `VERSION` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -78,7 +78,7 @@ pub fn read(root: &Path) -> Result<Option<Version>> {
         }
     };
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1)
+    file.take(MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| {
             error(
@@ -87,7 +87,8 @@ pub fn read(root: &Path) -> Result<Option<Version>> {
                 format!("{} could not be read: {e}", path.display()),
             )
         })?;
-    parse(&bytes).map(Some).ok_or_else(|| {
+    let parsed = (bytes.len() <= MAX_BYTES).then(|| parse(&bytes)).flatten();
+    parsed.map(Some).ok_or_else(|| {
         error(
             &code::BAD_VERSION_FILE,
             &path,
@@ -239,6 +240,24 @@ mod tests {
     fn a_long_file_is_malformed_after_a_bounded_read() {
         let dir = tempfile::tempdir().expect("temp");
         std::fs::write(dir.path().join(VERSION_FILE), "1 ".repeat(1 << 20)).expect("write");
+        assert_eq!(read_err(dir.path()).code.id, code::BAD_VERSION_FILE.id);
+    }
+
+    #[test]
+    fn a_read_that_fills_the_buffer_is_malformed_even_when_its_start_parses() {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut text = "1 1\n".to_owned();
+        text.push_str(&"\n".repeat(30));
+        std::fs::write(dir.path().join(VERSION_FILE), &text).expect("write");
+        assert_eq!(read_err(dir.path()).code.id, code::BAD_VERSION_FILE.id);
+        let full = format!("{:0>10} {:0>10}\n", 1, 1);
+        assert_eq!(full.len(), 22);
+        std::fs::write(dir.path().join(VERSION_FILE), &full).expect("write");
+        assert!(
+            read(dir.path()).expect("read").is_some(),
+            "22 bytes is the limit"
+        );
+        std::fs::write(dir.path().join(VERSION_FILE), format!("{full}x")).expect("write");
         assert_eq!(read_err(dir.path()).code.id, code::BAD_VERSION_FILE.id);
     }
 
