@@ -34,6 +34,7 @@ fn claim_helper() {
         priority: Priority::Normal,
         ask: ask.connections("pg-test", 2, 4).expect("a pool"),
         cap: Cap::default(),
+        checkout_cap: Default::default(),
     };
     let code = match queue.admit(request, Wait::No, &mut |_| {}) {
         Ok(lease) => {

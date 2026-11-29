@@ -51,19 +51,6 @@
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       }
     },
-    "share": {
-      "$ref": "#/$defs/ShareSection",
-      "description": "The most of fast-gate's machine budget this project's runs may hold at once, across all\nits worktrees. Without it, a project may use the whole budget.",
-      "default": {}
-    },
-    "rule": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/RuleDef"
-      },
-      "description": "Ownership rules, tried in order: a changed path takes the owner of the first rule whose\n`paths` match it and whose `except` does not. A path no rule matches runs every default\ntarget. Each target's `owns` adds a rule after all of these.",
-      "default": []
-    },
     "group": {
       "type": "object",
       "additionalProperties": {
@@ -74,6 +61,14 @@
       "propertyNames": {
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       }
+    },
+    "rule": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RuleDef"
+      },
+      "description": "Ownership rules, tried in order: a changed path takes the owner of the first rule whose\n`paths` match it and whose `except` does not. A path no rule matches runs every default\ntarget. Each target's `owns` adds a rule after all of these.",
+      "default": []
     },
     "$schema": {
       "type": "string",

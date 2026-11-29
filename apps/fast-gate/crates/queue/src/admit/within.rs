@@ -23,6 +23,18 @@ impl Queue {
         if req.ask.threads_min > outer.threads() || req.ask.memory > outer.memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
+        let cap = req.cap.strictest(req.checkout_cap);
+        if cap.threads.is_some_and(|limit| outer.threads() > limit)
+            || cap.memory.is_some_and(|limit| outer.memory() > limit)
+        {
+            return Err(Box::new(Diagnostic::error(
+                &code::ASKS_MORE,
+                format!(
+                    "run {} cannot inherit a grant above its configured share",
+                    req.run
+                ),
+            )));
+        }
         if req.ask.alone && !outer.record().ticket.ask.alone {
             return Err(asks_more(&req, &outer, "the machine to itself"));
         }
@@ -70,6 +82,7 @@ fn claim_request(outer: &Lease, target: String, ask: Ask) -> Request {
         priority: who.priority,
         ask,
         cap: Cap::default(),
+        checkout_cap: Cap::default(),
     }
 }
 

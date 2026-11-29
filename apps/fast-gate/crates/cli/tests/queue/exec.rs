@@ -483,3 +483,37 @@ fn a_nested_secret_is_filtered_before_both_streams_enter_the_same_pipe() {
     assert!(text.contains("piped: [redacted]"), "{text:?}");
     assert!(!text.contains("synthetic-pipe-"), "{text:?}");
 }
+
+#[test]
+fn queue_exec_uses_an_explicit_projects_identity_and_clamps_its_shares_once() {
+    let sample = crate::common::Sample::new();
+    let project = sample.dir.path().join("alt");
+    std::fs::create_dir(&project).expect("project");
+    std::fs::write(
+        project.join("named.toml"),
+        "[project]\nid = \"explicit-test\"\n[share]\ncpu = \"99999\"\nmemory = \"999TiB\"\n",
+    )
+    .expect("named project");
+    std::fs::write(
+        project.join("fast-gate.local.toml"),
+        "[share]\ncpu = \"99999\"\nmemory = \"999TiB\"\n",
+    )
+    .expect("local project");
+    let (doc, output) = sample.json(&[
+        "queue",
+        "exec",
+        "--config",
+        "alt/named.toml",
+        "--edit",
+        "--threads",
+        "1",
+        "--memory",
+        "64MiB",
+        "--",
+        "true",
+    ]);
+    assert_eq!(code(&output), 0, "{doc:#}");
+    assert_eq!(doc["project"], "explicit-test");
+    let warnings = doc["diagnostics"].as_array().expect("diagnostics");
+    assert_eq!(warnings.iter().filter(|d| d["code"] == "FG8026").count(), 1);
+}

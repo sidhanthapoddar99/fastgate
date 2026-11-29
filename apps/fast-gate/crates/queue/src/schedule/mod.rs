@@ -233,7 +233,10 @@ pub fn plan(
         now_ms,
         budget.starve_after_ms,
     );
-    let room = Room::new(budget, machine, leases);
+    let mut room = Room::new(budget, machine, leases);
+    for waiter in waiters.iter().filter(|w| w.held.is_none()) {
+        room.note_share(&waiter.ticket);
+    }
     let mut kept: Vec<_> = leases.iter().filter_map(|l| l.lease.kept).collect();
     let mut claims: BTreeMap<Registration, Vec<Ask>> = BTreeMap::new();
     let spent = spent_under(leases, waiters);
@@ -332,7 +335,12 @@ pub fn most(budget: &Budget, machine: &Machine, class: Class, cap: Cap) -> (u32,
 /// Why `t` could never start on this machine, whatever else runs, or `None` when it can.
 pub fn never_fits(budget: &Budget, machine: &Machine, t: &Ticket) -> Option<String> {
     let ask = &t.ask;
-    let (threads, memory) = most(budget, machine, t.who.class, t.cap);
+    let (threads, memory) = most(
+        budget,
+        machine,
+        t.who.class,
+        t.cap.strictest(t.checkout_cap),
+    );
     if ask.threads_min > threads {
         return Some(format!(
             "it needs at least {} threads, and fast-gate may hold at most {threads} for it",

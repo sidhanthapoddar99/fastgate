@@ -113,6 +113,21 @@ pub struct Loaded {
     pub warnings: Vec<Diagnostic>,
 }
 
+impl Loaded {
+    /// The aggregate project's share and the checkout's independent cap, from their direct files.
+    pub fn shares(&self) -> (crate::project::ShareSection, crate::project::ShareSection) {
+        let share = |kind| {
+            self.layers
+                .iter()
+                .find(|layer| layer.kind == kind)
+                .and_then(|layer| layer.tree.at(&["share"]))
+                .and_then(|node| crate::de::read(node, "share", &Sink::default()))
+                .unwrap_or_default()
+        };
+        (share(LayerKind::Project), share(LayerKind::Local))
+    }
+}
+
 /// Loads the project config. On failure, every diagnostic found, warnings included.
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     let (root, file) = find(&options.find).map_err(|d| vec![*d])?;

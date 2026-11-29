@@ -175,7 +175,7 @@ pub const EXEC: Doc = Doc {
     path: "queue exec",
     examples: &[
         Example {
-            run: "fast-gate queue exec --edit --threads 1 --memory 64MiB -- true",
+            run: "fast-gate queue exec --config fast-gate.toml --edit --threads 1 --memory 64MiB -- true",
             does: "Run a one-test command once one thread and 64 MiB are free",
         },
         Example {
@@ -208,5 +208,14 @@ pub const EXEC: Doc = Doc {
         ),
     ],
     schema: schema!("queue-exec.json"),
-    env: Some(&[HOME, RUNTIME, PRIVATE, LEASE]),
+    env: Some(&[
+        HOME,
+        RUNTIME,
+        PRIVATE,
+        LEASE,
+        super::super::load_args::CONFIG_VAR,
+        super::super::load_args::CONFIG_DIR_VAR,
+        super::super::load_args::TIER_VAR,
+        super::super::load_args::BUDGET_VAR,
+    ]),
 };

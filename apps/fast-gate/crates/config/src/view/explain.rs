@@ -63,7 +63,7 @@ pub fn explain(key: &str) -> fast_gate_diag::Result<Explanation> {
     let dotted = first.key.join(".");
     let opt = option(&dotted);
     let mut files: Vec<_> = found.iter().map(|(f, _)| *f).collect();
-    if dotted == crate::CONFIG_DIR.key {
+    if dotted == crate::CONFIG_DIR.key || dotted == "share" || dotted.starts_with("share.") {
         files.push(crate::LOCAL_FILE);
     }
     Ok(Explanation {

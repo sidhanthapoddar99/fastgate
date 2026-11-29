@@ -64,13 +64,7 @@ pub fn given(m: &clap::ArgMatches) -> Vec<String> {
 /// `--config` and one flag per option a flag can set. Every command that loads the config takes
 /// these, so a flag means the same thing everywhere.
 pub fn load_args() -> Vec<Arg> {
-    let mut args = vec![
-        Arg::new("config")
-            .long("config")
-            .value_name("PATH")
-            .value_parser(clap::value_parser!(PathBuf))
-            .help("The project file to read [default: the first fast-gate.toml in this folder or above, up to the checkout root]"),
-    ];
+    let mut args = vec![config_file_arg()];
     for opt in OPTIONS.iter().filter(|o| o.key != CONFIG_DIR.key) {
         let name = opt.flag.trim_start_matches("--");
         args.push(
@@ -84,6 +78,14 @@ pub fn load_args() -> Vec<Arg> {
         );
     }
     args
+}
+
+pub(crate) fn config_file_arg() -> Arg {
+    Arg::new("config")
+            .long("config")
+            .value_name("PATH")
+            .value_parser(clap::value_parser!(PathBuf))
+            .help("The project file to read [default: the first fast-gate.toml in this folder or above, up to the checkout root]")
 }
 
 pub(crate) fn config_dir_arg() -> Arg {

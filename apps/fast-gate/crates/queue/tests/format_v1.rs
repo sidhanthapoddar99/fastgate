@@ -57,6 +57,7 @@ fn lease() -> Lease {
                 threads: Some(12),
                 memory: None,
             },
+            checkout_cap: Cap::default(),
             bounds: vec![PathBuf::from("/sys/fs/cgroup/user.slice/capped.slice")],
             asked_at_ms: 1_000,
             seq: 0,

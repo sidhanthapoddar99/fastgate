@@ -17,7 +17,9 @@ pub const FORMAT: u32 = 1;
 /// writer lists each one its record uses in `needs`; a reader that finds one it does not know reads
 /// the record as damaged, which holds every waiter, rather than plan without it. So a later version
 /// that adds a rule every admitter must keep can share the queue with this one safely.
-pub const KNOWN_NEEDS: &[&str] = &[ALONE];
+pub const KNOWN_NEEDS: &[&str] = &[ALONE, CHECKOUT_CAP];
+
+pub(crate) const CHECKOUT_CAP: &str = "checkout-cap";
 
 /// The run runs alone: nothing starts beside it.
 pub const ALONE: &str = "alone";
@@ -173,6 +175,19 @@ pub struct Cap {
     pub memory: Option<u64>,
 }
 
+impl Cap {
+    pub fn strictest(self, other: Self) -> Self {
+        Self {
+            threads: self.threads.into_iter().chain(other.threads).min(),
+            memory: self.memory.into_iter().chain(other.memory).min(),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.threads.is_none() && self.memory.is_none()
+    }
+}
+
 /// Who asks: shown by `fast-gate queue`, and used to take turns between projects.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Who {
@@ -199,6 +214,9 @@ pub struct Ticket {
     pub ask: Ask,
     #[serde(default)]
     pub cap: Cap,
+    /// A tighter limit shared by runs in the same checkout.
+    #[serde(default, skip_serializing_if = "Cap::is_empty")]
+    pub checkout_cap: Cap,
     /// The cgroups above the asking process that limit its memory, deepest first. The room each
     /// leaves is read again at every plan, never kept here, because it changes as runs come and go.
     #[serde(default)]

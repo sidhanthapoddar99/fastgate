@@ -47,6 +47,7 @@ fn ticket(
             alone: false,
         },
         cap: Cap::default(),
+        checkout_cap: Cap::default(),
         bounds: Vec::new(),
         asked_at_ms: at,
         seq: 0,
@@ -437,4 +438,34 @@ fn a_connection_pool_shrinks_a_thread_range_and_holds_back_the_next_run() {
         .ask
         .connections("a,b", 1, 10);
     assert!(bad.is_err(), "a comma would break FASTGATE_LEASE_SLOTS");
+}
+
+#[test]
+fn a_checkout_caps_its_own_runs_and_every_checkout_obeys_the_project_ceiling() {
+    let mut holder = suite("holder", "p", 0);
+    holder.who.worktree = PathBuf::from("/checkout-a");
+    holder.cap.threads = Some(8);
+    holder.checkout_cap.threads = Some(4);
+    let busy = [live(holder, 4)];
+
+    let mut same = suite("same", "p", 1);
+    same.who.worktree = PathBuf::from("/checkout-a");
+    same.cap.threads = Some(12);
+    let mut second = suite("second", "p", 2);
+    second.who.worktree = PathBuf::from("/checkout-b");
+    second.cap.threads = Some(12);
+    let mut third = suite("third", "p", 3);
+    third.who.worktree = PathBuf::from("/checkout-c");
+    third.cap.threads = Some(12);
+
+    let plan = run(&machine(), &busy, vec![same, second, third]);
+    assert_eq!(
+        reason(&plan, "same"),
+        Reason::ShareThreads { need: 4, free: 0 }
+    );
+    assert_eq!(granted(&plan), [("second".to_owned(), 4)]);
+    assert_eq!(
+        reason(&plan, "third"),
+        Reason::ShareThreads { need: 4, free: 0 }
+    );
 }

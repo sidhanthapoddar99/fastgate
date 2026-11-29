@@ -279,6 +279,14 @@ holds. `systemctl --user status` shows whether the user manager works.",
     next: Some("fast-gate queue"),
 };
 
+pub const SHARE_CLAMPED: Code = Code {
+    id: "FG8026",
+    exit: ExitClass::Usage,
+    title: "the configured share was clamped",
+    explain: "The project share can only reduce the machine's budget. A checkout's local share can only reduce its project ceiling. Values above either limit use the enclosing limit.",
+    next: Some("fast-gate help config-files"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -305,4 +313,5 @@ pub const ALL: &[&Code] = &[
     &QUEUE_LOCATION,
     &FLOOR_BROKEN,
     &WEIGHT_REFUSED,
+    &SHARE_CLAMPED,
 ];

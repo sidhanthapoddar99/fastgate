@@ -193,6 +193,7 @@ mod tests {
                 alone: false,
             },
             cap: Cap::default(),
+            checkout_cap: Cap::default(),
         }
     }
 

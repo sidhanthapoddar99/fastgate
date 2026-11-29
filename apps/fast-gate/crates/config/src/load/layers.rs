@@ -93,6 +93,7 @@ pub(super) fn project_layers(
     {
         let mut tree = tree;
         refuse(&mut tree, "project", "the extra JSON", found);
+        refuse(&mut tree, "share", "the extra JSON", found);
         refuse(&mut tree, CONFIG_DIR.key, "the extra JSON", found);
         layers.push(file_layer(LayerKind::Extra, &extra, tree));
     }
@@ -141,6 +142,7 @@ fn main_and_includes(
         let part = read_toml(root, &inc, found).and_then(|t| part_root(t, &mut found.faults));
         if let Some(mut tree) = part {
             refuse(&mut tree, "project", "an included file", found);
+            refuse(&mut tree, "share", "an included file", found);
             refuse(&mut tree, CONFIG_DIR.key, "an included file", found);
             layers.push(file_layer(LayerKind::Include, &inc, tree));
         }
@@ -196,9 +198,13 @@ fn refuse(tree: &mut Node, key: &str, what: &str, found: &mut Found) {
     if let Value::Table(t) = &mut tree.value
         && let Some(entry) = t.entries.remove(key)
     {
+        let place = match key {
+            "share" | "config-dir" => format!("{PROJECT_FILE} or {LOCAL_FILE}"),
+            _ => PROJECT_FILE.to_owned(),
+        };
         let diag = Diagnostic::error(
             &codes::config::NOT_IN_INCLUDE,
-            format!("`{key}` is set in {what}; set it in {PROJECT_FILE}"),
+            format!("`{key}` is set in {what}; set it in {place}"),
         );
         found.faults.push(entry.key_source.place(diag, key));
     }
