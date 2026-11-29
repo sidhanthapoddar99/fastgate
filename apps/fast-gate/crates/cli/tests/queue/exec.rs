@@ -178,6 +178,7 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     let s = sample();
     let full = fill(&s);
     let record = s.runtime().join("fastgate/queue/v1/leases/full.run");
+    let named = Instant::now() + Duration::from_secs(10);
     let slice = loop {
         let doc: Value =
             serde_json::from_slice(&std::fs::read(&record).expect("the launch record"))
@@ -185,6 +186,7 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
         if let Some(dir) = doc["slice_dir"].as_str() {
             break std::path::PathBuf::from(dir);
         }
+        assert!(Instant::now() < named, "the run never got a slice: {doc}");
         std::thread::sleep(Duration::from_millis(20));
     };
     // The record names the slice before systemd makes it.
