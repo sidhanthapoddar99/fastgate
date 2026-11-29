@@ -18,7 +18,6 @@ use fast_gate_run::folder::Folder;
 use fast_gate_run::guard::{GUARD_ENV, Guard};
 use fast_gate_run::machine::NoQueue;
 use fast_gate_run::session::{self, Report, Request};
-use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SPEC: Spec = Spec {
