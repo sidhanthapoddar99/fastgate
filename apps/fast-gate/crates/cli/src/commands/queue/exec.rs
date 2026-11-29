@@ -4,6 +4,9 @@
 //! ask: a command may move its work out of the scope, so only runs fast-gate starts itself teach
 //! the queue their peaks.
 
+#[path = "capture.rs"]
+mod capture;
+
 use super::open;
 use super::project::{Project, project};
 use super::show::duration;
@@ -94,7 +97,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         &mut lease,
         &argv,
         output.as_deref(),
-        std::fs::File::try_clone,
+        std::os::unix::net::UnixStream::try_clone,
     )?;
     // The log is kept for a week from now, when its run is known to have ended.
     if let Some(path) = &output {
@@ -142,32 +145,41 @@ fn launch(
     lease: &mut fast_gate_queue::Lease,
     argv: &[OsString],
     output: Option<&std::path::Path>,
-    duplicate: impl FnOnce(&std::fs::File) -> std::io::Result<std::fs::File>,
+    duplicate: impl FnOnce(
+        &std::os::unix::net::UnixStream,
+    ) -> std::io::Result<std::os::unix::net::UnixStream>,
 ) -> Result<Option<Finished>, Failure> {
-    // Both descriptors are made before the command starts, so a failure is an error rather than a
-    // command whose output lands in the JSON document.
-    let streams = match output {
+    let (capture, streams) = match output {
         Some(path) => {
-            let log = log_file(path)?;
-            let copy = duplicate(&log).map_err(|e| {
-                Failure::from(Diagnostic::error(
-                    &code::QUEUE_IO,
-                    format!("{} could not be opened twice: {e}", path.display()),
-                ))
-            })?;
-            Some((log, copy))
+            let (capture, out, err) = capture::Capture::start(log_file(path)?, argv, duplicate)
+                .map_err(|e| {
+                    Failure::from(Diagnostic::error(
+                        &code::QUEUE_IO,
+                        format!("{} could not capture output: {e}", path.display()),
+                    ))
+                })?;
+            (Some(capture), Some((out, err)))
         }
-        None => None,
+        None => (None, None),
     };
     let launched = lease.launch(argv, |cmd| {
         if let Some((out, err)) = streams {
             cmd.stdout(out).stderr(err);
         }
-    })?;
-    Ok(match launched {
-        Launch::Cancelled => None,
-        Launch::Started(started) => Some(started.wait()?),
-    })
+    });
+    let finished = launched.and_then(|launched| match launched {
+        Launch::Cancelled => Ok(None),
+        Launch::Started(started) => started.wait().map(Some),
+    });
+    if let Some(capture) = capture {
+        capture.finish().map_err(|e| {
+            Failure::from(Diagnostic::error(
+                &code::QUEUE_IO,
+                format!("output for run {} could not be recorded: {e}", lease.run()),
+            ))
+        })?;
+    }
+    Ok(finished?)
 }
 
 /// The warnings a finished run earns: a run that could not be measured, and processes it left.
@@ -296,11 +308,11 @@ fn outcome(
     argv: &[OsString],
     warnings: Vec<Diagnostic>,
 ) -> Result<Outcome, Failure> {
-    let shown = argv
-        .iter()
-        .map(|a| a.to_string_lossy())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let program = std::path::Path::new(&argv[0]);
+    let shown = program
+        .file_name()
+        .unwrap_or(argv[0].as_os_str())
+        .to_string_lossy();
     let peak = r
         .measured
         .map(|m| format!(", peak {}", bytes(m.peak)))
@@ -330,7 +342,7 @@ fn outcome(
         )),
         (Ended::NotRun(why), _) => Some(Diagnostic::error(
             &code::COMMAND_NOT_RUN,
-            format!("`{shown}` could not be started: {why}"),
+            format!("run {} could not start `{shown}`: {why}", r.run),
         )),
         (Ended::Retired(why), _) => Some(Diagnostic::error(
             &code::FLOOR_BROKEN,
@@ -339,15 +351,15 @@ fn outcome(
         // A command's own exit 3 says it could not run, as fast-gate's does.
         (_, Some(3)) => Some(Diagnostic::error(
             &code::COMMAND_NOT_RUN,
-            format!("`{shown}` exited 3: it could not run"),
+            format!("run {}: `{shown}` exited 3 and could not run", r.run),
         )),
         (_, Some(c)) => Some(Diagnostic::error(
             &code::COMMAND_FAILED,
-            format!("`{shown}` exited {c}"),
+            format!("run {}: `{shown}` exited {c}", r.run),
         )),
         (_, None) => Some(Diagnostic::error(
             &code::COMMAND_NOT_RUN,
-            format!("`{shown}` {how}"),
+            format!("run {}: `{shown}` {how}", r.run),
         )),
     };
     let out = Outcome::new().text(text).diagnostics(warnings);

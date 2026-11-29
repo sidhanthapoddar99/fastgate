@@ -287,3 +287,44 @@ fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
         stderr(&out)
     );
 }
+
+#[test]
+fn queue_exec_keeps_command_arguments_and_printed_credentials_out_of_retained_logs() {
+    let s = sample();
+    let secret = "sensitive-queue-test-42";
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--json",
+        "--edit",
+        "--memory",
+        "8MiB",
+        "--",
+        "sh",
+        "-c",
+        "printf 'received: %s\\n' \"$2\"",
+        "label",
+        "--token",
+        secret,
+    ]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["exec"]["output"].as_str().expect("log");
+    let text = std::fs::read_to_string(log).expect("captured output");
+    assert_eq!(text, "received: [redacted]\n");
+
+    let bin = env!("CARGO_BIN_EXE_fast-gate");
+    let out = s.run(&[
+        "queue", "exec", "--json", "--edit", "--memory", "8MiB", "--", bin, "queue", "exec", "--",
+        "sh", "-c", "exit 4", "label", secret,
+    ]);
+    assert_eq!(code(&out), 1, "{}", stderr(&out));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let log = doc["exec"]["output"].as_str().expect("nested log");
+    let text = std::fs::read_to_string(log).expect("nested output");
+    assert!(
+        !text.contains(secret),
+        "argument unexpectedly appeared in nested output"
+    );
+    assert!(text.contains("sh"), "the program is still named");
+}
