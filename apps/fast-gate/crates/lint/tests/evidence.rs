@@ -265,7 +265,7 @@ case "$*" in
         mv saved.py pkg/a.py
         ;;
     esac
-    echo '[]'
+    echo '[2026-11-29][00:00:00][ruff::diagnostics][DEBUG] Checking: pkg/a.py' >&2; echo '[2026-11-29][00:00:00][ruff::commands::check][DEBUG] Checked 1 files in: 1ms' >&2; echo '[]'
     ;;
 esac
 "#,
@@ -435,7 +435,7 @@ fn replacing_a_directory_and_its_inputs_is_detected_by_the_file_stat() {
 if [ "$1" = --version ]; then echo 'ruff 0.17.6'; exit 0; fi
 case "$*" in
   *--show-files*) echo pkg/a.py ;;
-  *) mv pkg old; mkdir pkg; cp -p old/a.py pkg/a.py; echo '[]' ;;
+  *) mv pkg old; mkdir pkg; cp -p old/a.py pkg/a.py; echo '[2026-11-29][00:00:00][ruff::diagnostics][DEBUG] Checking: pkg/a.py' >&2; echo '[2026-11-29][00:00:00][ruff::commands::check][DEBUG] Checked 1 files in: 1ms' >&2; echo '[]' ;;
 esac
 "#,
     );
