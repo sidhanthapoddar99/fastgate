@@ -7,8 +7,9 @@ use fast_gate_diag::{Diagnostic, codes::cli as code, render};
 use serde_json::{Map, Value, json};
 use std::io::{self, Write};
 
-/// The version of the document shape. Fields are only ever added; a removal or a renamed field
-/// raises it.
+/// The version of the document shape. From the first published release, fields are only ever
+/// added, and a removal or a renamed field raises it; before it, nothing has been published that a
+/// client could depend on, so the shape may still change under 1.
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// What the frame prints for one invocation.
