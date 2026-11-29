@@ -85,7 +85,7 @@ fn corrected(args: &[String], word: &str, with: &str) -> Option<String> {
 }
 
 /// A word as a POSIX shell reads it back: bare when it is plain, else in single quotes.
-fn quote(word: &str) -> String {
+pub fn quote(word: &str) -> String {
     let plain = !word.is_empty()
         && word
             .chars()

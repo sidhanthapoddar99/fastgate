@@ -19,6 +19,14 @@
           ],
           "description": "The merge base the changes were counted from, with --changed."
         },
+        "skipped_untracked": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "With --changed, the untracked paths left out because selection.ignore-untracked matches them; null otherwise."
+        },
         "outcome": {
           "enum": [
             "full-run",
@@ -93,6 +101,7 @@
         "required": [
           "root",
           "base",
+          "skipped_untracked",
           "outcome",
           "run_exit",
           "targets",

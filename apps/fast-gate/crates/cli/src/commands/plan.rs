@@ -3,6 +3,7 @@
 
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use crate::frame::usage_error::quote;
 use crate::selection::{self, json, text};
 use clap::{Arg, ArgMatches, Command};
 use fast_gate_config::Loaded;
@@ -47,7 +48,7 @@ pub const SPEC: Spec = Spec {
         exit_codes: &[
             (0, "the plan was made; the text and `run_exit` say what a run would exit"),
             (2, "a config error, an unknown ref, or no merge base"),
-            (3, "git failed, so the changes are unknown"),
+            (3, "git failed, so the changes are unknown; or the plan must run every default target and the config has none (FG4020)"),
         ],
         schema: Some(include_str!("../../../../schemas/commands/plan.json")),
         env: None,
@@ -94,31 +95,52 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let compiled = selection::compile(&loaded)?;
     let warnings = loaded.warnings.clone();
     if let Some(path) = m.get_one::<String>("explain") {
-        let place = place(&loaded.root, path)?;
+        let place = place(&loaded.root, path, "--explain")?;
         return Ok(explained(&compiled, path, &place)?
             .field("root", &loaded.root)
             .diagnostics(warnings));
     }
-    // The prefix of the project below the git top level, for paths outside the project.
-    let (plan, header, base, depth) = if let Some(reference) = m.get_one::<String>("changed") {
-        let (plan, base, depth) = changed(&loaded, &compiled, reference)?;
-        let header = format!("for the changes since {reference}");
-        (plan, header, Some(base), depth)
-    } else if let Some(file) = m.get_one::<PathBuf>("paths-from") {
-        let changes = paths_from(file)?;
-        let header = format!("for the paths in {}", file.display());
-        (select(&compiled, &changes)?, header, None, 0)
-    } else {
-        (full(&compiled)?, "with no change set".to_owned(), None, 0)
-    };
-    let mut o = outcome(&compiled, &plan, &header)
+    let made = made(&loaded, &compiled, m)?;
+    let mut o = outcome(&compiled, &made)
         .field("root", &loaded.root)
-        .field("base", base)
+        .field("base", made.base)
         .diagnostics(warnings);
-    if let Some(first) = plan.paths.first() {
-        o = o.next(follow_up(first, depth));
+    if let Some(first) = made.plan.paths.first() {
+        o = o.next(follow_up(first, made.depth));
     }
     Ok(o)
+}
+
+/// A plan and what it was made from.
+struct Made {
+    plan: Plan,
+    header: String,
+    /// The merge base, with --changed.
+    base: Option<String>,
+    /// Untracked paths `selection.ignore-untracked` left out, with --changed.
+    skipped_untracked: Option<usize>,
+    /// How many folders the project root sits below the git top level.
+    depth: usize,
+}
+
+fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Failure> {
+    if let Some(reference) = m.get_one::<String>("changed") {
+        return changed(loaded, compiled, reference);
+    }
+    let (plan, header) = if let Some(file) = m.get_one::<PathBuf>("paths-from") {
+        let changes = paths_from(&loaded.root, file)?;
+        let header = format!("for the paths in {}", file.display());
+        (select(compiled, &changes)?, header)
+    } else {
+        (full(compiled)?, "with no change set".to_owned())
+    };
+    Ok(Made {
+        plan,
+        header,
+        base: None,
+        skipped_untracked: None,
+        depth: 0,
+    })
 }
 
 /// `--explain` for the first changed path, in the form `--explain` reads: relative to the project
@@ -130,12 +152,12 @@ fn follow_up(first: &PathTrace, depth: usize) -> String {
     } else {
         first.path.clone()
     };
-    format!("fast-gate plan --explain {path}")
+    format!("fast-gate plan --explain {}", quote(&path))
 }
 
-/// A `--explain` path placed against the project root. An absolute path is made relative to the
-/// root first; one that is not under it is outside.
-fn place(root: &Path, input: &str) -> Result<Place, Failure> {
+/// A path given by `flag` placed against the project root. An absolute path is made relative to
+/// the root first; one that is not under it is outside.
+fn place(root: &Path, input: &str, flag: &str) -> Result<Place, Failure> {
     let path = Path::new(input);
     let relative = if path.is_absolute() {
         let real = root.canonicalize().ok();
@@ -153,39 +175,48 @@ fn place(root: &Path, input: &str) -> Result<Place, Failure> {
     Place::of(&relative).ok_or_else(|| {
         Failure::from(Diagnostic::error(
             &cli_code::USAGE,
-            format!("--explain `{input}` names the project root, not a path in it"),
+            format!("{flag} `{input}` names the project root, not a path in it"),
         ))
     })
 }
 
-/// The plan for the changes since `reference`, the merge base it counted from, and how many folders
-/// the project root sits below the git top level.
-fn changed(
-    loaded: &Loaded,
-    compiled: &Compiled,
-    reference: &str,
-) -> Result<(Plan, String, usize), Failure> {
+/// The plan for the changes since `reference`.
+fn changed(loaded: &Loaded, compiled: &Compiled, reference: &str) -> Result<Made, Failure> {
     let repo = fast_gate_git::Repo::open(&loaded.root)?;
     let changed = repo.changed(reference, |p| compiled.ignores_untracked(p))?;
-    let depth = repo.prefix.matches('/').count();
     let changes = Changes {
         paths: changed.paths,
         outside: changed.outside,
     };
-    Ok((select(compiled, &changes)?, changed.base, depth))
+    Ok(Made {
+        plan: select(compiled, &changes)?,
+        header: format!("for the changes since {reference}"),
+        base: Some(changed.base),
+        skipped_untracked: Some(changed.skipped_untracked),
+        depth: repo.prefix.matches('/').count(),
+    })
 }
 
-fn paths_from(file: &PathBuf) -> Result<Changes, Failure> {
+/// The paths in `file`, one per line, each placed as `--explain` places one: a path above the
+/// root, or an absolute one outside it, is outside the project.
+fn paths_from(root: &Path, file: &PathBuf) -> Result<Changes, Failure> {
     let text = std::fs::read_to_string(file).map_err(|e| {
         Diagnostic::error(
             &cli_code::USAGE,
             format!("--paths-from {} could not be read: {e}", file.display()),
         )
     })?;
-    Ok(Changes {
-        paths: text.lines().filter(|l| !l.is_empty()).map(String::from).collect(),
+    let mut changes = Changes {
+        paths: Vec::new(),
         outside: Vec::new(),
-    })
+    };
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        match place(root, line, "--paths-from")? {
+            Place::Inside(p) => changes.paths.push(p),
+            Place::Outside(p) => changes.outside.push(p),
+        }
+    }
+    Ok(changes)
 }
 
 fn explained(compiled: &Compiled, path: &str, place: &Place) -> Result<Outcome, Failure> {
@@ -197,13 +228,20 @@ fn explained(compiled: &Compiled, path: &str, place: &Place) -> Result<Outcome, 
     for (key, value) in json::plan(compiled, &plan) {
         o = o.field(key, value);
     }
-    Ok(o.field("base", None::<String>))
+    Ok(o.field("base", None::<String>)
+        .field("skipped_untracked", None::<usize>))
 }
 
-fn outcome(compiled: &Compiled, plan: &Plan, header: &str) -> Outcome {
-    let mut o = Outcome::new().text(text::plan(compiled, plan, header));
-    for (key, value) in json::plan(compiled, plan) {
+fn outcome(compiled: &Compiled, made: &Made) -> Outcome {
+    let mut body = text::plan(compiled, &made.plan, &made.header);
+    if let Some(n) = made.skipped_untracked.filter(|n| *n > 0) {
+        body.push_str(&format!(
+            "\n{n} untracked path(s) left out, because `selection.ignore-untracked` matches them\n"
+        ));
+    }
+    let mut o = Outcome::new().text(body);
+    for (key, value) in json::plan(compiled, &made.plan) {
         o = o.field(key, value);
     }
-    o
+    o.field("skipped_untracked", made.skipped_untracked)
 }

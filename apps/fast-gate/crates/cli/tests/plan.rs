@@ -174,6 +174,11 @@ fn reads_win_over_an_ignored_path_and_untracked_ignores_hold() {
     assert_eq!(doc["paths"].as_array().expect("paths").len(), 1, "{doc:#}");
     assert_eq!(names(&doc, "targets"), ["api"]);
     assert_eq!(doc["targets"][0]["reasons"][0]["kind"], "reads");
+    assert_eq!(doc["skipped_untracked"], 1);
+    let text = stdout(&s.run(&["plan", "--changed", "main"]));
+    assert!(text.contains("1 untracked path(s) left out"), "{text}");
+    let (full, _) = s.json(&["plan"]);
+    assert_eq!(full["skipped_untracked"], Value::Null);
 }
 
 #[test]
@@ -205,6 +210,34 @@ fn paths_from_a_file_select_without_git() {
     fs::write(s.dir.path().join("paths.txt"), "api/b.py\n").expect("a list");
     let (doc, _) = s.json(&["plan", "--paths-from", "paths.txt"]);
     assert_eq!(names(&doc, "targets"), ["api"]);
+}
+
+#[test]
+fn paths_from_a_file_are_placed_against_the_root() {
+    let s = project();
+    let outside = s.dir.path().parent().expect("a parent").join("x.rs");
+    let list = format!("api/b.py\n../other.rs\n{}\n", outside.display());
+    fs::write(s.dir.path().join("paths.txt"), list).expect("a list");
+    let (doc, _) = s.json(&["plan", "--paths-from", "paths.txt"]);
+    assert_eq!(doc["outcome"], "unowned", "{doc:#}");
+    let fates: Vec<&str> = doc["paths"]
+        .as_array()
+        .expect("paths")
+        .iter()
+        .map(|p| p["fate"].as_str().expect("a fate"))
+        .collect();
+    assert_eq!(fates, ["owned", "outside-root", "outside-root"]);
+}
+
+#[test]
+fn the_follow_up_quotes_a_path_a_shell_would_split() {
+    let s = project();
+    write(s.dir.path(), "api/two words.py");
+    let (doc, _) = s.json(&["plan", "--changed", "main"]);
+    assert_eq!(
+        doc["next"][0],
+        "fast-gate plan --explain 'api/two words.py'"
+    );
 }
 
 #[test]
