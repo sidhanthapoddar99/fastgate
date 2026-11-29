@@ -273,6 +273,9 @@ fn a_path_json_cannot_hold_is_an_error_not_a_panic() {
     let json = run(&["--json", "config", "show"]);
     assert_eq!(json.status.code(), Some(3), "{}", stderr(&json));
     let doc: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON");
-    assert_eq!(doc["diagnostics"][0]["exit_class"], "could-not-run", "{doc}");
+    assert_eq!(
+        doc["diagnostics"][0]["exit_class"], "could-not-run",
+        "{doc}"
+    );
     assert!(doc.get("root").is_none());
 }
