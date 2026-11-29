@@ -84,3 +84,60 @@ fn plan_and_times_create_no_home() {
         "reading the history created the home"
     );
 }
+
+#[test]
+fn a_piped_run_shows_no_secret_and_no_colour() {
+    let s = Sample::new();
+    let path = s.dir.path().join("secret.toml");
+    let junit = "<testsuites><testsuite name=\"s\"><testcase classname=\"s\" name=\"leaks\" time=\"0.01\">\
+                 <failure message=\"token $API_TOKEN\">token $API_TOKEN</failure>\
+                 <system-out>token $API_TOKEN</system-out></testcase></testsuite></testsuites>";
+    let script = format!(
+        "echo token $API_TOKEN; printf '%s' \"{}\" > report.xml; exit 1",
+        junit.replace('"', "\\\"")
+    );
+    let text = format!(
+        "[target.leak]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {}]\njunit = \"report.xml\"\nbudget = \"30s\"\n",
+        toml_string(&script)
+    );
+    std::fs::write(&path, text).expect("write");
+    let secret = "s3cr3t-value-123";
+    let out = s.run_env(
+        &["run", "--config", path.to_str().expect("UTF-8")],
+        &[("API_TOKEN", secret)],
+    );
+    assert_eq!(code(&out), 1, "{}", stdout(&out));
+    let all = format!("{}{}", stdout(&out), common::stderr(&out));
+    assert!(
+        all.contains("token [redacted]"),
+        "the failure shows its masked cause:\n{all}"
+    );
+    assert!(!all.contains(secret), "the secret was printed:\n{all}");
+    assert!(!all.contains('\u{1b}'), "a colour code was printed");
+    let logs = walk(&s.home.path().join("fastgate/runs"));
+    assert!(!logs.is_empty());
+    for log in logs
+        .iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "log"))
+    {
+        let text = std::fs::read_to_string(log).expect("read");
+        assert!(!text.contains(secret), "{} holds the secret", log.display());
+    }
+}
+
+fn toml_string(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}

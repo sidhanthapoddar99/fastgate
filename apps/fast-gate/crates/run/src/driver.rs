@@ -4,6 +4,7 @@
 
 use crate::case::{CaseId, CaseResult};
 use crate::contract::{Executed, Grain, ResultSink, RunCtx, RunEnd, Runner, matches};
+use crate::process::Launcher;
 use crate::verdict::{self, Inputs, TargetStatus, Verdict};
 use fast_gate_diag::{Diagnostic, ExitClass, codes::run as code};
 
@@ -26,10 +27,20 @@ struct Collect<'p> {
     target: String,
     results: Vec<CaseResult>,
     progress: &'p mut dyn FnMut(Event<'_>),
+    launcher: &'p Launcher,
+}
+
+/// A result with secrets masked in its output and message, as in the logs, because people without
+/// that access read what a run prints and keeps.
+fn masked(launcher: &Launcher, mut r: CaseResult) -> CaseResult {
+    r.output = launcher.redact(&r.output);
+    r.message = r.message.map(|m| launcher.redact(&m));
+    r
 }
 
 impl ResultSink for Collect<'_> {
     fn case(&mut self, result: CaseResult) {
+        let result = masked(self.launcher, result);
         (self.progress)(Event::Case(&self.target, &result));
         self.results.push(result);
     }
@@ -48,15 +59,19 @@ pub fn drive<R: Runner>(
         target: ctx.target.to_owned(),
         results: Vec::new(),
         progress,
+        launcher: ctx.launcher,
     };
     let Executed {
         inventory,
-        end,
+        mut end,
         tool,
     } = match runner.execute(ctx, filter, &mut sink) {
         Ok(e) => e,
         Err(d) => return stopped(*d, None),
     };
+    end.report = end
+        .report
+        .map(|cases| cases.into_iter().map(|r| masked(ctx.launcher, r)).collect());
     let mut selected = match filter {
         None => inventory.cases,
         Some(text) => match narrow(ctx.target, &inventory.cases, text) {
