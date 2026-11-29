@@ -58,8 +58,13 @@ fn mask(rows: &mut [Row]) {
             if let Json::String(text) = v {
                 if secret_key {
                     *text = crate::secret::MASK.to_owned();
-                } else if let Some(p) = crate::secret::url_password(text) {
-                    *text = text.replace(p, crate::secret::MASK);
+                } else {
+                    let mut passwords: Vec<_> = crate::secret::url_passwords(text).collect();
+                    if !passwords.is_empty() {
+                        passwords
+                            .sort_unstable_by_key(|password| std::cmp::Reverse(password.len()));
+                        *text = crate::secret::mask_values(text, &passwords);
+                    }
                 }
             }
         }

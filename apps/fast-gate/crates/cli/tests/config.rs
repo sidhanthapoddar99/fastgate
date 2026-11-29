@@ -305,7 +305,7 @@ fn a_path_json_cannot_hold_is_an_error_not_a_panic() {
 fn config_show_hides_secret_env_values_and_url_passwords_but_keeps_their_keys() {
     let s = common::Sample::new();
     let text = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\
-                env = { API_TOKEN = \"tok-very-secret\", DB = \"postgres://app:pw-hidden-1@db/x\", JOBS = \"4\" }\n";
+                env = { API_TOKEN = \"tok-very-secret\", DB = \"postgres://app:pw-hidden-1@db/x connect to 'https://other:pw'hidden-2@other.invalid/x'\", JOBS = \"4\" }\n";
     std::fs::write(s.dir.path().join("fast-gate.toml"), text).expect("write");
     for args in [
         vec!["config", "show"],
@@ -315,11 +315,15 @@ fn config_show_hides_secret_env_values_and_url_passwords_but_keeps_their_keys() 
         let out = s.run(&args);
         let all = format!("{}{}", common::stdout(&out), common::stderr(&out));
         assert!(
-            !all.contains("tok-very-secret") && !all.contains("pw-hidden-1"),
+            !all.contains("tok-very-secret")
+                && !all.contains("pw-hidden-1")
+                && !all.contains("pw'hidden-2"),
             "{args:?}: {all}"
         );
         assert!(
-            all.contains("API_TOKEN") && all.contains("[redacted]"),
+            all.contains("API_TOKEN")
+                && all.contains("postgres://app:[redacted]@db/x")
+                && all.contains("https://other:[redacted]@other.invalid/x"),
             "{args:?}: {all}"
         );
     }

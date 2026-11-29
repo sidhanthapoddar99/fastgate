@@ -393,7 +393,7 @@ fn every_url_password_in_one_command_argument_stays_out_of_the_log() {
     let settings = r#"
 [target.t]
 runner = "command"
-command = ["sh", "-c", "echo 'https://public.example/some/path' 'https://user:firstPass74@a.example' 'https://user:secondPass85@b.example'"]
+command = ["sh", "-c", "echo 'https://public.example/some/path' 'https://user:firstPass74@a.example'EMAIL=reader@example.invalid 'https://user:secondPass85@b.example'"]
 "#;
     std::fs::write(sample.dir.path().join("fast-gate.toml"), settings).expect("config");
     let (doc, out) = sample.json(&["run"]);

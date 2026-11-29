@@ -1,8 +1,8 @@
 //! Keeping secrets out of logs and the terminal: the value of every variable whose name marks it
 //! as a secret is replaced wherever it appears, because people without that access read logs.
 
-use fast_gate_config::secret::url_passwords;
 pub use fast_gate_config::secret::{MASK, is_secret_name};
+use fast_gate_config::secret::{mask_values, url_passwords};
 
 /// The secret values and literal encodings to hide, longest first.
 #[derive(Debug, Clone, Default)]
@@ -101,53 +101,9 @@ impl Redactor {
         masked.with_values([filter.text().to_owned(), private_name.to_owned()])
     }
 
-    /// Masks the original text once. In particular a short secret inside the mask word must
-    /// not change markers already present or inserted for another secret.
+    /// Masks the original text once, including overlapping values.
     pub fn apply(&self, text: &str) -> String {
-        if self.values.is_empty() {
-            return text.to_owned();
-        }
-        let mut out = String::with_capacity(text.len());
-        let mut cursor = 0;
-        let mut span: Option<std::ops::Range<usize>> = None;
-        for (at, _) in text.char_indices() {
-            let len = self.masked_len(&text[at..]);
-            if len == 0 {
-                continue;
-            }
-            if let Some(active) = span.as_mut()
-                && at < active.end
-            {
-                active.end = active.end.max(at + len);
-                continue;
-            }
-            if let Some(covered) = span.replace(at..at + len) {
-                out.push_str(&text[cursor..covered.start]);
-                out.push_str(MASK);
-                cursor = covered.end;
-            }
-        }
-        if let Some(covered) = span {
-            out.push_str(&text[cursor..covered.start]);
-            out.push_str(MASK);
-            cursor = covered.end;
-        }
-        out.push_str(&text[cursor..]);
-        out
-    }
-
-    fn masked_len(&self, tail: &str) -> usize {
-        let secret = self
-            .values
-            .iter()
-            .find(|value| tail.starts_with(value.as_str()))
-            .map_or(0, String::len);
-        let marker = if tail.starts_with(MASK) {
-            MASK.len()
-        } else {
-            0
-        };
-        secret.max(marker)
+        mask_values(text, &self.values)
     }
 }
 
