@@ -122,3 +122,35 @@ fn a_sweep_repairs_tempdir_interrupted_before_binding_or_after_directory_removal
     sweep(root).expect("remove leftover sidecar");
     assert!(!marker.exists());
 }
+
+#[test]
+fn a_valid_claim_does_not_authorize_removing_a_replacement_directory() {
+    let fixture = fixture();
+    let root = fixture.path();
+    let temp = TempRun::start(
+        root,
+        registration(),
+        Owner::Slice(root.join("gone")),
+        16 * MIB,
+    )
+    .expect("bound claim");
+    let claimed = temp.path.clone();
+    let marker = root.join(claim::sidecar(temp.claim.name()));
+    let original = root.join("displaced");
+    // Keep the old inode allocated, so the replacement must have a different inode.
+    std::fs::rename(&claimed, &original).expect("move the original directory");
+    private_dir(&claimed).expect("replace it under the same valid name");
+    let keep = claimed.join("unowned");
+    std::fs::write(&keep, "keep").expect("replacement data");
+    drop(temp);
+    sweep(root).expect("sweep");
+    assert!(marker.is_file(), "the inode mismatch preserves the claim");
+    assert_eq!(
+        std::fs::read_to_string(keep).expect("replacement data"),
+        "keep"
+    );
+    std::fs::rename(&claimed, root.join("replacement")).expect("move the replacement aside");
+    std::fs::rename(original, &claimed).expect("restore the original inode");
+    sweep(root).expect("retry with the verified inode");
+    assert!(!claimed.exists() && !marker.exists());
+}
