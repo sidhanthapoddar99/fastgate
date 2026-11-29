@@ -1,8 +1,8 @@
 #!/bin/sh
 # A stand-in for mypy 2.4: `state` set to `syntax` reports a syntax error and exits 2, as mypy does
 # for a blocking error; otherwise a clean run.
-if [ "$1" = "--version" ]; then echo "mypy 2.4.1 (compiled: yes)"; exit 0; fi
 printf 'argv: %s\n' "$*" >> calls.log
+if [ "$1" = "--version" ]; then echo "mypy 2.4.1 (compiled: yes)"; exit 0; fi
 if [ -f pkg/a.py ]; then
   printf '%s\n' "LOG:  Found source:           BuildSource(path='pkg/a.py', module='a', has_text=False, base_dir='pkg', followed=False)" >&2
 elif [ -f ./-x.py ]; then

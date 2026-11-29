@@ -7,7 +7,7 @@ mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
 use crate::result::UnitResult;
-use crate::tool::{Argv, Mode, Tool, refused, refused_unit_args};
+use crate::tool::{Argv, Mode, Tool, refused_launcher, refused_unit_args};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 use std::collections::{BTreeMap, BTreeSet};
@@ -117,9 +117,17 @@ fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
         };
         argv.head.extend(["--project".into(), file.to_owned()]);
     }
-    let launcher_args = unit.launcher.get(1..).unwrap_or_default();
-    if let Some(why) =
-        refused_unit_args(unit.tool, &unit.args).or_else(|| refused(unit.tool, launcher_args))
+    if let Some(why) = refused_unit_args(unit.tool, &unit.args)
+        .or_else(|| refused_launcher(unit.tool, &unit.launcher))
+        .or_else(|| {
+            unit.executable.as_deref().and_then(|path| {
+                (path.starts_with('-')
+                    || Path::new(path)
+                        .file_name()
+                        .is_none_or(|name| name != unit.tool.name()))
+                .then(|| "executable path must end with the tool name".into())
+            })
+        })
     {
         return Err(invoke::error(
             &code::BAD_UNIT,

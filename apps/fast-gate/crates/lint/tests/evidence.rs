@@ -236,9 +236,12 @@ fn report_writing_arguments_are_refused_before_any_tool_phase() {
         &["--output=pkg/a.py"],
         &["--junit-xm=pkg/a.py"],
     ] {
-        let r = p.run(&p.unit(Tool::Mypy, &["pkg"], args));
+        let mut unit = p.unit(Tool::Mypy, &["pkg"], &[]);
+        unit.launcher.extend(args.iter().map(|arg| (*arg).into()));
+        let r = p.run(&unit);
         assert_eq!(r.status(), Status::NotRun, "{args:?}");
         assert_eq!(codes(&r), ["FG9008"], "{args:?}");
+        assert!(r.problems()[0].cause.contains("controls edits"), "{args:?}");
         assert_eq!(p.calls(), "");
     }
 }

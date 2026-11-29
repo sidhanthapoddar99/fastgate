@@ -61,7 +61,7 @@ fn a_version_other_than_the_pin_is_not_run() {
     unit.version = "0.11.0".into();
     let r = p.run(&unit);
     assert_eq!((r.status(), codes(&r)), (Status::NotRun, vec!["FG9003"]));
-    assert_eq!(p.calls(), "", "the tool never ran");
+    assert_eq!(p.calls(), "argv: --version\n", "only the version probe ran");
 }
 
 #[test]

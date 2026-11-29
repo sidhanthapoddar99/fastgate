@@ -2,8 +2,8 @@
 # A stand-in for oxlint 1.95: an error for each `.ts` file holding `bad`, a warning for each
 # holding `warn`, the file count oxlint reports, and --deny-warnings and --max-warnings=N as
 # oxlint applies them to the whole run.
-if [ "$1" = "--version" ]; then echo "Version: 1.95.0"; exit 0; fi
 printf 'argv: %s\n' "$*" >> calls.log
+if [ "$1" = "--version" ]; then echo "Version: 1.95.0"; exit 0; fi
 list=0 max="" paths="" next=""
 for a in "$@"; do
   case "$next" in skip) next=""; continue ;; esac

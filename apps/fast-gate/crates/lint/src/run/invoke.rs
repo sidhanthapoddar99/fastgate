@@ -19,10 +19,7 @@ pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
             format!("{}: the configured tool version is invalid", unit.name),
         ));
     }
-    let mut argv = unit.launcher.clone();
-    argv.push("--version".to_owned());
-    let out = process::run(&argv, &[], &unit.cwd(ctx.root), ctx.threads, ctx.limit)
-        .map_err(|f| failed(unit, f))?;
+    let out = call(unit, ctx, &["--version".into()], &[])?;
 
     let found = match out.code {
         Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
@@ -54,6 +51,12 @@ pub fn call(
     env: &[(String, String)],
 ) -> Result<Output> {
     let mut argv = unit.launcher.clone();
+    argv.push(
+        unit.executable
+            .as_deref()
+            .unwrap_or(unit.tool.name())
+            .into(),
+    );
     argv.extend(words.iter().cloned());
     process::run(&argv, env, &unit.cwd(ctx.root), ctx.threads, ctx.limit)
         .map_err(|f| failed(unit, f))
@@ -72,14 +75,7 @@ pub(super) fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -
         root: ctx.root,
         cwd: &cwd,
     };
-    let args = unit
-        .launcher
-        .iter()
-        .skip(1)
-        .chain(&unit.args)
-        .cloned()
-        .collect::<Vec<_>>();
-    let warnings = Warnings::of(unit.tool, &args);
+    let warnings = Warnings::of(unit.tool, &unit.args);
     let report = parse::read_with(unit.tool, ctx.mode, &out, place, warnings)
         .map_err(|why| unreadable(unit, &why))?;
     let exit = match out.code.map(|code| meaning(unit.tool, ctx.mode, code)) {

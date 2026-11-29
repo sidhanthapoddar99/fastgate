@@ -27,7 +27,6 @@ const JS_LINKS: &[&str] = &[
     "apps/packages/web-shared/node_modules",
     "scripts/node_modules",
 ];
-const OXFMT: &[&str] = &["bun", "--bun", "run", "./scripts/node_modules/.bin/oxfmt"];
 /// The files Studio's oxfmt step checks in web-admin, from the project root.
 const GLOB: &str = "apps/web-admin/**/*.{ts,tsx,mts,cts}";
 const API_FAULT: &str = "apps/platform-api/app/fg_fault.py";
@@ -41,7 +40,8 @@ const RUFF: Case = Case {
         tool: Tool::Ruff,
         root: "apps/platform-api",
         paths: &["."],
-        launcher: &[".venv/bin/ruff"],
+        launcher: &[],
+        executable: ".venv/bin/ruff",
         args: &[],
         version: "0.17.6",
     },
@@ -81,7 +81,8 @@ const MYPY: Case = Case {
         tool: Tool::Mypy,
         root: "apps/platform-api",
         paths: &["app"],
-        launcher: &[".venv/bin/mypy"],
+        launcher: &[],
+        executable: ".venv/bin/mypy",
         args: &[],
         version: "2.4.1",
     },
@@ -134,7 +135,8 @@ const OXLINT: Case = Case {
         tool: Tool::Oxlint,
         root: "apps/web-admin",
         paths: &["src"],
-        launcher: &["bun", "--bun", "node_modules/.bin/oxlint"],
+        launcher: &["bun", "--bun"],
+        executable: "node_modules/.bin/oxlint",
         args: &["--warn=no-unused-vars"],
         version: "1.95.0",
     },
@@ -195,7 +197,8 @@ const OXFMT_CASE: Case = Case {
         tool: Tool::Oxfmt,
         root: "",
         paths: &[GLOB],
-        launcher: OXFMT,
+        launcher: &["bun", "--bun", "run"],
+        executable: "./scripts/node_modules/.bin/oxfmt",
         args: &[],
         version: "0.80.0",
     },
@@ -254,7 +257,8 @@ const TSC: Case = Case {
         tool: Tool::Tsc,
         root: "apps/web-admin",
         paths: &[],
-        launcher: &["bun", "--bun", "node_modules/.bin/tsc"],
+        launcher: &["bun", "--bun"],
+        executable: "node_modules/.bin/tsc",
         args: &[],
         version: "7.0.2",
     },

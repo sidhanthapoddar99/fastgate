@@ -32,7 +32,9 @@ impl Project {
             files: Vec::new(),
         };
         fs::create_dir_all(p.root().join("app")).expect("app");
-        fs::write(p.root().join("app/fake.sh"), fake(tool)).expect("fake");
+        let app = p.root().join("app");
+        fs::write(app.join("fake.sh"), fake(tool)).expect("fake");
+        std::os::unix::fs::symlink("fake.sh", app.join(tool.name())).expect("fake tool");
         for log in ["calls.log", "cores.log", "helper.pid"] {
             p.set(log, "");
         }
@@ -84,7 +86,8 @@ impl Project {
             tool,
             root: "app".into(),
             paths: paths.iter().map(|p| (*p).to_owned()).collect(),
-            launcher: vec!["sh".into(), "fake.sh".into()],
+            launcher: vec!["sh".into()],
+            executable: Some(format!("./{}", tool.name())),
             version: version.into(),
             project_file: None,
             args: args.iter().map(|a| (*a).to_owned()).collect(),

@@ -2,8 +2,8 @@
 # A stand-in for oxfmt 0.80: every file holding `ugly` would change. It answers --list-different
 # and --check as oxfmt does, skips `.py` and `.png` files as kinds it cannot format, and with
 # `state` set to `ignored` says that ignore rules excluded every file.
-if [ "$1" = "--version" ]; then echo "Version: 0.80.0"; exit 0; fi
 printf 'argv: %s\n' "$*" >> calls.log
+if [ "$1" = "--version" ]; then echo "Version: 0.80.0"; exit 0; fi
 check=0 paths="" next=""
 for a in "$@"; do
   case "$next" in skip) next=""; continue ;; esac

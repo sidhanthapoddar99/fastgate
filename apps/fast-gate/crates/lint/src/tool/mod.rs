@@ -8,6 +8,7 @@ mod args;
 mod exits;
 mod version;
 
+pub(crate) use args::refused_launcher;
 pub use args::{Argv, refused, refused_unit_args};
 pub use exits::{Exit, meaning};
 pub(crate) use version::is_version;

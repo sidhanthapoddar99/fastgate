@@ -7,6 +7,7 @@
 //! fast-gate's alone, so a project's argument that names one is refused before the tool runs.
 
 use super::{Mode, Tool};
+use std::path::Path;
 
 /// What one run of a tool is given besides its paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +50,7 @@ impl Argv {
         })
     }
 
-    /// Every word of a run over `paths`, after the launcher.
+    /// Every word of a run over `paths`, after the tool name.
     pub fn words(&self, project: &[String], paths: &[String]) -> Vec<String> {
         let mut w = self.head.clone();
         w.extend(project.iter().cloned());
@@ -247,6 +248,35 @@ pub fn refused(tool: Tool, args: &[String]) -> Option<String> {
         "an argument controls edits, reporting, exit or threads, which fast-gate sets for {}",
         tool.name()
     ))
+}
+
+/// Check that the launcher ends before the tool fast-gate appends.
+pub(crate) fn refused_launcher(tool: Tool, launcher: &[String]) -> Option<String> {
+    let (program, words) = launcher.split_first()?;
+    if launcher.iter().any(|word| {
+        Path::new(word)
+            .file_name()
+            .is_some_and(|n| n == tool.name())
+    }) {
+        return Some("launcher must end before the tool name".into());
+    }
+    if words.is_empty() {
+        return None;
+    }
+    let prefix: Vec<_> = words.iter().map(String::as_str).collect();
+    let wrapper = Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str());
+    if matches!(
+        (wrapper, prefix.as_slice()),
+        (Some("uv"), ["run"]) | (Some("bun"), ["run"] | ["--bun"] | ["--bun", "run"])
+    ) {
+        return None;
+    }
+    refused(tool, words).or_else(|| {
+        matches!(tool, Tool::Mypy | Tool::Tsc)
+            .then(|| "launcher has arguments that are not known wrapper options".into())
+    })
 }
 
 /// Checks the unit's option list separately from its launcher and generated operands.

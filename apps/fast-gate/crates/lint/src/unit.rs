@@ -16,9 +16,10 @@ pub struct Unit {
     /// `apps/web/**/*.{ts,tsx}`. Empty means the whole of `root`. A typechecker that reads its
     /// own project file, such as `tsc`, takes none.
     pub paths: Vec<String>,
-    /// The program and its first arguments, run from `root`, such as
-    /// `["bun", "--bun", "node_modules/.bin/oxlint"]` or `[".venv/bin/ruff"]`.
+    /// A wrapper prefix such as `["uv", "run"]`. Empty runs the tool directly.
     pub launcher: Vec<String>,
+    /// Optional path to the named tool, for example `".venv/bin/ruff"` from the unit root.
+    pub executable: Option<String>,
     /// The version the unit accepts, exactly as the tool prints it.
     pub version: String,
     /// Optional TypeScript project file relative to the unit's root.
@@ -56,7 +57,8 @@ mod tests {
             tool: Tool::Ruff,
             root: root.into(),
             paths: vec![],
-            launcher: vec!["ruff".into()],
+            launcher: vec![],
+            executable: None,
             version: "1".into(),
             project_file: None,
             args: vec![],

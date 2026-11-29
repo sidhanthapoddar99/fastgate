@@ -112,10 +112,9 @@ fn user_configs(tool: Tool) -> Vec<PathBuf> {
     }
 }
 
-/// Only file-valued checker options are config inputs. Launcher executables and their fixtures
-/// can live under a dependency directory and do not belong in the project source snapshot.
+/// Files explicitly named by the tool's options are config inputs.
 fn named_files(unit: &Unit, root: &Path) -> Vec<PathBuf> {
-    let mut args = unit.launcher.iter().skip(1).chain(&unit.args);
+    let mut args = unit.args.iter();
     let mut files = Vec::new();
     while let Some(arg) = args.next() {
         let (flag, value) = arg
@@ -167,7 +166,8 @@ mod tests {
             tool,
             root: "app".into(),
             paths: vec![],
-            launcher: vec!["x".into()],
+            launcher: vec![],
+            executable: None,
             version: "1".into(),
             project_file: None,
             args: args.iter().map(|a| (*a).to_owned()).collect(),

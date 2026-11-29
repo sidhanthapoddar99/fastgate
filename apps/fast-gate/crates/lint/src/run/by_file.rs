@@ -74,7 +74,7 @@ fn checked(
 
 /// These options can include files which Git's standard ignore rules keep out of its inventory.
 fn custom_walk(unit: &Unit) -> bool {
-    unit.launcher.iter().skip(1).chain(&unit.args).any(|arg| {
+    unit.args.iter().any(|arg| {
         matches!(
             arg.split('=').next(),
             Some("--ignore-path" | "--with-node-modules")

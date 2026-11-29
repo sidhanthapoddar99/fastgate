@@ -16,6 +16,7 @@ pub struct Spec {
     pub root: &'static str,
     pub paths: &'static [&'static str],
     pub launcher: &'static [&'static str],
+    pub executable: &'static str,
     pub args: &'static [&'static str],
     pub version: &'static str,
 }
@@ -65,6 +66,7 @@ fn unit(spec: &Spec) -> Unit {
         root: spec.root.to_owned(),
         paths: owned(spec.paths),
         launcher: owned(spec.launcher),
+        executable: Some(spec.executable.into()),
         version: spec.version.to_owned(),
         project_file: None,
         args: owned(spec.args),

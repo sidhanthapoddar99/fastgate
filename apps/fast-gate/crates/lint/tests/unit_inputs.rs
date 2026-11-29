@@ -9,7 +9,7 @@ use fast_gate_lint::{Status, Tool};
 fn whole_unit_tools_refuse_even_a_single_extra_argument_before_launch() {
     for (tool, paths, args) in [
         (Tool::Mypy, &["pkg/a.py"][..], &["-1"][..]),
-        (Tool::Tsc, &[][..], &["--project=package.json"][..]),
+        (Tool::Tsc, &[][..], &["--strict"][..]),
     ] {
         let p = Project::new(
             tool,
@@ -20,6 +20,23 @@ fn whole_unit_tools_refuse_even_a_single_extra_argument_before_launch() {
         assert_eq!(codes(&result), ["FG9008"]);
         assert!(result.problems()[0].cause.starts_with(&unit.name));
         assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn a_launcher_cannot_supply_a_whole_unit_tool_or_its_operands() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", ""), ("app/-1", "")]);
+    let mut unit = p.unit(Tool::Mypy, &["pkg/a.py"], &[]);
+    for launcher in [
+        &["sh", "fake.sh", "-1"][..],
+        &["sh", "./mypy", "-1"],
+        &["./mypy", "-1"],
+    ] {
+        unit.launcher = launcher.iter().map(|word| (*word).into()).collect();
+        let result = p.run(&unit);
+        assert_eq!(codes(&result), ["FG9008"], "{launcher:?}");
+        assert!(result.problems()[0].cause.starts_with(&unit.name));
+        assert_eq!(p.calls(), "");
     }
 }
 

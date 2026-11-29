@@ -3,8 +3,8 @@
 # --show-files, and otherwise reports one F401 finding per file that holds the word in
 # `--config FILE`, or `bad`. A file importing `foo` is bad once a folder `foo` sits beside it, as
 # Ruff's import sorting reads the tree. `state` makes it crash, die, print garbage or edit files.
-if [ "$1" = "--version" ]; then cat version.txt 2>/dev/null || echo "ruff 0.17.6"; exit 0; fi
 printf 'argv: %s\n' "$*" >> calls.log
+if [ "$1" = "--version" ]; then cat version.txt 2>/dev/null || echo "ruff 0.17.6"; exit 0; fi
 [ -n "$RAYON_NUM_THREADS" ] && printf 'rayon: %s\n' "$RAYON_NUM_THREADS" >> calls.log
 show=0 word=bad paths="" next=""
 for a in "$@"; do
