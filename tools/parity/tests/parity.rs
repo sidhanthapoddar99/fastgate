@@ -163,7 +163,8 @@ fn check_4_git_fixtures() {
     let compiled = side::load(&studio.root);
     type Setup = fn(&Path);
     // Each scenario, and for one that selects nothing, the outcome and the exit a run takes.
-    let scenarios: &[(&str, Setup, Option<(Outcome, Option<u8>)>)] = &[
+    type Empty = Option<(Outcome, Option<u8>)>;
+    let scenarios: &[(&str, Setup, Empty)] = &[
         (
             "a clean tree",
             |_| {},
