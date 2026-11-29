@@ -126,3 +126,26 @@ fn a_named_typescript_project_uses_its_config_chain_and_both_invocations() {
         2
     );
 }
+
+#[test]
+fn mypy_cannot_lose_an_ignored_member_of_a_directory_operand() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "")]);
+    p.set("pkg/ignored.py", "");
+    let native =
+        common::fake(Tool::Mypy).replace("then echo \"mypy", "then rm pkg/ignored.py; echo \"mypy");
+    p.set("fake.sh", &native);
+    let result = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(codes(&result), ["FG9013"]);
+    assert!(result.problems()[0].cause.contains("candidate disappeared"));
+}
+
+#[test]
+fn a_new_member_after_native_discovery_stops_the_check() {
+    let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "")]);
+    let native = common::fake(Tool::Ruff)
+        .replace("done; exit 0; fi", "done; touch pkg/added.py; exit 0; fi");
+    p.set("fake.sh", &native);
+    let result = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    assert_eq!(codes(&result), ["FG9013"]);
+    assert!(result.problems()[0].cause.contains("candidate appeared"));
+}

@@ -10,7 +10,7 @@ use crate::result::UnitResult;
 use crate::tool::{Argv, Mode, Tool, refused, refused_unit_args};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -75,7 +75,7 @@ fn run_timed(unit: &Unit, ctx: &Ctx<'_>) -> UnitResult {
     };
     let version = match invoke::version(unit, ctx) {
         Ok(v) => v,
-        Err(d) => return watched.verify(unit, ctx, result.not_run(*d)),
+        Err(d) => return watched.verify(unit, ctx, &paths, result.not_run(*d)),
     };
     result.version = Some(version);
     let result = if unit.tool.formats() {
@@ -83,7 +83,7 @@ fn run_timed(unit: &Unit, ctx: &Ctx<'_>) -> UnitResult {
     } else {
         whole::run(unit, ctx, &argv, &paths, &watched, result)
     };
-    watched.verify(unit, ctx, result)
+    watched.verify(unit, ctx, &paths, result)
 }
 
 fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
@@ -133,7 +133,7 @@ fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
 struct Watch {
     before: Snapshot,
     namespaces: mypy::Namespaces,
-    candidates: Vec<(String, Candidate)>,
+    candidates: BTreeMap<String, Candidate>,
 }
 
 enum Candidate {
@@ -143,9 +143,9 @@ enum Candidate {
 }
 
 impl Candidate {
-    fn advance(self, after: &Snapshot, name: &str) -> Self {
+    fn advance(self, listed: bool, has_file: bool) -> Self {
         match self {
-            Self::Before if after.has_file(name) => Self::Observed,
+            Self::Before if listed && has_file => Self::Observed,
             Self::Before => Self::Gone,
             terminal => terminal,
         }
@@ -214,8 +214,8 @@ impl Watch {
         Ok(())
     }
 
-    fn verify(self, unit: &Unit, ctx: &Ctx<'_>, result: UnitResult) -> UnitResult {
-        match unchanged(unit, ctx, self) {
+    fn verify(self, unit: &Unit, ctx: &Ctx<'_>, paths: &Paths, result: UnitResult) -> UnitResult {
+        match unchanged(unit, ctx, paths, self) {
             Ok(()) => result,
             Err(d) => result.not_run(*d),
         }
@@ -235,14 +235,28 @@ fn observed_configs(
 }
 
 /// `Err` when a check's inputs changed while the tool ran. A fix changes them on purpose.
-fn unchanged(unit: &Unit, ctx: &Ctx<'_>, watch: Watch) -> invoke::Result<()> {
+fn unchanged(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths, watch: Watch) -> invoke::Result<()> {
     if ctx.mode != Mode::Check {
         return Ok(());
     }
     let after = Snapshot::take(ctx.root, watch.before.paths())
         .map_err(|why| invoke::error(&code::INPUT_CHANGED, format!("{}: {why}", unit.name)))?;
+    let members = inputs::baseline::candidates(unit, ctx.root, paths)
+        .map_err(|why| invoke::error(&code::INPUT_CHANGED, format!("{}: {why}", unit.name)))?;
+    if members
+        .iter()
+        .any(|name| !watch.candidates.contains_key(name))
+    {
+        return Err(invoke::error(
+            &code::INPUT_CHANGED,
+            format!("{}: a native input candidate appeared", unit.name),
+        ));
+    }
     for (name, state) in watch.candidates {
-        if matches!(state.advance(&after, &name), Candidate::Gone) {
+        if matches!(
+            state.advance(members.contains(&name), after.has_file(&name)),
+            Candidate::Gone
+        ) {
             return Err(invoke::error(
                 &code::INPUT_CHANGED,
                 format!("{}: a native input candidate disappeared", unit.name),
