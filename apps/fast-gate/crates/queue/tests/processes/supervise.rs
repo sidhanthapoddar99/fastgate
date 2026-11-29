@@ -495,6 +495,119 @@ fn a_project_cancel_that_wins_the_final_handoff_reports_before_launch() {
     cancel_at_handoff(true);
 }
 
+fn cancel_during_payload_authorization(by_project: bool) {
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let root = dir.path();
+    let mut q = helper::queue(root);
+    q.scopes = false;
+    let launcher = q.launcher.take().expect("test launcher");
+    let delayed = [
+        "sh",
+        "-c",
+        r#"for arg in "$@"; do
+               if [ "$arg" = --fastgate-payload ]; then
+                   : > at-payload
+                   while [ ! -f resume ]; do sleep 0.01; done
+                   break
+               fi
+           done
+           exec "$@""#,
+        "delayed-payload",
+    ];
+    q.launcher = Some(
+        delayed
+            .into_iter()
+            .map(Into::into)
+            .chain(launcher)
+            .collect(),
+    );
+    let mut lease = q
+        .admit(
+            helper::request("racing", "race-project", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let command = ["sleep".into(), "60".into()];
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.current_dir(root);
+        })
+        .expect("launcher spawned")
+    else {
+        panic!("unexpected cancellation");
+    };
+
+    // The payload wrapper is alive but has not reached the peer-checked socket. The final
+    // cancel check ran, and a real cancel must still contend for the same transaction.
+    await_file(root, "at-payload");
+    let record = q
+        .store
+        .launch_record(lease.run())
+        .expect("read record")
+        .expect("record");
+    let directory = std::fs::File::open(q.store.root()).expect("admission directory");
+    let locked = matches!(directory.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+    drop(directory);
+    let (attempting, attempt) = std::sync::mpsc::channel();
+    let (send, recv) = std::sync::mpsc::channel();
+    let other = q.clone();
+    let run = lease.run().clone();
+    let cancel = std::thread::spawn(move || {
+        attempting.send(()).expect("starting cancel");
+        let reached = if by_project {
+            other
+                .cancel_project("race-project")
+                .map(|mut runs| runs.remove(0))
+        } else {
+            other.cancel(&run)
+        };
+        send.send(reached).expect("cancel result");
+    });
+    attempt
+        .recv_timeout(Duration::from_secs(1))
+        .expect("cancel started");
+    let early = recv.recv_timeout(Duration::from_millis(200));
+    let not_marked = !q.store.is_cancelled(lease.run());
+    std::fs::write(root.join("resume"), "").expect("release payload");
+    let still_waiting = matches!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+    let result = early.unwrap_or_else(|_| {
+        recv.recv_timeout(Duration::from_secs(10))
+            .expect("cancel finishes")
+    });
+    cancel.join().expect("cancel thread");
+    let finished = started.wait().expect("result");
+
+    assert!(
+        locked && still_waiting && not_marked,
+        "cancel committed inside payload authorization"
+    );
+    if by_project {
+        assert_eq!(record.stage, fast_gate_queue::store::Stage::Running);
+        assert_eq!(record.group, record.supervisor);
+        assert!(record.group.is_some(), "the group already owns the launch");
+    }
+    assert!(matches!(
+        result.expect("cancel reached").reached,
+        fast_gate_queue::Reached::Group { .. }
+    ));
+    assert!(matches!(
+        finished.ended,
+        fast_gate_queue::Ended::Cancelled(_)
+    ));
+}
+
+#[test]
+fn a_run_cancel_cannot_enter_between_the_final_check_and_payload_authorization() {
+    cancel_during_payload_authorization(false);
+}
+
+#[test]
+fn a_project_cancel_sees_the_group_published_before_payload_authorization() {
+    cancel_during_payload_authorization(true);
+}
+
 #[test]
 fn a_cancel_during_leftover_cleanup_cannot_report_success() {
     let _one = serial();

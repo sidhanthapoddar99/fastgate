@@ -182,9 +182,7 @@ impl Supervisor<'_> {
     fn others(&self) -> Result<usize, String> {
         let ours = match &self.call.tree {
             Tree::Slice(dir) => members::members(dir)?,
-            Tree::Group => group::members(self.child.id())?
-                .into_keys()
-                .collect(),
+            Tree::Group => group::members(self.child.id())?.into_keys().collect(),
             Tree::Child => return Ok(0),
         };
         let me = std::process::id();
