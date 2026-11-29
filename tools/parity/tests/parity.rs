@@ -307,3 +307,16 @@ fn a_star_ported_as_one_folder_is_caught_by_a_nested_path() {
     assert_eq!(report.status_differences.len(), 1);
     assert!(report.unexplained().next().is_some());
 }
+
+#[test]
+fn the_tree_check_on_studio_has_no_errors() {
+    let studio = Studio::locate();
+    let compiled = side::load(&studio.root);
+    let found = fast_gate_select::check_tree(&compiled, &studio.tracked());
+    let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/parity");
+    fs::create_dir_all(&dir).expect("the report folder");
+    fs::write(dir.join("tree-check.txt"), lines.join("\n") + "\n").expect("the report");
+    println!("{}", lines.join("\n"));
+    assert_eq!(fast_gate_diag::exit_code(&found), 0, "only warnings");
+}
