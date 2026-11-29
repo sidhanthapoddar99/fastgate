@@ -55,6 +55,8 @@ fn config_unknown(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes
         return true;
     };
     let known = |file: &Path| unchanged(&loaded.root, file, tracked, changes);
+    let member_unknown =
+        |file: &Path| !known(file) || file.canonicalize().ok().is_none_or(|real| !known(&real));
     let optional_changed = [LOCAL_FILE, EXTRA_FILE].into_iter().any(|name| {
         let file = loaded.file.with_file_name(name);
         repo_path(&loaded.root, &file)
@@ -62,14 +64,14 @@ fn config_unknown(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes
     });
     optional_changed
         || !known(&loaded.file)
+        || loaded.includes.iter().any(|file| member_unknown(file))
         || loaded.layers.iter().any(|layer| match layer.kind {
             LayerKind::Reserve => false,
             LayerKind::Global => layer.tree.at(&["defaults"]).is_some(),
             LayerKind::Local | LayerKind::Env | LayerKind::Flags => true,
-            LayerKind::Project | LayerKind::Include | LayerKind::Extra => {
-                layer.file.as_ref().is_none_or(|file| {
-                    !known(file) || file.canonicalize().ok().is_none_or(|real| !known(&real))
-                })
+            LayerKind::Include => false,
+            LayerKind::Project | LayerKind::Extra => {
+                layer.file.as_deref().is_none_or(member_unknown)
             }
         })
 }

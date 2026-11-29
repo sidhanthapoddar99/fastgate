@@ -129,3 +129,30 @@ ignore = true
     assert_eq!(code(&out), 0, "{run}");
     assert!(root.join("proof").is_file());
 }
+
+#[test]
+fn clearing_an_external_include_still_selects_its_consumers() {
+    let s = Sample::new();
+    let outside = tempfile::tempdir().expect("outside project");
+    let include = outside.path().join("part.toml");
+    std::fs::write(&include, "[defaults]\nbudget = \"2s\"\n").expect("populated include");
+    let root = s.dir.path();
+    let config = format!(
+        "[project]\ninclude = [{:?}]\n\
+         [target.consumer]\nrunner = \"command\"\ncommand = [\"touch\", \"proof\"]\nselection = \"affected\"\n\
+         [[rule]]\npaths = [\"note.md\"]\nignore = true\n",
+        include.to_str().unwrap()
+    );
+    std::fs::write(root.join("fast-gate.toml"), config).expect("project");
+    std::fs::write(root.join("note.md"), "before").expect("tracked note");
+    git(root, &["add", "fast-gate.toml", "note.md"]);
+    git(root, &["commit", "-qm", "fixed external include"]);
+    std::fs::write(include, "").expect("empty include");
+    std::fs::write(root.join("note.md"), "after").expect("ignored change");
+    let (plan, output) = s.json(&["plan", "--changed", "HEAD"]);
+    assert_eq!(code(&output), 0, "{plan}");
+    assert_eq!(names(&plan), ["consumer"]);
+    let (run, output) = s.json(&["run", "--changed", "HEAD"]);
+    assert_eq!(code(&output), 0, "{run}");
+    assert!(root.join("proof").is_file());
+}

@@ -103,6 +103,8 @@ pub struct Loaded {
     pub file: PathBuf,
     /// Every layer that set something, lowest first.
     pub layers: Vec<Layer>,
+    /// Every resolved include, even when its file contributes no keys.
+    pub includes: Vec<PathBuf>,
     /// All layers merged: every value in force, each with its source.
     pub tree: Node,
     /// The typed file read from `tree`, with defaults filled in.
@@ -133,7 +135,11 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     let (root, file) = find(&options.find).map_err(|d| vec![*d])?;
     let mut found = Found::default();
     let user_home = std::env::home_dir();
-    let (layers, machine_folder) = gather(options, &root, &file, user_home.as_deref(), &mut found);
+    let Gathered {
+        layers,
+        machine_folder,
+        includes,
+    } = gather(options, &root, &file, user_home.as_deref(), &mut found);
     let warnings = found.warnings;
     let (tree, project, config) =
         check_and_resolve(&layers, &root, user_home.as_deref(), found.faults)
@@ -147,6 +153,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         machine_folder,
         file,
         layers,
+        includes,
         tree,
         project,
         config,
@@ -198,14 +205,20 @@ pub fn load_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     }
 }
 
-/// Every layer that sets something, lowest first.
+struct Gathered {
+    layers: Vec<Layer>,
+    machine_folder: Option<MachineFolder>,
+    includes: Vec<PathBuf>,
+}
+
+/// Every layer that sets something, lowest first, and the full include membership.
 fn gather(
     options: &LoadOptions,
     root: &Path,
     file: &Path,
     user_home: Option<&Path>,
     found: &mut Found,
-) -> (Vec<Layer>, Option<MachineFolder>) {
+) -> Gathered {
     let project = layers::project_layer(root, file, found);
     let local = layers::local_layer(root, file, found);
     let env = Layer {
@@ -233,10 +246,19 @@ fn gather(
     );
     let mut layers = machine_layers(folder.as_ref(), home, found);
     layers.extend(project_layers(root, file, project, local, user_home, found));
+    let includes = layers
+        .iter()
+        .filter(|layer| layer.kind == LayerKind::Include)
+        .filter_map(|layer| layer.file.clone())
+        .collect();
     layers::check_roles(&layers, found);
     layers.extend([Some(env), flags].into_iter().flatten());
     layers.retain(|l| !is_empty(&l.tree));
-    (layers, folder)
+    Gathered {
+        layers,
+        machine_folder: folder,
+        includes,
+    }
 }
 
 fn machine_layers(
