@@ -306,6 +306,8 @@ slow-timeout = "10m"
         assert_eq!(invalid.exit_code(), 2);
         let runs = BTreeMap::from([("rust".into(), run.clone())]);
         assert_eq!(fast_gate_diag::exit_code(&targets(dir.path(), &runs)), 2);
+        std::fs::write(&manifest, [0xff]).expect("invalid encoding");
+        assert_eq!(fast_gate_diag::exit_code(&targets(dir.path(), &runs)), 2);
         std::fs::remove_file(manifest).expect("remove fixture manifest");
         let unreadable = for_run(dir.path(), "Cargo.toml", &run).expect_err("missing manifest");
         assert_eq!(unreadable.exit_code(), 3);

@@ -90,43 +90,64 @@ impl Redactor {
     }
 
     pub fn with_filter(self, filter: &crate::contract::Filter) -> Self {
-        if self.apply(filter.text()) == filter.text() {
-            return self;
+        let masked = self.with_values(url_password(filter.text()).map(str::to_owned));
+        if masked.apply(filter.text()) == filter.text() {
+            return masked;
         }
         let private_name = match filter {
             crate::contract::Filter::Case(id) => id.name(),
             crate::contract::Filter::Holds(text) => text,
         };
-        self.with_values([filter.text().to_owned(), private_name.to_owned()])
+        masked.with_values([filter.text().to_owned(), private_name.to_owned()])
     }
 
     /// Masks the original text once. In particular a short secret inside the mask word must
     /// not change markers already present or inserted for another secret.
-    pub fn apply(&self, mut text: &str) -> String {
+    pub fn apply(&self, text: &str) -> String {
         if self.values.is_empty() {
             return text.to_owned();
         }
         let mut out = String::with_capacity(text.len());
-        while let Some((at, len)) = self.next_match(text) {
-            out.push_str(&text[..at]);
-            out.push_str(MASK);
-            text = &text[at + len..];
+        let mut cursor = 0;
+        let mut span: Option<std::ops::Range<usize>> = None;
+        for (at, _) in text.char_indices() {
+            let len = self.masked_len(&text[at..]);
+            if len == 0 {
+                continue;
+            }
+            if let Some(active) = span.as_mut()
+                && at < active.end
+            {
+                active.end = active.end.max(at + len);
+                continue;
+            }
+            if let Some(covered) = span.replace(at..at + len) {
+                out.push_str(&text[cursor..covered.start]);
+                out.push_str(MASK);
+                cursor = covered.end;
+            }
         }
-        out.push_str(text);
+        if let Some(covered) = span {
+            out.push_str(&text[cursor..covered.start]);
+            out.push_str(MASK);
+            cursor = covered.end;
+        }
+        out.push_str(&text[cursor..]);
         out
     }
 
-    fn next_match(&self, text: &str) -> Option<(usize, usize)> {
-        text.char_indices().find_map(|(at, _)| {
-            let tail = &text[at..];
-            self.values
-                .iter()
-                .find(|value| tail.starts_with(value.as_str()))
-                .map(|value| value.len())
-                .filter(|len| *len > MASK.len() || !tail.starts_with(MASK))
-                .or_else(|| tail.starts_with(MASK).then_some(MASK.len()))
-                .map(|len| (at, len))
-        })
+    fn masked_len(&self, tail: &str) -> usize {
+        let secret = self
+            .values
+            .iter()
+            .find(|value| tail.starts_with(value.as_str()))
+            .map_or(0, String::len);
+        let marker = if tail.starts_with(MASK) {
+            MASK.len()
+        } else {
+            0
+        };
+        secret.max(marker)
     }
 }
 
@@ -173,5 +194,25 @@ mod tests {
         let r = Redactor::from_vars([("A_TOKEN", "e"), ("B_TOKEN", "hello")]);
         let text = "[redacted] 123 e hello";
         assert_eq!(r.apply(text), "[redacted] 123 [redacted] [redacted]");
+    }
+    #[test]
+    fn overlapping_secrets_and_existing_masks_are_covered_in_full() {
+        let redactor = Redactor::from_vars([
+            ("A_TOKEN", "abc123"),
+            ("B_TOKEN", "123xyz"),
+            ("C_TOKEN", "redacted]suffix123"),
+        ]);
+        assert_eq!(
+            redactor.apply("abc123xyz [redacted]suffix123"),
+            "[redacted] [redacted]"
+        );
+    }
+
+    #[test]
+    fn a_password_only_in_the_filter_is_also_a_secret() {
+        let url = "https://user:filterPassword@host/path";
+        let r = Redactor::default().with_filter(&crate::contract::Filter::Holds(url.to_owned()));
+        assert_eq!(r.apply(url), MASK);
+        assert_eq!(r.apply("plain filterPassword"), format!("plain {MASK}"));
     }
 }

@@ -97,9 +97,11 @@ fn entry_is(
 }
 
 fn read(path: &Path) -> Result<Value, Discovery> {
-    let text = std::fs::read_to_string(path)
+    let bytes = std::fs::read(path)
         .map_err(|e| Discovery::Unreadable(format!("{}: {e}", path.display())))?;
-    toml::from_str(&text).map_err(|e| {
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|e| Discovery::Invalid(format!("{} is not UTF-8: {e}", path.display())))?;
+    toml::from_str(text).map_err(|e| {
         Discovery::Invalid(format!(
             "{} is not valid TOML: {}",
             path.display(),

@@ -199,7 +199,7 @@ fn run_redactor(req: &Request<'_>) -> crate::process::redact::Redactor {
     let target_args = req.config.runs.values().flat_map(|run| {
         let argv = match &run.kind {
             fast_gate_config::RunKind::Command { argv, .. } => argv.as_slice(),
-            fast_gate_config::RunKind::Nextest(_) => &[],
+            fast_gate_config::RunKind::Nextest(nextest) => nextest.filter.as_slice(),
         };
         run.wrap.iter().chain(argv)
     });
