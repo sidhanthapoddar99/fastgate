@@ -53,7 +53,10 @@ fn progress(words: &str) -> bool {
         .strip_prefix("Found ")
         .and_then(|summary| summary.split_once(" SCCs; largest has "));
     sccs.is_some_and(|(count, largest)| {
-        count.parse::<usize>().is_ok() && largest.parse::<usize>().is_ok()
+        count.parse::<usize>().is_ok()
+            && largest
+                .strip_suffix(" nodes")
+                .is_some_and(|n| n.parse::<usize>().is_ok())
     }) || PROGRESS.iter().any(|p| words.starts_with(p))
 }
 

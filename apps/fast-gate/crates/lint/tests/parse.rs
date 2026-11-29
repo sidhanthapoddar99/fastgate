@@ -121,6 +121,15 @@ fn malformed_report_errors_keep_secrets_out_of_the_cause() {
 #[test]
 fn a_mypy_build_summary_must_count_every_message() {
     let source = "LOG:  Found source:           BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\n";
+    let clean = format!(
+        "{source}LOG:  Found 2 SCCs; largest has 53 nodes\nLOG:  Build finished in 0.1 seconds with 54 modules, and 0 errors\n"
+    );
+    assert_eq!(
+        read(Tool::Mypy, Mode::Check, &out(0, "", &clean), place())
+            .expect("native report")
+            .sources,
+        ["a.py"]
+    );
     let mismatch =
         format!("{source}LOG:  Build finished in 0.1 seconds with 1 modules, and 2 errors\n");
     assert!(read(Tool::Mypy, Mode::Check, &out(0, "", &mismatch), place()).is_err());
