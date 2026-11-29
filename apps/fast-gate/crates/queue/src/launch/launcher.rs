@@ -12,7 +12,7 @@
 //! last `end <wait status>`. A missing `end` means the command's end is not known.
 
 use super::{GRACE, POLL, Watch, ack_name};
-use crate::machine::{members, procs};
+use crate::machine::{group, members, procs};
 use crate::model::{Registration, RunId};
 use crate::store::{Stage, Store};
 use rustix::process::{Pid, Signal};
@@ -404,7 +404,7 @@ impl Supervisor<'_> {
     fn others(&self) -> Result<usize, String> {
         let ours = match &self.call.tree {
             Tree::Slice(dir) => members::members(dir)?,
-            Tree::Group => procs::group_members()?,
+            Tree::Group => group::members()?,
             Tree::Child => return Ok(0),
         };
         let me = std::process::id();
@@ -417,7 +417,7 @@ impl Supervisor<'_> {
         let me = std::process::id();
         let sent = match &self.call.tree {
             Tree::Slice(dir) => members::signal(dir, sig, Some(me)).map(drop),
-            Tree::Group => procs::signal_group_members(sig),
+            Tree::Group => group::signal(sig),
             Tree::Child => signal_child(self.child.id(), sig),
         };
         if let Err(why) = sent {

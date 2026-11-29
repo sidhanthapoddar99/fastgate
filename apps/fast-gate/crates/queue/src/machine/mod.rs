@@ -3,6 +3,7 @@
 //! plan alike; what binds one process alone, its affinity or a cgroup above it, bounds its own runs. Linux only: elsewhere the probe is an error, never a guess.
 
 pub mod cgroup;
+pub(crate) mod group;
 pub mod members;
 pub(crate) mod parse;
 pub mod procs;
