@@ -10,6 +10,7 @@ mod version;
 
 pub use args::{Argv, refused};
 pub use exits::{Exit, meaning};
+pub(crate) use version::is_version;
 pub use version::version_in;
 
 use serde::Serialize;

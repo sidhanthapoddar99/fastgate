@@ -78,6 +78,12 @@ fn finding(i: Item, place: Place<'_>) -> Result<Finding, String> {
         message.push_str("\nhelp: ");
         message.push_str(&help);
     }
+    if i.labels
+        .iter()
+        .any(|l| l.span.line == 0 || l.span.column == 0)
+    {
+        return Err("an invalid oxlint location".to_owned());
+    }
     let span = i.labels.first().map(|l| &l.span);
     Ok(Finding {
         file: Some(place.file(&i.filename)),

@@ -30,7 +30,7 @@ pub fn version_in(tool: Tool, output: &str) -> Result<String, String> {
 
 /// Digits and dots, starting with a digit, with an optional `-` or `+` suffix of letters, digits
 /// and dots, such as `0.17.6` or `1.2.0-rc.1`.
-fn is_version(v: &str) -> bool {
+pub(crate) fn is_version(v: &str) -> bool {
     if v.len() > 64 {
         return false;
     }

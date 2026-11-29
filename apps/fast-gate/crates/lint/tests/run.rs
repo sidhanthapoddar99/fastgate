@@ -72,3 +72,23 @@ fn a_missing_tool_is_not_run() {
     assert_eq!(r.status(), Status::NotRun);
     assert_eq!(codes(&r), ["FG9003"], "sh runs, but prints no version");
 }
+
+#[test]
+fn version_pin_errors_never_retain_the_value_in_diagnostics_or_sarif() {
+    let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
+    let mut unit = p.unit(Tool::Ruff, &["pkg"], &[]);
+    for pin in [
+        "secret value from config\nand another line",
+        "1.1-secretPin",
+    ] {
+        unit.version = pin.into();
+        let r = p.run(&unit);
+        assert_eq!((r.status(), codes(&r)), (Status::NotRun, vec!["FG9003"]));
+        assert!(!r.problems()[0].cause.contains(pin));
+        assert!(
+            !fast_gate_lint::sarif::log(&[r])
+                .to_string()
+                .contains("secret")
+        );
+    }
+}

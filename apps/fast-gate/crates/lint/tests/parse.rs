@@ -24,7 +24,20 @@ fn place() -> Place<'static> {
 fn every_formatter_error_block_must_be_placed() {
     let stderr =
         "\n  x Unexpected token\n   ,-[bad.ts:1:7]\n `----\n  x Something else\n   no place here\n";
-    assert!(read(Tool::Oxfmt, Mode::Check, &out(2, "", stderr), place()).is_err());
+    let valid = stderr.replace(
+        "   no place here",
+        "   ,-[other.ts:2:1]\n `----\nError occurred when checking code style in the above files.",
+    );
+    let stdout = "Checking formatting...\n";
+    let valid =
+        read(Tool::Oxfmt, Mode::Check, &out(2, stdout, &valid), place()).expect("two blocks");
+    assert_eq!(valid.findings.len(), 2);
+    let error = read(Tool::Oxfmt, Mode::Check, &out(2, stdout, stderr), place())
+        .expect_err("unplaced block");
+    assert!(
+        error.contains("a formatter error has no location"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -134,4 +147,16 @@ fn a_mypy_build_summary_must_count_every_message() {
         format!("{source}LOG:  Build finished in 0.1 seconds with 1 modules, and 2 errors\n");
     assert!(read(Tool::Mypy, Mode::Check, &out(0, "", &mismatch), place()).is_err());
     assert!(read(Tool::Mypy, Mode::Check, &out(0, "", source), place()).is_err());
+}
+
+#[test]
+fn oxlint_rejects_zero_coordinates_before_they_reach_sarif() {
+    for (line, column) in [(0, 1), (1, 0)] {
+        let stdout = format!(
+            r#"{{"diagnostics":[{{"message":"w","filename":"a.ts","severity":"warning","labels":[{{"span":{{"line":{line},"column":{column}}}}}]}}],"number_of_files":1}}"#
+        );
+        let why = read(Tool::Oxlint, Mode::Check, &out(0, &stdout, ""), place())
+            .expect_err("invalid location");
+        assert!(why.contains("invalid oxlint location"));
+    }
 }

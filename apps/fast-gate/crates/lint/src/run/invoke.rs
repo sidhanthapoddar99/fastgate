@@ -4,7 +4,7 @@ use super::Ctx;
 use crate::finding::Place;
 use crate::parse::{self, Output, Report, Warnings};
 use crate::process::{self, Failed};
-use crate::tool::{Argv, version_in};
+use crate::tool::{Argv, is_version, version_in};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 
@@ -12,6 +12,12 @@ pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
 /// The tool's version, which must be the one the unit pins.
 pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
+    if !is_version(&unit.version) {
+        return Err(error(
+            &code::TOOL_VERSION,
+            format!("{}: the configured tool version is invalid", unit.name),
+        ));
+    }
     let mut argv = unit.launcher.clone();
     argv.push("--version".to_owned());
     let out = process::run(&argv, &[], &unit.cwd(ctx.root), ctx.threads, ctx.limit)
@@ -25,12 +31,9 @@ pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
     let tool = unit.tool.name();
     match found {
         Ok(v) if v == unit.version => Ok(v),
-        Ok(v) => Err(error(
+        Ok(_) => Err(error(
             &code::TOOL_VERSION,
-            format!(
-                "{}: {tool} is {v}, and the unit pins {}",
-                unit.name, unit.version
-            ),
+            format!("{}: {tool} did not match the configured version", unit.name),
         )),
         Err(why) => Err(error(
             &code::TOOL_VERSION,
