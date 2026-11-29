@@ -7,6 +7,8 @@ use fast_gate_select::{GroupEdges, RuleAction, RuleOrigin, SelectionKind, Tier};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+const TARGET_ONLY: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
@@ -249,4 +251,21 @@ fn a_syntax_error_is_located() {
     let err = errors(&[("fast-gate.toml", "[target.t]\nrunner = \n")]);
     assert_eq!(places(&err)[0].0, "FG2003");
     assert_eq!(places(&err)[0].2, 2);
+}
+
+#[test]
+fn the_walk_up_stops_at_the_checkout_root() {
+    for git in [".git/HEAD", ".git"] {
+        let dir = project(&[
+            ("fast-gate.toml", TARGET_ONLY),
+            (&format!("inner/{git}"), ""),
+            ("inner/src/.keep", ""),
+        ]);
+        let err =
+            load(Find::Upward(dir.path().join("inner/src"))).expect_err("a parent checkout's file");
+        assert_eq!(err[0].code.id, "FG2001", "{git}");
+        assert!(err[0].cause.contains("checkout root"), "{}", err[0].cause);
+        // `--config` still reaches any file.
+        assert!(load(Find::File(dir.path().join("fast-gate.toml"))).is_ok());
+    }
 }

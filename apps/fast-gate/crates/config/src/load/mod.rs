@@ -202,22 +202,38 @@ pub fn find(how: &Find) -> Result<(PathBuf, PathBuf), Diagnostic> {
         }
         Find::Upward(start) => {
             let start = std::path::absolute(start).map_err(|e| unreadable(start, &e))?;
-            start
-                .ancestors()
-                .map(|dir| dir.join(PROJECT_FILE))
-                .find(|f| f.is_file())
-                .map(|f| (f.parent().map(Path::to_path_buf).unwrap_or_default(), f))
-                .ok_or_else(|| {
-                    Diagnostic::error(
-                        &codes::config::NOT_FOUND,
-                        format!(
-                            "no {PROJECT_FILE} in {} or any folder above it",
-                            start.display()
-                        ),
-                    )
-                })
+            upward(&start)
         }
     }
+}
+
+/// The first project file in `start` or a folder above it, stopping at the nearest checkout
+/// root: a folder that holds `.git`, as a folder or as a worktree's file. A parent checkout's
+/// config is another project's, so the walk never crosses into it.
+fn upward(start: &Path) -> Result<(PathBuf, PathBuf), Diagnostic> {
+    for dir in start.ancestors() {
+        let file = dir.join(PROJECT_FILE);
+        if present(&file)? {
+            return Ok((dir.to_path_buf(), file));
+        }
+        if present(&dir.join(".git"))? {
+            return Err(Diagnostic::error(
+                &codes::config::NOT_FOUND,
+                format!(
+                    "no {PROJECT_FILE} between {} and its checkout root {}",
+                    start.display(),
+                    dir.display()
+                ),
+            ));
+        }
+    }
+    Err(Diagnostic::error(
+        &codes::config::NOT_FOUND,
+        format!(
+            "no {PROJECT_FILE} in {} or any folder above it",
+            start.display()
+        ),
+    ))
 }
 
 /// The global config, checked against its own keys. A missing file is no layer.
