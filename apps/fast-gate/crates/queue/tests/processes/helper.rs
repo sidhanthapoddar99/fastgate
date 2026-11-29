@@ -201,9 +201,21 @@ pub fn kill9(kid: &mut Kid) {
 }
 
 /// The child's side. Runs only when `FGQ_MODE` is set.
+fn lower_memory_at_handoff(args: &[OsString]) {
+    if args.first().is_some_and(|arg| arg == "--fastgate-payload")
+        && let Some(path) = std::env::var_os("FGQ_LOWER_MEMORY_AT_HANDOFF")
+    {
+        let path = PathBuf::from(path);
+        let next = path.with_extension("low");
+        std::fs::write(&next, "MemAvailable: 524288 kB\n").expect("lower reading");
+        std::fs::rename(next, path).expect("publish lower reading");
+    }
+}
+
 pub fn run_helper() {
     let args: Vec<OsString> = std::env::args_os().collect();
     if let Some(at) = args.iter().position(|a| a == "fgq-launch") {
+        lower_memory_at_handoff(&args[at + 1..]);
         std::process::exit(fast_gate_queue::launch::launcher(&args[at + 1..]));
     }
     if let Some(at) = args.iter().position(|a| a == "fgq-allocate") {

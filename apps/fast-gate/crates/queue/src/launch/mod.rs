@@ -25,8 +25,10 @@ mod watch;
 
 use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use launcher::launcher;
+use watch::StartWindow;
 pub(crate) use watch::start_block;
 pub use watch::{StartWait, Watch};
+pub(crate) use watch::{check_start, check_time};
 
 use crate::history::Measured;
 use crate::lease::Lease;
@@ -160,6 +162,7 @@ impl Lease {
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<Launch> {
+        let wait = wait.begin();
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
@@ -167,11 +170,21 @@ impl Lease {
             Some(_) => Some(self.slice_cap()?),
             None => None,
         };
-        let ack = reserve_ack(&store, &registration)?;
+        let deadline = wait.deadline();
+        check_time(deadline, None)?;
+        let ack = crate::bounded_io::within(deadline, || reserve_ack(&store, &registration))?;
         let ack_name = ack_name(&ack);
-        if !self.mark_launching(slice.as_ref(), &registration, ack_name)? {
-            let _ = std::fs::remove_file(&ack);
-            return Ok(Launch::Cancelled);
+        let marked = crate::bounded_io::within(deadline, || {
+            self.mark_launching(slice.as_ref(), &registration, ack_name, deadline)
+        });
+        match marked {
+            Ok(true) => {}
+            other => {
+                let _ = std::fs::remove_file(&ack);
+                check_time(deadline, None)?;
+                other?;
+                return Ok(Launch::Cancelled);
+            }
         }
         let starter = self.start_launcher(slice.as_ref(), cap, &ack, argv, wait, setup);
         let (child, warnings) = match starter {
@@ -204,7 +217,7 @@ impl Lease {
         cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
-        wait: StartWait,
+        wait: StartWindow,
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<(Child, Vec<String>)> {
         let mut warnings = Vec::new();
@@ -241,7 +254,7 @@ impl Lease {
         cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
-        wait: StartWait,
+        wait: StartWindow,
     ) -> fast_gate_diag::Result<Command> {
         let cancel = std::path::absolute(self.store.cancel_path(self.run()))
             .map_err(|e| crate::store::io(self.store.root(), "resolved", &e))?;
@@ -279,8 +292,10 @@ impl Lease {
         slice: Option<&Slice>,
         registration: &Registration,
         ack: &str,
+        deadline: Option<Instant>,
     ) -> fast_gate_diag::Result<bool> {
-        let a = self.store.admission()?;
+        let a = self.store.admission_for_start(deadline)?;
+        check_time(deadline, None)?;
         self.store.check_pinned()?;
         let mut record = self.store.registered_launch(registration)?;
         if self.store.cancelled(registration)? {

@@ -38,9 +38,10 @@ impl Handoff {
         cmd
     }
 
-    pub(super) fn authorize(self, expected: u32) -> io::Result<ExecProof> {
-        let deadline = Instant::now() + SPAWN_TIMEOUT;
-        let mut stream = loop {
+    pub(super) fn peer(self, expected: u32, deadline: Option<Instant>) -> io::Result<Pending> {
+        let limit = Instant::now() + SPAWN_TIMEOUT;
+        let deadline = deadline.map_or(limit, |end| end.min(limit));
+        let stream = loop {
             match self.listener.accept() {
                 Ok((stream, _)) => break stream,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
@@ -58,8 +59,17 @@ impl Handoff {
         }
         stream.set_read_timeout(Some(SPAWN_TIMEOUT))?;
         stream.set_write_timeout(Some(SPAWN_TIMEOUT))?;
-        stream.write_all(b"y")?;
-        Ok(ExecProof(stream))
+        Ok(Pending(stream))
+    }
+}
+
+/// The verified gate is still waiting for a byte. Dropping it revokes the start.
+pub(super) struct Pending(UnixStream);
+
+impl Pending {
+    pub(super) fn authorize(mut self) -> io::Result<ExecProof> {
+        self.0.write_all(b"y")?;
+        Ok(ExecProof(self.0))
     }
 }
 
@@ -86,10 +96,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         Err(_) => return 3,
     };
     let mut grant = [0];
-    if proof.set_read_timeout(Some(SPAWN_TIMEOUT)).is_err()
-        || proof.read_exact(&mut grant).is_err()
-        || grant != *b"y"
-    {
+    if proof.read_exact(&mut grant).is_err() || grant != *b"y" {
         return 3;
     }
     let _ = Command::new(executable).args(argv).exec();

@@ -625,72 +625,40 @@ fn cancel_during_payload_authorization(by_project: bool) {
         panic!("unexpected cancellation");
     };
 
-    // The payload wrapper is alive but has not reached the peer-checked socket. The final
-    // cancel check ran, and a real cancel must still contend for the same transaction.
+    // Being placed does not authorize the payload. A cancel can commit while the gate
+    // waits for its peer. The final check must then refuse the payload.
     await_file(root, "at-payload");
     let record = q
         .store
         .launch_record(lease.run())
         .expect("read record")
         .expect("record");
-    let directory = std::fs::File::open(q.store.root()).expect("admission directory");
-    let locked = matches!(directory.try_lock(), Err(std::fs::TryLockError::WouldBlock));
-    drop(directory);
-    let (attempting, attempt) = std::sync::mpsc::channel();
-    let (send, recv) = std::sync::mpsc::channel();
-    let other = q.clone();
-    let run = lease.run().clone();
-    let cancel = std::thread::spawn(move || {
-        attempting.send(()).expect("starting cancel");
-        let reached = if by_project {
-            other
-                .cancel_project("race-project")
-                .map(|mut runs| runs.remove(0))
-        } else {
-            other.cancel(&run)
-        };
-        send.send(reached).expect("cancel result");
-    });
-    attempt
-        .recv_timeout(Duration::from_secs(1))
-        .expect("cancel started");
-    let early = recv.recv_timeout(Duration::from_millis(200));
-    let not_marked = !q.store.is_cancelled(lease.run());
+    let reached = if by_project {
+        q.cancel_project("race-project")
+            .expect("cancel project")
+            .remove(0)
+            .reached
+    } else {
+        q.cancel(lease.run()).expect("cancel run").reached
+    };
     std::fs::write(root.join("resume"), "").expect("release payload");
-    let still_waiting = matches!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
-    let result = early.unwrap_or_else(|_| {
-        recv.recv_timeout(Duration::from_secs(10))
-            .expect("cancel finishes")
-    });
-    cancel.join().expect("cancel thread");
     let finished = started.wait().expect("result");
-
-    assert!(
-        locked && still_waiting && not_marked,
-        "cancel committed inside payload authorization"
-    );
-    if by_project {
-        assert_eq!(record.stage, fast_gate_queue::store::Stage::Running);
-        assert_eq!(record.group, record.supervisor);
-        assert!(record.group.is_some(), "the group already owns the launch");
-    }
-    assert!(matches!(
-        result.expect("cancel reached").reached,
-        fast_gate_queue::Reached::Group { .. }
-    ));
+    assert_eq!(record.stage, fast_gate_queue::store::Stage::Launching);
+    assert!(record.group.is_none());
+    assert_eq!(reached, fast_gate_queue::Reached::BeforeLaunch);
     assert!(matches!(
         finished.ended,
-        fast_gate_queue::Ended::Cancelled(_)
+        fast_gate_queue::Ended::Cancelled(None)
     ));
 }
 
 #[test]
-fn a_run_cancel_cannot_enter_between_the_final_check_and_payload_authorization() {
+fn a_run_cancel_during_payload_placement_prevents_the_start() {
     cancel_during_payload_authorization(false);
 }
 
 #[test]
-fn a_project_cancel_sees_the_group_published_before_payload_authorization() {
+fn a_project_cancel_during_payload_placement_prevents_the_start() {
     cancel_during_payload_authorization(true);
 }
 
@@ -805,4 +773,118 @@ fn a_newly_available_manager_cannot_change_an_admitted_destination() {
         &[("PATH", path)],
     );
     assert_eq!(helper.code(), Some(0));
+}
+
+#[test]
+fn the_absolute_deadline_bounds_the_launchers_first_admission_lock() {
+    use fast_gate_queue::launch::StartWait;
+
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("fixture");
+    let root = dir.path();
+    let queue = unscoped_healthy(root);
+    let request = helper::request("late-first-lock", "p", Class::Suite, 1);
+    let mut lease = queue.admit(request, Wait::No, &mut |_| {}).expect("lease");
+    let mut lock = None;
+    let Launch::Started(launch) = lease
+        .launch_with_memory_wait(
+            &["touch".into(), "ran".into()],
+            StartWait::For(Duration::from_secs(1)),
+            |cmd| {
+                lock = Some(
+                    queue
+                        .store
+                        .admission()
+                        .expect("hold the launcher's admission lock"),
+                );
+                cmd.current_dir(root);
+            },
+        )
+        .expect("staged")
+    else {
+        panic!("unexpected cancellation")
+    };
+    let receipt = receipt_for(&queue, &lease);
+    await_receipt(&receipt, |line| {
+        line.starts_with("failed ") && line.contains("deadline expired")
+    });
+    assert!(!root.join("ran").exists());
+    lock.expect("held").release().expect("releasable");
+    assert!(matches!(
+        launch.wait().expect("wait").ended,
+        Ended::NotRun(_)
+    ));
+}
+
+#[test]
+fn pressure_that_rises_during_gate_placement_blocks_the_payload() {
+    use fast_gate_queue::launch::StartWait;
+
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("fixture");
+    let root = dir.path();
+    let queue = unscoped_healthy(root);
+    let request = helper::request("recheck-handoff", "p", Class::Suite, 1);
+    let mut lease = queue.admit(request, Wait::No, &mut |_| {}).expect("lease");
+    let Launch::Started(launch) = lease
+        .launch_with_memory_wait(
+            &["touch".into(), "ran".into()],
+            StartWait::For(Duration::from_secs(10)),
+            |cmd| {
+                cmd.current_dir(root)
+                    .env("FGQ_LOWER_MEMORY_AT_HANDOFF", &queue.meminfo);
+            },
+        )
+        .expect("staged")
+    else {
+        panic!("unexpected cancellation")
+    };
+    await_receipt(&receipt_for(&queue, &lease), |line| {
+        line == "waiting-memory"
+    });
+    assert!(!root.join("ran").exists());
+    let next = queue.meminfo.with_extension("healthy");
+    std::fs::write(&next, "MemAvailable: 67108864 kB\n").expect("healthy reading");
+    std::fs::rename(next, &queue.meminfo).expect("publish recovered memory");
+    assert!(matches!(launch.wait().expect("wait").ended, Ended::Exited(s) if s.success()));
+    assert!(root.join("ran").is_file());
+}
+
+fn unscoped_healthy(root: &std::path::Path) -> fast_gate_queue::Queue {
+    let mut queue = helper::queue(root);
+    queue.scopes = false;
+    queue.meminfo = root.join("meminfo");
+    std::fs::write(&queue.meminfo, "MemAvailable: 67108864 kB\n").expect("memory fixture");
+    queue
+}
+
+fn receipt_for(
+    queue: &fast_gate_queue::Queue,
+    lease: &fast_gate_queue::Lease,
+) -> std::path::PathBuf {
+    let record = queue
+        .store
+        .launch_record(lease.run())
+        .expect("read")
+        .expect("record");
+    queue
+        .store
+        .root()
+        .join("launch")
+        .join(record.ack.expect("receipt"))
+}
+
+fn await_receipt(path: &std::path::Path, test: impl Fn(&str) -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        if text.lines().any(&test) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing receipt state: {text}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
