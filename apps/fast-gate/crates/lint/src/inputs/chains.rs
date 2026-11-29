@@ -30,7 +30,7 @@ pub fn extended(tool: Tool, config: &Path, chain: &mut Vec<PathBuf>) -> Result<(
         let next = match tool {
             Tool::Ruff => ruff(&path, &text)?,
             Tool::Oxlint if is_json(&path) => oxlint(&path, &text)?,
-            Tool::Tsc if is_json(&path) => tsc(&path, &text)?,
+            Tool::Tsc => tsc(&path, &text)?,
             _ => Vec::new(),
         };
         for p in next {

@@ -473,3 +473,23 @@ fn an_incomplete_config_watch_cannot_certify_a_check() {
         assert!(p.calls().is_empty());
     }
 }
+
+#[test]
+fn a_typescript_manifest_in_extends_must_have_a_complete_chain() {
+    let p = Project::new(
+        Tool::Tsc,
+        &[
+            ("app/a.ts", "const a = 1;"),
+            ("app/tsconfig.json", r#"{"extends":"./package.json"}"#),
+            ("app/package.json", r#"{"extends":"./missing.json"}"#),
+        ],
+    );
+    let result = p.run(&p.unit(Tool::Tsc, &[], &[]));
+    assert_eq!(codes(&result), ["FG9004"]);
+    assert!(
+        result.problems()[0]
+            .cause
+            .contains("config watch is incomplete")
+    );
+    assert!(p.calls().is_empty());
+}
