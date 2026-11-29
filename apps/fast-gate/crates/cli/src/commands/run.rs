@@ -345,6 +345,20 @@ fn targets(
     };
     let commit = head_of(&run.loaded.root);
     let report = session::run(&req, &mut |e| progress.event(e))?;
+    if report.exit() == 0
+        && report
+            .targets
+            .iter()
+            .any(|target| target.build_placement.name() != "disk")
+        && let Ok(cache) = &cache
+        && let Err(error) = cache.complete()
+    {
+        diags.push(Diagnostic::warning(
+            &code::CANNOT_START,
+            format!("the RAM build cache measurement could not be kept: {error}"),
+        ));
+    }
+
     let at = (run.loaded.root.as_path(), commit);
     if keys.is_some()
         && let Err(d) = record::record(run.home, run.project, at, run.run_id, &report)

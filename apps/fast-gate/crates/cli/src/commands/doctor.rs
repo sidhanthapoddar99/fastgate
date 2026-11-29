@@ -1,5 +1,6 @@
 //! Machine checks and explicit offers to repair machine settings.
 
+mod budget;
 mod io_accounting;
 
 use crate::frame::confirm;
@@ -23,6 +24,10 @@ pub const SPEC: Spec = Spec {
                 run: "fast-gate doctor --fix io-accounting",
                 does: "Offer to delegate the io controller to this user's systemd manager",
             },
+            Example {
+                run: "fast-gate doctor --ram-retained-mib 1536 --ram-peak-mib 4096 --ram-checkouts 2",
+                does: "Check whether two measured checkout caches can fit with one active build",
+            },
         ],
         failing: &[Example {
             run: "fast-gate doctor --fix unknown",
@@ -44,9 +49,30 @@ fn command() -> Command {
                 .value_parser(["io-accounting"])
                 .help("Offer a named repair and confirm it interactively"),
         )
+        .arg(
+            Arg::new("ram-retained-mib")
+                .long("ram-retained-mib")
+                .value_parser(clap::value_parser!(u64).range(1..))
+                .requires("ram-peak-mib")
+                .help("Measured retained target per checkout in MiB"),
+        )
+        .arg(
+            Arg::new("ram-peak-mib")
+                .long("ram-peak-mib")
+                .value_parser(clap::value_parser!(u64).range(1..))
+                .requires("ram-retained-mib")
+                .help("Measured whole-run kernel memory peak in MiB"),
+        )
+        .arg(
+            Arg::new("ram-checkouts")
+                .long("ram-checkouts")
+                .value_parser(clap::value_parser!(u32).range(1..=64))
+                .help("How many cached checkouts to propose room for [default: 1]"),
+        )
 }
 
 fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
+    let budget = budget::Report::observe(args)?;
     let mut report = io_accounting::Report::inspect();
     if args.contains_id("fix") {
         report
@@ -68,5 +94,9 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     if report.applied {
         text.push_str("Installed the drop-in and reloaded the system manager.\n");
     }
-    Ok(Outcome::new().text(text).field("io", &report))
+    text.push_str(&budget.text());
+    Ok(Outcome::new()
+        .text(text)
+        .field("io", &report)
+        .field("ram_builds", &budget))
 }

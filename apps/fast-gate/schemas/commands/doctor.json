@@ -2,35 +2,167 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fast-gate doctor --json",
   "allOf": [
-    { "$ref": "envelope.json" },
+    {
+      "$ref": "envelope.json"
+    },
     {
       "properties": {
         "io": {
           "type": "object",
-          "required": ["source", "reason", "proposal", "applied"],
+          "required": [
+            "source",
+            "reason",
+            "proposal",
+            "applied"
+          ],
           "additionalProperties": false,
           "properties": {
-            "source": { "enum": ["io.stat", "getrusage"] },
-            "reason": { "type": ["string", "null"] },
-            "applied": { "type": "boolean" },
+            "source": {
+              "enum": [
+                "io.stat",
+                "getrusage"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "applied": {
+              "type": "boolean"
+            },
             "proposal": {
-              "type": ["object", "null"],
-              "required": ["path", "content", "reload", "takes_effect"],
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "path",
+                "content",
+                "reload",
+                "takes_effect"
+              ],
               "additionalProperties": false,
               "properties": {
-                "path": { "type": "string" },
-                "content": { "type": "string" },
-                "reload": { "type": "string" },
-                "takes_effect": { "type": "string" }
+                "path": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                },
+                "reload": {
+                  "type": "string"
+                },
+                "takes_effect": {
+                  "type": "string"
+                }
               }
+            }
+          }
+        },
+        "ram_builds": {
+          "type": "object",
+          "required": [
+            "configured_bytes",
+            "occupied_bytes",
+            "retained_per_checkout_bytes",
+            "active_grant_bytes",
+            "proposed_bytes",
+            "mode",
+            "requested_checkouts",
+            "proposed_checkouts",
+            "config",
+            "source",
+            "note"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "configured_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "occupied_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "retained_per_checkout_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "active_grant_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "proposed_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "mode": {
+              "enum": [
+                "disk",
+                "configured"
+              ]
+            },
+            "requested_checkouts": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "proposed_checkouts": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "config": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         }
       }
     },
     {
-      "if": { "properties": { "ok": { "const": true } } },
-      "then": { "required": ["io"] }
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "io",
+          "ram_builds"
+        ]
+      }
     }
   ]
 }

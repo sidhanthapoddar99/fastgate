@@ -11,6 +11,14 @@ mod walk;
 pub use order::starved;
 pub use room::PRESSURE_STOP;
 
+pub(crate) fn build_memory_room(
+    budget: &crate::model::Budget,
+    machine: &crate::machine::Machine,
+    leases: &[Live],
+) -> u64 {
+    room::Room::new(budget, machine, leases).build_memory_room()
+}
+
 use crate::machine::Machine;
 use crate::machine::cgroup::CgroupMemory;
 use crate::model::{Ask, Budget, Cap, Class, Lease, Registration, RunId, Ticket};

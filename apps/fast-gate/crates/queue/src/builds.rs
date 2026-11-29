@@ -41,16 +41,59 @@ struct Entry {
     retained: u64,
     growth: u64,
     used_at: u64,
+    #[serde(default)]
+    measured: Option<Measurement>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Measurement {
+    when: u64,
+    retained: u64,
+    peak: u64,
 }
 
 pub struct Cache {
     dir: PathBuf,
+    store: Store,
+    boot: String,
     _pin: File,
 }
 
 impl Cache {
     pub fn directory(&self) -> &Path {
         &self.dir
+    }
+
+    /// The cache's writers retired successfully. Keep the owner proof until the enclosing
+    /// lease retires and record the combined build-and-test high-water mark.
+    pub fn complete(&self) -> io::Result<()> {
+        let _admission = self.store.admission().map_err(diagnostic)?;
+        let bucket = self
+            .dir
+            .parent()
+            .ok_or_else(|| io::Error::other("missing cache parent"))?;
+        let mut entry = disk::entry(bucket, &self.boot)?;
+        let scope = entry
+            .slice
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing cache writer slice"))?;
+        let peak = fs::read_to_string(scope.join("memory.peak"))?
+            .trim()
+            .parse::<u64>()
+            .map_err(io::Error::other)?;
+        let retained = disk::allocated(&self.dir, entry.payload)?;
+        if peak == 0 || retained == 0 {
+            return Err(io::Error::other(
+                "the cache's retained and peak measurement was incomplete",
+            ));
+        }
+        entry.used_at = now_ms();
+        entry.measured = Some(Measurement {
+            when: entry.used_at,
+            retained,
+            peak,
+        });
+        disk::save(bucket, &entry)
     }
 }
 
@@ -178,8 +221,85 @@ fn claim(
     disk::save(&bucket, &entry)?;
     Ok(Cache {
         dir: bucket.join(disk::PAYLOAD),
+        store: store.clone(),
+        boot: boot.to_owned(),
         _pin: pin,
     })
+}
+
+/// Read-only inputs for a doctor budget proposal.
+#[derive(Debug, Default)]
+pub struct Inventory {
+    pub occupied_bytes: u64,
+    pub tmpfs_free_bytes: u64,
+    pub recent_retained_bytes: Option<u64>,
+    pub recent_peak_bytes: Option<u64>,
+}
+
+const RECENT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
+pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
+    let root = store.map_or(PathBuf::from("/tmp"), disk::path);
+    let parent = if root.is_dir() {
+        &root
+    } else {
+        root.parent().unwrap_or(Path::new("/tmp"))
+    };
+    let mut view = Inventory {
+        tmpfs_free_bytes: disk::free_tmpfs(parent)?,
+        ..Inventory::default()
+    };
+    let Some(store) = store else { return Ok(view) };
+    if !disk::exists(&root)? {
+        return Ok(view);
+    }
+    let boot = crate::store::boot_id().map_err(diagnostic)?;
+    let mut outstanding = 0_u64;
+    for item in root.read_dir()? {
+        let path = item?.path();
+        let entry = disk::entry(&path, boot)?;
+        match state(store, &path, &entry)? {
+            State::Active(_) => {
+                outstanding = sum(outstanding, entry.growth)?;
+                view.occupied_bytes = sum(view.occupied_bytes, entry.retained)?;
+            }
+            State::Idle(actual) => {
+                view.occupied_bytes = sum(view.occupied_bytes, actual)?;
+            }
+        }
+        if let Some(sample) = entry.measured
+            && now_ms()
+                .checked_sub(sample.when)
+                .is_some_and(|age| age <= RECENT_MS)
+        {
+            view.recent_retained_bytes = view.recent_retained_bytes.max(Some(sample.retained));
+            view.recent_peak_bytes = view.recent_peak_bytes.max(Some(sample.peak));
+        }
+    }
+    view.tmpfs_free_bytes = view.tmpfs_free_bytes.saturating_sub(outstanding);
+    Ok(view)
+}
+
+/// The RAM left by the same reserve, pressure and live leases used for regular admission.
+pub fn memory_room(
+    store: Option<&Store>,
+    limits: crate::Limits,
+    machine: &crate::machine::Machine,
+) -> fast_gate_diag::Result<u64> {
+    let scan = store.map(Store::scan).transpose()?.unwrap_or_default();
+    if !scan.damaged.is_empty() {
+        return Ok(0);
+    }
+    let budget = limits.budget(machine)?.strictest(
+        scan.leases
+            .iter()
+            .filter_map(|live| live.lease.kept.as_ref()),
+    );
+    Ok(crate::schedule::build_memory_room(
+        &budget,
+        machine,
+        &scan.leases,
+    ))
 }
 
 fn diagnostic(d: Box<fast_gate_diag::Diagnostic>) -> io::Error {

@@ -62,6 +62,23 @@ fn private(path: &Path) -> io::Result<fs::Metadata> {
     }
 }
 
+pub(super) fn exists(path: &Path) -> io::Result<bool> {
+    match private(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub(super) fn free_tmpfs(path: &Path) -> io::Result<u64> {
+    if rx::statfs(path)?.f_type != 0x0102_1994 {
+        return Err(io::Error::other(
+            "the available cache filesystem is not tmpfs",
+        ));
+    }
+    free(path)
+}
+
 pub(super) fn free(path: &Path) -> io::Result<u64> {
     let space = rx::statvfs(path)?;
     space
@@ -140,6 +157,7 @@ pub(super) fn create(
         retained: 0,
         growth: 0,
         used_at: 0,
+        measured: None,
     };
     Ok((entry, 0, pin))
 }
