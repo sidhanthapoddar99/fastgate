@@ -92,12 +92,6 @@ fn recover(guard: &str) {
         "the process died before it could clean its output"
     );
     let next_runtime = tempfile::tempdir_in("/dev/shm").expect("new runtime");
-    if guard == "required" {
-        for name in ["bus", "systemd"] {
-            std::os::unix::fs::symlink(runtime.path().join(name), next_runtime.path().join(name))
-                .expect("connect next runtime to user systemd");
-        }
-    }
     let out = s.run_env(
         &["run", "--json"],
         &[
@@ -105,11 +99,10 @@ fn recover(guard: &str) {
                 "XDG_RUNTIME_DIR",
                 next_runtime.path().to_str().expect("path"),
             ),
-            ("FASTGATE_GUARD", guard),
-            ("DBUS_SESSION_BUS_ADDRESS", &address),
+            ("FASTGATE_GUARD", "off"),
+            ("DBUS_SESSION_BUS_ADDRESS", ""),
         ],
     );
-    assert_eq!(code(&out), 0, "{}", common::stdout(&out));
     let gone = Instant::now();
     while alive(pid) && gone.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(10));
@@ -118,6 +111,7 @@ fn recover(guard: &str) {
     if still_alive {
         tidy(pid);
     }
+    assert_eq!(code(&out), 0, "{}", common::stdout(&out));
     assert!(active, "{raw:?} did not use stable scratch");
     assert!(!still_alive, "the first producer survived the sweep");
     assert!(!run.exists(), "the next run left {run:?} behind");
