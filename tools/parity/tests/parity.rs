@@ -76,6 +76,47 @@ fn check_2_a_path_per_crossing_arm_that_only_that_arm_decides() {
 }
 
 #[test]
+fn check_2_every_literal_arm_as_a_path_of_its_own() {
+    let studio = Studio::locate();
+    let compiled = side::load(&studio.root);
+    let sh = fs::read_to_string(studio.root.join("scripts/common/targets.sh")).expect("targets.sh");
+    let paths: Vec<String> = arms::literal_arms(&sh)
+        .into_iter()
+        .map(|a| a.pattern)
+        .collect();
+    assert!(paths.len() > 100, "found {} literal arms", paths.len());
+    // The one literal arm whose file is gone, which check 1 cannot reach.
+    let gone = "apps/packages/contracts/editor-shortcuts.json";
+    assert!(paths.iter().any(|p| p == gone), "{paths:?}");
+    let cases: Vec<Case> = paths
+        .into_iter()
+        .map(|p| case(p.clone(), vec![p]))
+        .collect();
+    compare("2-literal-arms", &studio, &compiled, &cases).assert_passes();
+}
+
+#[test]
+fn a_wrong_port_of_an_arm_whose_file_is_gone_is_caught() {
+    let studio = Studio::locate();
+    let wrong = mutated(
+        &studio,
+        "[group.editor-shortcuts-contract]\nreaches = [\"platform-api\", \"shared\", \"jacquard-frontend\"]",
+        "[group.editor-shortcuts-contract]\nreaches = [\"shared\", \"jacquard-frontend\"]",
+    );
+    let path = "apps/packages/contracts/editor-shortcuts.json";
+    let report = compare(
+        "mutation-gone-arm",
+        &studio,
+        &wrong,
+        &[case(path, vec![path.into()])],
+    );
+    assert!(
+        !report.passes(),
+        "dropping the reach to platform-api must fail"
+    );
+}
+
+#[test]
 fn check_3_two_hundred_commits_of_main() {
     let studio = Studio::locate();
     let compiled = side::load(&studio.root);

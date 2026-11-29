@@ -27,6 +27,18 @@ pub fn joined(targets_sh: &str) -> String {
 /// Every arm pattern with a star in the named functions, in file order. The catch-all `*` is left
 /// out, because it is the fallback, not a rule.
 pub fn star_arms(targets_sh: &str) -> Vec<Arm> {
+    arms_where(targets_sh, |p| p.contains('*') && p != "*")
+}
+
+/// Every arm pattern with no shell wildcard, in file order: each names one path, which may no
+/// longer exist, so a check of tracked files alone would never try it.
+pub fn literal_arms(targets_sh: &str) -> Vec<Arm> {
+    arms_where(targets_sh, |p| !p.contains(['*', '?', '[']))
+}
+
+/// The arm patterns of the named functions that `keep` accepts. A pattern built from a variable
+/// or holding a quote or a space is left out, because no plain path stands for it.
+fn arms_where(targets_sh: &str, keep: impl Fn(&str) -> bool) -> Vec<Arm> {
     let mut out = Vec::new();
     let mut function: Option<String> = None;
     for (line, text) in joined(targets_sh).lines().enumerate() {
@@ -48,7 +60,7 @@ pub fn star_arms(targets_sh: &str) -> Vec<Arm> {
         };
         for p in patterns.split('|') {
             let p = p.trim();
-            if p.contains('*') && p != "*" && !p.contains(['$', '"', ' ']) {
+            if !p.is_empty() && keep(p) && !p.contains(['$', '"', ' ']) {
                 out.push(Arm {
                     function: f.clone(),
                     line,

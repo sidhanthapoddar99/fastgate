@@ -12,7 +12,8 @@ usage() { print_help "parity" "Compare fast-gate's selection with Studio's own, 
   "parity [filter] [-h]" \
 "Checks  (tools/parity/tests/parity.rs)
   check_1   every tracked file of the Studio checkout alone
-  check_2   a path for each targets.sh case arm with a star that only that arm decides
+  check_2   a path for each targets.sh case arm with a star that only that arm decides,
+            and each literal arm as a path of its own
   check_3   200 first-parent commits of Studio main, each against its parent
   check_4   git fixtures: a rename, a deletion, ignored untracked files, a clean tree,
             documentation only, and a project below the git root
