@@ -74,17 +74,24 @@ pub fn case_stats(
             ))
         },
     )?;
-    let mut by_case: BTreeMap<(String, String), (String, Vec<Duration>)> = BTreeMap::new();
-    // The newest row gives the last status; only a passed case's time says how long the case
-    // takes, because a failed one may stop early and a timed-out one stops at its cap.
+    let mut all = by_case(rows);
+    all.sort_by(|a, b| b.stats.last_ms.total_cmp(&a.stats.last_ms));
+    Ok(all)
+}
+
+/// Each case's stats from its rows, newest first. The newest row gives the last status; only a
+/// passed case's time says how long the case takes, because a failed one may stop early and a
+/// timed-out one stops at its cap. A case that never passed has no stats and is left out.
+fn by_case(rows: Vec<(String, String, String, Option<i64>)>) -> Vec<CaseStats> {
+    let mut cases: BTreeMap<(String, String), (String, Vec<Duration>)> = BTreeMap::new();
     for (t, case, status, ns) in rows {
         let passed = status == "passed";
-        let entry = by_case
+        let entry = cases
             .entry((t, case))
             .or_insert_with(|| (status, Vec::new()));
         entry.1.extend(ns.filter(|_| passed).map(nanos));
     }
-    let mut all: Vec<CaseStats> = by_case
+    cases
         .into_iter()
         .filter_map(|((target, case_id), (last_status, times))| {
             Some(CaseStats {
@@ -94,9 +101,7 @@ pub fn case_stats(
                 last_status,
             })
         })
-        .collect();
-    all.sort_by(|a, b| b.stats.last_ms.total_cmp(&a.stats.last_ms));
-    Ok(all)
+        .collect()
 }
 
 fn query<T>(

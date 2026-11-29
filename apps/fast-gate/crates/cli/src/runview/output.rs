@@ -165,18 +165,7 @@ fn fields(
     truncated: bool,
 ) -> Vec<(&'static str, Value)> {
     let targets: Vec<Value> = s.report.targets.iter().map(target_json).collect();
-    let steps: Vec<Value> = s
-        .report
-        .steps
-        .iter()
-        .map(|st| json!({"name": st.name, "passed": st.passed, "wall_ms": ms(st.wall), "log": st.log}))
-        .collect();
-    let left_out: Vec<Value> = s
-        .picked
-        .left_out
-        .iter()
-        .map(|(t, w)| json!({"target": t, "why": w}))
-        .collect();
+    let (steps, left_out) = steps_and_left_out(s);
     vec![
         ("run_id", json!(s.run_id)),
         ("run_dir", json!(s.run_dir)),
@@ -193,18 +182,30 @@ fn fields(
         ("cases", json!(total)),
         (
             "failures",
-            json!(
-                fails
-                    .iter()
-                    .take(failures::MAX_FAILURES)
-                    .collect::<Vec<_>>()
-            ),
+            json!(&fails[..fails.len().min(failures::MAX_FAILURES)]),
         ),
         (
             "truncated",
             json!(truncated || fails.len() > failures::MAX_FAILURES),
         ),
     ]
+}
+
+/// The steps that ran, and the targets left out, each with why.
+fn steps_and_left_out(s: &Shown<'_>) -> (Vec<Value>, Vec<Value>) {
+    let steps = s
+        .report
+        .steps
+        .iter()
+        .map(|st| json!({"name": st.name, "passed": st.passed, "wall_ms": ms(st.wall), "log": st.log}))
+        .collect();
+    let left_out = s
+        .picked
+        .left_out
+        .iter()
+        .map(|(t, w)| json!({"target": t, "why": w}))
+        .collect();
+    (steps, left_out)
 }
 
 fn target_json(t: &TargetReport) -> Value {

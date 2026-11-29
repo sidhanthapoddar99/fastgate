@@ -4,6 +4,8 @@
 //! child is killed after a grace and reported, never taken as finished.
 
 mod drain;
+pub mod guard;
+pub mod manager;
 pub mod owned;
 pub mod redact;
 pub mod scope;
@@ -142,6 +144,12 @@ impl Launcher {
             &mut || self.kill_tree(pid),
         );
         owned::hold_if_stopping();
+        self.ended(&drained, started)
+    }
+
+    /// How a drained child ended, noted in the log. Leftovers that held its output mark the tree
+    /// as forced, so it is never taken as retired by itself.
+    fn ended(&self, drained: &drain::Drained, started: Instant) -> fast_gate_diag::Result<Ended> {
         if drained.leftovers || drained.abandoned {
             self.forced.store(true, Ordering::Relaxed);
             self.note(

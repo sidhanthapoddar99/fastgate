@@ -105,31 +105,39 @@ impl Loop {
                 Ok(Msg::Out(line)) => out(&line),
                 Ok(Msg::Err(line)) => err(&line),
                 Ok(Msg::Closed) => self.open -= 1,
-                Ok(Msg::Exited(status)) => {
-                    self.d.status = status.ok();
-                    self.exited = Some(Instant::now());
-                    // From now on only the grace is left, unless a kill already set its own wait.
-                    if self.killed_at.is_none() {
-                        self.deadline = Some(Instant::now() + grace);
-                    }
-                }
+                Ok(Msg::Exited(status)) => self.exited(status, grace),
                 Err(RecvTimeoutError::Timeout) if self.killed_at.is_some() => {
                     self.d.abandoned = true;
                     return;
                 }
-                Err(RecvTimeoutError::Timeout) => {
-                    if self.exited.is_some() {
-                        self.d.leftovers = true;
-                    } else {
-                        self.d.capped = true;
-                    }
-                    kill();
-                    self.killed_at = Some(Instant::now());
-                    self.deadline = Some(Instant::now() + AFTER_KILL);
-                }
+                Err(RecvTimeoutError::Timeout) => self.deadline_passed(kill),
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
+    }
+}
+
+impl Loop {
+    fn exited(&mut self, status: std::io::Result<ExitStatus>, grace: Duration) {
+        self.d.status = status.ok();
+        self.exited = Some(Instant::now());
+        // From now on only the grace is left, unless a kill already set its own wait.
+        if self.killed_at.is_none() {
+            self.deadline = Some(Instant::now() + grace);
+        }
+    }
+
+    /// The cap, or the grace after the exit, passed: the tree is killed, and the loop waits a
+    /// last while for its output to close.
+    fn deadline_passed(&mut self, kill: &mut dyn FnMut()) {
+        if self.exited.is_some() {
+            self.d.leftovers = true;
+        } else {
+            self.d.capped = true;
+        }
+        kill();
+        self.killed_at = Some(Instant::now());
+        self.deadline = Some(Instant::now() + AFTER_KILL);
     }
 }
 

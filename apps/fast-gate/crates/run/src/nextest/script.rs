@@ -37,6 +37,22 @@ impl Files {
         }
     }
 
+    /// Removes what an earlier run of the target left, so nothing old is read as this run's.
+    pub fn clear_results(&self) {
+        for old in [&self.list, &self.version, &self.version_status, &self.junit] {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+
+    /// The first line of `cargo nextest --version`.
+    pub fn version(&self) -> Option<String> {
+        std::fs::read_to_string(&self.version)
+            .ok()?
+            .lines()
+            .next()
+            .map(str::to_owned)
+    }
+
     /// Whether `cargo nextest --version` ran and failed: the tool is missing or broken. `None`
     /// when the script never got to write its status.
     pub fn version_failed(&self) -> Option<bool> {

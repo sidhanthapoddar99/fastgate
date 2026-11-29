@@ -1,5 +1,7 @@
 //! One case's result in one shape for every runner.
 
+pub mod junit;
+
 use serde::Serialize;
 use std::fmt;
 use std::time::Duration;

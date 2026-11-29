@@ -14,16 +14,19 @@
 pub mod args;
 pub mod check;
 mod events;
+mod fault;
 mod list;
 mod period;
 mod script;
 mod workspace;
 
-use crate::case::Reported;
+use crate::case::{CaseId, Reported};
 use crate::contract::{
-    Capabilities, DatabaseMode, Executed, Grain, Inventory, ResultSink, RunCtx, RunEnd, Runner,
+    Capabilities, DatabaseMode, Executed, Filter, Grain, Inventory, ResultSink, RunCtx, RunEnd,
+    Runner,
 };
 use crate::junit;
+use crate::process::Ended;
 use events::{Line, Stream};
 use fast_gate_config::{Nextest, RunKind};
 use fast_gate_diag::{Diagnostic, codes::run as code};
@@ -59,59 +62,32 @@ impl Runner for NextestRunner<'_> {
     fn execute(
         &self,
         ctx: &RunCtx<'_>,
-        filter: Option<&crate::contract::Filter>,
+        filter: Option<&Filter>,
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<Executed> {
         let files = Files::in_dir(ctx.dir);
-        for old in [
-            &files.list,
-            &files.version,
-            &files.version_status,
-            &files.junit,
-        ] {
-            let _ = std::fs::remove_file(old);
-        }
+        files.clear_results();
         // The project's config is checked before anything starts, because a config that lifts
         // the hard cap would let a hung case run on.
         let project = check::for_run(ctx.root, &self.settings.manifest, ctx.run)?;
         if project.is_none() {
-            write(&files.no_config, "")?;
+            fault::write(&files.no_config, "")?;
         }
         let configs = args::Configs {
             project: project.as_deref().unwrap_or(&files.no_config),
             tool: &files.tool_config,
         };
         let mut warnings = Vec::new();
-        let (mut ended, mut stream) =
-            self.streamed(ctx, &files, &configs, filter, ctx.priorities, sink)?;
-        // The slow-first order only saves time: when nextest refuses the config before any suite
-        // starts and the order was in it, the run goes again without it.
-        if ended.exit == Some(SETUP_ERROR) && !stream.started() && !ctx.priorities.is_empty() {
-            warnings.push(Diagnostic::warning(
-                &code::PRIORITIES_REJECTED,
-                format!(
-                    "target `{}`: nextest refused the config with the slow-first order; ran again without it, see {}",
-                    ctx.target,
-                    ctx.launcher.log_path().display()
-                ),
-            ));
-            (ended, stream) = self.streamed(ctx, &files, &configs, filter, &[], sink)?;
-        }
-        if files.version_failed() != Some(false) {
-            return Err(no_tool(ctx, ended.exit));
-        }
-        let ran_out = matches!(ended.exit, Some(0 | TEST_RUN_FAILED)) && !ended.killed;
-        let cases = match stream.inventory().filter(|_| ran_out) {
-            Some(cases) => cases,
-            None if ended.exit == Some(BUILD_FAILED) && !stream.started() => {
-                return Err(failed(
-                    ctx,
-                    "`cargo nextest run` failed to build",
-                    ended.exit,
-                ));
-            }
-            None => self.listed(ctx, &files, &configs)?,
+        let pass = Pass {
+            ctx,
+            files: &files,
+            configs: &configs,
         };
+        let (ended, stream) = self.in_order(&pass, filter, sink, &mut warnings)?;
+        if files.version_failed() != Some(false) {
+            return Err(fault::no_tool(ctx, ended.exit));
+        }
+        let cases = self.cases(&pass, &ended, &stream)?;
         Ok(Executed {
             inventory: Inventory { cases },
             end: RunEnd {
@@ -119,7 +95,7 @@ impl Runner for NextestRunner<'_> {
                 killed: ended.killed,
                 report: report(ctx, &files)?,
             },
-            tool: version(&files),
+            tool: files.version(),
             warnings,
         })
     }
@@ -132,68 +108,91 @@ const TEST_RUN_FAILED: i32 = 100;
 /// nextest's exit when the build failed; Cargo's too for a missing subcommand.
 const BUILD_FAILED: i32 = 101;
 
+/// What every step of one target's run shares.
+struct Pass<'a> {
+    ctx: &'a RunCtx<'a>,
+    files: &'a Files,
+    configs: &'a args::Configs<'a>,
+}
+
 impl NextestRunner<'_> {
+    /// Runs the target with the slow-first order, and again without it when nextest refuses the
+    /// config before any suite starts and the order was in it, because the order only saves time.
+    fn in_order(
+        &self,
+        p: &Pass<'_>,
+        filter: Option<&Filter>,
+        sink: &mut dyn ResultSink,
+        warnings: &mut Vec<Diagnostic>,
+    ) -> fast_gate_diag::Result<(Ended, Stream)> {
+        let (ended, stream) = self.streamed(p, filter, p.ctx.priorities, sink)?;
+        if ended.exit != Some(SETUP_ERROR) || stream.started() || p.ctx.priorities.is_empty() {
+            return Ok((ended, stream));
+        }
+        warnings.push(Diagnostic::warning(
+            &code::PRIORITIES_REJECTED,
+            format!(
+                "target `{}`: nextest refused the config with the slow-first order; ran again without it, see {}",
+                p.ctx.target,
+                p.ctx.launcher.log_path().display()
+            ),
+        ));
+        self.streamed(p, filter, &[], sink)
+    }
+
+    /// The cases the target selects: the stream's, when nextest ran to its end, else a list's. A
+    /// build failure before any suite started needs no list.
+    fn cases(
+        &self,
+        p: &Pass<'_>,
+        ended: &Ended,
+        stream: &Stream,
+    ) -> fast_gate_diag::Result<Vec<CaseId>> {
+        let ran_out = matches!(ended.exit, Some(0 | TEST_RUN_FAILED)) && !ended.killed;
+        match stream.inventory().filter(|_| ran_out) {
+            Some(cases) => Ok(cases),
+            None if ended.exit == Some(BUILD_FAILED) && !stream.started() => Err(fault::failed(
+                p.ctx,
+                "`cargo nextest run` failed to build",
+                ended.exit,
+            )),
+            None => self.listed(p),
+        }
+    }
+
     /// Runs the run script, each case result to the sink as it ends, and returns how it ended
     /// with the stream it printed.
     fn streamed(
         &self,
-        ctx: &RunCtx<'_>,
-        files: &Files,
-        configs: &args::Configs,
-        filter: Option<&crate::contract::Filter>,
-        priorities: &[(crate::case::CaseId, i32)],
+        p: &Pass<'_>,
+        filter: Option<&Filter>,
+        priorities: &[(CaseId, i32)],
         sink: &mut dyn ResultSink,
-    ) -> fast_gate_diag::Result<(crate::process::Ended, Stream)> {
+    ) -> fast_gate_diag::Result<(Ended, Stream)> {
+        let (ctx, files) = (p.ctx, p.files);
         for old in [&files.version, &files.version_status, &files.junit] {
             let _ = std::fs::remove_file(old);
         }
         let config = args::tool_config(ctx.run.budget, ctx.run.timeout, &files.junit, priorities);
-        write(&files.tool_config, &config)?;
-        let run = args::run_command(self.settings, configs, ctx.width, filter);
-        write(&files.run_script, &script::run_script(files, &run))?;
+        fault::write(&files.tool_config, &config)?;
+        let run = args::run_command(self.settings, p.configs, ctx.width, filter);
+        fault::write(&files.run_script, &script::run_script(files, &run))?;
         let env = [(args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned())];
         let mut stream = Stream::default();
         let ended = ctx.launcher.run(
             &sh(&files.run_script),
             &env,
             ctx.target_cap(),
-            &mut |line| {
-                if !line.starts_with('{') {
-                    return true;
-                }
-                match stream.read(line) {
-                    Line::Case(r) => {
-                        // The event line itself stays out of the log, so the log is readable;
-                        // a case that did not pass gets its whole output there instead, because
-                        // the failure view shows only its first lines and points here.
-                        if !matches!(r.reported, Reported::Passed | Reported::Skipped) {
-                            ctx.launcher.note(&format!(
-                                "---- {} ({:?}) ----\n{}",
-                                r.id,
-                                r.reported,
-                                r.output.trim_end()
-                            ));
-                        }
-                        sink.case(r);
-                        false
-                    }
-                    Line::Event => false,
-                    Line::Other => true,
-                }
-            },
+            &mut |line| take_line(ctx, &mut stream, sink, line),
         )?;
         Ok((ended, stream))
     }
 
     /// The cases the target selects, from `cargo nextest list` in a child of its own.
-    fn listed(
-        &self,
-        ctx: &RunCtx<'_>,
-        files: &Files,
-        configs: &args::Configs,
-    ) -> fast_gate_diag::Result<Vec<crate::case::CaseId>> {
-        let list = args::list_command(self.settings, configs);
-        write(&files.list_script, &script::list_script(files, &list))?;
+    fn listed(&self, p: &Pass<'_>) -> fast_gate_diag::Result<Vec<CaseId>> {
+        let (ctx, files) = (p.ctx, p.files);
+        let list = args::list_command(self.settings, p.configs);
+        fault::write(&files.list_script, &script::list_script(files, &list))?;
         let ended =
             ctx.launcher
                 .run(&sh(&files.list_script), &[], ctx.target_cap(), &mut |_| {
@@ -204,27 +203,43 @@ impl NextestRunner<'_> {
         match ended.exit {
             Some(0) if !ended.killed => {}
             Some(BUILD_FAILED) if !ended.killed => {
-                return Err(failed(
+                return Err(fault::failed(
                     ctx,
                     "`cargo nextest list` failed to build",
                     ended.exit,
                 ));
             }
-            _ => {
-                return Err(Box::new(Diagnostic::error(
-                    &code::CANNOT_START,
-                    format!(
-                        "target `{}`: `cargo nextest list` could not list the cases (exit {:?}{}); see {}",
-                        ctx.target,
-                        ended.exit,
-                        if ended.killed { ", killed" } else { "" },
-                        ctx.launcher.log_path().display()
-                    ),
-                )));
-            }
+            _ => return Err(fault::unlisted(ctx, &ended)),
         }
-        let listed = read_list(files).map_err(|e| no_report(ctx, &format!("the list: {e}")))?;
+        let listed =
+            read_list(files).map_err(|e| fault::no_report(ctx, &format!("the list: {e}")))?;
         Ok(listed.selected)
+    }
+}
+
+/// One line of the run's output: a case result goes to the sink, and a case that did not pass
+/// gets its whole output in the log, because the failure view shows only its first lines and
+/// points there. Event lines stay out of the log, so the log is readable. Whether the line is
+/// logged.
+fn take_line(ctx: &RunCtx<'_>, stream: &mut Stream, sink: &mut dyn ResultSink, line: &str) -> bool {
+    if !line.starts_with('{') {
+        return true;
+    }
+    match stream.read(line) {
+        Line::Case(r) => {
+            if !matches!(r.reported, Reported::Passed | Reported::Skipped) {
+                ctx.launcher.note(&format!(
+                    "---- {} ({:?}) ----\n{}",
+                    r.id,
+                    r.reported,
+                    r.output.trim_end()
+                ));
+            }
+            sink.case(r);
+            false
+        }
+        Line::Event => false,
+        Line::Other => true,
     }
 }
 
@@ -244,63 +259,5 @@ fn report(
     files: &Files,
 ) -> fast_gate_diag::Result<Option<Vec<crate::case::CaseResult>>> {
     junit::read_kept(&files.junit, &|xml| ctx.launcher.redact_xml(xml))
-        .map_err(|e| no_report(ctx, &format!("the JUnit report: {e}")))
-}
-
-/// The first line of `cargo nextest --version`.
-fn version(files: &Files) -> Option<String> {
-    std::fs::read_to_string(&files.version)
-        .ok()?
-        .lines()
-        .next()
-        .map(str::to_owned)
-}
-
-/// The tool could not answer its version: it is missing, or broken.
-fn no_tool(ctx: &RunCtx<'_>, exit: Option<i32>) -> Box<Diagnostic> {
-    Box::new(
-        Diagnostic::error(
-            &code::CANNOT_START,
-            format!(
-                "target `{}`: `cargo nextest --version` failed or did not run (run exit {exit:?}); see {}",
-                ctx.target,
-                ctx.launcher.log_path().display()
-            ),
-        )
-        .next("mise install"),
-    )
-}
-
-/// A step that failed to build or to list the cases.
-fn failed(ctx: &RunCtx<'_>, what: &str, exit: Option<i32>) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::TARGET_FAILED,
-        format!(
-            "target `{}`: {what} (exit {exit:?}); see {}",
-            ctx.target,
-            ctx.launcher.log_path().display()
-        ),
-    ))
-}
-
-fn write(path: &std::path::Path, text: &str) -> fast_gate_diag::Result<()> {
-    std::fs::write(path, text).map_err(|e| write_error(path, &e))
-}
-
-fn write_error(path: &std::path::Path, e: &std::io::Error) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::CANNOT_START,
-        format!("{} could not be written: {e}", path.display()),
-    ))
-}
-
-fn no_report(ctx: &RunCtx<'_>, what: &str) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::NO_REPORT,
-        format!(
-            "target `{}`: {what}; see {}",
-            ctx.target,
-            ctx.launcher.log_path().display()
-        ),
-    ))
+        .map_err(|e| fault::no_report(ctx, &format!("the JUnit report: {e}")))
 }

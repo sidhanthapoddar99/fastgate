@@ -1,0 +1,89 @@
+use super::*;
+
+const NEXTEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="4" failures="2">
+  <testsuite name="probe" tests="4">
+<testcase name="tests::fast" classname="probe" time="0.003"/>
+<testcase name="tests::fails" classname="probe" time="0.004">
+  <failure message="thread &apos;tests::fails&apos; panicked at src/lib.rs:5:26" type="test failure with exit code 101">assertion `left == right` failed: one &lt; two</failure>
+  <system-out>running 1 test</system-out>
+</testcase>
+<testcase name="tests::slow" classname="probe" time="3.001">
+  <failure type="test timeout">timed out</failure>
+</testcase>
+<testcase name="tests::skip" classname="probe"><skipped/></testcase>
+  </testsuite>
+</testsuites>"#;
+
+#[test]
+fn nextest_junit_reads_into_cases() {
+    let cases = parse(NEXTEST).expect("parses");
+    assert_eq!(cases.len(), 4);
+    assert_eq!(cases[0].id.0, "probe tests::fast");
+    assert_eq!(cases[0].reported, Reported::Passed);
+    assert_eq!(cases[0].duration, Some(Duration::from_millis(3)));
+    assert_eq!(cases[1].reported, Reported::Failed);
+    assert_eq!(
+        cases[1].message.as_deref(),
+        Some("thread 'tests::fails' panicked at src/lib.rs:5:26")
+    );
+    assert!(cases[1].output.contains("one < two"), "{}", cases[1].output);
+    assert!(cases[1].output.contains("running 1 test"));
+    assert_eq!(cases[2].reported, Reported::TimedOut);
+    assert_eq!(cases[3].reported, Reported::Skipped);
+}
+
+#[test]
+fn repeated_text_inside_one_failure_is_kept() {
+    let xml = r#"<testsuite><testcase name="a"><failure>left: &quot;abc&quot; but expected &lt;foo&gt; got &lt;foo&gt;</failure></testcase></testsuite>"#;
+    let cases = parse(xml).expect("parses");
+    assert_eq!(
+        cases[0].output,
+        "left: \"abc\" but expected <foo> got <foo>"
+    );
+}
+
+#[test]
+fn an_empty_or_foreign_or_cut_document_is_not_a_report() {
+    for doc in [
+        "",
+        "  \n",
+        "<html/>",
+        "<html><body/></html>",
+        "<testsuites>",
+        "<testsuite/><x/>",
+    ] {
+        assert!(parse(doc).is_err(), "{doc:?} was read as a report");
+    }
+    assert_eq!(parse("<testsuites/>").expect("an empty report").len(), 0);
+}
+
+#[test]
+fn a_broken_report_is_an_error() {
+    assert!(parse("<testsuite><testcase classname=\"x\"/></testsuite>").is_err());
+    assert!(parse("<testsuite><testcase name=\"a\" time=\"soon\"/></testsuite>").is_err());
+    assert!(parse("<testsuite><testcase name=\"a\"></testsuite>").is_err());
+}
+
+#[test]
+fn earlier_attempts_of_a_retried_case_are_kept() {
+    let xml = r#"<testsuites tests="2"><testsuite name="s">
+<testcase name="flaky" classname="s" time="0.2"><flakyFailure time="0.5" message="m">boom</flakyFailure><flakyFailure/></testcase>
+<testcase name="bad" classname="s" time="0.1"><failure>no</failure><rerunFailure time="0.3">no</rerunFailure></testcase>
+</testsuite></testsuites>"#;
+    let cases = parse(xml).expect("parses");
+    assert_eq!(cases[0].reported, Reported::Passed);
+    assert_eq!(cases[0].earlier, [Some(Duration::from_millis(500)), None]);
+    assert_eq!(cases[1].reported, Reported::Failed);
+    assert_eq!(cases[1].earlier, [Some(Duration::from_millis(300))]);
+}
+
+#[test]
+fn a_report_whose_count_disagrees_with_its_cases_is_an_error() {
+    let two = r#"<testsuites tests="2"><testsuite><testcase name="a"/></testsuite></testsuites>"#;
+    assert!(parse(two).expect_err("short").contains("says 2"));
+    let odd = r#"<testsuite tests="many"><testcase name="a"/></testsuite>"#;
+    assert!(parse(odd).is_err());
+    let one = r#"<testsuite tests="1"><testcase name="a"/></testsuite>"#;
+    assert_eq!(parse(one).expect("parses").len(), 1);
+}

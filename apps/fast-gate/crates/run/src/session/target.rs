@@ -11,6 +11,7 @@ use crate::process::{Launcher, Retire};
 use crate::verdict::TargetStatus;
 use fast_gate_config::Run;
 use fast_gate_diag::{Diagnostic, codes::run as code};
+use std::path::Path;
 use std::time::Instant;
 
 /// One target as the run hands it over.
@@ -31,15 +32,7 @@ pub fn run(
 ) -> TargetReport {
     let log = req.dir.join(format!("{}.log", t.name));
     let dir = req.dir.join(t.name);
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        let d = Diagnostic::error(
-            &code::CANNOT_START,
-            format!("{} could not be created: {e}", dir.display()),
-        );
-        return faulted(t.name, log, d);
-    }
-    let slice = t.slice.map(|s| s.target(t.index));
-    let launcher = match Launcher::new(req.root, &t.run.wrap, &t.run.env, &log, slice) {
+    let launcher = match launcher(req, t, &log, &dir) {
         Ok(l) => l,
         Err(d) => return faulted(t.name, log, *d),
     };
@@ -58,20 +51,34 @@ pub fn run(
     let started = Instant::now();
     let driven = drive(req, &ctx, watch, progress);
     let (peak_bytes, retire) = launcher.finish();
+    let wall = started.elapsed();
+    report(t.name, driven, retire, peak_bytes, wall, log)
+}
+
+/// The target's report. A tree that did not retire by itself makes the target not run, whatever
+/// its cases say, because killed work is never green.
+fn report(
+    name: &str,
+    driven: Driven,
+    retire: Retire,
+    peak_bytes: Option<u64>,
+    wall: std::time::Duration,
+    log: std::path::PathBuf,
+) -> TargetReport {
     let mut verdict = driven.verdict;
-    if let Some(d) = retire_fault(t.name, retire) {
+    if let Some(d) = retire_fault(name, retire) {
         verdict.diagnostics.push(d);
         verdict.status = worse(verdict.status, TargetStatus::NotRun);
     }
     TargetReport {
-        name: t.name.to_owned(),
+        name: name.to_owned(),
         status: verdict.status,
         cases: verdict.cases,
         skipped: verdict.skipped,
         diagnostics: verdict.diagnostics,
         tool: driven.tool,
         filterable: driven.filterable,
-        wall: started.elapsed(),
+        wall,
         peak_scope: if peak_bytes.is_some() {
             "cgroup slice"
         } else {
@@ -80,6 +87,23 @@ pub fn run(
         peak_bytes,
         log,
     }
+}
+
+/// The target's folder, made, and the launcher that starts its children in its own slice.
+fn launcher(
+    req: &Request<'_>,
+    t: &In<'_>,
+    log: &Path,
+    dir: &Path,
+) -> fast_gate_diag::Result<Launcher> {
+    std::fs::create_dir_all(dir).map_err(|e| {
+        Box::new(Diagnostic::error(
+            &code::CANNOT_START,
+            format!("{} could not be created: {e}", dir.display()),
+        ))
+    })?;
+    let slice = t.slice.map(|s| s.target(t.index));
+    Launcher::new(req.root, &t.run.wrap, &t.run.env, log, slice)
 }
 
 fn drive(
@@ -128,7 +152,9 @@ pub fn unknown(req: &Request<'_>, name: &str) -> TargetReport {
     faulted(name, req.dir.join(format!("{name}.log")), d)
 }
 
-/// A failed status beats a pass, and "not run" beats both, because the exit follows the worst.
+/// The status of a target whose tree did not retire by itself: a target with a failed case stays
+/// failed, because that failure is known whatever else went wrong; any other becomes not run. The
+/// retire fault itself is kept beside it and decides the exit.
 fn worse(a: TargetStatus, b: TargetStatus) -> TargetStatus {
     if a == TargetStatus::Failed { a } else { b }
 }

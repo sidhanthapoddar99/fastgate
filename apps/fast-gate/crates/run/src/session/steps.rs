@@ -4,9 +4,8 @@
 
 use super::{OwnedSlice, Request, StepReport, TargetReport, faulted, target};
 use crate::process::{Launcher, Retire};
-use fast_gate_config::{Config, Run};
+use fast_gate_config::Run;
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -95,13 +94,4 @@ pub fn blocked(req: &Request<'_>, name: &str, step: &str) -> TargetReport {
         ),
     );
     faulted(name, log, d)
-}
-
-/// The steps any of `targets` needs, for a plan.
-pub fn steps_of(config: &Config, targets: &[String]) -> BTreeSet<String> {
-    targets
-        .iter()
-        .filter_map(|t| config.runs.get(t))
-        .flat_map(|r| r.needs.iter().cloned())
-        .collect()
 }

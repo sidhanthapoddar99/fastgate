@@ -77,11 +77,24 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         Some(r) => fast_gate_timings::case_stats(&r, project.as_str(), target.as_deref())?,
     };
     let shown: Vec<&CaseStats> = cases.iter().take(n).collect();
-    let mut body = String::new();
+    let body = text(&shown);
+    Ok(Outcome::new()
+        .text(body)
+        .field("project", project.as_str())
+        .field("target", target)
+        .field("cases", &shown)
+        .diagnostics(loaded.warnings.clone())
+        .next("fast-gate run"))
+}
+
+/// One line per case: its last time, median and 95th percentile, the change since the run before,
+/// how many runs it has, and its last status.
+fn text(shown: &[&CaseStats]) -> String {
     if shown.is_empty() {
-        body.push_str("no timings yet: `fast-gate run` keeps each case's time\n");
+        return "no timings yet: `fast-gate run` keeps each case's time\n".into();
     }
-    for c in &shown {
+    let mut body = String::new();
+    for c in shown {
         let change = c
             .stats
             .previous_ms
@@ -99,11 +112,5 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             c.case_id,
         ));
     }
-    Ok(Outcome::new()
-        .text(body)
-        .field("project", project.as_str())
-        .field("target", target)
-        .field("cases", &shown)
-        .diagnostics(loaded.warnings.clone())
-        .next("fast-gate run"))
+    body
 }

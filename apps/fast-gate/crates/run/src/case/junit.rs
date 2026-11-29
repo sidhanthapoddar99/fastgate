@@ -40,44 +40,12 @@ pub fn parse(xml: &str) -> Result<Vec<CaseResult>, String> {
         let event = reader
             .read_event()
             .map_err(|e| format!("at byte {}: {e}", reader.buffer_position()))?;
-        match event {
-            Event::Start(e) => {
-                doc.root(&e)?;
-                doc.depth += 1;
-                doc.start(&e, false)?;
-            }
-            Event::Empty(e) => {
-                doc.root(&e)?;
-                doc.start(&e, true)?;
-                if doc.depth == 0 {
-                    doc.closed = true;
-                }
-            }
-            Event::Text(t) => doc.text(&t.xml10_content()),
-            Event::CData(t) => doc.text(&t.xml10_content()),
-            Event::GeneralRef(r) => doc.text(&unescape(&format!("&{};", r.into_inner()))),
-            Event::End(e) => {
-                doc.depth -= 1;
-                if doc.depth == 0 {
-                    doc.closed = true;
-                }
-                doc.end(e.name().as_ref());
-            }
-            Event::Eof => break,
-            _ => {}
+        if matches!(event, Event::Eof) {
+            break;
         }
+        doc.event(event)?;
     }
-    match (doc.seen_root, doc.closed) {
-        (false, _) => Err("the document has no root element".into()),
-        (true, false) => Err("the document ends before its root element closes".into()),
-        (true, true) => match doc.count {
-            Some(n) if n != doc.cases.len() => Err(format!(
-                "the root says {n} cases but the report holds {}",
-                doc.cases.len()
-            )),
-            _ => Ok(doc.cases),
-        },
-    }
+    doc.finish()
 }
 
 /// The reader's state.
@@ -95,6 +63,51 @@ struct Doc {
 }
 
 impl Doc {
+    /// Takes one event of the document.
+    fn event(&mut self, event: Event<'_>) -> Result<(), String> {
+        match event {
+            Event::Start(e) => {
+                self.root(&e)?;
+                self.depth += 1;
+                self.start(&e, false)?;
+            }
+            Event::Empty(e) => {
+                self.root(&e)?;
+                self.start(&e, true)?;
+                if self.depth == 0 {
+                    self.closed = true;
+                }
+            }
+            Event::Text(t) => self.text(&t.xml10_content()),
+            Event::CData(t) => self.text(&t.xml10_content()),
+            Event::GeneralRef(r) => self.text(&unescape(&format!("&{};", r.into_inner()))),
+            Event::End(e) => {
+                self.depth -= 1;
+                if self.depth == 0 {
+                    self.closed = true;
+                }
+                self.end(e.name().as_ref());
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The cases, once the whole document was read and it holds up.
+    fn finish(self) -> Result<Vec<CaseResult>, String> {
+        match (self.seen_root, self.closed) {
+            (false, _) => Err("the document has no root element".into()),
+            (true, false) => Err("the document ends before its root element closes".into()),
+            (true, true) => match self.count {
+                Some(n) if n != self.cases.len() => Err(format!(
+                    "the root says {n} cases but the report holds {}",
+                    self.cases.len()
+                )),
+                _ => Ok(self.cases),
+            },
+        }
+    }
+
     /// Checks the first element is a JUnit root, and that nothing follows the root.
     fn root(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
         if self.closed {
@@ -145,11 +158,7 @@ impl Doc {
             }
             "flakyFailure" | "flakyError" | "rerunFailure" | "rerunError" => {
                 if let Some(c) = self.open.as_mut() {
-                    let time = match attr(e, "time")? {
-                        Some(t) => Some(seconds(&t)?),
-                        None => None,
-                    };
-                    c.earlier.push(time);
+                    c.earlier.push(time_of(e)?);
                 }
             }
             "skipped" => {
@@ -197,11 +206,12 @@ fn testcase(e: &BytesStart<'_>) -> Result<CaseResult, String> {
         Some(class) if !class.is_empty() => format!("{class} {name}"),
         _ => name,
     };
-    let duration = match attr(e, "time")? {
-        Some(t) => Some(seconds(&t)?),
-        None => None,
-    };
-    Ok(CaseResult::new(CaseId(id), Reported::Passed, duration))
+    Ok(CaseResult::new(CaseId(id), Reported::Passed, time_of(e)?))
+}
+
+/// An element's `time`, in seconds, when it has one.
+fn time_of(e: &BytesStart<'_>) -> Result<Option<Duration>, String> {
+    attr(e, "time")?.map(|t| seconds(&t)).transpose()
 }
 
 fn attr(e: &BytesStart<'_>, key: &str) -> Result<Option<String>, String> {
@@ -260,95 +270,4 @@ fn unescape(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const NEXTEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<testsuites name="nextest-run" tests="4" failures="2">
-  <testsuite name="probe" tests="4">
-    <testcase name="tests::fast" classname="probe" time="0.003"/>
-    <testcase name="tests::fails" classname="probe" time="0.004">
-      <failure message="thread &apos;tests::fails&apos; panicked at src/lib.rs:5:26" type="test failure with exit code 101">assertion `left == right` failed: one &lt; two</failure>
-      <system-out>running 1 test</system-out>
-    </testcase>
-    <testcase name="tests::slow" classname="probe" time="3.001">
-      <failure type="test timeout">timed out</failure>
-    </testcase>
-    <testcase name="tests::skip" classname="probe"><skipped/></testcase>
-  </testsuite>
-</testsuites>"#;
-
-    #[test]
-    fn nextest_junit_reads_into_cases() {
-        let cases = parse(NEXTEST).expect("parses");
-        assert_eq!(cases.len(), 4);
-        assert_eq!(cases[0].id.0, "probe tests::fast");
-        assert_eq!(cases[0].reported, Reported::Passed);
-        assert_eq!(cases[0].duration, Some(Duration::from_millis(3)));
-        assert_eq!(cases[1].reported, Reported::Failed);
-        assert_eq!(
-            cases[1].message.as_deref(),
-            Some("thread 'tests::fails' panicked at src/lib.rs:5:26")
-        );
-        assert!(cases[1].output.contains("one < two"), "{}", cases[1].output);
-        assert!(cases[1].output.contains("running 1 test"));
-        assert_eq!(cases[2].reported, Reported::TimedOut);
-        assert_eq!(cases[3].reported, Reported::Skipped);
-    }
-
-    #[test]
-    fn repeated_text_inside_one_failure_is_kept() {
-        let xml = r#"<testsuite><testcase name="a"><failure>left: &quot;abc&quot; but expected &lt;foo&gt; got &lt;foo&gt;</failure></testcase></testsuite>"#;
-        let cases = parse(xml).expect("parses");
-        assert_eq!(
-            cases[0].output,
-            "left: \"abc\" but expected <foo> got <foo>"
-        );
-    }
-
-    #[test]
-    fn an_empty_or_foreign_or_cut_document_is_not_a_report() {
-        for doc in [
-            "",
-            "  \n",
-            "<html/>",
-            "<html><body/></html>",
-            "<testsuites>",
-            "<testsuite/><x/>",
-        ] {
-            assert!(parse(doc).is_err(), "{doc:?} was read as a report");
-        }
-        assert_eq!(parse("<testsuites/>").expect("an empty report").len(), 0);
-    }
-
-    #[test]
-    fn a_broken_report_is_an_error() {
-        assert!(parse("<testsuite><testcase classname=\"x\"/></testsuite>").is_err());
-        assert!(parse("<testsuite><testcase name=\"a\" time=\"soon\"/></testsuite>").is_err());
-        assert!(parse("<testsuite><testcase name=\"a\"></testsuite>").is_err());
-    }
-
-    #[test]
-    fn earlier_attempts_of_a_retried_case_are_kept() {
-        let xml = r#"<testsuites tests="2"><testsuite name="s">
-<testcase name="flaky" classname="s" time="0.2"><flakyFailure time="0.5" message="m">boom</flakyFailure><flakyFailure/></testcase>
-<testcase name="bad" classname="s" time="0.1"><failure>no</failure><rerunFailure time="0.3">no</rerunFailure></testcase>
-</testsuite></testsuites>"#;
-        let cases = parse(xml).expect("parses");
-        assert_eq!(cases[0].reported, Reported::Passed);
-        assert_eq!(cases[0].earlier, [Some(Duration::from_millis(500)), None]);
-        assert_eq!(cases[1].reported, Reported::Failed);
-        assert_eq!(cases[1].earlier, [Some(Duration::from_millis(300))]);
-    }
-
-    #[test]
-    fn a_report_whose_count_disagrees_with_its_cases_is_an_error() {
-        let two =
-            r#"<testsuites tests="2"><testsuite><testcase name="a"/></testsuite></testsuites>"#;
-        assert!(parse(two).expect_err("short").contains("says 2"));
-        let odd = r#"<testsuite tests="many"><testcase name="a"/></testsuite>"#;
-        assert!(parse(odd).is_err());
-        let one = r#"<testsuite tests="1"><testcase name="a"/></testsuite>"#;
-        assert_eq!(parse(one).expect("parses").len(), 1);
-    }
-}
+mod tests;

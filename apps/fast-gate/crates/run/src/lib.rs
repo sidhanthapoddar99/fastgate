@@ -8,14 +8,15 @@
 pub mod case;
 pub mod command;
 pub mod contract;
-pub mod driver;
-pub mod guard;
-pub mod junit;
+pub mod judge;
 pub mod machine;
 pub mod nextest;
 pub mod process;
 pub mod session;
-pub mod verdict;
+
+pub use case::junit;
+pub use judge::{driver, verdict};
+pub use process::guard;
 
 pub use case::{CaseId, CaseResult, Reported};
 pub use verdict::{CaseStatus, TargetStatus, Why};

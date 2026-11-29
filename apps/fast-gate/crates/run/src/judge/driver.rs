@@ -64,54 +64,20 @@ pub fn drive<R: Runner>(
         progress,
         launcher: ctx.launcher,
     };
-    let Executed {
-        inventory,
-        mut end,
-        tool,
-        warnings,
-    } = match runner.execute(ctx, filter, &mut sink) {
-        Ok(e) => e,
-        Err(d) => {
-            let verdict = verdict::cut_short(*d, &sink.results, ctx.run.budget, over_full());
-            return Driven {
-                verdict,
-                tool: None,
-                filterable: caps.filter,
-            };
-        }
+    let (verdict, tool) = match runner.execute(ctx, filter, &mut sink) {
+        Ok(executed) => judge(
+            ctx,
+            caps.grain,
+            filter,
+            executed,
+            &sink.results,
+            over_full(),
+        ),
+        Err(d) => (
+            verdict::cut_short(*d, &sink.results, ctx.run.budget, over_full()),
+            None,
+        ),
     };
-    end.report = end
-        .report
-        .map(|cases| cases.into_iter().map(|r| masked(ctx.launcher, r)).collect());
-    // Case IDs are masked wherever they appear, so the inventory is masked the same way.
-    let inventory_cases: Vec<CaseId> = inventory
-        .cases
-        .into_iter()
-        .map(|c| CaseId(ctx.launcher.redact(&c.0)))
-        .collect();
-    // A whole-grain runner checked the filter itself, and learns its cases from its report.
-    let mut selected = match filter {
-        None => inventory_cases,
-        Some(_) if caps.grain == Grain::Whole => inventory_cases,
-        Some(text) => match narrow(ctx.target, &inventory_cases, text) {
-            Ok(ids) => ids,
-            Err(d) => return stopped(*d, tool),
-        },
-    };
-    if caps.grain == Grain::Whole {
-        extend_from_report(&mut selected, &end);
-    }
-    let verdict = verdict::judge(&Inputs {
-        target: ctx.target,
-        selected: &selected,
-        streamed: &sink.results,
-        end: &end,
-        wants_report: true,
-        budget: ctx.run.budget,
-        over_full: over_full(),
-    });
-    let mut verdict = verdict;
-    verdict.diagnostics.extend(warnings);
     Driven {
         verdict,
         tool,
@@ -127,6 +93,68 @@ fn extend_from_report(selected: &mut Vec<CaseId>, end: &RunEnd) {
             selected.push(r.id.clone());
         }
     }
+}
+
+/// The verdict on what the runner reported, with the tool it named.
+fn judge(
+    ctx: &RunCtx<'_>,
+    grain: Grain,
+    filter: Option<&Filter>,
+    executed: Executed,
+    streamed: &[CaseResult],
+    over_full: bool,
+) -> (Verdict, Option<String>) {
+    let Executed {
+        inventory,
+        mut end,
+        tool,
+        warnings,
+    } = executed;
+    end.report = end
+        .report
+        .map(|cases| cases.into_iter().map(|r| masked(ctx.launcher, r)).collect());
+    let selected = match selected(ctx, grain, filter, inventory.cases, &end) {
+        Ok(ids) => ids,
+        Err(d) => {
+            let s = stopped(*d, tool);
+            return (s.verdict, s.tool);
+        }
+    };
+    let mut verdict = verdict::judge(&Inputs {
+        target: ctx.target,
+        selected: &selected,
+        streamed,
+        end: &end,
+        wants_report: true,
+        budget: ctx.run.budget,
+        over_full,
+    });
+    verdict.diagnostics.extend(warnings);
+    (verdict, tool)
+}
+
+/// The cases the target is judged on: the inventory, masked the way case IDs are masked wherever
+/// they appear, narrowed by the filter. A whole-grain runner checked the filter itself, and learns
+/// its cases from its report.
+fn selected(
+    ctx: &RunCtx<'_>,
+    grain: Grain,
+    filter: Option<&Filter>,
+    inventory: Vec<CaseId>,
+    end: &RunEnd,
+) -> fast_gate_diag::Result<Vec<CaseId>> {
+    let inventory: Vec<CaseId> = inventory
+        .into_iter()
+        .map(|c| CaseId(ctx.launcher.redact(&c.0)))
+        .collect();
+    let mut ids = match filter {
+        Some(f) if grain != Grain::Whole => narrow(ctx.target, &inventory, f)?,
+        _ => inventory,
+    };
+    if grain == Grain::Whole {
+        extend_from_report(&mut ids, end);
+    }
+    Ok(ids)
 }
 
 /// The cases `filter` takes, or an error that names the closest ones: by name for a text filter,

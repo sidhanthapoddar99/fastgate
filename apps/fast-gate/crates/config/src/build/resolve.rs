@@ -61,12 +61,7 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
         runs.extend(run_of(target, heavy, budget, &mut faults).map(|run| (name.clone(), run)));
         model.targets.insert(name.clone(), t);
     }
-    let mut steps = BTreeMap::new();
-    for (name, step) in &file.step {
-        check_name(name, step, "step", &mut faults);
-        steps.extend(step_of(name, step, &mut faults).map(|s| (name.clone(), s)));
-    }
-    check_needs(&file.target, &file.step, &mut faults);
+    let steps = steps_of(file, &mut faults);
     if !faults.is_empty() {
         return Err(faults);
     }
@@ -78,6 +73,17 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
         runs,
         steps,
     })
+}
+
+/// The steps targets share, by name, with every `needs` checked against them.
+fn steps_of(file: &ProjectFile, faults: &mut Vec<Diagnostic>) -> BTreeMap<String, Step> {
+    let mut steps = BTreeMap::new();
+    for (name, step) in &file.step {
+        check_name(name, step, "step", faults);
+        steps.extend(step_of(name, step, faults).map(|s| (name.clone(), s)));
+    }
+    check_needs(&file.target, &file.step, faults);
+    steps
 }
 
 fn budget_of(budget: &Sourced<String>, faults: &mut Vec<Diagnostic>) -> Duration {

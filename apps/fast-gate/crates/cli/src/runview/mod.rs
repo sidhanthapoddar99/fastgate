@@ -5,13 +5,17 @@
 pub mod failures;
 pub mod output;
 pub mod progress;
+pub mod record;
 
 use crate::frame::spec::Failure;
 use crate::selection::Times;
+use clap::ArgMatches;
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, Severity, codes::run as code};
 use fast_gate_home::{Home, ProjectId, Reader};
 use fast_gate_run::CaseId;
+use fast_gate_run::machine::Seen;
+use fast_gate_run::session::Report;
 use fast_gate_select::{Plan, SelectionKind};
 use std::collections::BTreeMap;
 
@@ -174,4 +178,89 @@ pub fn priorities(
         }
     }
     Ok(out)
+}
+
+pub fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
+    let names: Vec<String> = m
+        .get_many::<String>("targets")
+        .map(|v| v.cloned().collect())
+        .unwrap_or_default();
+    if !names.is_empty() {
+        return named(loaded, &names);
+    }
+    let compiled = &loaded.compiled;
+    if let Some(reference) = m.get_one::<String>("changed") {
+        let made = crate::commands::plan::changed(loaded, compiled, reference)?;
+        return Ok(from_plan(loaded, &made.plan, made.header, made.base));
+    }
+    let plan = fast_gate_select::full(compiled)?;
+    Ok(from_plan(
+        loaded,
+        &plan,
+        "every default target".into(),
+        None,
+    ))
+}
+
+/// Why a run has no target to run, when it has none: `Some(None)` when every changed path is
+/// ignored, which passes, `Some(Some(why))` otherwise. A run that selects nothing has checked
+/// nothing, so it never passes on any other ground.
+pub fn nothing_to_run(picked: &Picked) -> Option<Option<String>> {
+    match picked.early_exit {
+        Some(0) => Some(None),
+        Some(_) => Some(Some(
+            "no path changed, so no target was selected".to_owned(),
+        )),
+        None if picked.targets.is_empty() => Some(Some(format!(
+            "no target was selected; {} left out, each named in left_out",
+            picked.left_out.len()
+        ))),
+        None => None,
+    }
+}
+
+/// The report of a run with no target to run: a pass when every changed path is ignored, and
+/// could-not-run, for the reason `why`, otherwise.
+pub fn early(picked: &Picked, why: Option<String>, diags: &mut Vec<Diagnostic>) -> Report {
+    if let Some(why) = why {
+        diags.push(Diagnostic::error(
+            &code::NOTHING_TO_CHECK,
+            format!("{}: {why}", picked.header),
+        ));
+    }
+    Report {
+        targets: Vec::new(),
+        filter: None,
+        steps: Vec::new(),
+        width: 0,
+        queue: "none".into(),
+        seen: Seen::default(),
+        diagnostics: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_with_no_target_never_passes_unless_every_path_was_ignored() {
+        let picked = |targets: Vec<String>, early_exit| Picked {
+            targets,
+            header: "h".into(),
+            left_out: Vec::new(),
+            early_exit,
+            base: None,
+        };
+        assert_eq!(nothing_to_run(&picked(Vec::new(), Some(0))), Some(None));
+        assert!(matches!(
+            nothing_to_run(&picked(Vec::new(), Some(3))),
+            Some(Some(_))
+        ));
+        assert!(matches!(
+            nothing_to_run(&picked(Vec::new(), None)),
+            Some(Some(_))
+        ));
+        assert_eq!(nothing_to_run(&picked(vec!["t".into()], None)), None);
+    }
 }

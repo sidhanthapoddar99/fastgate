@@ -13,7 +13,7 @@ use crate::case::CaseId;
 use crate::contract::Filter;
 use crate::driver::Event;
 use crate::guard::{self, Guard};
-use crate::machine::{LoadWatch, Machine, Need, Seen};
+use crate::machine::{LoadWatch, Machine, Need, Seen, Share};
 use crate::process::{owned, scope, tree};
 use crate::verdict::{Judged, TargetStatus};
 use fast_gate_config::Config;
@@ -21,8 +21,6 @@ use fast_gate_diag::{Diagnostic, codes::run as code};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-pub use steps::steps_of;
 
 /// What a run is asked to do.
 pub struct Request<'a> {
@@ -94,38 +92,18 @@ pub fn run(
         threads: req.threads,
         connections: 0,
     })?;
-    let mut diagnostics = Vec::new();
-    if share.queue() == "none" {
-        diagnostics.push(Diagnostic::warning(
-            &code::NO_QUEUE,
-            format!(
-                "no machine queue: nothing reserved; width {} from this machine's threads",
-                share.width()
-            ),
-        ));
-    }
+    let mut diagnostics: Vec<Diagnostic> = no_queue(share.as_ref()).into_iter().collect();
     let slice = guarded(req, &mut diagnostics)?;
     let watch = LoadWatch::start();
-    let mut ctx = steps::Done::default();
-    let mut targets = Vec::new();
-    for (i, name) in req.targets.iter().enumerate() {
-        let Some(run) = req.config.runs.get(name) else {
-            targets.push(target::unknown(req, name));
-            continue;
-        };
-        let t = target::In {
-            name,
-            run,
-            index: i,
-            width: share.width(),
-            slice: slice.as_ref(),
-        };
-        let report = match steps::run_needed(req, run, &mut ctx, slice.as_ref()) {
-            Some(step) => steps::blocked(req, name, &step),
-            None => target::run(req, &t, &watch, progress),
-        };
-        targets.push(report);
-    }
+    let mut done = steps::Done::default();
+    let mut targets = each_target(
+        req,
+        share.width(),
+        slice.as_ref(),
+        &watch,
+        &mut done,
+        progress,
+    );
     owned::hold_if_stopping();
     if req.filter.is_some() {
         spare_filter_misses(&mut targets);
@@ -133,17 +111,29 @@ pub fn run(
     let seen = watch.stop();
     // The slice stops, and the share is let go, only after every tree has retired.
     drop(slice);
-    let queue = share.queue().to_owned();
-    let width = share.width();
+    let (queue, width) = (share.queue().to_owned(), share.width());
     drop(share);
     Ok(Report {
         targets,
         filter: req.filter.map(|f| format!("{} {}", f.flag(), f.text())),
-        steps: ctx.reports,
+        steps: done.reports,
         width,
         queue,
         seen,
         diagnostics,
+    })
+}
+
+/// The warning of a run with no machine queue, whose width comes from this machine alone.
+fn no_queue(share: &dyn Share) -> Option<Diagnostic> {
+    (share.queue() == "none").then(|| {
+        Diagnostic::warning(
+            &code::NO_QUEUE,
+            format!(
+                "no machine queue: nothing reserved; width {} from this machine's threads",
+                share.width()
+            ),
+        )
     })
 }
 
@@ -185,6 +175,37 @@ impl Drop for OwnedSlice {
         self.0.stop();
         owned::release();
     }
+}
+
+/// Runs each target in order, each after the steps it needs. A fault in one target is that
+/// target's report, so every other target still runs.
+fn each_target(
+    req: &Request<'_>,
+    width: u32,
+    slice: Option<&OwnedSlice>,
+    watch: &LoadWatch,
+    done: &mut steps::Done,
+    progress: &mut dyn FnMut(Event<'_>),
+) -> Vec<TargetReport> {
+    let mut targets = Vec::new();
+    for (index, name) in req.targets.iter().enumerate() {
+        let Some(run) = req.config.runs.get(name) else {
+            targets.push(target::unknown(req, name));
+            continue;
+        };
+        let t = target::In {
+            name,
+            run,
+            index,
+            width,
+            slice,
+        };
+        targets.push(match steps::run_needed(req, run, done, slice) {
+            Some(step) => steps::blocked(req, name, &step),
+            None => target::run(req, &t, watch, progress),
+        });
+    }
+    targets
 }
 
 /// With a filter over several targets, the case may live in only some of them: a target the
