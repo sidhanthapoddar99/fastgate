@@ -46,7 +46,7 @@ fn each_state_of_a_tools_run_has_one_verdict() {
 }
 
 #[test]
-fn a_check_that_edits_a_file_is_not_run_and_keeps_nothing() {
+fn a_check_that_edits_a_file_is_not_run() {
     let mut p = ruff_project();
     p.put("app/pkg/c.py", "bad = 3\n");
     p.set("state", "edit");
@@ -59,7 +59,7 @@ fn a_check_that_edits_a_file_is_not_run_and_keeps_nothing() {
     assert_eq!(
         again.status,
         Status::Failed,
-        "nothing was cached from the edited run"
+        "the restored fault must fail the next check"
     );
 }
 
@@ -106,13 +106,13 @@ fn a_version_banner_before_the_tools_own_is_refused() {
 }
 
 #[test]
-fn a_version_change_is_refused_even_with_a_warm_cache() {
+fn a_version_change_is_refused_on_a_repeat_run() {
     let p = ruff_project();
     let unit = p.unit(Tool::Ruff, &["pkg"], &[]);
     assert_eq!(p.run(&unit).status, Status::Passed);
     p.set("version.txt", "ruff 0.18.0\n");
     let r = p.run(&unit);
-    assert_eq!((r.status, r.cached), (Status::NotRun, 0));
+    assert_eq!(r.status, Status::NotRun);
     assert_eq!(codes(&r), ["FG9003"]);
 }
 
@@ -150,5 +150,5 @@ fn a_warning_limit_holds_over_the_whole_unit() {
     let unit = p.unit(Tool::Oxlint, &["src"], &["--max-warnings=1"]);
     let r = p.run(&unit);
     assert_eq!(r.status, Status::Failed, "{:?}", r.problems);
-    assert_eq!(p.run(&unit).status, Status::Failed, "and from the cache");
+    assert_eq!(p.run(&unit).status, Status::Failed, "and on a repeat run");
 }

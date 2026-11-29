@@ -1,5 +1,4 @@
-//! A unit's run end to end against the stand-in tools: what the cache answers, what the tool is
-//! given again, and what stops a unit before its tool runs.
+//! Unit runs against stand-in tools, including repeat runs and launch failures.
 
 mod common;
 
@@ -18,42 +17,26 @@ fn formatter() -> Project {
 }
 
 #[test]
-fn a_formatter_answers_unchanged_files_from_the_cache_and_checks_a_changed_one_alone() {
+fn a_formatter_checks_all_inputs_each_time() {
     let p = formatter();
     let unit = p.unit(Tool::Oxfmt, &["src"], &[]);
     let first = p.run(&unit);
     assert_eq!(first.status, Status::Failed, "{:?}", first.problems);
-    assert_eq!((first.files, first.checked, first.cached), (2, 2, 0));
+    assert_eq!((first.files, first.checked), (2, 2));
     assert_eq!(first.findings[0].file.as_deref(), Some("app/src/b.ts"));
     p.clear_calls();
     let second = p.run(&unit);
-    assert_eq!(
-        (second.checked, second.cached, second.status),
-        (0, 2, Status::Failed)
-    );
+    assert_eq!((second.checked, second.status), (2, Status::Failed));
     assert_eq!(second.findings, first.findings);
-    assert_eq!(p.calls(), "", "no new call");
+    assert!(p.calls().contains("src/a.ts") && p.calls().contains("src/b.ts"));
     std::fs::write(p.root().join("app/src/b.ts"), "const b = 2;\n").expect("edit");
     let edited = p.run(&unit);
-    assert_eq!(
-        (edited.checked, edited.cached, edited.status),
-        (1, 1, Status::Passed)
-    );
+    assert_eq!((edited.checked, edited.status), (2, Status::Passed));
     assert!(
-        p.calls().contains("src/b.ts") && !p.calls().contains("src/a.ts"),
+        p.calls().contains("src/b.ts") && p.calls().contains("src/a.ts"),
         "{}",
         p.calls()
     );
-}
-
-#[test]
-fn a_formatter_config_change_checks_every_file() {
-    let p = formatter();
-    let unit = p.unit(Tool::Oxfmt, &["src"], &[]);
-    p.run(&unit);
-    std::fs::write(p.root().join("app/.oxfmtrc.json"), "{\"printWidth\": 90}").expect("config");
-    let r = p.run(&unit);
-    assert_eq!((r.checked, r.cached), (2, 0));
 }
 
 #[test]
@@ -65,13 +48,10 @@ fn a_linter_runs_the_whole_unit_again_after_any_change() {
     let unit = p.unit(Tool::Ruff, &["pkg"], &[]);
     assert_eq!(p.run(&unit).status, Status::Failed);
     let warm = p.run(&unit);
-    assert_eq!(
-        (warm.checked, warm.cached, warm.status),
-        (0, 2, Status::Failed)
-    );
+    assert_eq!((warm.checked, warm.status), (2, Status::Failed));
     std::fs::write(p.root().join("app/pkg/b.py"), "fixed = 1\n").expect("edit");
     let r = p.run(&unit);
-    assert_eq!((r.checked, r.cached, r.status), (2, 0, Status::Passed));
+    assert_eq!((r.checked, r.status), (2, Status::Passed));
 }
 
 #[test]

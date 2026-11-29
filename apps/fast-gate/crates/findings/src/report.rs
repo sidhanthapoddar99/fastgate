@@ -19,8 +19,6 @@ pub struct Summary {
     pub warnings: usize,
     /// The files the units cover.
     pub files: usize,
-    /// The files whose result came from the cache.
-    pub cached: usize,
 }
 
 impl Summary {
@@ -42,7 +40,6 @@ impl Summary {
                 .filter(|f| f.level == Level::Warning)
                 .count();
             s.files += r.files;
-            s.cached += r.cached;
         }
         s
     }
@@ -125,7 +122,7 @@ fn unit_line(r: &UnitResult) -> String {
         None => r.tool.clone(),
     };
     let files = if r.files > 0 {
-        format!(", {} files, {} from the cache", r.files, r.cached)
+        format!(", {} files", r.files)
     } else {
         String::new()
     };
@@ -170,7 +167,6 @@ mod tests {
         let mut ruff = UnitResult::new("api-ruff", "ruff");
         ruff.version = Some("0.17.6".into());
         ruff.files = 4;
-        ruff.cached = 3;
         ruff.findings.push(finding("b.py", 9, Level::Error, "late"));
         ruff.findings
             .push(finding("a.py", 2, Level::Warning, "soft"));
@@ -190,7 +186,7 @@ mod tests {
         let all = results();
         let s = Summary::of(&all);
         assert_eq!((s.passed, s.failed, s.not_run), (0, 2, 1));
-        assert_eq!((s.errors, s.warnings, s.files, s.cached), (2, 1, 4, 3));
+        assert_eq!((s.errors, s.warnings, s.files), (2, 1, 4));
         assert_eq!(s.exit(), Some(ExitClass::CouldNotRun));
         assert_eq!(Summary::of(&all[..2]).exit(), Some(ExitClass::Failed));
         assert_eq!(Summary::of(&[]).exit(), None);

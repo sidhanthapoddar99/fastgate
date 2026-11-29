@@ -1,27 +1,10 @@
-//! The config files a unit's tool may read, found as the tool finds them: every config name the
-//! tool looks for in each folder above each file it checks, up to the filesystem root; the files
-//! those configs extend; the user's own config; and any file the project's arguments name.
-//!
-//! Each candidate is listed whether or not it exists, so a snapshot sees a config created or
-//! deleted. A config that makes the tool read files no listing names, such as a plugin that resolves
-//! imports through installed packages, or a config written as code, leaves the unit uncached.
+//! Config files to watch for edits during a check, including known names and inherited settings.
 
 use super::chains;
 use crate::tool::Tool;
 use crate::unit::Unit;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-
-/// What the configs of one unit's run come to.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Resolved {
-    /// Every candidate path, present or not: relative to the project root inside it, absolute
-    /// outside it.
-    pub paths: BTreeSet<String>,
-    /// Why the run may not be kept, when a config or an argument makes the tool read files fast-gate
-    /// cannot name.
-    pub uncached: Option<String>,
-}
 
 /// The config files each tool looks for in a folder.
 fn names(tool: Tool) -> &'static [&'static str] {
@@ -48,51 +31,22 @@ fn names(tool: Tool) -> &'static [&'static str] {
 }
 
 /// The candidates for `unit` over `files`, project-root paths of the files it checks.
-pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Resolved {
-    let mut r = Resolved::default();
-    for dir in folders(root, &unit.cwd(root), files) {
-        for name in names(unit.tool) {
-            let path = dir.join(name);
-            if name.ends_with(".ts") && path.exists() {
-                r.uncached = Some(format!(
-                    "`{}` is a config written as code",
-                    shown(root, &path)
-                ));
-            }
-            r.paths.insert(shown(root, &path));
-            follow(unit.tool, root, &path, &mut r);
+pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> BTreeSet<String> {
+    let mut watched = BTreeSet::new();
+    let defaults = folders(root, &unit.cwd(root), files)
+        .into_iter()
+        .flat_map(|dir| names(unit.tool).iter().map(move |name| dir.join(name)));
+    let candidates = defaults
+        .chain(user_configs(unit.tool))
+        .chain(named_files(&unit.cwd(root), &unit.args));
+    for path in candidates {
+        watched.insert(shown(root, &path));
+        // The native tool diagnoses malformed configs. Valid known extends also get watched.
+        if let Ok(extended) = chains::extended(unit.tool, &path) {
+            watched.extend(extended.iter().map(|path| shown(root, path)));
         }
     }
-    for path in user_configs(unit.tool) {
-        r.paths.insert(shown(root, &path));
-        follow(unit.tool, root, &path, &mut r);
-    }
-    for path in named_files(&unit.cwd(root), &unit.args) {
-        r.paths.insert(shown(root, &path));
-        follow(unit.tool, root, &path, &mut r);
-    }
-    if let Some(why) = chains::uncached_arguments(unit.tool, &unit.args) {
-        r.uncached.get_or_insert(why);
-    }
-    r
-}
-
-/// Adds the files `config` extends, and notes a config that keeps the run uncached.
-fn follow(tool: Tool, root: &Path, config: &Path, r: &mut Resolved) {
-    match chains::extended(tool, config) {
-        Ok(chain) => {
-            for p in chain.files {
-                r.paths.insert(shown(root, &p));
-            }
-            if let Some(why) = chain.uncached {
-                r.uncached.get_or_insert(why);
-            }
-        }
-        Err(why) => {
-            let why = format!("`{}` could not be followed: {why}", shown(root, config));
-            r.uncached.get_or_insert(why);
-        }
-    }
+    watched
 }
 
 /// Every folder from each file's own up to the filesystem root, and from the tool's folder up.
@@ -133,8 +87,7 @@ fn named_files(cwd: &Path, args: &[String]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// A path relative to the project root when it is inside it, else absolute. A cache key holds only
-/// relative paths, so every worktree of a project shares its entries.
+/// A path relative to the project root when it is inside it, else absolute.
 pub fn shown(root: &Path, path: &Path) -> String {
     match path.strip_prefix(root) {
         Ok(rel) => rel.to_string_lossy().into_owned(),
@@ -175,23 +128,9 @@ mod tests {
             "pyproject.toml",
             "app/rules.toml",
         ] {
-            assert!(r.paths.contains(p), "{p} in {:?}", r.paths);
+            assert!(r.contains(p), "{p} in {:?}", r);
         }
         let outside = root.parent().expect("parent").join("pyproject.toml");
-        assert!(r.paths.contains(outside.to_str().expect("utf-8")));
-        assert_eq!(r.uncached, None);
-    }
-
-    #[test]
-    fn a_config_written_as_code_keeps_the_run_uncached() {
-        let dir = tempfile::tempdir().expect("temp");
-        std::fs::create_dir_all(dir.path().join("app/src")).expect("mkdir");
-        std::fs::write(dir.path().join("app/oxlint.config.ts"), "").expect("code");
-        let r = resolve(
-            &unit(Tool::Oxlint, &[]),
-            dir.path(),
-            &["app/src/a.ts".into()],
-        );
-        assert!(r.uncached.is_some_and(|w| w.contains("oxlint.config.ts")));
+        assert!(r.contains(outside.to_str().expect("utf-8")));
     }
 }

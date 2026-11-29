@@ -1,4 +1,4 @@
-//! What one unit's run produced: its status, its findings and how much of it the cache answered.
+//! What one unit's run produced: its status, its findings and file counts.
 //!
 //! [`UnitResult::judged`] is the one place that decides a unit's status, and it decides "passed"
 //! only on positive evidence: the checker recorded with [`UnitResult::complete`] that it checked
@@ -36,8 +36,6 @@ pub struct UnitResult {
     pub files: usize,
     /// The files checked in this run.
     pub checked: usize,
-    /// The files whose result came from the cache.
-    pub cached: usize,
     pub millis: u64,
     /// Why the unit did not run, and the warnings of its run.
     #[serde(skip)]
@@ -57,7 +55,6 @@ impl UnitResult {
             findings: Vec::new(),
             files: 0,
             checked: 0,
-            cached: 0,
             millis: 0,
             problems: Vec::new(),
             complete: false,
@@ -118,7 +115,8 @@ mod tests {
         assert_eq!(r.clone().judged().status, Status::Passed);
         r.findings.push(Finding::new(Level::Error, "e"));
         assert_eq!(r.clone().judged().status, Status::Failed);
-        r.problems.push(Diagnostic::warning(&code::CACHE, "c"));
+        r.problems
+            .push(Diagnostic::warning(&code::TEST_FILE_UNREAD, "c"));
         assert_eq!(
             r.clone().judged().status,
             Status::Failed,

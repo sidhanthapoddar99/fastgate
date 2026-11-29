@@ -1,57 +1,42 @@
-//! A unit its tool checks whole: a linter, whose rules may read other files, or a type checker. Its
-//! files are the ones the tool itself lists, where it can list them. A linter's answer is kept for
-//! the whole unit, keyed on every file and config the tool reads, so any change runs all of it; a
-//! type checker's is never kept.
+//! A unit its tool checks whole, with the tool's file listing where available.
 
-use super::{Ctx, invoke, key};
+use super::{Ctx, invoke};
 use crate::finding::{Finding, Place};
 use crate::inputs::{self, Paths, configs, snapshot::Snapshot};
 use crate::parse::Warnings;
 use crate::result::UnitResult;
-use crate::tool::{Argv, Caching, Discovery, Mode, Tool};
+use crate::tool::{Argv, Discovery, Tool};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 
 pub fn run(
     unit: &Unit,
     ctx: &Ctx<'_>,
-    version: &str,
     argv: &Argv,
     paths: &Paths,
     mut result: UnitResult,
 ) -> UnitResult {
-    match checked(unit, ctx, (version, argv), paths, &mut result) {
+    match checked(unit, ctx, argv, paths, &mut result) {
         Ok(findings) => finish(unit, result, findings),
         Err(d) => result.not_run(*d),
     }
 }
 
-/// The unit's findings, from the cache when every input it reads is unchanged, else from the tool.
+/// The unit's findings, after checking its inputs.
 fn checked(
     unit: &Unit,
     ctx: &Ctx<'_>,
-    (version, argv): (&str, &Argv),
+    argv: &Argv,
     paths: &Paths,
     result: &mut UnitResult,
 ) -> invoke::Result<Vec<Finding>> {
     let files = checked_files(unit, ctx, paths)?;
     result.files = files.len();
     let resolved = configs::resolve(unit, ctx.root, &files);
-    let watched: Vec<String> = files.iter().chain(&resolved.paths).cloned().collect();
+    let watched: Vec<String> = files.iter().chain(&resolved).cloned().collect();
     let before = super::snapshot(unit, ctx, &watched)?;
-    let uncached = resolved.uncached.as_deref();
-    let cache = super::cache_for(unit, ctx, uncached, &mut result.problems);
-    let inputs: Vec<_> = before.present().collect();
-    let kept = cache.map(|c| (c, key::base(unit, ctx, version, argv, &inputs).finish()));
-    if let Some(found) = kept.as_ref().and_then(|(c, k)| c.get(k)) {
-        result.cached = files.len();
-        return Ok(found);
-    }
     let findings = fresh(unit, ctx, argv, paths, files.len(), (&before, &watched))?;
     result.checked = files.len();
-    if let Some(Err(d)) = kept.as_ref().map(|(c, k)| c.put(k, &findings)) {
-        result.problems.push(*d);
-    }
     Ok(findings)
 }
 
@@ -130,9 +115,4 @@ fn listed_files(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths) -> invoke::Result<Vec
         .into_iter()
         .filter(|f| unit.tool != Tool::Ruff || !f.ends_with(".toml"))
         .collect())
-}
-
-/// Whether the tool's answer may be kept at all.
-pub fn keeps(unit: &Unit, mode: Mode) -> bool {
-    mode == Mode::Check && unit.tool.caching() != Caching::None
 }

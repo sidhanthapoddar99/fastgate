@@ -1,8 +1,7 @@
 //! What the planted-fault checks share: a case, Studio's verdict on a scratch copy, and fast-gate's
-//! findings on it, fresh and from the cache, against findings written out by hand.
+//! findings on it, against findings written out by hand.
 
-use fast_gate_lint::tool::Caching;
-use fast_gate_lint::{Cache, Ctx, Finding, Fix, Level, Mode, Status, Tool, Unit, run_all};
+use fast_gate_lint::{Ctx, Finding, Fix, Level, Mode, Status, Tool, Unit, run_all};
 use fast_gate_parity::scratch::Scratch;
 use fast_gate_parity::studio::Studio;
 use std::path::Path;
@@ -151,55 +150,38 @@ fn studio_agrees(case: &Case, cwd: &Path, faulty: bool, shown: &[&str]) -> Strin
     raw
 }
 
-/// fast-gate's verdict and findings twice, the second from its cache; panics on any difference
-/// from `want`.
-fn fast_gate_agrees(case: &Case, scratch: &Scratch, cache: &Cache, want: &[Key], raw: &str) {
+/// Compare fast-gate's verdict and findings against the independent native expectations.
+fn fast_gate_agrees(case: &Case, scratch: &Scratch, want: &[Key], raw: &str) {
     let unit = unit(&case.unit);
     let status = if want.is_empty() {
         Status::Passed
     } else {
         Status::Failed
     };
-    for pass in ["first", "cached"] {
-        let ctx = Ctx {
-            root: scratch.root(),
-            project_files: scratch.files(),
-            cache: Some(cache),
-            mode: Mode::Check,
-            threads: 2,
-            limit: Duration::from_secs(600),
-        };
-        let got = run_all(std::slice::from_ref(&unit), ctx, 2).remove(0);
-        assert_eq!(
-            got.status, status,
-            "{} ({pass} run): {:#?}",
-            unit.name, got.problems
-        );
-        assert_eq!(
-            keys(&got.findings),
-            want,
-            "{} ({pass} run); Studio's report:\n{raw}",
-            unit.name
-        );
-        if pass == "cached" && unit.tool.caching() != Caching::None {
-            assert_eq!(
-                got.cached, got.files,
-                "{}: an unchanged copy is answered from the cache",
-                unit.name
-            );
-        }
-    }
+    let ctx = Ctx {
+        root: scratch.root(),
+        project_files: scratch.files(),
+        mode: Mode::Check,
+        threads: 2,
+        limit: Duration::from_secs(600),
+    };
+    let got = run_all(std::slice::from_ref(&unit), ctx, 2).remove(0);
+    assert_eq!(got.status, status, "{}: {:#?}", unit.name, got.problems);
+    assert_eq!(
+        keys(&got.findings),
+        want,
+        "{}: Studio's report:\n{raw}",
+        unit.name
+    );
 }
 
 /// The case on a clean scratch copy, then with its faults planted.
 pub fn check(case: &Case) {
     let studio = Studio::locate();
     let mut scratch = Scratch::copy(&studio, case.folders, case.links);
-    let cache_dir = tempfile::tempdir().expect("a cache folder");
-    let cache = Cache::new(cache_dir.path().to_path_buf());
     let cwd = unit(&case.unit).cwd(scratch.root());
     let raw = studio_agrees(case, &cwd, false, &[]);
-    fast_gate_agrees(case, &scratch, &cache, &[], &raw);
+    fast_gate_agrees(case, &scratch, &[], &raw);
     for (path, text) in case.faults {
         scratch.plant(path, text);
     }
@@ -211,5 +193,5 @@ pub fn check(case: &Case) {
     );
     let shown: Vec<&str> = case.found.iter().map(|l| l.7).collect();
     let raw = studio_agrees(case, &cwd, true, &shown);
-    fast_gate_agrees(case, &scratch, &cache, &want, &raw);
+    fast_gate_agrees(case, &scratch, &want, &raw);
 }

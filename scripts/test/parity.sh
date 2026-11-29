@@ -25,7 +25,7 @@ usage() { print_help "parity" "Compare fast-gate's selection and lint findings w
             one per tool (Ruff, mypy, oxlint, oxfmt, tsc): a scratch copy of one Studio unit,
             clean and then with planted faults, checked by Studio's own command and by
             fast-gate, which must agree on the verdict, and fast-gate must report findings
-            written out by hand from the tool's output, also from its cache
+            written out by hand from the tool's output
   each_check_rung_selects_the_units_studio_checks
             Studio's CHECK_UNITS as fast-gate check units: for one changed file per owner, pairs
             of them, a path no rule owns and the full run, each lint and typecheck plan holds the

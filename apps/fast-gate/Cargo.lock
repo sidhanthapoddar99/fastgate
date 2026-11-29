@@ -337,12 +337,9 @@ name = "fast-gate-findings"
 version = "0.1.5"
 dependencies = [
  "fast-gate-diag",
- "fast-gate-home",
  "jsonschema",
  "serde",
  "serde_json",
- "sha2",
- "tempfile",
 ]
 
 [[package]]
@@ -376,6 +373,7 @@ dependencies = [
  "jsonc-parser",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "toml",
 ]
@@ -397,7 +395,6 @@ dependencies = [
  "fast-gate-home",
  "globset",
  "serde",
- "serde_json",
  "tempfile",
  "tree-sitter",
  "tree-sitter-javascript",

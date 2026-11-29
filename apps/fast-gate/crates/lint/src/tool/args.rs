@@ -65,17 +65,11 @@ impl Argv {
 
     /// Every word of a run over `paths`, after the launcher.
     pub fn words(&self, project: &[String], paths: &[String]) -> Vec<String> {
-        let mut w = self.key_words(project);
-        w.extend(self.threads.iter().cloned());
-        w.extend(paths.iter().cloned());
-        w
-    }
-
-    /// The words that can change a finding, for a cache key: all but the thread limit and paths.
-    pub fn key_words(&self, project: &[String]) -> Vec<String> {
         let mut w = self.head.clone();
         w.extend(project.iter().cloned());
         w.extend(self.tail.iter().cloned());
+        w.extend(self.threads.iter().cloned());
+        w.extend(paths.iter().cloned());
         w
     }
 }
@@ -203,7 +197,6 @@ mod tests {
             t.words(&[], &[]),
             s(&["--pretty", "false", "--noEmit", "--checkers", "2"])
         );
-        assert_eq!(t.key_words(&[]), s(&["--pretty", "false", "--noEmit"]));
         assert!(Argv::new(Tool::Mypy, Mode::Fix, 1).is_none());
     }
 

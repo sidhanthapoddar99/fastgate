@@ -1,16 +1,12 @@
-//! A run over many files: each test file's findings from the cache when its content, the rules
-//! and its policy are unchanged, the rest checked side by side.
+//! Read and check each selected test file in path order.
 
 use crate::check::check_file;
 use crate::lang::Lang;
 use crate::policy::{Policy, Settings};
 use fast_gate_diag::{Diagnostic, codes::lint as code};
-use fast_gate_findings::{Cache, Digest, Finding, KeyBuilder, UnitResult, pool};
+use fast_gate_findings::{Finding, UnitResult, pool};
 use std::path::Path;
 use std::time::Instant;
-
-/// Changes whenever a rule counts differently, so no cached finding outlives its rule.
-pub const RULES_VERSION: &str = "5";
 
 /// The checker's name in results and SARIF.
 pub const TOOL: &str = "fast-gate";
@@ -25,8 +21,6 @@ pub struct Ctx<'a> {
     /// changed ones. Files that hold no tests are passed over.
     pub files: &'a [String],
     pub settings: &'a Settings,
-    /// `None` checks every file, as with `--no-cache`.
-    pub cache: Option<&'a Cache>,
     pub threads: usize,
 }
 
@@ -43,7 +37,6 @@ enum Outcome {
 /// One checked file, before it joins the result.
 struct Checked {
     findings: Vec<Finding>,
-    cached: bool,
     problem: Option<Diagnostic>,
 }
 
@@ -71,11 +64,7 @@ pub fn check(ctx: &Ctx<'_>) -> UnitResult {
             Outcome::Findings(mut c) => {
                 result.problems.extend(c.problem);
                 result.files += 1;
-                if c.cached {
-                    result.cached += 1;
-                } else {
-                    result.checked += 1;
-                }
+                result.checked += 1;
                 result.findings.append(&mut c.findings);
             }
             Outcome::Unread(d) => result.problems.push(d),
@@ -100,31 +89,13 @@ fn one(path: &str, lang: Lang, ctx: &Ctx<'_>) -> Outcome {
     if lang == Lang::Rust && !lang.whole_file_is_tests(path) && !text.contains("test") {
         return Outcome::Passed;
     }
-    // A key that cannot be built is an error, never an empty key every file would share.
-    let key = match key(path, &bytes, &policy) {
-        Ok(k) => k,
-        Err(why) => return unread(path, format!("{path}: {why}")),
-    };
-    if let Some(findings) = ctx.cache.and_then(|c| c.get(&key)) {
-        return Outcome::Findings(Checked {
-            findings,
-            cached: true,
-            problem: None,
-        });
-    }
-    checked(path, lang, text, &policy, ctx.cache.map(|c| (c, &key)))
+    checked(path, lang, text, &policy)
 }
 
 /// The longest test file read; a longer one is not test code a person wrote.
 const MAX_FILE: usize = 16 * 1024 * 1024;
 
-fn checked(
-    path: &str,
-    lang: Lang,
-    text: &str,
-    policy: &Policy,
-    keep: Option<(&Cache, &Digest)>,
-) -> Outcome {
+fn checked(path: &str, lang: Lang, text: &str, policy: &Policy) -> Outcome {
     let c = match check_file(path, lang, text, policy) {
         Err(why) => return unread(path, why),
         Ok(c) => c,
@@ -139,13 +110,8 @@ fn checked(
         );
         problem(path, policy, cause)
     });
-    if let Some((cache, key)) = keep.filter(|_| problem.is_none()) {
-        // A failed write is only a miss next time.
-        let _ = cache.put(key, &c.findings);
-    }
     Outcome::Findings(Checked {
         findings: c.findings,
-        cached: false,
         problem,
     })
 }
@@ -166,18 +132,4 @@ fn problem(path: &str, policy: &Policy, cause: String) -> Diagnostic {
         Diagnostic::warning(&code::TEST_FILE_UNREAD, cause)
     };
     d.at(fast_gate_diag::Location::file(path))
-}
-
-/// The file's key, or why there is none, in which case the file is checked and nothing kept.
-fn key(path: &str, content: &[u8], policy: &Policy) -> Result<Digest, String> {
-    let policy = serde_json::to_string(policy)
-        .map_err(|e| format!("its policy could not be written for a key: {e}"))?;
-    Ok(KeyBuilder::default()
-        .part("checker", TOOL.as_bytes())
-        .part("version", env!("CARGO_PKG_VERSION").as_bytes())
-        .part("rules", RULES_VERSION.as_bytes())
-        .part("policy", policy.as_bytes())
-        .part("path", path.as_bytes())
-        .part("content", content)
-        .finish())
 }

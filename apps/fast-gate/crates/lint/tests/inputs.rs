@@ -1,6 +1,4 @@
-//! What a unit checks and what its cache may answer: the tool's own discovery decides the files,
-//! every named path must hold one, and a cached answer stands only while every file and config the
-//! tool reads is unchanged.
+//! A unit uses its tool's eligible files and names any empty path entry.
 
 mod common;
 
@@ -69,7 +67,7 @@ fn a_path_that_starts_with_a_dash_is_never_read_as_an_option() {
 }
 
 #[test]
-fn a_config_named_in_the_arguments_is_keyed_by_its_content() {
+fn a_changed_config_changes_the_result() {
     let p = Project::new(
         Tool::Ruff,
         &[
@@ -82,7 +80,6 @@ fn a_config_named_in_the_arguments_is_keyed_by_its_content() {
     assert_eq!(p.run(&unit).findings.len(), 1);
     std::fs::write(p.root().join("app/policy.txt"), "x").expect("policy");
     let r = p.run(&unit);
-    assert_eq!(r.cached, 0, "a changed config is a miss");
     let files: Vec<_> = r
         .findings
         .iter()
@@ -92,7 +89,7 @@ fn a_config_named_in_the_arguments_is_keyed_by_its_content() {
 }
 
 #[test]
-fn a_new_module_beside_an_unchanged_file_is_a_miss() {
+fn a_new_module_changes_the_result_for_an_unchanged_file() {
     let mut p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "import foo\n")]);
     let unit = p.unit(Tool::Ruff, &["pkg"], &[]);
     assert_eq!(p.run(&unit).status, Status::Passed);
@@ -103,18 +100,6 @@ fn a_new_module_beside_an_unchanged_file_is_a_miss() {
         Status::Failed,
         "the import's kind changed with the tree"
     );
-}
-
-#[test]
-fn the_thread_count_is_not_part_of_the_key() {
-    let p = Project::new(Tool::Oxlint, &[("app/src/a.ts", "const a = 1;\n")]);
-    let unit = p.unit(Tool::Oxlint, &["src"], &[]);
-    assert_eq!(
-        p.run_with(&unit, fast_gate_lint::Mode::Check, 4).status,
-        Status::Passed
-    );
-    let r = p.run_with(&unit, fast_gate_lint::Mode::Check, 2);
-    assert_eq!((r.status, r.cached, r.checked), (Status::Passed, 1, 0));
 }
 
 #[test]

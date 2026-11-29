@@ -1,15 +1,14 @@
 //! A scratch project for a unit's run: files on disk, the list git would give, a stand-in tool
-//! from `tests/fakes/`, and a cache folder, so each test states only its case.
+//! from `tests/fakes/`, so each test states only its case.
 #![allow(dead_code)]
 
-use fast_gate_lint::{Cache, Ctx, Mode, Tool, Unit, UnitResult, run_all};
+use fast_gate_lint::{Ctx, Mode, Tool, Unit, UnitResult, run_all};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
 pub struct Project {
     pub dir: tempfile::TempDir,
-    pub cache: tempfile::TempDir,
     /// Every file git would list, relative to the root.
     pub files: Vec<String>,
 }
@@ -29,7 +28,6 @@ impl Project {
     pub fn new(tool: Tool, files: &[(&str, &str)]) -> Self {
         let p = Self {
             dir: tempfile::tempdir().expect("temp"),
-            cache: tempfile::tempdir().expect("cache"),
             files: Vec::new(),
         };
         fs::create_dir_all(p.root().join("app")).expect("app");
@@ -93,11 +91,9 @@ impl Project {
     }
 
     pub fn run_with(&self, unit: &Unit, mode: Mode, cores: usize) -> UnitResult {
-        let cache = Cache::new(self.cache.path().to_path_buf());
         let ctx = Ctx {
             root: self.root(),
             project_files: &self.files,
-            cache: Some(&cache),
             mode,
             threads: cores,
             limit: Duration::from_secs(30),

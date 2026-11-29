@@ -8,11 +8,8 @@ publish.workspace = true
 
 [dependencies]
 fast-gate-diag.workspace = true
-fast-gate-home.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
-tempfile.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true

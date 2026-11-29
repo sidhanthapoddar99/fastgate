@@ -1,16 +1,16 @@
-//! A digest of each file a run depends on, taken before the tool runs and again after. Equal
-//! snapshots show that the tool read the content the cache key names; a file that changed between
-//! them, by the tool or by anyone else, means the run's answer is not about that content, so it is
-//! neither trusted nor kept.
+//! Records file contents before and after a check to catch edits during the run.
 
-use fast_gate_findings::{Digest, KeyBuilder};
+use sha2::{Digest, Sha256};
+
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
+type Hash = [u8; 32];
+
 /// Each path's digest, or `None` for a path with nothing there.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Snapshot(BTreeMap<String, Option<Digest>>);
+pub struct Snapshot(BTreeMap<String, Option<Hash>>);
 
 impl Snapshot {
     /// The digest of each of `paths`, relative to `root` or absolute. A file is its content and its
@@ -30,10 +30,6 @@ impl Snapshot {
         Ok(Self(out))
     }
 
-    pub fn get(&self, path: &str) -> Option<&Digest> {
-        self.0.get(path).and_then(Option::as_ref)
-    }
-
     /// Every path whose digest differs from `earlier`'s.
     pub fn changed_since(&self, earlier: &Snapshot) -> Vec<&str> {
         self.0
@@ -42,35 +38,25 @@ impl Snapshot {
             .map(|(p, _)| p.as_str())
             .collect()
     }
-
-    /// Each path with something there and its digest, in path order.
-    pub fn present(&self) -> impl Iterator<Item = (&str, &Digest)> {
-        self.0
-            .iter()
-            .filter_map(|(p, d)| d.as_ref().map(|d| (p.as_str(), d)))
-    }
 }
 
-fn digest_of(path: &Path) -> std::io::Result<Option<Digest>> {
+fn digest_of(path: &Path) -> std::io::Result<Option<Hash>> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    let b = KeyBuilder::default();
-    let b = if meta.file_type().is_symlink() {
-        b.part(
-            "link",
-            std::fs::read_link(path)?.as_os_str().as_encoded_bytes(),
-        )
+    let mut digest = Sha256::new();
+    if meta.file_type().is_symlink() {
+        digest.update(b"link");
+        digest.update(std::fs::read_link(path)?.as_os_str().as_encoded_bytes());
     } else if meta.is_dir() {
-        b.part("folder", b"")
+        digest.update(b"folder");
     } else {
-        let exec = meta.permissions().mode() & 0o111 != 0;
-        b.part("exec", &[u8::from(exec)])
-            .part("content", &std::fs::read(path)?)
-    };
-    Ok(Some(b.finish()))
+        digest.update([u8::from(meta.permissions().mode() & 0o111 != 0)]);
+        digest.update(std::fs::read(path)?);
+    }
+    Ok(Some(digest.finalize().into()))
 }
 
 #[cfg(test)]
@@ -96,6 +82,5 @@ mod tests {
         std::fs::write(dir.path().join("none.py"), "").expect("create");
         let made = Snapshot::take(dir.path(), &paths).expect("made");
         assert_eq!(made.changed_since(&exec), ["none.py"]);
-        assert_eq!(first.present().count(), 1);
     }
 }

@@ -1,8 +1,8 @@
-//! The tools fast-gate runs, and what it knows about each: how its results may be cached, what its
-//! exit codes mean, how it prints its version, and which arguments fast-gate keeps for itself.
+//! The tools fast-gate runs, and what it knows about each: what its exit codes mean,
+//! how it prints its version and which arguments fast-gate keeps for itself.
 //!
 //! fast-gate never checks code itself: each tool is the project's own, at the version the unit
-//! pins, and fast-gate only chooses what to give it, caches what it can prove, and reads the report.
+//! pins, and fast-gate chooses what to give it and reads the report.
 
 mod args;
 mod exits;
@@ -42,21 +42,6 @@ pub enum Mode {
     FixUnsafe,
 }
 
-/// How a unit's results may be kept, by what fast-gate can prove the tool read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Caching {
-    /// A formatter's verdict on a file depends on that file and the config alone, so each file is
-    /// kept on its own and only changed files are given to the tool.
-    PerFile,
-    /// A linter's rules may read other files, such as the modules an import names, so the unit is
-    /// kept whole, keyed on every file and config it reads, and any change runs all of it.
-    PerUnit,
-    /// A type checker resolves modules through package manifests and installed packages that no
-    /// listing names, so nothing is kept; the tool's own incremental state makes it quick.
-    None,
-}
-
 /// Where a tool's files come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Discovery {
@@ -87,14 +72,6 @@ impl Tool {
 
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|t| t.name() == name)
-    }
-
-    pub const fn caching(self) -> Caching {
-        match self {
-            Self::Oxfmt => Caching::PerFile,
-            Self::Ruff | Self::Oxlint => Caching::PerUnit,
-            Self::Mypy | Self::Tsc => Caching::None,
-        }
     }
 
     pub const fn discovery(self) -> Discovery {

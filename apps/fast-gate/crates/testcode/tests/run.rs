@@ -1,7 +1,6 @@
-//! A run over a project: test files found by name, unchanged ones answered from the cache, and a
-//! file that cannot be read whole reported, never passed in silence.
+//! Select and read test files on every run, reporting any incomplete reads.
 
-use fast_gate_findings::{Cache, Status};
+use fast_gate_findings::Status;
 use fast_gate_testcode::{Ctx, Enforce, Policy, Settings, check};
 use std::fs;
 use std::path::Path;
@@ -34,65 +33,55 @@ fn settings(level: Enforce) -> Settings {
     .expect("settings")
 }
 
-fn run(
-    root: &Path,
-    files: &[String],
-    settings: &Settings,
-    cache: &Cache,
-) -> fast_gate_findings::UnitResult {
+fn run(root: &Path, files: &[String], settings: &Settings) -> fast_gate_findings::UnitResult {
     check(&Ctx {
         root,
         files,
         settings,
-        cache: Some(cache),
         threads: 2,
     })
 }
 
 #[test]
-fn only_test_files_are_read_and_unchanged_ones_come_from_the_cache() {
+fn only_test_files_are_read_on_every_run() {
     let (dir, files) = project();
-    let cache_dir = tempfile::tempdir().expect("cache");
-    let cache = Cache::new(cache_dir.path().to_path_buf());
     let s = settings(Enforce::Warn);
-    let first = run(dir.path(), &files, &s, &cache);
+    let first = run(dir.path(), &files, &s);
     assert_eq!(
-        (first.files, first.checked, first.cached),
-        (3, 3, 0),
+        (first.files, first.checked),
+        (3, 3),
         "the Python test file, its helper in a tests folder, and the TypeScript test file"
     );
     assert_eq!(first.findings.len(), 1);
     assert_eq!(first.status, Status::Passed, "a warning passes");
-    let second = run(dir.path(), &files, &s, &cache);
-    assert_eq!((second.checked, second.cached), (0, 3));
+    let second = run(dir.path(), &files, &s);
+    assert_eq!(second.checked, 3);
     assert_eq!(second.findings, first.findings);
     fs::write(
         dir.path().join("src/a.test.ts"),
         "test('a', () => {\n  run();\n  again();\n});\n",
     )
     .expect("edit");
-    let third = run(dir.path(), &files, &s, &cache);
-    assert_eq!((third.checked, third.cached), (1, 2));
+    let third = run(dir.path(), &files, &s);
+    assert_eq!(third.checked, 3);
     assert_eq!(third.findings.len(), 2);
-    let fail = run(dir.path(), &files, &settings(Enforce::Fail), &cache);
+    let fail = run(dir.path(), &files, &settings(Enforce::Fail));
     assert_eq!(
         (fail.checked, fail.status),
         (3, Status::Failed),
-        "a new policy is a new key"
+        "the new policy applies to the next run"
     );
 }
 
 #[test]
-fn a_broken_test_file_is_reported_and_not_cached() {
+fn a_broken_test_file_is_reported() {
     let (dir, files) = project();
     fs::write(
         dir.path().join("app/tests/test_a.py"),
         "def test_a(:\n    pass\n",
     )
     .expect("break");
-    let cache_dir = tempfile::tempdir().expect("cache");
-    let cache = Cache::new(cache_dir.path().to_path_buf());
-    let warn = run(dir.path(), &files, &settings(Enforce::Warn), &cache);
+    let warn = run(dir.path(), &files, &settings(Enforce::Warn));
     assert_eq!(warn.problems.len(), 1);
     assert_eq!(warn.problems[0].code.id, "FG9010");
     assert_eq!(
@@ -100,7 +89,7 @@ fn a_broken_test_file_is_reported_and_not_cached() {
         Status::Passed,
         "a warning when every rule only warns"
     );
-    let fail = run(dir.path(), &files, &settings(Enforce::Fail), &cache);
+    let fail = run(dir.path(), &files, &settings(Enforce::Fail));
     assert_eq!(
         fail.status,
         Status::NotRun,
@@ -116,9 +105,7 @@ fn a_test_beside_a_grammar_gap_is_still_measured_and_the_gap_is_named() {
                test('long', () => {\n  a();\n  b();\n  c();\n});\n";
     fs::write(dir.path().join("src/gap.test.ts"), gap).expect("write");
     files.push("src/gap.test.ts".to_owned());
-    let cache_dir = tempfile::tempdir().expect("cache");
-    let cache = Cache::new(cache_dir.path().to_path_buf());
-    let r = run(dir.path(), &files, &settings(Enforce::Warn), &cache);
+    let r = run(dir.path(), &files, &settings(Enforce::Warn));
     let gap_findings: Vec<_> = r
         .findings
         .iter()
@@ -131,12 +118,8 @@ fn a_test_beside_a_grammar_gap_is_still_measured_and_the_gap_is_named() {
         "{}",
         r.problems[0].cause
     );
-    let again = run(dir.path(), &files, &settings(Enforce::Warn), &cache);
-    assert_eq!(
-        (again.cached, again.problems.len()),
-        (3, 1),
-        "a file read in part is never cached"
-    );
+    let again = run(dir.path(), &files, &settings(Enforce::Warn));
+    assert_eq!((again.checked, again.problems.len()), (4, 1));
 }
 
 #[test]
@@ -152,7 +135,6 @@ fn a_rust_helper_in_a_test_folder_is_read_without_the_word_test() {
         root: dir.path(),
         files: &files,
         settings: &Settings::default(),
-        cache: None,
         threads: 1,
     });
     let rules: Vec<_> = result

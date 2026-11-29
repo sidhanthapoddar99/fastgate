@@ -58,16 +58,6 @@ stopped before it finished, so the unit was not checked.",
     next: Some("fast-gate config show"),
 };
 
-pub const CACHE: Code = Code {
-    id: "FG9006",
-    exit: ExitClass::CouldNotRun,
-    title: "the lint cache could not be read or written",
-    explain: "fast-gate keeps each file's lint result under the home's `cache/<project>/lint/`, keyed \
-by the file's content, the tool, its version, its arguments and its config files. An entry could not \
-be written, or an entry is damaged. A damaged entry is never trusted: the file is checked again.",
-    next: Some("fast-gate home status"),
-};
-
 pub const NO_FILES: Code = Code {
     id: "FG9007",
     exit: ExitClass::CouldNotRun,
@@ -165,7 +155,6 @@ pub const ALL: &[&Code] = &[
     &TOOL_VERSION,
     &TOOL_OUTPUT,
     &TOOL_TIMEOUT,
-    &CACHE,
     &NO_FILES,
     &BAD_UNIT,
     &CHECK_UNIT_SHAPE,

@@ -37,7 +37,10 @@ pub const SPEC: Spec = Spec {
             (0, "no finding fails: every rule passed or only warned"),
             (1, "a rule set to fail found a test over its limit"),
             (2, "a config error, an unknown ref, or no merge base"),
-            (3, "git failed, a test file could not be read, one could not be read whole while a rule that applies to it fails, or the SARIF log could not be written"),
+            (
+                3,
+                "git failed, a test file could not be read, one could not be read whole while a rule that applies to it fails, or the SARIF log could not be written",
+            ),
         ],
         schema: Some(include_str!("../../../../schemas/commands/lint-tests.json")),
         env: None,
@@ -109,7 +112,6 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         root: &loaded.root,
         files: &files,
         settings: &settings,
-        cache: None,
         threads,
     });
     let results = [result];
@@ -152,7 +154,8 @@ fn write_sarif(file: &Path, results: &[fast_gate_findings::UnitResult]) -> Resul
         let cause = format!("--sarif {} could not be written: {why}", file.display());
         Failure::from(Diagnostic::error(&cli_code::OUTPUT, cause))
     };
-    let text = serde_json::to_vec_pretty(&sarif::log(results)).map_err(|e| failed(e.to_string()))?;
+    let text =
+        serde_json::to_vec_pretty(&sarif::log(results)).map_err(|e| failed(e.to_string()))?;
     let _ = fast_gate_home::atomic::write(file, &text).map_err(|d| failed(d.cause.clone()))?;
     Ok(())
 }

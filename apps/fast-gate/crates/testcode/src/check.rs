@@ -1,5 +1,5 @@
 //! One file's tests measured and judged against its policy. Pure: the same file and policy give
-//! the same findings, so they can be cached by content.
+//! the same findings.
 
 use crate::allow::Allows;
 use crate::complexity::Complexity;
