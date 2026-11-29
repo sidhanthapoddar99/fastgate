@@ -4,15 +4,15 @@
 //!
 //! A selected case with no result, a missing report, and a runner that failed while every case
 //! passed are each "could not run", exit 3, because a green run that covered the wrong cases looks
-//! like any other green run.
+//! like any other green run. [`decide`] is the only function that gives a target a status.
 
 use crate::case::{CaseId, CaseResult, Reported};
-use crate::contract::RunEnd;
-use fast_gate_diag::{Diagnostic, codes::run as code};
+use crate::contract::Listing;
+use crate::judge::evidence::Evidence;
+use fast_gate_diag::{Diagnostic, Severity, codes::run as code};
 use faults::{count_faults, end_faults};
-use rows::{by_case, case, rows};
+use rows::{by_case, case, rows, stream_agrees};
 use serde::Serialize;
-use std::time::Duration;
 
 /// A case's judged status. These four, and no `skipped`, because a case either proved something
 /// or it did not.
@@ -77,6 +77,8 @@ impl TargetStatus {
 }
 
 /// What judging a target gives: each case, the target's status and the diagnostics that explain it.
+/// The exit is always the worst of the diagnostics, and [`decide`] builds the status beside them,
+/// so the two never disagree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verdict {
     pub cases: Vec<Judged>,
@@ -84,123 +86,131 @@ pub struct Verdict {
     pub skipped: usize,
     pub status: TargetStatus,
     pub diagnostics: Vec<Diagnostic>,
+    /// The filter matched none of the target's cases and nothing else is wrong: the one miss
+    /// another target's match may excuse.
+    pub filter_missed: bool,
 }
 
-/// What a verdict reads.
-pub struct Inputs<'a> {
-    pub target: &'a str,
-    /// The cases the run selected, in order.
-    pub selected: &'a [CaseId],
-    /// What the runner streamed as cases ended.
-    pub streamed: &'a [CaseResult],
-    pub end: &'a RunEnd,
-    /// The runner promised a final report, so a missing one is a fault.
-    pub wants_report: bool,
-    pub budget: Option<Duration>,
-    /// The machine was over-full while the target ran.
-    pub over_full: bool,
+/// The one place a target's verdict is decided. A target passes only on positive evidence: its run
+/// step ended as expected, every selected case has exactly one final result and it is a pass, the
+/// report was read, and no fault was met. A case that failed with clean evidence fails the
+/// target, exit 1; a build that failed with clean evidence too. Anything else that is wrong,
+/// missing, contradictory or unreadable makes the target not run, exit 3.
+pub fn decide(e: &Evidence) -> Verdict {
+    let mut diags = e.faults.clone();
+    let (cases, skipped) = match &e.selection {
+        Listing::Cases(selected) => selected_cases(e, selected, &mut diags),
+        Listing::Missed(why) | Listing::Unbuilt(why) => {
+            diags.push(why.clone());
+            no_rows(e, &mut diags);
+            (Vec::new(), 0)
+        }
+        Listing::Unknown(why) => {
+            diags.push(why.clone());
+            (shown_anyway(e), 0)
+        }
+    };
+    count_faults(&e.target, &cases, &mut diags);
+    end_faults(e, &cases, &mut diags);
+    let status = status(e, &cases, &mut diags);
+    let filter_missed = matches!(e.selection, Listing::Missed(_)) && errors(&diags) == 1;
+    diags.extend(e.warnings.iter().cloned());
+    Verdict {
+        cases,
+        skipped,
+        status,
+        diagnostics: diags,
+        filter_missed,
+    }
 }
 
-/// Judges one target's run.
-pub fn judge(i: &Inputs<'_>) -> Verdict {
-    let skipped = i
-        .end
-        .report
+/// Each selected case judged from its one row, and the skipped rows no case was selected for.
+fn selected_cases(
+    e: &Evidence,
+    selected: &[CaseId],
+    diags: &mut Vec<Diagnostic>,
+) -> (Vec<Judged>, usize) {
+    let rows = rows(e, diags);
+    let skipped = rows
         .iter()
-        .flatten()
-        .filter(|r| r.reported == Reported::Skipped && !i.selected.contains(&r.id))
+        .filter(|r| r.reported == Reported::Skipped && !selected.contains(&r.id))
         .count();
-    let mut diags = Vec::new();
-    let results = rows(i, &mut diags);
     // A report that contradicts itself is a fault even when it selects nothing, such as one whose
     // every row is a skip.
-    let by_id = by_case(i.target, results, i.selected, &mut diags);
-    if i.selected.is_empty() {
-        return nothing_selected(i, skipped, diags);
-    }
-    let cases: Vec<Judged> = i
-        .selected
+    let by_id = by_case(&e.target, rows, selected, diags);
+    stream_agrees(e, rows, selected, &by_id, diags);
+    let cases = selected
         .iter()
-        .map(|id| case(id, by_id.get(id).copied(), i.budget, i.over_full))
+        .map(|id| case(id, by_id.get(id).copied(), e.budget, e.over_full))
         .collect();
-    count_faults(i.target, &cases, &mut diags);
-    end_faults(i, &cases, &mut diags);
-    let status = status(&cases, &diags);
-    Verdict {
-        cases,
-        skipped,
-        status,
-        diagnostics: diags,
+    (cases, skipped)
+}
+
+/// The cases a runner reported while what it selected is not known: they keep their results,
+/// because a failure an agent has already seen must not vanish, but nothing says they were all.
+fn shown_anyway(e: &Evidence) -> Vec<Judged> {
+    let rows = match e.end.as_ref().and_then(|end| end.report.rows()) {
+        Some(rows) => rows,
+        None => &e.streamed,
+    };
+    rows.iter()
+        .filter(|r| r.reported != Reported::Skipped)
+        .map(|r| case(&r.id, Some(r), e.budget, e.over_full))
+        .collect()
+}
+
+/// A miss or a failed build ran no case, so any case the runner reported contradicts it.
+fn no_rows(e: &Evidence, diags: &mut Vec<Diagnostic>) {
+    let reported = e.end.as_ref().and_then(|end| end.report.rows());
+    if !e.streamed.is_empty() || reported.is_some_and(|r| !r.is_empty()) {
+        diags.push(Diagnostic::error(
+            &code::REPORT_DISAGREES,
+            format!(
+                "target `{}`: no case could have run, but the runner reported cases",
+                e.target
+            ),
+        ));
     }
 }
 
-/// The verdict of a target that selected no case: no tests, unless the runner ended badly or its
-/// report is missing or contradicts itself, which says nothing about whether there were cases.
-fn nothing_selected(i: &Inputs<'_>, skipped: usize, mut diags: Vec<Diagnostic>) -> Verdict {
-    end_faults(i, &[], &mut diags);
-    let status = if diags.is_empty() {
+/// The target's status from its cases and diagnostics. Only a run with no error, an end, and every
+/// one of its selected cases passed is a pass; a run that has no error but lacks that is given a
+/// fault, because a pass is never the default.
+fn status(e: &Evidence, cases: &[Judged], diags: &mut Vec<Diagnostic>) -> TargetStatus {
+    if matches!(&e.selection, Listing::Cases(s) if s.is_empty()) && errors(diags) == 0 {
         diags.push(Diagnostic::error(
             &code::NO_TESTS,
-            format!("target `{}`: it selected no test case", i.target),
+            format!("target `{}`: it selected no test case", e.target),
         ));
-        TargetStatus::NoTests
-    } else {
-        TargetStatus::NotRun
-    };
-    Verdict {
-        cases: Vec::new(),
-        skipped,
-        status,
-        diagnostics: diags,
+        return TargetStatus::NoTests;
+    }
+    match fast_gate_diag::exit_code(diags) {
+        0 => {
+            let shown = e.end.is_some()
+                && !cases.is_empty()
+                && cases.iter().all(|c| c.status == CaseStatus::Passed);
+            if shown {
+                return TargetStatus::Passed;
+            }
+            diags.push(Diagnostic::error(
+                &code::NOT_RUN,
+                format!("target `{}`: nothing shows that its cases passed", e.target),
+            ));
+            TargetStatus::NotRun
+        }
+        1 => TargetStatus::Failed,
+        2 if matches!(e.selection, Listing::Missed(_)) && errors(diags) == 1 => {
+            TargetStatus::NoTests
+        }
+        _ => TargetStatus::NotRun,
     }
 }
 
-/// The verdict of a target whose runner stopped with `fault` after some cases had ended: those
-/// cases keep their results, because a failure an agent has already seen must not vanish, but
-/// nothing says they were all, so the target cannot pass.
-pub fn cut_short(
-    fault: Diagnostic,
-    streamed: &[CaseResult],
-    budget: Option<Duration>,
-    over_full: bool,
-) -> Verdict {
-    let cases: Vec<Judged> = streamed
+fn errors(diags: &[Diagnostic]) -> usize {
+    diags
         .iter()
-        .filter(|r| r.reported != Reported::Skipped)
-        .map(|r| case(&r.id, Some(r), budget, over_full))
-        .collect();
-    let failed = cases
-        .iter()
-        .filter(|c| c.status == CaseStatus::Failed)
-        .count();
-    let status = if failed > 0 || fault.code.exit == fast_gate_diag::ExitClass::Failed {
-        TargetStatus::Failed
-    } else {
-        TargetStatus::NotRun
-    };
-    let mut diagnostics = vec![fault];
-    if failed > 0 {
-        diagnostics.push(Diagnostic::error(
-            &code::CASE_FAILED,
-            format!("{failed} case(s) failed before the runner stopped"),
-        ));
-    }
-    Verdict {
-        cases,
-        skipped: 0,
-        status,
-        diagnostics,
-    }
-}
-
-fn status(cases: &[Judged], diags: &[Diagnostic]) -> TargetStatus {
-    if cases.iter().any(|c| c.status == CaseStatus::Failed) {
-        TargetStatus::Failed
-    } else if fast_gate_diag::exit_code(diags) > 0 {
-        TargetStatus::NotRun
-    } else {
-        TargetStatus::Passed
-    }
+        .filter(|d| d.severity == Severity::Error)
+        .count()
 }
 
 mod faults;

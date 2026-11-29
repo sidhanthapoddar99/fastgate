@@ -1,14 +1,17 @@
 //! One target of a run: its folder, log and slice, its runner through the driver, and how its tree
-//! ended. A tree that had to be killed, or that could not be seen to end, makes the target not run.
+//! ended. A tree that had to be killed, or that could not be seen to end, is a fault in the
+//! target's evidence, so the target does not pass.
 
 use super::{OwnedSlice, Request, TargetReport, faulted};
 use crate::command::CommandRunner;
 use crate::contract::RunCtx;
 use crate::driver::{self, Driven, Event};
+use crate::judge::evidence::Evidence;
+use crate::judge::mask;
 use crate::machine::LoadWatch;
 use crate::nextest::NextestRunner;
 use crate::process::{Launcher, Retire};
-use crate::verdict::TargetStatus;
+use crate::verdict;
 use fast_gate_config::Run;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use std::path::Path;
@@ -23,7 +26,8 @@ pub struct In<'a> {
     pub slice: Option<&'a OwnedSlice>,
 }
 
-/// Runs one target. Every fault becomes the target's own result.
+/// Runs one target. Every fault becomes part of the target's evidence, judged once its tree has
+/// retired.
 pub fn run(
     req: &Request<'_>,
     t: &In<'_>,
@@ -49,33 +53,25 @@ pub fn run(
     progress(Event::Start(t.name));
     watch.begin_window();
     let started = Instant::now();
-    let driven = drive(req, &ctx, watch, progress);
-    let (peak_bytes, retire) = launcher.finish();
+    let driven = drive(req, &ctx, progress);
+    let over_full = watch.window().over_full;
+    let finished = launcher.finish();
     let wall = started.elapsed();
-    report(t.name, driven, retire, peak_bytes, wall, log)
-}
-
-/// The target's report. A tree that did not retire by itself makes the target not run, whatever
-/// its cases say, because killed work is never green.
-fn report(
-    name: &str,
-    driven: Driven,
-    retire: Retire,
-    peak_bytes: Option<u64>,
-    wall: std::time::Duration,
-    log: std::path::PathBuf,
-) -> TargetReport {
-    let mut verdict = driven.verdict;
-    if let Some(d) = retire_fault(name, retire) {
-        verdict.diagnostics.push(d);
-        verdict.status = worse(verdict.status, TargetStatus::NotRun);
-    }
+    let mut evidence = driven.evidence;
+    evidence.over_full = over_full;
+    evidence.faults.extend(finished.faults);
+    evidence
+        .faults
+        .extend(retire_fault(t.name, finished.retire));
+    let verdict = mask::shown(verdict::decide(&evidence), &|s| launcher.redact(s));
+    let peak_bytes = finished.peak_bytes;
     TargetReport {
-        name: name.to_owned(),
+        name: t.name.to_owned(),
         status: verdict.status,
         cases: verdict.cases,
         skipped: verdict.skipped,
         diagnostics: verdict.diagnostics,
+        filter_missed: verdict.filter_missed,
         tool: driven.tool,
         filterable: driven.filterable,
         wall,
@@ -106,23 +102,21 @@ fn launcher(
     Launcher::new(req.root, &t.run.wrap, &t.run.env, log, slice)
 }
 
-fn drive(
-    req: &Request<'_>,
-    ctx: &RunCtx<'_>,
-    watch: &LoadWatch,
-    progress: &mut dyn FnMut(Event<'_>),
-) -> Driven {
-    let over_full = || watch.window().over_full;
+fn drive(req: &Request<'_>, ctx: &RunCtx<'_>, progress: &mut dyn FnMut(Event<'_>)) -> Driven {
     if let Some(r) = NextestRunner::of(&ctx.run.kind) {
-        driver::drive(&r, ctx, req.filter, &over_full, progress)
+        driver::drive(&r, ctx, req.filter, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
-        driver::drive(&r, ctx, req.filter, &over_full, progress)
+        driver::drive(&r, ctx, req.filter, progress)
     } else {
         let d = Diagnostic::error(
             &fast_gate_diag::codes::cli::INTERNAL,
             format!("target `{}` has a runner this build cannot run", ctx.target),
         );
-        driver::stopped(d, None)
+        Driven {
+            evidence: Evidence::stopped(ctx.target, d),
+            tool: None,
+            filterable: false,
+        }
     }
 }
 
@@ -150,11 +144,4 @@ pub fn unknown(req: &Request<'_>, name: &str) -> TargetReport {
         format!("target `{name}` was asked for, but the config has no run for it"),
     );
     faulted(name, req.dir.join(format!("{name}.log")), d)
-}
-
-/// The status of a target whose tree did not retire by itself: a target with a failed case stays
-/// failed, because that failure is known whatever else went wrong; any other becomes not run. The
-/// retire fault itself is kept beside it and decides the exit.
-fn worse(a: TargetStatus, b: TargetStatus) -> TargetStatus {
-    if a == TargetStatus::Failed { a } else { b }
 }

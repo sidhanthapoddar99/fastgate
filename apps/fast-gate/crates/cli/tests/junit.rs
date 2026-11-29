@@ -172,8 +172,9 @@ fn a_report_with_a_failure_from_a_command_killed_by_a_signal_is_exit_3() {
     );
     let (doc, exit) = run(&s, &script);
     assert_eq!(exit, 3, "the crash is not explained by the failure: {doc}");
+    assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
     assert_eq!(
-        doc["targets"][0]["status"], "failed",
+        doc["failures"][0]["status"], "failed",
         "the failure stands: {doc}"
     );
 }
@@ -183,7 +184,7 @@ fn a_failure_told_only_in_the_report_is_in_the_log_the_output_names() {
     let s = Sample::new();
     // The detail is joined only when the script runs, so the command line the log shows does
     // not hold it.
-    let script = "a=the-deep; b=-detail; printf '<testsuite><testcase name=\"a\" time=\"0.01\"><failure>%s%s</failure></testcase></testsuite>' \"$a\" \"$b\" > \"$FASTGATE_JUNIT\"";
+    let script = "a=the-deep; b=-detail; printf '<testsuite><testcase name=\"a\" time=\"0.01\"><failure>%s%s</failure></testcase></testsuite>' \"$a\" \"$b\" > \"$FASTGATE_JUNIT\"; exit 1";
     let (doc, exit) = run(&s, script);
     assert_eq!(exit, 1, "{doc}");
     let log = doc["failures"][0]["log"].as_str().expect("a log");

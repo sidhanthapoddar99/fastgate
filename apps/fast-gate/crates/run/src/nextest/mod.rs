@@ -22,8 +22,8 @@ mod workspace;
 
 use crate::case::{CaseId, Reported};
 use crate::contract::{
-    Capabilities, DatabaseMode, Executed, Filter, Grain, Inventory, ResultSink, RunCtx, RunEnd,
-    Runner,
+    Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
+    RunEnd, Runner,
 };
 use crate::junit;
 use crate::process::Ended;
@@ -64,13 +64,18 @@ impl Runner for NextestRunner<'_> {
         ctx: &RunCtx<'_>,
         filter: Option<&Filter>,
         sink: &mut dyn ResultSink,
-    ) -> fast_gate_diag::Result<Executed> {
+    ) -> Executed {
         let files = Files::in_dir(ctx.dir);
         files.clear_results();
         // The project's config is checked before anything starts, because a config that lifts
         // the hard cap would let a hung case run on.
-        let project = check::for_run(ctx.root, &self.settings.manifest, ctx.run)?;
-        fault::write(&files.project_config, project.as_deref().unwrap_or(""))?;
+        let project = match check::for_run(ctx.root, &self.settings.manifest, ctx.run) {
+            Ok(p) => p,
+            Err(d) => return Executed::stopped(*d),
+        };
+        if let Err(d) = fault::write(&files.project_config, project.as_deref().unwrap_or("")) {
+            return Executed::stopped(*d);
+        }
         let configs = args::Configs {
             project: &files.project_config,
             tool: &files.tool_config,
@@ -81,37 +86,48 @@ impl Runner for NextestRunner<'_> {
             files: &files,
             configs: &configs,
         };
-        let (ended, stream) = self.in_order(&pass, filter, sink, &mut warnings)?;
-        if files.version_failed() != Some(false) {
-            return Err(fault::no_tool(ctx, ended.exit));
-        }
-        let cases = self.cases(&pass, &ended, &stream)?;
-        let (report, unreadable) = match report(ctx, &files) {
-            Ok(r) => (r, None),
-            Err(why) => (None, Some(why)),
+        let (ended, stream) = match self.in_order(&pass, filter, sink, &mut warnings) {
+            Ok(run) => run,
+            Err(d) => return Executed::stopped(*d),
         };
+        let mut faults = Vec::new();
+        if files.version_failed() != Some(false) {
+            faults.push(*fault::no_tool(ctx, ended.exit));
+        }
+        faults.extend(stream.doubts(ctx.target));
+        let inventory = self.cases(&pass, &ended, &stream);
+        let report = report(ctx, &files);
         // A failure the stream never showed, such as a case stopped at its cap, is known only from
         // the report, so its details go to the log the failure view points at.
-        for r in report.iter().flatten() {
+        for r in report.rows().unwrap_or_default() {
             if !matches!(r.reported, Reported::Passed | Reported::Skipped) && !stream.ended(&r.id) {
                 ctx.launcher.note(&r.log_block());
             }
         }
-        Ok(Executed {
-            inventory: Inventory { cases },
-            end: RunEnd {
+        // Each exit nextest gives for a test result: its cases passed or failed, it ran no case,
+        // or its build failed before any suite started. Anything else, a signal included, is no
+        // test result.
+        let unbuilt = ended.exit == Some(BUILD_FAILED) && !stream.started();
+        let no_cases = ended.exit == Some(NO_TESTS_RUN) && !stream.started();
+        let expected = matches!(ended.exit, Some(0 | TEST_RUN_FAILED)) || no_cases || unbuilt;
+        Executed {
+            inventory,
+            end: Some(RunEnd {
                 exit: ended.exit,
                 killed: ended.killed,
                 report,
-                unreadable,
-                crashed: !ended.killed && !matches!(ended.exit, Some(0 | TEST_RUN_FAILED)),
-            },
+                crashed: !ended.killed && !expected,
+                no_cases: no_cases && !ended.killed,
+            }),
+            faults,
             tool: files.version(),
             warnings,
-        })
+        }
     }
 }
 
+/// nextest's exit when no case ran, under `--no-tests fail`.
+const NO_TESTS_RUN: i32 = 4;
 /// nextest's exit when its setup failed, such as a config it could not read.
 const SETUP_ERROR: i32 = 96;
 /// nextest's exit when a case failed and the run otherwise ended normally.
@@ -153,20 +169,17 @@ impl NextestRunner<'_> {
 
     /// The cases the target selects: the stream's, when nextest ran to its end, else a list's. A
     /// build failure before any suite started needs no list.
-    fn cases(
-        &self,
-        p: &Pass<'_>,
-        ended: &Ended,
-        stream: &Stream,
-    ) -> fast_gate_diag::Result<Vec<CaseId>> {
+    fn cases(&self, p: &Pass<'_>, ended: &Ended, stream: &Stream) -> Listing {
         let ran_out = matches!(ended.exit, Some(0 | TEST_RUN_FAILED)) && !ended.killed;
         match stream.inventory().filter(|_| ran_out) {
-            Some(cases) => Ok(cases),
-            None if ended.exit == Some(BUILD_FAILED) && !stream.started() => Err(fault::failed(
-                p.ctx,
-                "`cargo nextest run` failed to build",
-                ended.exit,
-            )),
+            Some(cases) => Listing::Cases(cases),
+            None if ended.exit == Some(BUILD_FAILED) && !stream.started() && !ended.killed => {
+                Listing::Unbuilt(*fault::failed(
+                    p.ctx,
+                    "`cargo nextest run` failed to build",
+                    ended.exit,
+                ))
+            }
             None => self.listed(p),
         }
     }
@@ -196,38 +209,48 @@ impl NextestRunner<'_> {
             ctx.target_cap(),
             &mut |line| take_line(ctx, &mut stream, sink, line),
         );
-        keep_masked(ctx, &[&files.run_script, &files.tool_config])?;
+        if let Err(d) = keep_masked(ctx, &[&files.run_script, &files.tool_config]) {
+            ctx.launcher.fault(*d);
+        }
         Ok((ended?, stream))
     }
 
     /// The cases the target selects, from `cargo nextest list` in a child of its own.
-    fn listed(&self, p: &Pass<'_>) -> fast_gate_diag::Result<Vec<CaseId>> {
+    fn listed(&self, p: &Pass<'_>) -> Listing {
         let (ctx, files) = (p.ctx, p.files);
         let list = args::list_command(self.settings, p.configs);
-        fault::write(&files.list_script, &script::list_script(files, &list))?;
+        if let Err(d) = fault::write(&files.list_script, &script::list_script(files, &list)) {
+            return Listing::Unknown(*d);
+        }
         let ended = ctx
             .launcher
             .run(&sh(&files.list_script), &[], ctx.target_cap(), &mut |_| {
                 true
             });
-        keep_masked(ctx, &[&files.list_script])?;
-        let ended = ended?;
+        if let Err(d) = keep_masked(ctx, &[&files.list_script]) {
+            ctx.launcher.fault(*d);
+        }
+        let ended = match ended {
+            Ok(e) => e,
+            Err(d) => return Listing::Unknown(*d),
+        };
         // Only a build failure is the code's fault; any other exit, such as a config nextest
         // refused or a missing toolchain, means the cases could not be listed.
         match ended.exit {
             Some(0) if !ended.killed => {}
             Some(BUILD_FAILED) if !ended.killed => {
-                return Err(fault::failed(
+                return Listing::Unbuilt(*fault::failed(
                     ctx,
                     "`cargo nextest list` failed to build",
                     ended.exit,
                 ));
             }
-            _ => return Err(fault::unlisted(ctx, &ended)),
+            _ => return Listing::Unknown(*fault::unlisted(ctx, &ended)),
         }
-        let listed = read_list(files, &|t| ctx.launcher.redact(t))
-            .map_err(|e| fault::no_report(ctx, &format!("the list: {e}")))?;
-        Ok(listed.selected)
+        match read_list(files, &|t| ctx.launcher.redact(t)) {
+            Ok(listed) => Listing::Cases(listed.selected),
+            Err(e) => Listing::Unknown(*fault::no_report(ctx, &format!("the list: {e}"))),
+        }
     }
 }
 
@@ -280,8 +303,11 @@ fn read_list(files: &Files, mask: &dyn Fn(&str) -> String) -> Result<list::Liste
     listed
 }
 
-/// The JUnit report, `None` when the run wrote none, or why it could not be read.
-fn report(ctx: &RunCtx<'_>, files: &Files) -> Result<Option<Vec<crate::case::CaseResult>>, String> {
-    junit::read_kept(&files.junit, &|xml| ctx.launcher.redact_xml(xml))
-        .map_err(|e| format!("the JUnit report {}: {e}", files.junit.display()))
+/// The JUnit report the run wrote.
+fn report(ctx: &RunCtx<'_>, files: &Files) -> Report {
+    match junit::read_kept(&files.junit, &|xml| ctx.launcher.redact_xml(xml)) {
+        Ok(Some(rows)) => Report::Read(rows),
+        Ok(None) => Report::Missing,
+        Err(e) => Report::Unreadable(format!("the JUnit report {}: {e}", files.junit.display())),
+    }
 }

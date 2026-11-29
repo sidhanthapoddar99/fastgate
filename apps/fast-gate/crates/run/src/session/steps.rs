@@ -3,9 +3,14 @@
 //! itself, because a target that reads a step's output must not start while the step still writes.
 
 use super::{OwnedSlice, Request, StepReport, TargetReport, faulted, target};
-use crate::process::{Launcher, Retire};
+use crate::case::CaseId;
+use crate::command::whole_end;
+use crate::contract::Listing;
+use crate::judge::evidence::Evidence;
+use crate::process::{Ended, Launcher};
+use crate::verdict::{self, TargetStatus};
 use fast_gate_config::Run;
-use fast_gate_diag::{Diagnostic, codes::run as code};
+use fast_gate_diag::{Diagnostic, Severity, codes::run as code};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -49,6 +54,8 @@ pub fn run_needed(
     None
 }
 
+/// Runs one step, judged as a whole command by the same judge as every target: it passes only
+/// when it exits 0 inside its limit, its tree ends by itself and no fault was met.
 fn one(req: &Request<'_>, name: &str, slice: Option<crate::process::scope::Slice>) -> StepReport {
     let log = log_of(req, name);
     let failed = |log: PathBuf| StepReport {
@@ -65,22 +72,36 @@ fn one(req: &Request<'_>, name: &str, slice: Option<crate::process::scope::Slice
         Err(_) => return failed(log),
     };
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
-    let (_, retire) = launcher.finish();
-    if let Some(d) = target::retire_fault(&format!("step.{name}"), retire) {
+    let finished = launcher.finish();
+    let id = format!("step.{name}");
+    let (mut evidence, wall) = match &ended {
+        Ok(e) => (whole(&id, e), e.wall),
+        Err(d) => (Evidence::stopped(&id, (**d).clone()), Duration::ZERO),
+    };
+    evidence.faults.extend(finished.faults);
+    evidence
+        .faults
+        .extend(target::retire_fault(&id, finished.retire));
+    let verdict = verdict::decide(&evidence);
+    for d in verdict
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+    {
         launcher.note(&d.to_string());
     }
-    match ended {
-        Ok(e) => StepReport {
-            name: name.to_owned(),
-            passed: e.exit == Some(0) && !e.killed && retire == Retire::Clean,
-            wall: e.wall,
-            log,
-        },
-        Err(d) => {
-            launcher.note(&d.to_string());
-            failed(log)
-        }
+    StepReport {
+        name: name.to_owned(),
+        passed: verdict.status == TargetStatus::Passed,
+        wall,
+        log,
     }
+}
+
+/// The evidence of a step that ran: its one whole case.
+fn whole(id: &str, ended: &Ended) -> Evidence {
+    let selection = Listing::Cases(vec![CaseId(id.to_owned())]);
+    Evidence::new(id, selection, Some(whole_end(id, ended)))
 }
 
 /// The result of a target whose step failed.

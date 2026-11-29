@@ -75,10 +75,20 @@ impl RunCtx<'_> {
     }
 }
 
-/// The cases a runner offers, at its grain, in its own order.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Inventory {
-    pub cases: Vec<CaseId>,
+/// What a runner knows of the cases a target selects. A runner gives `Cases` before the name
+/// filter; the driver narrows it, so a judged [`Listing`] is the cases selected after the filter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Listing {
+    /// The cases, at the runner's grain, by their private IDs, in the runner's own order.
+    Cases(Vec<CaseId>),
+    /// The filter takes none of the target's cases. Only this, with every producer clean, is the
+    /// ordinary miss another target's match may excuse.
+    Missed(fast_gate_diag::Diagnostic),
+    /// The build failed before any case was listed: the code's fault, exit 1 when nothing else
+    /// went wrong.
+    Unbuilt(fast_gate_diag::Diagnostic),
+    /// Why the cases are not known.
+    Unknown(fast_gate_diag::Diagnostic),
 }
 
 /// Which cases of a target a run keeps.
@@ -122,6 +132,27 @@ pub trait ResultSink {
     fn case(&mut self, result: CaseResult);
 }
 
+/// The final per-case report a runner keeps, read after it ended. The streamed results give
+/// progress; this is the record that is judged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Report {
+    Read(Vec<CaseResult>),
+    /// The runner wrote none.
+    Missing,
+    /// Why the report could not be read, or was refused.
+    Unreadable(String),
+}
+
+impl Report {
+    /// The rows, when the report was read.
+    pub fn rows(&self) -> Option<&[CaseResult]> {
+        match self {
+            Self::Read(rows) => Some(rows),
+            _ => None,
+        }
+    }
+}
+
 /// How a runner's run step ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunEnd {
@@ -129,27 +160,41 @@ pub struct RunEnd {
     pub exit: Option<i32>,
     /// Whether fast-gate killed the process tree at its time cap.
     pub killed: bool,
-    /// The final per-case report, read after the runner ended, when the runner writes one. The
-    /// streamed results give progress; this is the record that is judged.
-    pub report: Option<Vec<CaseResult>>,
+    pub report: Report,
     /// The runner ended in a way that is no test result, such as a setup error, or a signal it
     /// did not get from fast-gate, so a failed case beside it does not explain it.
     pub crashed: bool,
-    /// Why the report the runner wrote could not be read. The cases are then judged from what
-    /// the runner streamed, so every listed case with no streamed result stays outstanding.
-    pub unreadable: Option<String>,
+    /// The runner ended with its own exit for a run that ran no case, such as nextest's 4.
+    pub no_cases: bool,
 }
 
-/// What a runner's one call left.
+/// What a runner's one call left. Every fault is kept in `faults`, in the order it happened, and
+/// a later one never stands in place of an earlier one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Executed {
     /// Every case the target selects, at the runner's grain, before the name filter.
-    pub inventory: Inventory,
-    pub end: RunEnd,
+    pub inventory: Listing,
+    /// How the run step ended; `None` when it never started.
+    pub end: Option<RunEnd>,
+    /// Faults of any producer or observation beside the run step's end.
+    pub faults: Vec<fast_gate_diag::Diagnostic>,
     /// The runner's tool and version, when it has one.
     pub tool: Option<String>,
     /// Things the target's output should say that do not change its verdict.
     pub warnings: Vec<fast_gate_diag::Diagnostic>,
+}
+
+impl Executed {
+    /// A runner that stopped with `fault` before its run step started.
+    pub fn stopped(fault: fast_gate_diag::Diagnostic) -> Self {
+        Self {
+            inventory: Listing::Unknown(fault),
+            end: None,
+            faults: Vec::new(),
+            tool: None,
+            warnings: Vec::new(),
+        }
+    }
 }
 
 /// A language's runner.
@@ -158,13 +203,13 @@ pub trait Runner {
 
     /// Builds, lists and runs the target's cases in one child of the target's launcher, so a
     /// guard's fixed cost is paid once per target, and sends each result to `sink` as it ends.
-    /// With a filter, it runs only the cases [`Filter::matches`] takes, and none when it cannot run part of
-    /// itself and its own case does not match. An error is a step before the cases ran that failed,
-    /// such as a missing tool or a failed build.
+    /// With a filter, it runs only the cases [`Filter::matches`] takes, and none when it cannot
+    /// run part of itself and its own case does not match. Whatever fails, every fault and every
+    /// end it saw is in what it returns, so the judge weighs all of it.
     fn execute(
         &self,
         ctx: &RunCtx<'_>,
         filter: Option<&Filter>,
         sink: &mut dyn ResultSink,
-    ) -> fast_gate_diag::Result<Executed>;
+    ) -> Executed;
 }

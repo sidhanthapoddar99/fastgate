@@ -100,7 +100,7 @@ fn an_unreadable_report_keeps_the_streamed_results_and_names_the_rest() {
     let sel = [id("a"), id("b")];
     let streamed = [r("a", Reported::Failed, 5)];
     let mut e = end(100, None);
-    e.unreadable = Some("not XML".into());
+    e.report = Report::Unreadable("not XML".into());
     let mut i = inputs(&sel, &e, false);
     i.streamed = &streamed;
     let v = judge(&i);

@@ -1,4 +1,7 @@
 use super::*;
+use crate::contract::{Report, RunEnd};
+use fast_gate_diag::codes::run as code;
+use std::time::Duration;
 
 fn id(s: &str) -> CaseId {
     CaseId(s.to_owned())
@@ -8,26 +11,44 @@ fn r(s: &str, reported: Reported, ms: u64) -> CaseResult {
     CaseResult::new(id(s), reported, Some(Duration::from_millis(ms)))
 }
 
+/// A run step that exited `exit` with `report`, or with none written.
 fn end(exit: i32, report: Option<Vec<CaseResult>>) -> RunEnd {
     RunEnd {
         exit: Some(exit),
         killed: false,
-        report,
+        report: report.map_or(Report::Missing, Report::Read),
         crashed: false,
-        unreadable: None,
+        no_cases: false,
     }
+}
+
+/// What a case-grain run hands the judge, in the shape these tests name it.
+struct Inputs<'a> {
+    selected: &'a [CaseId],
+    end: &'a RunEnd,
+    streamed: &'a [CaseResult],
+    over_full: bool,
 }
 
 fn inputs<'a>(selected: &'a [CaseId], end: &'a RunEnd, over_full: bool) -> Inputs<'a> {
     Inputs {
-        target: "t",
         selected,
-        streamed: &[],
         end,
-        wants_report: true,
-        budget: Some(Duration::from_millis(100)),
+        streamed: &[],
         over_full,
     }
+}
+
+fn judge(i: &Inputs<'_>) -> Verdict {
+    let mut e = Evidence::new(
+        "t",
+        Listing::Cases(i.selected.to_vec()),
+        Some(i.end.clone()),
+    );
+    e.streamed = i.streamed.to_vec();
+    e.budget = Some(Duration::from_millis(100));
+    e.over_full = i.over_full;
+    decide(&e)
 }
 
 fn codes(v: &Verdict) -> Vec<&str> {
@@ -105,7 +126,12 @@ fn failures_and_time_outs_fail_and_skipped_selected_cases_are_not_run() {
         ]),
     );
     let v = judge(&inputs(&sel, &e, false));
-    assert_eq!(v.status, TargetStatus::Failed);
+    assert_eq!(
+        v.status,
+        TargetStatus::NotRun,
+        "a case with no result is never only a failure"
+    );
+    assert_eq!(v.cases[0].status, CaseStatus::Failed, "a's failure stands");
     assert_eq!(codes(&v), ["FG6010", "FG6020"]);
     assert_eq!(fast_gate_diag::exit_code(&v.diagnostics), 3, "not run wins");
 }
@@ -124,18 +150,17 @@ fn a_killed_run_keeps_what_finished() {
     let e = RunEnd {
         exit: None,
         killed: true,
-        report: None,
+        report: Report::Missing,
         crashed: false,
-        unreadable: None,
+        no_cases: false,
     };
     let mut i = inputs(&sel, &e, false);
-    i.wants_report = false;
     let streamed = [r("a", Reported::Passed, 5)];
     i.streamed = &streamed;
     let v = judge(&i);
     assert_eq!(v.cases[0].status, CaseStatus::Passed);
     assert_eq!(v.cases[1].status, CaseStatus::NotRun);
-    assert_eq!(codes(&v), ["FG6020", "FG6027"]);
+    assert_eq!(codes(&v), ["FG6021", "FG6020", "FG6027"]);
 }
 
 #[test]
@@ -175,12 +200,12 @@ fn a_whole_command_stopped_at_its_cap_on_a_healthy_machine_is_exit_1() {
     let e = RunEnd {
         exit: None,
         killed: true,
-        report: Some(vec![CaseResult {
+        report: Report::Read(vec![CaseResult {
             whole: true,
             ..r("t", Reported::TimedOut, 300)
         }]),
         crashed: false,
-        unreadable: None,
+        no_cases: false,
     };
     let v = judge(&inputs(&sel, &e, false));
     assert_eq!(v.status, TargetStatus::Failed);
@@ -198,9 +223,9 @@ fn a_kill_with_every_case_passed_is_never_green() {
     let e = RunEnd {
         exit: None,
         killed: true,
-        report: Some(vec![r("a", Reported::Passed, 5)]),
+        report: Report::Read(vec![r("a", Reported::Passed, 5)]),
         crashed: false,
-        unreadable: None,
+        no_cases: false,
     };
     let v = judge(&inputs(&sel, &e, false));
     assert_ne!(v.status, TargetStatus::Passed);
@@ -209,14 +234,23 @@ fn a_kill_with_every_case_passed_is_never_green() {
 
 #[test]
 fn cases_that_ended_before_the_runner_stopped_keep_their_results() {
-    let fault = Diagnostic::error(&code::NO_REPORT, "the report does not parse");
+    let cut = |streamed: &[CaseResult]| {
+        let fault = Diagnostic::error(&code::NO_REPORT, "the report does not parse");
+        let mut e = Evidence::stopped("t", fault);
+        e.streamed = streamed.to_vec();
+        e.budget = Some(Duration::from_secs(1));
+        decide(&e)
+    };
     let streamed = [r("a", Reported::Passed, 5), r("b", Reported::Failed, 5)];
-    let v = cut_short(fault, &streamed, Some(Duration::from_secs(1)), false);
+    let v = cut(&streamed);
     assert_eq!(v.cases.len(), 2);
-    assert_eq!(v.status, TargetStatus::Failed);
-    assert_eq!(v.cases[1].status, CaseStatus::Failed);
-    let fault = Diagnostic::error(&code::NO_REPORT, "the report does not parse");
-    let v = cut_short(fault, &streamed[..1], Some(Duration::from_secs(1)), false);
+    assert_eq!(v.cases[1].status, CaseStatus::Failed, "b's failure stands");
+    assert_eq!(
+        v.status,
+        TargetStatus::NotRun,
+        "but the target could not be judged"
+    );
+    let v = cut(&streamed[..1]);
     assert_eq!(
         v.status,
         TargetStatus::NotRun,
@@ -230,9 +264,9 @@ fn a_case_stopped_at_its_cap_on_an_over_full_machine_is_unjudged() {
     let e = RunEnd {
         exit: Some(100),
         killed: false,
-        report: Some(vec![r("a", Reported::TimedOut, 300)]),
+        report: Report::Read(vec![r("a", Reported::TimedOut, 300)]),
         crashed: false,
-        unreadable: None,
+        no_cases: false,
     };
     let v = judge(&inputs(&sel, &e, true));
     assert_eq!(v.cases[0].status, CaseStatus::Unjudged);
@@ -242,3 +276,4 @@ fn a_case_stopped_at_its_cap_on_an_over_full_machine_is_unjudged() {
 }
 
 mod ends;
+mod table;

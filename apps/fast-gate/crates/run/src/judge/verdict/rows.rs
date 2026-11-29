@@ -1,28 +1,73 @@
 //! The rows a target's cases are judged from, one per selected case, and each case's status.
 
-use super::{CaseStatus, Inputs, Judged, Why};
+use super::{CaseStatus, Judged, Why};
 use crate::case::{CaseId, CaseResult, Reported};
+use crate::contract::Report;
+use crate::judge::evidence::Evidence;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-/// The rows the cases are judged from: the report, or the streamed results when the runner keeps
-/// no report, or, with a fault, when the report it should have written is missing.
-pub(super) fn rows<'a>(i: &Inputs<'a>, diags: &mut Vec<Diagnostic>) -> &'a [CaseResult] {
-    match (&i.end.report, i.wants_report) {
-        (Some(report), _) => report.as_slice(),
-        (None, true) => {
-            let why = match &i.end.unreadable {
-                Some(why) => format!("its report could not be read: {why}"),
-                None => "the runner wrote no report".to_owned(),
-            };
-            diags.push(Diagnostic::error(
-                &code::NO_REPORT,
-                format!("target `{}`: {why}", i.target),
-            ));
-            i.streamed
+/// The rows the cases are judged from: the report, or, with a fault, the streamed results when
+/// the report is missing or could not be read.
+pub(super) fn rows<'a>(e: &'a Evidence, diags: &mut Vec<Diagnostic>) -> &'a [CaseResult] {
+    let Some(end) = &e.end else {
+        return &e.streamed;
+    };
+    let why = match &end.report {
+        Report::Read(rows) => return rows,
+        Report::Missing => "the runner wrote no report".to_owned(),
+        Report::Unreadable(why) => format!("its report could not be read: {why}"),
+    };
+    diags.push(Diagnostic::error(
+        &code::NO_REPORT,
+        format!("target `{}`: {why}", e.target),
+    ));
+    &e.streamed
+}
+
+/// What streamed must agree with the report it is judged beside: a case the stream ended that was
+/// not selected, or that the report gives another outcome, is a contradiction. A case the stream
+/// could not name, whose ID begins with `?`, is left to the report, which names it.
+pub(super) fn stream_agrees(
+    e: &Evidence,
+    rows: &[CaseResult],
+    selected: &[CaseId],
+    by_id: &BTreeMap<&CaseId, &CaseResult>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if std::ptr::eq(rows, e.streamed.as_slice()) {
+        return;
+    }
+    let chosen: BTreeSet<&CaseId> = selected.iter().collect();
+    let mut odd: Vec<&CaseId> = Vec::new();
+    for s in e.streamed.iter().filter(|s| !s.id.0.starts_with('?')) {
+        let agrees = match by_id.get(&s.id) {
+            Some(row) => outcome(row) == outcome(s),
+            None => s.reported == Reported::Skipped || chosen.contains(&s.id),
+        };
+        if !agrees && !odd.contains(&&s.id) {
+            odd.push(&s.id);
         }
-        (None, false) => i.streamed,
+    }
+    if !odd.is_empty() {
+        diags.push(Diagnostic::error(
+            &code::REPORT_DISAGREES,
+            format!(
+                "target `{}`: the stream and the report disagree on {}",
+                e.target,
+                named(&odd)
+            ),
+        ));
+    }
+}
+
+/// A result's outcome as far as passing goes: passed, not passed, or skipped.
+fn outcome(r: &CaseResult) -> u8 {
+    match r.reported {
+        Reported::Passed => 0,
+        Reported::Failed | Reported::TimedOut => 1,
+        Reported::Skipped => 2,
     }
 }
 

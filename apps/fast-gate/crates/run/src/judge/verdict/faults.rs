@@ -2,7 +2,9 @@
 //! runner ended.
 
 use super::rows::failing;
-use super::{CaseStatus, Inputs, Judged, Why};
+use super::{CaseStatus, Judged, Why};
+use crate::contract::Listing;
+use crate::judge::evidence::Evidence;
 use fast_gate_diag::{Code, Diagnostic, codes::run as code};
 
 /// One kind of case that did not pass: its status, the reasons that count (any when empty), and
@@ -70,33 +72,63 @@ pub(super) fn count_faults(t: &str, cases: &[Judged], diags: &mut Vec<Diagnostic
     }
 }
 
-/// The faults in how the runner ended. Only a whole command stopped at its own cap has the kill
-/// as its result; any other kill cut work short that its report may not hold, even when a case
-/// had timed out before it. The runner's exit is read against what the cases reported, not how
-/// they were judged, because a case over its budget still passed as far as the runner knows: a
-/// runner that failed while no case it reported failed did not end the way its report says.
-pub(super) fn end_faults(i: &Inputs<'_>, cases: &[Judged], diags: &mut Vec<Diagnostic>) {
-    let t = i.target;
+/// The faults in how the run step ended, read against what the selection claims. Only a whole
+/// command stopped at its own cap has the kill as its result; any other kill cut work short that
+/// its report may not hold, even when a case had timed out before it. With cases, the exit is read
+/// against what they reported, not how they were judged, because a case over its budget still
+/// passed as far as the runner knows: a runner that failed while no case failed, or exited 0
+/// while one did, did not end the way its report says. A miss or a failed build ran no case, so
+/// only a clean end, or the runner's own exit for no case, agrees with it.
+pub(super) fn end_faults(e: &Evidence, cases: &[Judged], diags: &mut Vec<Diagnostic>) {
+    let t = &e.target;
+    let Some(end) = &e.end else {
+        if matches!(e.selection, Listing::Cases(_)) {
+            diags.push(Diagnostic::error(
+                &code::CANNOT_START,
+                format!("target `{t}`: its run step never started"),
+            ));
+        }
+        return;
+    };
     let own_cap = matches!(cases, [c] if c.result.whole && c.why == Some(Why::TimedOut));
-    if i.end.killed && !own_cap {
+    if end.killed && !own_cap {
         diags.push(Diagnostic::error(
             &code::INTERRUPTED,
             format!("target `{t}`: its process tree was killed at its time cap"),
         ));
     }
-    let how = i.end.exit.map_or("was killed by a signal".to_owned(), |c| {
+    let how = end.exit.map_or("was killed by a signal".to_owned(), |c| {
         format!("exited {c}")
     });
-    let none_failed = !cases.iter().any(|c| failing(&c.result));
-    if i.end.crashed {
-        diags.push(Diagnostic::error(
+    let disagrees = |why: &str| {
+        Diagnostic::error(
             &code::EXIT_DISAGREES,
-            format!("target `{t}`: the runner {how}, which is no test result"),
-        ));
-    } else if none_failed && i.end.exit != Some(0) && !i.end.killed {
-        diags.push(Diagnostic::error(
-            &code::EXIT_DISAGREES,
-            format!("target `{t}`: the runner {how}, but it reported no failed case"),
-        ));
+            format!("target `{t}`: the runner {how}, {why}"),
+        )
+    };
+    if end.crashed {
+        diags.push(disagrees("which is no test result"));
+        return;
+    }
+    if end.killed {
+        return;
+    }
+    let any_failed = cases.iter().any(|c| failing(&c.result));
+    match &e.selection {
+        Listing::Cases(selected) => {
+            if end.no_cases && !selected.is_empty() {
+                diags.push(disagrees(
+                    "its exit for a run of no case, though cases were selected",
+                ));
+            } else if !any_failed && end.exit != Some(0) && !end.no_cases {
+                diags.push(disagrees("but it reported no failed case"));
+            } else if any_failed && end.exit == Some(0) {
+                diags.push(disagrees("but it reported a failed case"));
+            }
+        }
+        Listing::Missed(_) if end.exit != Some(0) && !end.no_cases => {
+            diags.push(disagrees("though the filter took no case"));
+        }
+        _ => {}
     }
 }

@@ -2,8 +2,8 @@
 //! runs in, the reconciling of results with what was selected, and the budget each case is judged on.
 //!
 //! [`session::run`] runs a list of targets. Each target goes through [`driver::drive`], which takes
-//! any [`contract::Runner`]; [`verdict::judge`] turns what the runner reported into one status per
-//! case and per target.
+//! any [`contract::Runner`] and gathers its evidence; [`verdict::decide`], the one place a verdict
+//! is decided, turns that evidence into one status per case and per target.
 
 pub mod case;
 pub mod command;

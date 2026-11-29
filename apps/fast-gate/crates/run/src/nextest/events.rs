@@ -55,9 +55,13 @@ pub struct Stream {
     seen: BTreeSet<CaseId>,
     /// A case ended under a prefix that did not name one program.
     unresolved: bool,
-    /// Cases that started and have not ended, by event name. nextest does not announce every
-    /// case's start, but one it announced and never ended leaves the stream in doubt.
-    running: BTreeSet<String>,
+    /// Cases that started and have not ended, by event name, each with how many starts are
+    /// open: two programs that share a prefix start cases of one event name. nextest does not
+    /// announce every case's start, but one it announced and never ended leaves the stream in
+    /// doubt.
+    running: BTreeMap<String, usize>,
+    /// Test events that could not be read: no name, or a name with no test program.
+    malformed: Vec<String>,
 }
 
 impl Stream {
@@ -78,14 +82,50 @@ impl Stream {
     }
 
     /// The cases the run selected, when the stream shows no gap: some suite started, each one
-    /// ended, each named a test program of a known kind, and every case that started ended. `None` leaves the caller to list the
-    /// cases. Whether nextest ran every selected case is the caller's to judge from its exit.
+    /// ended, each named a test program of a known kind, every case that started ended, and every
+    /// test event could be read. `None` leaves the caller to list the cases. Whether nextest ran every selected case is the caller's to judge from its exit.
     pub fn inventory(&self) -> Option<Vec<CaseId>> {
         let whole = !self.suites.is_empty()
             && !self.unresolved
             && self.running.is_empty()
+            && self.malformed.is_empty()
             && self.suites.values().all(|s| !s.open && s.id().is_some());
         whole.then(|| self.cases.clone())
+    }
+
+    /// What leaves the stream in doubt whatever nextest's exit says: a case that started and
+    /// never ended, and a test event that could not be read. Each is a fault, exit 3, because a
+    /// case nobody saw end may be missing from the list and the report alike.
+    pub fn doubts(&self, target: &str) -> Vec<fast_gate_diag::Diagnostic> {
+        use fast_gate_diag::{Diagnostic, codes::run as code};
+        let mut out = Vec::new();
+        if !self.running.is_empty() {
+            let names: Vec<String> = self
+                .running
+                .keys()
+                .take(5)
+                .map(|n| format!("`{n}`"))
+                .collect();
+            out.push(Diagnostic::error(
+                &code::REPORT_DISAGREES,
+                format!(
+                    "target `{target}`: {} case(s) started and never ended: {}",
+                    self.running.values().sum::<usize>(),
+                    names.join(", ")
+                ),
+            ));
+        }
+        if !self.malformed.is_empty() {
+            out.push(Diagnostic::error(
+                &code::REPORT_DISAGREES,
+                format!(
+                    "target `{target}`: {} test event(s) could not be read, the first: {}",
+                    self.malformed.len(),
+                    self.malformed[0]
+                ),
+            ));
+        }
+        out
     }
 
     /// Whether the stream showed case `id` end.
@@ -118,26 +158,33 @@ impl Stream {
     }
 
     fn test(&mut self, v: &Value) -> Line {
-        let name = v.get("name").and_then(Value::as_str);
-        let reported = match v.get("event").and_then(Value::as_str) {
+        let event = v.get("event").and_then(Value::as_str);
+        let Some(name) = v.get("name").and_then(Value::as_str) else {
+            self.malformed
+                .push(format!("a test event with no name: {}", short(v)));
+            return Line::Event;
+        };
+        let reported = match event {
             Some("ok") => Reported::Passed,
             Some("failed") => Reported::Failed,
             Some("ignored") => Reported::Skipped,
             Some("started") => {
-                self.running.extend(name.map(str::to_owned));
+                *self.running.entry(name.to_owned()).or_default() += 1;
                 return Line::Event;
             }
+            // Other events, such as libtest's warning that a case runs long, end nothing.
             _ => return Line::Event,
         };
-        if let Some(n) = name {
-            self.running.remove(n);
+        if let Some(open) = self.running.get_mut(name) {
+            *open -= 1;
+            if *open == 0 {
+                self.running.remove(name);
+            }
         }
-        let Some((prefix, test)) = v
-            .get("name")
-            .and_then(Value::as_str)
-            .and_then(|n| n.split_once('$'))
-        else {
-            return Line::Other;
+        let Some((prefix, test)) = name.split_once('$') else {
+            self.malformed
+                .push(format!("`{name}` names no test program"));
+            return Line::Event;
         };
         // A case whose program is unknown gets an ID no real case has, `?` and the prefix, because
         // no crate name holds `?`: it shows as progress but never stands for a selected case.
@@ -160,6 +207,15 @@ impl Stream {
             r.output = out.to_owned();
         }
         Line::Case(r)
+    }
+}
+
+/// An event as text, cut short, for a fault that names it.
+fn short(v: &Value) -> String {
+    let text = v.to_string();
+    match text.char_indices().nth(200) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text,
     }
 }
 
@@ -301,5 +357,46 @@ mod start_tests {
             None,
             "b started and never ended, so a list must say what ran"
         );
+    }
+}
+
+#[cfg(test)]
+mod doubt_tests {
+    use super::*;
+
+    const SUITE_START: &str = r#"{"type":"suite","event":"started","test_count":2,"nextest":{"crate":"p","test_binary":"p","kind":"lib"}}"#;
+    const SUITE_OK: &str =
+        r#"{"type":"suite","event":"ok","nextest":{"crate":"p","test_binary":"p","kind":"lib"}}"#;
+
+    fn read(lines: &[&str]) -> Stream {
+        let mut s = Stream::default();
+        for l in lines {
+            s.read(l);
+        }
+        s
+    }
+
+    #[test]
+    fn a_start_with_no_name_leaves_the_stream_in_doubt() {
+        let s = read(&[
+            SUITE_START,
+            r#"{"type":"test","event":"started"}"#,
+            r#"{"type":"test","event":"ok","name":"p::p$tests::a","exec_time":0.003}"#,
+            SUITE_OK,
+        ]);
+        assert_eq!(s.inventory(), None, "a case nobody can name may be missing");
+    }
+
+    #[test]
+    fn two_starts_of_one_name_need_two_ends() {
+        // A library and a binary that share a prefix start cases of one event name.
+        let s = read(&[
+            SUITE_START,
+            r#"{"type":"test","event":"started","name":"p::p$tests::a"}"#,
+            r#"{"type":"test","event":"started","name":"p::p$tests::a"}"#,
+            r#"{"type":"test","event":"ok","name":"p::p$tests::a","exec_time":0.003}"#,
+            SUITE_OK,
+        ]);
+        assert_eq!(s.inventory(), None, "one of the two never ended");
     }
 }

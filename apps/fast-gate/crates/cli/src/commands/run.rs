@@ -3,7 +3,7 @@
 
 use super::load_args::{self, BUDGET_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args};
 use crate::frame::spec::EnvVar;
-use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use crate::runview::output::{self, Shown};
 use crate::runview::progress::Progress;
 use crate::runview::{self, Picked, record};
@@ -169,7 +169,20 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         quiet,
         rerun: &rerun_of(m),
     };
-    Ok(output::outcome(&shown).field("root", &loaded.root).diagnostics(diags))
+    Ok(output::outcome(&shown)
+        .field("root", &loaded.root)
+        .diagnostics(diags)
+        .exit(worst(&report)))
+}
+
+/// The run's exit from its targets alone, the worst of them, which the diagnostics can only raise.
+fn worst(report: &Report) -> Exit {
+    match session::exit_of(&report.targets) {
+        0 => Exit::Passed,
+        1 => Exit::Failed,
+        2 => Exit::Usage,
+        _ => Exit::CouldNotRun,
+    }
 }
 
 /// What a run that has started holds.

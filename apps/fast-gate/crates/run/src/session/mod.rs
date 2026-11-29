@@ -50,6 +50,8 @@ pub struct TargetReport {
     /// Cases the runner reported as skipped.
     pub skipped: usize,
     pub diagnostics: Vec<Diagnostic>,
+    /// The filter matched none of the target's cases and nothing else went wrong.
+    pub filter_missed: bool,
     pub tool: Option<String>,
     /// The runner can run one chosen case, so a failure's rerun names it; else a rerun runs the
     /// whole target.
@@ -59,6 +61,28 @@ pub struct TargetReport {
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
     pub log: PathBuf,
+}
+
+impl TargetReport {
+    /// The target's exit: the worst of its diagnostics, and never below what its status says, so
+    /// a status that could not pass never reads as a pass.
+    pub fn exit(&self) -> u8 {
+        let said = fast_gate_diag::exit_code(&self.diagnostics);
+        let floor = match self.status {
+            TargetStatus::Passed => 0,
+            TargetStatus::NoTests if self.filter_missed => 0,
+            TargetStatus::Failed | TargetStatus::NoTests => 1,
+            TargetStatus::NotRun if said >= 2 => 0,
+            TargetStatus::NotRun => 3,
+        };
+        said.max(floor)
+    }
+}
+
+/// The exit of a run: the worst of its targets', so a passing target never excuses another's
+/// fault: 3 when any could not run, else 1 when any failed, else 0.
+pub fn exit_of(targets: &[TargetReport]) -> u8 {
+    targets.iter().map(TargetReport::exit).max().unwrap_or(0)
 }
 
 /// One step's result.
@@ -227,25 +251,14 @@ fn each_target(
 }
 
 /// With a filter over several targets, the case may live in only some of them: a target the
-/// filter misses, with no other fault, then has no tests, with a warning, and the miss is an error
-/// only when the filter matched no case in any target.
+/// filter missed with nothing else wrong then has no tests, with a warning, and the miss is an
+/// error only when the filter matched no case in any target. Only the judge's own finding of a
+/// clean miss is spared; any other fault beside a miss stands.
 fn spare_filter_misses(targets: &mut [TargetReport]) {
-    // Only a target whose one fault is the miss: a runner fault beside it must stand.
-    let missed = |t: &TargetReport| {
-        let errors: Vec<_> = t
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == fast_gate_diag::Severity::Error)
-            .collect();
-        !errors.is_empty()
-            && errors
-                .iter()
-                .all(|d| d.code.id == code::FILTER_MATCHES_NOTHING.id)
-    };
-    if targets.iter().all(missed) {
+    if targets.iter().all(|t| t.filter_missed) {
         return;
     }
-    for t in targets.iter_mut().filter(|t| missed(t)) {
+    for t in targets.iter_mut().filter(|t| t.filter_missed) {
         t.status = TargetStatus::NoTests;
         for d in &mut t.diagnostics {
             if d.code.id == code::FILTER_MATCHES_NOTHING.id {
@@ -255,17 +268,16 @@ fn spare_filter_misses(targets: &mut [TargetReport]) {
     }
 }
 
-/// The diagnostic of a target whose fault stopped it, with no cases.
+/// The report of a target whose fault stopped it before anything of it ran, judged like any other.
 fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
+    let v = crate::verdict::decide(&crate::judge::evidence::Evidence::stopped(name, d));
     TargetReport {
         name: name.to_owned(),
-        status: match d.code.exit {
-            fast_gate_diag::ExitClass::Failed => TargetStatus::Failed,
-            _ => TargetStatus::NotRun,
-        },
-        cases: Vec::new(),
-        skipped: 0,
-        diagnostics: vec![d],
+        status: v.status,
+        cases: v.cases,
+        skipped: v.skipped,
+        diagnostics: v.diagnostics,
+        filter_missed: v.filter_missed,
         tool: None,
         filterable: false,
         wall: Duration::ZERO,
@@ -276,27 +288,4 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
 }
 
 #[cfg(test)]
-mod spare_tests {
-    use super::*;
-
-    #[test]
-    fn a_miss_beside_a_runner_fault_is_never_excused_by_another_targets_match() {
-        let miss = || Diagnostic::error(&code::FILTER_MATCHES_NOTHING, "missed");
-        let mut killed = faulted("k", PathBuf::from("k.log"), miss());
-        killed
-            .diagnostics
-            .push(Diagnostic::error(&code::INTERRUPTED, "killed"));
-        let plain = faulted("m", PathBuf::from("m.log"), miss());
-        let mut peer = faulted("p", PathBuf::from("p.log"), miss());
-        peer.diagnostics.clear();
-        peer.status = TargetStatus::Passed;
-        let mut targets = vec![killed, plain, peer];
-        spare_filter_misses(&mut targets);
-        assert_eq!(targets[0].status, TargetStatus::NotRun, "the kill stands");
-        assert_eq!(
-            targets[1].status,
-            TargetStatus::NoTests,
-            "a plain miss is spared"
-        );
-    }
-}
+mod spare_tests;

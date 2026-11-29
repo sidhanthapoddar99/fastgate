@@ -55,6 +55,21 @@ pub struct Launcher {
     forced: AtomicBool,
     /// How many children this launcher has started, which names each one's guard marker.
     starts: AtomicU32,
+    /// What went wrong while the target's children ran that their ends do not show, such as a
+    /// child not seen inside its guard or a log line that could not be written.
+    faults: Mutex<Vec<Diagnostic>>,
+    /// A log write failed, so the log the output points at is not whole.
+    log_failed: AtomicBool,
+}
+
+/// What a launcher saw once the target's last child ended.
+#[derive(Debug)]
+pub struct Finished {
+    /// The slice's peak memory, when a cgroup measured it.
+    pub peak_bytes: Option<u64>,
+    pub retire: Retire,
+    /// Every fault the launcher met, in order.
+    pub faults: Vec<Diagnostic>,
 }
 
 /// How one child ended.
@@ -93,6 +108,8 @@ impl Launcher {
             grace: GRACE,
             forced: AtomicBool::new(false),
             starts: AtomicU32::new(0),
+            faults: Mutex::new(Vec::new()),
+            log_failed: AtomicBool::new(false),
         })
     }
 
@@ -100,10 +117,31 @@ impl Launcher {
         &self.log_path
     }
 
-    /// Writes one line to the log, with secrets hidden.
+    /// Writes one line to the log, with secrets hidden. A line that cannot be written is a fault
+    /// of the target, once, because the output points at a log that would not hold it.
     pub fn note(&self, line: &str) {
-        if let Ok(mut f) = self.log.lock() {
-            let _ = writeln!(f, "{}", self.redactor.apply(line));
+        let written = match self.log.lock() {
+            Ok(mut f) => writeln!(f, "{}", self.redactor.apply(line)).map_err(|e| e.to_string()),
+            Err(_) => Err("the log's lock was poisoned".to_owned()),
+        };
+        if let Err(why) = written
+            && !self.log_failed.swap(true, Ordering::SeqCst)
+        {
+            self.fault(Diagnostic::error(
+                &code::CANNOT_START,
+                format!(
+                    "the log {} could not be written, so it is not whole: {why}",
+                    self.log_path.display()
+                ),
+            ));
+        }
+    }
+
+    /// Records a fault the target's verdict must weigh.
+    pub fn fault(&self, d: Diagnostic) {
+        match self.faults.lock() {
+            Ok(mut f) => f.push(d),
+            Err(poisoned) => poisoned.into_inner().push(d),
         }
     }
 
@@ -166,7 +204,9 @@ impl Launcher {
                 "processes the child left behind held its output past the grace, and were killed",
             );
         }
-        self.guard_started(marker)?;
+        if let Err(d) = self.guard_started(marker) {
+            self.fault(*d);
+        }
         let ended = Ended {
             exit: drained.status.and_then(|s| s.code()),
             killed: drained.capped,
@@ -180,11 +220,11 @@ impl Launcher {
         Ok(ended)
     }
 
-    /// The slice's peak memory and how the tree ended, after the target's last child. Processes
-    /// still running get the grace, then are killed.
-    pub fn finish(&self) -> (Option<u64>, Retire) {
+    /// The slice's peak memory, how the tree ended, and every fault met, after the target's last
+    /// child. Processes still running get the grace, then are killed.
+    pub fn finish(&self) -> Finished {
         let forced = self.forced.load(Ordering::Relaxed);
-        let (peak, retire) = match self.slice.lock().as_deref() {
+        let (peak_bytes, retire) = match self.slice.lock().as_deref() {
             Ok(Some(slice)) => (slice.peak_bytes(), retire::slice(slice, self.grace)),
             Ok(None) => (None, retire::tree(self.grace)),
             Err(_) => (None, Retire::Unknown),
@@ -193,7 +233,15 @@ impl Launcher {
             Retire::Clean if forced => Retire::Killed,
             r => r,
         };
-        (peak, retire)
+        let faults = match self.faults.lock() {
+            Ok(mut f) => std::mem::take(&mut *f),
+            Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+        };
+        Finished {
+            peak_bytes,
+            retire,
+            faults,
+        }
     }
 
     /// With a slice, the child's check must have left its marker: it saw itself under the

@@ -136,6 +136,7 @@ fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
         cases: vec![c.clone()],
         skipped: 0,
         diagnostics: Vec::new(),
+        filter_missed: false,
         tool: None,
         filterable: true,
         wall: std::time::Duration::ZERO,
