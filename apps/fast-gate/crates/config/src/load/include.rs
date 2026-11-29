@@ -30,8 +30,15 @@ pub fn resolve(
     for g in globs {
         match matches(root, g) {
             Ok((paths, links)) => {
-                warnings.extend(links.iter().map(|l| skipped_link(root, g, l)));
-                found_or_warn(paths, g, &mut found, &mut warnings);
+                // A skipped link already says why a glob may have matched nothing.
+                if links.is_empty() {
+                    found_or_warn(paths, g, &mut found, &mut warnings);
+                } else {
+                    warnings.extend(links.iter().map(|l| skipped_link(root, g, l)));
+                    paths.into_iter().for_each(|p| {
+                        found.entry(p).or_insert(g);
+                    });
+                }
             }
             Err(e) => errors.push(e),
         }
@@ -114,8 +121,8 @@ fn real(path: &Path) -> Result<PathBuf, Diagnostic> {
     })
 }
 
-/// The files one glob matches. A glob with no wildcard must match its file.
-/// The files one glob matches, and the symlinked folders its walk did not enter.
+/// The files one glob matches, and the symlinked folders it did not enter. A glob with no
+/// wildcard must match its file.
 fn matches(root: &Path, g: &Sourced<String>) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Diagnostic> {
     let bad = |why: String| g.diagnostic(&codes::config::BAD_INCLUDE, why);
     if let Some(why) = outside_root(&g.value) {
@@ -139,6 +146,9 @@ fn matches(root: &Path, g: &Sourced<String>) -> Result<(Vec<PathBuf>, Vec<PathBu
             Err(e) => Err(bad(format!("`{}` could not be read: {e}", g.value))),
         };
     }
+    if let Some(link) = linked_folder(root, &parts[..literal]) {
+        return Ok((Vec::new(), vec![link]));
+    }
     let base = root.join(parts[..literal].join("/"));
     let depth = if parts[literal..].contains(&"**") {
         usize::MAX
@@ -150,6 +160,20 @@ fn matches(root: &Path, g: &Sourced<String>) -> Result<(Vec<PathBuf>, Vec<PathBu
         .map_err(|(path, e)| bad(format!("{} could not be read: {e}", path.display())))?;
     out.retain(|p| p.strip_prefix(root).is_ok_and(|rel| matcher.is_match(rel)));
     Ok((out, links))
+}
+
+/// The first of a glob's fixed folders that is a link to a folder. A glob enters no linked
+/// folder, whether the link is a fixed part of it or one its walk meets.
+fn linked_folder(root: &Path, fixed: &[&str]) -> Option<PathBuf> {
+    let mut path = root.to_path_buf();
+    for part in fixed {
+        path.push(part);
+        let is_link = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
+        if is_link && path.is_dir() {
+            return Some(path);
+        }
+    }
+    None
 }
 
 fn is_glob(part: &str) -> bool {

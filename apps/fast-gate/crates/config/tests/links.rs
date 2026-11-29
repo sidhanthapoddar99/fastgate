@@ -68,4 +68,15 @@ fn an_include_glob_does_not_enter_a_linked_folder_and_says_so() {
     assert!(w[0].cause.contains("parts/link"), "{}", w[0].cause);
     let loc = w[0].location.as_ref().expect("placed at the glob");
     assert_eq!(loc.key.as_deref(), Some("project.include[0]"));
+
+    // The same link as a fixed folder of the glob is not entered either.
+    std::fs::write(
+        s.project.path().join("fast-gate.toml"),
+        format!("[project]\ninclude = [\"parts/link/*.toml\"]\n{TARGET}"),
+    )
+    .expect("write");
+    let l = s.load(&[], &[]).expect("loads");
+    assert_eq!(l.config.tier, fast_gate_select::Tier::Fast, "not merged");
+    let w: Vec<_> = l.warnings.iter().map(|w| w.code.id).collect();
+    assert_eq!(w, ["FG2025"], "{:?}", l.warnings);
 }
