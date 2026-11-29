@@ -215,6 +215,10 @@ fn per_project(leases: &[Live]) -> BTreeMap<&str, usize> {
     running
 }
 
+fn nested_claim(ticket: &Ticket) -> bool {
+    ticket.parent.is_some() && ticket.ask.claims_only()
+}
+
 /// The plan for these waiters on this machine now.
 pub fn plan(
     budget: &Budget,
@@ -233,14 +237,11 @@ pub fn plan(
     let mut kept: Vec<_> = leases.iter().filter_map(|l| l.lease.kept).collect();
     let mut claims: BTreeMap<Registration, Vec<Ask>> = BTreeMap::new();
     let spent = spent_under(leases, waiters);
-    let deferred = walk::parent_blockers(budget, machine, leases, waiters, &room, &spent);
     let mut walk = Walk {
         room,
         ahead: None,
         spent,
         claims: walk::claims(waiters),
-        reserved_slots: Vec::new(),
-        deferred,
     };
     let (mut entries, mut held) = (Vec::new(), Vec::new());
     let mut place = 0;

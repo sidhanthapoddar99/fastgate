@@ -1,5 +1,7 @@
 //! The order waiting runs are considered in.
 //!
+//! Nested claims go first, because their parents already hold grants. Then:
+//!
 //! 1. A run that has waited past the starvation bound goes first, oldest first.
 //! 2. Then a landing gate, then everything else.
 //! 3. Within a priority, the edit loop (one test or a filter) before a suite.
@@ -15,6 +17,7 @@ use std::collections::BTreeMap;
 /// One waiter's place in the order.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
+    independent: bool,
     /// False for a starved run, so it sorts first.
     fresh: bool,
     starved_at: (u64, u64),
@@ -45,6 +48,7 @@ pub fn order(
             let (sequence, time, _) = t.arrival();
             let arrival = (sequence, time);
             let key = Key {
+                independent: !super::nested_claim(t),
                 fresh: !starved,
                 starved_at: if starved { arrival } else { (0, 0) },
                 priority: t.who.priority,

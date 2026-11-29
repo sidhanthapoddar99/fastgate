@@ -385,7 +385,7 @@ fn a_waiting_outside_claim_cannot_take_the_lock_its_parent_needs() {
 }
 
 #[test]
-fn a_third_runs_live_lock_preserves_the_order_of_nested_claims() {
+fn a_nested_claim_waits_for_an_actual_holder_even_when_another_child_can_run() {
     let m = machine();
     let mut a = ticket("a", "p", Class::Suite, (1, 1), 1, 0);
     a.ask.locks.insert("y".into(), LockMode::Exclusive);
@@ -402,9 +402,56 @@ fn a_third_runs_live_lock_preserves_the_order_of_nested_claims() {
     let leases = [live(a, 1), live(b, 1), live(holder, 1)];
     let p = plan(&budget(&m), &m, &leases, &waiting, 3);
     assert!(
-        matches!(reason(&p, "later"), Reason::BehindLock { .. }),
+        matches!(reason(&p, "earlier"), Reason::Lock { .. }),
         "{p:?}"
     );
+    assert_eq!(granted(&p), vec![("later".into(), 0)], "{p:?}");
     let p = plan(&budget(&m), &m, &leases[..2], &waiting, 4);
     assert_eq!(granted(&p), vec![("earlier".into(), 0)], "{p:?}");
+}
+
+#[test]
+fn children_of_two_shared_holders_can_pass_an_outside_exclusive_waiter() {
+    let m = machine();
+    let mut first = ticket("first", "p", Class::Suite, (1, 1), 1, 0);
+    let mut second = ticket("second", "q", Class::Suite, (1, 1), 1, 0);
+    for parent in [&mut first, &mut second] {
+        parent.ask.locks.insert("x".into(), LockMode::Shared);
+    }
+    let mut outside = ticket("outside", "r", Class::Suite, (1, 1), 1, 1);
+    outside.ask.locks.insert("x".into(), LockMode::Exclusive);
+    outside.ask.locks.insert("y".into(), LockMode::Exclusive);
+    let mut left = ticket("left", "p", Class::Suite, (0, 0), 0, 2);
+    let mut right = ticket("right", "q", Class::Suite, (0, 0), 0, 3);
+    for (child, parent) in [(&mut left, &first), (&mut right, &second)] {
+        child.parent = Some(parent.registration());
+        child.ask.locks.insert("y".into(), LockMode::Shared);
+    }
+    let children = [waiter(left, 0), waiter(right, 0)];
+    let mut leases = vec![live(first, 1), live(second, 1)];
+    let mut waiting = vec![waiter(outside, 0)];
+    waiting.extend(children);
+    let p = plan(&budget(&m), &m, &leases, &waiting, 4);
+    assert_eq!(
+        granted(&p),
+        vec![("left".into(), 0), ("right".into(), 0)],
+        "{p:?}"
+    );
+
+    // An outside waiter that could otherwise take Y also cannot project a grant ahead
+    // of children already in granted runs.
+    waiting[0].ticket.ask.locks.remove("x");
+    let p = plan(&budget(&m), &m, &leases, &waiting, 4);
+    assert_eq!(
+        granted(&p),
+        vec![("left".into(), 0), ("right".into(), 0)],
+        "{p:?}"
+    );
+
+    // The same outside request, once granted, holds its lock against both children.
+    leases.push(live(waiting.remove(0).ticket, 1));
+    let p = plan(&budget(&m), &m, &leases, &waiting, 4);
+    for name in ["left", "right"] {
+        assert!(matches!(reason(&p, name), Reason::Lock { .. }), "{p:?}");
+    }
 }

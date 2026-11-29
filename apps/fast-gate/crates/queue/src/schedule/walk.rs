@@ -3,10 +3,8 @@
 
 use super::room::Room;
 use super::{Live, Reason, Verdict, Waiter};
-use crate::machine::Machine;
-use crate::model::{Budget, LockMode, Priority, Registration, RunId, Ticket};
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use crate::model::{Budget, LockMode, Priority, RunId, Ticket};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// For each cgroup a waiter names, what the running leases under it count against its limit.
@@ -30,91 +28,6 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
     spent
 }
 
-/// Find reservations that wait on a particular live parent. Relax only that parent's grants
-/// when testing the dependency. A block imposed by a third run does not reorder their claims.
-pub(super) fn parent_blockers(
-    budget: &Budget,
-    machine: &Machine,
-    leases: &[Live],
-    waiters: &[Waiter],
-    live: &Room,
-    spent: &BTreeMap<PathBuf, u64>,
-) -> BTreeMap<Registration, BTreeSet<RunId>> {
-    let parents: BTreeSet<_> = waiters
-        .iter()
-        .filter_map(|w| w.ticket.parent.clone())
-        .collect();
-    if parents.is_empty() {
-        return BTreeMap::new();
-    }
-    let kept: Vec<_> = leases.iter().filter_map(|l| l.lease.kept).collect();
-    let blocked: Vec<_> = waiters
-        .iter()
-        .filter(|w| {
-            w.held.is_none() && (!w.ticket.ask.slots.is_empty() || !w.ticket.ask.locks.is_empty())
-        })
-        .filter_map(|w| {
-            let policy = w.ticket.policy.map_or(*budget, |p| p.budget(machine));
-            live_block(live, spent, w, policy.strictest(&kept)).map(|reason| (w, policy, reason))
-        })
-        .collect();
-    parents
-        .into_iter()
-        .map(|parent| {
-            let waiting = waits_on_parent(&parent, budget, machine, leases, waiters, &blocked);
-            (parent, waiting)
-        })
-        .collect()
-}
-
-fn waits_on_parent(
-    parent: &Registration,
-    budget: &Budget,
-    machine: &Machine,
-    leases: &[Live],
-    waiters: &[Waiter],
-    blocked: &[(&Waiter, Budget, Reason)],
-) -> BTreeSet<RunId> {
-    let mut host = machine.clone();
-    let mut remaining = Vec::new();
-    for live in leases {
-        let ticket = &live.lease.ticket;
-        if &ticket.registration() == parent || ticket.parent.as_ref() == Some(parent) {
-            // This CPU is no longer in the hypothetical ledger, but was never outside work.
-            host.busy_threads -= live.cpu_threads.unwrap_or(0.0);
-        } else {
-            remaining.push(live.clone());
-        }
-    }
-    if remaining.len() == leases.len() {
-        return BTreeSet::new();
-    }
-    let room = Room::new(budget, &host, &remaining);
-    let spent = spent_under(&remaining, waiters);
-    let kept: Vec<_> = remaining.iter().filter_map(|l| l.lease.kept).collect();
-    blocked
-        .iter()
-        .filter(|(w, policy, before)| {
-            w.ticket.parent.as_ref() != Some(parent)
-                && live_block(&room, &spent, w, policy.strictest(&kept)).as_ref() != Some(before)
-        })
-        .map(|(w, ..)| w.ticket.run.clone())
-        .collect()
-}
-
-fn live_block(
-    room: &Room,
-    spent: &BTreeMap<PathBuf, u64>,
-    w: &Waiter,
-    budget: Budget,
-) -> Option<Reason> {
-    let mut room = room.clone();
-    room.set_budget(budget);
-    room.alone_blocks(&w.ticket)
-        .or_else(|| bounds(w, spent).err())
-        .or_else(|| room.fits_before_sharing(&w.ticket).err())
-}
-
 /// The state of one pass over the order.
 pub(super) struct Walk {
     pub room: Room,
@@ -125,10 +38,6 @@ pub(super) struct Walk {
     pub spent: BTreeMap<PathBuf, u64>,
     /// Each lock the waiters ask for, with when each asked, its run and its mode.
     pub claims: BTreeMap<String, Vec<Claim>>,
-    /// Slots promised by this pass to waiters that did not receive a grant.
-    pub reserved_slots: Vec<Ticket>,
-    /// For each parent, the waiters whose first admission blocker is caused by its live grants.
-    pub deferred: BTreeMap<Registration, BTreeSet<RunId>>,
 }
 
 /// The run the lane passes, and the slots and locks it asks for, which no run passing it takes.
@@ -151,7 +60,6 @@ pub(super) struct Claim {
     arrival: (u64, u64),
     run: RunId,
     mode: LockMode,
-    parent: Option<Registration>,
 }
 
 /// Each lock the unheld waiters ask for, with when each asked, its run and its mode.
@@ -167,7 +75,6 @@ pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<Claim>> {
                 arrival: lock_arrival(t),
                 run: t.run.clone(),
                 mode: *mode,
-                parent: t.parent.clone(),
             });
         }
     }
@@ -194,7 +101,9 @@ impl Walk {
                 }
             }
             Err(reason) => {
-                self.waits(t, starved, &reason);
+                if !super::nested_claim(t) {
+                    self.waits(t, starved, &reason);
+                }
                 Verdict::Waits { reason, place }
             }
         }
@@ -214,7 +123,7 @@ impl Walk {
                 Reason::BehindLock { .. } | Reason::BehindAlone { .. }
             )
         {
-            self.reserved_slots.push(t.clone());
+            self.room.hold_slots(t);
         }
     }
 
@@ -223,7 +132,7 @@ impl Walk {
         ((starved || landing)
             && self.ahead.is_none()
             && shared(reason)
-            && self.room_for(t).could_start_freed(t))
+            && self.room.could_start_freed(t))
         .then(|| Ahead {
             run: t.run.clone(),
             landing: landing && !starved,
@@ -236,11 +145,10 @@ impl Walk {
     /// lane. In that case recompute the split with those peers removed before committing it.
     pub(super) fn share_edit_lane(&mut self, w: &Waiter, starved: bool, edits: &[&Ticket]) {
         let t = &w.ticket;
-        let room = self.room_for(t);
         let compatible: Vec<_> = edits
             .iter()
             .copied()
-            .filter(|peer| peer.run == t.run || can_share_claims(&room, t, peer))
+            .filter(|peer| peer.run == t.run || can_share_claims(&self.room, t, peer))
             .collect();
         self.room.set_edit_waiting(compatible.iter().copied());
         if t.who.class == crate::model::Class::Edit
@@ -257,13 +165,14 @@ impl Walk {
 
     fn check(&self, w: &Waiter) -> Result<u32, Reason> {
         let t = &w.ticket;
+        // The nested pass sees live grants and the claims granted earlier in that pass.
+        // An outside waiter owns nothing until the parent and its children can finish.
+        if super::nested_claim(t) {
+            return self.room.fits(t);
+        }
         bounds(w, &self.spent)?;
         self.lock_order(t)?;
-        let room = self.room_for(t);
-        let threads = room.fits(t)?;
-        if t.parent.is_some() && t.ask.claims_only() {
-            return Ok(threads);
-        }
+        let threads = self.room.fits(t)?;
         let Some(ahead) = &self.ahead else {
             return Ok(threads);
         };
@@ -275,7 +184,7 @@ impl Walk {
                 run: ahead.run.clone(),
             },
         };
-        match room.in_lane(t, threads) {
+        match self.room.in_lane(t, threads) {
             Some(lane) if !ahead.reserves(t) => Ok(lane),
             _ => Err(behind()),
         }
@@ -290,7 +199,6 @@ impl Walk {
             let earlier = self.claims.get(name).into_iter().flatten().find(|claim| {
                 (claim.arrival, &claim.run) < me
                     && (claim.mode == LockMode::Exclusive || *mode == LockMode::Exclusive)
-                    && !self.dependent_reservation(t, &claim.run, claim.parent.as_ref())
             });
             if let Some(claim) = earlier {
                 return Err(Reason::BehindLock {
@@ -308,7 +216,7 @@ impl Walk {
             return false;
         }
         let t = &w.ticket;
-        let mut room = self.room_for(t).into_owned();
+        let mut room = self.room.clone();
         room.set_budget(budget);
         !t.ask.claims_only()
             && room.fits_before_sharing(t).is_ok_and(|threads| {
@@ -316,31 +224,6 @@ impl Walk {
                     .as_ref()
                     .is_none_or(|ahead| !ahead.reserves(t) && room.in_lane(t, threads).is_some())
             })
-    }
-
-    /// A parent may pass only a speculative reservation that depends on its own grants.
-    fn dependent_reservation(
-        &self,
-        t: &Ticket,
-        run: &RunId,
-        parent: Option<&Registration>,
-    ) -> bool {
-        t.ask.claims_only()
-            && t.parent.as_ref() != parent
-            && t.parent
-                .as_ref()
-                .and_then(|p| self.deferred.get(p))
-                .is_some_and(|waiting| waiting.contains(run))
-    }
-
-    fn room_for(&self, t: &Ticket) -> Cow<'_, Room> {
-        let mut room = Cow::Borrowed(&self.room);
-        for pending in &self.reserved_slots {
-            if !self.dependent_reservation(t, &pending.run, pending.parent.as_ref()) {
-                room.to_mut().hold_slots(pending);
-            }
-        }
-        room
     }
 }
 
