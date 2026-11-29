@@ -14,10 +14,10 @@ use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_home::{Area, Home, ProjectId};
 use fast_gate_run::contract::Filter;
+use fast_gate_run::folder::Folder;
 use fast_gate_run::guard::{GUARD_ENV, Guard};
 mod machine;
 use fast_gate_run::session::{self, Report, Request};
-use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SPEC: Spec = Spec {
@@ -250,7 +250,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         picked: &picked,
         report: &report,
         run_id: &run_id,
-        run_dir: &run_dir,
+        run_dir: run_dir.path(),
         max_output: m.get_one::<usize>("max-output").copied().unwrap_or(30),
         quiet,
         rerun: &rerun_of(m),
@@ -290,7 +290,7 @@ struct Started<'a> {
     home: &'a Home,
     project: &'a ProjectId,
     run_id: &'a str,
-    run_dir: &'a Path,
+    run_dir: &'a Folder,
     scratch: &'a fast_gate_run::folder::Scratch,
     machine: &'a machine::Reserved,
     fail_fast: bool,
@@ -373,19 +373,10 @@ fn rerun_of(m: &ArgMatches) -> String {
 
 /// The run's own folder in the home, made by this run alone: a folder already at its name is an
 /// error, because a run's files are evidence and no other run may have written any of them.
-fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<PathBuf, Failure> {
+fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<Folder, Failure> {
     let (runs, _) = home.project_dir(Area::Runs, project)?;
-    let dir = runs.join(run_id);
-    std::fs::create_dir(&dir).map_err(|e| {
-        Diagnostic::error(
-            &code::CANNOT_START,
-            format!(
-                "the run's folder {} could not be made its own: {e}",
-                dir.display()
-            ),
-        )
-    })?;
-    Ok(dir)
+    Folder::claim(&runs.join(run_id))
+        .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())
 }
 
 /// A run ID no other run takes: the start time in milliseconds and this process's ID.

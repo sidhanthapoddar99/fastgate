@@ -11,7 +11,8 @@ use crate::keys::target::{self, Runner, StepDef, TargetDef};
 use fast_gate_diag::{Diagnostic, codes};
 use fast_gate_select::Pattern;
 use fast_gate_select::matcher::PatternSet;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 /// What one target runs, and how.
@@ -42,6 +43,10 @@ pub enum RunKind {
     Command { argv: Vec<String>, junit: bool },
     /// `cargo nextest` over one Cargo manifest.
     Nextest(Nextest),
+    /// `cargo test` over one Cargo manifest.
+    CargoTest(CargoTest),
+    /// An ordered selection of other targets, prepared and run one at a time.
+    Parts(Vec<String>),
 }
 
 /// A nextest target's settings.
@@ -56,6 +61,31 @@ pub struct Nextest {
     pub run_ignored: target::RunIgnored,
     /// Cargo's build folder, relative to the project root.
     pub target_dir: Option<String>,
+}
+
+/// A plain Cargo test target's settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoTest {
+    pub manifest: String,
+    pub packages: Vec<String>,
+    pub features: Vec<String>,
+    pub run_ignored: target::RunIgnored,
+    pub target_dir: Option<String>,
+    pub profile: Option<String>,
+    pub threads: Option<NonZeroU32>,
+    pub selection: CargoTestSelection,
+}
+
+/// Cargo admits documentation tests alone or binary targets in any combination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CargoTestSelection {
+    Doc,
+    Binaries {
+        lib: bool,
+        bins: bool,
+        tests: bool,
+        named: Vec<String>,
+    },
 }
 
 /// A step several targets share.
@@ -84,8 +114,13 @@ pub(super) fn run_of(
     let kind = match def.runner {
         Runner::Command => command_kind(target, faults),
         Runner::Nextest => Some(nextest_kind(def)),
+        Runner::CargoTest => Some(cargo_test_kind(def, faults)),
+        Runner::Parts => parts_kind(target, faults),
     };
-    let per_case = !matches!(&kind, Some(RunKind::Command { junit: false, .. }));
+    let per_case = !matches!(
+        &kind,
+        Some(RunKind::Command { junit: false, .. } | RunKind::Parts(_))
+    );
     let budget = budget_of(target, heavy, per_case, fast_budget, faults);
     let wrap = wrap_of(def.wrap.as_ref(), faults);
     let run = Run {
@@ -189,18 +224,102 @@ fn command_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Op
     })
 }
 
+fn parts_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Option<RunKind> {
+    let Some(parts) = &target.value.parts else {
+        let mut d = target.diagnostic(
+            &codes::config::MISSING_KEY,
+            "`parts` is required for the parts runner",
+        );
+        if let Some(loc) = &mut d.location {
+            loc.key = Some(format!("{}.parts", target.key));
+        }
+        faults.push(d);
+        return None;
+    };
+    if parts.value.is_empty() {
+        faults.push(parts.diagnostic(&codes::config::BAD_VALUE, "give at least one part"));
+    }
+    Some(RunKind::Parts(strings(&parts.value)))
+}
+
+/// Every named part is one opt-in leaf, and appears only once in a target.
+pub(super) fn check_parts(
+    targets: &BTreeMap<String, Sourced<TargetDef>>,
+    faults: &mut Vec<Diagnostic>,
+) {
+    for parent in targets.values().filter(|t| t.value.runner == Runner::Parts) {
+        let Some(parts) = &parent.value.parts else {
+            continue;
+        };
+        let mut used = BTreeSet::new();
+        for part in &parts.value {
+            let why = match targets.get(&part.value) {
+                None => "has no target declaration",
+                Some(t) if t.value.runner == Runner::Parts => "is itself a target with parts",
+                Some(t) if t.value.selection != target::Selection::OptIn => {
+                    "must have `selection = \"opt-in\"`"
+                }
+                Some(_) if !used.insert(&part.value) => "appears twice in this target",
+                Some(_) => continue,
+            };
+            faults.push(part.diagnostic(
+                &codes::config::BAD_VALUE,
+                format!("part `{}` {why}", part.value),
+            ));
+        }
+    }
+}
+
 fn nextest_kind(def: &TargetDef) -> RunKind {
-    let strings = |list: &[Sourced<String>]| list.iter().map(|s| s.value.clone()).collect();
     RunKind::Nextest(Nextest {
-        manifest: def
-            .manifest
-            .as_ref()
-            .map_or_else(|| "Cargo.toml".to_owned(), |m| m.value.clone()),
+        manifest: manifest(def),
         packages: strings(&def.packages),
         features: strings(&def.features),
         filter: def.filter.as_ref().map(|f| f.value.clone()),
         run_ignored: def.run_ignored.unwrap_or_default(),
         target_dir: def.target_dir.as_ref().map(|t| t.value.clone()),
+    })
+}
+
+fn strings(list: &[Sourced<String>]) -> Vec<String> {
+    list.iter().map(|s| s.value.clone()).collect()
+}
+
+fn manifest(def: &TargetDef) -> String {
+    def.manifest
+        .as_ref()
+        .map_or_else(|| "Cargo.toml".to_owned(), |m| m.value.clone())
+}
+
+fn cargo_test_kind(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> RunKind {
+    let lib = def.lib.as_ref().is_some_and(|v| v.value);
+    let bins = def.bins.as_ref().is_some_and(|v| v.value);
+    let tests = def.tests.as_ref().is_some_and(|v| v.value);
+    let selection = if let Some(doc) = def.doc.as_ref().filter(|doc| doc.value) {
+        if lib || bins || tests || !def.test.is_empty() {
+            faults.push(doc.diagnostic(
+                &codes::config::BAD_VALUE,
+                "`doc` selects documentation tests alone; remove `lib`, `bins`, `tests` and `test`",
+            ));
+        }
+        CargoTestSelection::Doc
+    } else {
+        CargoTestSelection::Binaries {
+            lib,
+            bins,
+            tests,
+            named: strings(&def.test),
+        }
+    };
+    RunKind::CargoTest(CargoTest {
+        manifest: manifest(def),
+        packages: strings(&def.packages),
+        features: strings(&def.features),
+        run_ignored: def.run_ignored.unwrap_or_default(),
+        target_dir: def.target_dir.as_ref().map(|v| v.value.clone()),
+        profile: def.profile.as_ref().map(|v| v.value.clone()),
+        threads: def.threads.as_ref().map(|v| v.value),
+        selection,
     })
 }
 
@@ -273,8 +392,50 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
                 ("junit", def.junit.is_some()),
             ],
         ),
+        Runner::CargoTest => (
+            "cargo-test",
+            vec![
+                ("command", def.command.is_some()),
+                ("junit", def.junit.is_some()),
+                ("filter", def.filter.is_some()),
+            ],
+        ),
+        Runner::Parts => (
+            "parts",
+            vec![
+                ("command", def.command.is_some()),
+                ("junit", def.junit.is_some()),
+                ("manifest", def.manifest.is_some()),
+                ("packages", !def.packages.is_empty()),
+                ("features", !def.features.is_empty()),
+                ("filter", def.filter.is_some()),
+                ("run-ignored", def.run_ignored.is_some()),
+                ("target-dir", def.target_dir.is_some()),
+                ("wrap", def.wrap.is_some()),
+                ("env", !def.env.is_empty()),
+                ("budget", def.budget.is_some()),
+                ("timeout", def.timeout.is_some()),
+            ],
+        ),
     };
-    for (key, _) in set.into_iter().filter(|(_, is_set)| *is_set) {
+    let plain_cargo = [
+        ("lib", def.lib.is_some()),
+        ("bins", def.bins.is_some()),
+        ("tests", def.tests.is_some()),
+        ("test", !def.test.is_empty()),
+        ("doc", def.doc.is_some()),
+        ("profile", def.profile.is_some()),
+        ("threads", def.threads.is_some()),
+    ];
+    let foreign = set
+        .into_iter()
+        .chain([("parts", def.runner != Runner::Parts && def.parts.is_some())])
+        .chain(
+            plain_cargo
+                .into_iter()
+                .filter(|_| def.runner != Runner::CargoTest),
+        );
+    for (key, _) in foreign.filter(|(_, is_set)| *is_set) {
         let mut d = target.diagnostic(
             &codes::run::FOREIGN_KEY,
             format!(

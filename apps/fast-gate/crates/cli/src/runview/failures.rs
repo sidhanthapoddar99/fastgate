@@ -78,7 +78,8 @@ fn failure(t: &TargetReport, c: &Judged, run: &str) -> Failure {
     // A runner that can run one case reruns exactly this one; a command reruns whole, and so
     // does a case whose shown ID is masked, because the mask selects nothing.
     let masked = c.result.id.0.contains(fast_gate_config::secret::MASK);
-    let rerun = if t.filterable && !masked {
+    let (filterable, log) = case_location(t, &c.result.id.0);
+    let rerun = if filterable && !masked {
         format!(
             "{run} --no-fail-fast {} --case {}",
             t.name,
@@ -99,8 +100,26 @@ fn failure(t: &TargetReport, c: &Judged, run: &str) -> Failure {
         same_cause: Vec::new(),
         same_cause_count: 0,
         rerun,
-        log: t.log.display().to_string(),
+        log: log.display().to_string(),
     }
+}
+
+fn case_location<'a>(t: &'a TargetReport, id: &str) -> (bool, &'a std::path::Path) {
+    use fast_gate_run::session::PartReport;
+    let part = id.split_once("::").map(|(part, _)| part);
+    for item in &t.parts {
+        if let PartReport::Result {
+            name,
+            filterable,
+            log,
+            ..
+        } = item
+            && part == Some(name.as_str())
+        {
+            return (*filterable, log);
+        }
+    }
+    (t.filterable, &t.log)
 }
 
 /// The place and the first lines of the cause. A Rust panic is `panicked at <place>:` and the

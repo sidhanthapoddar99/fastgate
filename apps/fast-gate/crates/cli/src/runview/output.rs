@@ -5,10 +5,11 @@
 use super::Picked;
 use super::failures::{self, Failure};
 use crate::frame::spec::Outcome;
-use fast_gate_run::session::{Report, TargetReport};
+use fast_gate_run::session::{PartReport, Report, TargetReport};
 use fast_gate_run::{CaseStatus, TargetStatus};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::fmt::Write;
 use std::path::Path;
 
 /// What the output shows beside the report.
@@ -39,15 +40,27 @@ pub struct Counts {
 
 impl Counts {
     fn of(t: &TargetReport) -> Self {
-        let n = |s: CaseStatus| t.cases.iter().filter(|c| c.status == s).count();
-        Self {
-            selected: t.cases.len(),
-            passed: n(CaseStatus::Passed),
-            failed: n(CaseStatus::Failed),
-            not_run: n(CaseStatus::NotRun),
-            unjudged: n(CaseStatus::Unjudged),
-            skipped: t.skipped,
+        Self::of_rows(&t.cases, t.skipped)
+    }
+
+    fn of_rows<'a>(
+        rows: impl IntoIterator<Item = &'a fast_gate_run::verdict::Judged>,
+        skipped: usize,
+    ) -> Self {
+        let mut counts = Self {
+            skipped,
+            ..Self::default()
+        };
+        for row in rows {
+            counts.selected += 1;
+            match row.status {
+                CaseStatus::Passed => counts.passed += 1,
+                CaseStatus::Failed => counts.failed += 1,
+                CaseStatus::NotRun => counts.not_run += 1,
+                CaseStatus::Unjudged => counts.unjudged += 1,
+            }
         }
+        counts
     }
 
     fn add(&mut self, o: Self) {
@@ -85,6 +98,9 @@ pub fn outcome(s: &Shown<'_>) -> Outcome {
         total.add(c);
         if !s.quiet {
             body.push_str(&target_line(t, c));
+            for part in &t.parts {
+                let _ = writeln!(body, "  {}  {}", part.status_name(), part.name());
+            }
         }
     }
     // The failures' own text says what it left out and where it is, within its line limit.
@@ -234,20 +250,28 @@ fn steps_and_left_out(s: &Shown<'_>) -> (Vec<Value>, Vec<Value>) {
 
 fn counts(report: &Report, target: &TargetReport) -> Counts {
     let mut counts = Counts::of(target);
-    if let Some(ids) = report
+    let unrun = omitted(report, target).count();
+    counts.selected += unrun;
+    counts.not_run += unrun;
+    counts
+}
+
+fn omitted<'a>(
+    report: &'a Report,
+    target: &'a TargetReport,
+) -> impl Iterator<Item = &'a fast_gate_run::CaseId> {
+    report
         .stopped
         .as_ref()
         .filter(|stop| stop.target == target.name)
         .and_then(|stop| stop.not_run.as_ref())
-    {
-        counts.selected += ids.len();
-        counts.not_run += ids.len();
-    }
-    counts
+        .into_iter()
+        .flatten()
+        .filter(|id| !target.cases.iter().any(|row| row.result.id == **id))
 }
 
 fn target_json(report: &Report, t: &TargetReport) -> Value {
-    json!({
+    let mut doc = json!({
         "name": t.name,
         "status": t.status.name(),
         "tool": t.tool,
@@ -256,6 +280,51 @@ fn target_json(report: &Report, t: &TargetReport) -> Value {
         "peak_scope": t.peak_scope,
         "log": t.log,
         "cases": counts(report, t),
+    });
+    if !t.parts.is_empty() {
+        doc["parts"] = json!(
+            t.parts
+                .iter()
+                .map(|p| part_json(report, t, p))
+                .collect::<Vec<_>>()
+        );
+    }
+    doc
+}
+
+fn part_json(report: &Report, t: &TargetReport, part: &PartReport) -> Value {
+    if let PartReport::NotRun { name, reason } = part {
+        return json!({"name": name, "status": part.status_name(), "cases": null, "reason": reason});
+    }
+    let PartReport::Result {
+        name,
+        tool,
+        log,
+        wall,
+        skipped,
+        ..
+    } = part
+    else {
+        return json!({"name": part.name(), "status": part.status_name(), "cases": null});
+    };
+    let prefix = format!("{name}::");
+    let rows = t
+        .cases
+        .iter()
+        .filter(|row| row.result.id.0.starts_with(&prefix));
+    let mut cases = Counts::of_rows(rows, *skipped);
+    let unrun = omitted(report, t)
+        .filter(|id| id.0.starts_with(&prefix))
+        .count();
+    cases.selected += unrun;
+    cases.not_run += unrun;
+    json!({
+        "name": name,
+        "status": part.status_name(),
+        "tool": tool,
+        "log": log,
+        "wall_ms": ms(*wall),
+        "cases": cases,
     })
 }
 

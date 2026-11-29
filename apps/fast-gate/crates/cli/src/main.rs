@@ -6,5 +6,5 @@ mod runview;
 mod selection;
 
 fn main() -> std::process::ExitCode {
-    frame::main()
+    fast_gate_run::cargo_test::dispatch().unwrap_or_else(frame::main)
 }

@@ -7,6 +7,7 @@ pub mod redact;
 pub use fast_gate_process::process::{Retire, guard, owned, scope, tree};
 use fast_gate_process::process::{drain, retire};
 
+use crate::folder::Folder;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use redact::Redactor;
 use scope::{SLICE_ENV, Slice};
@@ -85,21 +86,37 @@ impl Launcher {
         root: &Path,
         wrap: &[String],
         env: &BTreeMap<String, String>,
-        log_path: &Path,
+        folder: &Folder,
+        name: &str,
         slice: Option<Slice>,
     ) -> fast_gate_diag::Result<Self> {
-        let log = File::create(log_path).map_err(|e| {
-            Diagnostic::error(
-                &code::CANNOT_START,
-                format!("the log {} could not be created: {e}", log_path.display()),
-            )
-        })?;
-        Ok(Self {
+        let log = folder
+            .new_file(name)
+            .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
+        Ok(Self::with_log(
+            root,
+            wrap,
+            env,
+            folder.path().join(name),
+            log,
+            slice,
+        ))
+    }
+
+    fn with_log(
+        root: &Path,
+        wrap: &[String],
+        env: &BTreeMap<String, String>,
+        log_path: PathBuf,
+        log: File,
+        slice: Option<Slice>,
+    ) -> Self {
+        Self {
             root: root.to_owned(),
             wrap: wrap.to_vec(),
             env: env.clone(),
             log: Arc::new(Mutex::new(log)),
-            log_path: log_path.to_owned(),
+            log_path,
             redactor: Redactor::from_process(env).with_arguments(wrap),
             slice: Mutex::new(slice),
             grace: GRACE,
@@ -112,7 +129,7 @@ impl Launcher {
             unit_checks: Mutex::new(Vec::new()),
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
-        })
+        }
     }
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
@@ -502,14 +519,17 @@ mod log_tests {
 
     #[test]
     fn a_log_that_cannot_be_written_is_a_fault_named_once() {
-        let launcher = Launcher::new(
+        let launcher = Launcher::with_log(
             Path::new("/"),
             &[],
             &BTreeMap::new(),
-            Path::new("/dev/full"),
+            PathBuf::from("/dev/full"),
+            File::options()
+                .write(true)
+                .open("/dev/full")
+                .expect("the device opens"),
             None,
-        )
-        .expect("the device opens");
+        );
         launcher.note("one");
         launcher.note("two");
         let faults = launcher.finish().faults;

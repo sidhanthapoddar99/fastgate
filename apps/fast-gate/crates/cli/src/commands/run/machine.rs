@@ -220,14 +220,21 @@ fn supervised(
             Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
         );
     };
-    let finished = started.wait_observed(&interrupt, |slice| {
-        for (index, peak) in peaks.iter_mut().enumerate() {
-            let reading =
-                fast_gate_run::process::scope::leased_target_peak(slice, work.run_id, index);
-            *peak = (*peak).max(reading);
-        }
-    })?;
+    let finished = started.wait_observed(&interrupt, |slice| sample_peaks(slice, work, peaks))?;
     Ok((finished, interrupt.requested()))
+}
+
+fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
+    for (index, (name, peak)) in work.picked.targets.iter().zip(peaks).enumerate() {
+        use fast_gate_config::RunKind;
+        let parts = match work.loaded.config.runs.get(name).map(|run| &run.kind) {
+            Some(RunKind::Parts(parts)) => parts.len(),
+            _ => 0,
+        };
+        let reading =
+            fast_gate_run::process::scope::leased_target_peak(slice, work.run_id, index, parts);
+        *peak = (*peak).max(reading);
+    }
 }
 
 fn finish<'a>(

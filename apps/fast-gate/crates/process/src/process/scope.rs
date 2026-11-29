@@ -107,7 +107,16 @@ impl RunSlice {
 
     /// The slice of the run's `index`th target or step, inside this one.
     pub fn target(&self, index: usize) -> Slice {
-        let name = format!("{}-{index}.slice", self.name.trim_end_matches(".slice"));
+        self.child(&index.to_string())
+    }
+
+    /// One part of a target, with a separate memory peak and scope names.
+    pub fn part(&self, target: usize, part: usize) -> Slice {
+        self.child(&format!("{target}p{part}"))
+    }
+
+    fn child(&self, suffix: &str) -> Slice {
+        let name = format!("{}-{suffix}.slice", self.name.trim_end_matches(".slice"));
         Slice {
             dir: self.dir.join(&name),
             name,
@@ -328,14 +337,16 @@ pub fn run_slice_name(run: &str) -> String {
 }
 
 /// Reads a target's kernel peak while its slice still belongs to this leased run.
-pub fn leased_target_peak(lease: &Path, run_id: &str, index: usize) -> Option<u64> {
+pub fn leased_target_peak(lease: &Path, run_id: &str, index: usize, parts: usize) -> Option<u64> {
     let parent = lease.file_name()?.to_str()?.strip_suffix(".slice")?;
     let run = run_slice_name(run_id);
     let name = format!("{parent}-{}", run.strip_suffix(".slice")?);
-    let target = lease
-        .join(format!("{name}.slice"))
-        .join(format!("{name}-{index}.slice"));
-    read_number(&target.join("memory.peak"))
+    let root = lease.join(format!("{name}.slice"));
+    // Parts run one at a time in sibling slices. The highest part peak is the target's peak.
+    std::iter::once(index.to_string())
+        .chain((0..parts).map(|part| format!("{index}p{part}")))
+        .filter_map(|suffix| read_number(&root.join(format!("{name}-{suffix}.slice/memory.peak"))))
+        .max()
 }
 
 pub(crate) fn recover(run: &str, name: &str) -> Result<(), String> {

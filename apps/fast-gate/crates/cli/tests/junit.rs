@@ -97,6 +97,46 @@ fn a_skipped_case_is_counted_as_skipped_not_as_not_run() {
 }
 
 #[test]
+fn repeated_junit_names_keep_distinct_case_positions_and_histories() {
+    let s = Sample::new();
+    let first = r#"<testcase classname="file" name="route" time="0.01"/>"#;
+    let literal = r#"<testcase classname="file" name="route [#1]" time="0.03"/>"#;
+    let pass = r#"<testcase classname="file" name="route" time="0.02"/>"#;
+    let fail = r#"<testcase classname="file" name="route" time="0.02"><failure>bad route</failure></testcase>"#;
+
+    let (green, exit) = run(&s, &report(&format!("{first}{pass}{literal}")));
+    assert_eq!(exit, 0, "{green}");
+    assert_eq!(green["cases"]["selected"], 3, "{green}");
+    assert_eq!(green["cases"]["passed"], 3, "{green}");
+
+    let script = format!("{}; exit 1", report(&format!("{literal}{first}{fail}")));
+    let (red, exit) = run(&s, &script);
+    assert_eq!(exit, 1, "{red}");
+    assert_eq!(red["cases"]["selected"], 3, "{red}");
+    assert_eq!(red["cases"]["passed"], 2, "{red}");
+    assert_eq!(red["cases"]["failed"], 1, "{red}");
+    assert_eq!(red["failures"][0]["case"], "file route [#2]");
+
+    let config = s.dir.path().join("junit.toml");
+    let (history, out) = s.json(&["times", "j", "--config", config.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 0, "{history}");
+    let cases = history["cases"].as_array().expect("case histories");
+    assert_eq!(cases.len(), 3, "{history}");
+    for (id, passes, status) in [
+        ("file route [#1]#", 2, "passed"),
+        ("file route [#2]", 1, "failed"),
+        ("file route [#1]", 2, "passed"),
+    ] {
+        assert!(
+            cases.iter().any(|case| {
+                case["case_id"] == id && case["runs"] == passes && case["last_status"] == status
+            }),
+            "{id}: {history}"
+        );
+    }
+}
+
+#[test]
 fn a_passing_case_with_no_time_cannot_be_judged_against_its_budget() {
     let s = Sample::new();
     let (doc, exit) = run(&s, &report("<testcase classname=\"s\" name=\"a\"/>"));

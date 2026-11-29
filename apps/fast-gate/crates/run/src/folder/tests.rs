@@ -60,4 +60,27 @@ fn a_folder_put_in_the_claimed_ones_place_is_refused() {
     std::fs::create_dir(folder.path()).expect("mkdir");
     std::fs::write(folder.path().join("r"), "planted").expect("write");
     assert!(folder.read("r").is_err(), "not the folder this run made");
+    assert!(
+        folder.new_file("log").is_err(),
+        "the log uses the same claim"
+    );
+}
+
+#[test]
+fn a_log_can_only_be_created_at_an_unused_name() {
+    let (dir, folder) = claimed();
+    let outside = dir.path().join("outside");
+    std::fs::write(&outside, "keep").unwrap();
+    std::os::unix::fs::symlink(&outside, folder.path().join("link.log")).unwrap();
+    assert!(folder.new_file("link.log").is_err());
+    assert!(folder.new_file("../outside").is_err());
+    assert_eq!(std::fs::read_to_string(outside).unwrap(), "keep");
+
+    folder
+        .new_file("new.log")
+        .unwrap()
+        .write_all(b"first")
+        .unwrap();
+    assert!(folder.new_file("new.log").is_err());
+    assert_eq!(folder.read("new.log").unwrap().unwrap(), b"first");
 }

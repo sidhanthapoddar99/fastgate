@@ -1,7 +1,7 @@
 //! Keeping a finished run in the home's store.
 
 use fast_gate_home::{Home, ProjectId};
-use fast_gate_run::session::{Report, Stopped, TargetCompletion, TargetReport};
+use fast_gate_run::session::{PartReport, Report, Stopped, TargetCompletion, TargetReport};
 use fast_gate_timings::{CaseRow, Completion, KEEP_RUNS, RunRow, TargetRow};
 use std::path::Path;
 
@@ -48,9 +48,13 @@ fn target_row(t: &TargetReport, stopped: Option<&Stopped>) -> TargetRow {
     TargetRow {
         target: t.name.clone(),
         status: t.status.name().to_owned(),
-        completion: if stopped.is_some_and(|stop| {
-            stop.target == t.name && stop.target_completion == TargetCompletion::Stopped
-        }) {
+        completion: if t
+            .parts
+            .iter()
+            .any(|p| matches!(p, PartReport::NotRun { .. }))
+            || stopped.is_some_and(|stop| {
+                stop.target == t.name && stop.target_completion == TargetCompletion::Stopped
+            }) {
             Completion::Stopped
         } else {
             Completion::Complete

@@ -95,6 +95,66 @@ fn the_sample_with_every_key_loads_its_options() {
 }
 
 #[test]
+fn cargo_test_takes_cargo_selectors_and_rejects_other_runners_keys() {
+    let c = sample();
+    let RunKind::CargoTest(rust) = &c.runs["cargo"].kind else {
+        panic!("cargo target");
+    };
+    assert_eq!(rust.manifest, "Cargo.toml");
+    assert_eq!(rust.threads.map(|n| n.get()), Some(4));
+    assert_eq!(rust.profile.as_deref(), Some("verification-native"));
+    assert_eq!(
+        rust.selection,
+        fast_gate_config::CargoTestSelection::Binaries {
+            lib: true,
+            bins: true,
+            tests: true,
+            named: vec!["integration".into()],
+        }
+    );
+
+    for (runner, keys, key) in [
+        ("cargo-test", "doc = true\nlib = true", "doc"),
+        ("cargo-test", "filter = 'test(foo)'", "filter"),
+        ("cargo-test", "threads = 0", "threads"),
+        ("nextest", "doc = true", "doc"),
+        ("command", "command = ['true']\nbins = false", "bins"),
+    ] {
+        let config = format!("[target.t]\nrunner = '{runner}'\n{keys}\n");
+        let diags = errors(&[("fast-gate.toml", &config)]);
+        assert!(
+            places(&diags)
+                .iter()
+                .any(|(_, _, _, loc)| loc == &format!("target.t.{key}")),
+            "{config}: {diags:?}"
+        );
+    }
+}
+
+#[test]
+fn ordered_parts_only_name_distinct_opt_in_leaf_targets() {
+    let c = sample();
+    assert_eq!(
+        c.runs["mixed"].kind,
+        RunKind::Parts(vec!["cargo".into(), "gateway-crates".into()])
+    );
+    for (parts, leaf_selection, why) in [
+        ("['missing']", "opt-in", "no target declaration"),
+        ("['leaf', 'leaf']", "opt-in", "appears twice"),
+        ("['leaf']", "default", "must have"),
+        ("['self']", "opt-in", "itself a target with parts"),
+        ("[]", "opt-in", "at least one part"),
+    ] {
+        let config = format!(
+            "[target.self]\nrunner = 'parts'\nparts = {parts}\n\
+             [target.leaf]\nrunner = 'command'\ncommand = ['true']\nselection = '{leaf_selection}'\n"
+        );
+        let ds = errors(&[("fast-gate.toml", &config)]);
+        assert!(ds.iter().any(|d| d.cause.contains(why)), "{ds:?}");
+    }
+}
+
+#[test]
 fn explicit_rules_come_in_file_order_then_one_rule_per_owns() {
     let m = sample().model;
     let origins: Vec<_> = m.rules.iter().map(|r| r.origin.clone()).collect();

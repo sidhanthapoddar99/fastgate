@@ -16,6 +16,9 @@ pub struct Stopped {
     pub not_run: Option<Vec<CaseId>>,
     /// Their case counts are unknown because these targets were never started.
     pub untouched_targets: Vec<String>,
+    /// Parts of the stopping target whose case counts are unknown.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub untouched_parts: Vec<String>,
 }
 
 /// Whether the primary pass completed its selection when the run stopped.
@@ -54,6 +57,11 @@ pub(crate) enum Move {
     Drained,
     Reconciled(NativeStop),
     Investigate(Stopped),
+    Part {
+        target: String,
+        part: String,
+        untouched: Vec<String>,
+    },
     Finished(Vec<String>),
 }
 
@@ -69,6 +77,29 @@ impl Phase {
             (Self::Around(mut stop), Move::Finished(untouched)) => {
                 stop.untouched_targets = untouched;
                 Self::Done(Some(stop))
+            }
+            (
+                Self::Around(mut stop),
+                Move::Part {
+                    target,
+                    part,
+                    untouched,
+                },
+            ) => {
+                stop.target = target;
+                for id in stop
+                    .first_case
+                    .iter_mut()
+                    .chain(stop.not_run.iter_mut().flatten())
+                    .chain(stop.neighbourhood.iter_mut().map(|case| &mut case.case))
+                {
+                    id.0 = super::parts::case_name(&part, &id.0);
+                }
+                if !untouched.is_empty() {
+                    stop.target_completion = TargetCompletion::Stopped;
+                }
+                stop.untouched_parts = untouched;
+                Self::Around(stop)
             }
             (Self::Running, Move::Finished(_)) => Self::Done(None),
             _ => unreachable!("invalid fail-fast phase transition"),
@@ -102,6 +133,7 @@ mod tests {
             neighbourhood: Vec::new(),
             not_run: Some(Vec::new()),
             untouched_targets: Vec::new(),
+            untouched_parts: Vec::new(),
         }
     }
 
@@ -174,6 +206,26 @@ mod tests {
         };
         assert_eq!(stop.untouched_targets, ["other"]);
         assert_eq!(stop.first_case, stopped().first_case);
+    }
+
+    #[test]
+    fn a_stopped_part_scopes_the_evidence_to_its_parent_target() {
+        let mut phase = Phase::Around(Stopped {
+            target_completion: TargetCompletion::Complete,
+            ..stopped()
+        });
+        phase.advance(Move::Part {
+            target: "combined".into(),
+            part: "first".into(),
+            untouched: vec!["second".into()],
+        });
+        let Phase::Around(stop) = phase else {
+            panic!("expected investigation")
+        };
+        assert_eq!(stop.target, "combined");
+        assert_eq!(stop.first_case, Some(CaseId("first::bin tree::one".into())));
+        assert_eq!(stop.untouched_parts, ["second"]);
+        assert_eq!(stop.target_completion, TargetCompletion::Stopped);
     }
 
     #[test]

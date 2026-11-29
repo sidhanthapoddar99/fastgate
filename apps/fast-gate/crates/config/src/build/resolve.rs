@@ -63,6 +63,7 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
         runs.extend(run_of(target, heavy, budget, &mut faults).map(|run| (name.clone(), run)));
         model.targets.insert(name.clone(), t);
     }
+    super::runs::check_parts(&file.target, &mut faults);
     let steps = steps_of(file, &mut faults);
     if !faults.is_empty() {
         return Err(faults);

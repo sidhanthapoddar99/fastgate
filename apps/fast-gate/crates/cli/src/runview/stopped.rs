@@ -55,6 +55,14 @@ pub(super) fn remainder(s: &Shown<'_>, stop: &Stopped) -> String {
             stop.untouched_targets.join(", ")
         );
     }
+    if !stop.untouched_parts.is_empty() {
+        let _ = writeln!(
+            out,
+            "parts not run in {}, case counts unknown: {}",
+            stop.target,
+            stop.untouched_parts.join(", ")
+        );
+    }
     if let Some(cmd) = rerun(s, stop) {
         let _ = writeln!(out, "run the remaining selection with {cmd}");
     }
@@ -75,7 +83,9 @@ fn rerun(s: &Shown<'_>, stop: &Stopped) -> Option<String> {
         .neighbourhood
         .iter()
         .any(|case| case.status == CaseStatus::NotRun);
-    let repeat_target = missed_neighbour || stop.not_run.as_ref().is_none_or(|ids| !ids.is_empty());
+    let repeat_target = missed_neighbour
+        || !stop.untouched_parts.is_empty()
+        || stop.not_run.as_ref().is_none_or(|ids| !ids.is_empty());
     let targets = repeat_target
         .then_some(&stop.target)
         .into_iter()

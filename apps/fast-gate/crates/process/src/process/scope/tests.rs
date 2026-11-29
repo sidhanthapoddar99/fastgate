@@ -32,6 +32,20 @@ fn a_target_slice_nests_in_the_runs_and_each_scope_has_its_own_unit() {
     );
 }
 
+#[test]
+fn a_leased_composite_target_reports_the_highest_peak_of_its_parts() {
+    let dir = tempfile::tempdir().expect("fixture");
+    let lease = dir.path().join("lease.slice");
+    let run = lease.join("lease-fastgate_fixture.slice");
+    for (suffix, peak) in [("1p0", "30"), ("1p1", "50"), ("2p0", "90")] {
+        let path = run.join(format!("lease-fastgate_fixture-{suffix}.slice"));
+        std::fs::create_dir_all(&path).expect("part slice");
+        std::fs::write(path.join("memory.peak"), peak).expect("peak");
+    }
+    assert_eq!(leased_target_peak(&lease, "fixture", 1, 2), Some(50));
+    assert_eq!(leased_target_peak(&lease, "fixture", 1, 0), None);
+}
+
 /// Runs the check as a child's scope does, with `root` for the cgroup root and `want` for the
 /// target's slice, then `echo ran`.
 fn check(root: &Path, want: &str, marker: &Path) -> std::process::Output {

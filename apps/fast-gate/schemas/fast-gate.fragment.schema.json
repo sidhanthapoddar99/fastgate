@@ -243,6 +243,14 @@
           "$ref": "#/$defs/Runner",
           "description": "How the target runs."
         },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For `runner = \"parts\"`: names of opt-in leaf targets, in execution order.",
+          "minItems": 1
+        },
         "command": {
           "type": "array",
           "items": {
@@ -263,14 +271,14 @@
         },
         "manifest": {
           "type": "string",
-          "description": "For `runner = \"nextest\"`: the `Cargo.toml` of the workspace or package to test, relative to\nthe project root. Defaults to `Cargo.toml`."
+          "description": "For a Rust runner: the `Cargo.toml` of the workspace or package to test, relative to\nthe project root. Defaults to `Cargo.toml`."
         },
         "packages": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "For `runner = \"nextest\"`: the packages to test, as `cargo -p` takes them. Empty means what\nCargo tests by default for the manifest.",
+          "description": "For a Rust runner: the packages to test, as `cargo -p` takes them. Empty means what\nCargo tests by default for the manifest.",
           "default": []
         },
         "features": {
@@ -278,7 +286,7 @@
           "items": {
             "type": "string"
           },
-          "description": "For `runner = \"nextest\"`: Cargo features to turn on.",
+          "description": "For a Rust runner: Cargo features to turn on.",
           "default": []
         },
         "filter": {
@@ -287,12 +295,47 @@
           "minLength": 1
         },
         "run-ignored": {
-          "description": "For `runner = \"nextest\"`: whether cases marked `#[ignore]` run.",
+          "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
           "$ref": "#/$defs/RunIgnored"
         },
         "target-dir": {
           "type": "string",
-          "description": "For `runner = \"nextest\"`: Cargo's build folder, relative to the project root. Defaults to\nwhat Cargo picks."
+          "description": "For a Rust runner: Cargo's build folder, relative to the project root. Defaults to\nwhat Cargo picks."
+        },
+        "lib": {
+          "type": "boolean",
+          "description": "For `runner = \"cargo-test\"`: select library tests."
+        },
+        "bins": {
+          "type": "boolean",
+          "description": "For `runner = \"cargo-test\"`: select all binary targets."
+        },
+        "tests": {
+          "type": "boolean",
+          "description": "For `runner = \"cargo-test\"`: select all test targets."
+        },
+        "test": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For `runner = \"cargo-test\"`: select named integration test targets.",
+          "default": []
+        },
+        "doc": {
+          "type": "boolean",
+          "description": "For `runner = \"cargo-test\"`: select only documentation tests."
+        },
+        "profile": {
+          "type": "string",
+          "description": "For `runner = \"cargo-test\"`: the Cargo build profile.",
+          "minLength": 1
+        },
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "For `runner = \"cargo-test\"`: the most libtest threads in one test binary."
         },
         "wrap": {
           "type": "array",
@@ -405,6 +448,16 @@
           "type": "string",
           "const": "nextest",
           "description": "Runs Rust tests with `cargo nextest`, one result per test case."
+        },
+        {
+          "type": "string",
+          "const": "cargo-test",
+          "description": "Runs Rust tests with `cargo test`, including documentation tests."
+        },
+        {
+          "type": "string",
+          "const": "parts",
+          "description": "Runs named leaf targets in a fixed order as one target."
         }
       ],
       "description": "How a target runs. Each runner arrives with the stage that builds it."
@@ -427,7 +480,7 @@
           "description": "Both."
         }
       ],
-      "description": "Which cases marked `#[ignore]` a nextest target runs."
+      "description": "Which cases marked `#[ignore]` a Rust target runs."
     },
     "Selection": {
       "oneOf": [

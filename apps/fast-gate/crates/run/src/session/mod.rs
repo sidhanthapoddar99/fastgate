@@ -8,16 +8,19 @@
 
 mod around;
 mod fail_fast;
+mod parts;
 mod steps;
 mod target;
 mod watchers;
 
 pub(crate) use fail_fast::Move;
 pub use fail_fast::{CaseOutcome, NativeStop, Phase, Stopped, TargetCompletion};
+pub use parts::{PartReport, StopReason};
 
 use crate::case::CaseId;
 use crate::contract::Filter;
 use crate::driver::Event;
+use crate::folder::Folder;
 use crate::guard::{self, Guard};
 use crate::machine::{LoadWatch, Machine, Need, Seen, Share};
 use crate::process::{owned, scope, tree};
@@ -35,7 +38,7 @@ pub struct Request<'a> {
     /// The targets to run, in order.
     pub targets: &'a [String],
     /// The run's own folder: logs, reports and tool configs.
-    pub dir: &'a Path,
+    pub dir: &'a Folder,
     pub run_id: &'a str,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
@@ -71,6 +74,7 @@ pub struct TargetReport {
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
     pub log: PathBuf,
+    pub parts: Vec<PartReport>,
 }
 
 impl TargetReport {
@@ -210,6 +214,7 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
         let argv = match &run.kind {
             fast_gate_config::RunKind::Command { argv, .. } => argv.as_slice(),
             fast_gate_config::RunKind::Nextest(nextest) => nextest.filter.as_slice(),
+            fast_gate_config::RunKind::CargoTest(_) | fast_gate_config::RunKind::Parts(_) => &[],
         };
         run.wrap.iter().chain(argv)
     });
@@ -231,6 +236,16 @@ fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
         f.flag(),
         run_redactor(req.config, req.filter).apply(f.text())
     )
+}
+
+/// A step and every part can exchange inputs through private scratch.
+fn run_env(req: &Request<'_>, env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut env = env.clone();
+    env.insert(
+        "FASTGATE_RUN_DIR".to_owned(),
+        req.scratch.staging().to_string_lossy().into_owned(),
+    );
+    env
 }
 
 /// The warning of a run with no machine queue, whose width comes from this machine alone.
@@ -347,10 +362,18 @@ fn each_target(
             index,
             share,
             slice,
+            dir: req.dir,
+            filter: req.filter,
+            part: None,
         };
         targets.push(match steps::run_needed(req, run, done, slice, share) {
             Some((step, why)) => steps::blocked(req, name, &step, why.as_deref()),
-            None => target::run(req, &t, watch, progress, &mut phase),
+            None => match &run.kind {
+                fast_gate_config::RunKind::Parts(names) => {
+                    parts::run(req, &t, names, watch, done, progress, &mut phase)
+                }
+                _ => target::run(req, &t, watch, progress, &mut phase).report,
+            },
         });
         if !matches!(phase, Phase::Running) {
             phase.advance(Move::Finished(req.targets[index + 1..].to_vec()));
@@ -374,12 +397,19 @@ fn spare_filter_misses(targets: &mut [TargetReport]) {
     if targets.iter().all(|t| t.filter_missed) {
         return;
     }
-    for t in targets.iter_mut().filter(|t| t.filter_missed) {
-        t.status = TargetStatus::NoTests;
-        for d in &mut t.diagnostics {
-            if d.code.id == code::FILTER_MATCHES_NOTHING.id {
-                d.severity = fast_gate_diag::Severity::Warning;
-            }
+    for t in targets {
+        spare_filter_miss(t);
+    }
+}
+
+fn spare_filter_miss(t: &mut TargetReport) {
+    if !t.filter_missed {
+        return;
+    }
+    t.status = TargetStatus::NoTests;
+    for d in &mut t.diagnostics {
+        if d.code.id == code::FILTER_MATCHES_NOTHING.id {
+            d.severity = fast_gate_diag::Severity::Warning;
         }
     }
 }
@@ -400,6 +430,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         peak_bytes: None,
         peak_scope: "none",
         log,
+        parts: Vec::new(),
     }
 }
 

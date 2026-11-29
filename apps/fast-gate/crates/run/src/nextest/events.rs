@@ -9,7 +9,7 @@
 mod counts;
 
 use super::list::Unique;
-use crate::case::{CaseId, CaseResult, Reported, budget_conflict};
+use crate::case::{CaseId, CaseResult, Reported, budget_conflict, rust_binary_id as binary_id};
 use counts::{Binary, Counts};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -519,18 +519,6 @@ fn short(v: &Value) -> String {
     match text.char_indices().nth(200) {
         Some((at, _)) => format!("{}…", &text[..at]),
         None => text,
-    }
-}
-
-/// nextest's binary ID from a test program's crate, name and kind: the crate alone for its
-/// library, `<crate>::<name>` for an integration test, `<crate>::<kind>/<name>` for the rest. An
-/// unknown kind gives an empty ID, which leaves the inventory in doubt.
-fn binary_id(krate: &str, name: &str, kind: &str) -> String {
-    match kind {
-        "lib" | "proc-macro" | "rlib" | "dylib" | "cdylib" | "staticlib" => krate.to_owned(),
-        "test" => format!("{krate}::{name}"),
-        "bin" | "example" | "bench" => format!("{krate}::{kind}/{name}"),
-        _ => String::new(),
     }
 }
 
