@@ -455,3 +455,17 @@ fn children_of_two_shared_holders_can_pass_an_outside_exclusive_waiter() {
         assert!(matches!(reason(&p, name), Reason::Lock { .. }), "{p:?}");
     }
 }
+
+#[test]
+fn a_peer_outside_the_reserved_lane_memory_does_not_split_its_threads() {
+    let mut m = Machine::fixed(8, 64 * GIB, 64 * GIB);
+    m.busy_threads = 8.0;
+    let mut wide = ticket("wide", "p", Class::Edit, (2, 2), 1, 0);
+    wide.who.priority = Priority::Landing;
+    let narrow = ticket("narrow", "q", Class::Edit, (1, 1), 2, 1);
+    let mut limits = budget(&m);
+    limits.lane_threads = 2;
+    limits.lane_memory = GIB;
+    let p = plan(&limits, &m, &[], &[waiter(wide, 0), waiter(narrow, 0)], 1);
+    assert_eq!(granted(&p), vec![("wide".into(), 2)], "{p:?}");
+}

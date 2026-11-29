@@ -143,23 +143,35 @@ impl Walk {
 
     /// A tentative half-lane wait can reserve resources that prevent a peer from using that
     /// lane. In that case recompute the split with those peers removed before committing it.
-    pub(super) fn share_edit_lane(&mut self, w: &Waiter, starved: bool, edits: &[&Ticket]) {
+    pub(super) fn share_edit_lane<'a>(
+        &mut self,
+        w: &Waiter,
+        starved: bool,
+        edits: impl Iterator<Item = (&'a Waiter, Budget)>,
+    ) {
         let t = &w.ticket;
         let compatible: Vec<_> = edits
-            .iter()
-            .copied()
-            .filter(|peer| peer.run == t.run || can_share_claims(&self.room, t, peer))
+            .filter(|(edit, budget)| {
+                let peer = &edit.ticket;
+                self.eligible_edit(edit, *budget, self.ahead.as_ref())
+                    && (peer.run == t.run || can_share_claims(&self.room, t, peer))
+            })
             .collect();
-        self.room.set_edit_waiting(compatible.iter().copied());
+        self.room
+            .set_edit_waiting(compatible.iter().map(|(edit, _)| &edit.ticket));
         if t.who.class == crate::model::Class::Edit
             && let Err(reason) = self.check(w)
             && let Some(reservation) = self.reservation(t, starved, &reason)
         {
-            self.room.set_edit_waiting(
-                compatible
-                    .into_iter()
-                    .filter(|peer| peer.run == t.run || !reservation.reserves(peer)),
-            );
+            let in_lane: Vec<_> = compatible
+                .into_iter()
+                .filter(|(peer, budget)| {
+                    peer.ticket.run == t.run
+                        || self.eligible_edit(peer, *budget, Some(&reservation))
+                })
+                .map(|(peer, _)| &peer.ticket)
+                .collect();
+            self.room.set_edit_waiting(in_lane.into_iter());
         }
     }
 
@@ -211,7 +223,7 @@ impl Walk {
     }
 
     /// Reserve a lane share only for a peer that can use it under its own limits.
-    pub(super) fn eligible_edit(&self, w: &Waiter, budget: Budget) -> bool {
+    fn eligible_edit(&self, w: &Waiter, budget: Budget, ahead: Option<&Ahead>) -> bool {
         if bounds(w, &self.spent).is_err() || self.lock_order(&w.ticket).is_err() {
             return false;
         }
@@ -220,9 +232,7 @@ impl Walk {
         room.set_budget(budget);
         !t.ask.claims_only()
             && room.fits_before_sharing(t).is_ok_and(|threads| {
-                self.ahead
-                    .as_ref()
-                    .is_none_or(|ahead| !ahead.reserves(t) && room.in_lane(t, threads).is_some())
+                ahead.is_none_or(|ahead| !ahead.reserves(t) && room.in_lane(t, threads).is_some())
             })
     }
 }

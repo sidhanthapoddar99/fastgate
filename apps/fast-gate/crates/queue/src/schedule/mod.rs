@@ -286,13 +286,11 @@ pub fn plan(
             .iter()
             .map(|&index| &waiters[index])
             .filter(|edit| edit.held.is_none() && edit.ticket.who.class == Class::Edit)
-            .filter(|edit| {
+            .map(|edit| {
                 let policy = edit.ticket.policy.map_or(*budget, |p| p.budget(machine));
-                walk.eligible_edit(edit, policy.strictest(&kept))
-            })
-            .map(|edit| &edit.ticket)
-            .collect::<Vec<_>>();
-        walk.share_edit_lane(w, starved, &edits);
+                (edit, policy.strictest(&kept))
+            });
+        walk.share_edit_lane(w, starved, edits);
         let verdict = walk.decide(w, starved, place);
         if matches!(verdict, Verdict::Granted { .. })
             && !w.ticket.ask.claims_only()
