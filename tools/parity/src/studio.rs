@@ -107,3 +107,34 @@ pub fn nul_split(bytes: &[u8]) -> Vec<String> {
         .map(|p| String::from_utf8(p.to_vec()).expect("Studio's paths are UTF-8"))
         .collect()
 }
+
+/// The variable that marks a child of the test binary, so the body runs there instead.
+pub const CHILD: &str = "FASTGATE_PARITY_CHILD";
+
+/// Runs `body` in a child of the test binary, isolated as [`isolated`] is, with the Studio checkout
+/// passed on. fast-gate's git crate reads the process's own GIT_DIR, GIT_WORK_TREE and
+/// GIT_INDEX_FILE, so only a child keeps a calling hook's repository away from the fast-gate side.
+pub fn in_child(name: &str, body: impl FnOnce()) {
+    if std::env::var_os(CHILD).is_some() {
+        body();
+        return;
+    }
+    let home = tempfile::tempdir().expect("a temporary folder");
+    let exe = std::env::current_exe().expect("the test binary");
+    let mut child = isolated(exe.to_str().expect("a UTF-8 test binary path"), home.path());
+    if let Some(studio) = std::env::var_os("FASTGATE_PARITY_STUDIO") {
+        child.env("FASTGATE_PARITY_STUDIO", studio);
+    }
+    let out = child
+        .env(CHILD, "1")
+        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .output()
+        .expect("the test binary runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    print!("{stdout}");
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "the child for {name} failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

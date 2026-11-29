@@ -3,7 +3,7 @@
 //! its report to target/parity/<check>.md.
 
 use fast_gate_parity::compare::{Case, Report, compare};
-use fast_gate_parity::studio::{Studio, isolated, read_only_git};
+use fast_gate_parity::studio::{Studio, in_child, isolated, read_only_git};
 use fast_gate_parity::{arms, explained, oracle, side};
 use fast_gate_select::{Changes, Outcome, Why};
 use std::fs;
@@ -177,6 +177,10 @@ fn commit_all(dir: &Path) {
 
 #[test]
 fn check_4_git_fixtures() {
+    in_child("check_4_git_fixtures", check_4_git_fixtures_body);
+}
+
+fn check_4_git_fixtures_body() {
     let studio = Studio::locate();
     let compiled = side::load(&studio.root);
     type Setup = fn(&Path);
@@ -268,6 +272,46 @@ fn check_4_git_fixtures() {
 
 #[test]
 fn check_4_a_project_below_the_git_root() {
+    in_child(
+        "check_4_a_project_below_the_git_root",
+        check_4_a_project_below_the_git_root_body,
+    );
+}
+
+/// Check 4 run as a git hook runs it, with GIT_DIR naming another repository. fast-gate's side
+/// stops on a foreign GIT_DIR, so it passes only when it runs in an isolated child.
+#[test]
+fn check_4_passes_under_a_calling_hooks_git_dir() {
+    if std::env::var_os(fast_gate_parity::studio::CHILD).is_some() {
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("a temporary folder");
+    let other = tmp.path().join("other");
+    fs::create_dir_all(&other).expect("a folder");
+    fixture_git(&other, &["init", "-q"]);
+    let exe = std::env::current_exe().expect("the test binary");
+    let mut run = isolated(exe.to_str().expect("a UTF-8 path"), tmp.path());
+    if let Some(studio) = std::env::var_os("FASTGATE_PARITY_STUDIO") {
+        run.env("FASTGATE_PARITY_STUDIO", studio);
+    }
+    let out = run
+        .env("GIT_DIR", other.join(".git"))
+        .args([
+            "check_4_a_project_below_the_git_root",
+            "--exact",
+            "--test-threads=1",
+        ])
+        .output()
+        .expect("the test binary runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn check_4_a_project_below_the_git_root_body() {
     let studio = Studio::locate();
     let compiled = side::load(&studio.root);
     let tmp = tempfile::tempdir().expect("a temporary folder");
