@@ -36,6 +36,9 @@ pub fn parse(text: &str, file: &Path) -> Result<Node, Diagnostic> {
             None => diag,
         }
     };
+    if let Some((offset, message)) = super::json_strict::first_fault(text) {
+        return Err(syntax(offset, message));
+    }
     let parsed = jsonc_parser::parse_to_ast(text, &CollectOptions::default(), &strict)
         .map_err(|err| syntax(err.range().start, err.kind().to_string()))?;
     let value = parsed

@@ -6,6 +6,7 @@ use source::Source;
 use std::collections::BTreeMap;
 
 pub mod json_doc;
+mod json_strict;
 pub mod merge;
 pub mod source;
 pub mod toml_doc;
