@@ -70,6 +70,16 @@ impl Compiled {
             .filter_map(move |(name, set)| set.first_match(path).map(|p| (name.as_str(), p)))
     }
 
+    /// Every target `reads` glob that matches the path: the target and the glob's index in its
+    /// `reads`.
+    pub fn read_hits<'a>(&'a self, path: &'a str) -> impl Iterator<Item = (&'a str, usize)> + 'a {
+        self.reads.iter().flat_map(move |(name, set)| {
+            set.matching(path)
+                .into_iter()
+                .map(move |i| (name.as_str(), i))
+        })
+    }
+
     /// True when an untracked path never counts as changed.
     pub fn ignores_untracked(&self, path: &str) -> bool {
         self.ignore_untracked.is_match(path)

@@ -1,13 +1,14 @@
 //! The rules measured against the tracked files: a rule that matches none, a rule that matches some
-//! but never wins, and a file no rule matches. Each is a warning, because the rules still select
-//! safely; two `owns` matching one file is an error, as it is in selection. An owner that reaches
-//! no selectable target is a warning found from the model alone.
+//! but never wins, a `reads` glob that matches none, and the files no rule matches, grouped by top
+//! folder. Each is a warning, because the rules still select safely; two `owns` matching one file is
+//! an error, as it is in selection. An owner that reaches no selectable target is a warning found
+//! from the model alone.
 
 use crate::compiled::Compiled;
 use crate::model::{Model, RuleAction, RuleOrigin, SelectionKind};
 use crate::reach::reach;
 use fast_gate_diag::{Diagnostic, Location, codes};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the tracked files say about one rule.
 #[derive(Debug, Clone, Default)]
@@ -18,28 +19,66 @@ struct RuleUse<'a> {
     lost_to: Option<(&'a str, usize)>,
 }
 
+/// What the tracked files say about the whole model.
+struct Seen<'a> {
+    uses: Vec<RuleUse<'a>>,
+    unowned: Vec<&'a str>,
+    /// Every pair of `owns` rules that match one file, earlier rule first: an example and the count.
+    overlaps: BTreeMap<(usize, usize), (&'a str, usize)>,
+    /// Each `reads` glob that matched a file: the target and the glob's index.
+    read: BTreeSet<(&'a str, usize)>,
+}
+
 /// Every warning and error the tracked files give. `tracked` holds paths relative to the project
 /// root.
 pub fn check_tree(compiled: &Compiled, tracked: &[String]) -> Vec<Diagnostic> {
     let model = compiled.model();
-    let mut uses: Vec<RuleUse<'_>> = vec![RuleUse::default(); model.rules.len()];
-    let mut unowned = Vec::new();
-    // Every pair of `owns` rules that match one file, earlier rule first: the count and an example.
-    let mut overlaps: BTreeMap<(usize, usize), (&str, usize)> = BTreeMap::new();
-    for path in tracked {
+    let seen = Seen::measure(compiled, tracked);
+    let mut out: Vec<Diagnostic> = seen
+        .overlaps
+        .iter()
+        .map(|((first, other), (path, count))| overlap(model, *first, *other, path, *count))
+        .collect();
+    for (index, u) in seen.uses.iter().enumerate() {
+        out.extend(rule_warning(model, index, u));
+    }
+    out.extend(unread_globs(model, &seen.read));
+    out.extend(owners_reaching_nothing(model));
+    out.extend(unowned_by_folder(&seen.unowned));
+    out
+}
+
+impl<'a> Seen<'a> {
+    fn measure(compiled: &'a Compiled, tracked: &'a [String]) -> Self {
+        let mut seen = Seen {
+            uses: vec![RuleUse::default(); compiled.model().rules.len()],
+            unowned: Vec::new(),
+            overlaps: BTreeMap::new(),
+            read: BTreeSet::new(),
+        };
+        for path in tracked {
+            seen.read.extend(compiled.read_hits(path));
+            seen.record(compiled, path);
+        }
+        seen
+    }
+
+    /// One file's rule hits: who won, who lost to whom, and which `owns` rules overlap on it.
+    fn record(&mut self, compiled: &Compiled, path: &'a str) {
         let hits = compiled.rules().hits(path);
         let Some(first) = hits.first() else {
-            unowned.push(path.as_str());
-            continue;
+            self.unowned.push(path);
+            return;
         };
-        uses[first.rule].won += 1;
+        self.uses[first.rule].won += 1;
         for hit in &hits {
-            let u = &mut uses[hit.rule];
+            let u = &mut self.uses[hit.rule];
             u.matched += 1;
             if hit.rule != first.rule && u.lost_to.is_none() {
                 u.lost_to = Some((path, first.rule));
             }
         }
+        let model = compiled.model();
         let owns: Vec<usize> = hits
             .iter()
             .map(|h| h.rule)
@@ -47,26 +86,61 @@ pub fn check_tree(compiled: &Compiled, tracked: &[String]) -> Vec<Diagnostic> {
             .collect();
         for (i, a) in owns.iter().enumerate() {
             for b in &owns[i + 1..] {
-                overlaps.entry((*a, *b)).or_insert((path, 0)).1 += 1;
+                self.overlaps.entry((*a, *b)).or_insert((path, 0)).1 += 1;
             }
         }
     }
-    let mut out: Vec<Diagnostic> = overlaps
-        .into_iter()
-        .map(|((first, other), (path, count))| overlap(model, first, other, path, count))
-        .collect();
-    for (index, u) in uses.iter().enumerate() {
-        out.extend(rule_warning(model, index, u));
+}
+
+/// One warning per `reads` glob no tracked file matched, at the glob.
+fn unread_globs(model: &Model, read: &BTreeSet<(&str, usize)>) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for (name, target) in &model.targets {
+        for (i, pattern) in target.reads.iter().enumerate() {
+            if !read.contains(&(name.as_str(), i)) {
+                out.push(
+                    Diagnostic::warning(
+                        &codes::select::READS_MATCHES_NOTHING,
+                        format!(
+                            "the `reads` glob `{}` of target `{name}` matches no tracked file",
+                            pattern.glob
+                        ),
+                    )
+                    .at(pattern.source.clone()),
+                );
+            }
+        }
     }
-    out.extend(owners_reaching_nothing(model));
-    out.extend(unowned.into_iter().map(|path| {
-        Diagnostic::warning(
-            &codes::select::FILE_UNOWNED,
-            format!("`{path}` matches no rule, so a change to it runs every default target"),
-        )
-        .at(Location::file(path))
-    }));
     out
+}
+
+/// The files no rule matches, one warning per top folder with a count and an example, so a
+/// project with few rules gets a few lines, not one per file. A lone file is named alone.
+fn unowned_by_folder(unowned: &[&str]) -> Vec<Diagnostic> {
+    let mut folders: BTreeMap<Option<&str>, Vec<&str>> = BTreeMap::new();
+    for path in unowned {
+        let top = path.split_once('/').map(|(top, _)| top);
+        folders.entry(top).or_default().push(path);
+    }
+    folders
+        .into_iter()
+        .map(|(top, paths)| {
+            let example = paths[0];
+            let message = match (paths.len(), top) {
+                (1, _) => format!(
+                    "`{example}` matches no rule, so a change to it runs every default target"
+                ),
+                (n, Some(top)) => format!(
+                    "{n} tracked files under `{top}/` match no rule, such as `{example}`, so a change to one runs every default target"
+                ),
+                (n, None) => format!(
+                    "{n} tracked files at the project root match no rule, such as `{example}`, so a change to one runs every default target"
+                ),
+            };
+            Diagnostic::warning(&codes::select::FILE_UNOWNED, message)
+            .at(Location::file(example))
+        })
+        .collect()
 }
 
 fn is_owns(model: &Model, rule: usize) -> bool {

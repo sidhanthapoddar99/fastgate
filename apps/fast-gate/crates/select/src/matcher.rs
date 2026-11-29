@@ -114,6 +114,13 @@ impl PatternSet {
             .map(|i| &self.patterns[i])
     }
 
+    /// The index of every glob that matches the path, in written order.
+    pub fn matching(&self, path: &str) -> Vec<usize> {
+        let mut found = self.set.matches(path);
+        found.sort_unstable();
+        found
+    }
+
     pub fn is_match(&self, path: &str) -> bool {
         self.set.is_match(path)
     }

@@ -219,3 +219,61 @@ fn the_tree_check_names_an_owner_that_reaches_no_selectable_target() {
     assert_eq!(warned.len(), 1, "{found:#?}");
     assert!(warned[0].1.contains("`nothing`"), "{}", warned[0].1);
 }
+
+#[test]
+fn the_tree_check_names_a_reads_glob_that_matches_no_tracked_file() {
+    let c = M::new()
+        .owner(&["**"], "api")
+        .target_with(
+            "api",
+            SelectionKind::Default,
+            &[],
+            &["docs/api.md", "docs/moved.md"],
+            &[],
+        )
+        .compile();
+    let found = check_tree(&c, &tracked(&["docs/api.md", "src/a.rs"]));
+    let unread: Vec<String> = found
+        .iter()
+        .filter(|d| d.code.id == "FG4014")
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(unread.len(), 1, "{found:#?}");
+    assert!(unread[0].contains("`docs/moved.md`"), "{}", unread[0]);
+}
+
+#[test]
+fn the_tree_check_groups_unowned_files_by_top_folder() {
+    let c = M::new().owner(&["src/**"], "a").target("a").compile();
+    let files = [
+        "vendor/x/1.c",
+        "vendor/x/2.c",
+        "vendor/y/3.c",
+        "Makefile",
+        "LICENSE",
+        "tools/run.sh",
+        "src/a.rs",
+    ];
+    let found = check_tree(&c, &tracked(&files));
+    let unowned: Vec<String> = found
+        .iter()
+        .filter(|d| d.code.id == "FG4012")
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(unowned.len(), 3, "{unowned:#?}");
+    assert!(
+        unowned
+            .iter()
+            .any(|m| m.contains("2 tracked files at the project root"))
+    );
+    assert!(
+        unowned
+            .iter()
+            .any(|m| m.contains("3 tracked files under `vendor/`"))
+    );
+    assert!(
+        unowned
+            .iter()
+            .any(|m| m.contains("`tools/run.sh` matches no rule"))
+    );
+}

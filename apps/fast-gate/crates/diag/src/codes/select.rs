@@ -110,6 +110,17 @@ owner at the targets that check its paths, or make the rule `ignore = true` when
     next: Some("fast-gate help selection"),
 };
 
+pub const READS_MATCHES_NOTHING: Code = Code {
+    id: "FG4014",
+    exit: ExitClass::Usage,
+    title: "a `reads` glob matches no tracked file",
+    explain: "A target's `reads` select it whenever a matching path changes. No file git tracks under \
+the project root matches this glob, so no change can select the target through it: the file may have \
+moved or been deleted, or the glob may be wrong. A glob kept for a file not yet written is fine; the \
+warning never changes the exit code.",
+    next: Some("fast-gate help selection"),
+};
+
 pub const NO_DEFAULT_TARGETS: Code = Code {
     id: "FG4020",
     exit: ExitClass::CouldNotRun,
@@ -132,5 +143,6 @@ pub const ALL: &[&Code] = &[
     &RULE_NEVER_WINS,
     &FILE_UNOWNED,
     &OWNER_REACHES_NOTHING,
+    &READS_MATCHES_NOTHING,
     &NO_DEFAULT_TARGETS,
 ];

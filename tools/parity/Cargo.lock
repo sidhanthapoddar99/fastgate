@@ -166,6 +166,7 @@ name = "fast-gate-git"
 version = "0.1.3"
 dependencies = [
  "fast-gate-diag",
+ "tempfile",
 ]
 
 [[package]]
