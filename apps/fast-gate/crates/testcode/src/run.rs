@@ -77,6 +77,17 @@ pub fn check(ctx: &Ctx<'_>) -> UnitResult {
 
 fn one(path: &str, lang: Lang, ctx: &Ctx<'_>) -> Outcome {
     let policy = ctx.settings.for_path(path);
+    match fast_gate_findings::input::regular(ctx.root, Path::new(path)) {
+        Ok(false) => return Outcome::Passed, // A confirmed deletion is not a current input.
+        Ok(true) => {}
+        Err(e) => {
+            return unread(
+                path,
+                format!("`{path}` is not a readable project file: {e}"),
+            );
+        }
+    }
+
     let bytes = match fast_gate_home::regular::read(&ctx.root.join(path), MAX_FILE) {
         Ok(Some(b)) => b,
         Ok(None) => return unread(path, format!("{path} is gone")),

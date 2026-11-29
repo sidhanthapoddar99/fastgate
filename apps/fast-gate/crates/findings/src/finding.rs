@@ -106,7 +106,7 @@ impl Place<'_> {
 
 /// `path` with `.` dropped and each `..` taken against the folder before it, without reading the
 /// disk, because a tool reports the path it was given, links and all.
-fn lexical(path: &Path) -> std::path::PathBuf {
+pub fn lexical(path: &Path) -> std::path::PathBuf {
     let mut out = std::path::PathBuf::new();
     for c in path.components() {
         match c {

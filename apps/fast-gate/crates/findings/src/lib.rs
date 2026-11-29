@@ -3,6 +3,7 @@
 //! that decides its status, the totals and text report, SARIF, and the thread pool both kinds of check run on.
 
 pub mod finding;
+pub mod input;
 pub mod pool;
 pub mod report;
 pub mod result;

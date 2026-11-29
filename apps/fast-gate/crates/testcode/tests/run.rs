@@ -145,3 +145,18 @@ fn a_rust_helper_in_a_test_folder_is_read_without_the_word_test() {
     assert_eq!(rules, ["test-sleep"]);
     assert_eq!(result.status, Status::Passed, "a wait only warns");
 }
+
+#[test]
+fn an_ancestor_link_cannot_move_a_selected_test_outside_the_project() {
+    let (dir, _) = project();
+    let outside = tempfile::tempdir().expect("outside");
+    fs::write(outside.path().join("test_outside.py"), LONG_PY).expect("write");
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("linked")).expect("link");
+    let r = run(
+        dir.path(),
+        &["linked/test_outside.py".into()],
+        &settings(Enforce::Warn),
+    );
+    assert_eq!(r.status, Status::NotRun);
+    assert_eq!(r.problems[0].code.id, "FG9010");
+}

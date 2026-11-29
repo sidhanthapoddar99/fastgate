@@ -99,7 +99,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (files, base) = match m.get_one::<String>("changed") {
         Some(reference) => {
             let changed = repo.changed(reference, |_| false)?;
-            (repo.on_disk(changed.paths), Some(changed.base))
+            (repo.on_disk(changed.paths)?, Some(changed.base))
         }
         None => (repo.files()?, None),
     };

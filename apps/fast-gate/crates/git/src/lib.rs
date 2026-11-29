@@ -186,17 +186,27 @@ impl Repo {
             .collect();
         paths.sort();
         paths.dedup();
-        Ok(self.on_disk(paths))
+        self.on_disk(paths)
     }
 
     /// `paths`, relative to the project root, without those with nothing on disk. A change can name
     /// a file it deleted: the name is changed, but no content is left to read.
-    pub fn on_disk(&self, paths: Vec<String>) -> Vec<String> {
+    pub fn on_disk(&self, paths: Vec<String>) -> fast_gate_diag::Result<Vec<String>> {
         let root = self.top.join(&self.prefix);
-        paths
-            .into_iter()
-            .filter(|p| std::fs::symlink_metadata(root.join(p)).is_ok())
-            .collect()
+        let mut present = Vec::new();
+        for path in paths {
+            match std::fs::symlink_metadata(root.join(&path)) {
+                Ok(_) => present.push(path),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(fail(
+                        &codes::git::GIT_FAILED,
+                        format!("`{path}` could not be inspected: {e}"),
+                    ));
+                }
+            }
+        }
+        Ok(present)
     }
 
     /// A temporary folder holding a copy of the index in use, as `index`. `git diff` refreshes the

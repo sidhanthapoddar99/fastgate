@@ -12,11 +12,12 @@ pub mod snapshot;
 
 use crate::tool::{Discovery, Tool};
 use crate::unit::Unit;
+use fast_gate_findings::input;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
-use std::path::Path;
+use std::path::{Component, Path};
 
 /// A unit's paths, resolved against the project's files.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct Paths {
     /// The words the tool is given, relative to the unit's root: each folder or file as written,
     /// each glob as the files it matches, or every file under the paths for a tool that is given
@@ -24,62 +25,187 @@ pub struct Paths {
     pub given: Vec<String>,
     /// Every file under the paths, as project-root paths, sorted: what a snapshot covers.
     pub tree: Vec<String>,
+    entries: Vec<Entry>,
 }
 
-/// The unit's paths against `project_files`, keeping only files on disk. `Err` names a path that
-/// holds no file, or a glob that does not compile.
-pub fn paths(unit: &Unit, root: &Path, project_files: &[String]) -> Result<Paths, String> {
-    let present: Vec<&str> = project_files
-        .iter()
-        .filter(|f| unit.from_root(f).is_some())
-        .filter(|f| std::fs::symlink_metadata(root.join(f)).is_ok())
-        .map(String::as_str)
-        .collect();
-    if unit.tool.discovery() == Discovery::ProjectFile {
-        return project_file(unit, &present);
+#[derive(Debug)]
+struct Entry {
+    name: String,
+    normalized: String,
+    glob: Option<GlobSet>,
+}
+
+impl Entry {
+    fn new(name: &str) -> Result<Self, String> {
+        let normalized = normalize(name)?;
+        let glob = is_glob(&normalized)
+            .then(|| glob(&normalized))
+            .transpose()?;
+        Ok(Self {
+            name: name.to_owned(),
+            normalized,
+            glob,
+        })
     }
-    let entries: Vec<String> = if unit.paths.is_empty() {
-        vec![".".to_owned()]
-    } else {
-        unit.paths.clone()
-    };
+
+    fn matches(&self, unit: &Unit, project_path: &str) -> bool {
+        unit.from_root(project_path).is_some_and(|path| {
+            self.glob.as_ref().map_or_else(
+                || self.normalized.is_empty() || under(path, &self.normalized),
+                |glob| glob.is_match(path),
+            )
+        })
+    }
+}
+
+impl Paths {
+    /// Each path entry must contribute at least one file in the tool's listing.
+    pub fn ensure_covered(&self, unit: &Unit, files: &[String]) -> Result<(), String> {
+        for entry in &self.entries {
+            if !files.iter().any(|p| entry.matches(unit, p)) {
+                return Err(format!("`{}` holds no file the tool checks", entry.name));
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuse a tool listing outside every supplied path.
+    pub fn includes(&self, unit: &Unit, file: &str) -> bool {
+        self.entries.is_empty() || self.entries.iter().any(|entry| entry.matches(unit, file))
+    }
+}
+
+/// The paths relative to the project's root, with ordinary dot components removed.
+pub fn normalize(path: &str) -> Result<String, String> {
+    let mut parts = Vec::new();
+    for part in Path::new(path).components() {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) => parts.push(name.to_string_lossy()),
+            _ => {
+                return Err(format!(
+                    "`{path}` must be relative without parent components"
+                ));
+            }
+        }
+    }
+    Ok(parts.join("/"))
+}
+
+/// Check the configured working directory before starting the tool.
+pub fn working_dir(unit: &Unit, root: &Path) -> Result<(), String> {
+    if unit.root.is_empty() {
+        return Ok(());
+    }
+    match input::metadata(root, Path::new(&unit.root)) {
+        Ok(Some(entry)) if entry.is_dir() => Ok(()),
+        Ok(_) => Err(format!("`{}` is not a project directory", unit.root)),
+        Err(e) => Err(format!("`{}` could not be inspected: {e}", unit.root)),
+    }
+}
+
+fn present(root: &Path, path: &str) -> Result<bool, String> {
+    input::regular(root, Path::new(path)).map_err(|e| format!("`{path}`: {e}"))
+}
+
+/// The configured paths against the project's files. Native listers check the eligible set later.
+pub fn paths(unit: &Unit, root: &Path, project_files: &[String]) -> Result<Paths, String> {
+    let discovery = unit.tool.discovery();
+    let entries = entries(unit, discovery)?;
     let mut out = Paths::default();
     for entry in &entries {
-        let matched = matches(unit, entry, &present)?;
-        if matched.is_empty() {
-            return Err(format!(
-                "`{entry}` holds no file git lists under `{}`",
-                shown(&unit.root)
-            ));
+        let mut matched = Vec::new();
+        for path in project_files.iter().filter(|p| entry.matches(unit, p)) {
+            if present(root, path)? {
+                matched.push(path.clone());
+            }
         }
-        let explicit = is_glob(entry) || unit.tool.discovery() == Discovery::GivenFiles;
-        if explicit {
-            out.given
-                .extend(matched.iter().filter_map(|f| unit.from_root(f)).map(word));
-        } else {
-            out.given.push(word(entry.trim_end_matches('/')));
-        }
-        out.tree.extend(matched.into_iter().map(str::to_owned));
+        let explicit = entry.glob.is_some() || discovery == Discovery::GivenFiles;
+        supply(
+            unit,
+            discovery,
+            root,
+            entry,
+            explicit,
+            &matched,
+            &mut out.given,
+        )?;
+        out.tree.extend(matched);
     }
+    out.entries = if discovery == Discovery::ProjectFile {
+        Vec::new()
+    } else {
+        entries
+    };
     out.tree.sort();
     out.tree.dedup();
-    out.given.dedup();
+    let mut seen = std::collections::BTreeSet::new();
+    out.given.retain(|p| seen.insert(p.clone()));
     Ok(out)
 }
 
-/// A tool that reads its own project file takes no path; what it may read is every file under its
-/// folder.
-fn project_file(unit: &Unit, present: &[&str]) -> Result<Paths, String> {
-    if let Some(p) = unit.paths.first() {
-        let tool = unit.tool.name();
+fn entries(unit: &Unit, discovery: Discovery) -> Result<Vec<Entry>, String> {
+    if discovery == Discovery::ProjectFile && !unit.paths.is_empty() {
         return Err(format!(
-            "{tool} reads its own project file and takes no path, but `{p}` is given"
+            "{} reads its own project file and takes no path",
+            unit.tool.name()
         ));
     }
-    Ok(Paths {
-        given: Vec::new(),
-        tree: present.iter().map(|f| (*f).to_owned()).collect(),
-    })
+    if unit.paths.is_empty() {
+        return Ok(vec![Entry::new(".")?]);
+    }
+    unit.paths.iter().map(|p| Entry::new(p)).collect()
+}
+
+fn supply(
+    unit: &Unit,
+    discovery: Discovery,
+    root: &Path,
+    entry: &Entry,
+    explicit: bool,
+    matched: &[String],
+    out: &mut Vec<String>,
+) -> Result<(), String> {
+    if discovery == Discovery::ProjectFile {
+        return Ok(());
+    }
+    if matched.is_empty() {
+        let native = matches!(discovery, Discovery::Lists(_)) && !explicit;
+        if !native || !native_path(unit, root, &entry.normalized)? {
+            return Err(format!(
+                "`{}` holds no file under `{}`",
+                entry.name,
+                shown(&unit.root)
+            ));
+        }
+    }
+    if explicit {
+        out.extend(matched.iter().filter_map(|f| unit.from_root(f)).map(word));
+    } else {
+        let path = if entry.normalized.is_empty() {
+            "."
+        } else {
+            &entry.normalized
+        };
+        out.push(word(path));
+    }
+    Ok(())
+}
+
+fn native_path(unit: &Unit, root: &Path, path: &str) -> Result<bool, String> {
+    let full = unit.cwd(root).join(path);
+    let relative = full
+        .strip_prefix(root)
+        .map_err(|_| "path escapes the project")?;
+    if relative.as_os_str().is_empty() {
+        return Ok(true);
+    }
+    match input::metadata(root, relative) {
+        Ok(Some(entry)) if entry.is_file() || entry.is_dir() => Ok(true),
+        Ok(Some(_)) => Err(format!("`{path}` is a link or a special file")),
+        Ok(None) => Ok(false),
+        Err(e) => Err(format!("`{path}` could not be inspected: {e}")),
+    }
 }
 
 fn shown(root: &str) -> &str {
@@ -97,25 +223,6 @@ pub fn word(path: &str) -> String {
     } else {
         path.to_owned()
     }
-}
-
-/// The project files one entry names: a glob's matches, or the files under a folder, or the file.
-fn matches<'a>(unit: &Unit, entry: &str, present: &[&'a str]) -> Result<Vec<&'a str>, String> {
-    if is_glob(entry) {
-        let set = glob(entry)?;
-        return Ok(present
-            .iter()
-            .copied()
-            .filter(|f| unit.from_root(f).is_some_and(|r| set.is_match(r)))
-            .collect());
-    }
-    let entry = entry.trim_end_matches('/');
-    let whole = entry.is_empty() || entry == ".";
-    Ok(present
-        .iter()
-        .copied()
-        .filter(|f| unit.from_root(f).is_some_and(|r| whole || under(r, entry)))
-        .collect())
 }
 
 pub fn is_glob(path: &str) -> bool {
@@ -149,12 +256,27 @@ pub fn listed(
     place: crate::finding::Place<'_>,
 ) -> Result<Vec<String>, String> {
     let mut files = Vec::new();
-    for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let path = place.file(line);
-        if path.starts_with('/') || path.starts_with("..") {
-            return Err(format!("{} listed a path outside the project", tool.name()));
+    for line in stdout.lines().filter(|l| !l.is_empty()) {
+        let full = place.cwd.join(line);
+        let path = super::finding::lexical(&full);
+        let relative = path
+            .strip_prefix(place.root)
+            .map_err(|_| format!("{} listed a path outside the project", tool.name()))?;
+        if relative.as_os_str().is_empty() {
+            return Err(format!(
+                "{} listed the project directory as a file",
+                tool.name()
+            ));
         }
-        files.push(path);
+        // Name non-regular files seen on disk. A missing line could be arbitrary tool text.
+        let file = super::finding::slashed(relative);
+        if !present(place.root, &file)? {
+            return Err(format!(
+                "{} listed a path with no regular file on disk",
+                tool.name()
+            ));
+        }
+        files.push(file);
     }
     files.sort();
     files.dedup();

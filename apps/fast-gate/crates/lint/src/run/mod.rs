@@ -29,9 +29,22 @@ pub struct Ctx<'a> {
 
 pub fn run(unit: &Unit, ctx: Ctx<'_>) -> UnitResult {
     let start = Instant::now();
-    let mut result = run_timed(unit, &ctx);
+    let mut result = match normalized(unit, ctx.root) {
+        Ok(unit) => run_timed(&unit, &ctx),
+        Err(why) => UnitResult::new(&unit.name, unit.tool.name()).not_run(Diagnostic::error(
+            &code::NO_FILES,
+            format!("{}: {why}", unit.name),
+        )),
+    };
     result.millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     result.judged()
+}
+
+fn normalized(unit: &Unit, root: &Path) -> Result<Unit, String> {
+    let mut unit = unit.clone();
+    unit.root = inputs::normalize(&unit.root)?;
+    inputs::working_dir(&unit, root)?;
+    Ok(unit)
 }
 
 fn run_timed(unit: &Unit, ctx: &Ctx<'_>) -> UnitResult {

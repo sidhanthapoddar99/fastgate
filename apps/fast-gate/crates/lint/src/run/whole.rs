@@ -37,7 +37,15 @@ fn checked(
     let resolved = configs::resolve(unit, ctx.root, &files);
     let watched: Vec<String> = files.iter().chain(&resolved).cloned().collect();
     let before = super::snapshot(unit, ctx, &watched)?;
-    let findings = fresh(unit, ctx, argv, paths, files.len(), (&before, &watched))?;
+    let given = match unit.tool.discovery() {
+        Discovery::Lists(_) => files
+            .iter()
+            .filter_map(|f| unit.from_root(f))
+            .map(inputs::word)
+            .collect::<Vec<_>>(),
+        _ => paths.given.clone(),
+    };
+    let findings = fresh(unit, ctx, argv, &given, files.len(), (&before, &watched))?;
     result.checked = files.len();
     Ok(findings)
 }
@@ -47,11 +55,11 @@ fn fresh(
     unit: &Unit,
     ctx: &Ctx<'_>,
     argv: &Argv,
-    paths: &Paths,
+    given: &[String],
     listed: usize,
     (before, watched): (&Snapshot, &[String]),
 ) -> invoke::Result<Vec<Finding>> {
-    let report = invoke::check(unit, ctx, argv, &paths.given)?;
+    let report = invoke::check(unit, ctx, argv, given)?;
     if let Some(n) = report.checked.filter(|n| *n != listed) {
         let tool = unit.tool.name();
         let why = format!(
@@ -77,6 +85,9 @@ fn checked_files(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths) -> invoke::Result<Ve
         );
         return Err(Box::new(Diagnostic::error(&code::NO_FILES, why)));
     }
+    paths
+        .ensure_covered(unit, &files)
+        .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
     Ok(files)
 }
 
@@ -101,11 +112,25 @@ fn listed_files(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths) -> invoke::Result<Vec
         root: ctx.root,
         cwd: &cwd,
     };
+    let no_python = out.stdout.is_empty()
+        && unit.tool == Tool::Ruff
+        && out.stderr == "warning: No Python files found under the given path(s)\n";
+    if !out.stderr.is_empty() && !no_python {
+        return Err(invoke::unreadable(
+            unit,
+            "wrote unexpected output while listing files",
+        ));
+    }
     let listed = inputs::listed(unit.tool, &out.stdout, place)
         .map_err(|why| invoke::unreadable(unit, &why))?;
-    // Ruff lists the configs it read beside the files; they are inputs, not files it checks.
-    Ok(listed
-        .into_iter()
-        .filter(|f| unit.tool != Tool::Ruff || !f.ends_with(".toml"))
-        .collect())
+    if listed
+        .iter()
+        .any(|file| unit.from_root(file).is_none() || !paths.includes(unit, file))
+    {
+        return Err(invoke::unreadable(
+            unit,
+            "listed a file outside the supplied paths",
+        ));
+    }
+    Ok(listed)
 }

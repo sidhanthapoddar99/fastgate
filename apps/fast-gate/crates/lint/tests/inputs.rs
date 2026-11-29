@@ -131,3 +131,75 @@ fn a_file_git_lists_but_that_is_gone_is_never_handed_to_the_tool() {
     assert!(!p.calls().contains("gone.ts"), "{}", p.calls());
     assert_eq!(r.status, Status::Passed, "{:?}", r.problems);
 }
+
+#[test]
+fn ruff_checks_a_native_toml_only_listing() {
+    let p = Project::new(Tool::Ruff, &[("app/pyproject.toml", "[tool.ruff]\n")]);
+    let r = p.run(&p.unit(Tool::Ruff, &["pyproject.toml"], &[]));
+    assert_eq!(r.status, Status::Passed, "{:?}", r.problems);
+    assert_eq!(r.checked, 1);
+    assert!(
+        p.calls()
+            .lines()
+            .filter(|line| !line.contains("--show-files"))
+            .any(|line| line.contains("--output-format") && line.ends_with("pyproject.toml"))
+    );
+}
+
+#[test]
+fn a_dot_prefix_on_a_file_or_glob_matches_the_project_file() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "pass\n")]);
+    for entry in ["./pkg/a.py", "./pkg/*.py"] {
+        let r = p.run(&p.unit(Tool::Mypy, &[entry], &[]));
+        assert_eq!(r.status, Status::Passed, "{entry}: {:?}", r.problems);
+        assert!(p.calls().trim_end().ends_with(" pkg/a.py"));
+    }
+}
+
+#[test]
+fn an_entry_must_contribute_to_the_native_discovery_list() {
+    let p = Project::new(
+        Tool::Ruff,
+        &[("app/py/a.py", "pass\n"), ("app/text/readme.txt", "test\n")],
+    );
+    let r = p.run(&p.unit(Tool::Ruff, &["py", "text"], &[]));
+    assert_eq!(r.status, Status::NotRun, "{:?}", r.problems);
+    assert_eq!(codes(&r), ["FG9007"]);
+    assert!(r.problems[0].cause.contains("`text`"));
+}
+
+#[test]
+fn a_git_file_replaced_by_a_directory_is_refused_even_beside_a_valid_entry() {
+    let p = Project::new(
+        Tool::Ruff,
+        &[
+            ("app/pkg/valid.py", "pass\n"),
+            ("app/replaced.py", "pass\n"),
+        ],
+    );
+    let replaced = p.root().join("app/replaced.py");
+    std::fs::remove_file(&replaced).expect("replace original");
+    std::fs::create_dir(&replaced).expect("directory");
+    let r = p.run(&p.unit(Tool::Ruff, &["pkg", "replaced.py"], &[]));
+    assert_eq!(r.status, Status::NotRun);
+    assert!(r.problems[0].cause.contains("app/replaced.py"));
+}
+
+#[test]
+fn a_native_list_cannot_claim_a_link_as_an_input() {
+    let p = Project::new(Tool::Ruff, &[("app/pkg/valid.py", "pass\n")]);
+    std::os::unix::fs::symlink("valid.py", p.root().join("app/pkg/linked.py")).expect("link");
+    p.set(
+        "fake.sh",
+        r#"
+if [ "$1" = --version ]; then echo 'ruff 0.17.6'; exit 0; fi
+case "$*" in
+  *--show-files*) echo pkg/linked.py ;;
+  *) echo '[]' ;;
+esac
+"#,
+    );
+    let r = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    assert_eq!(r.status, Status::NotRun);
+    assert!(r.problems[0].cause.contains("app/pkg/linked.py"));
+}
