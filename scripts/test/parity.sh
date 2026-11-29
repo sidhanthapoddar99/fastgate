@@ -61,7 +61,7 @@ Settings
 Exit codes
   0   every check passed
   1   a check failed, or the harness did not build
-  3   skipped: no Studio checkout is set, so nothing was compared"; }
+  3   no Studio checkout or incomplete selection receipt"; }
 
 is_help "${1:-}" && { usage; exit 0; }
 filter=()
@@ -88,8 +88,14 @@ if (( ${#filter[@]} )); then
   [[ -n $matched ]] || die "no parity test matches '${filter[0]}' (see ctl parity -h)"
   say "runs:"; sed 's/^/  /' <<<"$matched"
 fi
+parity_status=$(mktemp -d)
+trap 'rm -f -- "$parity_status/incomplete"; rmdir -- "$parity_status"' EXIT
+export FASTGATE_PARITY_INCOMPLETE="$parity_status/incomplete"
 step "tools/parity (cargo test)"
 # --locked: a lock that disagrees with the crates it names fails here instead of being rewritten in
 # the checkout; scripts/release/versions.sh refreshes it with every raised version.
-( cd tools/parity && cargo test --locked ${filter[@]+"${filter[@]}"} -- --nocapture ) || { err "parity failed"; exit 1; }
+( cd tools/parity && cargo test --locked ${filter[@]+"${filter[@]}"} -- --nocapture ) || {
+  if [[ -f $FASTGATE_PARITY_INCOMPLETE ]]; then err "Studio oracle selection could not be verified"; exit 3; fi
+  err "parity failed"; exit 1
+}
 ok "parity passed — reports in tools/parity/target/parity/"

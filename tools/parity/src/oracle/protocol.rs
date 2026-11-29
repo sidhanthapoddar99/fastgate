@@ -2,14 +2,36 @@
 
 use super::{Answer, Output, Status, path_field};
 use std::collections::BTreeSet;
+use std::fmt;
+
+#[derive(Debug)]
+pub(super) enum Failure {
+    Invalid(String),
+    Incomplete(String),
+}
+
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self::Invalid(reason)
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(reason) | Self::Incomplete(reason) => f.write_str(reason),
+        }
+    }
+}
 
 pub(super) fn tests(
     output: &Output,
     case: usize,
     repo: bool,
-) -> Result<(Answer, Vec<String>), String> {
-    let status = receipt(output, case)?;
-    let (catalog, body) = catalog(&output.stdout, "targets", case, target_field)?;
+) -> Result<(Answer, Vec<String>), Failure> {
+    let (body, count) = terminal(&output.stdout, case)?;
+    let status = status(output, case)?;
+    let (catalog, body) = catalog(body, "targets", case, target_field)?;
     let (selected, paths) = if repo {
         body.split_once('\0')
             .ok_or_else(|| malformed(case, "path boundary"))?
@@ -20,21 +42,47 @@ pub(super) fn tests(
         catalog.contains(&word).then(|| word.to_owned())
     })?;
     if targets.is_empty() != matches!(status, Status::Docs | Status::Empty) {
-        return Err(malformed(case, "status and target count"));
+        return Err(malformed(case, "status and target count").into());
     }
     let paths = path_records(paths, case)?;
+    verify_count(count, targets.len() + paths.len(), case)?;
     Ok((Answer { status, targets }, paths))
 }
 
-pub(super) fn checks(output: &Output, case: usize) -> Result<BTreeSet<String>, String> {
-    receipt(output, case)?;
+pub(super) fn checks(output: &Output, case: usize) -> Result<BTreeSet<String>, Failure> {
+    let (body, count) = terminal(&output.stdout, case)?;
+    status(output, case)?;
     if output.code != Some(0) {
-        return Err(native_exit(case, output.code));
+        return Err(native_exit(case, output.code).into());
     }
-    let (catalog, body) = catalog(&output.stdout, "units", case, check_unit)?;
-    records(body, case, |unit| {
+    let (catalog, body) = catalog(body, "units", case, check_unit)?;
+    let units = records(body, case, |unit| {
         catalog.contains(&unit).then(|| unit.to_owned())
-    })
+    })?;
+    verify_count(count, units.len(), case)?;
+    Ok(units)
+}
+
+fn terminal(body: &str, case: usize) -> Result<(&str, usize), Failure> {
+    let invalid = || Failure::Incomplete(malformed(case, "completion receipt"));
+    let (body, receipt) = body.rsplit_once('\0').ok_or_else(invalid)?;
+    let count = receipt
+        .strip_prefix("done ")
+        .and_then(|count| count.strip_suffix('\n'))
+        .filter(|count| count.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|count| count.parse().ok())
+        .ok_or_else(invalid)?;
+    Ok((body, count))
+}
+
+fn verify_count(reported: usize, observed: usize, case: usize) -> Result<(), Failure> {
+    if reported != observed {
+        return Err(Failure::Incomplete(malformed(
+            case,
+            "completion record count",
+        )));
+    }
+    Ok(())
 }
 
 fn catalog<'a>(
@@ -123,7 +171,7 @@ fn path_records(body: &str, case: usize) -> Result<Vec<String>, String> {
     Ok(fields.into_iter().map(str::to_owned).collect())
 }
 
-fn receipt(output: &Output, case: usize) -> Result<Status, String> {
+fn status(output: &Output, case: usize) -> Result<Status, String> {
     let mut status = Status::Selected;
     let mut unknown = 0;
     for line in output.stderr.lines() {

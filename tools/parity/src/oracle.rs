@@ -71,14 +71,12 @@ impl Oracle {
 }
 
 fn case_input(home: &Path, paths: &[String]) -> std::io::Result<Stdio> {
-    if paths.is_empty() {
-        return Ok(Stdio::null());
-    }
     let mut file = tempfile::tempfile_in(home)?;
     for path in paths {
         file.write_all(path.as_bytes())?;
         file.write_all(b"\0")?;
     }
+    file.write_all(b"\0")?;
     file.rewind()?;
     Ok(file.into())
 }
@@ -87,10 +85,26 @@ fn or_stop<T>(result: Result<T, String>) -> T {
     result.unwrap_or_else(|why| panic!("{why}"))
 }
 
+fn require_selection<T>(result: Result<T, protocol::Failure>) -> T {
+    result.unwrap_or_else(|why| {
+        if matches!(why, protocol::Failure::Incomplete(_))
+            && let Some(receipt) = std::env::var_os("FASTGATE_PARITY_INCOMPLETE")
+            && let Err(error) = std::fs::File::create_new(receipt)
+        {
+            assert_eq!(
+                error.kind(),
+                std::io::ErrorKind::AlreadyExists,
+                "could not write the parity worker status"
+            );
+        }
+        panic!("{why}")
+    })
+}
+
 fn invoke_cases<T>(
     leading: &[&OsStr],
     cases: &[Vec<String>],
-    parse: impl Fn(Output, usize) -> Result<T, String>,
+    parse: impl Fn(Output, usize) -> Result<T, protocol::Failure>,
 ) -> Vec<T> {
     let oracle = Oracle::new();
     cases
@@ -99,11 +113,11 @@ fn invoke_cases<T>(
         .map(|(index, paths)| {
             let case = index + 1;
             assert!(
-                paths.iter().all(|p| !p.contains(['\t', '\r', '\n', '\0'])),
+                paths.iter().all(|p| path_field(p) && !p.contains('\0')),
                 "Studio oracle case {case} has an invalid input path"
             );
             let output = or_stop(oracle.run(leading, paths, case, DEADLINE));
-            or_stop(parse(output, case))
+            require_selection(parse(output, case))
         })
         .collect()
 }
@@ -147,7 +161,7 @@ pub fn run_repo(studio: &Path, repo: &Path, reference: &str) -> (Answer, Vec<Str
         1,
         DEADLINE,
     ));
-    or_stop(protocol::tests(&out, 1, true))
+    require_selection(protocol::tests(&out, 1, true))
 }
 
 fn path_field(path: &str) -> bool {
@@ -196,7 +210,9 @@ mod tests {
         let f = Fixture::new("changed_test_targets() { printf '%s\\n' known private-test-token; }");
         let output = f.run(&Oracle::new(), DEADLINE).expect("process completed");
         assert_eq!(
-            protocol::tests(&output, 7, false).expect_err("unexpected target"),
+            protocol::tests(&output, 7, false)
+                .expect_err("unexpected target")
+                .to_string(),
             "Studio oracle case 7 has 1 unknown field(s) in its selection"
         );
     }
@@ -270,6 +286,71 @@ check_unit() { UNIT_ONLY=; }
             .expect("completed");
         let answer = protocol::checks(&output, 1).expect("known selected declaration");
         assert_eq!(answer, BTreeSet::from(["web new-web-app js".into()]));
+    }
+
+    #[test]
+    fn studio_helpers_have_no_access_to_the_paths_on_stdin() {
+        let fixture = Fixture::new(
+            r#"
+IFS= read -r -d '' ignored || :
+changed_test_targets() {
+    [[ ${ORACLE_PATHS[*]} == changed ]] || exit 0
+    printf 'known\n'
+}
+"#,
+        );
+        let output = fixture
+            .run(&Oracle::new(), DEADLINE)
+            .expect("process completed");
+        let (answer, _) = protocol::tests(&output, 1, false).expect("completed selection");
+        assert_eq!(answer.targets, BTreeSet::from(["known".into()]));
+    }
+
+    #[test]
+    fn a_second_case_needs_its_own_matching_completion_receipt() {
+        let fixture = Fixture::new(
+            r#"
+CHECK_UNITS=('api app py')
+check_select() { :; }
+check_unit_selected() {
+    [[ ${ORACLE_PATHS[0]} == first ]] || exit 0
+}
+check_unit() { UNIT_ONLY=; }
+"#,
+        );
+        let dir = fixture.0.path();
+        let targets = dir.join("targets.sh");
+        let args = [
+            "--targets".as_ref(),
+            targets.as_os_str(),
+            "--checks".as_ref(),
+            dir.as_os_str(),
+            "lint".as_ref(),
+        ];
+        let oracle = Oracle::new();
+        let mut first = oracle
+            .run(&args, &["first".into()], 1, DEADLINE)
+            .expect("first process completed");
+        assert_eq!(
+            protocol::checks(&first, 1).expect("first case completed"),
+            BTreeSet::from(["api app py".into()])
+        );
+        let second = oracle
+            .run(&args, &["second".into()], 2, DEADLINE)
+            .expect("second process exited cleanly without selecting");
+        let failure = protocol::checks(&second, 2).expect_err("missing receipt");
+        assert!(matches!(failure, protocol::Failure::Incomplete(_)));
+        assert_eq!(
+            failure.to_string(),
+            "Studio oracle case 2 returned an invalid completion receipt"
+        );
+        first.stdout = first.stdout.replace("done 1\n", "done 2\n");
+        let failure = protocol::checks(&first, 1).expect_err("contradictory receipt");
+        assert!(matches!(failure, protocol::Failure::Incomplete(_)));
+        assert_eq!(
+            failure.to_string(),
+            "Studio oracle case 1 returned an invalid completion record count"
+        );
     }
 
     #[test]

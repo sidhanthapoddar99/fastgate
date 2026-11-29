@@ -3,6 +3,7 @@
 # stdout starts with a trusted declaration catalog terminated by a double NUL.
 # Tests then print target names, one per line. Checks print declared unit lines.
 # Repository mode adds a NUL after the targets and one NUL-terminated record per changed path.
+# A final NUL introduces the completion receipt and its count of selected records and paths.
 set -euo pipefail
 
 targets=""
@@ -11,6 +12,16 @@ mode=${1:?} studio=${2:?}
 shift 2
 CTL_ROOT=$(cd -- "$studio" && pwd -P)
 export CTL_ROOT
+
+# The last empty field proves that each input path arrived with its terminating NUL.
+mapfile -d '' -t ORACLE_PATHS
+last=$((${#ORACLE_PATHS[@]} - 1))
+(( last >= 0 )) && [[ -z ${ORACLE_PATHS[last]} ]] || exit 2
+ORACLE_PATHS=("${ORACLE_PATHS[@]:0:last}")
+for path in "${ORACLE_PATHS[@]}"; do
+  [[ -n $path && $path != *[$'\r\n\t']* ]] || exit 2
+done
+exec </dev/null
 
 say() { printf 'say\t%s\n' "$*" >&2; }
 warn() { printf 'warn\t%s\n' "$*" >&2; }
@@ -21,8 +32,10 @@ die() { printf 'die\t%s\n' "$*" >&2; exit 1; }
 # shellcheck source=/dev/null
 source "${targets:-$CTL_ROOT/scripts/common/targets.sh}" >&2
 
+complete() { printf '\0done %s\n' "$1"; }
+
 select_checks() {
-  local rung=$1 index args=(--changed HEAD)
+  local rung=$1 index count=0 args=(--changed HEAD)
   (( ${#ORACLE_PATHS[@]} )) || args=()
   check_select "$rung" "${args[@]}" >&2
   printf 'units\0'
@@ -33,21 +46,39 @@ select_checks() {
     check_unit "${CHECK_UNITS[$index]}" >&2
     [[ -z $UNIT_ONLY || $UNIT_ONLY == "$rung" ]] || continue
     printf '%s\n' "${CHECK_UNITS[$index]}"
+    (( count += 1 ))
   done
+  complete "$count"
 }
 
 select_tests() {
-  local ref=$1 rc=0
+  local ref=$1 rc=0 proof count
   printf 'targets\0'
   printf '%s\0' "${DEFAULT_TEST_TARGETS[@]}" "${AFFECTED_TEST_TARGETS[@]}"
   printf '\0'
-  ( changed_test_targets "$ref" ) || rc=$?
+  # Forward native stdout intact. Count its delimiters and separately prove the function returned.
+  {
+    proof=$(
+      { ( changed_test_targets "$ref" 3>&- 4>&- && printf 'returned\n' >&4 ) |
+          tee -a /dev/fd/3 | wc -l; } 4>&1
+    ) || rc=$?
+  } 3>&1
+  case "$rc" in
+    0)
+      [[ $proof == returned$'\n'* ]] || exit 2
+      count=${proof#*$'\n'}
+      ;;
+    1) count=$proof ;; # Rust checks for Studio's intentional empty-run diagnostic.
+    *) exit 2 ;;
+  esac
   if [[ $mode == --repo ]]; then
     changed_paths "$ref" >&2
     printf '\0'
     local path
     for path in "${CHANGED_PATHS[@]}"; do printf '%s\0' "$path"; done
+    count=$((count + ${#CHANGED_PATHS[@]}))
   fi
+  complete "$count"
   exit "$rc"
 }
 
@@ -67,11 +98,9 @@ case "$mode" in
   --checks)
     rung=${1:?}; shift
     [[ $rung == lint || $rung == typecheck ]] || exit 2
-    mapfile -d '' -t ORACLE_PATHS
     select_checks "$rung"
     ;;
   --tests)
-    mapfile -d '' -t ORACLE_PATHS
     select_tests HEAD
     ;;
   *) exit 2 ;;
