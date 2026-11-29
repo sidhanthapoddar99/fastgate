@@ -161,7 +161,15 @@ pub(crate) fn settles(s: &Sample, running: usize, waiting: usize) -> Value {
 
 /// Starts a run that takes every thread of the edit lane and holds it.
 pub(crate) fn fill(s: &Sample) -> Bg {
-    // The lane is all of the budget an edit run may count on whatever else the machine runs.
+    // The machine's online count also includes CPUs outside the test runner's affinity.
+    // Keep those CPUs in reserve in this private fixture so the queue actually budgets the
+    // caller's width. Clipping the ask alone would leave the rest of the machine's lane open.
+    let host = queue(s)["machine"]["threads"].as_u64().expect("host CPUs");
+    let own = u64::from(fast_gate_queue::machine::own_threads().expect("caller CPUs"));
+    let reserve = host.saturating_sub(own);
+    let policy = GLOBAL.replace("cpu = \"0\"", &format!("cpu = \"{reserve}\""));
+    std::fs::write(s.home.path().join("fastgate/config.toml"), policy)
+        .expect("fixture CPU reserve");
     let threads = queue(s)["budget"]["lane_threads"]
         .as_u64()
         .expect("threads")

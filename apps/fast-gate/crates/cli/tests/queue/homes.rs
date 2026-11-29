@@ -9,7 +9,10 @@ fn two_homes_share_one_queue_and_one_grant() {
     let second = sample();
     let _full = fill(&first);
     let runtime = first.runtime();
-    let shared = [("XDG_RUNTIME_DIR", runtime.to_str().expect("UTF-8"))];
+    let shared = [
+        ("XDG_RUNTIME_DIR", runtime.to_str().expect("UTF-8")),
+        ("FASTGATE_PRIVATE_QUEUE", "1"),
+    ];
     let args = [
         "queue",
         "exec",
@@ -54,7 +57,10 @@ fn an_isolated_test_queue_requires_a_runtime_folder() {
             &["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"][..],
         ),
     ] {
-        let out = s.run_env(args, &[("XDG_RUNTIME_DIR", value)]);
+        let out = s.run_env(
+            args,
+            &[("XDG_RUNTIME_DIR", value), ("FASTGATE_PRIVATE_QUEUE", "1")],
+        );
         assert_eq!(code(&out), 3, "{args:?}: {}", stderr(&out));
         let err = stderr(&out);
         assert!(
@@ -65,7 +71,10 @@ fn an_isolated_test_queue_requires_a_runtime_folder() {
     let missing = s.home.path().join("gone");
     let out = s.run_env(
         &["queue"],
-        &[("XDG_RUNTIME_DIR", missing.to_str().expect("UTF-8"))],
+        &[
+            ("XDG_RUNTIME_DIR", missing.to_str().expect("UTF-8")),
+            ("FASTGATE_PRIVATE_QUEUE", "1"),
+        ],
     );
     assert_eq!(code(&out), 3, "{}", stderr(&out));
     assert!(stderr(&out).contains("gone"), "{}", stderr(&out));
