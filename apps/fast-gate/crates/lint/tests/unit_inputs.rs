@@ -1,0 +1,168 @@
+//! Run boundaries for unit operands and pre-launch input evidence.
+
+mod common;
+
+use common::{Project, codes};
+use fast_gate_lint::{Status, Tool};
+
+#[test]
+fn whole_unit_tools_refuse_even_a_single_extra_argument_before_launch() {
+    for (tool, paths, args) in [
+        (Tool::Mypy, &["pkg/a.py"][..], &["-1"][..]),
+        (Tool::Tsc, &[][..], &["--strict"][..]),
+    ] {
+        let p = Project::new(
+            tool,
+            &[("app/pkg/a.py", ""), ("app/-1", ""), ("app/a.ts", "")],
+        );
+        let unit = p.unit(tool, paths, args);
+        let result = p.run(&unit);
+        assert_eq!(codes(&result), ["FG9008"]);
+        assert!(result.problems()[0].cause.starts_with(&unit.name));
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn a_launcher_cannot_supply_a_whole_unit_tool_or_its_operands() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", ""), ("app/-1", "")]);
+    let mut unit = p.unit(Tool::Mypy, &["pkg/a.py"], &[]);
+    for launcher in [
+        &["sh", "fake.sh", "-1"][..],
+        &["sh", "./mypy", "-1"],
+        &["./mypy", "-1"],
+    ] {
+        unit.launcher = launcher.iter().map(|word| (*word).into()).collect();
+        let result = p.run(&unit);
+        assert_eq!(codes(&result), ["FG9008"], "{launcher:?}");
+        assert!(result.problems()[0].cause.starts_with(&unit.name));
+        assert_eq!(p.calls(), "");
+    }
+}
+
+#[test]
+fn one_mypy_root_record_cannot_name_two_supplied_paths() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", ""), ("app/pkg/b.py", "")]);
+    let fake = common::fake(Tool::Mypy).replace("path='pkg/a.py'", r"path='pkg/a.py\x0apkg/b.py'");
+    p.set("fake.sh", &fake);
+    let result = p.run(&p.unit(Tool::Mypy, &["pkg/*.py"], &[]));
+    assert_eq!(codes(&result), ["FG9004"]);
+}
+
+#[test]
+fn a_candidate_missing_from_native_discovery_still_has_its_baseline_checked() {
+    let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
+    p.set("pkg/ignored.py", "x = 1\n");
+    let clean = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    assert_eq!(clean.status(), Status::Passed);
+    p.set(
+        "fake.sh",
+        &common::fake(Tool::Ruff).replace(
+            "then cat version.txt",
+            "then rm pkg/ignored.py; cat version.txt",
+        ),
+    );
+    let changed = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    assert_eq!(codes(&changed), ["FG9013"]);
+    assert!(
+        changed.problems()[0]
+            .cause
+            .contains("candidate disappeared")
+    );
+}
+
+#[test]
+fn mypy_cannot_pass_after_parsing_a_local_import_without_a_baseline() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "import helper")]);
+    p.set("helper.py", "x = 1");
+    let fake = common::fake(Tool::Mypy).replace(
+        "echo \"LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\"",
+        "echo 'LOG:  Parsing helper.py (helper)' >&2\n\
+         echo 'LOG:  Build finished in 0.001 seconds with 2 modules, and 0 errors'",
+    );
+    p.set("fake.sh", &fake);
+    let result = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(codes(&result), ["FG9004"]);
+    assert!(
+        result.problems()[0]
+            .cause
+            .contains("no pre-launch observation")
+    );
+}
+
+#[test]
+fn mypy_namespace_directories_keep_their_prelaunch_identity() {
+    let p = Project::new(
+        Tool::Mypy,
+        &[
+            ("app/pkg/a.py", "import namespace"),
+            ("app/namespace/a.py", ""),
+        ],
+    );
+    let fake = common::fake(Tool::Mypy).replace(
+        "echo \"LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\"",
+        "echo 'LOG:  Parsing namespace (namespace)' >&2\n\
+         echo 'LOG:  Build finished in 0.001 seconds with 2 modules, and 0 errors'",
+    );
+    let unit = p.unit(Tool::Mypy, &["pkg"], &[]);
+    p.set("fake.sh", &fake);
+    assert_eq!(p.run(&unit).status(), Status::Passed);
+    p.set(
+        "fake.sh",
+        &fake.replace(
+            "then echo \"mypy",
+            "then touch namespace/ignored.py; echo \"mypy",
+        ),
+    );
+    let result = p.run(&unit);
+    assert_eq!(codes(&result), ["FG9004"]);
+    assert_eq!(result.status(), Status::NotRun);
+}
+
+#[test]
+fn a_named_typescript_project_uses_its_config_chain_and_both_invocations() {
+    let p = Project::new(Tool::Tsc, &[("app/a.ts", "")]);
+    p.set("package.json", r#"{"extends":"./base.json"}"#);
+    let mut unit = p.unit(Tool::Tsc, &[], &[]);
+    unit.project_file = Some("package.json".into());
+    let result = p.run(&unit);
+    assert_eq!(codes(&result), ["FG9004"]);
+    assert!(
+        result.problems()[0]
+            .cause
+            .contains("config watch is incomplete")
+    );
+    assert!(p.calls().is_empty());
+    p.set("base.json", "{}");
+    assert_eq!(p.run(&unit).status(), Status::Passed);
+    assert_eq!(
+        p.calls()
+            .lines()
+            .filter(|line| line.contains("--project") && line.contains("package.json"))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn mypy_cannot_lose_an_ignored_member_of_a_directory_operand() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "")]);
+    p.set("pkg/ignored.py", "");
+    let native =
+        common::fake(Tool::Mypy).replace("then echo \"mypy", "then rm pkg/ignored.py; echo \"mypy");
+    p.set("fake.sh", &native);
+    let result = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(codes(&result), ["FG9013"]);
+    assert!(result.problems()[0].cause.contains("candidate disappeared"));
+}
+
+#[test]
+fn a_new_member_after_native_discovery_stops_the_check() {
+    let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "")]);
+    let native = common::fake(Tool::Ruff)
+        .replace("done; exit 0; fi", "done; touch pkg/added.py; exit 0; fi");
+    p.set("fake.sh", &native);
+    let result = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    assert_eq!(codes(&result), ["FG9013"]);
+    assert!(result.problems()[0].cause.contains("candidate appeared"));
+}

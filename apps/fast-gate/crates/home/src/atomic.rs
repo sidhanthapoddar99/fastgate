@@ -15,6 +15,12 @@ use std::path::{Path, PathBuf};
 /// The start of every temporary name. Readers skip names that start with it.
 pub const TEMP_PREFIX: &str = ".fg-tmp-";
 
+/// The start of a temporary name this process writes: [`TEMP_PREFIX`] and the process ID, so a
+/// later prune can tell whether the writer still runs. Every writer in the home uses it.
+pub fn temp_prefix() -> String {
+    format!("{TEMP_PREFIX}{}-", std::process::id())
+}
+
 /// What a write that did not fail achieved.
 #[derive(Debug)]
 #[must_use = "a write whose folder flush failed has landed, but may not survive a power cut"]
@@ -106,7 +112,7 @@ fn prepare(
         Err(e) => return Err(fail(path, "read", e)),
     };
     let mut temp = tempfile::Builder::new()
-        .prefix(&format!("{TEMP_PREFIX}{}-", std::process::id()))
+        .prefix(&temp_prefix())
         .tempfile_in(&dir)
         .map_err(|e| fail(path, "written (no temporary file)", e))?;
     if let Some(perms) = old {

@@ -1,0 +1,284 @@
+//! Compute a unit's verdict from the files it covered and the findings it received.
+
+use crate::finding::{Finding, Level};
+use fast_gate_diag::{Diagnostic, ExitClass, Severity, codes::lint};
+use serde::Serialize;
+use std::collections::BTreeSet;
+
+/// One unit's verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Status {
+    Passed,
+    Failed,
+    NotRun,
+}
+
+/// A finished verdict and its report. Its evidence and verdict cannot be changed separately.
+///
+/// ```compile_fail
+/// use fast_gate_findings::UnitResult;
+/// let _ = UnitResult::new("unit", "checker").complete();
+/// ```
+#[derive(Debug, Clone, Serialize)]
+pub struct UnitResult {
+    pub(crate) name: String,
+    pub(crate) tool: String,
+    status: Status,
+    pub version: Option<String>,
+    findings: Vec<Finding>,
+    files: usize,
+    checked: usize,
+    pub millis: u64,
+    #[serde(skip)]
+    problems: Vec<Diagnostic>,
+}
+
+impl UnitResult {
+    pub fn new(name: &str, tool: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            tool: tool.to_owned(),
+            status: Status::NotRun,
+            version: None,
+            findings: Vec::new(),
+            files: 0,
+            checked: 0,
+            millis: 0,
+            problems: Vec::new(),
+        }
+    }
+
+    pub fn not_run(mut self, problem: Diagnostic) -> Self {
+        self.problems.push(problem);
+        self.status = Status::NotRun;
+        self
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn tool(&self) -> &str {
+        &self.tool
+    }
+
+    pub fn status(&self) -> Status {
+        self.status
+    }
+
+    pub fn findings(&self) -> &[Finding] {
+        &self.findings
+    }
+
+    pub fn files(&self) -> usize {
+        self.files
+    }
+
+    pub fn checked(&self) -> usize {
+        self.checked
+    }
+
+    pub fn problems(&self) -> &[Diagnostic] {
+        &self.problems
+    }
+
+    pub fn errors(&self) -> usize {
+        self.findings
+            .iter()
+            .filter(|f| f.level == Level::Error)
+            .count()
+    }
+}
+
+/// The native tool's verified exit meaning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvocationExit {
+    Clean,
+    Findings,
+}
+
+/// Coverage and findings from a tool invocation or a set of checked chunks.
+pub struct Invocation<'a> {
+    pub unit: (&'a str, &'a str),
+    pub exit: InvocationExit,
+    pub supplied: &'a [String],
+    pub checked: &'a [String],
+    pub excluded: &'a [String],
+    pub dependencies: &'a [String],
+    pub findings: Vec<Finding>,
+}
+
+/// Evidence is owned by the unit it measures. Each requested input needs a check or exclusion.
+pub struct Evidence {
+    unit: UnitResult,
+    expected: BTreeSet<String>,
+    answered: BTreeSet<String>,
+    checked: usize,
+    findings: Vec<Finding>,
+    problems: Vec<Diagnostic>,
+    scan: bool,
+}
+
+impl Evidence {
+    pub fn files(unit: UnitResult, paths: &[String]) -> Self {
+        Self::new(unit, paths, false)
+    }
+
+    /// The built-in test-code scan can find no tests after examining all of its candidates.
+    pub fn test_scan(paths: &[String]) -> Self {
+        Self::new(UnitResult::new("test-code", "fast-gate"), paths, true)
+    }
+
+    fn new(unit: UnitResult, paths: &[String], scan: bool) -> Self {
+        Self {
+            unit,
+            expected: paths.iter().cloned().collect(),
+            answered: BTreeSet::new(),
+            checked: 0,
+            findings: Vec::new(),
+            problems: Vec::new(),
+            scan,
+        }
+    }
+
+    /// Records a completed invocation, with no implicit exclusions.
+    pub fn record(
+        &mut self,
+        files: &[String],
+        checked: &[String],
+        findings: Vec<Finding>,
+    ) -> Result<(), &'static str> {
+        self.record_with_exclusions(files, checked, &[], findings)
+    }
+
+    /// Records exclusions individually after native coverage evidence established them.
+    pub fn record_with_exclusions(
+        &mut self,
+        files: &[String],
+        checked: &[String],
+        excluded: &[String],
+        findings: Vec<Finding>,
+    ) -> Result<(), &'static str> {
+        if !self.scan {
+            return Err("external coverage needs a verified invocation");
+        }
+        self.observe(files, checked, excluded, &[], findings)
+    }
+
+    /// A tool batch needs checked operands and a native exit that agrees with its findings.
+    pub fn record_invocation(&mut self, invocation: Invocation<'_>) -> Result<(), &'static str> {
+        if invocation.unit != (self.unit.name(), self.unit.tool()) {
+            return Err("the invocation belongs to another unit");
+        }
+        let errors = invocation.findings.iter().any(|f| f.level == Level::Error);
+        if self.scan || errors != (invocation.exit == InvocationExit::Findings) {
+            return Err("the invocation exit disagrees with the unit or findings");
+        }
+        self.observe(
+            invocation.supplied,
+            invocation.checked,
+            invocation.excluded,
+            invocation.dependencies,
+            invocation.findings,
+        )
+    }
+
+    fn observe(
+        &mut self,
+        files: &[String],
+        checked: &[String],
+        excluded: &[String],
+        dependencies: &[String],
+        findings: Vec<Finding>,
+    ) -> Result<(), &'static str> {
+        let batch: BTreeSet<_> = files.iter().map(String::as_str).collect();
+        let observed: BTreeSet<_> = checked.iter().chain(excluded).map(String::as_str).collect();
+        if batch.len() != files.len()
+            || !batch
+                .iter()
+                .all(|f| self.expected.contains(*f) && !self.answered.contains(*f))
+            || observed.len() != checked.len() + excluded.len()
+            || observed != batch
+        {
+            return Err("a batch contains an unexpected, repeated, or unaccounted input");
+        }
+        let visible: BTreeSet<_> = checked
+            .iter()
+            .chain(dependencies)
+            .map(String::as_str)
+            .collect();
+        if findings
+            .iter()
+            .filter_map(|f| f.file.as_deref())
+            .any(|p| !visible.contains(p))
+        {
+            return Err("a finding names a file outside the verified inputs");
+        }
+        self.answered.extend(files.iter().cloned());
+        self.checked += checked.len();
+        self.findings.extend(findings);
+        Ok(())
+    }
+
+    pub fn problem(&mut self, problem: Diagnostic) {
+        self.problems.push(problem);
+    }
+
+    pub fn finish(self) -> UnitResult {
+        let mut unit = self.unit;
+        unit.status = Status::NotRun;
+        unit.files = if self.scan {
+            self.checked
+        } else {
+            self.expected.len()
+        };
+        unit.checked = self.checked;
+        unit.findings = self.findings;
+        unit.problems.extend(self.problems);
+        unit.findings.sort_by(|a, b| {
+            (&a.file, a.line, a.column, a.level).cmp(&(&b.file, b.line, b.column, b.level))
+        });
+        if unit.problems.iter().any(stopping) {
+            return unit;
+        }
+        if self.answered != self.expected {
+            return unit.not_run(Diagnostic::error(
+                &lint::TOOL_OUTPUT,
+                "the report did not account for all supplied files",
+            ));
+        }
+        if !self.scan && self.checked == 0 {
+            return unit.not_run(Diagnostic::error(
+                &lint::NO_FILES,
+                "the tool checked no file",
+            ));
+        }
+        unit.status = if unit.errors() > 0 {
+            Status::Failed
+        } else {
+            Status::Passed
+        };
+        unit
+    }
+}
+
+fn stopping(problem: &Diagnostic) -> bool {
+    problem.severity == Severity::Error && problem.code.exit != ExitClass::Failed
+}
+
+pub fn findings_fit(
+    files: &[String],
+    checked: usize,
+    found: &[Finding],
+) -> Result<(), &'static str> {
+    let paths: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    let named: BTreeSet<&str> = found.iter().filter_map(|f| f.file.as_deref()).collect();
+    if !named.is_subset(&paths) {
+        return Err("a finding names a file outside the supplied batch");
+    }
+    if checked < named.len() || checked > paths.len() {
+        return Err("the reported count disagrees with the supplied files or findings");
+    }
+    Ok(())
+}

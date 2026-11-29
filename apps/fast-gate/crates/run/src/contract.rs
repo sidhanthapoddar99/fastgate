@@ -236,6 +236,7 @@ pub trait Runner {
         &self,
         ctx: &RunCtx<'_>,
         filter: Option<&Filter>,
+        phase: &mut crate::session::Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed;
 }

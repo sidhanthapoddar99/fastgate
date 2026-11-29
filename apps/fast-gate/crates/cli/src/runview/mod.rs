@@ -6,6 +6,7 @@ pub mod failures;
 pub mod output;
 pub mod progress;
 pub mod record;
+mod stopped;
 
 use crate::frame::spec::Failure;
 use crate::selection::Times;
@@ -258,6 +259,7 @@ pub fn early(picked: &Picked, empty: EmptyPlan, diags: &mut Vec<Diagnostic>) -> 
         queue: "none".into(),
         seen: Seen::default(),
         diagnostics: Vec::new(),
+        stopped: None,
     }
 }
 

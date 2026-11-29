@@ -1,0 +1,160 @@
+//! The startup checks share one final exec, after the launcher has recorded the producer.
+
+/// The guard's checks run before the workload environment is installed.
+const CHECK: &str = r#"check_scope() {
+  local root=$1 want=$2 cg limit
+  cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
+  case "$cg/" in
+    "$want"/*) ;;
+    *) echo "fast-gate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2; return 1 ;;
+  esac
+  limit=$(cat "$root${want%/*}/memory.swap.max" 2>/dev/null)
+  if [ "$limit" != 0 ]; then
+    echo "fast-gate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
+    return 1
+  fi
+}
+check_scope "$2" "$3" || exit 125
+set -- "$1" "${@:4}"
+"#;
+
+/// The parent opens execution by recording the unguarded group, then writing the acknowledgement.
+const WAIT: &str = r#"acknowledge() {
+  local reply
+  IFS= read -r reply
+}
+acknowledge || exit 125
+"#;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Environment<'a> {
+    pub isolated: bool,
+    pub removed: &'a [&'a str],
+}
+
+pub(super) fn check_script(names: &[&str], environment: Environment<'_>) -> Result<String, String> {
+    exec_script(&format!("{CHECK}{WAIT}"), names, environment)
+}
+
+pub(super) fn wait_script(names: &[&str], environment: Environment<'_>) -> Result<String, String> {
+    exec_script(WAIT, names, environment)
+}
+
+fn exec_script(
+    check: &str,
+    names: &[&str],
+    environment: Environment<'_>,
+) -> Result<String, String> {
+    let mut text = check.to_owned();
+    for i in 0..names.len() {
+        text.push_str(&format!("export -n FASTGATE_GUARD_V_{i} || exit 125\n"));
+    }
+    text.push_str(r#"check_name() {
+  local attrs
+  if attrs=$(declare -p "$1" 2>/dev/null); then
+    attrs=${attrs#declare -}; attrs=${attrs%% *}
+    case "$attrs" in *[raA]*) echo "fast-gate: cannot export target variable $1" >&2; return 1;; esac
+  fi
+}
+shopt -s execfail || exit 125
+"#);
+    for name in names {
+        if !valid_name(name) {
+            return Err(format!("fast-gate cannot export target variable `{name}`"));
+        }
+        text.push_str(&format!("check_name {name} || exit 125\n"));
+    }
+    if environment.isolated {
+        text.push_str("while IFS= read -r name; do export -n \"$name\"; done < <(compgen -e)\n");
+    }
+    for name in environment.removed {
+        if !valid_name(name) {
+            return Err("the child environment has an unsupported removal".into());
+        }
+        text.push_str(&format!("unset -v {name} || exit 125\n"));
+    }
+    text.push_str("printf ready > \"$1\" || exit 125\n");
+    for (i, name) in names.iter().enumerate() {
+        text.push_str(&format!("{name}=${{FASTGATE_GUARD_V_{i}}} "));
+    }
+    text.push_str(
+        r#"exec -- "${@:2}"
+# Only a failed exec returns. Truncating the existing marker needs no new space.
+: >| "$1" || kill -KILL "$$"
+exit 125
+"#,
+    );
+    Ok(text)
+}
+
+pub fn valid_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|c| c == b'_' || c.is_ascii_alphabetic())
+        && bytes.all(|c| c == b'_' || c.is_ascii_alphanumeric())
+}
+
+/// The startup wrapper and the inner guard shell both carry the marker in argv. At the cap,
+/// inspect the still-owned process before signalling it. A preflight marker alone cannot show
+/// that the workload began.
+pub fn workload_observed(pid: u32, marker: &std::path::Path) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|bytes| {
+        !bytes.is_empty()
+            && !bytes
+                .split(|b| *b == 0)
+                .any(|arg| arg == marker.as_os_str().as_encoded_bytes())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn a_ready_marker_does_not_prove_the_workload_has_started() {
+        let folder = tempfile::tempdir().expect("temp");
+        let marker = folder.path().join("start");
+        let mut control = Command::new("sh")
+            .args([
+                "-c",
+                "printf ready > \"$1\"; echo ready; exec sleep 60",
+                "fixture",
+            ])
+            .arg(&marker)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("control process");
+        let mut reader = BufReader::new(control.stdout.take().expect("signal pipe"));
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("ready output");
+        // The exec preserves stdout, so wait for the kernel to show its argv.
+        let after = super::super::wait(std::time::Duration::from_secs(1), || {
+            workload_observed(control.id(), &marker)
+        });
+        control.kill().expect("stop workload");
+        control.wait().expect("reap workload");
+        assert!(after, "the actual exec changes the kernel's argv");
+
+        let mut before = Command::new("sh")
+            .args([
+                "-c",
+                "printf ready > \"$1\"; echo ready; read hold",
+                "fixture",
+            ])
+            .arg(&marker)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("control process");
+        let mut reader = BufReader::new(before.stdout.take().expect("signal pipe"));
+        line.clear();
+        reader.read_line(&mut line).expect("ready output");
+        let observed = workload_observed(before.id(), &marker);
+        before.kill().expect("stop control process");
+        before.wait().expect("reap control process");
+        assert!(!observed, "preflight is not proof of exec");
+    }
+}

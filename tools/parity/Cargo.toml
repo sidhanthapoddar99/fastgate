@@ -1,5 +1,5 @@
 # The Studio parity harness: proves fast-gate selects every test target Studio's own
-# scripts/common/targets.sh selects. Not shipped, and not in the fast-gate workspace, because its
+# scripts/common/targets.sh selects, and finds what Studio's own lint and typecheck tools find. Not shipped, and not in the fast-gate workspace, because its
 # tests read a Studio checkout that CI does not have. `ctl parity` runs it.
 [package]
 name = "fast-gate-parity"
@@ -14,11 +14,14 @@ publish = false
 [dependencies]
 fast-gate-config = { path = "../../apps/fast-gate/crates/config" }
 fast-gate-diag = { path = "../../apps/fast-gate/crates/diag" }
+fast-gate-process = { path = "../../apps/fast-gate/crates/process" }
 fast-gate-select = { path = "../../apps/fast-gate/crates/select" }
 tempfile = "3.27.0"
 
 [dev-dependencies]
+fast-gate-lint = { path = "../../apps/fast-gate/crates/lint" }
 fast-gate-git = { path = "../../apps/fast-gate/crates/git" }
+fast-gate-testcode = { path = "../../apps/fast-gate/crates/testcode" }
 # The versions of the fast-gate workspace, which reads Studio's file through the committed schema
 # the same way.
 jsonschema = { version = "0.63.2", default-features = false }

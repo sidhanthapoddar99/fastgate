@@ -1,0 +1,118 @@
+//! Invoke pinned tools and report structured failures without echoing their output.
+
+use super::Ctx;
+use crate::finding::Place;
+use crate::parse::{self, Output, Report, Warnings};
+use crate::process::{self, Failed};
+use crate::result::InvocationExit;
+use crate::tool::{Argv, Exit, is_version, meaning, version_in};
+use crate::unit::Unit;
+use fast_gate_diag::{Diagnostic, codes::lint as code};
+
+pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
+
+/// The tool's version, which must be the one the unit pins.
+pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
+    if !is_version(&unit.version) {
+        return Err(error(
+            &code::TOOL_VERSION,
+            format!("{}: the configured tool version is invalid", unit.name),
+        ));
+    }
+    let out = call(unit, ctx, &["--version".into()], &[])?;
+
+    let found = match out.code {
+        Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
+        Some(0) => Err("unexpected version output on stderr".to_owned()),
+        c => Err(format!("it exited {c:?}")),
+    };
+    let tool = unit.tool.name();
+    match found {
+        Ok(v) if v == unit.version => Ok(v),
+        Ok(_) => Err(error(
+            &code::TOOL_VERSION,
+            format!("{}: {tool} did not match the configured version", unit.name),
+        )),
+        Err(why) => Err(error(
+            &code::TOOL_VERSION,
+            format!(
+                "{}: `{tool} --version` gave no version record ({why})",
+                unit.name
+            ),
+        )),
+    }
+}
+
+/// The tool run over `paths` with `words` before them, and its output, unread.
+pub fn call(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    words: &[String],
+    env: &[(String, String)],
+) -> Result<Output> {
+    let mut argv = unit.launcher.clone();
+    argv.push(
+        unit.executable
+            .as_deref()
+            .unwrap_or(unit.tool.name())
+            .into(),
+    );
+    argv.extend(words.iter().cloned());
+    process::run(&argv, env, &unit.cwd(ctx.root), ctx.threads, ctx.limit)
+        .map_err(|f| failed(unit, f))
+}
+
+pub(super) struct Checked {
+    pub report: Report,
+    pub exit: InvocationExit,
+}
+
+/// The tool run over `paths` in the context's mode, its report read whole.
+pub(super) fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -> Result<Checked> {
+    let out = call(unit, ctx, &argv.words(&unit.args, paths), &argv.env)?;
+    let cwd = unit.cwd(ctx.root);
+    let place = Place {
+        root: ctx.root,
+        cwd: &cwd,
+    };
+    let warnings = Warnings::of(unit.tool, &unit.args);
+    let report = parse::read_with(unit.tool, ctx.mode, &out, place, warnings)
+        .map_err(|why| unreadable(unit, &why))?;
+    let exit = match out.code.map(|code| meaning(unit.tool, ctx.mode, code)) {
+        Some(Exit::Clean) => InvocationExit::Clean,
+        Some(Exit::Findings) => InvocationExit::Findings,
+        _ => return Err(unreadable(unit, "has no recognized check exit")),
+    };
+    Ok(Checked { report, exit })
+}
+
+/// An unexplained report is unusable. Its bytes can include project secrets.
+pub fn unreadable(unit: &Unit, why: &str) -> Box<Diagnostic> {
+    error(
+        &code::TOOL_OUTPUT,
+        format!("{}: {} {why}", unit.name, unit.tool.name()),
+    )
+}
+
+pub fn error(c: &'static fast_gate_diag::Code, cause: String) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(c, cause))
+}
+
+fn failed(unit: &Unit, f: Failed) -> Box<Diagnostic> {
+    let tool = unit.tool.name();
+    match f {
+        Failed::Start(why) => error(&code::TOOL_MISSING, format!("{}: {why}", unit.name)),
+        Failed::Timeout(limit) => error(
+            &code::TOOL_TIMEOUT,
+            format!(
+                "{}: {tool} ran past {}s and was stopped",
+                unit.name,
+                limit.as_secs()
+            ),
+        ),
+        Failed::Incomplete(why) => error(
+            &code::TOOL_OUTPUT,
+            format!("{}: {tool}'s output was not all read: {why}", unit.name),
+        ),
+    }
+}

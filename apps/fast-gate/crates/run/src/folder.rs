@@ -7,10 +7,8 @@
 //! through a name in it.
 
 mod producer;
-mod scratch;
+pub use fast_gate_process::scratch::Scratch;
 pub use producer::Producer;
-pub use scratch::Scratch;
-pub(crate) use scratch::{clean_owned as clean_owned_scratch, record as record_scratch};
 
 use nix::fcntl::{OFlag, openat, renameat};
 use nix::sys::stat::{FileStat, Mode, fstat};

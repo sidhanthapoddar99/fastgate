@@ -61,19 +61,34 @@ impl Counts {
 }
 
 pub fn outcome(s: &Shown<'_>) -> Outcome {
-    let fails = failures::collect(&s.report.targets, s.rerun);
+    let mut fails = failures::collect(&s.report.targets, s.rerun);
+    let stop = s.report.stopped.as_ref();
+    if let Some((stop, case)) = stop.and_then(|stop| stop.first_case.as_ref().map(|id| (stop, id)))
+        && let Some(i) = fails
+            .iter()
+            .position(|f| f.target == stop.target && f.case == case.0)
+    {
+        fails[..=i].rotate_right(1);
+    }
     let (fail_text, truncated) = failures::text(&fails, s.max_output);
     let mut total = Counts::default();
     let mut body = format!("fast-gate run: {}\n", s.picked.header);
+    if let Some(stop) = stop {
+        body.push_str(&super::stopped::first(stop));
+        if !s.quiet {
+            body.push_str(&fail_text);
+        }
+        body.push_str(&super::stopped::remainder(s, stop));
+    }
     for t in &s.report.targets {
-        let c = Counts::of(t);
+        let c = counts(s.report, t);
         total.add(c);
         if !s.quiet {
             body.push_str(&target_line(t, c));
         }
     }
     // The failures' own text says what it left out and where it is, within its line limit.
-    if !s.quiet {
+    if !s.quiet && stop.is_none() {
         body.push_str(&fail_text);
     }
     body.push_str(&summary(s, total));
@@ -122,12 +137,16 @@ fn target_line(t: &TargetReport, c: Counts) -> String {
 fn summary(s: &Shown<'_>, total: Counts) -> String {
     let r = s.report;
     let count = |st: TargetStatus| r.targets.iter().filter(|t| t.status == st).count();
+    let untouched = r
+        .stopped
+        .as_ref()
+        .map_or(0, |stop| stop.untouched_targets.len());
     let mut out = format!(
         "summary: {} target(s) selected: {} passed, {} failed, {} not run, {} no tests; cases: {} selected, {} passed, {} failed, {} not run, {} unjudged, {} skipped\n",
-        r.targets.len(),
+        r.targets.len() + untouched,
         count(TargetStatus::Passed),
         count(TargetStatus::Failed),
-        count(TargetStatus::NotRun),
+        count(TargetStatus::NotRun) + untouched,
         count(TargetStatus::NoTests),
         total.selected,
         total.passed,
@@ -162,13 +181,19 @@ fn fields(
     fails: &[Failure],
     truncated: bool,
 ) -> Vec<(&'static str, Value)> {
-    let targets: Vec<Value> = s.report.targets.iter().map(target_json).collect();
+    let targets: Vec<Value> = s
+        .report
+        .targets
+        .iter()
+        .map(|target| target_json(s.report, target))
+        .collect();
     let (steps, left_out) = steps_and_left_out(s);
     vec![
         ("run_id", json!(s.run_id)),
         ("run_dir", json!(s.run_dir)),
         ("base", json!(s.picked.base)),
         ("no_work", json!(s.report.no_work)),
+        ("stopped", super::stopped::document(s)),
         ("queue", json!(s.report.queue)),
         ("width", json!(s.report.width)),
         (
@@ -207,7 +232,21 @@ fn steps_and_left_out(s: &Shown<'_>) -> (Vec<Value>, Vec<Value>) {
     (steps, left_out)
 }
 
-fn target_json(t: &TargetReport) -> Value {
+fn counts(report: &Report, target: &TargetReport) -> Counts {
+    let mut counts = Counts::of(target);
+    if let Some(ids) = report
+        .stopped
+        .as_ref()
+        .filter(|stop| stop.target == target.name)
+        .and_then(|stop| stop.not_run.as_ref())
+    {
+        counts.selected += ids.len();
+        counts.not_run += ids.len();
+    }
+    counts
+}
+
+fn target_json(report: &Report, t: &TargetReport) -> Value {
     json!({
         "name": t.name,
         "status": t.status.name(),
@@ -216,7 +255,7 @@ fn target_json(t: &TargetReport) -> Value {
         "peak_bytes": t.peak_bytes,
         "peak_scope": t.peak_scope,
         "log": t.log,
-        "cases": Counts::of(t),
+        "cases": counts(report, t),
     })
 }
 

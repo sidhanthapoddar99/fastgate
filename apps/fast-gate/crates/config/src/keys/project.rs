@@ -86,6 +86,9 @@ pub struct Defaults {
     #[serde(default = "default_budget")]
     #[schemars(regex(pattern = crate::build::duration::PATTERN), length(min = 1))]
     pub budget: Sourced<String>,
+    /// Stop the selection after the first failing case, then run its neighbours.
+    #[serde(rename = "fail_fast", default = "default_fail_fast")]
+    pub fail_fast: Sourced<bool>,
 }
 
 impl Default for Defaults {
@@ -93,12 +96,17 @@ impl Default for Defaults {
         Self {
             tier: Sourced::default(),
             budget: default_budget(),
+            fail_fast: default_fail_fast(),
         }
     }
 }
 
 fn default_budget() -> Sourced<String> {
     Sourced::default_value("30s".to_owned())
+}
+
+fn default_fail_fast() -> Sourced<bool> {
+    Sourced::default_value(true)
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]

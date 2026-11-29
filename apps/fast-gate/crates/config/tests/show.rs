@@ -27,7 +27,7 @@ fn every_value_set_in_the_sample_names_its_file_and_line() {
         .find(|r| r.key == "rule[2].except[0]")
         .expect("row");
     assert_eq!(except.value, serde_json::json!("apps/**"));
-    assert_eq!(except.source.to_string(), "fast-gate.toml:24:11");
+    assert_eq!(except.source.to_string(), "fast-gate.toml:25:11");
 }
 
 #[test]

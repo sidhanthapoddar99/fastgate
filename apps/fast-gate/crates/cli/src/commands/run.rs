@@ -37,7 +37,7 @@ pub const SPEC: Spec = Spec {
                 does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it",
             },
             Example {
-                run: "fast-gate run t --case t --max-output 20 --quiet",
+                run: "fast-gate run t --no-fail-fast --case t --max-output 20 --quiet",
                 does: "One case by its whole ID, as a failure's rerun line names it, with at most 20 lines of failures and only the summary",
             },
         ],
@@ -101,7 +101,8 @@ fn command() -> Command {
              every default target. Every case is judged on its own time against its target's \
              budget, and the results are reconciled with the cases the runner listed, so a case \
              with no result is never a pass. Each case's time goes into the home's store for \
-             `plan`, `times` and slowest-first order. The full output of each target is in its log.",
+             `plan`, `times` and slowest-first order. By default a failure stops new work and \
+             fast-gate runs the unrun cases in its module. The full output of each target is in its log.",
         )
         .arg(
             Arg::new("targets")
@@ -117,6 +118,12 @@ fn command() -> Command {
                 .help("Run the targets the changes since the merge base of REF and HEAD reach [default: none]"),
         )
         .args(case_args())
+        .arg(
+            Arg::new("no-fail-fast")
+                .long("no-fail-fast")
+                .action(ArgAction::SetTrue)
+                .help("Run the whole selection even when a case fails"),
+        )
         .args(load_args())
 }
 
@@ -131,7 +138,7 @@ fn case_args() -> Vec<Arg> {
             .long("case")
             .value_name("ID")
             .conflicts_with("filter")
-            .help("Run only the case with this whole ID, as a failure's rerun names it [default: every case]"),
+            .help("Select the case with this whole ID [default: every case]"),
         Arg::new("max-output")
             .long("max-output")
             .value_name("LINES")
@@ -214,6 +221,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
                 run_dir: &run_dir,
                 scratch: &scratch,
                 machine,
+                fail_fast: !m.get_flag("no-fail-fast") && loaded.config.fail_fast,
             };
             let mut progress = Progress::new(ctx.json, quiet);
             targets(
@@ -285,6 +293,7 @@ struct Started<'a> {
     run_dir: &'a Path,
     scratch: &'a fast_gate_run::folder::Scratch,
     machine: &'a machine::Reserved,
+    fail_fast: bool,
 }
 
 /// Runs the picked targets and keeps the run in the store. The slow-first order only saves time,
@@ -321,6 +330,7 @@ fn targets(
         scratch: run.scratch,
         threads: u32::MAX,
         guard,
+        fail_fast: run.fail_fast,
     };
     let commit = head_of(&run.loaded.root);
     let report = session::run(&req, &mut |e| progress.event(e))?;

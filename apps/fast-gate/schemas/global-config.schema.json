@@ -10,6 +10,11 @@
           "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
           "type": "string"
         },
+        "fail_fast": {
+          "default": true,
+          "description": "Stop the selection after the first failing case, then run its neighbours.",
+          "type": "boolean"
+        },
         "tier": {
           "$ref": "#/$defs/Tier",
           "default": "fast",
@@ -73,6 +78,7 @@
       "$ref": "#/$defs/Defaults",
       "default": {
         "budget": "30s",
+        "fail_fast": true,
         "tier": "fast"
       },
       "description": "This machine's defaults for every project. A project's own `[defaults]` win over them."

@@ -79,18 +79,6 @@ impl Repo {
         Ok(Some(value(ran.stdout, "HEAD's commit")?))
     }
 
-    /// The git folder every worktree of this repository shares, with links resolved, so every
-    /// worktree names the same folder.
-    pub fn common_dir(&self) -> fast_gate_diag::Result<PathBuf> {
-        let ran = git(
-            &self.top,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            &[],
-        )?;
-        let dir = PathBuf::from(value(ran.stdout, "the git common folder")?);
-        Ok(std::fs::canonicalize(&dir).unwrap_or(dir))
-    }
-
     /// The merge base of `reference` and HEAD.
     pub fn merge_base(&self, reference: &str) -> fast_gate_diag::Result<String> {
         let spec = format!("{reference}^{{commit}}");
@@ -192,6 +180,70 @@ impl Repo {
         Ok(paths)
     }
 
+    /// The canonical Git directory shared by linked worktrees.
+    pub fn common_dir(&self) -> fast_gate_diag::Result<PathBuf> {
+        let common = self.git(
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            &[],
+        )?;
+        let path = PathBuf::from(value(common.stdout, "the common git directory's path")?);
+        path.canonicalize().map_err(|e| {
+            fail(
+                &codes::git::GIT_FAILED,
+                format!("could not verify the common git directory: {e}"),
+            )
+        })
+    }
+
+    /// Every file under the project root that git tracks or would add, the untracked files its
+    /// ignore rules do not exclude, relative to the root and sorted. This is the set a linter
+    /// walking the folders finds, because linters skip ignored files too. A tracked file deleted
+    /// from disk is left out, because there is nothing to read.
+    pub fn files(&self) -> fast_gate_diag::Result<Vec<String>> {
+        let args = [
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ];
+        let all = nul_paths(&self.git(&args, &[])?.stdout)?;
+        let mut paths: Vec<String> = all
+            .iter()
+            .filter_map(|p| self.relative(p).map(String::from))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        self.on_disk(paths)
+    }
+
+    /// `paths`, relative to the project root, without those with nothing on disk. A change can name
+    /// a file it deleted: the name is changed, but no content is left to read.
+    pub fn on_disk(&self, paths: Vec<String>) -> fast_gate_diag::Result<Vec<String>> {
+        let root = self.top.join(&self.prefix);
+        let mut present = Vec::new();
+        for path in paths {
+            match std::fs::symlink_metadata(root.join(&path)) {
+                Ok(_) => present.push(path),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    confirm_missing(&root, &path).map_err(|e| {
+                        fail(
+                            &codes::git::GIT_FAILED,
+                            format!("`{path}` could not be inspected: {e}"),
+                        )
+                    })?;
+                }
+                Err(e) => {
+                    return Err(fail(
+                        &codes::git::GIT_FAILED,
+                        format!("`{path}` could not be inspected: {e}"),
+                    ));
+                }
+            }
+        }
+        Ok(present)
+    }
+
     /// A temporary folder holding a copy of the index in use, as `index`. `git diff` refreshes the
     /// file times in the index it reads and writes it back, even with optional locks off, so the
     /// changes are read from the copy and the checkout's own index is never written or locked. git
@@ -241,6 +293,27 @@ impl Repo {
 /// folder with no `.git` at or above it is outside git (FG3001); anything else is a checkout git
 /// could not read, such as one owned by another user (FG3004). A git directory with no work tree is
 /// FG3001.
+/// A missing leaf is only a deletion if no ancestor redirected the lookup.
+fn confirm_missing(root: &std::path::Path, relative: &str) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    let mut path = root.to_path_buf();
+    let leaf = std::path::Path::new(relative);
+    let mut parts = leaf.components().peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            break;
+        }
+        path.push(part);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(Error::other("an ancestor is not a plain directory")),
+            Err(e) if e.kind() == ErrorKind::NotFound => break,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 fn in_a_work_tree(root: &Path) -> fast_gate_diag::Result<()> {
     let inside = git(root, &["rev-parse", "--is-inside-work-tree"], &[128])?;
     if inside.code != Some(0) {

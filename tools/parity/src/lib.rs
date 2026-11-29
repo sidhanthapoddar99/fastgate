@@ -9,8 +9,11 @@ pub mod arms;
 pub mod compare;
 pub mod explained;
 pub mod oracle;
+pub mod scratch;
 pub mod side;
 pub mod studio;
 
 pub use compare::{Case, Report};
 pub use oracle::{Answer, Status};
+
+pub mod reference;

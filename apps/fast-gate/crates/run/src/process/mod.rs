@@ -3,14 +3,9 @@
 //! A child that runs past its cap has its whole process tree killed, and a tree that outlives its
 //! child is killed after a grace and reported, never taken as finished.
 
-mod drain;
-pub mod guard;
-pub mod manager;
-pub mod owned;
 pub mod redact;
-mod retire;
-pub mod scope;
-pub mod tree;
+pub use fast_gate_process::process::{Retire, guard, owned, scope, tree};
+use fast_gate_process::process::{drain, retire};
 
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use redact::Redactor;
@@ -28,17 +23,6 @@ use std::time::{Duration, Instant};
 /// How long a target's processes may outlive the child that started them, holding its output or
 /// running in its slice, before they are killed.
 pub const GRACE: Duration = Duration::from_secs(10);
-
-/// How a target's process tree ended, after its last child.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Retire {
-    /// Every process ended by itself.
-    Clean,
-    /// Processes were still running past the grace, and were killed.
-    Killed,
-    /// Processes were still running, and could not be killed or could not be seen.
-    Unknown,
-}
 
 /// Starts one target's children.
 pub struct Launcher {
@@ -428,20 +412,13 @@ impl Launcher {
             .into_iter()
             .partition(|(name, _)| slice.is_some() || scope::valid_name(name));
         let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
-        let mut full = match slice.as_ref() {
-            Some(slice) => slice
-                .prefix(&marker, &names)
-                .map_err(|why| crate::guard::unavailable(&why))?,
-            None => vec![
-                "/bin/bash".into(),
-                "-p".into(),
-                "-c".into(),
-                scope::wait_script(&names)
-                    .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?,
-                "fast-gate-start".into(),
-                marker.to_string_lossy().into_owned(),
-            ],
-        };
+        let mut full = scope::start_prefix(slice.as_ref(), &marker, &names).map_err(|why| {
+            if slice.is_some() {
+                crate::guard::unavailable(&why)
+            } else {
+                Box::new(Diagnostic::error(&code::CANNOT_START, why))
+            }
+        })?;
         full.extend(self.wrap.iter().cloned());
         full.extend(argv.iter().cloned());
         // bash -p preserves non-shell Unix keys in the inherited environment. They cannot

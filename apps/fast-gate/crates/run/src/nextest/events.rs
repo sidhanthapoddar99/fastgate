@@ -74,6 +74,7 @@ pub struct Stream {
     malformed: Vec<String>,
     /// What the log holds for each case that did not pass, from the stream.
     logged: BTreeMap<CaseId, CaseResult>,
+    first_failure: Option<(String, usize)>,
 }
 
 impl Stream {
@@ -115,15 +116,19 @@ impl Stream {
             && !self.unresolved
             && self.running.is_empty()
             && self.malformed.is_empty()
-            && self
-                .suites
-                .values()
-                .all(|s| s.id().is_some() && s.binaries.values().all(|b| b.complete().is_ok()));
+            && self.suites.values().all(|s| {
+                s.id().is_some() && s.binaries.values().all(|b| b.consistent(false).is_ok())
+            });
         whole.then(|| self.cases.clone())
     }
 
     /// A completed stream's declared and observed ends must agree with the private report.
-    pub fn reconcile(&self, rows: &[CaseResult], budget: Option<Duration>) -> Result<(), String> {
+    pub fn reconcile(
+        &self,
+        rows: &[CaseResult],
+        budget: Option<Duration>,
+        stopped: bool,
+    ) -> Result<(), String> {
         let announced: BTreeSet<&str> = self
             .suites
             .values()
@@ -140,10 +145,30 @@ impl Stream {
         }
         for (prefix, suite) in &self.suites {
             suite
-                .reconcile(rows, budget)
+                .reconcile(rows, budget, stopped)
                 .map_err(|why| format!("suite `{prefix}`: {why}"))?;
         }
         Ok(())
+    }
+
+    pub fn saw_failure(&self) -> bool {
+        self.first_failure.is_some()
+    }
+
+    /// Resolve the first end through the report when two binaries share a stream prefix.
+    pub fn first_failed_case(&self, rows: &[CaseResult]) -> Option<CaseId> {
+        let (prefix, index) = self.first_failure.as_ref()?;
+        let end = self.suites.get(prefix)?.ends.get(*index)?;
+        let mut possible = rows.iter().filter(|row| {
+            outcome(row.reported) == outcome(end.reported)
+                && row.id.name() == end.test
+                && row
+                    .id
+                    .group()
+                    .is_some_and(|group| end.candidates.iter().any(|id| id == group))
+        });
+        let first = possible.next()?;
+        possible.next().is_none().then(|| first.id.clone())
     }
 
     /// What leaves the stream in doubt whatever nextest's exit says: a case that started and
@@ -318,6 +343,11 @@ impl Stream {
             }
         });
         if let Some(suite) = self.suites.get_mut(prefix) {
+            if self.first_failure.is_none()
+                && matches!(reported, Reported::Failed | Reported::TimedOut)
+            {
+                self.first_failure = Some((prefix.to_owned(), suite.ends.len()));
+            }
             suite.ends.push(End {
                 test: test.to_owned(),
                 reported,
@@ -353,11 +383,16 @@ fn retry_suffix(name: &str) -> bool {
 }
 
 impl Suite {
-    fn reconcile(&self, rows: &[CaseResult], budget: Option<Duration>) -> Result<(), String> {
+    fn reconcile(
+        &self,
+        rows: &[CaseResult],
+        budget: Option<Duration>,
+        stopped: bool,
+    ) -> Result<(), String> {
         let mut expected: BTreeMap<(&str, u8), Vec<&CaseResult>> = BTreeMap::new();
         let mut ignored = 0u64;
         for (id, binary) in &self.binaries {
-            binary.complete()?;
+            binary.consistent(stopped)?;
             ignored = ignored
                 .checked_add(binary.counts.ignored)
                 .ok_or("suite ignored counts overflowed")?;

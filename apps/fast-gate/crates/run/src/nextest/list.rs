@@ -1,6 +1,8 @@
 //! nextest's list document: the cases the target selects.
 
+use super::script::Files;
 use crate::case::CaseId;
+use crate::contract::RunCtx;
 use serde::{Deserialize, Deserializer, de};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -135,6 +137,27 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Unique<T> {
             }
         }
         deserializer.deserialize_map(Visit(std::marker::PhantomData))
+    }
+}
+
+pub(super) fn read(ctx: &RunCtx<'_>, files: &Files<'_>) -> Result<Option<Listed>, String> {
+    let Some(bytes) = files.read(&files.list)? else {
+        return Ok(None);
+    };
+    let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+    if text.trim().is_empty() {
+        Ok(None)
+    } else {
+        let list = parse(text)?;
+        let value = |ids: &[CaseId]| {
+            ids.iter()
+                .map(|id| ctx.launcher.redact(&id.0))
+                .collect::<Vec<_>>()
+        };
+        let kept =
+            serde_json::json!({ "selected": value(&list.selected), "all": value(&list.all) });
+        super::keep_fault(ctx, "", "list.json", &kept.to_string());
+        Ok(Some(list))
     }
 }
 

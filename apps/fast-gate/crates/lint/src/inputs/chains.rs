@@ -1,0 +1,217 @@
+//! Ruff and Oxlint config inheritance, followed for input-change checks.
+
+use crate::tool::Tool;
+use std::path::{Path, PathBuf};
+
+/// The longest config file read; a longer one is not a config.
+const MAX_CONFIG: usize = 4 * 1024 * 1024;
+
+/// How many configs one chain may hold before it is taken for a loop.
+const MAX_CHAIN: usize = 32;
+
+/// Collects every named config in a chain, including the path at which reading fails.
+pub fn extended(
+    tool: Tool,
+    config: &Path,
+    explicit: bool,
+    chain: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    if !((tool == Tool::Ruff && config.extension().is_some_and(|e| e == "toml"))
+        || (matches!(tool, Tool::Oxlint | Tool::Tsc) && is_json(config))
+        || (tool == Tool::Tsc && explicit))
+    {
+        return Ok(());
+    }
+    let mut queue = vec![config.to_path_buf()];
+    while let Some(path) = queue.pop() {
+        if chain.len() > MAX_CHAIN {
+            return Err(format!("more than {MAX_CHAIN} configs extend each other"));
+        }
+        let Some(text) = read(&path)? else {
+            if path == config && !explicit {
+                continue;
+            }
+            return Err("an inherited config is missing".into());
+        };
+        let next = match tool {
+            Tool::Ruff => ruff(&path, &text)?,
+            Tool::Oxlint if is_json(&path) => oxlint(&path, &text)?,
+            Tool::Tsc => tsc(&path, &text)?,
+            _ => Vec::new(),
+        };
+        for p in next {
+            if !chain.contains(&p) {
+                chain.push(p.clone());
+                queue.push(p);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// An oxlint config: any JSON file but a package manifest, since `extends` may name any of them.
+fn is_json(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    name != "package.json" && (name.ends_with(".json") || name.ends_with(".jsonc"))
+}
+
+fn read(path: &Path) -> Result<Option<String>, String> {
+    match fast_gate_home::regular::read(path, MAX_CONFIG) {
+        Ok(Some(bytes)) => String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|_| "not UTF-8".to_owned()),
+        Ok(None) => Ok(None),
+        Err(e) => Err(format!("{e:?}")),
+    }
+}
+
+/// Ruff's `extend`, at the top of `ruff.toml` or under `[tool.ruff]` in `pyproject.toml`, relative
+/// to the config's folder, with `~` for the home folder.
+fn ruff(path: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
+    let doc: toml::Table = toml::from_str(text).map_err(|e| e.message().to_owned())?;
+    let pyproject = path.file_name().is_some_and(|n| n == "pyproject.toml");
+    let table = if pyproject {
+        doc.get("tool").and_then(|t| t.get("ruff"))
+    } else {
+        Some(&toml::Value::Table(doc.clone()))
+    };
+    let Some(extend) = table.and_then(|t| t.get("extend")) else {
+        return Ok(Vec::new());
+    };
+    let to = extend.as_str().ok_or("`extend` is not a path")?;
+    Ok(vec![beside(path, to)])
+}
+
+/// oxlint's `extends`, each relative to the config's folder, and the parts that read other files.
+fn oxlint(path: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
+    let value =
+        jsonc_parser::parse_to_value(text, &Default::default()).map_err(|e| e.to_string())?;
+    let Some(jsonc_parser::JsonValue::Object(doc)) = value else {
+        return Err("the config is not an object".to_owned());
+    };
+    Ok(doc
+        .get_array("extends")
+        .into_iter()
+        .flat_map(strings)
+        .map(|to| beside(path, &to))
+        .collect())
+}
+
+fn tsc(path: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
+    use jsonc_parser::JsonValue;
+    let doc = jsonc_parser::parse_to_value(text, &Default::default())
+        .map_err(|_| "invalid TypeScript config")?;
+    let Some(JsonValue::Object(doc)) = doc else {
+        return Err("invalid TypeScript config".into());
+    };
+    let out = match doc.get("extends") {
+        Some(JsonValue::String(s)) => vec![s.to_string()],
+        Some(JsonValue::Array(values)) if strings(values).len() == values.len() => strings(values),
+        Some(_) => return Err("invalid TypeScript extends".into()),
+        None => Vec::new(),
+    };
+    if out
+        .iter()
+        .any(|name| !(name.starts_with("./") || name.starts_with("../") || name.starts_with('/')))
+    {
+        return Err("a package-form TypeScript extends could not be verified".into());
+    }
+    Ok(out
+        .iter()
+        .map(|name| beside(path, name))
+        .map(|p| {
+            if p.extension().is_none() {
+                p.with_extension("json")
+            } else {
+                p
+            }
+        })
+        .collect())
+}
+
+fn strings(a: &jsonc_parser::JsonArray<'_>) -> Vec<String> {
+    a.iter()
+        .filter_map(|v| match v {
+            jsonc_parser::JsonValue::String(s) => Some(s.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `to` as a path from the folder of `config`.
+fn beside(config: &Path, to: &str) -> PathBuf {
+    if let (Some(rest), Some(home)) = (to.strip_prefix("~/"), std::env::var_os("HOME")) {
+        return PathBuf::from(home).join(rest);
+    }
+    let path = config.parent().unwrap_or(Path::new("/")).join(to);
+    if path
+        .components()
+        .any(|p| p == std::path::Component::ParentDir)
+    {
+        return crate::finding::lexical(&path);
+    }
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(tool: Tool, config: &Path) -> Result<Vec<PathBuf>, String> {
+        let mut chain = Vec::new();
+        extended(tool, config, false, &mut chain)?;
+        Ok(chain)
+    }
+
+    #[test]
+    fn ruff_extends_are_followed_to_their_end() {
+        let dir = tempfile::tempdir().expect("temp");
+        let d = dir.path();
+        std::fs::write(
+            d.join("pyproject.toml"),
+            "[tool.ruff]\nextend = \"base/ruff.toml\"\n",
+        )
+        .expect("a");
+        std::fs::create_dir(d.join("base")).expect("mkdir");
+        std::fs::write(d.join("base/ruff.toml"), "extend = \"../shared.toml\"\n").expect("b");
+        std::fs::write(d.join("shared.toml"), "line-length = 90\n").expect("c");
+        let chain = paths(Tool::Ruff, &d.join("pyproject.toml")).expect("chain");
+        let names: Vec<_> = chain
+            .iter()
+            .map(|p| p.file_name().expect("name").to_owned())
+            .collect();
+        assert_eq!(names, ["ruff.toml", "shared.toml"]);
+        assert!(
+            paths(Tool::Ruff, &d.join("absent.toml"))
+                .expect("absent")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_loop_and_a_broken_config_are_errors() {
+        let dir = tempfile::tempdir().expect("temp");
+        std::fs::write(dir.path().join("ruff.toml"), "extend = \"ruff.toml\"\n").expect("loop");
+        assert!(
+            paths(Tool::Ruff, &dir.path().join("ruff.toml")).is_ok(),
+            "a file seen once is not followed again"
+        );
+        std::fs::write(dir.path().join("bad.toml"), "extend = [").expect("bad");
+        assert!(paths(Tool::Ruff, &dir.path().join("bad.toml")).is_err());
+    }
+
+    #[test]
+    fn oxlint_jsonc_can_extend_another_config() {
+        let dir = tempfile::tempdir().expect("temp");
+        let c = dir.path().join(".oxlintrc.json");
+        std::fs::write(&c, "{ // a comment\n \"extends\": [\"./base.json\"] }").expect("c");
+        std::fs::write(dir.path().join("base.json"), "{}").expect("base");
+        assert_eq!(
+            paths(Tool::Oxlint, &c).expect("chain"),
+            [dir.path().join("./base.json")]
+        );
+    }
+}

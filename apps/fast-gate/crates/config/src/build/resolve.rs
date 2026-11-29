@@ -24,6 +24,8 @@ pub struct Config {
     pub tier: Tier,
     /// `defaults.budget`.
     pub budget: Duration,
+    /// `defaults.fail_fast`.
+    pub fail_fast: bool,
     /// Everything selection needs.
     pub model: Model,
     /// What each target runs, by target name.
@@ -69,6 +71,7 @@ pub fn resolve(file: &ProjectFile) -> Result<Config, Vec<Diagnostic>> {
         project_id: file.project.id.as_ref().map(|s| s.value.clone()),
         tier,
         budget,
+        fail_fast: file.defaults.fail_fast.value,
         model,
         runs,
         steps,
@@ -164,6 +167,8 @@ fn target_of(
         reaches: names(&def.reaches, faults),
         reads: patterns(&def.reads, faults),
         covered_by: names(&def.covered_by, faults),
+        // The `follows` key arrives with the lint and typecheck runners.
+        follows: Vec::new(),
         description: def.description.clone(),
         source: location(target, faults),
     }

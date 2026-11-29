@@ -132,6 +132,16 @@ that could not run never passes. Mark the targets a full run needs as default.",
     next: Some("fast-gate help selection"),
 };
 
+pub const EXCLUDED_CHECK_TRIGGER: Code = Code {
+    id: "FG4021",
+    exit: ExitClass::CouldNotRun,
+    title: "an owner exception kept a check unit out of the plan",
+    explain: "A changed path matched an earlier owner rule that would reach a unit of this rung, but \
+the rule's exception excluded the path. That unit is neither selected nor covered. Check the \
+exception and the rung's follows list.",
+    next: Some("fast-gate help selection"),
+};
+
 pub const ALL: &[&Code] = &[
     &BAD_GLOB,
     &UNKNOWN_NAME,
@@ -145,4 +155,5 @@ pub const ALL: &[&Code] = &[
     &OWNER_REACHES_NOTHING,
     &READS_MATCHES_NOTHING,
     &NO_DEFAULT_TARGETS,
+    &EXCLUDED_CHECK_TRIGGER,
 ];

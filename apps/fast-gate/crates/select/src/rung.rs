@@ -1,0 +1,234 @@
+//! One rung's plan from the test plan the changes made. Selection makes the test plan alone, so a
+//! check unit can never change which tests run; each check rung is then built beside it.
+//!
+//! - The test rung is the test plan.
+//! - A check rung (lint, format or typecheck) runs each of its units that `follows` a name a changed
+//!   path reached, opt-in names and groups that lost the explanation to another included, and each
+//!   unit whose own `reads` matched a path. An opt-in unit runs only by name.
+//! - When the test plan is the full run or a fallback, the rung also runs every default unit, with
+//!   the same reasons, because a guess would be worse than a full run.
+//! - `covered-by` applies between the units of the rung, as between tests.
+
+use crate::compiled::Compiled;
+use crate::model::{RuleAction, Rung, SelectionKind};
+use crate::plan::{Fate, Outcome, Plan, Reason, Why};
+use crate::select::split_covered;
+use fast_gate_diag::{Diagnostic, codes};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// The plan of `rung` alone.
+pub fn for_rung(compiled: &Compiled, mut plan: Plan, rung: Rung) -> fast_gate_diag::Result<Plan> {
+    let model = compiled.model();
+    if rung == Rung::Test {
+        for path in &mut plan.paths {
+            path.readers
+                .retain(|(name, _)| model.targets[name].rung == rung);
+        }
+        return Ok(plan);
+    }
+    let triggers = check_triggers(compiled, &mut plan, rung);
+    let wide = fallback(&plan);
+    let units = model.targets.iter().filter(|(_, t)| t.rung == rung);
+    if !wide.is_empty()
+        && !units
+            .clone()
+            .any(|(_, t)| t.selection == SelectionKind::Default)
+    {
+        return Err(Box::new(Diagnostic::error(
+            &codes::select::NO_DEFAULT_TARGETS,
+            format!("the {rung:?} rung needs a default unit for this plan"),
+        )));
+    }
+    let mut picked: BTreeMap<String, Vec<Reason>> = BTreeMap::new();
+    for (name, t) in units.filter(|(_, t)| t.selection != SelectionKind::OptIn) {
+        let mut reasons = follows(&triggers, t.follows.iter().map(|f| f.name.as_str()));
+        reasons.extend(reads(&plan, name));
+        if t.selection == SelectionKind::Default {
+            reasons.extend(wide.iter().cloned());
+        }
+        if !reasons.is_empty() {
+            picked.insert(name.clone(), reasons);
+        }
+    }
+    require_no_excluded_trigger(compiled, &plan, rung, &picked)?;
+    let (run, covered) = split_covered(model, picked);
+    let outcome = match plan.outcome {
+        // Paths changed, but no unit of this rung follows what they reached: nothing to check, and
+        // that passes.
+        Outcome::Selected if run.is_empty() && covered.is_empty() => Outcome::AllIgnored,
+        Outcome::AllIgnored if !run.is_empty() => Outcome::Selected,
+        o => o,
+    };
+    Ok(Plan {
+        outcome,
+        run,
+        covered,
+        ..plan
+    })
+}
+
+// Check the concrete paths. An exception can match just part of an owner rule's glob, and a
+// later rule can still give an excluded path a test owner. Neither proves the check rung ran.
+fn require_no_excluded_trigger(
+    compiled: &Compiled,
+    plan: &Plan,
+    rung: Rung,
+    picked: &BTreeMap<String, Vec<Reason>>,
+) -> fast_gate_diag::Result<()> {
+    let model = compiled.model();
+    let mut triggers = BTreeMap::<String, BTreeSet<String>>::new();
+    for trace in &plan.paths {
+        let Fate::Owned { rule, .. } = &trace.fate else {
+            continue;
+        };
+        for excluded in compiled.rules().excluded_before(&trace.path, rule.index) {
+            if let RuleAction::Owner(owner) = &model.rules[excluded].action {
+                for name in crate::reach::reach(model, owner).names() {
+                    triggers.entry(name).or_default().insert(trace.path.clone());
+                }
+            }
+        }
+    }
+    if triggers.is_empty() {
+        return Ok(());
+    }
+    propagate(model, &mut triggers);
+    for (name, unit) in &model.targets {
+        if unit.rung == rung
+            && unit.selection != SelectionKind::OptIn
+            && !picked.contains_key(name)
+            && let Some(path) = triggers.get(name).and_then(|paths| paths.first())
+        {
+            return Err(Box::new(Diagnostic::error(
+                &codes::select::EXCLUDED_CHECK_TRIGGER,
+                format!("`{path}` matched an excluded owner rule that would select `{name}`"),
+            )));
+        }
+    }
+    Ok(())
+}
+
+// Rebuild the check readers from the compiled model when the input is already a test
+// projection. Keep check trigger paths separate from the selection used by tests.
+fn check_triggers(
+    compiled: &Compiled,
+    plan: &mut Plan,
+    rung: Rung,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let model = compiled.model();
+    let mut triggers = plan.reached.clone();
+    for path in &mut plan.paths {
+        path.readers.clear();
+        if matches!(path.fate, crate::Fate::OutsideRoot) {
+            continue;
+        }
+        for (name, pattern) in compiled.readers(&path.path) {
+            let reader_rung = model.targets[name].rung;
+            if reader_rung != Rung::Test {
+                triggers
+                    .entry(name.to_owned())
+                    .or_default()
+                    .insert(path.path.clone());
+            }
+            if reader_rung == rung {
+                path.readers.push((name.to_owned(), pattern.clone()));
+            }
+        }
+    }
+    propagate(model, &mut triggers);
+    triggers
+}
+
+pub(crate) fn propagate<T: Clone + Ord>(
+    model: &crate::Model,
+    triggers: &mut BTreeMap<String, BTreeSet<T>>,
+) {
+    let mut followers = BTreeMap::<&str, Vec<&str>>::new();
+    for (name, target) in model
+        .targets
+        .iter()
+        .filter(|(_, target)| target.rung != Rung::Test)
+    {
+        for follow in &target.follows {
+            followers.entry(&follow.name).or_default().push(name);
+        }
+    }
+    let mut pending = VecDeque::from_iter(triggers.keys().cloned());
+    while let Some(name) = pending.pop_front() {
+        if let Some(next) = followers.get(name.as_str()) {
+            let paths = triggers[&name].clone();
+            for &follower in next {
+                let reached = triggers.entry(follower.to_owned()).or_default();
+                let previous = reached.len();
+                reached.extend(paths.iter().cloned());
+                if reached.len() != previous {
+                    pending.push_back(follower.to_owned());
+                }
+            }
+        }
+    }
+}
+
+/// A reason for each path that reached a name the unit follows.
+fn follows<'a>(
+    triggers: &BTreeMap<String, BTreeSet<String>>,
+    names: impl Iterator<Item = &'a str>,
+) -> Vec<Reason> {
+    let mut out = Vec::new();
+    for name in names {
+        for path in triggers.get(name).into_iter().flatten() {
+            out.push(Reason {
+                path: Some(path.clone()),
+                why: Why::Follows {
+                    name: name.to_owned(),
+                },
+            });
+        }
+    }
+    out
+}
+
+/// A reason for each path the unit's own `reads` matched.
+fn reads(plan: &Plan, unit: &str) -> Vec<Reason> {
+    plan.paths
+        .iter()
+        .flat_map(|t| {
+            t.readers
+                .iter()
+                .filter(|(n, _)| n == unit)
+                .map(move |(_, p)| (t, p))
+        })
+        .map(|(t, pattern)| Reason {
+            path: Some(t.path.clone()),
+            why: Why::Reads {
+                pattern: pattern.clone(),
+            },
+        })
+        .collect()
+}
+
+/// The test plan's reasons for running every default target, when it is the full run or a
+/// fallback; none otherwise.
+fn fallback(plan: &Plan) -> Vec<Reason> {
+    if !matches!(
+        plan.outcome,
+        Outcome::FullRun | Outcome::Unowned | Outcome::NoTargetReached
+    ) {
+        return Vec::new();
+    }
+    let all = plan
+        .run
+        .iter()
+        .chain(plan.covered.iter().map(|c| &c.target));
+    let mut out: Vec<Reason> = Vec::new();
+    for r in all.flat_map(|p| &p.reasons) {
+        let wide = matches!(
+            r.why,
+            Why::FullRun | Why::Unowned | Why::OutsideRoot | Why::NoTargetReached { .. }
+        );
+        if wide && !out.contains(r) {
+            out.push(r.clone());
+        }
+    }
+    out
+}

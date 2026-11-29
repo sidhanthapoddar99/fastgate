@@ -29,9 +29,8 @@ pub const BUSY_TIMEOUT: Duration = Duration::from_secs(60);
 /// The most the `-wal` file keeps after a checkpoint, so one large write does not leave a large file.
 const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
 
-/// The store file's generation. A breaking schema change raises it, so the new build writes a new
-/// file, `store-v<N>.sqlite`, beside the old one, and each build keeps its own. Generation 2 leaves
-/// behind the unreleased stores whose schema 2 had no `run.filter` column.
+/// The store file's generation. A new generation uses a separate file, `store-v<N>.sqlite`.
+/// Generation 2 leaves behind the unreleased stores whose schema 2 had no `run.filter` column.
 pub const STORE_GENERATION: u32 = 2;
 
 /// A store open for writing, migrated to the last step this build knows.

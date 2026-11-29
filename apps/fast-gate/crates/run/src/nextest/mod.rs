@@ -18,6 +18,7 @@ mod fault;
 mod list;
 mod period;
 mod script;
+mod stop;
 mod workspace;
 
 use crate::case::{CaseId, Reported};
@@ -26,8 +27,8 @@ use crate::contract::{
     ResultSink, RunCtx, RunEnd, Runner, ToolObservation,
 };
 use crate::folder::Producer;
-use crate::junit;
 use crate::process::{Ended, Retire};
+use crate::session::{Move, Phase};
 use events::{Line, Stream};
 use fast_gate_config::{Nextest, RunKind};
 use fast_gate_diag::{Diagnostic, codes::run as code};
@@ -38,15 +39,32 @@ pub use list::Listed as NextestList;
 /// The nextest runner for one target.
 pub struct NextestRunner<'a> {
     pub settings: &'a Nextest,
+    schedule: Schedule<'a>,
+}
+
+/// The cases this invocation may start and when it stops admitting them.
+#[derive(Clone, Copy)]
+pub(crate) enum Schedule<'a> {
+    Full,
+    FailFast,
+    Around(&'a [CaseId]),
 }
 
 impl<'a> NextestRunner<'a> {
     /// The runner for a target whose kind is nextest.
     pub fn of(kind: &'a RunKind) -> Option<Self> {
         match kind {
-            RunKind::Nextest(settings) => Some(Self { settings }),
+            RunKind::Nextest(settings) => Some(Self {
+                settings,
+                schedule: Schedule::Full,
+            }),
             RunKind::Command { .. } => None,
         }
+    }
+
+    pub(crate) fn scheduled(mut self, schedule: Schedule<'a>) -> Self {
+        self.schedule = schedule;
+        self
     }
 }
 
@@ -64,6 +82,7 @@ impl Runner for NextestRunner<'_> {
         &self,
         ctx: &RunCtx<'_>,
         filter: Option<&Filter>,
+        phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed {
         let project = match check::for_run(ctx.root, &self.settings.manifest, ctx.run) {
@@ -71,7 +90,7 @@ impl Runner for NextestRunner<'_> {
             Err(d) => return Executed::stopped(*d),
         };
         let pass = Pass { ctx, project };
-        self.judged(&pass, filter, sink)
+        self.judged(&pass, filter, phase, sink)
     }
 }
 
@@ -97,7 +116,7 @@ impl Attempt {
             && matches!(self.report, Report::Missing)
     }
 
-    fn faults(&self, ctx: &RunCtx<'_>) -> Vec<Diagnostic> {
+    fn faults(&self, ctx: &RunCtx<'_>, stopped: bool) -> Vec<Diagnostic> {
         let mut faults = self.stream.doubts(ctx.target);
         if let Err(d) = &self.frozen {
             faults.push(d.clone());
@@ -114,7 +133,7 @@ impl Attempt {
             }
             if !self.ended.killed
                 && matches!(self.ended.exit, Some(0 | TEST_RUN_FAILED))
-                && let Err(why) = self.stream.reconcile(rows, ctx.run.budget)
+                && let Err(why) = self.stream.reconcile(rows, ctx.run.budget, stopped)
             {
                 faults.push(Diagnostic::error(
                     &code::REPORT_DISAGREES,
@@ -152,8 +171,18 @@ struct Pass<'a> {
 }
 
 impl NextestRunner<'_> {
-    fn judged(&self, p: &Pass<'_>, filter: Option<&Filter>, sink: &mut dyn ResultSink) -> Executed {
-        let first = match self.attempt(p, filter, p.ctx.priorities, "", sink) {
+    fn judged(
+        &self,
+        p: &Pass<'_>,
+        filter: Option<&Filter>,
+        phase: &mut Phase,
+        sink: &mut dyn ResultSink,
+    ) -> Executed {
+        let (prefix, retry_prefix) = match self.schedule {
+            Schedule::Around(_) => ("around-", "around-retry-"),
+            _ => ("", "retry-"),
+        };
+        let first = match self.attempt(p, filter, p.ctx.priorities, prefix, phase, sink) {
             Ok(a) => a,
             Err(d) => return Executed::stopped(*d),
         };
@@ -167,11 +196,11 @@ impl NextestRunner<'_> {
         ) {
             prior_attempts.push(PriorityRefusal {
                 tool: first.tool.clone(),
-                faults: first.faults(p.ctx),
+                faults: first.faults(p.ctx, false),
                 end: first.run_end(),
             });
             warnings.push(priority_warning(p.ctx));
-            match self.attempt(p, filter, &[], "retry-", sink) {
+            match self.attempt(p, filter, &[], retry_prefix, phase, sink) {
                 Ok(a) => a,
                 Err(d) => {
                     let mut stopped = Executed::stopped(*d);
@@ -183,20 +212,49 @@ impl NextestRunner<'_> {
         } else {
             first
         };
-        let inventory = match &last.frozen {
-            Ok(_) => self.cases(p, &last),
-            Err(d) => Listing::Unknown(d.clone()),
-        };
-        let tool = last.tool.clone();
-        let faults = last.faults(p.ctx);
+        let (inventory, faults) = self.inventory_and_faults(p, filter, phase, &last);
         Executed {
             inventory,
-            tool,
+            tool: last.tool.clone(),
             end: Some(last.run_end()),
             faults,
             warnings,
             prior_attempts,
         }
+    }
+
+    fn inventory_and_faults(
+        &self,
+        p: &Pass<'_>,
+        filter: Option<&Filter>,
+        phase: &mut Phase,
+        last: &Attempt,
+    ) -> (Listing, Vec<Diagnostic>) {
+        if matches!(phase, Phase::Stopping)
+            && !last.ended.killed
+            && last.ended.exit == Some(TEST_RUN_FAILED)
+            && last.stream.saw_failure()
+            && last.frozen.is_ok()
+        {
+            phase.advance(Move::Drained);
+        }
+        let inventory = match &last.frozen {
+            Ok(_) if matches!(phase, Phase::Drained) => self.listed(p),
+            Ok(_) => match self.schedule {
+                Schedule::Around(cases) => Listing::Cases(cases.to_vec()),
+                _ => self.cases(p, last),
+            },
+            Err(d) => Listing::Unknown(d.clone()),
+        };
+        let mut faults = last.faults(p.ctx, matches!(phase, Phase::Drained));
+        let inventory = if matches!(phase, Phase::Drained) {
+            let (ran, stop) = stop::observe(p.ctx, last, inventory, filter, &mut faults);
+            phase.advance(Move::Reconciled(stop));
+            ran
+        } else {
+            inventory
+        };
+        (inventory, faults)
     }
 
     fn cases(&self, p: &Pass<'_>, attempt: &Attempt) -> Listing {
@@ -224,13 +282,14 @@ impl NextestRunner<'_> {
         filter: Option<&Filter>,
         priorities: &[(CaseId, i32)],
         prefix: &str,
+        phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<Attempt> {
         let ctx = p.ctx;
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
         let files = Files::in_folder(&producer.folder).map_err(|why| fault::cannot(&why))?;
         let configs = prepare(p, &files, priorities, prefix)?;
-        let run = args::run_command(self.settings, &configs, ctx.width, filter);
+        let run = args::run_command(self.settings, &configs, ctx.width, filter, self.schedule);
         let text = script::run_script(&files, &run);
         fault::write(&files, &files.run_script, &text)?;
         ctx.launcher.note("nextest-run.sh");
@@ -245,7 +304,7 @@ impl NextestRunner<'_> {
             .count();
         let rejected_priority = std::cell::Cell::new(false);
         let observe_refusal = |line: &str| {
-            if priority_rejection(line, ctx.root, &files.tool_config, priority_count) {
+            if args::priority_rejection(line, ctx.root, &files.tool_config, priority_count) {
                 rejected_priority.set(true);
             }
         };
@@ -254,7 +313,14 @@ impl NextestRunner<'_> {
             &env,
             ctx.target_cap(),
             &mut |line| {
-                let ordinary = take_line(ctx, &mut stream, sink, line);
+                let ordinary = take_line(ctx, &mut stream, sink, line, |reported| {
+                    if matches!(self.schedule, Schedule::FailFast)
+                        && matches!(reported, Reported::Failed | Reported::TimedOut)
+                        && matches!(phase, Phase::Running)
+                    {
+                        phase.advance(Move::Failure);
+                    }
+                });
                 if ordinary {
                     observe_refusal(line);
                 }
@@ -289,6 +355,13 @@ impl NextestRunner<'_> {
         }
     }
 
+    pub(crate) fn inventory(&self, ctx: &RunCtx<'_>) -> Listing {
+        match check::for_run(ctx.root, &self.settings.manifest, ctx.run) {
+            Ok(project) => self.listed(&Pass { ctx, project }),
+            Err(d) => Listing::Unknown(*d),
+        }
+    }
+
     fn list_once(&self, p: &Pass<'_>) -> fast_gate_diag::Result<Listing> {
         let ctx = p.ctx;
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
@@ -304,7 +377,7 @@ impl NextestRunner<'_> {
                 true
             });
         ctx.launcher.freeze()?;
-        let listed = read_list(ctx, &files);
+        let listed = list::read(ctx, &files);
         let ended = ended?;
         let listing = match ended.exit {
             Some(0) if !ended.killed => match &listed {
@@ -337,25 +410,6 @@ impl NextestRunner<'_> {
     }
 }
 
-fn priority_rejection(
-    line: &str,
-    root: &std::path::Path,
-    path: &std::path::Path,
-    count: usize,
-) -> bool {
-    let Some((_, text)) = line.split_once("for config file `") else {
-        return false;
-    };
-    let Some((named, index)) = text.split_once(
-        "` provided by tool `fast-gate`, failed to parse profile.fast-gate.overrides at index ",
-    ) else {
-        return false;
-    };
-    let index = index.trim_matches(|c: char| c == ':' || c.is_whitespace());
-    workspace::normal(&root.join(named)) == path
-        && index.parse::<usize>().is_ok_and(|index| index < count)
-}
-
 fn observe_run_files(
     ctx: &RunCtx<'_>,
     files: &Files<'_>,
@@ -370,7 +424,7 @@ fn observe_run_files(
         }
         Err(why) => ToolObservation::Failed(*fault::no_tool(ctx, exit, &why)),
     };
-    (tool, report(ctx, files, prefix))
+    (tool, script::report(ctx, files, prefix))
 }
 
 fn priority_warning(ctx: &RunCtx<'_>) -> Diagnostic {
@@ -440,13 +494,20 @@ fn log_report(ctx: &RunCtx<'_>, stream: &Stream, report: &Report) {
 /// gets its whole output in the log, because the failure view shows only its first lines and
 /// points there. Event lines stay out of the log, so the log is readable. Whether the line is
 /// logged.
-fn take_line(ctx: &RunCtx<'_>, stream: &mut Stream, sink: &mut dyn ResultSink, line: &str) -> bool {
+fn take_line(
+    ctx: &RunCtx<'_>,
+    stream: &mut Stream,
+    sink: &mut dyn ResultSink,
+    line: &str,
+    observe: impl FnOnce(Reported),
+) -> bool {
     let line = line.trim_start();
     if !line.starts_with('{') {
         return true;
     }
     match stream.read(line) {
         Line::Case(r) => {
+            observe(r.reported);
             if !matches!(r.reported, Reported::Passed | Reported::Skipped) {
                 let block = r.log_block();
                 ctx.launcher.note(&block);
@@ -462,40 +523,4 @@ fn take_line(ctx: &RunCtx<'_>, stream: &mut Stream, sink: &mut dyn ResultSink, l
 
 fn sh(script: &std::path::Path) -> [String; 2] {
     ["sh".to_owned(), script.to_string_lossy().into_owned()]
-}
-
-fn read_list(ctx: &RunCtx<'_>, files: &Files<'_>) -> Result<Option<list::Listed>, String> {
-    let Some(bytes) = files.read(&files.list)? else {
-        return Ok(None);
-    };
-    let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
-    if text.trim().is_empty() {
-        Ok(None)
-    } else {
-        let list = list::parse(text)?;
-        let value = |ids: &[CaseId]| {
-            ids.iter()
-                .map(|id| ctx.launcher.redact(&id.0))
-                .collect::<Vec<_>>()
-        };
-        let kept =
-            serde_json::json!({ "selected": value(&list.selected), "all": value(&list.all) });
-        keep_fault(ctx, "", "list.json", &kept.to_string());
-        Ok(Some(list))
-    }
-}
-
-fn report(ctx: &RunCtx<'_>, files: &Files<'_>, prefix: &str) -> Report {
-    let name = "junit.xml";
-    match junit::read_copy(
-        files.folder,
-        name,
-        ctx.folder,
-        &format!("{prefix}report.json"),
-        &|xml| ctx.launcher.redact(xml),
-    ) {
-        Ok(Some(rows)) => Report::Read(rows),
-        Ok(None) => Report::Missing,
-        Err(e) => Report::Unreadable(format!("the JUnit report: {e}")),
-    }
 }

@@ -7,13 +7,17 @@ members = [
   "crates/git",
   "crates/select",
   "crates/home",
+  "crates/findings",
+  "crates/lint",
+  "crates/testcode",
   "crates/timings",
   "crates/run",
+  "crates/process",
   "crates/queue",
 ]
 
 [workspace.package]
-version = "0.1.7"
+version = "0.1.9"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -31,11 +35,14 @@ all = { level = "warn", priority = -1 }
 clap = "4.6.10"
 fast-gate-config = { path = "crates/config" }
 fast-gate-diag = { path = "crates/diag" }
+fast-gate-findings = { path = "crates/findings" }
 fast-gate-git = { path = "crates/git" }
 fast-gate-home = { path = "crates/home" }
+fast-gate-process = { path = "crates/process" }
 fast-gate-queue = { path = "crates/queue" }
 fast-gate-run = { path = "crates/run" }
 fast-gate-select = { path = "crates/select" }
+fast-gate-testcode = { path = "crates/testcode" }
 fast-gate-timings = { path = "crates/timings" }
 globset = "0.4.22"
 jsonc-parser = "0.34.0"
@@ -54,6 +61,11 @@ signal-hook = "0.4.6"
 strsim = "0.11.1"
 tempfile = "3.27.0"
 toml = "1.2.3"
+tree-sitter = "0.27.2"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-python = "0.25.0"
+tree-sitter-rust = "0.24.2"
+tree-sitter-typescript = "0.23.2"
 
 # Dev and test builds (the test profile inherits dev): line numbers for this workspace's own crates,
 # so a panic or a backtrace still names the file and line, and no debug info for dependencies. Each

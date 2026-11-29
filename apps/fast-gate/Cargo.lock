@@ -297,16 +297,18 @@ dependencies = [
 
 [[package]]
 name = "fast-gate"
-version = "0.1.7"
+version = "0.1.9"
 dependencies = [
  "clap",
  "fast-gate-config",
  "fast-gate-diag",
+ "fast-gate-findings",
  "fast-gate-git",
  "fast-gate-home",
  "fast-gate-queue",
  "fast-gate-run",
  "fast-gate-select",
+ "fast-gate-testcode",
  "fast-gate-timings",
  "jsonschema",
  "rustix",
@@ -318,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-config"
-version = "0.1.7"
+version = "0.1.9"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-select",
@@ -335,14 +337,24 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-diag"
-version = "0.1.7"
+version = "0.1.9"
 dependencies = [
  "serde",
 ]
 
 [[package]]
+name = "fast-gate-findings"
+version = "0.1.9"
+dependencies = [
+ "fast-gate-diag",
+ "jsonschema",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fast-gate-git"
-version = "0.1.7"
+version = "0.1.9"
 dependencies = [
  "fast-gate-diag",
  "tempfile",
@@ -350,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-home"
-version = "0.1.7"
+version = "0.1.9"
 dependencies = [
  "fast-gate-diag",
  "libc",
@@ -361,8 +373,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast-gate-lint"
+version = "0.1.9"
+dependencies = [
+ "fast-gate-diag",
+ "fast-gate-findings",
+ "fast-gate-home",
+ "fast-gate-process",
+ "globset",
+ "jsonc-parser",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "fast-gate-process"
+version = "0.1.9"
+dependencies = [
+ "fast-gate-diag",
+ "libc",
+ "nix",
+ "rustix",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+]
+
+[[package]]
 name = "fast-gate-queue"
-version = "0.1.7"
+version = "0.1.9"
 dependencies = [
  "fast-gate-config",
  "fast-gate-diag",
@@ -376,17 +419,17 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-run"
-version = "0.1.7"
+version = "0.1.9"
 dependencies = [
  "fast-gate-config",
  "fast-gate-diag",
+ "fast-gate-process",
  "libc",
  "nix",
  "quick-xml",
  "rustix",
  "serde",
  "serde_json",
- "signal-hook",
  "strsim",
  "tempfile",
  "toml",
@@ -394,15 +437,32 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-select"
-version = "0.1.7"
+version = "0.1.9"
 dependencies = [
  "fast-gate-diag",
  "globset",
 ]
 
 [[package]]
+name = "fast-gate-testcode"
+version = "0.1.9"
+dependencies = [
+ "fast-gate-diag",
+ "fast-gate-findings",
+ "fast-gate-home",
+ "globset",
+ "serde",
+ "tempfile",
+ "tree-sitter",
+ "tree-sitter-javascript",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+]
+
+[[package]]
 name = "fast-gate-timings"
-version = "0.1.7"
+version = "0.1.9"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-home",
@@ -1117,6 +1177,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "streaming-iterator"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b2231b7c3057d5e4ad0156fb3dc807d900806020c5ffa3ee6ff2c8c76fb8520"
+
+[[package]]
 name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1236,6 +1302,65 @@ name = "toml_writer"
 version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+
+[[package]]
+name = "tree-sitter"
+version = "0.27.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37b2bed8f39a73439f3b0b7ed8f452be5d2911b5e9da69d352ef113bb7448fb8"
+dependencies = [
+ "cc",
+ "regex",
+ "serde_json",
+ "streaming-iterator",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-javascript"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68204f2abc0627a90bdf06e605f5c470aa26fdcb2081ea553a04bdad756693f5"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-language"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
+
+[[package]]
+name = "tree-sitter-python"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6bf85fd39652e740bf60f46f4cda9492c3a9ad75880575bf14960f775cb74a1c"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-rust"
+version = "0.24.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "439e577dbe07423ec2582ac62c7531120dbfccfa6e5f92406f93dd271a120e45"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-typescript"
+version = "0.23.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c5f76ed8d947a75cc446d5fccd8b602ebf0cde64ccf2ffa434d873d7a575eff"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
 
 [[package]]
 name = "typenum"

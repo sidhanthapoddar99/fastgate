@@ -7,6 +7,7 @@
 //! they read to files, where a wrapper that merges standard error into standard output cannot cut
 //! into it; the run's standard output stays a stream, for progress.
 
+use crate::contract::{Report, RunCtx};
 use crate::folder::Folder;
 use std::path::{Path, PathBuf};
 
@@ -116,6 +117,21 @@ fn line(argv: &[String]) -> String {
 /// `word` in single quotes, each `'` inside written as `'\''`.
 fn quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+pub(super) fn report(ctx: &RunCtx<'_>, files: &Files<'_>, prefix: &str) -> Report {
+    let name = "junit.xml";
+    match crate::junit::read_copy(
+        files.folder,
+        name,
+        ctx.folder,
+        &format!("{prefix}report.json"),
+        &|xml| ctx.launcher.redact(xml),
+    ) {
+        Ok(Some(rows)) => Report::Read(rows),
+        Ok(None) => Report::Missing,
+        Err(e) => Report::Unreadable(format!("the JUnit report: {e}")),
+    }
 }
 
 #[cfg(test)]

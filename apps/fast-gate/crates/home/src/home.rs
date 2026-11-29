@@ -4,7 +4,7 @@
 use crate::atomic::{self, Written};
 use crate::fault;
 use crate::first_use;
-use crate::layout::{Area, Kind, VERSION_FILE};
+use crate::layout::{Area, CacheShare, Kind, VERSION_FILE};
 use crate::locate::Located;
 use crate::project::{self, ProjectId};
 use crate::regular;
@@ -109,6 +109,28 @@ impl Home {
         let written = written.and(claim(&dir, project)?);
         Ok((dir, written))
     }
+
+    /// A new private folder for one run. The caller keeps it after publishing its artifacts.
+    pub fn run_dir(&self, project: &ProjectId) -> fast_gate_diag::Result<tempfile::TempDir> {
+        let (parent, _) = self.project_dir(Area::Runs, project)?;
+        tempfile::Builder::new()
+            .prefix("run-")
+            .tempdir_in(&parent)
+            .map_err(|e| fault::io(&parent, "used to create a run directory", &e))
+    }
+
+    /// One owner's subfolder of the project's cache folder, created when missing, with how durable
+    /// its creation was. Every worktree of a project shares it.
+    pub fn cache_dir(
+        &self,
+        share: CacheShare,
+        project: &ProjectId,
+    ) -> fast_gate_diag::Result<(PathBuf, Written)> {
+        let (dir, written) = self.project_dir(Area::Cache, project)?;
+        let dir = dir.join(share.name());
+        let written = written.and(entry_dir(&dir)?);
+        Ok((dir, written))
+    }
 }
 
 /// Publishes `ours` as the home's first `VERSION` unless another build published first, then reads
@@ -183,8 +205,9 @@ fn claim(dir: &Path, project: &ProjectId) -> fast_gate_diag::Result<Written> {
 }
 
 /// A folder below the root: created when missing, and refused when it is a link or not a folder,
-/// because a link could point into another owner's folder or out of the home.
-fn entry_dir(dir: &Path) -> fast_gate_diag::Result<Written> {
+/// because a link could point into another owner's folder or out of the home. Every owner creates
+/// its own folders below its area through this, at every level.
+pub fn entry_dir(dir: &Path) -> fast_gate_diag::Result<Written> {
     match std::fs::symlink_metadata(dir) {
         Ok(m) if m.file_type().is_symlink() => Err(fault::wrong_kind(
             dir,
@@ -264,6 +287,18 @@ mod tests {
             .project_dir(Area::Cache, &id)
             .expect("again, the same project");
         assert!(home.project_dir(Area::Queue, &id).is_err());
+    }
+
+    #[test]
+    fn a_cache_share_is_its_owners_subfolder_of_the_project_folder() {
+        let dir = tempfile::tempdir().expect("temp");
+        let home = Home::open(&located(dir.path())).expect("open");
+        let id = ProjectId::explicit("p").expect("id");
+        let (lint, _) = home.cache_dir(CacheShare::Lint, &id).expect("lint dir");
+        let (project, _) = home.project_dir(Area::Cache, &id).expect("project dir");
+        assert_eq!(lint, project.join("lint"));
+        assert!(lint.is_dir());
+        let _ = home.cache_dir(CacheShare::Lint, &id).expect("again");
     }
 
     fn v(written: u32, oldest: u32) -> Version {

@@ -79,7 +79,11 @@ fn failure(t: &TargetReport, c: &Judged, run: &str) -> Failure {
     // does a case whose shown ID is masked, because the mask selects nothing.
     let masked = c.result.id.0.contains(fast_gate_config::secret::MASK);
     let rerun = if t.filterable && !masked {
-        format!("{run} {} --case {}", t.name, quote(&c.result.id.0))
+        format!(
+            "{run} --no-fail-fast {} --case {}",
+            t.name,
+            quote(&c.result.id.0)
+        )
     } else {
         format!("{run} {}", t.name)
     };

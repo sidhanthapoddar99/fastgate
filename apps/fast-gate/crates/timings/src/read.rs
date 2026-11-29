@@ -9,6 +9,7 @@ use std::time::Duration;
 
 /// The schema step that created the timing tables.
 const TIMINGS_SCHEMA: u32 = 2;
+const COMPLETION_SCHEMA: u32 = 4;
 
 /// The home's store open for reading, or `None` when it holds no timings yet: no store file, a
 /// store whose first setup never finished, or a store an older build set up before the timing
@@ -34,18 +35,25 @@ pub fn open_reader_at(home_root: &Path) -> fast_gate_diag::Result<Option<Reader>
     Ok((reader.schema()?.written >= TIMINGS_SCHEMA).then_some(reader))
 }
 
-/// The wall time of the target's runs that ended `passed` or `failed`, newest first, summarised.
+/// The wall time of the target's full runs that ended `passed` or `failed`, summarised.
 pub fn target_stats(
     reader: &Reader,
     project: &str,
     target: &str,
 ) -> fast_gate_diag::Result<Option<Stats>> {
+    let completion = if reader.schema()?.written >= COMPLETION_SCHEMA {
+        "AND t.completion = 'complete'"
+    } else {
+        ""
+    };
     let times = query(
         reader,
-        "SELECT t.wall_ns FROM target_run t JOIN run r ON r.id = t.run_id
-         WHERE r.project = ?1 AND t.target = ?2 AND t.status IN ('passed', 'failed')
-         AND r.filter IS NULL
-         ORDER BY r.started_ms DESC, r.id DESC",
+        &format!(
+            "SELECT t.wall_ns FROM target_run t JOIN run r ON r.id = t.run_id
+             WHERE r.project = ?1 AND t.target = ?2 AND t.status IN ('passed', 'failed')
+             AND r.filter IS NULL {completion}
+             ORDER BY r.started_ms DESC, r.id DESC"
+        ),
         &[project, target],
         |row| Ok(nanos(row.get(0)?)),
     )?;
@@ -158,7 +166,7 @@ fn nanos(ns: i64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CaseRow, RunRow, TargetRow, record};
+    use crate::{CaseRow, Completion, RunRow, TargetRow, record};
     use fast_gate_home::Store;
 
     pub(super) fn run(id: &str, at: i64) -> RunRow {
@@ -180,6 +188,7 @@ mod tests {
         TargetRow {
             target: "t".into(),
             status: "passed".into(),
+            completion: Completion::Complete,
             wall: Duration::from_secs(secs),
             tool: None,
             peak_bytes: None,
@@ -352,6 +361,10 @@ mod case_key_tests {
         })
         .expect("legacy history");
         drop(old);
+        let reader = Reader::open(&path, MIGRATIONS).expect("unmigrated reader");
+        let stats = target_stats(&reader, "p", "t").unwrap().unwrap();
+        assert_eq!((stats.runs, stats.last_ms), (1, 2.0));
+        drop(reader);
         let mut store = Store::open_at(&path, MIGRATIONS).expect("upgrade");
         record(
             &mut store,
@@ -362,6 +375,8 @@ mod case_key_tests {
         )
         .expect("new row");
         let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+        let stats = target_stats(&reader, "p", "t").unwrap().unwrap();
+        assert_eq!(stats.runs, 2, "the old target still counts");
         let cases = case_stats(&reader, "p", None).expect("case stats");
         assert_eq!(cases.len(), 2);
         assert!(
