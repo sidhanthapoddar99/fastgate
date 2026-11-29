@@ -234,18 +234,19 @@ impl Stream {
 
     fn test(&mut self, v: &Value) -> Line {
         let event = v.get("event").and_then(Value::as_str);
+        let reason = v.get("reason").and_then(Value::as_str);
         let Some(name) = v.get("name").and_then(Value::as_str) else {
             self.malformed
                 .push(format!("a test event with no name: {}", short(v)));
             return Line::Event;
         };
+        let flaky_failure = reason == Some("flaky test treated as failure");
+        if flaky_failure {
+            self.record_earlier_attempt(name);
+        }
         let reported = match event {
             Some("ok") => Reported::Passed,
-            Some("failed")
-                if v.get("reason").and_then(Value::as_str) == Some("time limit exceeded") =>
-            {
-                Reported::TimedOut
-            }
+            Some("failed") if reason == Some("time limit exceeded") => Reported::TimedOut,
             Some("failed" | "error" | "errored") => Reported::Failed,
             Some("ignored" | "skipped" | "disabled" | "notrun" | "not_run") => Reported::Skipped,
             Some("started") => {
@@ -259,12 +260,12 @@ impl Stream {
                 return Line::Event;
             }
         };
-        if reported != Reported::Skipped
-            && earlier_attempt(v, name, self.running.contains_key(name))
+        if !flaky_failure
+            && reported != Reported::Skipped
+            && !self.running.contains_key(name)
+            && retry_suffix(name)
         {
-            self.malformed.push(format!(
-                "stream reports an earlier attempt for test `{name}` with retries disabled"
-            ));
+            self.record_earlier_attempt(name);
         }
         if let Some(open) = self.running.get_mut(name) {
             *open -= 1;
@@ -333,20 +334,22 @@ impl Stream {
         }
         Line::Case(r)
     }
+
+    fn record_earlier_attempt(&mut self, name: &str) {
+        self.malformed.push(format!(
+            "stream reports an earlier attempt for test `{name}` with retries disabled"
+        ));
+    }
 }
 
-fn earlier_attempt(event: &Value, name: &str, literal_start: bool) -> bool {
+fn retry_suffix(name: &str) -> bool {
     // The nextest reporter appends #<attempt count> to a retried test's end only.
     // A literal test name ending in digits can also have an exact, unsuffixed start.
-    let retry_suffix = !literal_start
-        && name
-            .split_once('$')
-            .and_then(|(_, case)| case.rsplit_once('#'))
-            .filter(|(_, count)| !count.starts_with(['0', '+']))
-            .and_then(|(_, count)| count.parse::<u64>().ok())
-            .is_some_and(|count| count > 1);
-    retry_suffix
-        || event.get("reason").and_then(Value::as_str) == Some("flaky test treated as failure")
+    name.split_once('$')
+        .and_then(|(_, case)| case.rsplit_once('#'))
+        .filter(|(_, count)| !count.starts_with(['0', '+']))
+        .and_then(|(_, count)| count.parse::<u64>().ok())
+        .is_some_and(|count| count > 1)
 }
 
 impl Suite {

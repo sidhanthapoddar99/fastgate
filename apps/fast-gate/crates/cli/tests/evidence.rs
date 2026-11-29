@@ -572,3 +572,31 @@ fi"#
         assert_eq!(code(&out), 0, "{doc}");
     }
 }
+
+#[test]
+fn an_ignored_event_cannot_hide_an_explicit_flaky_failure() {
+    let (home, _tools, path) = with_cargo(&format!(
+        r#"{REPORT_ARGUMENT}
+if [ "$1 $2" = 'nextest run' ]; then
+    printf '%s\n' '{{"type":"suite","event":"started","test_count":2,"nextest":{{"crate":"probe","test_binary":"probe","kind":"lib"}}}}'
+    printf '%s\n' '{{"type":"test","event":"ok","name":"probe::probe$works","exec_time":0.01}}'
+    printf '%s\n' '{{"type":"test","event":"ignored","name":"probe::probe$ignored","reason":"flaky test treated as failure"}}'
+    printf '%s\n' '{{"type":"suite","event":"ok","passed":1,"failed":0,"ignored":1,"nextest":{{"crate":"probe","test_binary":"probe","kind":"lib"}}}}'
+    printf '%s\n' '<testsuite tests="2" skipped="1"><testcase classname="probe" name="works" time="0.01"/><testcase classname="probe" name="ignored"><skipped/></testcase></testsuite>' > "$dir/junit.xml"
+    exit 0
+fi"#
+    ));
+    let out = fixture::run(
+        &fixture::workspace(),
+        home.path(),
+        &["run", "all", "--json"],
+        &[("PATH", &path)],
+    );
+    let doc = json(&out);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(
+        doc.to_string()
+            .contains("stream reports an earlier attempt"),
+        "{doc}"
+    );
+}
