@@ -327,6 +327,7 @@ dependencies = [
  "globset",
  "jsonc-parser",
  "jsonschema",
+ "libc",
  "regex",
  "schemars",
  "serde",

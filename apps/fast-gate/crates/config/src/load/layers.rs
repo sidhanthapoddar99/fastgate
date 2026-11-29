@@ -8,6 +8,8 @@ use crate::de::{Sink, read};
 use crate::keys::project::PROJECT_KEYS;
 use crate::tree::{Node, Value, json_doc, toml_doc};
 use fast_gate_diag::{Diagnostic, Severity, codes};
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Faults and warnings found while reading the layers. A fault in one file never stops the
@@ -151,7 +153,7 @@ fn main_and_includes(
 }
 
 fn read_json(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
-    let text = std::fs::read_to_string(file).map_err(|e| vec![unreadable(file, &e)]);
+    let text = read_regular(file).map_err(|e| vec![unreadable(file, &e)]);
     let text = found.keep(text)?;
     let tree = found.keep(json_doc::parse(&text, &shown(root, file)).map_err(|d| vec![*d]))?;
     part_root(tree, &mut found.faults)
@@ -213,11 +215,25 @@ fn refuse(tree: &mut Node, key: &str, what: &str, found: &mut Found) {
 /// Reads and parses one TOML file. Sources name it relative to the root when it sits under it.
 /// A value the tree cannot hold is recorded in `found` and left out; the rest is kept.
 fn read_toml(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
-    let text = std::fs::read_to_string(file).map_err(|e| vec![unreadable(file, &e)]);
+    let text = read_regular(file).map_err(|e| vec![unreadable(file, &e)]);
     let (node, faults) =
         found.keep(text.and_then(|t| toml_doc::parse_partial(&t, &shown(root, file))))?;
     found.add(faults);
     Some(node)
+}
+
+/// Open without waiting for a FIFO producer, then inspect the descriptor actually read.
+fn read_regular(path: &Path) -> io::Result<String> {
+    let mut file = std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("a regular configuration file is required"));
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
 }
 
 /// The path a source shows: relative to the root under it, absolute elsewhere.

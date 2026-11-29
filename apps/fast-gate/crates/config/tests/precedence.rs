@@ -185,3 +185,21 @@ fn a_bad_duration_from_a_variable_or_flag_names_it() {
         err[0].cause
     );
 }
+
+#[test]
+fn a_local_config_fifo_is_refused_without_waiting_for_a_writer() {
+    let s = Setup::new(&[("fast-gate.toml", common::TARGET)], &[]);
+    let local = s.project.path().join("fast-gate.local.toml");
+    let created = std::process::Command::new("mkfifo")
+        .arg("-m")
+        .arg("600")
+        .arg(&local)
+        .status()
+        .expect("mkfifo");
+    assert!(created.success());
+    let faults = s.load(&[], &[]).expect_err("a FIFO is not a config file");
+    assert!(faults.iter().any(|fault| {
+        fault.cause.contains("fast-gate.local.toml")
+            && fault.cause.contains("regular configuration file")
+    }));
+}
