@@ -203,13 +203,15 @@ pub fn text(failures: &[Failure], max: usize) -> (String, bool) {
     }
     if shown < failures.len() {
         truncated = true;
-        let notice = physical(vec![format!(
-            "… {} failure(s) not shown; `--json` lists them, and {} holds the first",
-            failures.len() - shown,
-            failures[shown].log
-        )]);
-        if lines.len() + notice.len() <= max {
-            lines.extend(notice);
+        if lines.len() < max {
+            let path = failures[shown]
+                .log
+                .replace('\r', "\\r")
+                .replace('\n', "\\n");
+            lines.push(format!(
+                "… {} failure(s) not shown; `--json` lists them, and {path} holds the first",
+                failures.len() - shown,
+            ));
         }
     }
     let mut out = lines.join("\n");

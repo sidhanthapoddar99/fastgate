@@ -126,6 +126,7 @@ fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
         None,
     );
     let c = Judged {
+        case_key: None,
         result,
         status: CaseStatus::Failed,
         why: Some(Why::Failed),
@@ -155,6 +156,11 @@ fn a_line_break_inside_an_id_counts_against_the_limit() {
     odd.rerun = "fast-gate run t --case 'b\nx\ny'".into();
     odd.log = "/l\nog".into();
     let all = [odd.clone(), odd.clone(), odd];
+    let (shown, truncated) = text(&all, 1);
+    assert!(
+        truncated && shown.contains("3 failure(s) not shown") && shown.contains(r"/l\nog"),
+        "{shown}"
+    );
     for max in 0..20 {
         let (shown, _) = text(&all, max);
         assert!(

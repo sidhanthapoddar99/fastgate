@@ -184,3 +184,26 @@ fn a_step_whose_log_cannot_be_made_says_why_in_place_of_pointing_at_it() {
         "the cause is kept: {doc}"
     );
 }
+
+#[test]
+fn a_failed_prerequisite_blocks_only_its_dependents() {
+    let s = Sample::new();
+    let count = s.dir.path().join("count");
+    let config = needing(&s, &count, 7);
+    use std::io::Write;
+    writeln!(
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&config)
+            .expect("config"),
+        "[target.independent]\nrunner = \"command\"\ncommand = [\"touch\", \"{}\"]",
+        s.dir.path().join("independent.done").display()
+    )
+    .expect("append");
+    let (doc, out) = s.json(&["run", "--config", &config]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(runs(&count), 1);
+    assert!(!ran(&s, "a") && !ran(&s, "b"));
+    assert!(ran(&s, "independent"));
+    assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+}
