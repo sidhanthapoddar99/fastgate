@@ -3,7 +3,7 @@
 //! plan alike; what binds one process alone, its affinity or a cgroup above it, bounds its own runs. Linux only: elsewhere the probe is an error, never a guess.
 
 pub mod cgroup;
-mod parse;
+pub(crate) mod parse;
 pub mod procs;
 
 pub use parse::{CpuTicks, start_time};
@@ -46,7 +46,8 @@ impl Machine {
     }
 }
 
-const MEMINFO: &str = "/proc/meminfo";
+/// Where the kernel reports memory.
+pub const MEMINFO: &str = "/proc/meminfo";
 const LOADAVG: &str = "/proc/loadavg";
 
 /// Reads the machine's state now.

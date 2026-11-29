@@ -144,6 +144,11 @@ pub fn kill(scope: &str) -> bool {
     quiet(user_command("systemctl").args(["--user", "kill", "--signal=SIGTERM", scope]))
 }
 
+/// Sends SIGKILL to every process in the scope `scope`, for processes that did not end on SIGTERM.
+pub fn kill_hard(scope: &str) -> bool {
+    quiet(user_command("systemctl").args(["--user", "kill", "--signal=SIGKILL", scope]))
+}
+
 /// The slice fast-gate starts shared servers and build daemons in: outside every run's slice, so
 /// stopping a run never ends a server other runs use, and a server never keeps a run's lease.
 pub const SHARED_SLICE: &str = "fastgate_shared.slice";

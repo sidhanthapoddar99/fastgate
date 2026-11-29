@@ -9,9 +9,11 @@
 
 mod launcher;
 mod wait;
+mod watch;
 
 pub use launcher::launcher;
 use launcher::{Ack, read_ack};
+pub use watch::Watch;
 
 use crate::history::Measured;
 use crate::lease::{LEASE_FD_ENV, Lease};
@@ -56,6 +58,10 @@ pub struct Started {
     slice: Option<Slice>,
     ack: PathBuf,
     began: Instant,
+    /// The floor this run keeps, for a run of its own; an enclosing run watches its own.
+    watch: Option<Watch>,
+    /// Why the run was retired, when, and whether the grace has run out on it.
+    retired: Option<(String, Instant, bool)>,
 }
 
 /// How the command ended.
@@ -66,6 +72,8 @@ pub enum Ended {
     Cancelled(Option<ExitStatus>),
     /// It could not be started: why.
     NotRun(String),
+    /// The floor stopped holding while it ran, so it was ended: why.
+    Retired(String),
 }
 
 /// A finished command.
@@ -114,6 +122,8 @@ impl Lease {
             slice,
             ack,
             began: Instant::now(),
+            watch: if owns { self.watch.clone() } else { None },
+            retired: None,
         })))
     }
 

@@ -56,6 +56,14 @@ pub fn signal_child_group(pid: u32) {
     }
 }
 
+/// Sends SIGKILL to the process group of this process's own child `pid`, for a group that did not
+/// end on SIGTERM.
+pub fn kill_child_group(pid: u32) {
+    if let Some(p) = rustix::process::Pid::from_raw(pid as i32) {
+        let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -102,6 +102,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             Ended::Exited(_) => "exited",
             Ended::Cancelled(_) => "cancelled",
             Ended::NotRun(_) => "not-run",
+            Ended::Retired(_) => "retired",
         },
         exit_code: status.and_then(|s| s.code()),
         signal: status.and_then(|s| s.signal()),
@@ -224,6 +225,7 @@ fn outcome(r: Report, ended: &Ended, argv: &[OsString], warnings: Vec<Diagnostic
     let peak = r.measured.map(|m| format!(", peak {}", bytes(m.peak))).unwrap_or_default();
     let how = match (ended, r.exit_code, r.signal) {
         (Ended::NotRun(why), ..) => format!("could not start it: {why}"),
+        (Ended::Retired(why), ..) => format!("was stopped: {why}"),
         (Ended::Cancelled(None), ..) => "was cancelled before it started".to_owned(),
         (Ended::Cancelled(Some(_)), ..) => "was cancelled".to_owned(),
         (_, Some(c), _) => format!("exited {c}"),
@@ -242,6 +244,7 @@ fn outcome(r: Report, ended: &Ended, argv: &[OsString], warnings: Vec<Diagnostic
         (Ended::Exited(_), Some(0)) => None,
         (Ended::Cancelled(_), _) => Some(Diagnostic::error(&code::CANCELLED, format!("run {} was cancelled", r.run))),
         (Ended::NotRun(why), _) => Some(Diagnostic::error(&code::COMMAND_NOT_RUN, format!("`{shown}` could not be started: {why}"))),
+        (Ended::Retired(why), _) => Some(Diagnostic::error(&code::FLOOR_BROKEN, format!("run {} was stopped: {why}", r.run))),
         // A command's own exit 3 says it could not run, as fast-gate's does.
         (_, Some(3)) => Some(Diagnostic::error(&code::COMMAND_NOT_RUN, format!("`{shown}` exited 3: it could not run"))),
         (_, Some(c)) => Some(Diagnostic::error(&code::COMMAND_FAILED, format!("`{shown}` exited {c}"))),

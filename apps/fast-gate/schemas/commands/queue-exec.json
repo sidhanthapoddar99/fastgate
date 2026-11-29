@@ -130,7 +130,8 @@
               "enum": [
                 "exited",
                 "cancelled",
-                "not-run"
+                "not-run",
+                "retired"
               ]
             },
             "left": {

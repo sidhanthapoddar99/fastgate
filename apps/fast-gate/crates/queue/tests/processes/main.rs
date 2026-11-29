@@ -3,6 +3,7 @@
 //!
 //! The tests run one at a time, so each test's children see only its own queue's load.
 
+mod floor;
 mod helper;
 
 use fast_gate_diag::codes::queue as code;

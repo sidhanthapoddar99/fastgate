@@ -68,6 +68,9 @@ pub struct Queue {
     /// acknowledgement file, the cancel file, `--` and the command. `None` is this program's own
     /// `__launch`, which is fast-gate; a test binary that is not names its own.
     pub launcher: Option<Vec<std::ffi::OsString>>,
+    /// Where a run's starter reads available memory while the run works: `/proc/meminfo`, or a
+    /// file of its format a test writes.
+    pub meminfo: std::path::PathBuf,
 }
 
 /// What one look at the queue decided.
@@ -83,6 +86,7 @@ impl Queue {
             limits,
             probe: Probe::Live,
             launcher: None,
+            meminfo: machine::MEMINFO.into(),
         }
     }
 
@@ -196,7 +200,9 @@ impl Queue {
                 let t = ticket
                     .take()
                     .ok_or_else(|| internal("a ticket was granted twice"))?;
-                let lease = self.grant(a, t, threads, memory, started, file.take())?;
+                let floors = scan.leases.iter().filter_map(|l| l.lease.kept);
+                let floor = floors.map(|k| k.floor).max().unwrap_or(0);
+                let lease = self.grant(a, (t, threads, memory), floor, started, file.take())?;
                 Ok(Step::Granted(Box::new(lease)))
             }
             (Some(v @ Verdict::Waits { .. }), Wait::No) => Err(would_wait(&t.run, &v)),
@@ -290,12 +296,13 @@ impl Queue {
         Ok((scan, plan))
     }
 
+    /// Grants `ticket` its threads and memory. `floor` is the strictest floor of the live leases,
+    /// which the run keeps while it works, with its own.
     fn grant(
         &self,
         admission: &Admission,
-        ticket: Ticket,
-        threads: u32,
-        memory: u64,
+        (ticket, threads, memory): (Ticket, u32, u64),
+        floor: u64,
         started: Instant,
         file: Option<TicketFile>,
     ) -> fast_gate_diag::Result<Lease> {
@@ -314,7 +321,8 @@ impl Queue {
             self.store.serve(admission, &record.ticket.who.project)?;
         }
         drop(file);
-        Ok(Lease::held(self, record, held, started.elapsed()))
+        let floor = floor.max(kept.floor);
+        Ok(Lease::held(self, record, held, started.elapsed(), floor))
     }
 }
 

@@ -42,6 +42,8 @@ pub struct Lease {
     /// a lease of no threads and no memory, released with the run.
     claims: Vec<(model::Lease, LeaseFile)>,
     waited: Duration,
+    /// The floor its command keeps while it runs; `None` for an enclosing run's lease.
+    pub(crate) watch: Option<crate::launch::Watch>,
 }
 
 impl Lease {
@@ -50,7 +52,12 @@ impl Lease {
         record: model::Lease,
         file: LeaseFile,
         waited: Duration,
+        floor: u64,
     ) -> Self {
+        let watch = crate::launch::Watch {
+            floor,
+            meminfo: queue.meminfo.clone(),
+        };
         Self {
             store: queue.store.clone(),
             launcher: queue.launcher.clone(),
@@ -58,6 +65,7 @@ impl Lease {
             file: Some(file),
             claims: Vec::new(),
             waited,
+            watch: Some(watch),
         }
     }
 
@@ -157,5 +165,6 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fast_gate_diag::Result<Option<L
         file: None,
         claims: Vec::new(),
         waited: Duration::ZERO,
+        watch: None,
     }))
 }

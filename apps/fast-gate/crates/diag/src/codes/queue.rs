@@ -255,6 +255,19 @@ runtime folder.",
     next: Some("fast-gate queue --help"),
 };
 
+pub const FLOOR_BROKEN: Code = Code {
+    id: "FG8024",
+    exit: ExitClass::CouldNotRun,
+    title: "the run was stopped, because the machine's memory fell below the floor",
+    explain: "While a run's command works, fast-gate reads the machine's available memory, and ends \
+the command when it falls below `reserve.memory-floor` in the global config, the strictest floor of \
+the runs going, or when it cannot be read: the machine is close to running out of memory, and an \
+out-of-memory kill would take work outside fast-gate with it. The command got SIGTERM through its \
+scope, then SIGKILL a few seconds later. Nothing it would have checked is known. The message says \
+what was read. `fast-gate queue` shows the machine's memory now.",
+    next: Some("fast-gate queue"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -279,4 +292,5 @@ pub const ALL: &[&Code] = &[
     &ESTIMATE_ABOVE,
     &NETWORK_FS,
     &NO_RUNTIME_DIR,
+    &FLOOR_BROKEN,
 ];

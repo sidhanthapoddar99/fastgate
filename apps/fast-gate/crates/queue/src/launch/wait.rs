@@ -1,7 +1,7 @@
-//! Waiting for a started command: its memory is sampled while it runs, and once it exits the slice
-//! gets a grace to empty before what is left is stopped.
+//! Waiting for a started command: its memory is sampled and the floor watched while it runs, and
+//! once it exits the slice gets a grace to empty before what is left is stopped.
 
-use super::{Ack, Ended, Finished, GRACE, POLL, Started, read_ack};
+use super::{Ack, Ended, Finished, GRACE, POLL, Started, Watch, read_ack};
 use crate::history::Measured;
 use crate::machine;
 use crate::model::now_ms;
@@ -24,7 +24,10 @@ impl Started {
         let wall_ms = self.began.elapsed().as_millis() as u64;
         let (left, used) = self.settle();
         self.stage(Stage::Ended)?;
-        let ended = ended(ack, status, self.store.is_cancelled(&self.run));
+        let ended = match self.retired.take() {
+            Some((why, ..)) => Ended::Retired(why),
+            None => ended(ack, status, self.store.is_cancelled(&self.run)),
+        };
         let measured = used
             .filter(|_| matches!(ended, Ended::Exited(_)))
             .map(|u| Measured {
@@ -62,7 +65,36 @@ impl Started {
                 running = true;
                 self.stage(Stage::Running)?;
             }
+            self.keep_floor();
             std::thread::sleep(POLL);
+        }
+    }
+
+    /// Retires the run once the floor stops holding: SIGTERM to every process of the command, as a
+    /// cancel sends, then SIGKILL to what is left after [`GRACE`].
+    fn keep_floor(&mut self) {
+        match &mut self.retired {
+            None => {
+                if let Some(why) = self.watch.as_ref().and_then(Watch::breached) {
+                    self.signal(false);
+                    self.retired = Some((why, Instant::now(), false));
+                }
+            }
+            Some((_, at, forced)) if !*forced && at.elapsed() > GRACE => {
+                *forced = true;
+                self.signal(true);
+            }
+            Some(_) => {}
+        }
+    }
+
+    /// Signals every process of the command: through its scope, else its process group.
+    fn signal(&self, hard: bool) {
+        match (&self.slice, hard) {
+            (Some(s), false) => drop(scope::kill(&s.scope)),
+            (Some(s), true) => drop(scope::kill_hard(&s.scope)),
+            (None, false) => machine::procs::signal_child_group(self.child.id()),
+            (None, true) => machine::procs::kill_child_group(self.child.id()),
         }
     }
 
