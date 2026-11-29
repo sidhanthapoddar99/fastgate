@@ -472,6 +472,42 @@ fn a_document_in_a_vendor_folder_selects_ctl_through_the_vendor_read() {
     report.assert_passes();
 }
 
+/// The faults the committed project schema on main finds in a fast-gate.toml, as an editor would.
+fn schema_faults(text: &str) -> Vec<String> {
+    let file = repo_root().join("apps/fast-gate/schemas/fast-gate.schema.json");
+    let schema: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(file).expect("the schema")).expect("JSON");
+    let doc: toml::Value = toml::from_str(text).expect("TOML");
+    let doc = serde_json::to_value(doc).expect("JSON");
+    let validator = jsonschema::validator_for(&schema).expect("a valid schema");
+    validator
+        .iter_errors(&doc)
+        .map(|e| format!("{}: {e}", e.instance_path()))
+        .collect()
+}
+
+#[test]
+fn studios_file_passes_the_committed_schema() {
+    let studio = Studio::locate();
+    let text = fs::read_to_string(studio.root.join("fast-gate.toml")).expect("fast-gate.toml");
+    assert!(
+        !text.contains("include") || !text.lines().any(|l| l.trim_start().starts_with("include")),
+        "Studio's file includes others, so the merged document is not this one file"
+    );
+    assert_eq!(schema_faults(&text), Vec::<String>::new());
+    let wrong = text.replacen(
+        "[target.platform-api]\n",
+        "[target.platform-api]\nbudgte = \"5s\"\n",
+        1,
+    );
+    assert_ne!(wrong, text);
+    assert_eq!(
+        schema_faults(&wrong).len(),
+        1,
+        "an unknown key fails the schema"
+    );
+}
+
 #[test]
 fn the_tree_check_on_studio_has_no_errors() {
     let studio = Studio::locate();
