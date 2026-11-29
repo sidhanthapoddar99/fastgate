@@ -172,3 +172,81 @@ fn a_case_that_started_and_never_ended_is_never_excused_by_the_list_or_its_peers
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc.to_string().contains("started and never ended"), "{doc}");
 }
+
+/// Every file under `dir` that holds `secret`.
+fn holding(dir: &Path, secret: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut todo = vec![dir.to_owned()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).expect("list").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else if std::fs::read(&p).is_ok_and(|b| String::from_utf8_lossy(&b).contains(secret))
+            {
+                found.push(p.display().to_string());
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn a_list_that_fails_is_still_kept_masked() {
+    let dir = fixture::workspace();
+    let home = tempfile::tempdir().expect("temp");
+    let tools = tempfile::tempdir().expect("temp");
+    // The run dies, so the list must stand in for it; the list writes every case, then fails.
+    let path = stand_in(
+        tools.path(),
+        "[ \"$1 $2\" = 'nextest run' ] && exit 2\n\
+         [ \"$1 $2\" = 'nextest list' ] && { \"$real\" \"$@\"; exit 2; }",
+    );
+    let out = fixture::run(
+        &dir,
+        home.path(),
+        &["run", "all", "--json"],
+        &[("PATH", &path), ("FIXTURE_TOKEN", "with space")],
+    );
+    let doc = json(&out);
+    assert_eq!(code(&out), 3, "{doc}");
+    let run_dir = doc["run_dir"].as_str().expect("a run folder");
+    assert_eq!(
+        holding(Path::new(run_dir), "with space"),
+        Vec::<String>::new(),
+        "{doc}"
+    );
+}
+
+#[test]
+fn a_filter_that_matches_nothing_is_never_shown_raw() {
+    let home = tempfile::tempdir().expect("temp");
+    let fixture_dir = fixture::workspace();
+    let cfg = config(
+        &fixture_dir,
+        "miss.toml",
+        "[target.c]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
+         [target.all]\nrunner = \"nextest\"\nmanifest = \"../Cargo.toml\"\n",
+    );
+    for target in ["c", "all"] {
+        let out = fixture::run(
+            &fixture_dir,
+            home.path(),
+            &[
+                "run",
+                target,
+                "--config",
+                &cfg,
+                "--filter",
+                "hush-hush-value",
+            ],
+            &[("DEPLOY_TOKEN", "hush-hush-value")],
+        );
+        let all = format!("{}{}", stdout(&out), String::from_utf8_lossy(&out.stderr));
+        assert!(!all.contains("hush-hush"), "target {target}: {all}");
+        assert!(
+            all.contains("[redacted]"),
+            "target {target}: the miss is still told: {all}"
+        );
+    }
+}

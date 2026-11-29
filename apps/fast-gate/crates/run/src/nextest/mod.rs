@@ -84,13 +84,32 @@ impl Runner for NextestRunner<'_> {
             project: &files.project_config,
             tool: &files.tool_config,
         };
-        let mut warnings = Vec::new();
         let pass = Pass {
             ctx,
             files: &files,
             configs: &configs,
         };
-        let (ended, stream, since) = match self.in_order(&pass, filter, sink, &mut warnings) {
+        let executed = self.judged(&pass, filter, sink);
+        // The copy of the project's config is kept masked once nothing reads it, on every path,
+        // because it can hold a secret the project wrote into an environment setting.
+        if let Err(d) = keep_masked(ctx, &files, &[&files.project_config]) {
+            ctx.launcher.fault(*d);
+        }
+        executed
+    }
+}
+
+impl NextestRunner<'_> {
+    /// The run and every look at its outcome, once the project's config is in place.
+    fn judged(
+        &self,
+        pass: &Pass<'_>,
+        filter: Option<&Filter>,
+        sink: &mut dyn ResultSink,
+    ) -> Executed {
+        let (ctx, files) = (pass.ctx, pass.files);
+        let mut warnings = Vec::new();
+        let (ended, stream, since) = match self.in_order(pass, filter, sink, &mut warnings) {
             Ok(run) => run,
             Err(d) => return Executed::stopped(*d),
         };
@@ -99,8 +118,8 @@ impl Runner for NextestRunner<'_> {
             faults.push(*fault::no_tool(ctx, ended.exit));
         }
         faults.extend(stream.doubts(ctx.target));
-        let inventory = self.cases(&pass, &ended, &stream);
-        let report = report(ctx, &files, since);
+        let inventory = self.cases(pass, &ended, &stream);
+        let report = report(ctx, files, since);
         // A failure the stream never showed, such as a case stopped at its cap, is known only from
         // the report, so its details go to the log the failure view points at.
         for r in report.rows().unwrap_or_default() {
@@ -220,8 +239,18 @@ impl NextestRunner<'_> {
         Ok((ended?, stream, since))
     }
 
-    /// The cases the target selects, from `cargo nextest list` in a child of its own.
+    /// The cases the target selects, from `cargo nextest list` in a child of its own. The list
+    /// is kept masked whatever the list step did, because it names every case it got to, and a
+    /// case's name can hold a secret.
     fn listed(&self, p: &Pass<'_>) -> Listing {
+        let listing = self.list_once(p);
+        if let Err(d) = keep_masked(p.ctx, p.files, &[&p.files.list]) {
+            p.ctx.launcher.fault(*d);
+        }
+        listing
+    }
+
+    fn list_once(&self, p: &Pass<'_>) -> Listing {
         let (ctx, files) = (p.ctx, p.files);
         let list = args::list_command(self.settings, p.configs);
         if let Err(d) = fault::write(
@@ -257,7 +286,7 @@ impl NextestRunner<'_> {
             }
             _ => return Listing::Unknown(*fault::unlisted(ctx, &ended)),
         }
-        match read_list(files, since, &|t| ctx.launcher.redact(t)) {
+        match read_list(files, since) {
             Ok(listed) => Listing::Cases(listed.selected),
             Err(e) => Listing::Unknown(*fault::no_report(ctx, &format!("the list: {e}"))),
         }
@@ -304,21 +333,12 @@ fn sh(script: &std::path::Path) -> [String; 2] {
     ["sh".to_owned(), script.to_string_lossy().into_owned()]
 }
 
-/// The list the list script started at `since` wrote, read raw, then kept in the run's folder
-/// through `mask`, because it names every case and a case's name can hold a secret.
-fn read_list(
-    files: &Files<'_>,
-    since: SystemTime,
-    mask: &dyn Fn(&str) -> String,
-) -> Result<list::Listed, String> {
+/// The list the list script started at `since` wrote, read raw.
+fn read_list(files: &Files<'_>, since: SystemTime) -> Result<list::Listed, String> {
     let text = files
         .read(&files.list, Some(since))?
         .ok_or_else(|| format!("{} was not written", files.list.display()))?;
-    let listed = list::parse(&text);
-    files
-        .write(&files.list, &mask(&text))
-        .map_err(|e| format!("{} could not be kept masked: {e}", files.list.display()))?;
-    listed
+    list::parse(&text)
 }
 
 /// The JUnit report the run started at `since` wrote.

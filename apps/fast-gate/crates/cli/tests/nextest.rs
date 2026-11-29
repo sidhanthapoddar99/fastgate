@@ -7,6 +7,7 @@ mod common;
 use common::fixture::{self, CASES};
 use common::{code, stdout};
 use serde_json::Value;
+use std::path::Path;
 
 fn json(out: &std::process::Output) -> Value {
     serde_json::from_str(&stdout(out)).unwrap_or_else(|e| panic!("{e}: {}", stdout(out)))
@@ -326,4 +327,48 @@ fn a_filter_that_is_a_secret_is_kept_nowhere_in_the_home() {
     let kept = holding(home.path(), secret);
     assert!(kept.is_empty(), "the secret is kept in {kept:?}");
     assert_eq!(code(&out), 0, "{}", stdout(&out));
+}
+
+#[test]
+fn the_copy_of_a_project_nextest_config_is_kept_masked() {
+    let s = common::Sample::new();
+    let root = s.dir.path();
+    std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = [\"m\"]\n").expect("write");
+    std::fs::create_dir_all(root.join("m/src")).expect("mkdir");
+    std::fs::create_dir_all(root.join(".config")).expect("mkdir");
+    std::fs::write(
+        root.join("m/Cargo.toml"),
+        "[package]\nname = \"m\"\nedition = \"2021\"\n",
+    )
+    .expect("write");
+    std::fs::write(root.join("m/src/lib.rs"), "#[test]\nfn t() {}\n").expect("write");
+    std::fs::write(
+        root.join(".config/nextest.toml"),
+        "# the deploy key is hush-hush-value\n[profile.default]\nfail-fast = false\n",
+    )
+    .expect("write");
+    let config = root.join("masked.toml");
+    std::fs::write(
+        &config,
+        "[target.m]\nrunner = \"nextest\"\nmanifest = \"m/Cargo.toml\"\n",
+    )
+    .expect("write");
+    let home = tempfile::tempdir().expect("temp");
+    let out = fixture::run(
+        root,
+        home.path(),
+        &["run", "--config", config.to_str().expect("UTF-8"), "--json"],
+        &[("DEPLOY_TOKEN", "hush-hush-value")],
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    assert_eq!(code(&out), 0, "{doc}");
+    let folder = Path::new(doc["run_dir"].as_str().expect("a run folder")).join("m");
+    for e in std::fs::read_dir(&folder).expect("list").flatten() {
+        let text = String::from_utf8_lossy(&std::fs::read(e.path()).expect("read")).into_owned();
+        assert!(
+            !text.contains("hush-hush"),
+            "{}: {text}",
+            e.path().display()
+        );
+    }
 }
