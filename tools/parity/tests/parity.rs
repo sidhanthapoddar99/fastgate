@@ -4,7 +4,7 @@
 
 use fast_gate_parity::compare::{Case, Report, compare};
 use fast_gate_parity::studio::{Studio, isolated, read_only_git};
-use fast_gate_parity::{arms, oracle, side};
+use fast_gate_parity::{arms, explained, oracle, side};
 use fast_gate_select::{Changes, Outcome, Why};
 use std::fs;
 use std::path::Path;
@@ -369,5 +369,38 @@ fn a_change_to_an_imported_crate_reaches_the_parity_row_of_the_gate() {
         reached.split_whitespace().any(|t| t == "parity"),
         "a change under apps/fast-gate/ must reach the parity row: GATE_REACHES[fast-gate] is `{}`",
         reached.trim()
+    );
+}
+
+// ── the review edges ─────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn both_review_edges_are_in_the_port() {
+    let studio = Studio::locate();
+    let missing = explained::missing_edges(&side::load(&studio.root));
+    assert!(missing.is_empty(), "{missing:#?}");
+}
+
+#[test]
+fn dropping_either_review_edge_is_caught() {
+    let studio = Studio::locate();
+    let no_db = mutated(
+        &studio,
+        "reaches = [\"document-service-db\"]\n# Review edge: the API's tests",
+        "reaches = []\n# Review edge: the API's tests",
+    );
+    assert_eq!(
+        explained::missing_edges(&no_db),
+        [explained::API_REACHES_SERVICE_DB]
+    );
+    let wide = mutated(
+        &studio,
+        "reads = [\"apps/packages/web-shared/api/fixtures/project-events.json\"]",
+        "reads = [\"apps/packages/web-shared/api/fixtures/*.json\"]",
+    );
+    assert_eq!(
+        explained::missing_edges(&wide),
+        [explained::PROJECT_EVENTS_SELECTS_API],
+        "a read wider than the one fixture is not the reviewed edge"
     );
 }
