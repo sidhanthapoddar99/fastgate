@@ -1,5 +1,6 @@
 //! Runs the built binary in a sample project: a git repository on `main` with a small
-//! fast-gate.toml, and its own empty HOME and FASTGATE_HOME, so no real config or variable leaks in.
+//! fast-gate.toml, and its own empty HOME, FASTGATE_HOME and XDG_RUNTIME_DIR, so no real config,
+//! queue or variable leaks in.
 
 #![allow(dead_code)]
 
@@ -20,12 +21,18 @@ impl Sample {
             dir: tempfile::tempdir().expect("temp"),
             home: tempfile::tempdir().expect("temp"),
         };
+        std::fs::create_dir(s.runtime()).expect("a runtime folder");
         std::fs::write(s.dir.path().join("fast-gate.toml"), CONFIG).expect("write config");
         std::fs::write(s.dir.path().join(".gitignore"), ".git-fixture-home/\n").expect("write");
         git(s.dir.path(), &["init", "-q", "-b", "main"]);
         git(s.dir.path(), &["add", "-A"]);
         git(s.dir.path(), &["commit", "-q", "-m", "sample"]);
         s
+    }
+
+    /// The sample's own `XDG_RUNTIME_DIR`, where its machine queue lives.
+    pub fn runtime(&self) -> std::path::PathBuf {
+        self.home.path().join("run")
     }
 
     pub fn run(&self, args: &[&str]) -> Output {
@@ -39,10 +46,17 @@ impl Sample {
     /// Runs in `dir`, which may be a folder below the project, with this sample's homes.
     pub fn run_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         let fastgate = self.home.path().join("fastgate");
-        let mut all = vec![(
-            "FASTGATE_HOME",
-            fastgate.to_str().expect("a UTF-8 temp path"),
-        )];
+        let runtime = self.runtime();
+        let mut all = vec![
+            (
+                "FASTGATE_HOME",
+                fastgate.to_str().expect("a UTF-8 temp path"),
+            ),
+            (
+                "XDG_RUNTIME_DIR",
+                runtime.to_str().expect("a UTF-8 temp path"),
+            ),
+        ];
         all.extend(env.iter().copied());
         fast_gate(dir, self.home.path(), args, &all)
     }

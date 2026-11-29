@@ -11,20 +11,12 @@ use std::time::Duration;
 /// it is ended.
 #[test]
 fn claim_helper() {
-    use fast_gate_queue::model::Amount;
-    use fast_gate_queue::{Ask, Cap, Class, Limits, Priority, Queue, Request, RunId, Store, Wait};
+    use fast_gate_queue::{Ask, Cap, Class, Priority, Request, RunId, Wait};
     let Some(mode) = std::env::var_os("FGQ_CLAIM") else {
         return;
     };
     let home = std::path::PathBuf::from(std::env::var_os("FASTGATE_HOME").expect("a home"));
-    let limits = Limits {
-        reserve_cpu: Amount::Count(0),
-        reserve_memory: Amount::Count(0),
-        memory_floor: Amount::Count(1),
-        edit_lane: 99,
-        starve_after: Duration::from_secs(600),
-    };
-    let queue = Queue::new(Store::at(&home.join("queue")).expect("the queue"), limits);
+    let queue = helper_queue(&home);
     let ask = Ask {
         threads_min: 1,
         threads_max: 1,
@@ -53,6 +45,25 @@ fn claim_helper() {
         Err(d) => i32::from(d.exit_code()),
     };
     std::process::exit(code);
+}
+
+/// The queue the helper claims in. The run's command must see the caller's runtime folder, so it
+/// claims in the same queue as the run.
+fn helper_queue(home: &std::path::Path) -> fast_gate_queue::Queue {
+    use fast_gate_queue::{Limits, Queue, Store, model::Amount};
+    let limits = Limits {
+        reserve_cpu: Amount::Count(0),
+        reserve_memory: Amount::Count(0),
+        memory_floor: Amount::Count(1),
+        edit_lane: 99,
+        starve_after: Duration::from_secs(600),
+    };
+    let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").expect("a runtime"));
+    let live = runtime.join("fastgate/queue");
+    Queue::new(
+        Store::split(&live, &home.join("queue")).expect("the queue"),
+        limits,
+    )
 }
 
 #[test]

@@ -133,7 +133,7 @@ fn a_run_inside_a_lease_takes_no_second_share() {
 fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     let s = sample();
     let full = fill(&s);
-    let record = s.home.path().join("fastgate/queue/v1/leases/full.run");
+    let record = s.runtime().join("fastgate/queue/v1/leases/full.run");
     let slice = loop {
         let doc: Value =
             serde_json::from_slice(&std::fs::read(&record).expect("the launch record"))
@@ -193,6 +193,7 @@ fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
             .current_dir(s.dir.path())
             .env("HOME", s.home.path())
             .env("FASTGATE_HOME", s.home.path().join("fastgate"))
+            .env("XDG_RUNTIME_DIR", s.runtime())
             .output()
             .expect("taskset runs")
     };

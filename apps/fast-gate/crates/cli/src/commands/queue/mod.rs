@@ -10,7 +10,7 @@ mod steer;
 use crate::frame::spec::{Ctx, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::cli as cli_code};
-use fast_gate_home::Home;
+use fast_gate_home::{Area, Home};
 use fast_gate_queue::{Limits, Queue, Store};
 
 pub const SPEC: Spec = Spec {
@@ -85,20 +85,15 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     }
 }
 
-/// For a command that only reads: the queue in the home with the global config's limits, or
-/// `None` with the limits alone when there is no home or no queue yet, and the warnings. Nothing is
-/// created.
+/// For a command that only reads: the user's queue with the home's global config's limits, or
+/// `None` with the limits alone when there is no queue yet, and the warnings. Nothing is created.
 fn observe() -> Result<(Option<Queue>, Limits, Vec<Diagnostic>), Failure> {
     let located = fast_gate_home::locate()?;
     let home = Home::existing(&located)?;
     let root = home.as_ref().map_or(located.path.as_path(), Home::root);
     let global = fast_gate_config::load_global(root).map_err(Failure)?;
     let limits = Limits::from_config(&global.global.reserve)?;
-    let store = match &home {
-        Some(h) => Store::existing(h)?,
-        None => None,
-    };
-    let queue = store.map(|s| Queue::new(s, limits));
+    let queue = Store::existing(&Area::Queue.path(root))?.map(|s| Queue::new(s, limits));
     Ok((queue, limits, global.warnings))
 }
 

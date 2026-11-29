@@ -94,6 +94,7 @@ impl Slice {
         if let Some(percent) = lids.cpu_percent {
             cmd.arg("-p").arg(format!("CPUQuota={percent}%"));
         }
+        keep_runtime(&mut cmd);
         cmd.arg("--").args(launcher);
         cmd
     }
@@ -154,9 +155,9 @@ pub fn shared(argv: &[OsString]) -> Command {
     if available() {
         let mut cmd = user_command("systemd-run");
         cmd.args(["--user", "--scope", "--quiet", "--collect"])
-            .arg(format!("--slice={SHARED_SLICE}"))
-            .arg("--")
-            .args(argv);
+            .arg(format!("--slice={SHARED_SLICE}"));
+        keep_runtime(&mut cmd);
+        cmd.arg("--").args(argv);
         cmd
     } else {
         // An empty `argv` names no program, so spawning it fails instead of running something.
@@ -219,8 +220,7 @@ fn place(own: &str, unit: &str) -> (String, String) {
 /// Whether this user has a systemd user manager that can make scopes: `systemd-run` is on the
 /// path, and the manager's private socket exists.
 pub fn available() -> bool {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(runtime_dir, PathBuf::from);
-    runtime.join("systemd/private").exists() && on_path("systemd-run")
+    manager_dir().join("systemd/private").exists() && on_path("systemd-run")
 }
 
 /// Runs `cmd` with its output dropped, and says whether it exited 0.
@@ -231,14 +231,33 @@ fn quiet(cmd: &mut Command) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// `program`, able to reach the user manager: it finds the manager through `XDG_RUNTIME_DIR`,
-/// which a cleared environment lacks.
+/// `program`, able to reach the user manager. systemd's tools find the manager only through
+/// `XDG_RUNTIME_DIR`, which a cleared environment lacks and a test points at a folder of its own.
 fn user_command(program: &str) -> Command {
     let mut cmd = Command::new(program);
-    if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
-        cmd.env("XDG_RUNTIME_DIR", runtime_dir());
-    }
+    cmd.env("XDG_RUNTIME_DIR", manager_dir());
     cmd
+}
+
+/// Gives a scope's command the caller's own `XDG_RUNTIME_DIR`, where the queue lives, when
+/// [`user_command`] replaced it for systemd.
+fn keep_runtime(cmd: &mut Command) {
+    if let Some(own) = std::env::var_os("XDG_RUNTIME_DIR")
+        && PathBuf::from(&own) != manager_dir()
+    {
+        let mut set = OsString::from("--setenv=XDG_RUNTIME_DIR=");
+        set.push(own);
+        cmd.arg(set);
+    }
+}
+
+/// The runtime folder of this user's systemd manager: `XDG_RUNTIME_DIR` when the manager's socket
+/// is there, and systemd's own place for this user otherwise.
+fn manager_dir() -> PathBuf {
+    match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
+        Some(dir) if dir.join("systemd/private").exists() => dir,
+        _ => runtime_dir(),
+    }
 }
 
 /// Where systemd keeps this user's runtime files when `XDG_RUNTIME_DIR` is unset.

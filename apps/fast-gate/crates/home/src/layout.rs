@@ -87,7 +87,7 @@ impl Area {
             }
             Self::Store => "timings, the cache index and audits, in SQLite (WAL mode)",
             Self::Cache => "cached result records and logs, one folder per project",
-            Self::Queue => "leases, tickets and measured peaks of the machine queue",
+            Self::Queue => "measured peaks and run output of the machine queue",
             Self::Runs => "run records and logs, one folder per project",
             Self::Tools => "the runners and linters fast-gate installs",
             Self::Db => "each test database server's state, one folder per server",

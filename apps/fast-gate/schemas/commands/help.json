@@ -109,7 +109,8 @@
       "properties": {
         "name": {
           "type": "string",
-          "pattern": "^FASTGATE_[A-Z0-9_]+$"
+          "pattern": "^(FASTGATE_[A-Z0-9_]+|XDG_RUNTIME_DIR)$",
+          "description": "A variable fast-gate reads or sets: its own, or the one standard variable that places the machine queue"
         },
         "meaning": {
           "type": "string",

@@ -1,7 +1,8 @@
-//! The queue's files under `queue/` in the home:
+//! The queue's files. There is one queue per user, whatever home a run uses, so its live state is
+//! in the user's runtime folder, `$XDG_RUNTIME_DIR/fastgate/queue/`, which no home setting moves:
 //!
 //! ```text
-//! admit.lock             one admission at a time, machine-wide, for every format
+//! admit.lock             one admission at a time, for every format
 //! v1/tickets/<run>.json  a waiting run, locked by the process that waits, touched at each check
 //! v1/leases/<run>.json   a running run, locked by its starter and its command
 //! v1/leases/<run>.run    how far the run's command has got, and where it runs
@@ -10,10 +11,16 @@
 //! v1/cleanup/<slice>.json  a slice a dead run left, to stop
 //! v1/holds/<name>.json   `run-<run>` or `project-<id>`: a hold `fast-gate queue hold` placed
 //! v1/cancel/<run>.json   a run `fast-gate queue cancel` named
-//! v1/peaks/<project>/<target>.<class>.json  the measured peaks of recent runs, and its `.lock`
-//! v1/output/<run>.log    a `--json` run's command output, kept a week
 //! v1/cpu.json            the CPU sampler's recent readings
 //! v1/turns.json          when each project last got a grant, for taking turns
+//! ```
+//!
+//! What a run leaves for later stays in `queue/` in the home, because it is history, and the
+//! runtime folder is small and emptied at logout:
+//!
+//! ```text
+//! v1/peaks/<project>/<target>.<class>.json  the measured peaks of recent runs, and its `.lock`
+//! v1/output/<run>.log    a `--json` run's command output, kept a week
 //! ```
 //!
 //! Format 1 lives in `v1/`. A record only ever gains fields, and an enum value a reader does not
@@ -51,27 +58,33 @@ const LOCK: &str = "admit.lock";
 /// The folder of format 1 inside `queue/`.
 pub const GENERATION: &str = "v1";
 
-const DIRS: [&str; 9] = [
-    "tickets", "leases", "launch", "retired", "cleanup", "holds", "cancel", "peaks", "output",
+/// The folders of live state, in the runtime folder.
+const LIVE: [&str; 7] = [
+    "tickets", "leases", "launch", "retired", "cleanup", "holds", "cancel",
 ];
 
-/// The queue's folder in one home.
+/// The folders of what runs leave for later, in the home.
+const KEPT: [&str; 2] = ["peaks", "output"];
+
+/// The machine queue: its live state in one place for the user, and what its runs leave in a home.
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
     lock: PathBuf,
+    kept: PathBuf,
 }
 
 impl Store {
-    /// The queue in `home`, its folders created.
+    /// The user's queue, keeping what its runs leave in `home`, its folders created.
     pub fn open(home: &Home) -> fast_gate_diag::Result<Self> {
-        Self::at(&home.path(Area::Queue))
+        Self::split(&runtime_queue()?, &home.path(Area::Queue))
     }
 
-    /// The queue in `home` for a command that only reads, or `None` when it has none yet. Nothing
-    /// is created; a folder that is there must be a real folder of this user.
-    pub fn existing(home: &Home) -> fast_gate_diag::Result<Option<Self>> {
-        let queue = home.path(Area::Queue);
+    /// The user's queue for a command that only reads, or `None` when it has none yet; `kept` is
+    /// the home's `queue/` folder, which may not exist. Nothing is created; a folder that is there
+    /// must be a real folder of this user.
+    pub fn existing(kept: &Path) -> fast_gate_diag::Result<Option<Self>> {
+        let queue = runtime_queue()?;
         let root = queue.join(GENERATION);
         for dir in [&queue, &root] {
             match std::fs::symlink_metadata(dir) {
@@ -84,22 +97,36 @@ impl Store {
         Ok(Some(Self {
             lock: queue.join(LOCK),
             root,
+            kept: kept.join(GENERATION),
         }))
     }
 
-    /// The queue in the folder `queue`, its folders created: for tests, and for a home opened
-    /// elsewhere. Every folder must be a real folder of this user, never a link, so no write or
-    /// removal in the queue can land elsewhere.
+    /// The queue with everything in the folder `queue`, its folders created: for tests.
     pub fn at(queue: &Path) -> fast_gate_diag::Result<Self> {
-        let root = queue.join(GENERATION);
-        make_dir(queue)?;
-        local(queue)?;
-        for dir in std::iter::once(root.clone()).chain(DIRS.iter().map(|d| root.join(d))) {
+        Self::split(queue, queue)
+    }
+
+    /// The queue with its live state in `live` and what runs leave in `kept`, its folders created.
+    /// Every folder must be a real folder of this user, never a link, so no write or removal in
+    /// the queue can land elsewhere.
+    pub fn split(live: &Path, kept: &Path) -> fast_gate_diag::Result<Self> {
+        let root = live.join(GENERATION);
+        make_dir(live)?;
+        local(live)?;
+        for dir in std::iter::once(root.clone()).chain(LIVE.iter().map(|d| root.join(d))) {
+            make_dir(&dir)?;
+        }
+        let kept = kept.join(GENERATION);
+        for dir in [kept.parent().unwrap_or(&kept).to_path_buf(), kept.clone()]
+            .into_iter()
+            .chain(KEPT.iter().map(|d| kept.join(d)))
+        {
             make_dir(&dir)?;
         }
         Ok(Self {
-            lock: queue.join(LOCK),
+            lock: live.join(LOCK),
             root,
+            kept,
         })
     }
 
@@ -108,7 +135,11 @@ impl Store {
     }
 
     pub(crate) fn dir(&self, name: &str) -> PathBuf {
-        self.root.join(name)
+        if KEPT.contains(&name) {
+            self.kept.join(name)
+        } else {
+            self.root.join(name)
+        }
     }
 
     /// Where `run`'s lease is, whether or not it exists.
@@ -172,6 +203,32 @@ pub(crate) fn make_dir(dir: &Path) -> fast_gate_diag::Result<()> {
         Err(e) => return Err(io(dir, "created", &e)),
     }
     check_dir(dir)
+}
+
+/// `$XDG_RUNTIME_DIR/fastgate/queue`, the user's one queue, with `fastgate/` made. The runtime
+/// folder itself must be there and be this user's own, as the login session makes it.
+fn runtime_queue() -> fast_gate_diag::Result<PathBuf> {
+    let set = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let Some(runtime) = set.filter(|d| d.is_absolute()) else {
+        return Err(Box::new(Diagnostic::error(
+            &code::NO_RUNTIME_DIR,
+            "XDG_RUNTIME_DIR is not set to an absolute path".to_owned(),
+        )));
+    };
+    match std::fs::symlink_metadata(&runtime) {
+        Ok(_) => check_dir(&runtime).map_err(|_| no_runtime(&runtime, "is not this user's folder"))?,
+        Err(e) => return Err(no_runtime(&runtime, &e.to_string())),
+    }
+    let ours = runtime.join("fastgate");
+    make_dir(&ours)?;
+    Ok(ours.join("queue"))
+}
+
+fn no_runtime(dir: &Path, why: &str) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::NO_RUNTIME_DIR,
+        format!("XDG_RUNTIME_DIR {}: {why}", dir.display()),
+    ))
 }
 
 /// Filesystems whose locks do not hold the way the queue needs, by `statfs` type: NFS, SMB, CIFS,

@@ -4,8 +4,14 @@ use crate::frame::spec::{Doc, EnvVar, Example};
 
 const HOME: EnvVar = EnvVar {
     name: fast_gate_home::HOME_ENV,
-    meaning: "the home folder, which holds the queue and the global config.toml",
+    meaning: "the home folder, which holds the global config.toml and the peaks and output runs leave",
     default: Some(fast_gate_home::DEFAULT_TEXT),
+};
+
+const RUNTIME: EnvVar = EnvVar {
+    name: "XDG_RUNTIME_DIR",
+    meaning: "this user's runtime folder, set by the login session: the one machine queue lives in fastgate/queue/ there, whatever the home",
+    default: None,
 };
 
 const LEASE: EnvVar = EnvVar {
@@ -14,12 +20,13 @@ const LEASE: EnvVar = EnvVar {
     default: None,
 };
 
-const HOME_ONLY: &[EnvVar] = &[HOME];
+const HOME_ONLY: &[EnvVar] = &[HOME, RUNTIME];
 
 /// Every variable the queue reads, and those it sets in a run, so a run's own variables never draw
 /// the unknown-variable warning.
 pub const ENV: &[EnvVar] = &[
     HOME,
+    RUNTIME,
     LEASE,
     EnvVar {
         name: fast_gate_queue::LEASE_FD_ENV,
@@ -193,5 +200,5 @@ pub const EXEC: Doc = Doc {
         (3, "it would wait and --no-wait was given, it was cancelled, or the command could not run to its end"),
     ],
     schema: schema!("queue-exec.json"),
-    env: Some(&[HOME, LEASE]),
+    env: Some(&[HOME, RUNTIME, LEASE]),
 };

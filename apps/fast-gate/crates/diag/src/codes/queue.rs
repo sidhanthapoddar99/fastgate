@@ -19,8 +19,9 @@ pub const QUEUE_IO: Code = Code {
     id: "FG8002",
     exit: ExitClass::CouldNotRun,
     title: "the queue's files could not be read or written",
-    explain: "The queue keeps its state in files under `queue/` in fast-gate's home: one lease per \
-running run, one ticket per waiting run, and the holds. One of them could not be created, locked, \
+    explain: "The queue keeps its state in files under `$XDG_RUNTIME_DIR/fastgate/queue/`: one lease \
+per running run, one ticket per waiting run, and the holds; and the peaks runs measured under \
+`queue/` in fast-gate's home. One of them could not be created, locked, \
 read or moved. The message names the path and the operating system's reason, such as a full disk or \
 a missing permission. Nothing was started.",
     next: Some("fast-gate home status"),
@@ -241,6 +242,19 @@ processes, and two machines would each see their own. Put fast-gate's home on a 
     next: Some("fast-gate queue --help"),
 };
 
+pub const NO_RUNTIME_DIR: Code = Code {
+    id: "FG8023",
+    exit: ExitClass::CouldNotRun,
+    title: "the user's runtime folder is not set or cannot be used",
+    explain: "There is one machine queue per user, whatever fast-gate home a run uses, so two homes \
+can never each grant the same memory. Its live state, the leases, the tickets and the admission \
+lock, lives in `$XDG_RUNTIME_DIR/fastgate/queue/`, which the login session sets, usually to \
+`/run/user/<uid>`. `XDG_RUNTIME_DIR` is not set, is not an absolute path, or names a folder that is \
+missing or not this user's own. Run from a login session, or set `XDG_RUNTIME_DIR` to this user's \
+runtime folder.",
+    next: Some("fast-gate queue --help"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -264,4 +278,5 @@ pub const ALL: &[&Code] = &[
     &LEFT_BEHIND,
     &ESTIMATE_ABOVE,
     &NETWORK_FS,
+    &NO_RUNTIME_DIR,
 ];

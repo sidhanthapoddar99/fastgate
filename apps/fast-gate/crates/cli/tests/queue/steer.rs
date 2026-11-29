@@ -95,10 +95,12 @@ fn a_run_id_already_in_the_queue_is_refused() {
 fn listing_the_queue_creates_nothing() {
     let s = common::Sample::new();
     let home = s.home.path().join("fastgate");
+    let queue = s.runtime().join("fastgate/queue");
     for args in [&["queue", "--json"][..], &["queue", "why", "--json"]] {
         let out = s.run(args);
         assert_eq!(code(&out), 0, "{}", stderr(&out));
         assert!(!home.exists(), "{args:?} made the home");
+        assert!(!queue.exists(), "{args:?} made the queue");
     }
     let doc: serde_json::Value =
         serde_json::from_slice(&s.run(&["queue", "--json"]).stdout).expect("one document");
@@ -106,13 +108,9 @@ fn listing_the_queue_creates_nothing() {
     assert!(doc["queue"]["machine"]["threads"].as_u64() > Some(0));
     let made = s.run(&["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"]);
     assert_eq!(code(&made), 0, "{}", stderr(&made));
-    let leases = home.join("queue/v1/leases");
-    assert!(leases.is_dir(), "a run makes the queue");
-    std::fs::remove_dir(home.join("queue/v1/output")).expect("an empty folder");
+    assert!(queue.join("v1/leases").is_dir(), "a run makes the queue");
+    std::fs::remove_dir(queue.join("v1/holds")).expect("an empty folder");
     let out = s.run(&["queue", "--json"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
-    assert!(
-        !home.join("queue/v1/output").exists(),
-        "listing makes no folder"
-    );
+    assert!(!queue.join("v1/holds").exists(), "listing makes no folder");
 }

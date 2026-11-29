@@ -6,6 +6,7 @@ mod claims;
 #[path = "../common/mod.rs"]
 mod common;
 mod exec;
+mod homes;
 mod steer;
 
 use common::{Sample, code, stderr};
@@ -54,13 +55,14 @@ impl Bg {
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", s.home.path())
             .env("FASTGATE_HOME", s.home.path().join("fastgate"))
+            .env("XDG_RUNTIME_DIR", s.runtime())
             .envs(env.iter().copied())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0)
             .spawn()
             .expect("fast-gate starts");
-        Self(child, s.home.path().join("fastgate/queue/v1/leases"))
+        Self(child, s.runtime().join("fastgate/queue/v1/leases"))
     }
 
     /// Kills its process group as a crash would, leaving its slice for the queue to clean up.
@@ -104,8 +106,7 @@ pub(crate) fn stop_slices(leases: &std::path::Path) {
 /// Waits until `run`'s command has started.
 pub(crate) fn launched(s: &Sample, run: &str) {
     let record = s
-        .home
-        .path()
+        .runtime()
         .join(format!("fastgate/queue/v1/leases/{run}.run"));
     let end = Instant::now() + Duration::from_secs(10);
     loop {
