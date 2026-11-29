@@ -164,27 +164,33 @@ mod tests {
     }
 
     fn results() -> Vec<UnitResult> {
-        use crate::result::Evidence;
+        use crate::result::{Evidence, Invocation, InvocationExit};
 
         let files = ["a.py".into(), "b.py".into(), "c.py".into(), "d.py".into()];
         let mut ruff = Evidence::files(UnitResult::new("api-ruff", "ruff"), &files);
-        ruff.record(
-            &files,
-            &files,
-            vec![
+        ruff.record_invocation(Invocation {
+            exit: InvocationExit::Findings,
+            supplied: &files,
+            checked: &files,
+            excluded: &[],
+            dependencies: &[],
+            findings: vec![
                 finding("b.py", 9, Level::Error, "late"),
                 finding("a.py", 2, Level::Warning, "soft"),
             ],
-        )
+        })
         .expect("ruff report");
         let ruff = ruff.finish();
         let files = ["b.py".into()];
         let mut mypy = Evidence::files(UnitResult::new("api-mypy", "mypy"), &files);
-        mypy.record(
-            &files,
-            &files,
-            vec![finding("b.py", 1, Level::Error, "early")],
-        )
+        mypy.record_invocation(Invocation {
+            exit: InvocationExit::Clean,
+            supplied: &files,
+            checked: &files,
+            excluded: &[],
+            dependencies: &[],
+            findings: vec![finding("b.py", 1, Level::Error, "early")],
+        })
         .expect("mypy report");
         let mypy = mypy.finish();
         let tsc = UnitResult::new("web-tsc", "tsc")

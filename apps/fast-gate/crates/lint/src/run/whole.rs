@@ -3,7 +3,7 @@
 use super::{Ctx, Watch, invoke};
 use crate::finding::Place;
 use crate::inputs::{self, Paths};
-use crate::result::{Evidence, UnitResult};
+use crate::result::{Evidence, Invocation, UnitResult};
 use crate::tool::{Argv, Discovery, Tool};
 use crate::unit::Unit;
 use fast_gate_diag::codes::lint as code;
@@ -47,7 +47,7 @@ fn checked(
     };
     let report = invoke::check(unit, ctx, argv, &given)?;
     if unit.tool == Tool::Ruff {
-        verify_ruff(unit, ctx, &files, &report.sources)?;
+        verify_ruff(unit, ctx, &files, &report.report.sources)?;
     }
     verified(unit, result, files, report, &[])
 }
@@ -97,7 +97,7 @@ fn tsc(
     }
     watch.extend(unit, ctx, &files)?;
     let report = invoke::check(unit, ctx, argv, &[])?;
-    let after = inputs::tsc_inventory(report.sources.iter().map(String::as_str), place)
+    let after = inputs::tsc_inventory(report.report.sources.iter().map(String::as_str), place)
         .map_err(|why| invoke::unreadable(unit, why))?;
     if before != after {
         return Err(invoke::unreadable(
@@ -105,7 +105,7 @@ fn tsc(
             "the check and preflight inventories differ",
         ));
     }
-    let deps = inputs::diagnostic_paths(&after, &report.findings, place)
+    let deps = inputs::diagnostic_paths(&after, &report.report.findings, place)
         .map_err(|why| invoke::unreadable(unit, why))?;
     verified(unit, result, files, report, &deps)
 }
@@ -142,7 +142,7 @@ fn mypy(
         root: ctx.root,
         cwd: &cwd,
     };
-    let files = inputs::listed(unit.tool, &report.sources.join("\n"), place)
+    let files = inputs::listed(unit.tool, &report.report.sources.join("\n"), place)
         .map_err(|why| invoke::unreadable(unit, &why))?;
     paths
         .ensure_covered(unit, &files)
@@ -156,8 +156,9 @@ fn mypy(
             "reported a source outside the observed inputs",
         ));
     }
-    let deps = inputs::diagnostic_paths(&report.dependencies, &report.findings, place)
-        .map_err(|why| invoke::unreadable(unit, why))?;
+    let deps =
+        inputs::diagnostic_paths(&report.report.dependencies, &report.report.findings, place)
+            .map_err(|why| invoke::unreadable(unit, why))?;
     verified(unit, result, files, report, &deps)
 }
 
@@ -165,9 +166,10 @@ fn verified(
     unit: &Unit,
     result: &UnitResult,
     files: Vec<String>,
-    report: crate::parse::Report,
+    checked: invoke::Checked,
     dependencies: &[String],
 ) -> invoke::Result<Evidence> {
+    let report = checked.report;
     if let Some(counted) = report.checked.filter(|&count| count != files.len()) {
         return Err(invoke::unreadable(
             unit,
@@ -176,7 +178,14 @@ fn verified(
     }
     let mut evidence = Evidence::files(result.clone(), &files);
     evidence
-        .record_with_dependencies(&files, dependencies, report.findings)
+        .record_invocation(Invocation {
+            exit: checked.exit,
+            supplied: &files,
+            checked: &files,
+            excluded: &[],
+            dependencies,
+            findings: report.findings,
+        })
         .map_err(|why| invoke::unreadable(unit, why))?;
     Ok(evidence)
 }

@@ -3,7 +3,7 @@
 use super::{Ctx, invoke};
 use crate::finding::Finding;
 use crate::inputs::Paths;
-use crate::result::{Evidence, UnitResult, findings_fit};
+use crate::result::{Evidence, Invocation, InvocationExit, UnitResult, findings_fit};
 use crate::tool::{Argv, Mode};
 use crate::unit::Unit;
 use fast_gate_diag::codes::lint as code;
@@ -45,10 +45,11 @@ fn checked(
         .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
     if custom_walk(unit) {
         let native = invoke::check(unit, &check, &check_argv, &paths.formatter_paths())?;
-        consistent(unit, native, &observed)?;
+        consistent(unit, native.report, &observed)?;
     }
     if ctx.mode != Mode::Check {
         observed.findings = write(unit, ctx, argv, &observed.files)?;
+        observed.exit = InvocationExit::Clean;
     }
     let checked: std::collections::BTreeSet<_> = observed.files.iter().collect();
     let excluded: Vec<_> = paths
@@ -59,7 +60,14 @@ fn checked(
         .collect();
     let mut evidence = Evidence::files(result.clone(), &paths.tree);
     evidence
-        .record_with_exclusions(&paths.tree, &observed.files, &excluded, observed.findings)
+        .record_invocation(Invocation {
+            exit: observed.exit,
+            supplied: &paths.tree,
+            checked: &observed.files,
+            excluded: &excluded,
+            dependencies: &[],
+            findings: observed.findings,
+        })
         .map_err(|why| invoke::unreadable(unit, why))?;
     Ok(evidence)
 }
@@ -74,16 +82,29 @@ fn custom_walk(unit: &Unit) -> bool {
     })
 }
 
-#[derive(Default)]
 struct Observation {
     files: Vec<String>,
     findings: Vec<Finding>,
+    exit: InvocationExit,
+}
+
+impl Default for Observation {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            findings: Vec::new(),
+            exit: InvocationExit::Clean,
+        }
+    }
 }
 
 impl Observation {
     fn append(&mut self, mut other: Self) {
         self.files.append(&mut other.files);
         self.findings.append(&mut other.findings);
+        if other.exit == InvocationExit::Findings {
+            self.exit = InvocationExit::Findings;
+        }
     }
 }
 
@@ -94,7 +115,8 @@ fn observe(
     argv: &Argv,
     chunk: &[String],
 ) -> invoke::Result<Observation> {
-    let report = invoke::check(unit, ctx, argv, &words(unit, chunk))?;
+    let checked = invoke::check(unit, ctx, argv, &words(unit, chunk))?;
+    let report = checked.report;
     let count = report.checked.unwrap_or_else(|| {
         report
             .findings
@@ -113,6 +135,11 @@ fn observe(
         return Ok(Observation {
             files,
             findings: report.findings,
+            exit: if count == 0 {
+                InvocationExit::Clean
+            } else {
+                checked.exit
+            },
         });
     }
     let (left, right) = chunk.split_at(chunk.len() / 2);
@@ -152,7 +179,7 @@ fn write(
 ) -> invoke::Result<Vec<Finding>> {
     let mut found = Vec::new();
     for chunk in chunks(files) {
-        let report = invoke::check(unit, ctx, argv, &words(unit, chunk))?;
+        let report = invoke::check(unit, ctx, argv, &words(unit, chunk))?.report;
         let count = report.checked.unwrap_or(chunk.len());
         findings_fit(chunk, count, &report.findings)
             .map_err(|why| invoke::unreadable(unit, why))?;

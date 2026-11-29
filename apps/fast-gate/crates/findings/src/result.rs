@@ -91,6 +91,23 @@ impl UnitResult {
     }
 }
 
+/// The native tool's verified exit meaning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvocationExit {
+    Clean,
+    Findings,
+}
+
+/// Coverage and findings from a tool invocation or a set of checked chunks.
+pub struct Invocation<'a> {
+    pub exit: InvocationExit,
+    pub supplied: &'a [String],
+    pub checked: &'a [String],
+    pub excluded: &'a [String],
+    pub dependencies: &'a [String],
+    pub findings: Vec<Finding>,
+}
+
 /// Evidence is owned by the unit it measures. Each requested input needs a check or exclusion.
 pub struct Evidence {
     unit: UnitResult,
@@ -142,17 +159,25 @@ impl Evidence {
         excluded: &[String],
         findings: Vec<Finding>,
     ) -> Result<(), &'static str> {
+        if !self.scan {
+            return Err("external coverage needs a verified invocation");
+        }
         self.observe(files, checked, excluded, &[], findings)
     }
 
-    /// Records a whole-program invocation with verified diagnostic paths outside its operands.
-    pub fn record_with_dependencies(
-        &mut self,
-        files: &[String],
-        dependencies: &[String],
-        findings: Vec<Finding>,
-    ) -> Result<(), &'static str> {
-        self.observe(files, files, &[], dependencies, findings)
+    /// A tool batch needs checked operands and a native exit that agrees with its findings.
+    pub fn record_invocation(&mut self, invocation: Invocation<'_>) -> Result<(), &'static str> {
+        let errors = invocation.findings.iter().any(|f| f.level == Level::Error);
+        if self.scan || errors != (invocation.exit == InvocationExit::Findings) {
+            return Err("the invocation exit disagrees with the unit or findings");
+        }
+        self.observe(
+            invocation.supplied,
+            invocation.checked,
+            invocation.excluded,
+            invocation.dependencies,
+            invocation.findings,
+        )
     }
 
     fn observe(

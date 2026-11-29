@@ -4,7 +4,8 @@ use super::Ctx;
 use crate::finding::Place;
 use crate::parse::{self, Output, Report, Warnings};
 use crate::process::{self, Failed};
-use crate::tool::{Argv, is_version, version_in};
+use crate::result::InvocationExit;
+use crate::tool::{Argv, Exit, is_version, meaning, version_in};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 
@@ -58,8 +59,13 @@ pub fn call(
         .map_err(|f| failed(unit, f))
 }
 
+pub(super) struct Checked {
+    pub report: Report,
+    pub exit: InvocationExit,
+}
+
 /// The tool run over `paths` in the context's mode, its report read whole.
-pub fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -> Result<Report> {
+pub(super) fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -> Result<Checked> {
     let out = call(unit, ctx, &argv.words(&unit.args, paths), &argv.env)?;
     let cwd = unit.cwd(ctx.root);
     let place = Place {
@@ -74,8 +80,14 @@ pub fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -> Resul
         .cloned()
         .collect::<Vec<_>>();
     let warnings = Warnings::of(unit.tool, &args);
-    parse::read_with(unit.tool, ctx.mode, &out, place, warnings)
-        .map_err(|why| unreadable(unit, &why))
+    let report = parse::read_with(unit.tool, ctx.mode, &out, place, warnings)
+        .map_err(|why| unreadable(unit, &why))?;
+    let exit = match out.code.map(|code| meaning(unit.tool, ctx.mode, code)) {
+        Some(Exit::Clean) => InvocationExit::Clean,
+        Some(Exit::Findings) => InvocationExit::Findings,
+        _ => return Err(unreadable(unit, "has no recognized check exit")),
+    };
+    Ok(Checked { report, exit })
 }
 
 /// An unexplained report is unusable. Its bytes can include project secrets.

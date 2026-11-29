@@ -114,15 +114,18 @@ mod tests {
         f.line = Some(1);
         f.column = Some(8);
         f.rule = Some("F401".into());
-        use crate::result::Evidence;
+        use crate::result::{Evidence, Invocation, InvocationExit};
         let files = ["apps/api/a.py".into()];
         let mut evidence = Evidence::files(ran, &files);
         evidence
-            .record(
-                &files,
-                &files,
-                vec![f, Finding::new(Level::Warning, "run-wide")],
-            )
+            .record_invocation(Invocation {
+                exit: InvocationExit::Clean,
+                supplied: &files,
+                checked: &files,
+                excluded: &[],
+                dependencies: &[],
+                findings: vec![f, Finding::new(Level::Warning, "run-wide")],
+            })
             .expect("coverage");
         let log = log(&[evidence.finish(), UnitResult::new("web-tsc", "tsc")]);
         let runs = log["runs"].as_array().expect("runs");
