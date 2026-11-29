@@ -159,8 +159,9 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     })?;
     let mut diags = loaded.warnings.clone();
     diags.extend(home.warnings().iter().cloned());
-    let report = match picked.early_exit {
-        Some(exit) => early(&picked, exit, &mut diags),
+    let nothing = nothing_to_run(&picked);
+    let report = match nothing {
+        Some(why) => early(&picked, why, &mut diags),
         None => {
             // The slow-first order only saves time, so a history that cannot be read is a
             // warning and the run goes on in the runner's own order.
@@ -226,13 +227,28 @@ fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
     Ok(runview::from_plan(loaded, &plan, "every default target".into(), None))
 }
 
+/// Why a run has no target to run, when it has none: `Some(None)` when every changed path is
+/// ignored, which passes, `Some(Some(why))` otherwise. A run that selects nothing has checked
+/// nothing, so it never passes on any other ground.
+fn nothing_to_run(picked: &Picked) -> Option<Option<String>> {
+    match picked.early_exit {
+        Some(0) => Some(None),
+        Some(_) => Some(Some("no path changed, so no target was selected".to_owned())),
+        None if picked.targets.is_empty() => Some(Some(format!(
+            "no target was selected; {} left out, each named in left_out",
+            picked.left_out.len()
+        ))),
+        None => None,
+    }
+}
+
 /// The report of a run with no target to run: a pass when every changed path is ignored, and
-/// could-not-run when nothing changed.
-fn early(picked: &Picked, exit: u8, diags: &mut Vec<Diagnostic>) -> Report {
-    if exit != 0 {
+/// could-not-run, for the reason `why`, otherwise.
+fn early(picked: &Picked, why: Option<String>, diags: &mut Vec<Diagnostic>) -> Report {
+    if let Some(why) = why {
         diags.push(Diagnostic::error(
             &code::NOTHING_TO_CHECK,
-            format!("{}: no path changed, so no target was selected", picked.header),
+            format!("{}: {why}", picked.header),
         ));
     }
     Report {
@@ -293,20 +309,32 @@ fn record(
     let cases: Vec<CaseRow> = report
         .targets
         .iter()
-        .flat_map(|t| {
-            t.cases.iter().map(|c| CaseRow {
-                target: t.name.clone(),
-                case_id: c.result.id.0.clone(),
-                attempt: 1,
-                status: status_name(c.status).to_owned(),
-                duration: c.result.duration,
-                cpu: None,
-                peak_bytes: None,
-            })
-        })
+        .flat_map(|t| t.cases.iter().flat_map(|c| attempts(&t.name, c)))
         .collect();
     let mut store = fast_gate_home::Store::open(home)?;
     fast_gate_timings::record(&mut store, &run, &targets, &cases, KEEP_RUNS)
+}
+
+/// One row per attempt of a case: each earlier one failed, the last has the case's own status.
+fn attempts(target: &str, c: &fast_gate_run::verdict::Judged) -> Vec<CaseRow> {
+    let row = |attempt: usize, status: &str, duration| CaseRow {
+        target: target.to_owned(),
+        case_id: c.result.id.0.clone(),
+        attempt: u32::try_from(attempt).unwrap_or(u32::MAX),
+        status: status.to_owned(),
+        duration,
+        cpu: None,
+        peak_bytes: None,
+    };
+    let mut rows: Vec<CaseRow> = c
+        .result
+        .earlier
+        .iter()
+        .enumerate()
+        .map(|(i, d)| row(i + 1, "failed", *d))
+        .collect();
+    rows.push(row(rows.len() + 1, status_name(c.status), c.result.duration));
+    rows
 }
 
 fn status_name(s: fast_gate_run::CaseStatus) -> &'static str {
@@ -332,4 +360,44 @@ mod tests {
             assert!(names.contains(&v.name), "{}", v.name);
         }
     }
+
+    use super::*;
+    use fast_gate_run::verdict::Judged;
+
+    #[test]
+    fn a_plan_with_no_target_never_passes_unless_every_path_was_ignored() {
+        let picked = |targets: Vec<String>, early_exit| Picked {
+            targets,
+            header: "h".into(),
+            left_out: Vec::new(),
+            early_exit,
+            base: None,
+        };
+        assert_eq!(nothing_to_run(&picked(Vec::new(), Some(0))), Some(None));
+        assert!(matches!(nothing_to_run(&picked(Vec::new(), Some(3))), Some(Some(_))));
+        assert!(matches!(nothing_to_run(&picked(Vec::new(), None)), Some(Some(_))));
+        assert_eq!(nothing_to_run(&picked(vec!["t".into()], None)), None);
+    }
+    use fast_gate_run::{CaseId, CaseResult, CaseStatus, Reported};
+    use std::time::Duration;
+
+    #[test]
+    fn each_attempt_of_a_retried_case_is_a_row_of_its_own() {
+        let mut result = CaseResult::new(CaseId("s x".into()), Reported::Passed, None);
+        result.earlier = vec![Some(Duration::from_millis(5)), None];
+        let c = Judged {
+            result,
+            status: CaseStatus::Passed,
+            why: None,
+        };
+        let rows: Vec<(u32, String)> = attempts("t", &c)
+            .into_iter()
+            .map(|r| (r.attempt, r.status))
+            .collect();
+        assert_eq!(
+            rows,
+            [(1, "failed".into()), (2, "failed".into()), (3, "passed".into())]
+        );
+    }
 }
+

@@ -57,6 +57,10 @@ pub struct CaseResult {
     /// The runner's one-line message, such as a panic's place.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// The attempts before this one, each failed, with its time when the runner gave one: a
+    /// runner that retries a failed case reports them, and the history keeps each.
+    #[serde(skip)]
+    pub earlier: Vec<Option<Duration>>,
 }
 
 impl CaseResult {
@@ -67,6 +71,7 @@ impl CaseResult {
             duration,
             output: String::new(),
             message: None,
+            earlier: Vec::new(),
         }
     }
 }

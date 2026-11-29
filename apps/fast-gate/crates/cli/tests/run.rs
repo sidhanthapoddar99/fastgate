@@ -240,3 +240,17 @@ fn a_variable_that_is_not_utf8_does_not_stop_the_run() {
         .expect("runs");
     assert_eq!(code(&out), 0, "{}", common::stderr(&out));
 }
+
+#[test]
+fn a_full_run_that_selects_no_target_is_never_a_pass() {
+    let s = Sample::new();
+    let path = s.dir.path().join("none.toml");
+    std::fs::write(
+        &path,
+        "[target.o]\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"opt-in\"\n",
+    )
+    .expect("write");
+    let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc["diagnostics"].to_string().contains("FG4020"), "{doc}");
+}

@@ -155,3 +155,38 @@ fn a_case_over_its_budget_fails_and_one_past_its_cap_is_stopped() {
         "{doc}"
     );
 }
+
+#[test]
+fn a_project_nextest_config_that_lifts_the_cap_stops_the_run_before_it_starts() {
+    let s = common::Sample::new();
+    let root = s.dir.path();
+    std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = [\"m\"]\n").expect("write");
+    std::fs::create_dir_all(root.join("m/.config")).expect("mkdir");
+    std::fs::create_dir_all(root.join(".config")).expect("mkdir");
+    std::fs::write(root.join("m/Cargo.toml"), "[package]\nname = \"m\"\n").expect("write");
+    // The member's own file is one nextest never reads; the root's is the one that counts.
+    std::fs::write(root.join("m/.config/nextest.toml"), "").expect("write");
+    std::fs::write(
+        root.join(".config/nextest.toml"),
+        "[[profile.default.overrides]]\nfilter = \"all()\"\nslow-timeout = \"2min 30s\"\n",
+    )
+    .expect("write");
+    let config = root.join("cap.toml");
+    std::fs::write(
+        &config,
+        "[target.m]\nrunner = \"nextest\"\nmanifest = \"m/Cargo.toml\"\nbudget = \"10s\"\n",
+    )
+    .expect("write");
+    let (doc, out) = s.json(&["run", "--config", config.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 2, "{doc}");
+    let text = doc.to_string();
+    assert!(
+        text.contains("FG6040") && text.contains("terminate-after"),
+        "{doc}"
+    );
+    assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
+    assert!(
+        !text.contains("cargo nextest"),
+        "nothing was started: {doc}"
+    );
+}

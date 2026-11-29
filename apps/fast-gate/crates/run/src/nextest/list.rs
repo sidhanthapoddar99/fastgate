@@ -12,7 +12,9 @@ pub struct Listed {
     pub all: Vec<CaseId>,
 }
 
-/// Reads `cargo nextest list --message-format json` output.
+/// Reads `cargo nextest list --message-format json` output. Strict, because a case lost here is a
+/// case never judged: every suite is `listed` with its cases or `skipped` without them, every case
+/// `matches` or `mismatch`, and the cases add up to the list's own `test-count`.
 pub fn parse(text: &str) -> Result<Listed, String> {
     let doc: Value =
         serde_json::from_str(text.trim()).map_err(|e| format!("the list is not JSON: {e}"))?;
@@ -22,34 +24,50 @@ pub fn parse(text: &str) -> Result<Listed, String> {
         .ok_or("the list has no `rust-suites`")?;
     let mut out = Listed::default();
     for suite in suites.values() {
-        let s = |k: &str| {
-            suite
-                .get(k)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let id = s("binary-id");
-        if id.is_empty() {
-            return Err("a suite in the list has no `binary-id`".into());
+        let id = suite
+            .get("binary-id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .ok_or("a suite in the list has no `binary-id`")?;
+        match suite.get("status").and_then(Value::as_str) {
+            Some("listed") => cases(suite, id, &mut out)?,
+            // A test program the filter left out is not run to list it.
+            Some("skipped") => {}
+            other => {
+                return Err(format!(
+                    "suite `{id}` has status {other:?}, not listed or skipped"
+                ));
+            }
         }
-        cases(suite, &id, &mut out)?;
+    }
+    let count = doc
+        .get("test-count")
+        .and_then(Value::as_u64)
+        .ok_or("the list has no `test-count`")?;
+    if usize::try_from(count).ok() != Some(out.all.len()) {
+        return Err(format!(
+            "the list says {count} cases but holds {}",
+            out.all.len()
+        ));
     }
     Ok(out)
 }
 
 fn cases(suite: &Value, id: &str, out: &mut Listed) -> Result<(), String> {
-    let Some(cases) = suite.get("testcases").and_then(Value::as_object) else {
-        return Ok(());
-    };
+    let cases = suite
+        .get("testcases")
+        .and_then(Value::as_object)
+        .ok_or_else(|| format!("suite `{id}` is listed but has no `testcases`"))?;
     for (name, case) in cases {
         let case_id = CaseId(format!("{id} {name}"));
-        let status = case
-            .pointer("/filter-match/status")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("case `{case_id}` has no filter-match status"))?;
-        if status == "matches" {
-            out.selected.push(case_id.clone());
+        match case.pointer("/filter-match/status").and_then(Value::as_str) {
+            Some("matches") => out.selected.push(case_id.clone()),
+            Some("mismatch") => {}
+            other => {
+                return Err(format!(
+                    "case `{case_id}` has filter-match status {other:?}, not matches or mismatch"
+                ));
+            }
         }
         out.all.push(case_id);
     }
@@ -84,5 +102,28 @@ mod tests {
     fn a_broken_list_is_an_error() {
         assert!(parse("not json").is_err());
         assert!(parse("{}").is_err());
+        let no_cases = LIST.replace(
+            r#""status":"listed","testcases":{
+            "it_works":{"kind":"test","ignored":false,"filter-match":{"status":"matches"}}}"#,
+            r#""status":"listed""#,
+        );
+        assert_ne!(no_cases, LIST);
+        assert!(
+            parse(&no_cases)
+                .expect_err("no testcases")
+                .contains("no `testcases`")
+        );
+        let odd = LIST.replace(
+            r#"{"status":"mismatch","reason":"ignored"}"#,
+            r#"{"status":"maybe"}"#,
+        );
+        assert!(parse(&odd).expect_err("odd status").contains("maybe"));
+        let short = LIST.replace(r#""test-count":3"#, r#""test-count":4"#);
+        assert!(parse(&short).expect_err("count").contains("says 4"));
+        let unknown = LIST.replace(
+            r#""cwd":"/w","status":"listed""#,
+            r#""cwd":"/w","status":"later""#,
+        );
+        assert!(parse(&unknown).is_err());
     }
 }

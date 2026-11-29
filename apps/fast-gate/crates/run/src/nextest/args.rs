@@ -12,6 +12,12 @@ use std::time::Duration;
 /// The profile fast-gate runs nextest with.
 pub const PROFILE: &str = "fast-gate";
 
+/// The two nextest configs of a run: the project's, checked, and fast-gate's tool config.
+pub struct Configs<'a> {
+    pub project: &'a Path,
+    pub tool: &'a Path,
+}
+
 /// The variable that turns on nextest's streamed libtest JSON output.
 pub const LIBTEST_JSON_ENV: &str = "NEXTEST_EXPERIMENTAL_LIBTEST_JSON";
 
@@ -48,13 +54,13 @@ pub fn build_args(n: &Nextest) -> Vec<String> {
 
 /// `cargo nextest list`: builds the test programs and lists every case with whether the target
 /// selects it, in one Cargo call.
-pub fn list_command(n: &Nextest, tool_config: &Path) -> Vec<String> {
+pub fn list_command(n: &Nextest, configs: &Configs) -> Vec<String> {
     let mut a: Vec<String> = ["cargo", "nextest", "list", "--message-format", "json"]
         .map(String::from)
         .to_vec();
     a.extend(build_args(n));
     a.extend(case_args(n));
-    a.extend(profile_args(tool_config));
+    a.extend(profile_args(configs));
     a
 }
 
@@ -62,7 +68,7 @@ pub fn list_command(n: &Nextest, tool_config: &Path) -> Vec<String> {
 /// selects and the name filter takes. `--no-tests fail`, so a run that ran nothing never passes.
 pub fn run_command(
     n: &Nextest,
-    tool_config: &Path,
+    configs: &Configs,
     width: u32,
     text: Option<&Filter>,
 ) -> Vec<String> {
@@ -82,17 +88,20 @@ pub fn run_command(
         ]
         .map(String::from),
     );
-    a.extend(profile_args(tool_config));
+    a.extend(profile_args(configs));
     let which = case_args(n);
     a.extend(which[..2].iter().cloned());
     a.extend(["-E".into(), expression(n.filter.as_deref(), text)]);
     a
 }
 
-fn profile_args(tool_config: &Path) -> Vec<String> {
+/// The project config by name, so nextest reads the file fast-gate checked, and fast-gate's own.
+fn profile_args(c: &Configs) -> Vec<String> {
     vec![
+        "--config-file".into(),
+        path(c.project),
         "--tool-config-file".into(),
-        format!("fast-gate:{}", path(tool_config)),
+        format!("fast-gate:{}", path(c.tool)),
         "--profile".into(),
         PROFILE.into(),
     ]
@@ -158,14 +167,23 @@ fn literal(text: &str) -> Option<String> {
 
 /// fast-gate's tool config: no retries, no fail-fast, the hard cap of three times the budget,
 /// JUnit at this run's own path, and the slowest known cases first.
-pub fn tool_config(budget: Option<Duration>, junit: &Path, priorities: &[(CaseId, i32)]) -> String {
+pub fn tool_config(
+    budget: Option<Duration>,
+    timeout: Duration,
+    junit: &Path,
+    priorities: &[(CaseId, i32)],
+) -> String {
     let mut t = format!("[profile.{PROFILE}]\nfail-fast = false\nretries = 0\n");
-    if let Some(b) = budget {
-        t.push_str(&format!(
-            "slow-timeout = {{ period = \"{}ms\", terminate-after = 3 }}\n",
-            b.as_millis().max(1)
-        ));
-    }
+    // Always set, so the project's `[profile.default]` settings never reach fast-gate's profile:
+    // three budgets, or with no budget the target's timeout.
+    let (period, after) = match budget {
+        Some(b) => (b, 3),
+        None => (timeout, 1),
+    };
+    t.push_str(&format!(
+        "slow-timeout = {{ period = \"{}ms\", terminate-after = {after} }}\n",
+        period.as_millis().max(1)
+    ));
     t.push_str(&format!(
         "\n[profile.{PROFILE}.junit]\npath = {}\nstore-success-output = false\nstore-failure-output = true\n",
         toml_string(&path(junit))
@@ -224,8 +242,14 @@ mod tests {
 
     #[test]
     fn the_tool_config_caps_each_case_at_three_budgets() {
+        let none = tool_config(None, Duration::from_secs(600), Path::new("/j"), &[]);
+        assert!(
+            none.contains("slow-timeout = { period = \"600000ms\", terminate-after = 1 }"),
+            "{none}"
+        );
         let t = tool_config(
             Some(Duration::from_secs(30)),
+            Duration::from_secs(600),
             Path::new("/r/junit.xml"),
             &[(CaseId("b t".into()), 100)],
         );

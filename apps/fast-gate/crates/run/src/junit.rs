@@ -2,8 +2,12 @@
 //! its `classname`, a space, and its `name`, which for nextest is the test program and the test.
 //!
 //! The reader is strict, because a report is evidence: the root must be `<testsuites>` or
-//! `<testsuite>`, the document must close it, and a `<testcase>` must have a name. An empty file, an
-//! HTML page or a cut-off report is an error, never an empty list of cases.
+//! `<testsuite>`, the document must close it, a `<testcase>` must have a name, and when the root
+//! counts its cases with `tests`, the count must match. An empty file, an HTML page or a cut-off
+//! report is an error, never an empty list of cases.
+//!
+//! A runner that retries writes each earlier failed attempt as a `flakyFailure`, `flakyError`,
+//! `rerunFailure` or `rerunError` inside the case; each is kept as an earlier attempt.
 
 use crate::case::{CaseId, CaseResult, Reported};
 use quick_xml::Reader;
@@ -66,7 +70,13 @@ pub fn parse(xml: &str) -> Result<Vec<CaseResult>, String> {
     match (doc.seen_root, doc.closed) {
         (false, _) => Err("the document has no root element".into()),
         (true, false) => Err("the document ends before its root element closes".into()),
-        (true, true) => Ok(doc.cases),
+        (true, true) => match doc.count {
+            Some(n) if n != doc.cases.len() => Err(format!(
+                "the root says {n} cases but the report holds {}",
+                doc.cases.len()
+            )),
+            _ => Ok(doc.cases),
+        },
     }
 }
 
@@ -80,6 +90,8 @@ struct Doc {
     depth: usize,
     seen_root: bool,
     closed: bool,
+    /// The root's own `tests` count, when it gives one.
+    count: Option<usize>,
 }
 
 impl Doc {
@@ -97,6 +109,14 @@ impl Doc {
                 ));
             }
             self.seen_root = true;
+            self.count = match attr(e, "tests")? {
+                Some(n) => Some(
+                    n.trim()
+                        .parse()
+                        .map_err(|_| format!("the root's `tests` is `{n}`, not a count"))?,
+                ),
+                None => None,
+            };
         }
         Ok(())
     }
@@ -122,6 +142,15 @@ impl Doc {
                     c.message = attr(e, "message")?;
                 }
                 self.part = (!empty).then(String::new);
+            }
+            "flakyFailure" | "flakyError" | "rerunFailure" | "rerunError" => {
+                if let Some(c) = self.open.as_mut() {
+                    let time = match attr(e, "time")? {
+                        Some(t) => Some(seconds(&t)?),
+                        None => None,
+                    };
+                    c.earlier.push(time);
+                }
             }
             "skipped" => {
                 if let Some(c) = self.open.as_mut() {
@@ -297,5 +326,29 @@ mod tests {
         assert!(parse("<testsuite><testcase classname=\"x\"/></testsuite>").is_err());
         assert!(parse("<testsuite><testcase name=\"a\" time=\"soon\"/></testsuite>").is_err());
         assert!(parse("<testsuite><testcase name=\"a\"></testsuite>").is_err());
+    }
+
+    #[test]
+    fn earlier_attempts_of_a_retried_case_are_kept() {
+        let xml = r#"<testsuites tests="2"><testsuite name="s">
+<testcase name="flaky" classname="s" time="0.2"><flakyFailure time="0.5" message="m">boom</flakyFailure><flakyFailure/></testcase>
+<testcase name="bad" classname="s" time="0.1"><failure>no</failure><rerunFailure time="0.3">no</rerunFailure></testcase>
+</testsuite></testsuites>"#;
+        let cases = parse(xml).expect("parses");
+        assert_eq!(cases[0].reported, Reported::Passed);
+        assert_eq!(cases[0].earlier, [Some(Duration::from_millis(500)), None]);
+        assert_eq!(cases[1].reported, Reported::Failed);
+        assert_eq!(cases[1].earlier, [Some(Duration::from_millis(300))]);
+    }
+
+    #[test]
+    fn a_report_whose_count_disagrees_with_its_cases_is_an_error() {
+        let two =
+            r#"<testsuites tests="2"><testsuite><testcase name="a"/></testsuite></testsuites>"#;
+        assert!(parse(two).expect_err("short").contains("says 2"));
+        let odd = r#"<testsuite tests="many"><testcase name="a"/></testsuite>"#;
+        assert!(parse(odd).is_err());
+        let one = r#"<testsuite tests="1"><testcase name="a"/></testsuite>"#;
+        assert_eq!(parse(one).expect("parses").len(), 1);
     }
 }

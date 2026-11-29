@@ -15,7 +15,9 @@ pub mod args;
 pub mod check;
 mod events;
 mod list;
+mod period;
 mod script;
+mod workspace;
 
 use crate::case::Reported;
 use crate::contract::{
@@ -69,8 +71,19 @@ impl Runner for NextestRunner<'_> {
         ] {
             let _ = std::fs::remove_file(old);
         }
+        // The project's config is checked before anything starts, because a config that lifts
+        // the hard cap would let a hung case run on.
+        let project = check::for_run(ctx.root, &self.settings.manifest, ctx.run)?;
+        if project.is_none() {
+            write(&files.no_config, "")?;
+        }
+        let configs = args::Configs {
+            project: project.as_deref().unwrap_or(&files.no_config),
+            tool: &files.tool_config,
+        };
         let mut warnings = Vec::new();
-        let (mut ended, mut stream) = self.streamed(ctx, &files, filter, ctx.priorities, sink)?;
+        let (mut ended, mut stream) =
+            self.streamed(ctx, &files, &configs, filter, ctx.priorities, sink)?;
         // The slow-first order only saves time: when nextest refuses the config before any suite
         // starts and the order was in it, the run goes again without it.
         if ended.exit == Some(SETUP_ERROR) && !stream.started() && !ctx.priorities.is_empty() {
@@ -82,7 +95,7 @@ impl Runner for NextestRunner<'_> {
                     ctx.launcher.log_path().display()
                 ),
             ));
-            (ended, stream) = self.streamed(ctx, &files, filter, &[], sink)?;
+            (ended, stream) = self.streamed(ctx, &files, &configs, filter, &[], sink)?;
         }
         if files.version_failed() != Some(false) {
             return Err(no_tool(ctx, ended.exit));
@@ -97,7 +110,7 @@ impl Runner for NextestRunner<'_> {
                     ended.exit,
                 ));
             }
-            None => self.listed(ctx, &files)?,
+            None => self.listed(ctx, &files, &configs)?,
         };
         Ok(Executed {
             inventory: Inventory { cases },
@@ -126,6 +139,7 @@ impl NextestRunner<'_> {
         &self,
         ctx: &RunCtx<'_>,
         files: &Files,
+        configs: &args::Configs,
         filter: Option<&crate::contract::Filter>,
         priorities: &[(crate::case::CaseId, i32)],
         sink: &mut dyn ResultSink,
@@ -133,9 +147,9 @@ impl NextestRunner<'_> {
         for old in [&files.version, &files.version_status, &files.junit] {
             let _ = std::fs::remove_file(old);
         }
-        let config = args::tool_config(ctx.run.budget, &files.junit, priorities);
+        let config = args::tool_config(ctx.run.budget, ctx.run.timeout, &files.junit, priorities);
         write(&files.tool_config, &config)?;
-        let run = args::run_command(self.settings, &files.tool_config, ctx.width, filter);
+        let run = args::run_command(self.settings, configs, ctx.width, filter);
         write(&files.run_script, &script::run_script(files, &run))?;
         let env = [(args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned())];
         let mut stream = Stream::default();
@@ -176,20 +190,38 @@ impl NextestRunner<'_> {
         &self,
         ctx: &RunCtx<'_>,
         files: &Files,
+        configs: &args::Configs,
     ) -> fast_gate_diag::Result<Vec<crate::case::CaseId>> {
-        let list = args::list_command(self.settings, &files.tool_config);
+        let list = args::list_command(self.settings, configs);
         write(&files.list_script, &script::list_script(files, &list))?;
         let ended =
             ctx.launcher
                 .run(&sh(&files.list_script), &[], ctx.target_cap(), &mut |_| {
                     true
                 })?;
-        if ended.exit != Some(0) {
-            return Err(failed(
-                ctx,
-                "`cargo nextest list` failed to build or list",
-                ended.exit,
-            ));
+        // Only a build failure is the code's fault; any other exit, such as a config nextest
+        // refused or a missing toolchain, means the cases could not be listed.
+        match ended.exit {
+            Some(0) if !ended.killed => {}
+            Some(BUILD_FAILED) if !ended.killed => {
+                return Err(failed(
+                    ctx,
+                    "`cargo nextest list` failed to build",
+                    ended.exit,
+                ));
+            }
+            _ => {
+                return Err(Box::new(Diagnostic::error(
+                    &code::CANNOT_START,
+                    format!(
+                        "target `{}`: `cargo nextest list` could not list the cases (exit {:?}{}); see {}",
+                        ctx.target,
+                        ended.exit,
+                        if ended.killed { ", killed" } else { "" },
+                        ctx.launcher.log_path().display()
+                    ),
+                )));
+            }
         }
         let listed = read_list(files).map_err(|e| no_report(ctx, &format!("the list: {e}")))?;
         Ok(listed.selected)
