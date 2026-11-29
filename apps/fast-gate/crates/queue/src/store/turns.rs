@@ -4,11 +4,12 @@
 //! or is in another format is an error, because turns read wrongly would let one project win again
 //! and again unseen. Its writes are atomic, so only another writer or a hand makes it so.
 
-use super::open::read_small;
+use super::open::{MAX_BYTES, open, read_bounded, read_small};
 use super::{Admission, Store, io};
 use crate::model::{FORMAT, now_ms};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 const FILE: &str = "turns.json";
@@ -26,33 +27,72 @@ struct Turns {
     served: BTreeMap<String, u64>,
 }
 
+impl Turns {
+    /// Retain the newest grants first, including the grant being written even if time went back.
+    fn compact(&mut self, newest: Option<&str>) -> serde_json::Result<()> {
+        let mut entries: Vec<_> = std::mem::take(&mut self.served).into_iter().collect();
+        entries.sort_unstable_by_key(|(p, at)| Reverse((newest == Some(p), *at)));
+        let mut remaining = MAX_BYTES as usize - serde_json::to_vec(self)?.len();
+        for (key, at) in entries {
+            // The JSON tuple adds two brackets and a comma. This bounds the object's colon and
+            // comma with one byte to spare, including keys that need escaping.
+            let bytes = serde_json::to_vec(&(&key, at))?.len();
+            if let Some(left) = remaining.checked_sub(bytes) {
+                self.served.insert(key, at);
+                remaining = left;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Store {
-    /// When each project last got a grant.
+    /// When each project last got a grant. Compact an oversized file from an older writer.
     pub fn served(&self, _: &Admission) -> fast_gate_diag::Result<BTreeMap<String, u64>> {
-        Ok(self.read_turns()?.served)
+        let (mut turns, oversized) = self.read_turns()?;
+        if oversized {
+            self.write_turns(&mut turns, None)?;
+        }
+        Ok(turns.served)
     }
 
     /// Notes a grant to `project` now.
     pub(crate) fn serve(&self, _: &Admission, project: &str) -> fast_gate_diag::Result<()> {
-        let mut turns = self.read_turns()?;
-        let now = now_ms();
+        let (mut turns, _) = self.read_turns()?;
         turns.format = FORMAT;
+        turns.served.insert(project.to_owned(), now_ms());
+        self.write_turns(&mut turns, Some(project))
+    }
+
+    fn write_turns(&self, turns: &mut Turns, newest: Option<&str>) -> fast_gate_diag::Result<()> {
+        let path = self.root.join(FILE);
+        let encode =
+            |turns: &Turns| serde_json::to_vec(turns).map_err(|e| io(&path, "written", &e.into()));
+        let now = now_ms();
         turns
             .served
             .retain(|_, at| now.saturating_sub(*at) < KEEP_MS);
-        turns.served.insert(project.to_owned(), now);
-        let path = self.root.join(FILE);
-        let tmp = self.root.join(".turns.new");
-        let bytes = serde_json::to_vec(&turns).map_err(|e| io(&path, "written", &e.into()))?;
-        std::fs::write(&tmp, bytes).map_err(|e| io(&tmp, "written", &e))?;
-        std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
+        let mut bytes = encode(turns)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            turns
+                .compact(newest)
+                .map_err(|e| io(&path, "written", &e.into()))?;
+            bytes = encode(turns)?;
+        }
+        // The runtime queue is lost on reboot. Once the rename lands, use the new record.
+        let _ = fast_gate_home::atomic::write(&path, &bytes)
+            .map_err(|d| io(&path, "written", &std::io::Error::other(d.cause)))?;
+        Ok(())
     }
 
-    fn read_turns(&self) -> fast_gate_diag::Result<Turns> {
+    fn read_turns(&self) -> fast_gate_diag::Result<(Turns, bool)> {
         let path = self.root.join(FILE);
-        let Some(bytes) = read_small(&path)? else {
-            return Ok(Turns::default());
+        let Some(opened) = open(&path)? else {
+            return Ok((Turns::default(), false));
         };
+        // The old writer could read at most 1 MiB, then add at most one project key from a
+        // readable ticket (also at most 1 MiB), plus one numeric grant time and punctuation.
+        let bytes = read_bounded(&opened, &path, 2 * MAX_BYTES + 32)?;
         let bad = |why: String| {
             Box::new(Diagnostic::error(
                 &code::UNREADABLE_ENTRY,
@@ -66,7 +106,7 @@ impl Store {
         if turns.format != FORMAT {
             return Err(bad(format!("it is in format {}", turns.format)));
         }
-        Ok(turns)
+        Ok((turns, bytes.len() as u64 > MAX_BYTES))
     }
 
     /// The next number in the count of runs that registered, under the admission lock: `seq`,
@@ -86,7 +126,13 @@ impl Store {
                     ))
                 })?,
         };
-        let next = last + 1;
+        let next = last.checked_add(1).ok_or_else(|| {
+            io(
+                &path,
+                "incremented",
+                &std::io::Error::other("registration count exhausted"),
+            )
+        })?;
         let tmp = self.root.join(".seq.new");
         std::fs::write(&tmp, next.to_string()).map_err(|e| io(&tmp, "written", &e))?;
         std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))?;

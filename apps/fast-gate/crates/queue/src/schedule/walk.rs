@@ -48,8 +48,7 @@ pub(super) struct Ahead {
     locks: Vec<String>,
 }
 
-/// One waiter's claim on a lock: when it arrived, as its time and its place in the count, its run,
-/// and the mode it asks for.
+/// One waiter's claim on a lock: its registration order, run ID, and mode.
 pub type Claim = ((u64, u64), RunId, LockMode);
 
 /// Each lock the unheld waiters ask for, with when each asked, its run and its mode.
@@ -61,14 +60,18 @@ pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<Claim>> {
         .map(|w| &w.ticket)
     {
         for (name, mode) in &t.ask.locks {
-            out.entry(name.clone()).or_default().push((
-                (t.asked_at_ms, t.seq),
-                t.run.clone(),
-                *mode,
-            ));
+            out.entry(name.clone())
+                .or_default()
+                .push((lock_arrival(t), t.run.clone(), *mode));
         }
     }
     out
+}
+
+/// The durable sequence is authoritative. Tickets from before the sequence was introduced
+/// precede numbered tickets and keep their old wall-clock ordering among themselves.
+fn lock_arrival(t: &Ticket) -> (u64, u64) {
+    (t.seq, if t.seq == 0 { t.asked_at_ms } else { 0 })
 }
 
 impl Walk {
@@ -143,7 +146,7 @@ impl Walk {
     /// readers.
     fn lock_order(&self, t: &Ticket) -> Result<(), Reason> {
         for (name, mode) in &t.ask.locks {
-            let me = ((t.asked_at_ms, t.seq), &t.run);
+            let me = (lock_arrival(t), &t.run);
             let earlier = self
                 .claims
                 .get(name)

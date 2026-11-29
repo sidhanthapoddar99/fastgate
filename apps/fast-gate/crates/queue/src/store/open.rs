@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 /// The most a queue record may hold. A real one is a few hundred bytes.
-const MAX_BYTES: u64 = 1 << 20;
+pub(super) const MAX_BYTES: u64 = 1 << 20;
 
 /// An entry opened for reading.
 #[derive(Debug)]
@@ -53,13 +53,26 @@ pub(crate) fn locked(opened: &Opened, path: &Path) -> fast_gate_diag::Result<boo
 
 /// The bytes of an opened entry, at most [`MAX_BYTES`].
 pub(crate) fn read(opened: &Opened, path: &Path) -> fast_gate_diag::Result<Vec<u8>> {
+    read_bounded(opened, path, MAX_BYTES)
+}
+
+/// Reads a regular file through its checked descriptor up to a caller-specific byte limit.
+pub(super) fn read_bounded(
+    opened: &Opened,
+    path: &Path,
+    limit: u64,
+) -> fast_gate_diag::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     (&opened.file)
-        .take(MAX_BYTES + 1)
+        .take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| io(path, "read", &e))?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(io(path, "read", &not_regular("larger than 1 MiB")));
+    if bytes.len() as u64 > limit {
+        return Err(io(
+            path,
+            "read",
+            &not_regular(&format!("larger than {limit} bytes")),
+        ));
     }
     Ok(bytes)
 }

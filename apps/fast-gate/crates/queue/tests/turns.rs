@@ -98,6 +98,36 @@ fn turns_that_cannot_be_read_are_an_error_never_a_first_use() {
     assert!(d.cause.contains("turns.json"), "{}", d.cause);
 }
 
+#[test]
+fn turns_from_an_old_writer_are_compacted_and_keep_the_newest_projects() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time")
+        .as_millis() as u64;
+    let served: std::collections::BTreeMap<_, _> = (0..4_000)
+        .map(|i| (format!("{i:04}-{}", "p".repeat(260)), now - 4_000 + i))
+        .collect();
+    let newest = served.last_key_value().expect("newest").0.clone();
+    let path = q.store.root().join("turns.json");
+    let history = serde_json::json!({"format": 1, "served": served});
+    let bytes = serde_json::to_vec(&history).expect("history");
+    assert!(bytes.len() > 1 << 20);
+    std::fs::write(&path, bytes).expect("legacy history");
+
+    let lease = q
+        .admit(request("r", "new"), Wait::No, &mut |_| {})
+        .expect("legacy history does not block a grant");
+    assert!(path.metadata().expect("metadata").len() <= 1 << 20);
+    let a = q.store.admission().expect("lock");
+    let served = q.store.served(&a).expect("bounded history");
+    assert_eq!(served.get(&newest), Some(&(now - 1)));
+    assert!(served.contains_key("new"));
+    drop(a);
+    drop(lease);
+}
+
 /// A waiting run's ticket as another process wrote it, locked while the returned file lives.
 fn ticket(q: &Queue, run: &str, at_ms: u64, seq: u64) -> std::fs::File {
     let doc = serde_json::json!({

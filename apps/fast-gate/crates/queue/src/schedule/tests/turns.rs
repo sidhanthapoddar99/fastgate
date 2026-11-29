@@ -120,12 +120,15 @@ fn a_starved_run_waiting_for_a_slot_keeps_what_frees_up() {
 fn conflicting_lock_claims_go_in_the_order_they_arrived() {
     let m = machine();
     let busy = [live(suite("x", "q", 0), 20)];
-    let mut writer = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
+    let mut writer = ticket("w", "p", Class::Suite, (8, 8), 1, 10);
+    writer.seq = 1;
     writer
         .ask
         .locks
         .insert("schema".into(), LockMode::Exclusive);
+    // The clock jumped back after the writer registered.
     let mut reader = ticket("r", "q", Class::Edit, (1, 1), 1, 5);
+    reader.seq = 2;
     reader.ask.locks.insert("schema".into(), LockMode::Shared);
     let p = plan_now(&m, &busy, vec![waiter(writer, 0), waiter(reader, 0)], 1_000);
     assert!(matches!(reason(&p, "w"), Reason::Threads { .. }));
