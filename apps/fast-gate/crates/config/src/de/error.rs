@@ -89,6 +89,17 @@ impl fmt::Display for DeError {
 
 impl std::error::Error for DeError {}
 
+/// What was found, in TOML's words. The user's own value is quoted as written, never passed
+/// through [`toml_words`], so a value such as `"a map"` is not rewritten.
+fn found(unexp: Unexpected<'_>) -> String {
+    match unexp {
+        Unexpected::Seq => "an array".into(),
+        Unexpected::Map => "a table".into(),
+        Unexpected::Str(s) => format!("the string `{s}`"),
+        other => other.to_string(),
+    }
+}
+
 /// serde's words for TOML's: a sequence is an array, a map or a struct is a table.
 fn toml_words(text: String) -> String {
     let mut text = text
@@ -114,21 +125,32 @@ impl de::Error for DeError {
     fn invalid_type(unexp: Unexpected<'_>, exp: &dyn de::Expected) -> Self {
         Self::new(
             Kind::WrongType,
-            toml_words(format!("expected {exp}, found {unexp}")),
+            format!(
+                "expected {}, found {}",
+                toml_words(exp.to_string()),
+                found(unexp)
+            ),
         )
     }
 
     fn invalid_value(unexp: Unexpected<'_>, exp: &dyn de::Expected) -> Self {
         Self::new(
             Kind::BadValue,
-            toml_words(format!("expected {exp}, found {unexp}")),
+            format!(
+                "expected {}, found {}",
+                toml_words(exp.to_string()),
+                found(unexp)
+            ),
         )
     }
 
     fn invalid_length(len: usize, exp: &dyn de::Expected) -> Self {
         Self::new(
             Kind::BadValue,
-            toml_words(format!("expected {exp}, found {len} entries")),
+            format!(
+                "expected {}, found {len} entries",
+                toml_words(exp.to_string())
+            ),
         )
     }
 
@@ -210,6 +232,14 @@ mod tests {
         assert_eq!(
             toml_words("expected struct RuleDef, found a sequence".into()),
             "expected a table, found an array"
+        );
+        let e = <DeError as de::Error>::invalid_type(
+            Unexpected::Str("a map of a sequence"),
+            &"a sequence",
+        );
+        assert_eq!(
+            e.message,
+            "expected an array, found the string `a map of a sequence`"
         );
         assert_eq!(edit_distance("ownz", "owns"), 1);
         assert_eq!(edit_distance("lits", "list"), 1);
