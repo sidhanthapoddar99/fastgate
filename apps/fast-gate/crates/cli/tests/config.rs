@@ -54,11 +54,13 @@ fn stderr(out: &Output) -> String {
 }
 
 #[test]
-fn check_exits_0_on_a_clean_config_and_2_on_errors() {
+fn check_exits_3_on_a_clean_config_and_2_on_errors() {
+    // The model's name and glob checks are not wired in yet, so a clean config is not a pass.
     let p = Project::new(&[("fast-gate.toml", TARGET)]);
     let out = p.run(&["check"], &[]);
-    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert!(String::from_utf8_lossy(&out.stdout).starts_with("config ok: 1 targets"));
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert!(stderr(&out).contains("error[FG2022]"), "{}", stderr(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("config read: 1 targets"));
 
     let bad = Project::new(&[(
         "fast-gate.toml",
@@ -93,13 +95,13 @@ fn check_with_no_project_file_exits_2() {
 }
 
 #[test]
-fn check_reports_warnings_and_still_passes() {
+fn check_reports_warnings_beside_the_checks_that_did_not_run() {
     let p = Project::new(&[(
         "fast-gate.toml",
         &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
     )]);
     let out = p.run(&["check"], &[]);
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(3));
     assert!(stderr(&out).contains("warning[FG2021]"), "{}", stderr(&out));
 }
 

@@ -155,6 +155,17 @@ empty folder of parts can be on purpose. Remove the glob if it is a leftover.",
     next: None,
 };
 
+pub const NOT_VALIDATED: Code = Code {
+    id: "FG2022",
+    exit: ExitClass::CouldNotRun,
+    title: "the model's name and glob checks did not run",
+    explain: "The config loaded, but the checks that need the whole model did not run in this version: \
+that every name in `owner`, `reaches`, `selects` and `covered-by` is a real target or group, that every \
+glob compiles, and that no two targets' `owns` match one path. A check that could not run never \
+reports a pass, so `check` exits 3 until they do.",
+    next: None,
+};
+
 pub const UNKNOWN_OPTION: Code = Code {
     id: "FG2030",
     exit: ExitClass::Usage,
@@ -181,5 +192,6 @@ pub const ALL: &[&Code] = &[
     &SET_TWICE,
     &BAD_NAME,
     &EMPTY_INCLUDE,
+    &NOT_VALIDATED,
     &UNKNOWN_OPTION,
 ];
