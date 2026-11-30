@@ -14,7 +14,7 @@ pub mod spec;
 pub mod suggest;
 pub mod tree;
 pub mod usage_error;
-mod worker;
+pub(crate) mod worker;
 
 use clap::ArgMatches;
 use clap::error::ErrorKind;

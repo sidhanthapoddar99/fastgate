@@ -1,7 +1,12 @@
 //! The selected work a supervised worker may replay.
 
-use fast_gate_queue::model::Registration;
+use fast_gate_config::Loaded;
+use fast_gate_queue::model::{Limits, Registration};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io;
+use std::os::unix::fs::FileExt;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -53,6 +58,47 @@ impl TargetJob {
     /// The ordinary checkout's existing selection seal, restricted to this job.
     pub fn input(&self) -> serde_json::Result<String> {
         serde_json::to_string(&(&self.selection, &self.target, &self.logs))
+    }
+}
+
+/// The effective recipe used for admission. It travels only in the worker's anonymous
+/// report file, before the worker clears that file to write the result. Nothing derived
+/// from credentials goes to argv, the environment or the durable job record.
+pub struct Recipe([u8; 32]);
+
+impl Recipe {
+    pub fn new(loaded: &Loaded, limits: &Limits) -> Self {
+        // Both ends run the same binary. The tree and resolved config use ordered maps.
+        // Include direct shares because a merged share cannot represent both admission caps.
+        let recipe = format!(
+            "{:?}",
+            (
+                &loaded.root,
+                &loaded.file,
+                &loaded.tree,
+                &loaded.config,
+                loaded.shares(),
+                limits,
+            )
+        );
+        Self(Sha256::digest(recipe.as_bytes()).into())
+    }
+
+    pub fn prepare_report(&self, report: &File) -> io::Result<()> {
+        report.write_all_at(&self.0, 0)
+    }
+
+    pub fn verify_report(&self) -> io::Result<()> {
+        let stdout = io::stdout();
+        let mut expected = [0; 32];
+        let read = rustix::io::pread(&stdout, &mut expected, 0)?;
+        rustix::fs::ftruncate(stdout, 0)?;
+        if read != expected.len() || self.0 != expected {
+            return Err(io::Error::other(
+                "the execution recipe changed while the job waited",
+            ));
+        }
+        Ok(())
     }
 }
 

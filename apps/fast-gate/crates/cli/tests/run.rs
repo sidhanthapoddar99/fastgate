@@ -705,3 +705,78 @@ command = ["sh", "-c", 'test "$(cat seed)" = good']
     assert_eq!(doc["steps"].as_array().unwrap().len(), 1);
     assert_eq!(doc["targets"][1]["status"], "failed");
 }
+
+#[test]
+fn independent_leaves_refuse_a_changed_command_under_the_same_names() {
+    changed_recipe(
+        "[target.second]\nrunner = \"command\"\ncommand = [\"touch\", \"ran-changed\"]\n",
+    );
+}
+
+#[test]
+fn independent_leaves_refuse_a_new_shared_prepare_under_the_same_names() {
+    changed_recipe(
+        r#"
+[step.seed]
+command = ["touch", "ran-changed"]
+
+[target.second]
+runner = "command"
+needs = ["seed"]
+command = ["true"]
+"#,
+    );
+}
+
+fn changed_recipe(replacement: &str) {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let s = Sample::new();
+    let root = s.dir.path();
+    let config = root.join("fast-gate.toml");
+    let first = r#"
+[target.first]
+runner = "command"
+timeout = "30s"
+command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.01; done']
+"#;
+    std::fs::write(
+        &config,
+        format!("{first}\n[target.second]\nrunner = \"command\"\ncommand = [\"false\"]\n"),
+    )
+    .unwrap();
+    let mut child = s
+        .command()
+        .args(["run", "first", "second", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    while s.queue_entries("leases").next().is_none() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "first leaf exited before admission"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !root.join("first-started").exists() {
+        assert!(child.try_wait().unwrap().is_none(), "first leaf exited");
+        assert!(
+            Instant::now() < deadline,
+            "first leaf did not reach its barrier"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let first = if replacement.contains("[step.seed]") {
+        first.replace("runner = ", "needs = [\"seed\"]\nrunner = ")
+    } else {
+        first.to_owned()
+    };
+    std::fs::write(&config, format!("{first}\n{replacement}")).unwrap();
+    std::fs::write(root.join("continue"), "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(code(&out), 3, "{}", stdout(&out));
+    assert!(!root.join("ran-changed").exists());
+}

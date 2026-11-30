@@ -4,6 +4,7 @@ mod reports;
 
 use super::{Ctx, Ended, Failure, Home, Launch, Outcome, Picked, Queue, RunId, Work};
 use super::{fault, finish, output_fault, queue_fault, request, sample_peaks};
+use crate::frame::worker::Recipe;
 use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::jobs::invocation::Close;
@@ -50,6 +51,7 @@ pub(super) fn dispatch(
     let checkout = super::project::checkout_root(work.loaded)?;
     let invocation = ledger.register_invocation(RunId::new(work.run_id)?, &checkout)?;
     let driver = Driver {
+        recipe: Recipe::new(work.loaded, &queue.limits),
         ctx,
         home,
         queue: &queue,
@@ -74,6 +76,7 @@ pub(super) fn dispatch(
 }
 
 struct Driver<'a, 'run> {
+    recipe: Recipe,
     ctx: &'a Ctx<'a>,
     home: &'a Home,
     queue: &'a Queue,
@@ -162,6 +165,7 @@ impl Driver<'_, '_> {
             rustix::fs::memfd_create(c"fast-gate-job-report", rustix::fs::MemfdFlags::CLOEXEC)
                 .map(File::from)
                 .map_err(output_fault)?;
+        self.recipe.prepare_report(&report).map_err(output_fault)?;
         let writer = report.try_clone().map_err(output_fault)?;
         let interrupt = Interrupt::catch().map_err(output_fault)?;
         self.ledger.register_job(

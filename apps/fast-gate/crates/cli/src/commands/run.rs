@@ -201,6 +201,14 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 if let Some(job) = target_job {
                     let input = job.input().map_err(machine::output_fault)?;
                     lease.verify_job_worker(&job.registration, &job.invocation, &input)?;
+                    crate::frame::worker::Recipe::new(&loaded, &queue.limits)
+                        .verify_report()
+                        .map_err(|_| {
+                            Diagnostic::error(
+                                &code::CANNOT_START,
+                                "the job could not verify the coordinator's execution recipe",
+                            )
+                        })?;
                 }
                 let checkout = machine::verify_scope(&queue, &lease, &loaded, &project)?;
                 if ctx.run_worker.is_some() {
