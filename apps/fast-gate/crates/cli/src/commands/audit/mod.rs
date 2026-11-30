@@ -67,11 +67,7 @@ pub(super) fn observations(
     names: &[String],
     audit: bool,
 ) -> fast_gate_diag::Result<Option<Observations>> {
-    if !audit
-        && !names
-            .iter()
-            .any(|name| loaded.project.target[name].value.audit.strict)
-    {
+    if !audit {
         return Ok(None);
     }
     let repo = Repo::open(&loaded.root)?;

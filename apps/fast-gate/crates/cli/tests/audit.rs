@@ -411,3 +411,36 @@ environment = ["VALID_NAME", "TOKEN={value}"]
     assert!(!String::from_utf8_lossy(&out.stderr).contains(value));
     assert!(!sample.home.path().join("fastgate/runs").exists());
 }
+
+#[test]
+fn strict_audit_settings_do_not_trace_an_ordinary_run() {
+    let sample = Sample::new();
+    let command = r#"while read -r key value; do
+  if [ "$key" = TracerPid: ]; then
+    [ "$value" = 0 ]; exit $?
+  fi
+done < /proc/self/status
+exit 2"#;
+    let config = format!(
+        r#"{}
+[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", {command:?}]
+[target.t.audit]
+strict = true
+environment = []
+"#,
+        common::audit_system_roots()
+    );
+    let root = sample.dir.path();
+    std::fs::write(root.join("fast-gate.toml"), config).unwrap();
+    common::git(root, &["commit", "-qam", "audit fixture"]);
+
+    let (run, out) = sample.json(&["run", "t"]);
+    assert_eq!(out.status.code(), Some(0), "{run:#}");
+    let (audit, _) = sample.json(&["audit", "t"]);
+    assert_eq!(
+        audit["audit"]["runs"][0]["identity"]["target"], "t",
+        "{audit:#}"
+    );
+}
