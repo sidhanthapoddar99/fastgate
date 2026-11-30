@@ -113,19 +113,32 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             format!("could not watch for a foreground interrupt: {error}"),
         )
     })?;
-    let finished = launch(
-        &mut lease,
-        &argv,
-        output.as_deref(),
-        if wait == Wait::No {
-            StartWait::No
-        } else {
-            StartWait::Unlimited
-        },
-        &interrupt,
-        std::os::unix::net::UnixStream::try_clone,
-    );
+    let mut log_created = false;
+    let finished = output
+        .as_deref()
+        .map(|path| {
+            log_file(path).map(|log| {
+                log_created = true;
+                (path, log)
+            })
+        })
+        .transpose()
+        .and_then(|log| {
+            launch(
+                &mut lease,
+                &argv,
+                log,
+                if wait == Wait::No {
+                    StartWait::No
+                } else {
+                    StartWait::Unlimited
+                },
+                &interrupt,
+                std::os::unix::net::UnixStream::try_clone,
+            )
+        });
     let interrupted = interrupt.requested();
+    let output = output.filter(|_| log_created);
     // The log is kept for a week from now, when its run is known to have ended.
     if let Some(path) = &output {
         let _ = std::fs::File::options()
@@ -135,14 +148,19 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     }
     let finished = match finished {
         Err(fault) if interrupted => {
-            return Ok(Outcome::new()
+            let mut report = Outcome::new()
                 .exit(Exit::Interrupted)
                 .diagnostics(warnings)
-                .diagnostics(fault.0)
-                .diagnostic(Diagnostic::error(
-                    &code::CANCELLED,
-                    format!("run {} was interrupted", lease.run()),
-                )));
+                .diagnostics(fault.0);
+            let mut stopped = Diagnostic::error(
+                &code::CANCELLED,
+                format!("run {} was interrupted", lease.run()),
+            );
+            if let Some(path) = output {
+                stopped = stopped.note(format!("captured output is in {}", path.display()));
+                report = report.field("output", &path);
+            }
+            return Ok(report.diagnostic(stopped));
         }
         result => result?,
     };
@@ -195,7 +213,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 fn launch(
     lease: &mut fast_gate_queue::Lease,
     argv: &[OsString],
-    output: Option<&std::path::Path>,
+    output: Option<(&std::path::Path, std::fs::File)>,
     memory_wait: StartWait,
     interrupt: &Interrupt,
     duplicate: impl FnOnce(
@@ -204,15 +222,15 @@ fn launch(
 ) -> Result<Option<Finished>, Failure> {
     let run = lease.run().clone();
     let failure = |e: std::io::Error| {
-        Failure::from(Diagnostic::error(
+        Diagnostic::error(
             &code::QUEUE_IO,
             format!("output for run {run} could not be recorded: {e}"),
-        ))
+        )
     };
     let (captures, streams) = match output {
-        Some(path) => {
-            let (capture, out, err) = capture::Capture::start(log_file(path)?, argv, duplicate)
-                .map_err(|e| {
+        Some((path, file)) => {
+            let (capture, out, err) =
+                capture::Capture::start(file, argv, duplicate).map_err(|e| {
                     Failure::from(Diagnostic::error(
                         &code::QUEUE_IO,
                         format!("{} could not capture output: {e}", path.display()),
@@ -246,21 +264,17 @@ fn launch(
                 })
         }
     });
-    let captured = captures
+    let mut capture_faults = capture::finish_all(captures)
         .into_iter()
-        .try_for_each(|capture| capture.finish().map_err(&failure));
+        .map(failure)
+        .collect::<Vec<_>>();
     match finished {
         Err(fault) if interrupt.requested() => {
-            let mut failure = Failure::from(fault);
-            if let Err(output_fault) = captured {
-                failure.0.extend(output_fault.0);
-            }
-            Err(failure)
+            capture_faults.insert(0, *fault);
+            Err(capture_faults.into())
         }
-        result => {
-            captured?;
-            Ok(result?)
-        }
+        _ if !capture_faults.is_empty() => Err(capture_faults.into()),
+        result => Ok(result?),
     }
 }
 
@@ -504,10 +518,11 @@ mod tests {
             .expect("admitted");
         let marker = dir.path().join("ran");
         let argv = ["touch".into(), marker.clone().into_os_string()];
+        let path = dir.path().join("out");
         let d = launch(
             &mut lease,
             &argv,
-            Some(&dir.path().join("out")),
+            Some((&path, log_file(&path).expect("fixture log"))),
             StartWait::No,
             &Interrupt::catch().expect("foreground signal handler"),
             |_| Err(std::io::Error::other("duplicate descriptor failed")),

@@ -137,7 +137,7 @@ fn foreground_interrupt_keeps_a_refused_queue_exec_charged() {
                 "--",
                 "sh",
                 "-c",
-                "touch ready; exec sleep 60",
+                "echo before-refusal; touch ready; exec sleep 60",
             ])
             .envs(fx.env()),
         &s.dir.path().join("ready"),
@@ -147,6 +147,11 @@ fn foreground_interrupt_keeps_a_refused_queue_exec_charged() {
     let doc: Value = serde_json::from_slice(&out.stdout).expect("one JSON report");
     assert_eq!(doc["ok"], false);
     assert!(text.contains("retirement was not proved"), "{doc}");
+    let log = doc["output"]
+        .as_str()
+        .expect("interrupted report retains the log");
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "before-refusal\n");
+    conforms(s, &["queue", "exec"], &doc);
     let run = RunId::new("interrupt-refused").expect("run ID");
     assert!(fx.assert_retirement_pending(&run) > 0);
 }
