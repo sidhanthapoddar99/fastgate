@@ -262,7 +262,9 @@ impl Started {
                 drop(a);
                 match presence {
                     Presence::Absent => {}
-                    Presence::Present => return Err(self.unknown("its group still has processes")),
+                    Presence::Present | Presence::Retiring => {
+                        return Err(self.unknown("its group has not retired"));
+                    }
                     Presence::Unknown(why) => return Err(self.unknown(&why)),
                 }
             }
@@ -295,7 +297,7 @@ impl Started {
         let kills = crate::scope::memory_kills(&dir);
         let scope_oom = crate::scope::scope_killed_for_launch(&slice.scope, ack_name(&self.ack));
         if !slice.stop_owned(&owned, false) {
-            return Err(self.unknown("systemd could not stop this run's owned slice"));
+            return Err(self.unknown("retirement was not proved for this run's owned slice"));
         }
         if let Some(why) = observation_error {
             return Err(self.unknown(&why));

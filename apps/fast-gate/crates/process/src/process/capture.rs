@@ -408,11 +408,19 @@ fn open_slice(
     Ok(slice)
 }
 
-pub(super) fn stop_scopes() {
+pub(super) fn stop_scopes() -> bool {
     let slices = std::mem::take(&mut *lock(&SLICES));
+    let mut proved = true;
     for slice in slices.into_values() {
-        let _ = slice.stop();
+        if let Err(why) = slice.stop() {
+            eprintln!(
+                "fast-gate: retirement was not proved for capture slice {}. {why}",
+                slice.name
+            );
+            proved = false;
+        }
     }
+    proved
 }
 
 fn wrapped(

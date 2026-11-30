@@ -49,30 +49,7 @@ impl Store {
                 remove(path)?;
                 continue;
             };
-            let run = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .and_then(|s| RunId::new(s).ok());
-            let run = run.ok_or_else(|| {
-                io(
-                    path,
-                    "retired",
-                    &std::io::Error::other("a lease has no valid run ID"),
-                )
-            })?;
-            let record = self.launch_record(&run)?.ok_or_else(|| {
-                super::unknown(&run, "the launch record disappeared before cleanup")
-            })?;
-            if record.on_this_boot()?
-                && let (Some(slice), Some(dir)) = (record.slice, record.slice_dir)
-            {
-                self.pend(&Pending {
-                    slice,
-                    dir,
-                    boot_id: super::boot_id()?.to_owned(),
-                    ownership: record.slice_ownership,
-                })?;
-            }
+            self.pend_launch(path)?;
             let to = self.dir("retired").join(name);
             std::fs::rename(path, &to).map_err(|e| io(path, "retired", &e))?;
             let launch = path.with_extension("run");
@@ -83,6 +60,53 @@ impl Store {
                 .write(true)
                 .open(&to)
                 .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        }
+        Ok(())
+    }
+
+    /// Give the cleaner verified empty slices while retaining their active lease files.
+    pub(crate) fn schedule_retirement(
+        &self,
+        _: &Admission,
+        paths: &[PathBuf],
+    ) -> fast_gate_diag::Result<()> {
+        for path in paths {
+            if let Some(lease) = self.read_lease(path)? {
+                let record = self.registered_launch(&lease.ticket.registration())?;
+                self.pend_record(record)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn pend_launch(&self, path: &Path) -> fast_gate_diag::Result<()> {
+        let run = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| RunId::new(s).ok())
+            .ok_or_else(|| {
+                io(
+                    path,
+                    "retired",
+                    &std::io::Error::other("a lease has no valid run ID"),
+                )
+            })?;
+        let record = self
+            .launch_record(&run)?
+            .ok_or_else(|| super::unknown(&run, "the launch record disappeared before cleanup"))?;
+        self.pend_record(record)
+    }
+
+    fn pend_record(&self, record: super::LaunchRecord) -> fast_gate_diag::Result<()> {
+        if record.on_this_boot()?
+            && let (Some(slice), Some(dir)) = (record.slice, record.slice_dir)
+        {
+            self.pend(&Pending {
+                slice,
+                dir,
+                boot_id: super::boot_id()?.to_owned(),
+                ownership: record.slice_ownership,
+            })?;
         }
         Ok(())
     }

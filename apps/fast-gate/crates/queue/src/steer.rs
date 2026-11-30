@@ -351,7 +351,7 @@ fn reach_group(
     match procs::group_presence(leader, started) {
         Presence::Absent => return Ok(Reached::Ended),
         Presence::Unknown(why) => return Err(why),
-        Presence::Present => {}
+        Presence::Retiring | Presence::Present => {}
     }
     if let Some((registration, name, store)) = registration {
         let ack = crate::launch::acknowledged_process(&store, &registration, &name)?;

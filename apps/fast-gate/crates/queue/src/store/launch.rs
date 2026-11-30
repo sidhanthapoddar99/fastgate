@@ -111,7 +111,14 @@ impl LaunchRecord {
                 crate::scope::SliceOwnership::Owned { .. }
             ) {
                 match self.slice_ownership.pin_if_present(dir) {
-                    Ok(Some(pin)) => populated_owned(dir, &pin),
+                    Ok(Some(pin)) => {
+                        return match owned_population(dir, &pin) {
+                            Ok(Some(true)) => Presence::Present,
+                            Ok(Some(false)) => Presence::Retiring,
+                            Ok(None) => Presence::Absent,
+                            Err(why) => Presence::Unknown(why),
+                        };
+                    }
                     Ok(None) => return Presence::Absent,
                     Err(why) => return Presence::Unknown(why.to_string()),
                 }
@@ -154,6 +161,8 @@ impl LaunchRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Presence {
     Present,
+    /// The owned slice is empty and still linked. Its charge remains until it is removed.
+    Retiring,
     Absent,
     Unknown(String),
 }
@@ -178,17 +187,19 @@ pub fn populated(dir: &Path) -> Result<bool, String> {
 }
 
 pub(crate) fn populated_owned(dir: &Path, pin: &OwnedFd) -> Result<bool, String> {
+    Ok(owned_population(dir, pin)?.unwrap_or(false))
+}
+
+fn owned_population(dir: &Path, pin: &OwnedFd) -> Result<Option<bool>, String> {
     let path = dir.join("cgroup.events");
     let error = |e| format!("{} cannot be read: {e}", path.display());
     let pin = pin.try_clone().map_err(error)?;
-    match crate::bounded_io::with_deadline(move || {
+    crate::bounded_io::with_deadline(move || {
         fast_gate_process::cgroup::retirement_file(&pin, "cgroup.events")
     })
     .map_err(error)?
-    {
-        Some(text) => parse_population(&path, &text),
-        None => Ok(false),
-    }
+    .map(|text| parse_population(&path, &text))
+    .transpose()
 }
 
 fn parse_population(file: &Path, text: &str) -> Result<bool, String> {

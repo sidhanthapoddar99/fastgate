@@ -74,8 +74,19 @@ pub fn install_watcher_with(
             STOPPING.store(true, Ordering::SeqCst);
             // A start under way ends before anything is killed, so its child is seen.
             drop(LAUNCH.lock());
-            clean_scratch(!stop_everything() || launches_blocked());
-            super::capture::stop_scopes();
+            let stopped = stop_everything();
+            let captured = super::capture::stop_scopes();
+            let proved = stopped.is_ok() && captured && !launches_blocked();
+            match stopped {
+                Err(why) => {
+                    eprintln!("fast-gate: stopped by a signal. Retirement was not proved. {why}")
+                }
+                Ok(()) if proved => {
+                    eprintln!("fast-gate: stopped by a signal. Every process of the run ended")
+                }
+                Ok(()) => eprintln!("fast-gate: stopped by a signal. Retirement was not proved"),
+            }
+            clean_scratch(!proved);
             std::process::exit(STOPPED_EXIT);
         }
     }))
@@ -364,7 +375,7 @@ pub fn release() {
 /// Kills every process of the run: every recorded child, first, because no failed read can
 /// hide those, then the slice or, with the guard off, every descendant, pass after pass
 /// until none is seen or the deadline passes.
-fn stop_everything() -> bool {
+fn stop_everything() -> Result<(), String> {
     kill_children();
     let o = match OWNED.lock() {
         Ok(o) => (o.slice.clone(), o.unguarded),
@@ -373,7 +384,7 @@ fn stop_everything() -> bool {
             (o.slice.clone(), o.unguarded)
         }
     };
-    let ended = match o {
+    match o {
         (Some(slice), _) => slice.stop(),
         (None, true) => {
             let mut fault = None;
@@ -385,18 +396,6 @@ fn stop_everything() -> bool {
             }
         }
         (None, false) => Ok(()),
-    };
-    match ended {
-        Ok(()) => {
-            eprintln!("fast-gate: stopped by a signal; every process of the run ended");
-            true
-        }
-        Err(why) => {
-            eprintln!(
-                "fast-gate: stopped by a signal, but it could not see every process of the run end: {why}"
-            );
-            false
-        }
     }
 }
 
