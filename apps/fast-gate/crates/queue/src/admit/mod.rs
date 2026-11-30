@@ -52,6 +52,35 @@ impl Wait {
     }
 }
 
+/// An idle tmpfs cache still lowers MemAvailable after its writer's lease disappears.
+fn replan_after_cache(
+    store: &Store,
+    admission: &Admission,
+    ticket: &Ticket,
+    mut plan: impl FnMut() -> fast_gate_diag::Result<(Scan, Plan)>,
+) -> fast_gate_diag::Result<(Scan, Plan)> {
+    let initial = plan()?;
+    let short = match initial.1.verdict(&ticket.run) {
+        Some(Verdict::Waits {
+            reason:
+                crate::schedule::Reason::Floor {
+                    available,
+                    floor,
+                    need,
+                },
+            ..
+        }) => floor.saturating_add(*need).saturating_sub(*available),
+        _ => 0,
+    };
+    if short > 0
+        && !initial.0.cancels.contains(&ticket.run)
+        && crate::builds::idle_for_admission(store, admission, short)
+    {
+        return plan();
+    }
+    Ok(initial)
+}
+
 /// Where the queue reads the machine's state.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Probe {
@@ -293,7 +322,7 @@ impl Queue {
                 format!("run {}: {why}", t.run),
             )));
         }
-        let (scan, plan) = self.plan_with(a, t)?;
+        let (scan, plan) = replan_after_cache(&self.store, a, t, || self.plan_with(a, t))?;
         if scan.cancels.contains(&t.run) {
             drop(file.take());
             self.store.clear_cancel(&t.run)?;

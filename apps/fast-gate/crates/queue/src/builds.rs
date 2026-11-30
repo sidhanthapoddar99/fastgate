@@ -2,7 +2,10 @@
 
 mod disk;
 pub mod prune;
+mod reclaim;
 mod tree;
+
+pub(crate) use reclaim::idle_for_admission;
 
 use crate::Lease;
 use crate::model::{Registration, now_ms};
@@ -390,6 +393,11 @@ pub(crate) fn fixture_tmpfs() -> tempfile::TempDir {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in("/dev/shm")
         .expect("private tmpfs")
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_cache(store: &Store, checkout: &Path) -> Cache {
+    claim(store, 1 << 20, 1 << 19, checkout, None).expect("private RAM fixture")
 }
 
 #[cfg(test)]

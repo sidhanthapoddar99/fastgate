@@ -204,6 +204,47 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_build_cache_is_reclaimed_before_the_waiting_grant() {
+        let dir = crate::builds::fixture_tmpfs();
+        let checkout = dir.path().join("checkout");
+        std::fs::create_dir(&checkout).expect("checkout");
+        let mut queue = queue(dir.path(), 0);
+        let pinned_path = dir.path().join("live");
+        std::fs::create_dir(&pinned_path).expect("active checkout");
+        let cache = crate::builds::fixture_cache(&queue.store, &checkout);
+        let active = crate::builds::fixture_cache(&queue.store, &pinned_path);
+        let cold = cache.directory().join("idle");
+        let live = active.directory().join("keep");
+        std::fs::write(&cold, [1; 8192]).expect("retained RAM");
+        std::fs::write(&live, [1; 8192]).expect("active RAM");
+        drop(cache);
+        let ticket = queue
+            .ticket(request("waiting", 1, &checkout), None)
+            .expect("ticket");
+        let store = queue.store.clone();
+        let admission = store.admission().expect("admission");
+        let mut reads = 0;
+        let (_, plan) = super::super::replan_after_cache(&store, &admission, &ticket, || {
+            reads += 1;
+            let room = if cold.exists() {
+                GIB - 4095
+            } else {
+                GIB + 8192
+            };
+            queue.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, room));
+            queue.plan_with(&admission, &ticket)
+        })
+        .expect("re-read MemAvailable");
+        assert_eq!(reads, 2);
+        assert!(matches!(
+            plan.verdict(&ticket.run),
+            Some(super::schedule::Verdict::Granted { .. })
+        ));
+        assert!(live.is_file());
+        assert!(!cold.exists());
+    }
+
+    #[test]
     fn the_disk_floor_blocks_admission_and_reports_why() {
         let dir = tempfile::tempdir().expect("temp");
         let mut queue = queue(dir.path(), 0);
