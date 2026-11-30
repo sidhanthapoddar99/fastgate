@@ -1,18 +1,22 @@
 mod disk;
 
 use crate::key::{Key, Snapshot, feed};
-use crate::{Observation, Unkeyable, evidence};
+use crate::{Input, Observation, Unkeyable, evidence};
 use fast_gate_home::{CacheShare, CaseKeys, Home, ProjectId, Store};
-use fast_gate_observe::{Evidence, RunIdentity};
+use fast_gate_observe::{Evidence, RunIdentity, probe};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const MAX_RECEIPT: usize = 4096;
+const MAX_INPUT_HINT: usize = 256 * 1024;
 
 pub struct Cache {
-    directory: disk::Results,
+    directory: Arc<disk::Results>,
     home: Home,
     project: ProjectId,
     home_identity: HomeIdentity,
@@ -20,7 +24,7 @@ pub struct Cache {
     keys: CaseKeys,
 }
 
-#[derive(Eq, PartialEq)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 struct HomeIdentity(u64, u64);
 
 impl HomeIdentity {
@@ -68,6 +72,14 @@ struct Receipt {
     pass: Pass,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct InputHint {
+    selector: Key,
+    created: u64,
+    paths: BTreeSet<Input>,
+}
+
 /// The supervisor can publish this only after the exact sealed command and its trace retire.
 ///
 /// ```compile_fail
@@ -79,6 +91,7 @@ pub struct Candidate {
     run_id: String,
     wall_ms: u64,
     domain: Option<[u8; 32]>,
+    inputs: Option<(Key, BTreeSet<Input>)>,
 }
 
 impl Candidate {
@@ -140,6 +153,7 @@ impl Candidate {
             run_id: run.run_id.clone(),
             wall_ms,
             domain: None,
+            inputs: None,
         })
     }
 
@@ -149,6 +163,11 @@ impl Candidate {
 
     pub(crate) fn bind(mut self, cache: &Cache) -> Self {
         self.domain = Some(cache.domain);
+        self
+    }
+
+    pub(crate) fn remember(mut self, selector: Key, inputs: BTreeSet<Input>) -> Self {
+        self.inputs = Some((selector, inputs));
         self
     }
 }
@@ -166,7 +185,7 @@ impl Cache {
         let directory = disk::Results::pin(&path)
             .map_err(|_| Unkeyable("the project results store could not be pinned".into()))?;
         Ok(Self {
-            directory,
+            directory: Arc::new(directory),
             home: home.clone(),
             project: project.clone(),
             home_identity,
@@ -199,7 +218,7 @@ impl Cache {
             return Lookup::Miss("the cache home changed");
         }
         let key = key.hex();
-        let (file, bytes) = match self.directory.read(&key) {
+        let (file, bytes) = match self.directory.read(&key, MAX_RECEIPT) {
             Ok(Some(receipt)) => receipt,
             Ok(None) => return Lookup::Miss("no passing result for these inputs"),
             Err(_) => return Lookup::Miss("the passing result could not be read"),
@@ -228,6 +247,39 @@ impl Cache {
         }
     }
 
+    pub(crate) fn suggested_inputs(
+        &self,
+        selector: &Key,
+        deadline: Instant,
+    ) -> Result<Option<BTreeSet<Input>>, Unkeyable> {
+        let key = format!("inputs-{}", selector.hex());
+        let directory = Arc::clone(&self.directory);
+        let home = self.home.clone();
+        let identity = self.home_identity;
+        let found = probe::within(deadline, move || {
+            if HomeIdentity::get(&home)? != identity {
+                return Err(Unkeyable("the cache home changed".into()));
+            }
+            directory
+                .read(&key, MAX_INPUT_HINT)
+                .map_err(|_| Unkeyable("the prior input set could not be read".into()))
+        })
+        .map_err(|_| {
+            Unkeyable("the prior input set could not be read before the deadline".into())
+        })??;
+        let Some((file, bytes)) = found else {
+            return Ok(None);
+        };
+        let hint: InputHint = serde_json::from_slice(&bytes)
+            .map_err(|_| Unkeyable("the prior input set is malformed".into()))?;
+        if &hint.selector != selector || disk::name(hint.created, &bytes) != file {
+            return Err(Unkeyable(
+                "the prior input set has the wrong identity".into(),
+            ));
+        }
+        Ok(Some(hint.paths))
+    }
+
     /// The supervisor publishes only after the recorded worker and its whole tree ended cleanly.
     pub fn publish(&self, candidate: Candidate, now: SystemTime) -> Result<Pass, Unkeyable> {
         self.recheck_home()?;
@@ -253,6 +305,15 @@ impl Cache {
         };
         let bytes = serde_json::to_vec(&receipt)
             .map_err(|_| Unkeyable("the passing result could not be encoded".into()))?;
+        let hint = candidate
+            .inputs
+            .map(|(selector, paths)| make_hint(selector, paths, passed_at_unix))
+            .transpose()?;
+        if let Some((key, bytes)) = hint {
+            self.directory
+                .publish(&key, passed_at_unix, &bytes)
+                .map_err(|_| Unkeyable("the prior input set could not be saved".into()))?;
+        }
         self.directory
             .publish(&receipt.key, passed_at_unix, &bytes)
             .map_err(|_| Unkeyable("the passing result could not be saved".into()))?;
@@ -270,6 +331,26 @@ impl Cache {
             })
             .map_err(|_| Unkeyable("the cache hit could not be recorded".into()))
     }
+}
+
+fn make_hint(
+    selector: Key,
+    paths: BTreeSet<Input>,
+    created: u64,
+) -> Result<(String, Vec<u8>), Unkeyable> {
+    let key = format!("inputs-{}", selector.hex());
+    let bytes = serde_json::to_vec(&InputHint {
+        selector,
+        created,
+        paths,
+    })
+    .map_err(|_| Unkeyable("the input set could not be encoded".into()))?;
+    if bytes.len() > MAX_INPUT_HINT {
+        return Err(Unkeyable(
+            "the input set exceeds the candidate limit".into(),
+        ));
+    }
+    Ok((key, bytes))
 }
 
 fn valid_run_id(id: &str) -> bool {

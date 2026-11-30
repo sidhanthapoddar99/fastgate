@@ -1,8 +1,10 @@
 use fast_gate_observe::{Evidence, InputSource, RunIdentity};
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// What a recorder saw at a project path. Distinct operations at one path stay distinct.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum InputKind {
     Content,
     Executable,
@@ -12,7 +14,8 @@ pub enum InputKind {
     WorkingDirectory,
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Input {
     pub path: PathBuf,
     pub kind: InputKind,

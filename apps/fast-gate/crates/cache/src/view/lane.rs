@@ -1,6 +1,7 @@
 //! Bridge the queue's real source grant to cache lookup and live certification.
 
 mod command;
+mod paths;
 
 pub use command::{CommandRecipe, PreparedCommand};
 

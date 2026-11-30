@@ -6,12 +6,13 @@ mod tests;
 
 pub use lane::{CommandRecipe, LaneSource, PreparedCommand};
 
-use crate::{Cache, Candidate, Context, Input, Lookup, Snapshot, Unkeyable};
+use crate::{Cache, Candidate, Context, Input, Key, Lookup, Snapshot, Unkeyable};
 use fast_gate_home::CaseKeys;
 use fast_gate_observe::{Evidence, Policy, ReadOnlyRoot, RootIdentity, RunIdentity, probe};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
     path::Path,
     time::{Instant, SystemTime},
 };
@@ -105,12 +106,58 @@ pub trait Provider {
 pub struct Prepared<'a> {
     pin: Box<dyn ViewPin + 'a>,
     run: &'a RunIdentity,
-    context: &'a Context<'a>,
-    inputs: &'a BTreeSet<Input>,
+    recipe: RecipeKey<'a>,
+    inputs: BTreeSet<Input>,
     keys: &'a CaseKeys,
     before: Snapshot,
-    recipe: Option<[u8; 32]>,
+    selector: Key,
     deadline: Instant,
+}
+
+struct RecipeKey<'a> {
+    context: &'a Context<'a>,
+    environment: Option<BTreeMap<OsString, OsString>>,
+    invocation: Option<[u8; 32]>,
+}
+
+impl<'a> RecipeKey<'a> {
+    fn unchanged(context: &'a Context<'a>) -> Self {
+        Self {
+            context,
+            environment: None,
+            invocation: None,
+        }
+    }
+
+    fn context(&self) -> Context<'_> {
+        Context {
+            environment: self
+                .environment
+                .as_ref()
+                .unwrap_or(self.context.environment),
+            ..*self.context
+        }
+    }
+}
+
+enum Reads<'a> {
+    Explicit(&'a BTreeSet<Input>),
+    Previous(&'a BTreeSet<Input>, &'a Cache),
+}
+
+impl Reads<'_> {
+    fn resolve(self, selector: &Key, deadline: Instant) -> Result<BTreeSet<Input>, Unkeyable> {
+        match self {
+            Self::Explicit(paths) => Ok(paths.clone()),
+            Self::Previous(required, store) => {
+                let mut paths = store
+                    .suggested_inputs(selector, deadline)?
+                    .ok_or_else(|| Unkeyable("the recipe has no prior input set".into()))?;
+                paths.extend(required.iter().cloned());
+                Ok(paths)
+            }
+        }
+    }
 }
 
 impl<'a> Prepared<'a> {
@@ -118,30 +165,29 @@ impl<'a> Prepared<'a> {
         provider: &'a dyn Provider,
         run: &'a RunIdentity,
         context: &'a Context<'a>,
-        inputs: &'a BTreeSet<Input>,
+        inputs: &BTreeSet<Input>,
         keys: &'a CaseKeys,
         now: SystemTime,
     ) -> Result<Self, Unkeyable> {
         Self::prepare(
             provider,
             run,
-            context,
-            inputs,
+            RecipeKey::unchanged(context),
+            Reads::Explicit(inputs),
             keys,
             (now, probe::deadline(None)),
-            None,
         )
     }
 
     fn prepare(
         provider: &'a dyn Provider,
         run: &'a RunIdentity,
-        context: &'a Context<'a>,
-        inputs: &'a BTreeSet<Input>,
+        recipe: RecipeKey<'a>,
+        reads: Reads<'_>,
         keys: &'a CaseKeys,
         time: (SystemTime, Instant),
-        recipe: Option<[u8; 32]>,
     ) -> Result<Self, Unkeyable> {
+        let context = recipe.context();
         if run.target != context.unit || run.lane != context.lane {
             return Err(Unkeyable(
                 "the prepared key belongs to another unit or lane".into(),
@@ -149,16 +195,24 @@ impl<'a> Prepared<'a> {
         }
         let pin = provider.pin(run)?;
         pin.recheck_grant(time.1)?;
-        let before =
-            Snapshot::take_in(pin.entered(), context, inputs, keys, time, recipe.as_ref())?;
+        let selector = context.selector(pin.entered(), recipe.invocation.as_ref(), keys);
+        let inputs = reads.resolve(&selector, time.1)?;
+        let before = Snapshot::take_in(
+            pin.entered(),
+            &context,
+            &inputs,
+            keys,
+            time,
+            recipe.invocation.as_ref(),
+        )?;
         Ok(Self {
             pin,
             run,
-            context,
+            recipe,
             inputs,
             keys,
             before,
-            recipe,
+            selector,
             deadline: time.1,
         })
     }
@@ -207,17 +261,18 @@ impl<'a> Prepared<'a> {
     ) -> Result<Candidate, Unkeyable> {
         let after = self.again(now, deadline)?;
         Candidate::stage_in(&self.before, &after, self.run, evidence, wall_ms)
+            .map(|candidate| candidate.remember(self.selector.clone(), self.inputs.clone()))
     }
 
     fn again(&self, now: SystemTime, deadline: Instant) -> Result<Snapshot, Unkeyable> {
         self.pin.recheck_grant(deadline)?;
         Snapshot::take_in(
             self.pin.entered(),
-            self.context,
-            self.inputs,
+            &self.recipe.context(),
+            &self.inputs,
             self.keys,
             (now, deadline),
-            self.recipe.as_ref(),
+            self.recipe.invocation.as_ref(),
         )
     }
 }

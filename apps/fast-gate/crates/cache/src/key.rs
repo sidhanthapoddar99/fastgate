@@ -14,7 +14,7 @@ use std::time::{Instant, SystemTime};
 type Hash = [u8; 32];
 
 /// Bump when the strong key changes meaning or representation.
-pub const KEY_VERSION: u32 = 4;
+pub const KEY_VERSION: u32 = 5;
 
 /// Everything about the effective unit besides the project files. Tool and derived identities
 /// must name verified inputs. An unknown identity makes the caller decline to construct a key.
@@ -209,6 +209,26 @@ impl Snapshot {
 }
 
 impl Context<'_> {
+    pub(crate) fn selector(
+        &self,
+        view: &ProtectedView,
+        recipe: Option<&Hash>,
+        keys: &CaseKeys,
+    ) -> Key {
+        let mut sink = self.hash();
+        feed(&mut sink, b"index", b"candidate input set");
+        if let Some(recipe) = recipe {
+            feed(&mut sink, b"sealed command recipe", recipe);
+        }
+        feed(&mut sink, b"view policy", &view.stamp.policy);
+        feed(
+            &mut sink,
+            b"logical root",
+            view.stamp.logical_root.as_bytes(),
+        );
+        Key(keys.for_result(&sink.finalize().into()))
+    }
+
     fn hash(&self) -> Sha256 {
         let mut sink = Sha256::new();
         feed(&mut sink, b"format", b"fast-gate-results");

@@ -212,6 +212,7 @@ fn recipe<'a>(
         program: Path::new("command"),
         args,
         machine: Some(machine),
+        checkout: None,
     }
 }
 

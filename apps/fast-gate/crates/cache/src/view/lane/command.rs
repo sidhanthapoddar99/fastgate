@@ -1,6 +1,11 @@
 //! Keep the recorded payload and the retirement receipt in one supervisor.
 
+#[cfg(test)]
+mod tests;
+
+use super::paths::Checkout;
 use super::{LaneSource, unavailable};
+use crate::view::{Reads, RecipeKey};
 use crate::{Cache, Candidate, Context, Input, Lookup, Prepared, Unkeyable, key::feed};
 use fast_gate_observe::{MOUNTED_TRACE, Recorder, RunIdentity};
 use fast_gate_process::sandbox::launch::{Command, DeclaredFacts, MOUNTED_HELPER, Pending};
@@ -20,10 +25,31 @@ pub struct CommandRecipe<'a> {
     pub program: &'a Path,
     pub args: &'a [OsString],
     pub machine: Option<&'a DeclaredFacts>,
+    pub checkout: Option<&'a Path>,
 }
 
-impl CommandRecipe<'_> {
-    fn identity(&self, cache: &Cache) -> Result<[u8; 32], Unkeyable> {
+impl<'a> CommandRecipe<'a> {
+    fn key_for(
+        &self,
+        logical: &Path,
+        cache: &Cache,
+    ) -> Result<(RecipeKey<'a>, Vec<OsString>), Unkeyable> {
+        let mut key = RecipeKey::unchanged(self.context);
+        let args = if let Some(checkout) = self.checkout {
+            let checkout = Checkout::new(checkout, logical)?;
+            key.environment = Some(checkout.environment(self.context.environment)?);
+            self.args
+                .iter()
+                .map(|arg| checkout.argument(arg))
+                .collect::<Result<_, _>>()?
+        } else {
+            self.args.to_vec()
+        };
+        key.invocation = Some(self.identity(cache, &args)?);
+        Ok((key, args))
+    }
+
+    fn identity(&self, cache: &Cache, args: &[OsString]) -> Result<[u8; 32], Unkeyable> {
         if self.program.as_os_str().is_empty()
             || fast_gate_observe::forbidden(self.program)
             || self
@@ -49,7 +75,7 @@ impl CommandRecipe<'_> {
             b"program",
             self.program.as_os_str().as_encoded_bytes(),
         );
-        for arg in self.args {
+        for arg in args {
             feed(&mut hash, b"argument", arg.as_encoded_bytes());
         }
         Ok(hash.finalize().into())
@@ -61,6 +87,7 @@ pub struct PreparedCommand<'a> {
     cache: &'a Cache,
     checked: Prepared<'a>,
     recipe: &'a CommandRecipe<'a>,
+    args: Vec<OsString>,
 }
 
 impl LaneSource<'_> {
@@ -68,7 +95,31 @@ impl LaneSource<'_> {
         &'a self,
         run: &'a RunIdentity,
         recipe: &'a CommandRecipe<'a>,
-        inputs: &'a BTreeSet<Input>,
+        inputs: &BTreeSet<Input>,
+        cache: &'a Cache,
+        now: SystemTime,
+    ) -> Result<PreparedCommand<'a>, Unkeyable> {
+        self.prepare_with(run, recipe, Reads::Explicit(inputs), cache, now)
+    }
+
+    /// Use a candidate read set from this cache. The strong key still requires every current
+    /// declared input, the complete view, and a fresh snapshot of all proposed paths.
+    pub fn prepare_previous_command<'a>(
+        &'a self,
+        run: &'a RunIdentity,
+        recipe: &'a CommandRecipe<'a>,
+        required: &BTreeSet<Input>,
+        cache: &'a Cache,
+        now: SystemTime,
+    ) -> Result<PreparedCommand<'a>, Unkeyable> {
+        self.prepare_with(run, recipe, Reads::Previous(required, cache), cache, now)
+    }
+
+    fn prepare_with<'a>(
+        &'a self,
+        run: &'a RunIdentity,
+        recipe: &'a CommandRecipe<'a>,
+        reads: Reads<'_>,
         cache: &'a Cache,
         now: SystemTime,
     ) -> Result<PreparedCommand<'a>, Unkeyable> {
@@ -77,21 +128,14 @@ impl LaneSource<'_> {
                 "the source grant belongs to another cache project".into(),
             ));
         }
-        let digest = recipe.identity(cache)?;
-        let checked = Prepared::prepare(
-            self,
-            run,
-            recipe.context,
-            inputs,
-            cache.keys(),
-            (now, self.deadline),
-            Some(digest),
-        )?;
+        let (key, args) = recipe.key_for(&self.logical, cache)?;
+        let checked = Prepared::prepare(self, run, key, reads, cache.keys(), (now, self.deadline))?;
         Ok(PreparedCommand {
             source: self,
             cache,
             checked,
             recipe,
+            args,
         })
     }
 }
@@ -142,8 +186,9 @@ impl PreparedCommand<'_> {
             Recorder::new(self.source.observation_policy(), self.checked.run.clone());
         recorder.protected_payload(MOUNTED_HELPER.into(), program.clone());
         recorder.environment(
-            self.recipe
-                .context
+            self.checked
+                .recipe
+                .context()
                 .environment
                 .keys()
                 .filter_map(|key| key.to_str().map(str::to_owned)),
@@ -161,7 +206,7 @@ impl PreparedCommand<'_> {
         let authorized = authorized.map_err(unavailable)?;
         if !authorized.matches_context(
             &self.recipe.context.fast_gate_binary,
-            self.recipe.context.environment,
+            self.checked.recipe.context().environment,
         ) {
             return Err(Unkeyable(
                 "the protected command used a different recipe".into(),
@@ -209,8 +254,8 @@ impl PreparedCommand<'_> {
                 logical_root: mount.logical_root(),
                 private_shm_bytes: mount.private_shm_bytes(),
                 program,
-                args: self.recipe.args,
-                environment: self.recipe.context.environment,
+                args: &self.args,
+                environment: self.checked.recipe.context().environment,
                 machine: self.recipe.machine,
                 trace_pipe: trace
                     .mount_from()

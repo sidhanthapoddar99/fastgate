@@ -21,7 +21,6 @@ const INSIDE: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_SYMLINKS)
     .union(ResolveFlags::NO_XDEV);
 const MAX_FILES: usize = 4096;
-const MAX_RECEIPT: usize = 4096;
 
 pub(super) struct Results(OwnedFd);
 
@@ -36,7 +35,7 @@ impl Results {
         )?))
     }
 
-    pub(super) fn read(&self, key: &str) -> io::Result<Option<(String, Vec<u8>)>> {
+    pub(super) fn read(&self, key: &str, limit: usize) -> io::Result<Option<(String, Vec<u8>)>> {
         let directory = match self.leaf(key) {
             Err(Errno::NOENT) => return Ok(None),
             other => other?,
@@ -44,7 +43,7 @@ impl Results {
         let Some(name) = latest(&directory)? else {
             return Ok(None);
         };
-        let bytes = read(&directory, &name)?;
+        let bytes = read(&directory, &name, limit)?;
         Ok(Some((name, bytes)))
     }
 
@@ -71,7 +70,7 @@ impl Results {
             RenameFlags::NOREPLACE,
         ) {
             Ok(()) => fs::fsync(&directory).map_err(Into::into),
-            Err(Errno::EXIST) if read(&directory, &name)? == bytes => Ok(()),
+            Err(Errno::EXIST) if read(&directory, &name, bytes.len())? == bytes => Ok(()),
             Err(why) => Err(why.into()),
         }
     }
@@ -115,7 +114,7 @@ fn valid_name(name: &str) -> bool {
     })
 }
 
-fn read(directory: &OwnedFd, name: &str) -> io::Result<Vec<u8>> {
+fn read(directory: &OwnedFd, name: &str, limit: usize) -> io::Result<Vec<u8>> {
     let file = File::from(fs::openat2(
         directory,
         name,
@@ -126,6 +125,6 @@ fn read(directory: &OwnedFd, name: &str) -> io::Result<Vec<u8>> {
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("the result receipt is not a regular file"));
     }
-    regular::read_from(file, MAX_RECEIPT)
+    regular::read_from(file, limit)
         .map_err(|_| io::Error::other("the result receipt could not be read"))
 }

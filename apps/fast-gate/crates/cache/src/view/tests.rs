@@ -111,11 +111,10 @@ fn a_stalled_recheck_cannot_credit_an_existing_pass() {
     let ready = Prepared::prepare(
         &provider,
         &run,
-        &context,
-        &paths,
+        RecipeKey::unchanged(&context),
+        Reads::Explicit(&paths),
         cache.keys(),
         (now, deadline),
-        None,
     )
     .unwrap();
     let refusal = ready.credit_hit(&cache, now, true).unwrap_err();
