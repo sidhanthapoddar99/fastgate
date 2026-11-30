@@ -2,4 +2,5 @@
 
 pub mod client;
 pub mod process;
+pub mod sandbox;
 pub mod scratch;
