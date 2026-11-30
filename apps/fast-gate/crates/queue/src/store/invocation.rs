@@ -52,6 +52,27 @@ impl JobLedger {
         self.close_record(&mut invocation, cause)
     }
 
+    /// Fence grants after a refused ticket publication without interrupting a worker
+    /// already authorized to reconcile the invocation's first failure.
+    pub fn fence_refused_publication(
+        &self,
+        registration: &Registration,
+    ) -> Result<Option<Registration>> {
+        let _admission = self.admission()?;
+        let mut invocation = self.invocation(registration)?;
+        match invocation.phase() {
+            Phase::Closing(Close::FailFast(trigger)) => Ok(Some(trigger.clone())),
+            Phase::Open => {
+                self.close_record(
+                    &mut invocation,
+                    Close::Stop("the coordinator could not publish every ready job".into()),
+                )?;
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Read the first verified failure fence while the triggering worker still owns its grant.
     pub fn failure_trigger(&self, registration: &Registration) -> Result<Option<Registration>> {
         let _a = self.admission()?;

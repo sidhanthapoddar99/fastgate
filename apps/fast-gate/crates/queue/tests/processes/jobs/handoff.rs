@@ -215,8 +215,12 @@ fn race_failure(sibling_execs_first: bool) {
     let (request, ready) = ready(&ledger, &invocation, dir.path(), "still-queued");
     let ticket = q.submit_job(request, &ready).unwrap();
     ledger
-        .close_invocation(&invocation, Close::FailFast(exact))
+        .close_invocation(&invocation, Close::FailFast(exact.clone()))
         .unwrap();
+    assert_eq!(
+        ledger.fence_refused_publication(&invocation).unwrap(),
+        Some(exact)
+    );
     let JobAdmission::NotRun(queued) = ticket.poll().unwrap() else {
         panic!("the close must fence the published ticket");
     };

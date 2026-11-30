@@ -52,6 +52,7 @@ These bind every agent on every change.
 | Licence | MIT OR Apache-2.0: `LICENSE-MIT` and `LICENSE-APACHE` at the root, `license` in the workspace |
 | Docs home | `docs/` in this repo, an agent-ks tracker, not committed yet |
 | Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
+| Studio parity reach | Run for harness changes, its offline Cargo path dependencies, the workspace manifest and lockfile, toolchain and schema. A proved workspace-version-only rewrite leaves parity out. Run parity when the dependency or version proof is unavailable. This avoids running the Studio oracle for changes outside its inputs. |
 | Test runner | the `test` rung runs `cargo test`, as the template's worker does; `cargo nextest run` gives the same tests by hand |
 
 ## Skeletons
@@ -101,7 +102,7 @@ None: the product has no frontend.
 - `scripts/gate/build.sh` and `scripts/gate/e2e.sh` stay, because the ladder's rung names are fixed, but their workers went with the Docker stack, so each stops by name. Adapt one before its rung joins the ladder.
 - `ctl dev` stays with no app in `scripts/dev/_apps.sh`, because the program has no server to run with reload.
 - `LICENSE-MIT` and `LICENSE-APACHE` reach only the `check` rung, an owner rule in `scripts/gate/_changed.sh`.
-- `tools/parity/` is the Studio parity harness, a Cargo package outside the workspace, because its tests read a Studio checkout that CI does not have. It is the `parity` row of `scripts/gate/_targets.sh`, and a fast-gate change reaches that row through `GATE_REACHES`. The oracle uses Bash and Perl to relay native byte streams. The row is marked `worker`, so its test rung runs `scripts/test/parity.sh`, the worker `ctl parity` runs. `FASTGATE_PARITY_STUDIO` in `.env` names the checkout; with none, the worker says "skipped: no Studio checkout" and exits 3. `scripts/release/versions.sh` refreshes the harness's separate `Cargo.lock` with every raised version.
+- `tools/parity/` is the Studio parity harness, a Cargo package outside the workspace, because its tests read a Studio checkout that CI does not have. It is the `parity` row of `scripts/gate/_targets.sh`. The oracle uses Bash and Perl to relay native byte streams. The row is marked `worker`, so its test rung runs `scripts/test/parity.sh`, the worker `ctl parity` runs. `FASTGATE_PARITY_STUDIO` in `.env` names the checkout; with none, the worker says "skipped: no Studio checkout" and exits 3. `scripts/release/versions.sh` refreshes the harness's separate `Cargo.lock` with every raised version.
 - Exit 3 means "could not run" in the copied gate scripts, so a skipped check is never read as a pass. `scripts/test/test.sh` runs a `worker` row through its own worker and exits 3 when one could not run. `scripts/gate/all.sh` runs the rest of the ladder after a rung exits 3, keeps no receipt, and ends with exit 3. `scripts/release/merge.sh` lands nothing on exit 3 and says why.
 - `/docs/` is in `.gitignore`, because the tracker is not committed yet and its files would otherwise widen every changed-only gate run.
 
@@ -116,6 +117,7 @@ None: the product has no frontend.
 | Test reports | quick-xml 0.42.0, for the JUnit files runners write |
 | JSON Schemas | schemars 1.2.3, generated from the config types |
 | Test helpers | tempfile 3.27.0; regex 1.13.2, which checks the duration and name patterns against their checks; jsonschema 0.63.2, which checks sample documents against the committed schemas and the loader |
+| Studio parity reach | Run for harness changes, its offline Cargo path dependencies, the workspace manifest and lockfile, toolchain and schema. A proved workspace-version-only rewrite leaves parity out. Run parity when the dependency or version proof is unavailable. This avoids running the Studio oracle for changes outside its inputs. |
 | Test runner | cargo-nextest 0.9.152, from the `github:nextest-rs/nextest` mise backend |
 | Config | `.env` from `.env.template` |
 | Observed inputs | host strace 7.0 on Linux, used by `fast-gate audit` and recorded whole-command runs |
@@ -130,7 +132,7 @@ Additions to the stack list, with the reason: clap, because the binary needs an 
 
 `ctl --help` lists every verb, and `ctl <verb> --help` explains one. The list is not copied here, because a copy drifts from the router.
 
-Green means a `ctl gate` run passed that covered the whole change: a plain `ctl gate` while all of the work is uncommitted, and `ctl gate --delta <base>` once any of it is committed, where `<base>` is the commit the work started from. The gate runs lint, typecheck and test on the apps the changes reach, `check` always, and every rung on every app when shared tooling or a path with no owner rule changed. A Markdown file reaches only `check`. `scripts/gate/_changed.sh` holds the owner rules, and `scripts/gate/_targets.sh` holds the apps. `ctl merge` sets the version of each part in `VERSION_PARTS` whose paths the branch changed. Run `ctl gate --all` only when the selection itself is in doubt. One gate runs per user at a time, and a second one waits.
+Green means a `ctl gate` run passed that covered the whole change: a plain `ctl gate` while all of the work is uncommitted, and `ctl gate --delta <base>` once any of it is committed, where `<base>` is the commit the work started from. The gate runs lint, typecheck and test on the apps the changes reach, `check` always, and every rung on every app when shared tooling or a path with no owner rule changed. The owner rules name the documentation that reaches only `check`. `scripts/gate/_changed.sh` holds the owner rules, and `scripts/gate/_targets.sh` holds the apps. `ctl merge` sets the version of each part in `VERSION_PARTS` whose paths the branch changed. Run `ctl gate --all` only when the selection itself is in doubt. One gate runs per user at a time, and a second one waits.
 
 The TESTING section of `.env` sets the cores, the compiler jobs and the memory budget of every gate and test run. The RUST section sets the debug info of the dev and test builds `ctl` starts. Keep it empty, so a cargo you run yourself builds the same way. Leave `CARGO_INCREMENTAL` on, because a test build after a small edit then takes seconds instead of a minute. Never export one `CARGO_TARGET_DIR` for every checkout, because the checkouts then wait on one build lock and rebuild each other's crates.
 
