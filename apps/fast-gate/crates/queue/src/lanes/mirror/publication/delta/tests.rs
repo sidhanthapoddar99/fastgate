@@ -1,8 +1,12 @@
 use super::*;
 use crate::lanes::mirror::tests::fixture;
-use crate::lanes::{Snapshot, Source};
+use crate::lanes::{
+    CargoAnchor, CargoOutputRoot, CargoOutputRoots, RootIdentity, Snapshot, Source, SourceIntent,
+};
 use std::ffi::OsStr;
-use std::fs::File;
+use std::fs::{self, File, FileTimes};
+use std::os::fd::AsFd;
+use std::time::{Duration, Instant};
 
 const CAP: NonZeroU64 = NonZeroU64::new(64).unwrap();
 
@@ -19,6 +23,118 @@ fn file(path: &str, bytes: &'static [u8]) -> (PathBuf, Source<'static>) {
 fn eligible() -> CacheSourceUse {
     CacheSourceUse::Eligible {
         view_policy: [1; 32],
+    }
+}
+
+#[test]
+fn retained_cargo_anchors_fence_delta_and_full_capture() {
+    let (temp, lane, mut pins, mut owner) = fixture();
+    let parent = File::open(temp.path()).unwrap();
+    let root = temp.path().join("base");
+    let mut mirror = Mirror::create(lane, &parent, OsStr::new("base")).unwrap();
+    let a = pins.begin_write(owner.clone()).unwrap();
+    let old = Snapshot::new([file("change", b"A")]).unwrap();
+    mirror.prepare(&a, &old).unwrap();
+    let now = SystemTime::now();
+    let old_stamp = now - Duration::from_secs(10);
+    set_stamp(&root, old_stamp);
+    set_stamp(&root.join("change"), old_stamp);
+    let mut cache = mirror
+        .capture_cache_source(eligible(), &pins, (&a, &owner), CAP)
+        .unwrap()
+        .unwrap();
+    let intent = SourceIntent {
+        manifest: old.manifest().digest(),
+        policy: [1; 32],
+        logical_root: "/source".into(),
+    };
+    pins.expect_source(&a, &owner, intent.clone()).unwrap();
+    pins.bind_publication(&a, &owner, &intent, mirror.root_identity())
+        .unwrap();
+    pins.publish(&a, &owner, []).unwrap();
+
+    let target = timed_output(temp.path(), "target", now - Duration::from_secs(7));
+    let build_start = now - Duration::from_secs(3);
+    let build = timed_output(temp.path(), "build", build_start);
+    let output = || CargoOutputRoots::Split {
+        target: output_root(&target),
+        build: output_root(&build),
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let anchor = CargoAnchor::capture(&pins, &a, output(), deadline).unwrap();
+    assert!(anchor.verify_outputs(&output()).is_ok());
+    assert!(
+        anchor
+            .verify_outputs(&CargoOutputRoots::Together(output_root(&target)))
+            .is_err()
+    );
+    owner.seq += 1;
+    let b = pins.begin_warm_write(owner.clone(), anchor).unwrap();
+
+    let too_old = now - Duration::from_secs(5);
+    let base = cache.manifest_digest().unwrap();
+    let changes = || {
+        [(
+            "change".into(),
+            SourceChange::File {
+                bytes: b"B",
+                executable: false,
+            },
+        )]
+    };
+    for stamp in [too_old, build_start] {
+        let delta = SourceDelta::from_verified_changes(base, stamp, changes()).unwrap();
+        assert!(cache.advance(&pins, (&b, &owner), &delta, CAP).is_err());
+    }
+    assert_eq!(cache.manifest_digest().unwrap(), base);
+    let new = Snapshot::new([file("change", b"B")]).unwrap();
+    mirror.prepare(&b, &new).unwrap();
+    set_stamp(&root.join("change"), too_old);
+    assert!(mirror.verify_for_cargo(&pins, &b).is_err());
+    assert!(
+        mirror
+            .capture_cache_source(eligible(), &pins, (&b, &owner), CAP)
+            .is_err()
+    );
+    set_stamp(&root.join("change"), now);
+    assert!(mirror.verify_for_cargo(&pins, &b).is_ok());
+    assert!(
+        mirror
+            .capture_cache_source(eligible(), &pins, (&b, &owner), CAP)
+            .is_ok()
+    );
+    let fresh = SourceDelta::from_verified_changes(base, now, changes()).unwrap();
+    cache.advance(&pins, (&b, &owner), &fresh, CAP).unwrap();
+    assert_eq!(cache.manifest_digest().unwrap(), new.manifest().digest());
+
+    pins.discard_writer(&b, &owner).unwrap();
+    assert_eq!(
+        CargoAnchor::capture(&pins, &b, output(), deadline).err(),
+        Some(Errno::BUSY)
+    );
+}
+
+fn set_stamp(path: &Path, stamp: SystemTime) {
+    File::open(path)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(stamp))
+        .unwrap();
+}
+
+fn timed_output(parent: &Path, name: &str, stamp: SystemTime) -> File {
+    let output = parent.join(name);
+    let unit = output.join("debug/.fingerprint/fixture-unit");
+    fs::create_dir_all(&unit).unwrap();
+    let invoked = unit.join("invoked.timestamp");
+    File::create(&invoked).unwrap();
+    set_stamp(&invoked, stamp);
+    File::open(output).unwrap()
+}
+
+fn output_root(dir: &File) -> CargoOutputRoot<'_> {
+    CargoOutputRoot {
+        dir: dir.as_fd(),
+        identity: RootIdentity::read(dir).unwrap(),
     }
 }
 

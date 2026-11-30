@@ -3,6 +3,7 @@ use rustix::fs::{self, AtFlags, Mode, OFlags, RenameFlags, ResolveFlags, StatxFl
 use rustix::io::{Errno, Result};
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(super) const WITHIN: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_MAGICLINKS)
@@ -27,6 +28,14 @@ pub(super) fn entry(parent: impl AsFd, name: &OsStr) -> Result<OwnedFd> {
         Mode::empty(),
         WITHIN,
     )
+}
+
+pub(super) fn mtime(stat: &fs::Stat) -> Result<SystemTime> {
+    let seconds = u64::try_from(stat.st_mtime).map_err(|_| Errno::INVAL)?;
+    let nanos = u32::try_from(stat.st_mtime_nsec).map_err(|_| Errno::INVAL)?;
+    UNIX_EPOCH
+        .checked_add(Duration::new(seconds, nanos))
+        .ok_or(Errno::OVERFLOW)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

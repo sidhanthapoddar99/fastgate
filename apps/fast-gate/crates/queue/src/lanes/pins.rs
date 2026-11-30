@@ -1,5 +1,6 @@
-use super::{LaneId, RootIdentity};
+use super::{CargoAnchor, LaneId, RootIdentity};
 use crate::model::{Registration, RunId};
+use rustix::io::Errno;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -79,6 +80,7 @@ pub struct LanePins {
     generation: Generation,
     state: State,
     source: Option<SourceBinding>,
+    warm: Option<CargoAnchor>,
 }
 
 impl LanePins {
@@ -92,11 +94,12 @@ impl LanePins {
             },
             state: State::Vacant,
             source: None,
+            warm: None,
         }
     }
 
-    /// Select a generation under an authorized writer grant. The source and output changes
-    /// still need the coordinator's durable mutation intent.
+    /// Select a generation with fresh outputs under an authorized writer grant. Preserving a
+    /// source archive is independent from permission to reuse any existing Cargo outputs.
     pub fn begin_write(&mut self, writer: Registration) -> Result<Generation, PinError> {
         match &self.state {
             State::Vacant => {}
@@ -110,7 +113,46 @@ impl LanePins {
             .ok_or(PinError::Exhausted)?;
         self.state = State::Writing(writer);
         self.source = None;
+        self.warm = None;
         Ok(self.generation.clone())
+    }
+
+    /// Select warm output reuse only from an anchor of the exact previous clean generation.
+    pub fn begin_warm_write(
+        &mut self,
+        writer: Registration,
+        anchor: CargoAnchor,
+    ) -> Result<Generation, PinError> {
+        let current = self
+            .retired_source_manifest(&anchor.generation)
+            .map_err(|_| PinError::Stale)?;
+        if current != anchor.manifest {
+            return Err(PinError::Stale);
+        }
+        let next = self.begin_write(writer)?;
+        self.warm = Some(anchor);
+        Ok(next)
+    }
+
+    pub(super) fn retired_source_manifest(
+        &self,
+        generation: &Generation,
+    ) -> rustix::io::Result<[u8; 32]> {
+        if self.generation != *generation {
+            return Err(Errno::STALE);
+        }
+        if !matches!(&self.state, State::Published(readers) if readers.is_empty()) {
+            return Err(Errno::BUSY);
+        }
+        self.source
+            .as_ref()
+            .and_then(|binding| binding.provider.map(|_| binding.expected.manifest))
+            .ok_or(Errno::STALE)
+    }
+
+    pub fn cargo_reuse(&self, generation: &Generation) -> Result<Option<&CargoAnchor>, PinError> {
+        self.check_generation(generation)?;
+        Ok(self.warm.as_ref())
     }
 
     /// Install the source identity from the exact authorized mutation intent once.
@@ -301,6 +343,7 @@ impl LanePins {
         }
         self.state = State::Vacant;
         self.source = None;
+        self.warm = None;
         Ok(())
     }
 

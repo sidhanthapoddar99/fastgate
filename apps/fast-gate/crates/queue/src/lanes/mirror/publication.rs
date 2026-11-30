@@ -49,8 +49,24 @@ impl Mirror {
         if !pins.can_publish_source(generation, registration) {
             return Err(Errno::STALE.into());
         }
-        let source = self.freeze_source(generation, frozen_bytes)?;
+        let source = self.freeze_for_cargo(pins, generation, frozen_bytes)?;
         PublishedSource::mount_expected(source, pins, owner, mount_parent, logical_root, policy)
+    }
+
+    fn freeze_for_cargo(
+        &self,
+        pins: &LanePins,
+        generation: &Generation,
+        frozen_bytes: NonZeroU64,
+    ) -> io::Result<Arc<SourceTree>> {
+        let tree = self.freeze_source(generation, frozen_bytes)?;
+        let Contents::Prepared(_, manifest, _) = &self.contents else {
+            return Err(Errno::STALE.into());
+        };
+        self.verify_freshness(pins, generation, manifest, |path| {
+            tree.regular_mtime(path).ok_or(Errno::STALE)
+        })?;
+        Ok(tree)
     }
 
     fn freeze_source(

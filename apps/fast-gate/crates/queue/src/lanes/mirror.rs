@@ -2,6 +2,7 @@
 
 mod digest;
 mod eviction;
+mod freshness;
 mod manifest;
 mod publication;
 mod tree;
@@ -31,6 +32,7 @@ pub struct Mirror {
     lane: LaneId,
     root: OwnedRoot,
     contents: Contents,
+    previous: Option<(Generation, MirrorManifest)>,
 }
 
 impl Mirror {
@@ -40,6 +42,7 @@ impl Mirror {
             lane,
             root: OwnedRoot::create(parent, name)?,
             contents: Contents::Empty,
+            previous: None,
         })
     }
 
@@ -57,11 +60,12 @@ impl Mirror {
         {
             return Err(Errno::STALE);
         }
-        let (old, mut inventory) = match std::mem::replace(&mut self.contents, Contents::Invalid) {
-            Contents::Empty => (MirrorManifest::empty(), tree::Inventory::new()),
-            Contents::Prepared(_, old, inventory) => (old, inventory),
-            Contents::Invalid => return Err(Errno::STALE),
-        };
+        let (previous, old, mut inventory) =
+            match std::mem::replace(&mut self.contents, Contents::Invalid) {
+                Contents::Empty => (None, MirrorManifest::empty(), tree::Inventory::new()),
+                Contents::Prepared(previous, old, inventory) => (Some(previous), old, inventory),
+                Contents::Invalid => return Err(Errno::STALE),
+            };
         self.root.verify_name()?;
         tree::verify(&self.root.fd, &old, &inventory)?;
         tree::reconcile(&self.root.fd, &old, snapshot, &mut inventory)?;
@@ -69,6 +73,7 @@ impl Mirror {
         self.root.verify_name()?;
         self.contents =
             Contents::Prepared(generation.clone(), snapshot.manifest().clone(), inventory);
+        self.previous = previous.map(|generation| (generation, old));
         Ok(())
     }
 

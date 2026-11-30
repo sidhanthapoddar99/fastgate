@@ -1,9 +1,11 @@
 //! Build lane primitives for the machine coordinator.
 
+mod cargo;
 mod fs;
 mod mirror;
 mod pins;
 
+pub use cargo::{CargoAnchor, CargoOutputRoot, CargoOutputRoots};
 pub use fs::RootIdentity;
 pub use mirror::{
     CacheSourceUse, CachedSource, EnteredSource, Mirror, MirrorManifest, PublishedSource, Snapshot,

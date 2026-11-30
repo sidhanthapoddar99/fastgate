@@ -1,13 +1,13 @@
 use super::super::manifest::{Entry, MirrorManifest};
 use super::super::tree::Inventory;
-use crate::lanes::fs::{RootIdentity, WITHIN, entry, parent};
+use crate::lanes::fs::{RootIdentity, WITHIN, entry, mtime, parent};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, FileType, MemfdFlags, Mode, OFlags, SealFlags};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 pub(super) struct FrozenFile {
     pub offset: u64,
@@ -50,7 +50,7 @@ impl FrozenTree {
             path: PathBuf::new(),
             data: Data::Directory,
             mode: (root_stat.st_mode & 0o777) as u16,
-            mtime: timestamp(&root_stat)?,
+            mtime: mtime(&root_stat)?,
         });
         let mut offset = 0u64;
         for (path, description) in &manifest.entries {
@@ -90,7 +90,7 @@ impl FrozenTree {
                 path: path.clone(),
                 data,
                 mode: (stat.st_mode & 0o777) as u16,
-                mtime: timestamp(&stat)?,
+                mtime: mtime(&stat)?,
             });
         }
         fs::fcntl_add_seals(
@@ -122,7 +122,7 @@ fn copy_file(
         || stat.st_nlink != 1
         || stat.st_size != before.st_size
         || stat.st_mode != before.st_mode
-        || timestamp(&stat)? != timestamp(before)?
+        || mtime(&stat)? != mtime(before)?
     {
         return Err(rustix::io::Errno::STALE.into());
     }
@@ -145,12 +145,4 @@ fn copy_file(
         return Err(rustix::io::Errno::STALE.into());
     }
     Ok(size)
-}
-
-fn timestamp(stat: &fs::Stat) -> io::Result<SystemTime> {
-    let seconds = u64::try_from(stat.st_mtime).map_err(|_| rustix::io::Errno::INVAL)?;
-    let nanos = u32::try_from(stat.st_mtime_nsec).map_err(|_| rustix::io::Errno::INVAL)?;
-    UNIX_EPOCH
-        .checked_add(Duration::new(seconds, nanos))
-        .ok_or_else(|| rustix::io::Errno::INVAL.into())
 }

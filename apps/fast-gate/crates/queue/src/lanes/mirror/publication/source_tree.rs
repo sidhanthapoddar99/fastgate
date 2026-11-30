@@ -99,6 +99,11 @@ impl SourceTree {
         self.paths.keys().skip(1).map(PathBuf::as_path)
     }
 
+    pub fn regular_mtime(&self, path: &Path) -> Option<SystemTime> {
+        let node = self.node(*self.paths.get(path)?)?;
+        matches!(node.data, Stored::File(_)).then_some(node.attr.mtime)
+    }
+
     pub fn digest(&self) -> [u8; 32] {
         self.digest.digest()
     }

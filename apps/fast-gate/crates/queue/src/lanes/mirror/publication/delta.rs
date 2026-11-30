@@ -78,7 +78,7 @@ impl Mirror {
         if !pins.can_publish_source(generation, registration) {
             return Err(Errno::STALE.into());
         }
-        let tree = self.freeze_source(generation, frozen_bytes)?;
+        let tree = self.freeze_for_cargo(pins, generation, frozen_bytes)?;
         Ok(Some(CachedSource {
             generation: generation.clone(),
             tree: Some(tree),
@@ -142,6 +142,9 @@ impl CachedSource {
             return Err(Errno::STALE.into());
         }
         let tree = Arc::get_mut(self.tree.as_mut().ok_or(Errno::STALE)?).ok_or(Errno::BUSY)?;
+        if let Some(anchor) = pins.cargo_reuse(generation).map_err(|_| Errno::STALE)? {
+            delta.check_warm_changes(anchor, &self.generation, tree)?;
+        }
         if tree.links || !tree.valid_stamp(delta.stamp) {
             return Err(Errno::OPNOTSUPP.into());
         }
@@ -159,6 +162,26 @@ impl CachedSource {
 }
 
 impl<'a> SourceDelta<'a> {
+    fn check_warm_changes(
+        &self,
+        anchor: &crate::lanes::CargoAnchor,
+        prior: &Generation,
+        tree: &SourceTree,
+    ) -> io::Result<()> {
+        if &anchor.generation != prior
+            || anchor.manifest != self.base_manifest
+            || self.stamp <= anchor.newest
+        {
+            return Err(Errno::STALE.into());
+        }
+        for (path, change) in &self.changes {
+            if !matches!(change, SourceChange::File { .. }) || tree.regular_mtime(path).is_none() {
+                return Err(Errno::OPNOTSUPP.into());
+            }
+        }
+        Ok(())
+    }
+
     fn files(&self) -> impl Iterator<Item = (&Path, &'a [u8], bool)> {
         self.changes
             .iter()
