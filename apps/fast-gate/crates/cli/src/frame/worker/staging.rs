@@ -7,7 +7,7 @@ use fast_gate_queue::Lease;
 use fast_gate_queue::jobs::output::{GenerationId, OutputRole, OutputView};
 use fast_gate_run::session::{PrepareMode, Staging};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, path::PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "snake_case", deny_unknown_fields)]
@@ -22,7 +22,7 @@ pub enum Assignment {
     },
     Read {
         generation: GenerationId,
-        completed: BTreeSet<String>,
+        completed: Vec<String>,
     },
 }
 

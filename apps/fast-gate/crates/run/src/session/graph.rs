@@ -150,35 +150,45 @@ impl<H: Eq> Graph<H> {
         })
     }
 
-    /// Group the selected serial prepares into the sole producer of a shared generation.
-    pub fn group_prepares(&mut self) -> Result<(), EventError> {
-        if self
-            .jobs
-            .values()
-            .any(|node| !matches!(node.phase, Phase::Pending))
-            || self.jobs.contains_key(&JobId::Prepare)
-            || !self.jobs.keys().any(|id| matches!(id, JobId::Step(_)))
+    /// Replace prepare steps with the producer of each leaf's exact generation.
+    pub fn group_prepares(
+        &mut self,
+        groups: &BTreeMap<JobId, BTreeSet<JobId>>,
+    ) -> Result<(), EventError> {
+        let mut assigned = BTreeMap::new();
+        for (producer, readers) in groups {
+            if !matches!(producer, JobId::Prepare(_)) || readers.is_empty() {
+                return Err(EventError::UnexpectedEvent);
+            }
+            for reader in readers {
+                if assigned.insert(reader, producer).is_some() {
+                    return Err(EventError::UnexpectedEvent);
+                }
+            }
+        }
+        if self.jobs.iter().any(|(id, node)| {
+            !matches!(node.phase, Phase::Pending)
+                || matches!(id, JobId::Prepare(_))
+                || node.needs.is_empty() == assigned.contains_key(id)
+        }) || assigned.keys().any(|id| !self.jobs.contains_key(*id))
         {
             return Err(EventError::UnexpectedEvent);
         }
-        let first_prepare = self
-            .order
-            .iter()
-            .position(|id| matches!(id, JobId::Step(_)))
-            .expect("preparation has a node");
         self.order.retain(|id| !matches!(id, JobId::Step(_)));
-        self.order.insert(first_prepare, JobId::Prepare);
         self.jobs.retain(|id, _| !matches!(id, JobId::Step(_)));
-        for node in self.jobs.values_mut().filter(|node| !node.needs.is_empty()) {
-            node.needs = [JobId::Prepare].into();
+        for (reader, producer) in assigned {
+            self.jobs.get_mut(reader).expect("a selected reader").needs = [producer.clone()].into();
         }
-        self.jobs.insert(
-            JobId::Prepare,
-            Node {
-                needs: BTreeSet::new(),
-                phase: Phase::Pending,
-            },
-        );
+        self.order.splice(0..0, groups.keys().cloned());
+        for producer in groups.keys() {
+            self.jobs.insert(
+                producer.clone(),
+                Node {
+                    needs: BTreeSet::new(),
+                    phase: Phase::Pending,
+                },
+            );
+        }
         Ok(())
     }
 
@@ -188,7 +198,7 @@ impl<H: Eq> Graph<H> {
 
     /// Leave each leaf's prepare commands to its own worker.
     pub fn prepare_in_leaves(&mut self) -> Result<(), EventError> {
-        if self.jobs.contains_key(&JobId::Prepare)
+        if self.jobs.keys().any(|id| matches!(id, JobId::Prepare(_)))
             || self
                 .jobs
                 .values()

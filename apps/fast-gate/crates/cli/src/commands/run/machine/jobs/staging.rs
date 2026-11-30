@@ -1,4 +1,4 @@
-//! The existing first-use order and selected readers of one shared staging directory.
+//! An exact, ordered prepare recipe and the readers of its output generation.
 
 mod capture;
 pub(super) mod proof;
@@ -8,7 +8,7 @@ use super::{Driver, Failure, Leaf, Prepared, Work, fault, output_fault};
 use crate::frame::emit::{JOB_REPORT_LIMIT, JobPacket};
 use crate::frame::worker::StagingJob;
 use fast_gate_config::PrepareOutput;
-use fast_gate_config::{Config, JobId, RunKind};
+use fast_gate_config::{Config, JobId};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::history::MeasuredRun;
 use fast_gate_queue::jobs::lifecycle::Verdict;
@@ -45,7 +45,7 @@ pub(super) fn plan_digest(work: &Work<'_>, parent: &str, selected: &[String]) ->
     super::digest(
         work,
         &(
-            1u8,
+            2u8,
             &output.root,
             output.bytes,
             &output.producer_private,
@@ -61,65 +61,6 @@ pub(super) struct Plan {
     pub(super) readers: BTreeSet<JobId>,
 }
 
-impl Plan {
-    pub(super) fn select<H: Eq>(work: &Work<'_>, graph: &Graph<H>) -> Option<Self> {
-        Self::from_selection(&work.loaded.config, &work.picked.targets, graph.nodes())
-    }
-
-    fn from_selection<'a>(
-        config: &Config,
-        targets: &[String],
-        nodes: impl Iterator<Item = &'a JobId>,
-    ) -> Option<Self> {
-        let selected: BTreeSet<_> = nodes
-            .filter(|id| !matches!(id, JobId::Step(_) | JobId::Prepare))
-            .collect();
-        let mut plan = Self {
-            steps: Vec::new(),
-            readers: BTreeSet::new(),
-        };
-        let mut seen = BTreeSet::new();
-        for parent in targets {
-            let run = &config.runs[parent];
-            match &run.kind {
-                RunKind::Parts(parts) => {
-                    for name in parts {
-                        let id = JobId::Part {
-                            parent: parent.clone(),
-                            name: name.clone(),
-                        };
-                        if selected.contains(&id) {
-                            let needs = run.needs.iter().chain(&config.runs[name].needs);
-                            insert(&mut plan, &mut seen, id, needs);
-                        }
-                    }
-                }
-                _ => {
-                    let id = JobId::Target(parent.clone());
-                    if selected.contains(&id) {
-                        insert(&mut plan, &mut seen, id, run.needs.iter());
-                    }
-                }
-            }
-        }
-        (!plan.steps.is_empty()).then_some(plan)
-    }
-}
-
-fn insert<'a>(
-    plan: &mut Plan,
-    seen: &mut BTreeSet<&'a str>,
-    id: JobId,
-    needs: impl Iterator<Item = &'a String>,
-) {
-    let mut first = needs.peekable();
-    if first.peek().is_some() {
-        plan.readers.insert(id);
-    }
-    plan.steps
-        .extend(first.filter(|step| seen.insert(step)).cloned());
-}
-
 pub(super) struct Candidate<'a> {
     pub target: &'a str,
     pub plan: Plan,
@@ -127,41 +68,53 @@ pub(super) struct Candidate<'a> {
 }
 
 impl<'a> Candidate<'a> {
-    pub fn new(config: &'a Config, plan: Plan) -> Result<Self, String> {
-        let mut contract = None;
-        for reader in &plan.readers {
-            let name = match reader {
-                JobId::Target(name) | JobId::Part { parent: name, .. } => name,
-                _ => unreachable!("only test leaves read a prepare output"),
+    pub fn select<H: Eq>(config: &'a Config, graph: &Graph<H>) -> Result<Vec<Self>, String> {
+        let mut candidates: Vec<Self> = Vec::new();
+        for id in graph.nodes() {
+            let parent = match id {
+                JobId::Target(parent) | JobId::Part { parent, .. } => parent,
+                JobId::Step(_) | JobId::Prepare(_) => continue,
             };
-            let (target, run) = config.runs.get_key_value(name).expect("a selected target");
+            let (target, run) = config
+                .runs
+                .get_key_value(parent)
+                .expect("a selected target");
+            let leaf = config
+                .graph
+                .leaves(parent)
+                .and_then(|leaves| leaves.iter().find(|leaf| leaf.id == *id))
+                .expect("a selected leaf");
+            if leaf.prepares.is_empty() {
+                continue;
+            }
             let output = run.prepare_output.as_ref().ok_or_else(|| {
                 format!(
                     "serial execution preserves the shared preparation for {}; target `{target}` has no prepare-output contract",
-                    plan.steps.join(", ")
+                    leaf.prepares.join(", ")
                 )
             })?;
-            if let Some((first, expected)) = contract {
-                if output != expected {
-                    return Err(format!(
-                        "serial execution preserves the different prepare-output contracts for `{first}` and `{target}`"
-                    ));
-                }
+            if let Some(candidate) = candidates.iter_mut().find(|candidate| {
+                candidate.output == output && candidate.plan.steps == leaf.prepares
+            }) {
+                candidate.plan.readers.insert(id.clone());
             } else {
-                contract = Some((target.as_str(), output));
+                candidates.push(Self {
+                    target,
+                    plan: Plan {
+                        steps: leaf.prepares.clone(),
+                        readers: [id.clone()].into(),
+                    },
+                    output,
+                });
             }
         }
-        let (target, output) = contract.expect("preparation has a selected reader");
-        Ok(Self {
-            target,
-            plan,
-            output,
-        })
+        Ok(candidates)
     }
 }
 
 pub(super) struct Group {
     pub target: String,
+    pub id: JobId,
     generation: GenerationId,
     plan: Plan,
     readers: BTreeSet<RunId>,
@@ -206,6 +159,7 @@ impl Group {
 
     pub fn new(
         invocation: &Registration,
+        id: JobId,
         candidate: Candidate<'_>,
         mode: PrepareMode,
         ids: &BTreeMap<JobId, RunId>,
@@ -217,7 +171,8 @@ impl Group {
         } = candidate;
         Self {
             target: target.into(),
-            generation: GenerationId::planned(invocation.clone(), ids[&JobId::Prepare].clone()),
+            generation: GenerationId::planned(invocation.clone(), ids[&id].clone()),
+            id,
             readers: plan.readers.iter().map(|id| ids[id].clone()).collect(),
             plan,
             output: output.clone(),
@@ -226,8 +181,12 @@ impl Group {
         }
     }
 
+    pub fn owns(&self, id: &JobId) -> bool {
+        self.id == *id || self.plan.readers.contains(id)
+    }
+
     pub fn assignment(&self, id: &JobId) -> Option<Box<StagingJob>> {
-        let assignment = if *id == JobId::Prepare {
+        let assignment = if *id == self.id {
             StagingJob::Produce {
                 generation: self.generation.clone(),
                 steps: self.plan.steps.clone(),
@@ -239,7 +198,7 @@ impl Group {
         } else if self.plan.readers.contains(id) {
             StagingJob::Read {
                 generation: self.generation.clone(),
-                completed: self.plan.steps.iter().cloned().collect(),
+                completed: self.plan.steps.clone(),
             }
         } else {
             return None;
@@ -247,14 +206,20 @@ impl Group {
         Some(Box::new(assignment))
     }
 
+    pub fn reader_room(
+        &self,
+        plans: &BTreeMap<JobId, (Request, Prepared)>,
+    ) -> Result<ReaderRoom, Failure> {
+        ReaderRoom::for_asks(self.plan.readers.iter().map(|id| &plans[id].0.ask)).map_err(fault)
+    }
+
     pub fn declare(
         &self,
         driver: &Driver<'_, '_>,
-        plans: &mut BTreeMap<JobId, (Request, Prepared)>,
+        plans: &BTreeMap<JobId, (Request, Prepared)>,
     ) -> Result<(), Failure> {
-        let reads = self.plan.readers.iter().map(|id| &plans[id].0.ask);
-        let reader = ReaderRoom::for_asks(reads).map_err(fault)?;
-        let (request, prepared) = &plans[&JobId::Prepare];
+        let reader = self.reader_room(plans)?;
+        let (request, prepared) = &plans[&self.id];
         let cold = self.output.bytes;
         let (bytes, provider_ram) = match self.mode {
             PrepareMode::Run => prepared.history.as_ref(),
@@ -283,7 +248,7 @@ impl Group {
 
     pub fn uses(&self, id: &JobId) -> JobOutputs<'_> {
         JobOutputs {
-            produces: (*id == JobId::Prepare).then_some(&self.generation),
+            produces: (*id == self.id).then_some(&self.generation),
             reads: if self.plan.readers.contains(id) {
                 std::slice::from_ref(&self.generation)
             } else {
@@ -293,7 +258,7 @@ impl Group {
     }
 
     pub fn writer(&self, id: &JobId) -> Option<WriterPlan> {
-        (*id == JobId::Prepare).then(|| WriterPlan {
+        (*id == self.id).then(|| WriterPlan {
             generation: self.generation.clone(),
             steps: self.plan.steps.clone(),
             readers: self.readers.clone(),
@@ -574,6 +539,7 @@ mod tests {
 runner = 'parts'
 parts = ['second', 'first']
 needs = ['shared']
+prepare-output = { root = 'generated', bytes = 4194304 }
 [target.first]
 runner = 'command'
 selection = 'opt-in'
@@ -599,13 +565,18 @@ command = ['true']
                 .config;
         let targets = ["bundle".to_owned()];
         let whole = Graph::<()>::select(&config.graph, &targets, None, true).unwrap();
-        let plan = Plan::from_selection(&config, &targets, whole.nodes()).unwrap();
-        assert_eq!(plan.steps, ["shared", "b", "a"]);
-        assert_eq!(plan.readers.len(), 2);
+        let candidates = Candidate::select(&config, &whole).unwrap();
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].plan.steps, ["shared", "b"]);
+        assert_eq!(candidates[1].plan.steps, ["shared", "a"]);
+        assert_eq!(candidates[0].plan.readers.len(), 1);
+        assert_eq!(candidates[1].plan.readers.len(), 1);
 
         let filter = Filter::Case(CaseId("first::first".into()));
         let one = Graph::<()>::select(&config.graph, &targets, Some(&filter), true).unwrap();
-        let plan = Plan::from_selection(&config, &targets, one.nodes()).unwrap();
+        let mut candidates = Candidate::select(&config, &one).unwrap();
+        assert_eq!(candidates.len(), 1);
+        let plan = candidates.remove(0).plan;
         assert_eq!(plan.steps, ["shared", "a"]);
         assert_eq!(
             plan.readers.into_iter().collect::<Vec<_>>(),

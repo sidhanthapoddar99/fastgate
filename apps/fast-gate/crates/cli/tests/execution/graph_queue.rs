@@ -2133,7 +2133,7 @@ test "$(wc -c < "$FASTGATE_RUN_DIR/studio/large")" = "$bytes"
 
 #[test]
 #[ignore = "requires guarded strace, unprivileged FUSE and local queue disk"]
-fn the_cli_shares_one_prepare_across_top_level_targets() {
+fn the_cli_shares_only_identical_ordered_prepares() {
     let parent = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let mut sample = common::Sample::new();
@@ -2146,66 +2146,71 @@ fn the_cli_shares_one_prepare_across_top_level_targets() {
 [share]
 cpu = "3"
 
-[step.shared]
-command = ["sh", "-ec", '''
-echo shared-prepare-fixture
-mkdir -p "$FASTGATE_RUN_DIR/studio"
-printf ready > "$FASTGATE_RUN_DIR/studio/shared"
-''']
+[step.first]
+command = ["sh", "-ec", 'mkdir -p "$FASTGATE_RUN_DIR/studio"; printf first > "$FASTGATE_RUN_DIR/studio/value"']
 
-[step.extra]
-command = ["sh", "-ec", 'test -f "$FASTGATE_RUN_DIR/studio/shared"; touch "$FASTGATE_RUN_DIR/studio/extra"']
+[step.second]
+command = ["sh", "-ec", 'mkdir -p "$FASTGATE_RUN_DIR/studio"; printf second > "$FASTGATE_RUN_DIR/studio/value"']
 
-[target.first]
+[target.forward]
 runner = "command"
-needs = ["shared"]
+needs = ["first", "second"]
 prepare-output = { root = "studio", bytes = 4194304 }
-command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test "$(cat "$FASTGATE_RUN_DIR/studio/shared")" = ready']
+command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test "$(cat "$FASTGATE_RUN_DIR/studio/value")" = second']
 
-[target.second]
+[target.same]
 runner = "command"
-needs = ["shared", "extra"]
+needs = ["first", "second"]
 prepare-output = { root = "studio", bytes = 4194304 }
-command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test -e "$FASTGATE_RUN_DIR/studio/extra"']
+command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test "$(cat "$FASTGATE_RUN_DIR/studio/value")" = second']
+
+[target.reverse]
+runner = "command"
+needs = ["second", "first"]
+prepare-output = { root = "studio", bytes = 4194304 }
+command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test "$(cat "$FASTGATE_RUN_DIR/studio/value")" = first']
 "#,
     )
     .unwrap();
     let (proof, code) = stage_command(
         &sample,
         disk.path(),
-        &["audit", "first", "--prepare"],
+        &["audit", "forward", "--prepare"],
         false,
     );
     assert_eq!(code, 0, "{proof}");
-    let (serial, code) = stage_command(&sample, disk.path(), &["run", "first", "second"], false);
+    let (serial, code) = stage_command(&sample, disk.path(), &["run", "forward", "reverse"], false);
     assert_eq!(code, 1, "{serial}");
     assert!(
         serial["diagnostics"]
             .to_string()
-            .contains("audit first second --prepare"),
+            .contains("audit forward reverse --prepare"),
         "{serial}"
     );
     let (proof, code) = stage_command(
         &sample,
         disk.path(),
-        &["audit", "first", "second", "--prepare"],
+        &["audit", "forward", "same", "reverse", "--prepare"],
         false,
     );
     assert_eq!(code, 0, "{proof}");
-    let (doc, code) = stage_command(&sample, disk.path(), &["run", "first", "second"], false);
-    assert_eq!(code, 0, "{doc}");
-    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
-    assert_eq!(doc["steps"].as_array().unwrap().len(), 2, "{doc}");
-    assert_eq!(doc["steps"][0]["name"], "shared", "{doc}");
-    assert_eq!(doc["steps"][1]["name"], "extra", "{doc}");
-    let log = doc["steps"][0]["log"].as_str().unwrap();
-    let log = std::fs::read_to_string(log).unwrap();
-    assert_eq!(
-        log.lines()
-            .filter(|line| *line == "shared-prepare-fixture")
-            .count(),
-        1
+    let (doc, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["run", "forward", "same", "reverse"],
+        false,
     );
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+    let steps = doc["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 4, "{doc}");
+    let mut logs = steps
+        .iter()
+        .map(|step| step["log"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    logs.sort_unstable();
+    logs.dedup();
+    assert_eq!(logs.len(), 4, "{doc}");
     assert!(output_backing_empty(disk.path()));
 }
 

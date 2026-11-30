@@ -64,7 +64,7 @@ fn workload(work: &Work<'_>, name: &str, plan: &TargetJob) -> Option<String> {
 
 pub(super) struct Selection<'a> {
     graph: Graph<Registration>,
-    prepare: Option<Preparation<'a>>,
+    prepare: Vec<Preparation<'a>>,
 }
 
 enum Preparation<'a> {
@@ -80,12 +80,12 @@ pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a
     if has_external(config, selected, &graph) {
         return Err("serial execution preserves the shared external resources".into());
     }
-    let prepare = staging::Plan::select(work, &graph)
-        .map(|plan| {
-            if let Some(reason) = shared_step_write(config, &plan) {
+    let prepare = staging::Candidate::select(config, &graph)?
+        .into_iter()
+        .map(|candidate| {
+            if let Some(reason) = shared_step_write(config, &candidate.plan) {
                 return Err(reason);
             }
-            let candidate = staging::Candidate::new(config, plan)?;
             if work.prepare_audit {
                 let proof =
                     staging::proof::Audit::begin(home, work, &candidate).map_err(|failure| {
@@ -106,7 +106,7 @@ pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a
             })?;
             Ok(Preparation::Shared(candidate, proof))
         })
-        .transpose()?;
+        .collect::<Result<_, _>>()?;
     Ok(Selection { graph, prepare })
 }
 
@@ -123,7 +123,7 @@ pub(super) fn local_prepares(work: &Work<'_>) -> Result<Selection<'static>, Fail
         .map_err(|_| fault("the selection could not prepare locally"))?;
     Ok(Selection {
         graph,
-        prepare: None,
+        prepare: Vec::new(),
     })
 }
 
@@ -161,7 +161,7 @@ fn has_external(
         .iter()
         .chain(graph.nodes().filter_map(|id| match id {
             JobId::Part { name, .. } | JobId::Target(name) => Some(name),
-            JobId::Step(_) | JobId::Prepare => None,
+            JobId::Step(_) | JobId::Prepare(_) => None,
         }))
         .any(|name| {
             config
@@ -193,7 +193,7 @@ pub(super) fn dispatch(
 ) -> Result<Dispatch, Failure> {
     let interrupt = Interrupt::catch().map_err(output_fault)?;
     let ledger = queue.store.activate_jobs()?;
-    let ledger = if selection.prepare.is_some() {
+    let ledger = if !selection.prepare.is_empty() {
         ledger.activate_outputs()?
     } else if queue.child_memory_budget().is_none() {
         ledger.outputs_for_outer_run()?
@@ -267,7 +267,8 @@ pub(super) fn dispatch(
     let waits = handoff_waits
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    super::with_handoff_waits(ctx, settled, waits).map(|outcome| Dispatch::Finished(Box::new(outcome)))
+    super::with_handoff_waits(ctx, settled, waits)
+        .map(|outcome| Dispatch::Finished(Box::new(outcome)))
 }
 
 pub(super) enum Dispatch {
@@ -331,7 +332,7 @@ impl Driver<'_, '_> {
                 .map(Delivery::Complete);
         }
         if let [target] = targets.as_slice()
-            && selection.prepare.is_none()
+            && selection.prepare.is_empty()
             && self.parts(target).is_none()
         {
             let leaf = self.leaf(
@@ -600,9 +601,12 @@ impl Driver<'_, '_> {
         })?;
         let receipt = retired.finished();
         if let Some(mut wait) = receipt.handoff_wait.clone() {
-            let redactor = fast_gate_run::session::run_redactor(&self.work.loaded.config, self.work.filter);
+            let redactor =
+                fast_gate_run::session::run_redactor(&self.work.loaded.config, self.work.filter);
             wait.reason = redactor.apply(&wait.reason);
-            self.handoff_waits.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            self.handoff_waits
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(prepared.run.clone(), wait);
         }
         if matches!(receipt.ended, Ended::Retired(_)) {

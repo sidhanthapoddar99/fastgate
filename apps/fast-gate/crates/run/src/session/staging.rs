@@ -36,7 +36,7 @@ pub enum Staging<'a> {
         path: &'a Path,
         lookup: &'a str,
         binding: &'a QueryBinding,
-        completed: &'a BTreeSet<String>,
+        completed: &'a [String],
     },
 }
 
@@ -185,7 +185,7 @@ fn verify_reader(
     config: &Config,
     targets: &[String],
     part: Option<&String>,
-    completed: &BTreeSet<String>,
+    completed: &[String],
 ) -> bool {
     let [parent] = targets else {
         return false;
@@ -198,14 +198,9 @@ fn verify_reader(
         None => JobId::Target(parent.clone()),
     };
     config.graph.leaves(parent).is_some_and(|leaves| {
-        leaves.iter().any(|leaf| {
-            leaf.id == id
-                && !leaf.needs.is_empty()
-                && leaf.needs.iter().all(|job| match job {
-                    JobId::Step(name) => completed.contains(name),
-                    _ => false,
-                })
-        })
+        leaves
+            .iter()
+            .any(|leaf| leaf.id == id && !leaf.prepares.is_empty() && leaf.prepares == completed)
     })
 }
 
@@ -258,13 +253,15 @@ command = ['true']
         let targets = ["bundle".to_owned()];
         let part = "part".to_owned();
         for completion in [
-            BTreeSet::new(),
-            ["shared".into()].into(),
-            ["local".into()].into(),
+            vec![],
+            vec!["shared".into()],
+            vec!["local".into()],
+            vec!["local".into(), "shared".into()],
+            vec!["shared".into(), "local".into(), "another".into()],
         ] {
             assert!(!verify_reader(&config, &targets, Some(&part), &completion));
         }
-        let complete = ["shared".into(), "local".into()].into();
+        let complete = ["shared".into(), "local".into()];
         assert!(verify_reader(&config, &targets, Some(&part), &complete));
         assert!(!verify_reader(&config, &targets, None, &complete));
     }
