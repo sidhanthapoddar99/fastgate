@@ -95,7 +95,8 @@ fn virtualenv(roots: &mut Roots, sites: &mut BTreeSet<PathBuf>, prefix: &Path) -
 
 fn observe_site(roots: &mut Roots, site: &Path) -> io::Result<()> {
     let Some(entries) = read_dir(site)? else {
-        return Ok(());
+        // Remember the missing name so a site directory added during startup cannot go unseen.
+        return roots.import_path(site.to_owned());
     };
     roots.tree(site.to_owned());
     for entry in entries {
@@ -120,16 +121,25 @@ fn observe_pth(roots: &mut Roots, site: &Path, path: &Path) -> io::Result<()> {
         .map_err(|_| invalid())?
         .ok_or_else(invalid)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // Python versions disagree about extra Unicode line separators in .pth files.
+    // Refuse ambiguous input before interpreting any line as a comment or executable.
+    if text.chars().any(|ch| {
+        (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+            || matches!(ch, '\u{2028}' | '\u{2029}')
+    }) {
+        return Err(invalid());
+    }
     roots.entry(path.to_owned());
-    for line in text.lines().map(str::trim_end) {
-        if line.is_empty()
+    for line in text.split(['\r', '\n']) {
+        if line.trim().is_empty()
             || line.starts_with('#')
             || line.starts_with("import ")
             || line.starts_with("import\t")
         {
             continue;
         }
-        roots.import_path(site.join(line))?;
+        roots.import_path(site.join(line.trim_end()))?;
     }
     Ok(())
 }

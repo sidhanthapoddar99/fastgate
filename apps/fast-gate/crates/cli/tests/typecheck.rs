@@ -639,7 +639,7 @@ if grep -q drift"#,
 
 #[test]
 fn an_external_mypy_path_and_literal_pth_import_are_scanned() {
-    for source in ["ini", "toml", "pth"] {
+    for source in ["ini", "toml", "pth", "pth-bom", "pth-ambiguous"] {
         let sample = fixture();
         let root = sample.dir.path();
         let outside = tempfile::tempdir().unwrap();
@@ -677,18 +677,74 @@ fn an_external_mypy_path_and_literal_pth_import_are_scanned() {
                 .unwrap();
                 fs::write(root.join("app/mypy"), driver).unwrap();
             }
-            _ => pth_fixture(root, outside.path(), &driver),
+            _ => {
+                let prefix = match source {
+                    "pth-bom" => "\u{feff}",
+                    "pth-ambiguous" => "# comment or first line\u{2028}",
+                    _ => "# path configuration\n",
+                };
+                pth_fixture(
+                    root,
+                    "python",
+                    &format!("{prefix}{}\n", outside.path().display()),
+                    &driver,
+                );
+            }
         }
         fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
 
         let (doc, out) = sample.json(&["typecheck", "python-types"]);
         assert_eq!(code(&out), 3, "{source}: {doc}");
-        assert!(doc.to_string().contains("FG9013"), "{source}: {doc}");
-        assert!(root.join(".git/stub.read").exists(), "{source}: {doc}");
+        if source == "pth-ambiguous" {
+            assert!(
+                doc.to_string().contains("native launch inputs"),
+                "{source}: {doc}"
+            );
+            assert!(!root.join(".git/stub.read").exists(), "{source}: {doc}");
+            assert_eq!(fs::read_to_string(&stub).unwrap(), "old stub\n");
+        } else {
+            assert!(doc.to_string().contains("FG9013"), "{source}: {doc}");
+            assert!(root.join(".git/stub.read").exists(), "{source}: {doc}");
+        }
     }
 }
 
-fn pth_fixture(root: &Path, imports: &Path, driver: &str) {
+#[test]
+fn a_new_external_user_site_invalidates_the_typecheck() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let site = outside.path().join("lib/python3.14/site-packages");
+    let driver = MYPY
+        .replace(
+            "then echo 'mypy",
+            &format!(
+                "then mkdir -p '{0}'; echo '{1}' > '{0}/new.pth'; echo 'mypy",
+                site.display(),
+                outside.path().display(),
+            ),
+        )
+        .replace(
+            "source a",
+            &format!(
+                "test -f '{}/new.pth' || exit 9\ntouch ../.git/user-site.read\nsource a",
+                site.display(),
+            ),
+        );
+    pth_fixture(root, "python3.14", "", &driver);
+    fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
+
+    let out = sample.run_env(
+        &["typecheck", "python-types", "--json"],
+        &[("PYTHONUSERBASE", outside.path().to_str().unwrap())],
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG9013"), "{doc}");
+    assert!(root.join(".git/user-site.read").exists(), "{doc}");
+}
+
+fn pth_fixture(root: &Path, interpreter: &str, pth: &str, driver: &str) {
     use std::os::unix::fs::PermissionsExt;
 
     let env = root.join("app/.venv");
@@ -701,12 +757,8 @@ fn pth_fixture(root: &Path, imports: &Path, driver: &str) {
         "include-system-site-packages = false\n",
     )
     .unwrap();
-    fs::write(
-        site.join("external.pth"),
-        format!("# path configuration\n{}\n", imports.display()),
-    )
-    .unwrap();
-    let python = bin.join("python");
+    fs::write(site.join("external.pth"), pth).unwrap();
+    let python = bin.join(interpreter);
     fs::write(&python, "#!/bin/sh\nexec sh \"$@\"\n").unwrap();
     let mypy = bin.join("mypy");
     fs::write(&mypy, format!("#!{}\n{driver}", python.display())).unwrap();
