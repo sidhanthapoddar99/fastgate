@@ -172,7 +172,7 @@ fn a_starved_run_held_back_by_its_own_limits_holds_back_no_one_else() {
 
 #[test]
 fn the_memory_reserve_stays_free() {
-    // 128 GiB with the default 20% reserve: 25.6 GiB stay free for work outside fast-gate.
+    // 128 GiB with an explicit 20% reserve: 25.6 GiB stay free for work outside fast-gate.
     let m = Machine::fixed(32, 128 * GIB, 28 * GIB);
     let p = run(&m, &[], vec![ticket("a", "p", Class::Edit, (1, 1), 26, 0)]);
     let Reason::Floor { floor, .. } = reason(&p, "a") else {

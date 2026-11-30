@@ -49,7 +49,7 @@ impl Fixture {
         std::fs::write(root.join("fast-gate.toml"), source).unwrap();
         let mut limits = Limits::from_config(&Default::default()).unwrap();
         limits.reserve_cpu = Amount::Count(0);
-        limits.reserve_memory = Amount::Count(0);
+        limits.reserve_memory = Some(Amount::Count(0));
         limits.memory_floor = Amount::Count(0);
         limits.disk_floor = Amount::Count(0);
         limits.edit_lane = 0;
@@ -445,7 +445,7 @@ fn a_funded_writer_proves_only_its_own_output_role() {
         .unwrap();
     let mut limits = Limits::from_config(&Default::default()).unwrap();
     limits.reserve_cpu = Amount::Count(0);
-    limits.reserve_memory = Amount::Count(0);
+    limits.reserve_memory = Some(Amount::Count(0));
     limits.disk_floor = Amount::Count(0);
     limits.memory_floor = Amount::Count(0);
     limits.edit_lane = 0;

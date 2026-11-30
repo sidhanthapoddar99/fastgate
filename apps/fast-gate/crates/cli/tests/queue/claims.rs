@@ -64,7 +64,7 @@ fn helper_queue(home: &std::path::Path) -> fast_gate_queue::Queue {
     use fast_gate_queue::{Limits, Queue, Store, model::Amount};
     let limits = Limits {
         reserve_cpu: Amount::Count(0),
-        reserve_memory: Amount::Count(0),
+        reserve_memory: Some(Amount::Count(0)),
         memory_floor: Amount::Count(1),
         disk_floor: Amount::Count(0),
         edit_lane: 99,
