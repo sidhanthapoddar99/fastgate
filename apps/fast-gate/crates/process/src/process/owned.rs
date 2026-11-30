@@ -37,8 +37,8 @@ pub const STOPPED_EXIT: i32 = 130;
 
 #[derive(Default)]
 struct Owned {
-    /// The run's slice, by name and folder.
-    slice: Option<(String, PathBuf)>,
+    /// The run's slice, with the claim required to stop it.
+    slice: Option<scope::RunSlice>,
     /// The guard is off, so the trees are found through `/proc`.
     unguarded: bool,
 }
@@ -319,7 +319,7 @@ pub fn prepare_slice<E>(
 /// Records the run's slice, or that the run has none and its trees are found through `/proc`.
 pub fn own(slice: Option<&scope::RunSlice>) {
     if let Ok(mut o) = OWNED.lock() {
-        o.slice = slice.map(|s| (s.name.clone(), s.dir.clone()));
+        o.slice = slice.cloned();
         o.unguarded = slice.is_none();
     }
 }
@@ -344,7 +344,7 @@ fn stop_everything() -> bool {
         }
     };
     let ended = match o {
-        (Some((name, dir)), _) => scope::stop_named(&name, &dir),
+        (Some(slice), _) => slice.stop(),
         (None, true) => {
             let mut fault = None;
             let gone = super::retire::kill_adopted(&mut fault);

@@ -30,6 +30,14 @@ struct Pending {
     ownership: crate::scope::SliceOwnership,
 }
 
+/// Pre-submission claims use a sidecar that a format-1 cleaner leaves alone. The
+/// ordinary launch record remains readable and can be reclaimed by either version.
+#[derive(Debug, Serialize, Deserialize)]
+struct MonitorClaim {
+    registration: crate::model::Registration,
+    pending: Pending,
+}
+
 impl Store {
     /// Sets the dead entries aside. Only under the admission lock, so no entry being written is
     /// mistaken for a dead one.
@@ -79,22 +87,52 @@ impl Store {
         Ok(())
     }
 
-    /// Writes a slice to stop, under a hidden name renamed into place, so a cleaner never reads a
-    /// record half written.
+    pub(crate) fn claim_monitor(
+        &self,
+        _: &Admission,
+        registration: &crate::model::Registration,
+        ack: &str,
+        slice: &Slice,
+    ) -> fast_gate_diag::Result<()> {
+        self.write_cleanup(
+            &self.monitor_claim_path(ack),
+            &MonitorClaim {
+                registration: registration.clone(),
+                pending: Pending {
+                    slice: slice.name.clone(),
+                    dir: slice.dir(),
+                    boot_id: super::boot_id()?.to_owned(),
+                    ownership: crate::scope::SliceOwnership::claim(ack),
+                },
+            },
+        )
+    }
+
+    pub(crate) fn confirm_monitor(&self, _: &Admission, ack: &str) -> fast_gate_diag::Result<()> {
+        remove(&self.monitor_claim_path(ack))
+    }
+
+    fn monitor_claim_path(&self, ack: &str) -> PathBuf {
+        self.dir("cleanup").join(format!("{ack}.monitor"))
+    }
+
     fn pend(&self, p: &Pending) -> fast_gate_diag::Result<()> {
-        let dir = self.dir("cleanup");
-        let path = dir.join(format!("{}.json", p.slice));
-        let tmp = dir.join(format!(
+        self.write_cleanup(&self.dir("cleanup").join(format!("{}.json", p.slice)), p)
+    }
+
+    /// Publish the cleanup record by rename so a reader sees it whole.
+    fn write_cleanup(&self, path: &Path, record: &impl Serialize) -> fast_gate_diag::Result<()> {
+        let tmp = path.with_file_name(format!(
             ".pend-{}-{:x}-{:x}",
-            p.slice,
+            path.file_name().unwrap_or_default().to_string_lossy(),
             std::process::id(),
             now_ms()
         ));
-        let bytes = serde_json::to_vec(p).map_err(|e| io(&path, "written", &e.into()))?;
+        let bytes = serde_json::to_vec(record).map_err(|e| io(path, "written", &e.into()))?;
         std::fs::write(&tmp, bytes).map_err(|e| io(&tmp, "written", &e))?;
-        std::fs::rename(&tmp, &path).map_err(|e| {
+        std::fs::rename(&tmp, path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
-            io(&path, "written", &e)
+            io(path, "written", &e)
         })
     }
 
@@ -110,10 +148,10 @@ impl Store {
             return;
         };
         let folder = self.dir("cleanup");
-        let Ok(records) = super::entries::list(&folder) else {
+        let Ok(records) = super::entries::list_where(&folder, |p| is_json(p) || is_monitor(p))
+        else {
             return;
         };
-        let records: Vec<_> = records.iter().filter(|p| is_json(p)).collect();
         let start = records
             .partition_point(|p| p.file_name().is_some_and(|n| n <= state.cursor.as_os_str()));
         for path in records
@@ -138,9 +176,31 @@ impl Store {
         let Ok(Some(bytes)) = super::open::read_small(path) else {
             return;
         };
-        let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) else {
-            return;
-        };
+        if is_monitor(path) {
+            if let Ok(claim) = serde_json::from_slice::<MonitorClaim>(&bytes)
+                && !self.monitor_live(&claim)
+            {
+                self.retire_pending(path, &claim.pending);
+            }
+        } else if let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) {
+            self.retire_pending(path, &pending);
+        }
+    }
+
+    fn monitor_live(&self, claim: &MonitorClaim) -> bool {
+        let path = self.lease_path(&claim.registration.run);
+        match self.read_lease(&path) {
+            Ok(None) => false,
+            Ok(Some(lease)) if lease.ticket.registration() != claim.registration => false,
+            Ok(Some(_)) => !matches!(
+                self.lease_liveness(&path),
+                super::Liveness::Dead | super::Liveness::Gone
+            ),
+            Err(_) => true,
+        }
+    }
+
+    fn retire_pending(&self, path: &Path, pending: &Pending) {
         let Ok(boot) = super::boot_id() else {
             return;
         };
@@ -229,6 +289,10 @@ impl Store {
             let _ = prune_folders(&fd);
         }
     }
+}
+
+fn is_monitor(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "monitor")
 }
 
 /// How many dead runs' slices one sweep stops.

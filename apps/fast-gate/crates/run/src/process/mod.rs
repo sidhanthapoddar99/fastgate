@@ -546,7 +546,7 @@ impl Launcher {
                 .producer_scope(pid, deadline)
                 .map_err(std::io::Error::other)?;
             let parent = scope.parent().expect("verified producer slice");
-            let units = [hold(parent), hold(&scope)];
+            let units = [hold(parent, deadline), hold(&scope, deadline)];
             for unit in units {
                 lock(&self.unit_checks).push(unit.map_err(std::io::Error::other)?);
             }

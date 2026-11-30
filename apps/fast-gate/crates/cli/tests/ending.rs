@@ -358,7 +358,16 @@ fn a_time_limit_too_long_for_the_clock_could_not_run_and_never_panics() {
         "{doc} {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
+    let diagnostics = doc["diagnostics"]
+        .as_array()
+        .expect("structured diagnostic");
+    assert!(
+        diagnostics.iter().any(|d| d["code"] == "FG8011"
+            && d["cause"]
+                .as_str()
+                .is_some_and(|cause| cause.contains("too large"))),
+        "{doc}"
+    );
 }
 
 #[test]

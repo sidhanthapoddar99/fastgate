@@ -1,12 +1,13 @@
 //! A little gate process waits for the final admission decision. Its close-on-exec socket
 //! tells the launcher when executable lookup and exec have finished.
 
+pub(super) use fast_gate_process::client::{spawn, stop};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub(super) const PAYLOAD: &str = "--fastgate-payload";
@@ -106,23 +107,6 @@ pub(super) fn run(args: &[OsString]) -> i32 {
 
 fn address(name: &OsStr) -> io::Result<SocketAddr> {
     SocketAddr::from_abstract_name(name.as_encoded_bytes())
-}
-
-pub(crate) fn spawn(mut cmd: Command, wait: Duration) -> io::Result<Child> {
-    let (send, recv) = std::sync::mpsc::sync_channel(0);
-    std::thread::Builder::new()
-        .name("fast-gate-spawn".into())
-        .spawn(move || {
-            if let Err(std::sync::mpsc::SendError(Ok(child))) = send.send(cmd.spawn()) {
-                stop(child);
-            }
-        })?;
-    recv.recv_timeout(wait).map_err(|_| timeout())?
-}
-
-pub(super) fn stop(mut child: Child) {
-    let _ = child.kill();
-    let _ = std::thread::Builder::new().spawn(move || child.wait());
 }
 
 fn timeout() -> io::Error {

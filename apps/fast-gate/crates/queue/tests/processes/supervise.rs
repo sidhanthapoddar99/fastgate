@@ -223,6 +223,38 @@ fn an_admitted_launch_still_below_its_reserve_at_the_deadline_never_starts() {
 }
 
 #[test]
+fn an_unrepresentable_finite_deadline_is_refused_after_grant_before_any_worker_starts() {
+    use fast_gate_queue::launch::StartWait;
+
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("fixture");
+    let root = dir.path();
+    let queue = unscoped_healthy(root);
+    let request = helper::request("long-finite", "p", Class::Suite, 1);
+    let mut lease = queue.admit(request, Wait::No, &mut |_| {}).expect("lease");
+    std::fs::write(&queue.meminfo, "MemAvailable: 0 kB\n").expect("unsafe reading");
+    let error = lease
+        .launch_with_memory_wait(
+            &["touch".into(), "ran".into()],
+            StartWait::For(Duration::MAX),
+            |_| panic!("refuse before the launcher is set up"),
+        )
+        .expect_err("an impossible finite deadline is never an unlimited wait");
+    assert_eq!(error.exit_code(), 3);
+    assert!(error.cause.contains("too large"), "{error}");
+    assert!(!root.join("ran").exists());
+    assert!(
+        queue
+            .store
+            .launch_record(lease.run())
+            .expect("record")
+            .expect("admitted")
+            .ack
+            .is_none()
+    );
+}
+
+#[test]
 fn a_group_is_supervised_after_its_command_exits() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");

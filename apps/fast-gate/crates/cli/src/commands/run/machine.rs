@@ -108,8 +108,8 @@ impl Share for ShareOf {
 
     fn hold_unit(&self) -> Option<fast_gate_run::machine::HoldUnit> {
         self.slice.as_ref()?;
-        Some(|dir| {
-            let unit = fast_gate_queue::scope::HeldUnit::hold(dir)?;
+        Some(|dir, deadline| {
+            let unit = fast_gate_queue::scope::HeldUnit::hold_until(dir, deadline)?;
             let name = dir.display().to_string();
             Ok(Box::new(move || {
                 if unit.killed()? {

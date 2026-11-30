@@ -11,7 +11,7 @@
 //! could not be read or signalled, `left <n>` for processes ended after the command exited, and
 //! last `end <wait status>`. A missing `end` means the command's end is not known.
 
-use super::ack::AckFile;
+use super::ack::{AckFile, StartNote, StartNotes};
 use super::handoff::{ExecProof, Handoff, Pending};
 use super::temp::{self, Owner, TempRun};
 use super::{StartWindow, Watch, ack_name};
@@ -313,7 +313,7 @@ impl Call {
         temp_root: Option<&Path>,
         ack: &mut AckFile,
     ) -> Result<Option<Attached>, String> {
-        let deadline = self.wait.deadline();
+        let deadline = self.wait.deadline().map_err(|d| d.cause)?;
         let prepared =
             crate::bounded_io::within(deadline, || self.prepare(store, asked, temp_root, deadline));
         let Some(resources) = prepared.map_err(|why| timed_why(deadline, why))? else {
@@ -381,23 +381,23 @@ impl Call {
         deadline: Option<Instant>,
         scope_owner: &crate::scope::SliceOwnership,
     ) -> Result<Option<ExecProof>, String> {
+        let mut notes = StartNotes::new(ack, &self.ack);
+        let wait = self.wait != StartWindow::No;
         let check = super::check_start(
             deadline,
-            self.wait != StartWindow::No,
-            |deadline| self.check_start(store, asked, deadline),
-            || {
-                ack.line("waiting-memory")
-                    .map_err(|e| crate::store::io(&self.ack, "marked as waiting for memory", &e))
+            wait,
+            |deadline| {
+                let result = self.check_start(store, asked, deadline, scope_owner, &mut notes);
+                if wait && matches!(&result, Err(d) if d.code.id == code::WOULD_WAIT.id) {
+                    notes.publish(StartNote::Waiting)?;
+                }
+                result
             },
+            || Ok(()),
         );
-        let Some((a, record)) = check.map_err(|d| d.cause)? else {
+        let Some(a) = check.map_err(|d| d.cause)? else {
             return Ok(None);
         };
-        ack.line("authorizing")
-            .map_err(|e| format!("cannot record payload authorization: {e}"))?;
-        if self.tree != Tree::Child {
-            self.attach(store, &a, record, scope_owner)?;
-        }
         super::check_time(deadline, None).map_err(|d| d.cause)?;
         if asked.load(Ordering::Relaxed) {
             return Ok(None);
@@ -413,17 +413,36 @@ impl Call {
         store: &Store,
         asked: &AtomicBool,
         deadline: Option<Instant>,
-    ) -> fast_gate_diag::Result<Option<(Admission, LaunchRecord)>> {
+        scope_owner: &crate::scope::SliceOwnership,
+        notes: &mut StartNotes<'_>,
+    ) -> fast_gate_diag::Result<Option<Admission>> {
+        // Probe outside admission on each attempt. The post-attach check refreshes memory
+        // while keeping the same bounded disk evidence under this authorization lock.
         let disk = store.disk_observation(&self.registration)?;
         let a = store.admission_for_start(deadline)?;
         let Some(record) = self.start_registration(store, asked)? else {
             return Ok(None);
         };
         let inherited_watch = self.inherited_watch(store, &record).map_err(start_fault)?;
-        if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref()) {
-            store.resources_allow_start(&self.registration, watch, &disk)?;
-        }
-        Ok(Some((a, record)))
+        let read = || {
+            if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref()) {
+                store.resources_allow_start(&self.registration, watch, &disk)?;
+            }
+            Ok(())
+        };
+        read()?;
+        after_attachment(
+            || {
+                notes.publish(StartNote::Authorizing)?;
+                if self.tree != Tree::Child && record.stage == Stage::Launching {
+                    self.attach(store, &a, record, scope_owner)
+                        .map_err(start_fault)?;
+                }
+                Ok(a)
+            },
+            read,
+        )
+        .map(Some)
     }
 
     fn start_registration(
@@ -488,7 +507,11 @@ impl Call {
     }
 
     fn check_starter(&self, store: &Store, record: &LaunchRecord) -> Result<(), String> {
-        if record.stage != Stage::Launching || record.ack.as_deref() != Some(ack_name(&self.ack)) {
+        let owns_attachment = record.stage == Stage::Running
+            && procs::this_process().is_ok_and(|here| record.supervisor == Some(here));
+        if !(record.stage == Stage::Launching || owns_attachment)
+            || record.ack.as_deref() != Some(ack_name(&self.ack))
+        {
             return Err("the registration does not own this launch".into());
         }
         let path = store.lease_path(&self.registration.run);
@@ -575,6 +598,16 @@ impl Call {
     }
 }
 
+/// Keep the admission guard while checking a fresh sample after any attachment and receipt I/O.
+fn after_attachment<T>(
+    attach: impl FnOnce() -> fast_gate_diag::Result<T>,
+    sample: impl FnOnce() -> fast_gate_diag::Result<()>,
+) -> fast_gate_diag::Result<T> {
+    let attached = attach()?;
+    sample()?;
+    Ok(attached)
+}
+
 fn start_fault(why: String) -> Box<Diagnostic> {
     Box::new(Diagnostic::error(&code::COMMAND_NOT_RUN, why))
 }
@@ -588,6 +621,25 @@ fn timed_why(deadline: Option<Instant>, fault: impl std::fmt::Display) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drop_in_available_memory_during_attachment_keeps_the_gate_closed() {
+        let available = std::cell::Cell::new(20 << 30);
+        let sample = || match super::super::start_block(available.get(), 10 << 30, None) {
+            Some(why) => Err(Box::new(Diagnostic::error(&code::WOULD_WAIT, why))),
+            None => Ok(()),
+        };
+        assert!(sample().is_ok(), "the preliminary sample allows startup");
+        let result = after_attachment(
+            || {
+                available.set(5 << 30);
+                Ok("attached gate")
+            },
+            sample,
+        );
+        let stopped = result.expect_err("the attached gate cannot be authorized");
+        assert_eq!(stopped.code.id, code::WOULD_WAIT.id);
+    }
 
     #[test]
     fn a_launcher_outside_its_tree_says_so() {
