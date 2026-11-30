@@ -18,6 +18,8 @@ const RECEIPT_POLL: Duration = Duration::from_millis(10);
 pub(super) enum Start {
     /// No payload yet. The launcher is waiting within the command's memory deadline.
     WaitingForMemory,
+    /// The final memory sample passed and the payload gate is being released.
+    Authorizing,
     /// The command started, as process `pid` with start time `start`.
     Started(u32, u64),
     Cancelled,
@@ -205,9 +207,15 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         Some(first) => first,
         None => return Ok(None),
     };
+    let first = if first == "authorizing" {
+        lines.next().unwrap_or(first)
+    } else {
+        first
+    };
     let odd = |line: &str| format!("{} holds `{line}`", path.display());
     let start = match first.split_once(' ') {
         None if first == "waiting-memory" => Start::WaitingForMemory,
+        None if first == "authorizing" => Start::Authorizing,
         None if first == "cancelled" => Start::Cancelled,
         None if first == "unknown" => Start::Uncertain,
         Some(("failed", why)) => Start::Failed(why.to_owned()),

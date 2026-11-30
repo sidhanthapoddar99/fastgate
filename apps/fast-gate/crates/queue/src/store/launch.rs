@@ -47,6 +47,12 @@ pub struct LaunchRecord {
     /// The scope the command runs in.
     #[serde(default)]
     pub scope: Option<String>,
+    /// Proof created by the user manager, independent of the launch phase.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::scope::SliceOwnership::unverified"
+    )]
+    pub(crate) slice_ownership: crate::scope::SliceOwnership,
     /// The launcher itself, regardless of which tree it supervises.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supervisor: Option<(u32, u64)>,
@@ -66,6 +72,7 @@ impl LaunchRecord {
             slice: None,
             slice_dir: None,
             scope: None,
+            slice_ownership: Default::default(),
             supervisor: None,
             group: None,
         }
@@ -78,6 +85,17 @@ impl LaunchRecord {
         })
     }
 
+    /// Stop the verified slice from this boot. A name alone carries no permission to stop it.
+    pub fn stop_verified_slice(&self) -> bool {
+        self.on_this_boot().is_ok_and(|same| same)
+            && self
+                .slice_dir
+                .as_deref()
+                .and_then(crate::scope::Slice::from_dir)
+                .filter(|slice| self.slice.as_deref() == Some(slice.name.as_str()))
+                .is_some_and(|slice| slice.stop_owned(&self.slice_ownership, false))
+    }
+
     /// Whether the run's own processes are still there, apart from its lease's lock: its slice
     /// holds a process, or without systemd its process group still exists.
     pub fn presence(&self) -> Presence {
@@ -87,6 +105,19 @@ impl LaunchRecord {
             Err(d) => return Presence::Unknown(d.cause),
         }
         if let Some(dir) = &self.slice_dir {
+            if matches!(
+                self.slice_ownership,
+                crate::scope::SliceOwnership::Owned { .. }
+            ) && let Err(why) = self.slice_ownership.pin(dir)
+            {
+                if dir
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                {
+                    return Presence::Absent;
+                }
+                return Presence::Unknown(why);
+            }
             return match populated(dir) {
                 Ok(true) => Presence::Present,
                 Ok(false) => Presence::Absent,
