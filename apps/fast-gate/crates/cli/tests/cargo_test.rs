@@ -1,4 +1,4 @@
-//! Real Cargo, libtest and rustdoc through the guarded runner.
+//! Real Cargo, libtest and rustdoc through the runner and its private queue.
 
 mod common;
 
@@ -83,11 +83,14 @@ fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
         .into_iter()
         .chain(args.iter().copied())
         .collect::<Vec<_>>();
+    // These fixtures check case selection and evidence. Their independent queues can launch
+    // together, so use process-group containment and leave systemd setup to the queue fixtures.
+    let env = [&[("FASTGATE_GUARD", "off")][..], env].concat();
     let out = fixture::run(
         sample.dir.path(),
         &sample.home.path().join("fastgate"),
         &command,
-        env,
+        &env,
     );
     let doc =
         serde_json::from_slice(&out.stdout).unwrap_or_else(|err| panic!("{err}: {}", stdout(&out)));
