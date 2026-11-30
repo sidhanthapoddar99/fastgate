@@ -3,7 +3,7 @@
 use super::super::{Kind, comparison};
 use super::{fault, report_fault};
 use crate::frame::{
-    emit,
+    emit::{self, Printed},
     spec::{Failure, Outcome},
 };
 use fast_gate_diag::{Diagnostic, codes::lint as code};
@@ -13,6 +13,33 @@ use std::fs::File;
 use std::io::{Read, Seek};
 
 pub(super) const LIMIT: usize = MAX_OUTPUT;
+
+/// The private receipt cannot be mistaken for a public exit or report.
+const EXIT_BASE: u8 = 64;
+const PREFIX: &str = "fast-gate provisional native check\n";
+
+pub(in super::super) enum Publication {
+    Public,
+    Provisional,
+}
+
+pub(super) fn open_provisional(
+    status: u8,
+    stdout: String,
+    stderr: String,
+) -> Result<Printed, Failure> {
+    let exit = status.checked_sub(EXIT_BASE).filter(|&exit| exit <= 3);
+    match (exit, stdout.strip_prefix(PREFIX)) {
+        (Some(exit), Some(body)) => Ok(Printed {
+            exit,
+            stdout: body.to_owned(),
+            stderr,
+        }),
+        _ => Err(fault(
+            "the native check worker supplied no provisional report",
+        )),
+    }
+}
 
 pub(in super::super) fn text(
     kind: Kind,
@@ -30,23 +57,32 @@ pub(in super::super) fn publish(
     reference: &str,
     base: Option<&str>,
     outcome: Outcome,
+    publication: Publication,
 ) -> Outcome {
-    publish_with_limit(kind, json, reference, base, outcome, LIMIT)
+    let reserve = match publication {
+        Publication::Public => 0,
+        Publication::Provisional => PREFIX.len(),
+    };
+    let mut printed = render(kind, json, reference, base, outcome, LIMIT - reserve);
+    if matches!(publication, Publication::Provisional) {
+        printed.stdout.insert_str(0, PREFIX);
+        printed.exit += EXIT_BASE;
+    }
+    Outcome::supervised(printed)
 }
 
-fn publish_with_limit(
+fn render(
     kind: Kind,
     json: bool,
     reference: &str,
     base: Option<&str>,
     outcome: Outcome,
     limit: usize,
-) -> Outcome {
-    let printed = emit::bounded_result(json, kind.name(), outcome, limit).unwrap_or_else(|_| {
+) -> Printed {
+    emit::bounded_result(json, kind.name(), outcome, limit).unwrap_or_else(|_| {
         let overflow = comparison(kind, reference, base, "").diagnostic(too_large());
         emit::result(json, kind.name(), Ok(overflow))
-    });
-    Outcome::supervised(printed)
+    })
 }
 
 pub(super) struct Capture {
@@ -128,20 +164,29 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_report_requires_both_the_private_exit_and_the_frame() {
+        let outcome = publish(
+            Kind::Lint,
+            true,
+            "HEAD",
+            Some("base"),
+            Outcome::new(),
+            Publication::Provisional,
+        );
+        let printed = emit::result(true, "lint", Ok(outcome));
+        assert_ne!(printed.exit, 0);
+        assert!(serde_json::from_str::<serde_json::Value>(&printed.stdout).is_err());
+        assert!(open_provisional(0, printed.stdout.clone(), String::new()).is_err());
+        assert!(open_provisional(printed.exit, "{}".to_owned(), String::new()).is_err());
+        let decoded = open_provisional(printed.exit, printed.stdout, printed.stderr).unwrap();
+        assert_eq!(decoded.exit, 0);
+        assert!(serde_json::from_str::<serde_json::Value>(&decoded.stdout).is_ok());
+    }
+
+    #[test]
     fn an_oversized_render_returns_only_an_explicit_overflow_receipt() {
         let report = Outcome::new().field("finding", "\0".repeat(100));
-        let out = emit::result(
-            true,
-            "lint",
-            Ok(publish_with_limit(
-                Kind::Lint,
-                true,
-                "HEAD",
-                Some("base"),
-                report,
-                256,
-            )),
-        );
+        let out = render(Kind::Lint, true, "HEAD", Some("base"), report, 256);
         assert_eq!(out.exit, 3);
         let doc: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(doc["base"], "base");
@@ -149,18 +194,7 @@ mod tests {
         assert!(doc.get("finding").is_none());
 
         let report = Outcome::new().text("a".repeat(257));
-        let out = emit::result(
-            false,
-            "lint",
-            Ok(publish_with_limit(
-                Kind::Lint,
-                false,
-                "HEAD",
-                Some("base"),
-                report,
-                256,
-            )),
-        );
+        let out = render(Kind::Lint, false, "HEAD", Some("base"), report, 256);
         assert_eq!(out.exit, 3);
         assert!(out.stderr.contains("FG9015"));
         assert_eq!(out.stdout, "lint changes from HEAD (base)\n");

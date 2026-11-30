@@ -91,6 +91,18 @@ pub fn require_complete_index(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// File names in an index which has already passed the complete-index check.
+pub fn tracked_paths(bytes: &[u8]) -> Result<Vec<String>> {
+    records(bytes, "git ls-files -v -z")?
+        .map(|entry| {
+            entry
+                .get(2..)
+                .ok_or_else(|| malformed("git ls-files -v -z"))
+                .and_then(path_string)
+        })
+        .collect()
+}
+
 fn unmerged(paths: BTreeSet<&[u8]>) -> Box<Diagnostic> {
     let names = paths
         .into_iter()

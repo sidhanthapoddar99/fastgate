@@ -41,15 +41,27 @@ fn check_selected(
 ) -> invoke::Result<invoke::Checked> {
     let batches = by_file::chunks(files);
     if ctx.mode != Mode::Check {
-        return check_native(unit, ctx, argv, files, Warnings::of(unit.tool, &unit.args));
+        return check_native(unit, ctx, argv, files, |_| {
+            Ok(Warnings::of(unit.tool, &unit.args))
+        });
+    }
+    if batches.len() == 1 {
+        return check_native(unit, ctx, argv, files, |report| {
+            if report
+                .findings
+                .iter()
+                .any(|finding| finding.level == Level::Warning)
+            {
+                warning_policy(unit, ctx, argv, &files[0])
+            } else {
+                Ok(Warnings::default())
+            }
+        });
     }
     let warnings = warning_policy(unit, ctx, argv, &files[0])?;
-    if batches.len() == 1 {
-        return check_native(unit, ctx, argv, files, warnings);
-    }
     let mut report = Report::default();
     for batch in batches {
-        let checked = check_native(unit, ctx, argv, batch, warnings)?;
+        let checked = check_native(unit, ctx, argv, batch, |_| Ok(warnings))?;
         verify_count(unit, batch, &checked.report)?;
         findings_fit(batch, batch.len(), &checked.report.findings)
             .map_err(|why| invoke::unreadable(unit, why))?;
@@ -120,9 +132,9 @@ fn check_native(
     ctx: &Ctx<'_>,
     argv: &Argv,
     files: &[String],
-    warnings: Warnings,
+    policy: impl FnOnce(&Report) -> invoke::Result<Warnings>,
 ) -> invoke::Result<invoke::Checked> {
-    let checked = invoke::check_with_warnings(unit, ctx, argv, &words(unit, files), warnings)?;
+    let checked = invoke::check_with_policy(unit, ctx, argv, &words(unit, files), policy)?;
     if unit.tool == Tool::Ruff {
         verify_ruff(unit, ctx, files, &checked.report.sources)?;
     }

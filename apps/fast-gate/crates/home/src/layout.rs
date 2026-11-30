@@ -91,7 +91,7 @@ impl Area {
             }
             Self::Queue => "measured peaks and run output of the machine queue",
             Self::Runs => "run records and logs, one folder per project",
-            Self::Tools => "the runners and linters fast-gate installs",
+            Self::Tools => "installed tools and verified native tool versions",
             Self::Db => "each test database server's state, one folder per server",
         }
     }

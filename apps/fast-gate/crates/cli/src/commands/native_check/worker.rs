@@ -9,6 +9,7 @@ use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_git::Repo;
 use fast_gate_lint::{Control, Mode, ReportBudget, run_jobs};
 use fast_gate_process::process::capture::Session;
 use fast_gate_process::process::owned::WorkPhase;
@@ -25,21 +26,30 @@ pub(super) fn run(
     ctx: &Ctx<'_>,
     reference: &str,
     loaded: &Loaded,
+    repo: &Repo,
     pick: &Pick,
     observed: &Observation,
     seal: &str,
 ) -> Result<Outcome, Failure> {
-    let (home, project) = crate::runview::home_and_project(loaded)?;
+    let home = fast_gate_home::Home::open(&fast_gate_home::locate()?)?;
+    let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
     let (queue, mut warnings) = queue::open_for(&home)?;
     warnings.extend(home.warnings().iter().cloned());
     let (cap, checkout_cap) = queue::project::caps(&queue, loaded, &mut warnings)?;
-    let checkout = queue::project::checkout_root(loaded)?;
     match queue.enclosing()? {
         Some(lease) => {
-            lease.verify_share(project.as_str(), &checkout, cap, checkout_cap)?;
-            Ok(check(ctx.json, reference, loaded, pick, observed, &lease)?
-                .diagnostics(loaded.warnings.iter().cloned())
-                .diagnostics(warnings))
+            lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
+            Ok(check(
+                ctx.json,
+                reference,
+                loaded,
+                pick,
+                observed,
+                &lease,
+                &home.tool_versions(),
+            )?
+            .diagnostics(loaded.warnings.iter().cloned())
+            .diagnostics(warnings))
         }
         None if ctx.run_worker.is_some() => Err(fault(format!(
             "the {} worker has no verified lease",
@@ -51,7 +61,7 @@ pub(super) fn run(
             let request = Request {
                 run: RunId::generate(),
                 project: project.as_str().to_owned(),
-                worktree: checkout,
+                worktree: repo.top.clone(),
                 target: pick.kind.name().to_owned(),
                 class: Class::Edit,
                 priority: Priority::Normal,
@@ -81,18 +91,24 @@ fn check(
     pick: &Pick,
     observed: &Observation,
     lease: &Lease,
+    tool_versions: &std::path::Path,
 ) -> Result<Outcome, Failure> {
-    let slice = lease.enclosing_slice()?;
-    let session = Session::under(slice.as_deref(), |path| {
-        lease.register_scratch(path).map_err(|d| d.cause)
-    })
+    let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);
+    let serial = pick.short_capture_batch();
+    let session = if serial {
+        lease.verify_capture_scope()?;
+        Session::in_lease_tree(register)
+    } else {
+        let slice = lease.enclosing_slice()?;
+        Session::under(slice.as_deref(), register)
+    }
     .map_err(|error| {
         fault(format!(
             "the {} supervisor could not start: {error:?}",
             pick.kind.name()
         ))
     })?;
-    let check = lease.work_check();
+    let check = lease.capture_check(serial);
     let work_check = |phase, deadline, allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
         check(phase == WorkPhase::Preflight, deadline, allow)
     };
@@ -110,6 +126,7 @@ fn check(
             before_child: Some(&work_check),
             report_budget: Some(&report_budget),
             publication_baseline: Some(observed.baseline()),
+            tool_versions: Some(tool_versions),
         },
     };
     let mut results = Vec::new();
@@ -170,11 +187,7 @@ fn start(
     };
     let finished = started.wait_observed(&interrupt, |_| {})?;
     let exit = worker_exit(pick.kind, finished, interrupt.requested())?;
-    let printed = Printed {
-        exit,
-        stdout: stdout.read()?,
-        stderr: stderr.read()?,
-    };
+    let printed = report::open_provisional(exit, stdout.read()?, stderr.read()?)?;
     relay(
         pick.kind,
         ctx.json,
@@ -191,7 +204,6 @@ fn worker_exit(kind: Kind, finished: Finished, interrupted: bool) -> Result<u8, 
         Ended::Exited(status) if finished.left == 0 && !interrupted => status
             .code()
             .and_then(|n| u8::try_from(n).ok())
-            .filter(|n| *n <= 3)
             .ok_or_else(|| fault(format!("the {} worker ended with {status}", kind.name()))),
         Ended::Exited(_) if !interrupted => Err(fault(format!(
             "the {} worker left processes that had to be stopped",

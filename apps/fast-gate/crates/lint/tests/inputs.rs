@@ -586,6 +586,15 @@ fn oxlint_batches_keep_the_warning_limit_from_native_config() {
 }
 
 #[test]
+fn a_warning_free_oxlint_batch_does_not_probe_the_warning_policy() {
+    let p = Project::new(Tool::Oxlint, &[("app/src/a.ts", "let x = 1;\n")]);
+    let result = p.run(&p.unit(Tool::Oxlint, &["src"], &[]));
+    assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
+    assert_eq!(result.checked(), 1);
+    assert!(!p.calls().contains("--print-config"), "{}", p.calls());
+}
+
+#[test]
 fn a_single_oxlint_batch_uses_native_warnings_and_refuses_an_unreadable_report() {
     let p = Project::new(Tool::Oxlint, &[("app/src/a.ts", "warn\n")]);
     p.set(".oxlintrc.json", r#"{"options":{"maxWarnings":0}}"#);

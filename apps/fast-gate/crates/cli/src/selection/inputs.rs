@@ -10,6 +10,15 @@ use std::path::{Path, PathBuf};
 pub(super) type Inputs = BTreeMap<String, BTreeSet<String>>;
 
 pub(crate) fn unverified(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec<UnverifiedInput> {
+    let tracked = repo.tracked().ok();
+    unverified_with_tracked(loaded, tracked.as_deref(), changes)
+}
+
+pub(crate) fn unverified_with_tracked(
+    loaded: &Loaded,
+    tracked: Option<&[String]>,
+    changes: &Changes,
+) -> Vec<UnverifiedInput> {
     let mut inputs = Inputs::new();
     for external in &loaded.config.external {
         let consumers = loaded.config.model.targets.keys().filter(|name| {
@@ -23,9 +32,8 @@ pub(crate) fn unverified(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec
             .or_default()
             .extend(consumers.cloned());
     }
-    let tracked = repo.tracked().ok();
-    runners(loaded, tracked.as_deref(), changes, &mut inputs);
-    if config_unknown(loaded, tracked.as_deref(), changes) {
+    runners(loaded, tracked, changes, &mut inputs);
+    if config_unknown(loaded, tracked, changes) {
         inputs
             .entry(loaded.file.display().to_string())
             .or_default()

@@ -15,7 +15,7 @@ use fast_gate_lint::{Summary, UnitResult, report};
 use fast_gate_select::Rung;
 use serde::Serialize;
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 pub(super) enum Kind {
     Lint,
     Typecheck,
@@ -98,6 +98,11 @@ pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, 
         reference,
         base.as_deref(),
         outcome,
+        if ctx.run_worker.is_some() {
+            worker::report::Publication::Provisional
+        } else {
+            worker::report::Publication::Public
+        },
     ))
 }
 
@@ -129,9 +134,11 @@ fn execute(
         outcome(ctx.json, reference, &loaded, &pick, &[], &[])
             .diagnostics(loaded.warnings.iter().cloned())
     } else {
-        worker::run(ctx, reference, &loaded, &pick, &observed, &seal)?
+        worker::run(ctx, reference, &loaded, &repo, &pick, &observed, &seal)?
     };
-    probe::Observation::confirm(kind, m, reference, &seal, !no_work)?;
+    if ctx.run_worker.is_none() {
+        observed.confirm(m, reference, &loaded, &pick, !no_work)?;
+    }
     Ok(report)
 }
 
@@ -143,10 +150,11 @@ fn load_pick(
 ) -> Result<(Loaded, Repo, pick::Pick), Failure> {
     let loaded = selection::load(m)?;
     let repo = Repo::open(&loaded.root)?;
-    let changed = repo.changed(reference, |path| loaded.compiled.ignores_untracked(path))?;
+    let (changed, inventory) =
+        repo.changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
     *base = Some(changed.base.clone());
     let target = m.get_one::<String>("target").map(String::as_str);
-    let pick = pick::pick(kind, &loaded, &repo, changed, target)?;
+    let pick = pick::pick(kind, &loaded, &repo, changed, inventory, target)?;
     Ok((loaded, repo, pick))
 }
 

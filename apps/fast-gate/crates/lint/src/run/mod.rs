@@ -5,6 +5,7 @@ mod invoke;
 mod mypy;
 mod report_budget;
 mod tsc;
+mod versions;
 mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
@@ -46,10 +47,12 @@ pub struct Control<'a> {
     pub report_budget: Option<&'a ReportBudget>,
     /// The invoking command's pre-launch evidence, held through publication.
     pub publication_baseline: Option<&'a CommandBaseline>,
+    /// Private receipt directory supplied by the command's open fast-gate home.
+    pub tool_versions: Option<&'a Path>,
 }
 
 /// Both identities and per-unit membership must agree through command publication.
-#[derive(serde::Serialize)]
+#[derive(PartialEq, Eq, serde::Serialize)]
 pub struct CommandBaseline {
     pub identities: Snapshot,
     pub units: BTreeMap<String, BTreeSet<String>>,
@@ -144,16 +147,28 @@ fn checked(
     let watched = Watch::start(unit, ctx, &paths)?;
     let scope = watched.scope(unit.tool, scope);
     let mut result = result.clone();
-    let measured = match invoke::version(unit, ctx) {
+    let binary = versions::Binary::open(unit, ctx);
+    let pinned = binary.as_ref().map(|binary| binary.command(unit));
+    let tool = pinned.as_ref().unwrap_or(unit);
+    let version = binary.as_ref().map_or_else(
+        || invoke::version(unit, ctx),
+        |binary| binary.version(unit, ctx),
+    );
+    let measured = match version {
         Err(d) => Err(d),
         Ok(version) => {
             result.version = Some(version);
             if unit.tool.formats() {
-                by_file::run(unit, ctx, &argv, &paths, scope, &result)
+                by_file::run(tool, ctx, &argv, &paths, scope, &result)
             } else {
-                whole::run(unit, ctx, &argv, &paths, &watched, scope, &result)
+                whole::run(tool, ctx, &argv, &paths, &watched, scope, &result)
             }
         }
+    };
+    let measured = if let Some(binary) = &binary {
+        binary.verify(unit, ctx).and(measured)
+    } else {
+        measured
     };
     let checked = match measured {
         Ok(evidence) => evidence.map(crate::result::Evidence::finish),

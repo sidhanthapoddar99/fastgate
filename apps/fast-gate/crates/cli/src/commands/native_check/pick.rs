@@ -4,7 +4,7 @@ use super::Kind;
 use crate::frame::spec::Failure;
 use fast_gate_config::{EXTRA_FILE, Loaded};
 use fast_gate_diag::{Diagnostic, codes::lint as code};
-use fast_gate_git::{Changed, Repo};
+use fast_gate_git::{Changed, Inventory, Repo};
 use fast_gate_lint::{Job, Scope};
 use fast_gate_select::{
     Changes, Outcome, Plan, Planned, UnverifiedInput, Why, for_changed_link,
@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-#[derive(Serialize)]
+#[derive(PartialEq, Eq, Serialize)]
 pub(super) struct Pick {
     pub kind: Kind,
     pub base: String,
@@ -27,13 +27,13 @@ pub(super) struct Pick {
     pub units: Vec<UnitPick>,
 }
 
-#[derive(Serialize)]
+#[derive(PartialEq, Eq, Serialize)]
 pub(super) struct UnitPick {
     pub name: String,
     scope: UnitScope,
 }
 
-#[derive(Serialize)]
+#[derive(PartialEq, Eq, Serialize)]
 enum UnitScope {
     Full,
     Changed,
@@ -55,19 +55,24 @@ pub(super) fn pick(
     loaded: &Loaded,
     repo: &Repo,
     changed: Changed,
+    inventory: Inventory,
     target: Option<&str>,
 ) -> Result<Pick, Failure> {
     let mut project_files = if changed.paths.is_empty() && changed.outside.is_empty() {
         Vec::new()
     } else {
-        repo.files()?
+        inventory.present(repo)?
     };
     let configs = changed_configs(kind, loaded, repo, &changed, &project_files)?;
     let changes = Changes {
         paths: changed.paths.clone(),
         outside: changed.outside.clone(),
     };
-    let unverified = crate::selection::inputs::unverified(loaded, repo, &changes);
+    let unverified = crate::selection::inputs::unverified_with_tracked(
+        loaded,
+        Some(&inventory.tracked),
+        &changes,
+    );
     let units = match target {
         Some(target) => named(
             kind,
@@ -92,12 +97,12 @@ pub(super) fn pick(
             .iter()
             .any(|pick| matches!(pick.scope, UnitScope::Full))
     {
-        project_files = repo.files()?;
+        project_files = inventory.present(repo)?;
     }
     let tracked = if units.is_empty() {
         Vec::new()
     } else {
-        repo.tracked()?
+        inventory.tracked
     };
     Ok(Pick {
         kind,
@@ -112,6 +117,14 @@ pub(super) fn pick(
 }
 
 impl Pick {
+    pub(super) fn short_capture_batch(&self) -> bool {
+        self.paths.len() == 1
+            && self.outside.is_empty()
+            && (self.units.len() == 1
+                || self.units.len() == 2
+                    && self.units.iter().all(|u| u.scope == UnitScope::Changed))
+    }
+
     pub(super) fn jobs<'a>(&'a self, loaded: &'a Loaded) -> Vec<Job<'a>> {
         self.units
             .iter()

@@ -70,18 +70,20 @@ pub(super) struct Checked {
 
 /// The tool run over `paths` in the context's mode, its report read whole.
 pub(super) fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -> Result<Checked> {
-    check_with_warnings(unit, ctx, argv, paths, Warnings::of(unit.tool, &unit.args))
+    check_with_policy(unit, ctx, argv, paths, |_| {
+        Ok(Warnings::of(unit.tool, &unit.args))
+    })
 }
 
-pub(super) fn check_with_warnings(
+pub(super) fn check_with_policy(
     unit: &Unit,
     ctx: &Ctx<'_>,
     argv: &Argv,
     paths: &[String],
-    warnings: Warnings,
+    policy: impl FnOnce(&Report) -> Result<Warnings>,
 ) -> Result<Checked> {
     let out = call(unit, ctx, &argv.words(&unit.args, paths), &argv.env)?;
-    decode(unit, ctx, &out, warnings)
+    decode_with_policy(unit, ctx, &out, policy)
 }
 
 pub(super) fn decode(
@@ -90,12 +92,25 @@ pub(super) fn decode(
     out: &Output,
     warnings: Warnings,
 ) -> Result<Checked> {
+    decode_with_policy(unit, ctx, out, |_| Ok(warnings))
+}
+
+fn decode_with_policy(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    out: &Output,
+    policy: impl FnOnce(&Report) -> Result<Warnings>,
+) -> Result<Checked> {
     let cwd = unit.cwd(ctx.root);
     let place = Place {
         root: ctx.root,
         cwd: &cwd,
     };
-    let report = parse::read_with(unit.tool, ctx.mode, out, place, warnings)
+    let native = parse::read_native(unit.tool, ctx.mode, out, place)
+        .map_err(|why| unreadable(unit, &why))?;
+    let warnings = policy(&native.report)?;
+    let report = native
+        .finish(warnings)
         .map_err(|why| unreadable(unit, &why))?;
     if let Some(budget) = ctx.control.report_budget {
         budget.charge(unit, report.findings.len())?;

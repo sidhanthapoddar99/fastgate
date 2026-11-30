@@ -91,6 +91,34 @@ fn a_working_tree_change_checks_only_its_file_under_the_lease() {
 }
 
 #[test]
+fn a_one_file_capture_uses_the_lease_and_retires_a_detached_child() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::create_dir(root.join(".git-fixture-home")).unwrap();
+    let record_scope = r#"
+cat /proc/self/cgroup > ../.git-fixture-home/cgroup
+if [ -e ../.git-fixture-home/detach ]; then
+    setsid sh -c 'echo "$$" > ../.git-fixture-home/helper; exec sleep 30' </dev/null >/dev/null 2>&1 &
+    while [ ! -s ../.git-fixture-home/helper ]; do sleep 0.01; done
+fi
+"#;
+    fs::write(root.join("app/ruff"), format!("{record_scope}{RUFF}")).unwrap();
+    git(root, &["add", "app/ruff"]);
+    git(root, &["commit", "-qm", "configure the fixture tool"]);
+    fs::write(root.join("app/a.py"), "edited\n").unwrap();
+    let (doc, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let scope = fs::read_to_string(root.join(".git-fixture-home/cgroup")).unwrap();
+    assert!(!scope.contains("fastgate_tool_"), "{scope}");
+
+    fs::write(root.join(".git-fixture-home/detach"), "").unwrap();
+    let (doc, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    let pid = fs::read_to_string(root.join(".git-fixture-home/helper")).unwrap();
+    assert!(!std::path::Path::new("/proc").join(pid.trim()).exists());
+}
+
+#[test]
 fn a_committed_change_uses_the_requested_base_and_returns_its_findings() {
     let sample = fixture();
     let root = sample.dir.path();
@@ -483,6 +511,10 @@ exec /usr/bin/busctl "$@"
         .unwrap();
         fs::set_permissions(busctl, fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(root.join("app/a.py"), "edited\n").unwrap();
+        // A project configuration edit exercises the separately scoped capture path.
+        let config = root.join("fast-gate.toml");
+        let source_config = fs::read_to_string(&config).unwrap();
+        fs::write(config, format!("{source_config}\n")).unwrap();
         let path = format!("{}:{}", helpers.display(), std::env::var("PATH").unwrap());
         let source = root.join("app").join(raced);
         let output = sample.run_env(
