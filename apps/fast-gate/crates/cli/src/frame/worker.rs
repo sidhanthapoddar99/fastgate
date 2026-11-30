@@ -81,6 +81,7 @@ pub struct JobEvidence {
 /// The effective recipe used for admission. It travels only in the worker's anonymous
 /// report file, before the worker clears that file to write the result. Nothing derived
 /// from credentials goes to argv, the environment or the durable job record.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Recipe([u8; 32]);
 
 impl Recipe {

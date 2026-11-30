@@ -21,8 +21,24 @@ const INSIDE: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_SYMLINKS)
     .union(ResolveFlags::NO_XDEV);
 const MAX_FILES: usize = 4096;
+const FAILED: &str = "failed";
+const PENDING: &str = "pending";
 
 pub(super) struct Results(OwnedFd);
+
+pub(super) struct KeyLock(OwnedFd);
+
+impl KeyLock {
+    pub(super) fn failed(&self) -> io::Result<bool> {
+        present(&self.0, FAILED)
+    }
+}
+
+impl Drop for KeyLock {
+    fn drop(&mut self) {
+        let _ = fs::flock(&self.0, fs::FlockOperation::Unlock);
+    }
+}
 
 impl Results {
     pub(super) fn pin(path: &Path) -> io::Result<Self> {
@@ -48,35 +64,108 @@ impl Results {
     }
 
     pub(super) fn publish(&self, key: &str, when: u64, bytes: &[u8]) -> io::Result<()> {
+        let directory = self.ensure_leaf(key)?;
+        publish(&directory, when, bytes)
+    }
+
+    pub(super) fn failed(&self, key: &str) -> io::Result<bool> {
+        let directory = match self.leaf(key) {
+            Err(Errno::NOENT) => return Ok(false),
+            other => other?,
+        };
+        present(&directory, FAILED)
+    }
+
+    pub(super) fn refuses_attempt(&self, lock: &KeyLock) -> io::Result<bool> {
+        Ok(lock.failed()? || present(&lock.0, PENDING)?)
+    }
+
+    pub(super) fn reserve_attempt(&self, family: &str) -> io::Result<OwnedFd> {
+        let lock = self.lock_key(family)?;
+        if self.refuses_attempt(&lock)? {
+            return Err(io::Error::other(
+                "a prior execution left this result in refusal",
+            ));
+        }
+        let fd = &lock.0;
+        fs::mkdirat(fd, PENDING, Mode::RWXU)?;
+        fs::fsync(fd)?;
+        fs::fsync(&self.0)?;
+        Ok(fs::openat2(fd, PENDING, DIRECTORY, Mode::empty(), INSIDE)?)
+    }
+
+    pub(super) fn clear_attempt(&self, family: &str, pending: &OwnedFd) -> io::Result<()> {
+        let lock = self.lock_key(family)?;
+        let fd = &lock.0;
+        let current = fs::openat2(fd, PENDING, DIRECTORY, Mode::empty(), INSIDE)?;
+        let id = |fd: &OwnedFd| fs::fstat(fd).map(|stat| (stat.st_dev, stat.st_ino));
+        if id(&current)? != id(pending)? {
+            return Err(Errno::STALE.into());
+        }
+        fs::unlinkat(fd, PENDING, fs::AtFlags::REMOVEDIR)?;
+        fs::fsync(fd)?;
+        Ok(())
+    }
+
+    pub(super) fn mark_failure(&self, key: &str) -> io::Result<()> {
+        let lock = self.lock_key(key)?;
+        let directory = &lock.0;
+        match fs::mkdirat(directory, FAILED, Mode::RUSR | Mode::XUSR) {
+            Ok(()) | Err(Errno::EXIST) => {}
+            Err(why) => return Err(why.into()),
+        }
+        fs::fsync(directory)?;
+        fs::fsync(&self.0)?;
+        Ok(())
+    }
+
+    pub(super) fn lock_key(&self, key: &str) -> io::Result<KeyLock> {
+        let directory = self.ensure_leaf(key)?;
+        fs::flock(&directory, fs::FlockOperation::NonBlockingLockExclusive)?;
+        Ok(KeyLock(directory))
+    }
+
+    fn ensure_leaf(&self, key: &str) -> io::Result<OwnedFd> {
         match fs::mkdirat(&self.0, key, Mode::RUSR | Mode::WUSR | Mode::XUSR) {
             Ok(()) | Err(Errno::EXIST) => {}
             Err(why) => return Err(why.into()),
         }
-        let directory = self.leaf(key)?;
-        let name = name(when, bytes);
-        let procdir = format!("/proc/self/fd/{}", directory.as_raw_fd());
-        let mut pending = tempfile::NamedTempFile::new_in(procdir)?;
-        pending.write_all(bytes)?;
-        pending.as_file().sync_all()?;
-        let filename = pending
-            .path()
-            .file_name()
-            .ok_or(io::ErrorKind::InvalidInput)?;
-        match fs::renameat_with(
-            &directory,
-            filename,
-            &directory,
-            &name,
-            RenameFlags::NOREPLACE,
-        ) {
-            Ok(()) => fs::fsync(&directory).map_err(Into::into),
-            Err(Errno::EXIST) if read(&directory, &name, bytes.len())? == bytes => Ok(()),
-            Err(why) => Err(why.into()),
-        }
+        Ok(self.leaf(key)?)
     }
 
     fn leaf(&self, key: &str) -> Result<OwnedFd, Errno> {
         fs::openat2(&self.0, key, DIRECTORY, Mode::empty(), INSIDE)
+    }
+}
+
+fn present(directory: &OwnedFd, name: &str) -> io::Result<bool> {
+    match fs::statat(directory, name, fs::AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => Ok(true),
+        Err(Errno::NOENT) => Ok(false),
+        Err(why) => Err(why.into()),
+    }
+}
+
+fn publish(directory: &OwnedFd, when: u64, bytes: &[u8]) -> io::Result<()> {
+    let name = name(when, bytes);
+    let procdir = format!("/proc/self/fd/{}", directory.as_raw_fd());
+    let mut pending = tempfile::NamedTempFile::new_in(procdir)?;
+    pending.write_all(bytes)?;
+    pending.as_file().sync_all()?;
+    let filename = pending
+        .path()
+        .file_name()
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    match fs::renameat_with(
+        directory,
+        filename,
+        directory,
+        &name,
+        RenameFlags::NOREPLACE,
+    ) {
+        Ok(()) => fs::fsync(directory).map_err(Into::into),
+        Err(Errno::EXIST) if read(directory, &name, bytes.len())? == bytes => Ok(()),
+        Err(why) => Err(why.into()),
     }
 }
 

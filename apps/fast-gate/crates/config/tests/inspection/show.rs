@@ -27,7 +27,7 @@ fn every_value_set_in_the_sample_names_its_file_and_line() {
         .find(|r| r.key == "rule[2].except[0]")
         .expect("row");
     assert_eq!(except.value, serde_json::json!("apps/**"));
-    assert_eq!(except.source.to_string(), "fast-gate.toml:25:11");
+    assert_eq!(except.source.to_string(), "fast-gate.toml:27:11");
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn the_effective_view_adds_defaults_and_inherited_values() {
     // Not set: taken from defaults.tier, with that key's source.
     let tier = get("target.agent-protocol.tier");
     assert_eq!(tier.from_key.as_deref(), Some("defaults.tier"));
-    assert_eq!(tier.source.to_string(), "fast-gate.toml:8:8");
+    assert_eq!(tier.source.to_string(), "fast-gate.toml:10:8");
     // Every key of every target appears, set or not.
     for key in [
         "rung",

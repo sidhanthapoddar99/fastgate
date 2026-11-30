@@ -191,7 +191,7 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
         &recipe(
             &context,
             &helper,
-            &["input".into(), "statx".into(), "mount-id".into()],
+            &["input".into(), "statx".into(), "check-only".into()],
             &machine,
         ),
     );
@@ -221,7 +221,7 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     let reader_id = reader.registration();
     pins.start_reader(&generation, reader_id.clone()).unwrap();
     let wrong_machine = DeclaredFacts::capture("fast-gate-fixture", &environment, Some(1)).unwrap();
-    assert_ne!(machine.digest(), wrong_machine.digest());
+    assert_eq!(machine.digest(), wrong_machine.digest());
     deny_wrong_machine(
         &mut reader,
         &publication.claim(&pins, &reader_id).unwrap(),
@@ -313,6 +313,8 @@ fn recipe<'a>(
         program: Path::new("command"),
         args,
         machine: Some(machine),
+        native_policy: None,
+        mount_policy: None,
         checkout: None,
         path_arguments: &[],
     }
@@ -350,7 +352,7 @@ fn verify_command(
         Lookup::Miss(reason) if reason.contains("unbound ambient")
     ));
     assert!(
-        matches!(prepare().credit_hit(now, true).unwrap(), Lookup::Miss(reason) if reason.contains("unbound ambient"))
+        matches!(prepare().authorize_hit(now, |_| Ok(())).unwrap(), Lookup::Miss(reason) if reason.contains("unbound ambient"))
     );
     let deadline = Instant::now() + Duration::from_secs(15);
     let other = identity(&format!("{}-unrelated", run.run_id));

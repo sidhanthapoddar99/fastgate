@@ -1,7 +1,11 @@
 use super::filesystem::ReadOnlySource;
 use super::projection;
 use crate::lanes::fs::{OwnedRoot, RootIdentity};
+#[cfg(feature = "test-machine")]
+mod fixture;
 mod helper;
+#[cfg(feature = "test-machine")]
+pub use fixture::NoexecCheckout;
 
 use fuser::BackgroundSession;
 use rustix::fd::{AsFd, OwnedFd};

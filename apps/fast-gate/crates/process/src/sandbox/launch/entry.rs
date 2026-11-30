@@ -1,5 +1,6 @@
 //! The trusted child entered by the namespace launcher before it authorizes the payload.
 
+use super::payload_io::PipeProof;
 use super::{ambient, control::Control, environment};
 use crate::deadline::MonotonicDeadline;
 use crate::sandbox::{self, AccessMode, Grant, SharedMemoryBaseline};
@@ -31,6 +32,9 @@ pub(super) struct Setup {
     pub shm_limit: NonZeroU64,
     pub declare_machine: bool,
     pub trace: Option<TraceSink>,
+    pub pipes: Option<PipeProof>,
+    pub mount: Option<super::ExecutableMount>,
+    pub inherited: Option<super::Inherited>,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -47,7 +51,7 @@ impl TraceSink {
             || flags & OFlags::ACCMODE != OFlags::WRONLY
         {
             return Err(io::Error::other(
-                "the trace descriptor is not a write-only pipe",
+                "the protected descriptor is not a write-only pipe",
             ));
         }
         Ok(Self {
@@ -56,13 +60,10 @@ impl TraceSink {
         })
     }
 
-    fn close_for_payload(self) -> io::Result<()> {
+    fn verify_trace(self) -> io::Result<()> {
         if self != Self::identify(std::io::stderr())? {
             return Err(io::Error::other("the trace descriptor changed before exec"));
         }
-        let null = File::options().write(true).open("/dev/null")?;
-        verify_null(&null, OFlags::WRONLY)?;
-        nix::unistd::dup2_stderr(null)?;
         Ok(())
     }
 }
@@ -70,6 +71,9 @@ impl TraceSink {
 pub fn dispatch() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
     let role = args.next()?;
+    if role == environment::EXPLICIT {
+        return Some(environment::enter(args));
+    }
     if role == super::writes::DISPATCH {
         return Some(super::writes::enter(args));
     }
@@ -91,10 +95,6 @@ pub fn dispatch() -> Option<ExitCode> {
 fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io::Result<()> {
     setup.cutoff.time_left()?;
     clean_descriptors(Dir::new(File::open("/proc/self/fd")?)?)?;
-    if let Some(trace) = setup.trace {
-        trace.close_for_payload()?;
-    }
-    verify_outputs()?;
     let scope = program
         .strip_prefix(&setup.root)
         .map_err(io::Error::other)?;
@@ -111,10 +111,28 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
         stream: &controller,
         cutoff: setup.cutoff,
     };
+    if let Some(inherited) = &setup.inherited {
+        inherited.verify()?;
+        inherited.apply_umask();
+        if std::env::current_dir()? != setup.root {
+            return Err(io::Error::other("the protected working directory changed"));
+        }
+    }
+    if let Some(trace) = setup.trace {
+        trace.verify_trace()?;
+    }
+    let payload_fds = setup
+        .pipes
+        .map(|proof| proof.receive(&control))
+        .transpose()?;
+    if setup.pipes.is_none() {
+        prepare_null_outputs(setup.trace.is_some())?;
+    }
     let root = File::open(&setup.root)?;
     let shm = setup.shm.verify_private(setup.shm_limit)?;
     let null = File::open("/dev/null")?;
     let descriptors = Dir::new(File::open("/proc/self/fd")?)?;
+    let task = File::open("/proc/self")?;
     let digest = current_image()?;
     let machine = if setup.declare_machine {
         ambient::current_machine()?
@@ -135,15 +153,39 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
             access: AccessMode::Null,
         },
     ])?;
-    report_root(&control, &root, digest, machine)?;
+    report_root(&control, &root, task, digest, machine)?;
     let environment = receive_permission(&mut control)?;
-    sandbox::replace_stdin(null.as_fd())?;
-    drop((controller, root, shm, null));
-    verify_null(std::io::stdin(), OFlags::RDONLY)?;
-    verify_outputs()?;
-    clean_descriptors(descriptors)?;
-    let mut command = Command::new(program);
+    let checkout = if let Some((stdin, checkout)) = payload_fds {
+        sandbox::replace_stdin(stdin.as_fd())?;
+        setup.pipes.expect("payload pipe proof").verify()?;
+        Some(checkout)
+    } else {
+        sandbox::replace_stdin(null.as_fd())?;
+        verify_null(std::io::stdin(), OFlags::RDONLY)?;
+        verify_null_outputs()?;
+        None
+    };
+    let mut command = Command::new(if checkout.is_some() {
+        std::path::Path::new(".").join(scope)
+    } else {
+        program.clone()
+    });
     command.args(argv).env_clear().envs(environment);
+    drop((controller, shm, null));
+    if let Some(checkout) = checkout {
+        let policy = setup.mount.ok_or(io::ErrorKind::InvalidInput)?;
+        clean_descriptors_except(descriptors, &[checkout.as_raw_fd(), root.as_raw_fd()])?;
+        return exec_with_mount(
+            &mut command,
+            setup.cutoff,
+            policy,
+            checkout,
+            root,
+            (&program, scope),
+        );
+    }
+    drop(root);
+    clean_descriptors(descriptors)?;
     exec_before(&mut command, setup.cutoff)
 }
 
@@ -154,6 +196,19 @@ fn receive_permission(control: &mut Control<'_>) -> io::Result<environment::Vari
         return Err(io::Error::other("the supervisor did not authorize exec"));
     }
     environment::read(control)
+}
+
+fn exec_with_mount(
+    command: &mut Command,
+    cutoff: MonotonicDeadline,
+    policy: super::ExecutableMount,
+    checkout: rustix::fd::OwnedFd,
+    root: File,
+    program: (&std::path::Path, &std::path::Path),
+) -> io::Result<()> {
+    policy.verify_projection(&checkout, program.0, &root, program.1)?;
+    drop((checkout, root));
+    exec_before(command, cutoff)
 }
 
 fn exec_before(command: &mut Command, cutoff: MonotonicDeadline) -> io::Result<()> {
@@ -178,12 +233,13 @@ fn current_image() -> io::Result<[u8; 32]> {
 fn report_root(
     controller: &Control<'_>,
     root: &File,
+    task: File,
     helper: [u8; 32],
     machine: [u8; 32],
 ) -> io::Result<()> {
-    let mut bytes = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut bytes = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
     let mut message = SendAncillaryBuffer::new(&mut bytes);
-    let fds = [root.as_fd()];
+    let fds = [root.as_fd(), task.as_fd()];
     let mut ready = [READY; 65];
     ready[1..33].copy_from_slice(&helper);
     ready[33..].copy_from_slice(&machine);
@@ -207,11 +263,21 @@ fn report_root(
 }
 
 pub(super) fn clean_descriptors(directory: Dir) -> io::Result<()> {
-    let scanning = directory.fd()?.as_raw_fd().to_string();
+    clean_descriptors_except(directory, &[])
+}
+
+fn clean_descriptors_except(directory: Dir, pinned: &[i32]) -> io::Result<()> {
+    let scanning = directory.fd()?.as_raw_fd();
+    let allowed = |name: &[u8]| {
+        std::str::from_utf8(name)
+            .ok()
+            .and_then(|name| name.parse::<i32>().ok())
+            .is_some_and(|fd| fd == scanning || pinned.contains(&fd))
+    };
     for entry in directory {
         let entry = entry?;
         let name = entry.file_name().to_bytes();
-        if !matches!(name, b"." | b".." | b"0" | b"1" | b"2") && name != scanning.as_bytes() {
+        if !matches!(name, b"." | b".." | b"0" | b"1" | b"2") && !allowed(name) {
             return Err(io::Error::other(
                 "an unexpected descriptor reached the launcher",
             ));
@@ -220,7 +286,16 @@ pub(super) fn clean_descriptors(directory: Dir) -> io::Result<()> {
     Ok(())
 }
 
-fn verify_outputs() -> io::Result<()> {
+fn prepare_null_outputs(traced: bool) -> io::Result<()> {
+    if traced {
+        let null = File::options().write(true).open("/dev/null")?;
+        verify_null(&null, OFlags::WRONLY)?;
+        nix::unistd::dup2_stderr(null)?;
+    }
+    verify_null_outputs()
+}
+
+fn verify_null_outputs() -> io::Result<()> {
     verify_null(std::io::stdout(), OFlags::WRONLY)?;
     verify_null(std::io::stderr(), OFlags::WRONLY)
 }

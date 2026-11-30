@@ -123,6 +123,36 @@ fn a_pass_is_shared_by_worktrees_and_its_key_can_be_reused_after_a_revert() {
 }
 
 #[test]
+fn a_verified_failure_permanently_blocks_the_same_key() {
+    let f = Fixture::new();
+    let root = f.slot("slot", "A");
+    let context = context();
+    let snapshot = || f.snap(&root, &context);
+    let stage = || stage(snapshot(), snapshot()).unwrap();
+    let cache = f.cache();
+    cache.publish(stage(), later()).unwrap();
+    let lookup = || f.cache().find(snapshot().key(), later());
+    assert!(matches!(lookup(), Lookup::Hit(_)));
+
+    let failed = stage().bind(&cache).into_failure();
+    cache.record_failure(failed).unwrap();
+    assert_eq!(lookup(), Lookup::Miss("this result key recorded a failure"));
+    assert!(cache.publish(stage(), later()).is_err());
+    fs::write(root.join("suite"), "B").unwrap();
+    cache.publish(stage(), later()).unwrap();
+    assert!(matches!(lookup(), Lookup::Hit(_)));
+    fs::write(root.join("suite"), "A").unwrap();
+    assert_eq!(lookup(), Lookup::Miss("this result key recorded a failure"));
+
+    fs::write(root.join("suite"), "C").unwrap();
+    cache
+        .record_failure(stage().bind(&cache).into_failure())
+        .unwrap();
+    assert!(cache.publish(stage(), later()).is_err());
+    assert_eq!(lookup(), Lookup::Miss("this result key recorded a failure"));
+}
+
+#[test]
 fn an_absent_lookup_and_a_listing_each_invalidate_a_pass() {
     let f = Fixture::new();
     let root = f.slot("slot", "A");

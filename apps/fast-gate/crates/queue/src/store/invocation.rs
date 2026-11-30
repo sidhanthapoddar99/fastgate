@@ -128,6 +128,10 @@ impl JobLedger {
         _: &Admission,
         registration: &Registration,
     ) -> Result<Invocation> {
+        self.open_invocation(registration)
+    }
+
+    pub(super) fn open_invocation(&self, registration: &Registration) -> Result<Invocation> {
         let invocation = self.invocation(registration)?;
         if invocation.phase() != &Phase::Open {
             return Err(refused(&registration.run, "its invocation is closing"));

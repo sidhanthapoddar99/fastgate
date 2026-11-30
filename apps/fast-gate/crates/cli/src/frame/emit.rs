@@ -26,7 +26,7 @@ pub struct JobPacket {
     pub evidence: Option<super::worker::JobEvidence>,
 }
 
-pub(super) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
+pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
     let packed = match result {
         Ok(outcome) => outcome.into_output(
             |outcome| {

@@ -89,6 +89,13 @@ pub struct ProjectSection {
     /// lists join, this file's rules first.
     #[serde(default)]
     pub include: Vec<Sourced<String>>,
+    /// Declare that results do not depend on untraced native state such as entropy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deterministic_apart_from_traced_inputs: Option<Sourced<bool>>,
+    /// Maximum age of a result that may depend on the live clock. Omit to keep the clock unbound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = crate::build::duration::PATTERN), length(min = 1))]
+    pub result_cache_clock_ttl: Option<Sourced<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]

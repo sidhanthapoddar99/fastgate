@@ -1,9 +1,14 @@
+#[cfg(test)]
+mod authorization;
+mod clock;
 mod disk;
 #[cfg(test)]
 pub(crate) mod held;
 
 use crate::key::{Key, Snapshot, feed};
 use crate::{Input, Observation, Unkeyable, evidence};
+pub(crate) use clock::LaunchClock;
+pub use clock::NativePolicy;
 use fast_gate_home::{CacheShare, CaseKeys, Home, ProjectId, Store};
 use fast_gate_observe::{Evidence, RunIdentity, probe};
 use fast_gate_queue::lanes::DirectoryProjection;
@@ -25,6 +30,50 @@ pub struct Cache {
     home_identity: HomeIdentity,
     domain: [u8; 32],
     keys: CaseKeys,
+}
+
+/// Durable before exec. An interrupted or unprovable refusal is never cleared by Drop.
+pub(crate) struct ResultAttempt {
+    directory: Arc<disk::Results>,
+    family: String,
+    pending: rustix::fd::OwnedFd,
+    domain: [u8; 32],
+}
+
+impl ResultAttempt {
+    pub(crate) fn clear(self, deadline: Instant) -> Result<(), Unkeyable> {
+        conflict_io(deadline, move || {
+            self.directory.clear_attempt(&self.family, &self.pending)
+        })
+    }
+
+    pub(crate) fn refuse(
+        self,
+        failure: VerifiedFailure,
+        deadline: Instant,
+    ) -> Result<(), Unkeyable> {
+        if failure.domain != Some(self.domain) {
+            return Err(Unkeyable(
+                "the verified failure belongs to another cache".into(),
+            ));
+        }
+        conflict_io(deadline, move || {
+            // The family covers a first trace that extends its key with a new input kind.
+            // Keep the pending marker until both receipts have been flushed.
+            self.directory.mark_failure(&self.family)?;
+            self.directory.mark_failure(&failure.key.hex())?;
+            self.directory.clear_attempt(&self.family, &self.pending)
+        })
+    }
+}
+
+fn conflict_io<T: Send + 'static>(
+    deadline: Instant,
+    operation: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> Result<T, Unkeyable> {
+    probe::within(deadline, operation)
+        .and_then(|answer| answer)
+        .map_err(|_| Unkeyable("the result's conflict evidence could not be proved".into()))
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -59,6 +108,16 @@ pub struct Pass {
     pub passed_at_unix: u64,
     #[serde(default)]
     pub wall_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clock: Option<LaunchClock>,
+}
+
+impl Pass {
+    pub(crate) fn fresh_for(&self, policy: NativePolicy, now: SystemTime) -> bool {
+        self.clock
+            .as_ref()
+            .is_some_and(|clock| clock.accepts(policy) && clock.is_fresh(now))
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -95,6 +154,7 @@ pub struct Candidate {
     wall_ms: u64,
     domain: Option<[u8; 32]>,
     inputs: Option<(Key, BTreeSet<Input>)>,
+    clock: Option<LaunchClock>,
 }
 
 impl Candidate {
@@ -107,7 +167,7 @@ impl Candidate {
         recording: &Evidence,
         wall_ms: u64,
     ) -> Result<Self, Unkeyable> {
-        Self::stage_in(&before, &after, run, recording, None, wall_ms)
+        Self::stage_in(&before, &after, run, recording, None, wall_ms, true)
     }
 
     pub(crate) fn stage_in(
@@ -117,11 +177,12 @@ impl Candidate {
         recording: &Evidence,
         entered_projection: Option<DirectoryProjection>,
         wall_ms: u64,
+        passed: bool,
     ) -> Result<Self, Unkeyable> {
         let projection = before
             .directory_projection
             .filter(|proof| Some(*proof) == entered_projection);
-        let observed = evidence::observed(run, recording, projection)?;
+        let observed = evidence::observed(run, recording, projection, passed)?;
         if !before
             .binding
             .as_ref()
@@ -161,6 +222,7 @@ impl Candidate {
             wall_ms,
             domain: None,
             inputs: None,
+            clock: None,
         })
     }
 
@@ -173,10 +235,28 @@ impl Candidate {
         self
     }
 
+    pub(crate) fn with_clock(mut self, clock: LaunchClock) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    pub(crate) fn into_failure(self) -> VerifiedFailure {
+        VerifiedFailure {
+            key: self.key,
+            domain: self.domain,
+        }
+    }
+
     pub(crate) fn remember(mut self, selector: Key, inputs: BTreeSet<Input>) -> Self {
         self.inputs = Some((selector, inputs));
         self
     }
+}
+
+/// The same strong key was proven for one cleanly retired failure.
+pub struct VerifiedFailure {
+    key: Key,
+    domain: Option<[u8; 32]>,
 }
 
 impl Cache {
@@ -233,7 +313,104 @@ impl Cache {
     ) -> Result<Lookup, Unkeyable> {
         let key = key.hex();
         let found = self.read_before(key.clone(), MAX_RECEIPT, deadline)?;
+        if self.refuses_key(&key, deadline)? {
+            return Ok(Lookup::Miss("this result key recorded a failure"));
+        }
         Ok(self.verify_receipt(&key, found, now))
+    }
+
+    pub(crate) fn authorize_before<T: Eq>(
+        &self,
+        keys: (&Key, Option<String>),
+        pass: Pass,
+        policy: NativePolicy,
+        deadline: Instant,
+        live: impl FnMut() -> Result<T, Unkeyable> + Send + 'static,
+    ) -> Result<Lookup, Unkeyable> {
+        self.authorize_at(keys, pass, policy, deadline, live, SystemTime::now)
+    }
+
+    fn authorize_at<T: Eq>(
+        &self,
+        (key, family): (&Key, Option<String>),
+        pass: Pass,
+        policy: NativePolicy,
+        deadline: Instant,
+        mut live: impl FnMut() -> Result<T, Unkeyable> + Send + 'static,
+        wall: impl FnOnce() -> SystemTime + Send + 'static,
+    ) -> Result<Lookup, Unkeyable> {
+        let key = key.hex();
+        let directory = Arc::clone(&self.directory);
+        probe::within(deadline, move || {
+            let fault = |_| Unkeyable("the result key could not be locked and checked".into());
+            let family = family
+                .map(|key| directory.lock_key(&key))
+                .transpose()
+                .map_err(fault)?;
+            if let Some(lock) = &family
+                && directory.refuses_attempt(lock).map_err(fault)?
+            {
+                return Ok(Lookup::Miss("this execution family is in refusal"));
+            }
+            let lock = directory.lock_key(&key).map_err(fault)?;
+            if lock.failed().map_err(fault)? {
+                return Ok(Lookup::Miss("this result key recorded a failure"));
+            }
+            let before = live()?;
+            probe::remaining(deadline).map_err(fault)?;
+            if !pass.fresh_for(policy, wall()) {
+                return Ok(Lookup::Miss("the clock fact expired or was not recorded"));
+            }
+            if before != live()? {
+                return Err(Unkeyable(
+                    "the live inputs changed during hit authorization".into(),
+                ));
+            }
+            if !pass.fresh_for(policy, SystemTime::now()) {
+                return Ok(Lookup::Miss("the clock fact expired or was not recorded"));
+            }
+            probe::remaining(deadline).map_err(fault)?;
+            Ok(Lookup::Hit(pass))
+        })
+        .map_err(|_| Unkeyable("the hit could not be authorized before the deadline".into()))?
+    }
+
+    pub(crate) fn reserve_attempt(
+        &self,
+        family: String,
+        deadline: Instant,
+    ) -> Result<ResultAttempt, Unkeyable> {
+        let directory = Arc::clone(&self.directory);
+        let domain = self.domain;
+        conflict_io(deadline, move || {
+            let pending = directory.reserve_attempt(&family)?;
+            Ok(ResultAttempt {
+                directory,
+                family,
+                pending,
+                domain,
+            })
+        })
+    }
+
+    fn refuses_key(&self, key: &str, deadline: Instant) -> Result<bool, Unkeyable> {
+        let directory = Arc::clone(&self.directory);
+        let key = key.to_owned();
+        probe::within(deadline, move || directory.failed(&key))
+            .and_then(|result| result)
+            .map_err(|_| Unkeyable("the result key's failure history could not be checked".into()))
+    }
+
+    pub fn record_failure(&self, failure: VerifiedFailure) -> Result<(), Unkeyable> {
+        self.recheck_home()?;
+        if failure.domain != Some(self.domain) {
+            return Err(Unkeyable(
+                "the failure belongs to another project or cache home".into(),
+            ));
+        }
+        self.directory
+            .mark_failure(&failure.key.hex())
+            .map_err(|_| Unkeyable("the result key's failure history could not be saved".into()))
     }
 
     fn verify_receipt(
@@ -263,6 +440,15 @@ impl Cache {
             Ok(age) if age >= MAX_AGE => Lookup::Miss("the passing result expired"),
             Ok(_) if receipt.pass.wall_ms.is_none() => {
                 Lookup::Miss("the passing result has no measured wall time")
+            }
+            Ok(_)
+                if receipt
+                    .pass
+                    .clock
+                    .as_ref()
+                    .is_some_and(|clock| !clock.is_fresh(now)) =>
+            {
+                Lookup::Miss("the clock fact expired")
             }
             Ok(_) => Lookup::Hit(receipt.pass),
             Err(_) => Lookup::Miss("the passing result is dated in the future"),
@@ -323,7 +509,21 @@ impl Cache {
                 "the pass belongs to another project or cache home".into(),
             ));
         }
+        if candidate
+            .clock
+            .as_ref()
+            .is_some_and(|clock| !clock.is_fresh(now))
+        {
+            return Err(Unkeyable(
+                "the clock fact expired before publication".into(),
+            ));
+        }
         let key = candidate.key.hex();
+        if self.directory.failed(&key).map_err(|_| {
+            Unkeyable("the result key's failure history could not be checked".into())
+        })? {
+            return Err(Unkeyable("this result key recorded a failure".into()));
+        }
         let passed_at_unix = now
             .duration_since(UNIX_EPOCH)
             .map_err(|_| Unkeyable("the system clock cannot date the passing run".into()))?
@@ -332,6 +532,7 @@ impl Cache {
             run_id: candidate.run_id,
             passed_at_unix,
             wall_ms: Some(candidate.wall_ms),
+            clock: candidate.clock,
         };
         let receipt = Receipt {
             key,

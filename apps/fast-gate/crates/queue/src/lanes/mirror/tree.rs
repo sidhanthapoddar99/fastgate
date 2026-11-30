@@ -25,7 +25,10 @@ pub(super) fn verify(
     verify_inventory(root, inventory, |path, identity| {
         let expected = manifest.entries.get(path).ok_or(Errno::STALE)?;
         check_entry(root, path, expected, identity)?;
-        Ok(*expected == Entry::Directory)
+        Ok(matches!(
+            expected,
+            Entry::Directory | Entry::DirectoryMode(_)
+        ))
     })
 }
 
@@ -80,7 +83,7 @@ fn check_entry(
     let metadata = checked_entry(&parent, name, identity)?;
     let stat = fs::fstat(&metadata)?;
     match expected {
-        Entry::Directory => {
+        Entry::Directory | Entry::DirectoryMode(_) => {
             if FileType::from_raw_mode(stat.st_mode) != FileType::Directory
                 || stat.st_mode & 0o7777 != 0o755
             {
@@ -282,7 +285,7 @@ fn allocate_entry(
 ) -> Result<Option<File>> {
     let (fd, name) = parent(root, path)?;
     match expected {
-        Entry::Directory => {
+        Entry::Directory | Entry::DirectoryMode(_) => {
             fs::mkdirat(&fd, name, Mode::RWXU)?;
             let created = directory(fd, Path::new(name))?;
             remember(inventory, path, &created)?;

@@ -1,7 +1,7 @@
 //! Bind the launcher and its entered mount to this journaled source grant.
 
 use super::{EnteredSource, SourceGrant, check_projection};
-use crate::{Launch, Lease, launch::StartWait};
+use crate::{Launch, Lease, jobs::lifecycle::AdmittedJob, launch::StartWait};
 use fast_gate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fast_gate_observe::probe;
 use fast_gate_process::{
@@ -19,6 +19,29 @@ impl SourceGrant<'_> {
         argv: &[OsString],
         setup: impl FnOnce(&mut Command),
         cutoff: MonotonicDeadline,
+    ) -> fast_gate_diag::Result<Launch> {
+        self.launch_bound(lease, argv, setup, cutoff, None)
+    }
+
+    /// Reserve the admitted job and enroll its lane scope before authorizing the same launch.
+    pub fn launch_job_before(
+        &self,
+        job: &mut AdmittedJob,
+        input: &str,
+        argv: &[OsString],
+        setup: impl FnOnce(&mut Command),
+        cutoff: MonotonicDeadline,
+    ) -> fast_gate_diag::Result<Launch> {
+        self.launch_bound(&mut job.0, argv, setup, cutoff, Some(input))
+    }
+
+    fn launch_bound(
+        &self,
+        lease: &mut Lease,
+        argv: &[OsString],
+        setup: impl FnOnce(&mut Command),
+        cutoff: MonotonicDeadline,
+        job_input: Option<&str>,
     ) -> fast_gate_diag::Result<Launch> {
         cutoff.time_left().map_err(|_| {
             Box::new(Diagnostic::error(
@@ -51,6 +74,7 @@ impl SourceGrant<'_> {
                     .envs(runtime.map(|dir| ("XDG_RUNTIME_DIR", dir)));
                 setup(command);
             },
+            job_input,
         )
     }
 

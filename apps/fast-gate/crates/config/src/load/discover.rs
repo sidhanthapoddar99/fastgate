@@ -7,6 +7,13 @@ use std::path::{Path, PathBuf};
 
 /// The project file and its root.
 pub fn find(how: &Find) -> fast_gate_diag::Result<(PathBuf, PathBuf)> {
+    find_with(how, |_| {})
+}
+
+pub(super) fn find_with(
+    how: &Find,
+    missing: impl FnMut(&Path),
+) -> fast_gate_diag::Result<(PathBuf, PathBuf)> {
     match how {
         Find::File(file) => {
             let file = std::path::absolute(file).map_err(|e| unreadable(file, &e))?;
@@ -22,7 +29,7 @@ pub fn find(how: &Find) -> fast_gate_diag::Result<(PathBuf, PathBuf)> {
         }
         Find::Upward(start) => {
             let start = std::path::absolute(start).map_err(|e| unreadable(start, &e))?;
-            upward(&start)
+            upward(&start, missing)
         }
     }
 }
@@ -30,12 +37,16 @@ pub fn find(how: &Find) -> fast_gate_diag::Result<(PathBuf, PathBuf)> {
 /// The first project file in `start` or a folder above it, stopping at the nearest checkout
 /// root: a folder that holds `.git`, as a folder or as a worktree's file. A parent checkout's
 /// config is another project's, so the walk never crosses into it.
-fn upward(start: &Path) -> fast_gate_diag::Result<(PathBuf, PathBuf)> {
+fn upward(
+    start: &Path,
+    mut missing: impl FnMut(&Path),
+) -> fast_gate_diag::Result<(PathBuf, PathBuf)> {
     for dir in start.ancestors() {
         let file = dir.join(PROJECT_FILE);
         if present(&file)? {
             return Ok((dir.to_path_buf(), file));
         }
+        missing(&file);
         if present(&dir.join(".git"))? {
             return Err(Diagnostic::error(
                 &codes::config::NOT_FOUND,

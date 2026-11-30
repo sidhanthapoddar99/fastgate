@@ -7,8 +7,10 @@
 //! fault in one target or step is that target's result: the targets that finished keep theirs.
 
 mod around;
+mod command_environment;
 mod fail_fast;
 pub mod graph;
+pub use command_environment::CommandEnvironment;
 mod observation;
 pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
 mod parts;

@@ -151,6 +151,8 @@ pub(super) struct Work<'a> {
     pub filter: Option<&'a Filter>,
     pub run_id: &'a str,
     pub rerun: &'a str,
+    pub result_reuse: bool,
+    pub matches: Option<&'a clap::ArgMatches>,
     pub fail_fast: bool,
     pub quiet: bool,
     pub max_output: usize,

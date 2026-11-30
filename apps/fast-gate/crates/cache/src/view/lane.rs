@@ -5,7 +5,7 @@ mod command;
 mod listing_tests;
 mod paths;
 
-pub use command::{CommandRecipe, PreparedCommand};
+pub use command::{CommandRecipe, CommandRecording, CommandResult, PreparedCommand};
 
 use super::{ProtectedView, Provider, ViewPin, ViewStamp};
 use crate::Unkeyable;
@@ -76,6 +76,7 @@ impl<'a> LaneSource<'a> {
             ));
         }
         view.directory_projection = projection.filter(|proof| proof.version() == 1);
+        view.sealed_source = true;
         Ok(Self {
             grant,
             view,

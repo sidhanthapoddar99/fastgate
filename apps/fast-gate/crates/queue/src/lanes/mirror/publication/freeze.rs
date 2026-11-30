@@ -49,7 +49,9 @@ impl FrozenTree {
         nodes.push(FrozenNode {
             path: PathBuf::new(),
             data: Data::Directory,
-            mode: (root_stat.st_mode & 0o777) as u16,
+            mode: manifest
+                .root_mode
+                .unwrap_or((root_stat.st_mode & 0o777) as u16),
             mtime: mtime(&root_stat)?,
         });
         let mut offset = 0u64;
@@ -62,7 +64,7 @@ impl FrozenTree {
             }
             let stat = fs::fstat(&descriptor)?;
             let data = match description {
-                Entry::Directory => Data::Directory,
+                Entry::Directory | Entry::DirectoryMode(_) => Data::Directory,
                 Entry::Symlink(path) => {
                     let actual = fs::readlinkat(&descriptor, c"", Vec::new())?;
                     if actual.as_bytes() != path.as_os_str().as_encoded_bytes() {
@@ -89,7 +91,10 @@ impl FrozenTree {
             nodes.push(FrozenNode {
                 path: path.clone(),
                 data,
-                mode: (stat.st_mode & 0o777) as u16,
+                mode: match description {
+                    Entry::DirectoryMode(mode) => *mode,
+                    _ => (stat.st_mode & 0o777) as u16,
+                },
                 mtime: mtime(&stat)?,
             });
         }

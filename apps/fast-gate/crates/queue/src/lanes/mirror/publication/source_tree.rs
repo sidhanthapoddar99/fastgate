@@ -72,7 +72,13 @@ impl SourceTree {
             file: frozen.archive,
         });
         for node in frozen.nodes {
-            let facts = manifest.entries.get(&node.path).map(Entry::digest);
+            let facts = if node.path.as_os_str().is_empty() {
+                manifest
+                    .root_mode
+                    .map(|mode| Entry::DirectoryMode(mode).digest())
+            } else {
+                manifest.entries.get(&node.path).map(Entry::digest)
+            };
             let data = match node.data {
                 Data::Directory => Stored::Directory,
                 Data::Link(path) => {

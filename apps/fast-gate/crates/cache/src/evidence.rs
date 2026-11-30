@@ -13,6 +13,7 @@ pub enum InputKind {
     Existence,
     Directory,
     WorkingDirectory,
+    CpuAffinity,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -20,6 +21,15 @@ pub enum InputKind {
 pub struct Input {
     pub path: PathBuf,
     pub kind: InputKind,
+}
+
+impl Input {
+    pub(crate) fn cpu_affinity() -> Self {
+        Self {
+            path: ".".into(),
+            kind: InputKind::CpuAffinity,
+        }
+    }
 }
 
 /// The lookup outcome the recorder saw for a specific operation.
@@ -43,6 +53,7 @@ pub(crate) fn observed(
     expected: &RunIdentity,
     recording: &Evidence,
     directory_projection: Option<DirectoryProjection>,
+    passed: bool,
 ) -> Result<Vec<Observation>, Unkeyable> {
     if recording.identity() != expected {
         return Err(Unkeyable(
@@ -52,8 +63,10 @@ pub(crate) fn observed(
     if recording.version() != fast_gate_observe::VERSION || !recording.unkeyable().is_empty() {
         return Err(Unkeyable("the live recording is incomplete".into()));
     }
-    if !recording.producers_passed() {
-        return Err(Unkeyable("a traced producer did not pass".into()));
+    if recording.producers_passed() != passed {
+        return Err(Unkeyable(
+            "the traced result disagrees with the verdict".into(),
+        ));
     }
     if recording.reads_git() {
         return Err(Unkeyable("the recording reads live Git state".into()));
@@ -65,7 +78,7 @@ pub(crate) fn observed(
         .collect()
 }
 
-fn observation(
+pub(crate) fn observation(
     seen: &fast_gate_observe::Input,
     directory_projection: Option<DirectoryProjection>,
 ) -> Result<Observation, Unkeyable> {
