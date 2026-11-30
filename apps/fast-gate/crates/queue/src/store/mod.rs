@@ -27,7 +27,10 @@
 //! `v1/`: its writer also writes `v1/` while any supported version reads only that, and every
 //! version takes the one `admit.lock`. The plan's order is part of the format, because two versions
 //! that order differently could each keep room for the other's runs.
+//! Job activation leaves a boot-neutral fence in `v1/` before opening `v2/`. Legacy planners
+//! refuse grants at that fence because they cannot account for retained job outputs.
 
+mod activation;
 mod cpu;
 mod entries;
 mod files;
@@ -41,6 +44,7 @@ pub(crate) use open::read_small;
 mod reclaim;
 mod turns;
 
+pub use activation::JobLedger;
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
 pub(crate) use identity::boot_id;
