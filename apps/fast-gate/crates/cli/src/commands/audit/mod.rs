@@ -34,6 +34,10 @@ pub const SPEC: Spec = Spec {
                 run: "fast-gate audit t --config fast-gate.toml --tier fast --budget 1m",
                 does: "Run t under the input recorder and check the paths against its declarations",
             },
+            Example {
+                run: "fast-gate audit bundle --prepare --case reader::reader --help",
+                does: "Show the flags for recording the prepare plan of one case",
+            },
         ],
         failing: &[Example {
             run: "fast-gate audit no-such-target",
