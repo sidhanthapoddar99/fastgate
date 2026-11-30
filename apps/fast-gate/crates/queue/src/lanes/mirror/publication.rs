@@ -1,6 +1,7 @@
 //! A kernel-mounted source view over a sealed snapshot. All mounts and checks run outside
 //! the account-wide admission lock, against a caller-funded grant and an owned mount parent.
 
+mod claims;
 mod filesystem;
 mod freeze;
 mod mount;
@@ -11,9 +12,10 @@ use super::{Contents, Mirror};
 use crate::lanes::fs::{RootIdentity, entry};
 use crate::lanes::{Generation, LanePins, SourceIntent};
 use crate::model::Registration;
+use claims::{Claims, Controller, same_controller};
 use freeze::FrozenTree;
 pub(in crate::lanes) use mount::recover_mount;
-use mount::{Mount, read_only_identity};
+use mount::{Bind, Mount, read_only_identity};
 pub use mount::{MountIntent, PublicationStartupError};
 use rustix::fd::AsFd;
 use rustix::io::Errno;
@@ -32,7 +34,7 @@ pub struct PublishedSource {
     generation: Generation,
     intent: SourceIntent,
     tree: Option<Arc<SourceTree>>,
-    _journal: Option<super::ownership::StageJournal>,
+    controller: Option<Controller>,
 }
 
 impl Mirror {
@@ -104,47 +106,70 @@ impl PublishedSource {
         ) {
             return Err(Errno::STALE.into());
         }
-        pins.start_publication(generation, registration, mount_intent)
-            .map_err(|_| Errno::STALE)?;
+        validate_logical_root(logical_root)?;
+        let controller = pins.journal();
+        let mut claims = Claims::lock(controller.as_ref(), generation)?;
         let key = mount_intent.label();
         mount_intent.verify_absent()?;
-        pins.claim_object(key.to_owned(), mount_intent.claim()?)?;
-        let mut publication = match Self::mount(
+        claims.change(|journal, owner| {
+            journal.reserve(owner, [(key.to_owned(), mount_intent.claim()?)])
+        })?;
+        if pins
+            .start_publication(generation, registration, mount_intent)
+            .is_err()
+        {
+            claims.change(|journal, owner| journal.removed(owner, key))?;
+            return Err(Errno::STALE.into());
+        }
+        let intent = SourceIntent {
+            manifest: tree.digest(),
+            policy,
+            logical_root: logical_root.to_path_buf(),
+        };
+        let result = Self::mount(
             tree,
             generation,
             mount_intent,
             logical_root,
             policy,
-            |root| pins.bind_object(key, root),
-        ) {
-            Ok(publication) => publication,
-            Err(error) => {
-                if error
-                    .get_ref()
-                    .is_none_or(|cause| !cause.is::<PublicationStartupError>())
-                    && mount_intent.verify_absent().is_ok()
-                    && pins.release_object(key).is_ok()
+            |event| match event {
+                Bind::Base(root) => claims.change(|journal, owner| journal.bind(owner, key, root)),
+                Bind::Provider(provider) => {
+                    claims.publish(key, provider)?;
+                    pins.bind_publication(generation, registration, &intent, mount_intent, provider)
+                        .map_err(|_| Errno::STALE.into())
+                }
+            },
+        );
+        Self::finish_attempt(result, pins, generation, mount_intent, &mut claims)
+    }
+
+    fn finish_attempt(
+        result: io::Result<Self>,
+        pins: &mut LanePins,
+        generation: &Generation,
+        mount_intent: &MountIntent,
+        claims: &mut Claims<'_>,
+    ) -> io::Result<Self> {
+        match result {
+            Ok(mut publication) => {
+                publication.controller = claims.retain_controller();
+                Ok(publication)
+            }
+            Err(mut error) => {
+                if let Some(recovery) = error
+                    .get_mut()
+                    .and_then(|cause| cause.downcast_mut::<PublicationStartupError>())
                 {
+                    recovery.retain_controller(claims.retain_controller());
+                } else if mount_intent.verify_absent().is_ok() {
+                    let _ = claims
+                        .change(|journal, owner| journal.removed(owner, mount_intent.label()));
                     let _ = pins.abort_publication(generation, mount_intent);
                 }
-                return Err(error);
+                Err(error)
             }
-        };
-        publication._journal = pins.journal();
-        let provider = publication.mount.as_ref().ok_or(Errno::STALE)?.identity();
-        pins.write_ahead(|journal| {
-            let owner = journal.active().cloned().ok_or(Errno::STALE)?;
-            journal.publish(&owner, key, provider)
-        })?;
-        pins.bind_publication(
-            generation,
-            registration,
-            &publication.intent,
-            mount_intent,
-            provider,
-        )
-        .map_err(|_| Errno::STALE)?;
-        Ok(publication)
+        }
     }
 
     /// Retry an outstanding startup failure under the exact generation and planned mount.
@@ -154,14 +179,21 @@ impl PublishedSource {
         mount: &MountIntent,
         recovery: &mut PublicationStartupError,
     ) -> io::Result<()> {
-        if !pins.owns_startup(generation, mount) || recovery.path() != mount.path() {
+        let controller = pins.journal();
+        if !pins.owns_startup(generation, mount)
+            || recovery.path() != mount.path()
+            || !recovery.matches_controller(controller.as_ref())
+        {
             return Err(Errno::STALE.into());
         }
+        let mut claims = Claims::lock(controller.as_ref(), generation)?;
         recovery.recover()?;
         mount.verify_absent()?;
-        pins.release_object(mount.label())?;
+        let release = claims.change(|journal, owner| journal.removed(owner, mount.label()));
         pins.abort_publication(generation, mount)
-            .map_err(|_| Errno::STALE.into())
+            .map_err(|_| Errno::STALE)?;
+        recovery.retain_controller(None);
+        release
     }
 
     fn mount(
@@ -170,11 +202,11 @@ impl PublishedSource {
         mount_intent: &MountIntent,
         logical_root: &Path,
         policy: [u8; 32],
-        bind_base: impl FnOnce(RootIdentity) -> io::Result<()>,
+        bind: impl FnMut(Bind) -> io::Result<()>,
     ) -> io::Result<Self> {
         validate_logical_root(logical_root)?;
         let source = filesystem::ReadOnlySource::new(Arc::clone(&tree));
-        let mount = Mount::publish_claimed(source, mount_intent, bind_base)?;
+        let mount = Mount::publish_claimed(source, mount_intent, bind)?;
         Ok(Self {
             mount: Some(mount),
             generation: generation.clone(),
@@ -184,7 +216,7 @@ impl PublishedSource {
                 logical_root: logical_root.to_path_buf(),
             },
             tree: Some(tree),
-            _journal: None,
+            controller: None,
         })
     }
 
@@ -214,6 +246,18 @@ impl PublishedSource {
     /// Unmount and wait for the provider after the pin has entered verified retirement. A
     /// busy or uncertain connection leaves the coordinator's charge in place.
     pub fn retire(&mut self, pins: &mut LanePins) -> io::Result<()> {
+        self.retire_with(pins, Mount::retire)
+    }
+
+    fn retire_with(
+        &mut self,
+        pins: &mut LanePins,
+        detach: impl FnOnce(&mut Mount) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let controller = pins.journal();
+        if !same_controller(self.controller.as_ref(), controller.as_ref()) {
+            return Err(Errno::STALE.into());
+        }
         let mount = self.mount.as_mut().ok_or(Errno::STALE)?;
         let provider = mount.identity();
         pins.retire_publication(&self.generation, &self.intent, provider)
@@ -221,8 +265,9 @@ impl PublishedSource {
                 crate::lanes::PinError::Busy => Errno::BUSY,
                 _ => Errno::STALE,
             })?;
-        mount.retire()?;
-        pins.release_object(mount.label())?;
+        let mut claims = Claims::lock(controller.as_ref(), &self.generation)?;
+        detach(mount)?;
+        claims.change(|journal, owner| journal.removed(owner, mount.label()))?;
         pins.finish_publication(&self.generation, &self.intent, provider)
             .map_err(|_| Errno::STALE)?;
         self.mount = None;

@@ -15,6 +15,7 @@ mod startup;
 #[cfg(test)]
 mod tests;
 use removal::Removal;
+pub(super) use startup::Bind;
 pub use startup::{MountIntent, PublicationStartupError};
 
 pub(super) struct Mount {
@@ -39,9 +40,9 @@ impl Mount {
     pub fn publish_claimed(
         source: ReadOnlySource,
         intent: &MountIntent,
-        bind_base: impl FnOnce(RootIdentity) -> io::Result<()>,
+        bind: impl FnMut(Bind) -> io::Result<()>,
     ) -> io::Result<Self> {
-        startup::publish_claimed(source, intent, bind_base, |_| Ok(()))
+        startup::publish_claimed(source, intent, bind, |_| Ok(()))
     }
 
     pub fn identity(&self) -> RootIdentity {
@@ -71,6 +72,17 @@ impl Mount {
 
     pub fn retire(&mut self) -> io::Result<()> {
         self.retire_with(Mountpoint::observe, helper::unmount)
+    }
+
+    #[cfg(test)]
+    pub(super) fn retire_after_observation(&mut self, check: impl FnOnce()) -> io::Result<()> {
+        let mut check = Some(check);
+        self.retire_with(Mountpoint::observe, |path| {
+            if let Some(check) = check.take() {
+                check();
+            }
+            helper::unmount(path)
+        })
     }
 
     fn retire_with(
@@ -146,6 +158,7 @@ fn open_mount(path: &Path) -> io::Result<OwnedFd> {
 }
 
 pub(in crate::lanes) fn recover_mount(
+    _controller: &crate::lanes::journal::LockedRoot,
     intent: &crate::lanes::journal::Object,
     label: &str,
 ) -> io::Result<()> {

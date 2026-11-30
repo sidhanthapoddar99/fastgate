@@ -104,7 +104,7 @@ pub struct LaneJournal {
     fenced: bool,
 }
 
-struct LockedRoot(File);
+pub(super) struct LockedRoot(File);
 
 impl LockedRoot {
     fn take(root: File) -> io::Result<Self> {
@@ -181,6 +181,10 @@ impl LaneJournal {
         self.recover_objects(&owner)
     }
 
+    pub(super) fn locked_root(&self) -> &LockedRoot {
+        &self.root
+    }
+
     fn recover_objects(&mut self, owner: &Owner) -> io::Result<()> {
         self.check(owner)?;
         let mut ids: Vec<_> = self.record.claims.keys().cloned().collect();
@@ -189,7 +193,7 @@ impl LaneJournal {
         for id in ids {
             let object = self.object(owner, &id)?;
             let inventory = self.stage_inventory(object)?;
-            recovery::object(object, &inventory)?;
+            recovery::object(self.locked_root(), object, &inventory)?;
             self.removed(owner, &id)?;
         }
         self.finish(owner)

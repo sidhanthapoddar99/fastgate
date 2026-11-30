@@ -2,6 +2,7 @@ use super::{
     Mount, Mountpoint, Phase, ReadOnlySource, Removal, helper, open_mount, read_only_identity,
 };
 use crate::lanes::RootIdentity;
+use crate::lanes::mirror::publication::claims::{Controller, same_controller};
 use crate::model::RunId;
 use fuser::{BackgroundSession, Config, Session, SessionACL};
 use rustix::fd::OwnedFd;
@@ -107,6 +108,21 @@ pub(super) enum Cut {
     SessionStarted,
 }
 
+pub(in crate::lanes::mirror::publication) enum Bind {
+    Base(RootIdentity),
+    Provider(RootIdentity),
+}
+
+struct PendingMount(Option<Startup>);
+
+impl Drop for PendingMount {
+    fn drop(&mut self) {
+        if let Some(startup) = &mut self.0 {
+            let _ = startup.cleanup();
+        }
+    }
+}
+
 #[cfg(test)]
 pub(super) fn publish(
     source: ReadOnlySource,
@@ -119,20 +135,35 @@ pub(super) fn publish(
 pub(super) fn publish_claimed(
     source: ReadOnlySource,
     intent: &MountIntent,
-    bind_base: impl FnOnce(RootIdentity) -> io::Result<()>,
+    mut bind: impl FnMut(Bind) -> io::Result<()>,
     cut: impl Fn(Cut) -> io::Result<()>,
 ) -> io::Result<Mount> {
-    let mut opening = Startup {
+    let mut pending = PendingMount(Some(Startup {
         location: Mountpoint::create(intent)?,
         removal: Removal::Inspect(None),
         session: None,
         connection: None,
-    };
-    match bind_base(opening.location.base.identity).and_then(|()| opening.start(source, cut)) {
-        Ok((root, identity)) => Ok(Mount {
+    }));
+    let opening = pending.0.as_mut().expect("pending mount");
+    let result = bind(Bind::Base(opening.location.base.identity))
+        .and_then(|()| opening.start(source, cut))
+        .and_then(|(root, identity)| {
+            if opening.connection.is_none() {
+                return Err(Errno::STALE.into());
+            }
+            bind(Bind::Provider(identity))?;
+            let connection = opening
+                .connection
+                .take()
+                .expect("verified provider connection");
+            Ok((root, identity, connection))
+        });
+    let opening = pending.0.take().expect("pending mount");
+    match result {
+        Ok((root, identity, connection)) => Ok(Mount {
             phase: Phase::Active(root),
             session: opening.session,
-            connection: opening.connection.ok_or(Errno::STALE)?,
+            connection,
             location: opening.location,
             identity,
         }),
@@ -147,14 +178,14 @@ impl Startup {
         cut: impl Fn(Cut) -> io::Result<()>,
     ) -> io::Result<(OwnedFd, RootIdentity)> {
         self.location.base.verify_name()?;
-        let device = helper::mount(&self.location.path, &self.location.label)?;
+        self.connection = Some(helper::mount(&self.location.path, &self.location.label)?);
         let observed = self.location.observe()?.ok_or(Errno::STALE)?;
         self.removal = Removal::Inspect(Some(observed));
         cut(Cut::HelperReturned)?;
-        let connection = rustix::io::fcntl_dupfd_cloexec(&device, 0)?;
+        let connection = self.connection.as_ref().ok_or(Errno::STALE)?;
+        let device = rustix::io::fcntl_dupfd_cloexec(connection, 0)?;
         let session =
             Session::from_fd(source, device, SessionACL::Owner, Config::default())?.spawn()?;
-        self.connection = Some(connection);
         self.session = Some(session);
         let root = self.location.open_bound()?;
         // Force an INIT and a provider reply before checking or tearing down the new mount.
@@ -176,6 +207,7 @@ impl Startup {
                     cause,
                     cleanup,
                     claim: self,
+                    controller: None,
                 },
             ),
         }
@@ -198,6 +230,7 @@ pub struct PublicationStartupError {
     cause: io::Error,
     cleanup: io::Error,
     claim: Startup,
+    controller: Option<Controller>,
 }
 
 impl PublicationStartupError {
@@ -205,7 +238,21 @@ impl PublicationStartupError {
         &self.claim.location.path
     }
 
-    pub fn recover(&mut self) -> io::Result<()> {
+    pub(in crate::lanes::mirror::publication) fn retain_controller(
+        &mut self,
+        controller: Option<Controller>,
+    ) {
+        self.controller = controller;
+    }
+
+    pub(in crate::lanes::mirror::publication) fn matches_controller(
+        &self,
+        controller: Option<&Controller>,
+    ) -> bool {
+        same_controller(self.controller.as_ref(), controller)
+    }
+
+    pub(in crate::lanes::mirror::publication) fn recover(&mut self) -> io::Result<()> {
         self.claim.cleanup()
     }
 }
