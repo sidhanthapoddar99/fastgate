@@ -7,7 +7,18 @@ use std::time::Duration;
 const DEADLINE: Duration = Duration::from_secs(120);
 
 pub fn run(command: &mut Command, label: &str, expected: i32) -> Result<Output, String> {
-    let output = Session::new()
+    let output = capture(command, label)?;
+    if output.code != Some(expected) {
+        return Err(format!(
+            "{label} exited {:?}; expected {expected}",
+            output.code
+        ));
+    }
+    Ok(output)
+}
+
+pub fn capture(command: &mut Command, label: &str) -> Result<Output, String> {
+    Session::new()
         .and_then(|session| session.run(command, false, Vec::new(), DEADLINE, MAX_OUTPUT))
         .map_err(|error| {
             let reason = match error {
@@ -16,14 +27,7 @@ pub fn run(command: &mut Command, label: &str, expected: i32) -> Result<Output, 
                 Failed::Incomplete(_) => "did not return bounded, complete output",
             };
             format!("{label} {reason}")
-        })?;
-    if output.code != Some(expected) {
-        return Err(format!(
-            "{label} exited {:?}; expected {expected}",
-            output.code
-        ));
-    }
-    Ok(output)
+        })
 }
 
 #[cfg(test)]

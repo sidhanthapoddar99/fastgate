@@ -18,7 +18,6 @@ use fast_gate_queue::{
 };
 pub(super) use report::publish;
 
-const FIRST_MEMORY: u64 = 1 << 30;
 const NATIVE_BYTES: usize = 8 * 1024 * 1024;
 const NATIVE_FINDINGS: usize = 20_000;
 
@@ -61,7 +60,10 @@ pub(super) fn run(
                 ask: Ask {
                     threads_min: 1,
                     threads_max: u32::MAX,
-                    memory: FIRST_MEMORY.min(limit.memory.unwrap_or(u64::MAX)),
+                    memory: pick
+                        .kind
+                        .initial_memory()
+                        .min(limit.memory.unwrap_or(u64::MAX)),
                     slots: Default::default(),
                     locks: Default::default(),
                     alone: false,

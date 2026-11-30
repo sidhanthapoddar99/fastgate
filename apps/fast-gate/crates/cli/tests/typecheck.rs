@@ -301,3 +301,14 @@ fn an_ignored_source_in_the_given_mypy_directory_can_fail_the_check() {
     assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
     assert_eq!(doc["units"][0]["findings"][0]["file"], "app/pkg/b.py");
 }
+
+#[test]
+fn typecheck_uses_its_whole_unit_memory_estimate_up_to_the_project_cap() {
+    let sample = fixture();
+    let file = sample.dir.path().join("fast-gate.toml");
+    let config = fs::read_to_string(&file).unwrap();
+    fs::write(file, format!("{config}\n[share]\nmemory = \"2GiB\"\n")).unwrap();
+    let (doc, out) = sample.json(&["typecheck", "web-types"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["memory_bytes"], 2_u64 << 30, "{doc}");
+}
