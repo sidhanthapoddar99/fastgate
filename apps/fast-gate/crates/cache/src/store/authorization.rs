@@ -179,3 +179,38 @@ fn a_failed_marker_write_leaves_a_durable_refusal_after_reopening_the_cache() {
         Lookup::Miss("this execution family is in refusal")
     );
 }
+
+#[test]
+fn an_affinity_change_during_the_live_check_refuses_final_credit() {
+    use rustix::thread::{CpuSet, gettid, sched_getaffinity, sched_setaffinity};
+    let f = Probe::new();
+    let owner = gettid();
+    let original = sched_getaffinity(Some(owner)).unwrap();
+    if original.count() < 2 {
+        // This fixture needs a mask it can narrow.
+        return;
+    }
+    let expected = crate::Snapshot::read_affinity(owner).unwrap();
+    let mut narrower = original;
+    let first = (0..CpuSet::MAX_CPU)
+        .find(|&cpu| narrower.is_set(cpu))
+        .unwrap();
+    narrower.unset(first);
+    let result = f.cache.authorize_before(
+        (&f.key, None),
+        f.candidate(),
+        f.policy,
+        probe::deadline(None),
+        move || {
+            sched_setaffinity(Some(owner), &narrower).unwrap();
+            crate::Snapshot::recheck_affinity(Some(expected), owner)
+        },
+    );
+    sched_setaffinity(Some(owner), &original).unwrap();
+    assert!(
+        result
+            .unwrap_err()
+            .0
+            .contains("observed CPU affinity changed")
+    );
+}

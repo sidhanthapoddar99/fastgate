@@ -78,6 +78,7 @@ pub enum Unkeyable {
     Network,
     UnverifiedDescriptor,
     SandboxDenied,
+    ObservedSandbox,
     IoUring,
     UnobservedStep(String),
     InheritedEnvironment,

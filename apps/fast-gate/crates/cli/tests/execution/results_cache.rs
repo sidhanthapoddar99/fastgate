@@ -81,9 +81,112 @@ fn a_real_run_reuses_the_same_relative_command_name_seen_by_the_ordinary_runner(
     verify_live_reuse(", \"name\"");
 }
 
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_a_command_with_independent_stdout_and_stderr() {
+    verify_live_reuse(", \"pipes\"");
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_the_ordinary_working_directory_spelling() {
+    verify_live_reuse(", \"cwd={checkout}\"");
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_the_same_scrubbed_environment_locale_and_timezone() {
+    verify_live_reuse(", \"locale\"");
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_no_pass_when_it_lists_the_generated_run_directory() {
+    let fixture = LiveCommand::new(", \"run-dir\"", "15s");
+    let policy = fixture.root.join("fast-gate.toml");
+    let text = std::fs::read_to_string(&policy).unwrap();
+    std::fs::write(
+        &policy,
+        text.replace("environment = []", "environment = [\"FASTGATE_RUN_DIR\"]"),
+    )
+    .unwrap();
+    fixture.wait_for_source();
+    for _ in 0..2 {
+        let (status, doc) = fixture.run();
+        assert_eq!(status, 0, "{doc}");
+        assert_eq!(doc["cache"][0]["decision"], "unkeyable", "{doc}");
+    }
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_no_pass_after_observing_supplementary_groups() {
+    let fixture = LiveCommand::new(", \"groups\"", "15s");
+    fixture.wait_for_source();
+    let (ordinary, _) = fixture.run_env(&[("CTL_MERGE", "1")]);
+    for _ in 0..2 {
+        let (status, doc) = fixture.run();
+        assert_eq!(status, ordinary, "{doc}");
+        assert_eq!(doc["cache"][0]["decision"], "unkeyable", "{doc}");
+    }
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_no_pass_after_the_checkout_becomes_noexec() {
+    use fast_gate_queue::lanes::{NoexecCheckout, Snapshot, Source};
+    use std::io::ErrorKind;
+    use std::os::unix::fs::PermissionsExt;
+
+    // Keep Git's metadata on the original filesystem, outside the mounted project.
+    let fixture = LiveCommand::make("", "15s", true);
+    let root = &fixture.root;
+    fixture.wait_for_source();
+    let (status, initial) = fixture.run();
+    assert_eq!(status, 0, "{initial}");
+    assert_eq!(initial["cache"][0]["decision"], "miss", "{initial}");
+    let (status, hit) = fixture.run();
+    assert_eq!(status, 0, "{hit}");
+    assert_eq!(hit["cache"][0]["decision"], "hit", "{hit}");
+
+    let files = ["command", "input", "fast-gate.toml"].map(|name| {
+        let path = root.join(name);
+        let mode = path.metadata().unwrap().permissions().mode() & 0o777;
+        (name, std::fs::read(path).unwrap(), mode)
+    });
+    let snapshot = Snapshot::new(
+        files
+            .iter()
+            .map(|(name, bytes, mode)| ((*name).into(), Source::FileMode { bytes, mode: *mode })),
+    )
+    .unwrap();
+    let mount = NoexecCheckout::mount(root, &snapshot).expect("real noexec FUSE mount");
+    let dir = std::fs::File::open(root).unwrap();
+    assert!(
+        !fast_gate_process::sandbox::launch::MountPolicy::read(dir)
+            .unwrap()
+            .can_execute()
+    );
+    let error = std::process::Command::new(root.join("command"))
+        .arg("input")
+        .current_dir(root)
+        .output()
+        .expect_err("Linux must refuse to execute the static fixture");
+    assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+
+    let (ordinary, baseline) = fixture.run_env(&[("CTL_MERGE", "1")]);
+    let (enabled, doc) = fixture.run();
+    assert_eq!(ordinary, 3, "{baseline}");
+    assert_eq!(enabled, ordinary, "{doc}");
+    assert_eq!(doc["cache"][0]["decision"], "unkeyable", "{doc}");
+    mount.unmount().unwrap();
+}
+
 fn verify_live_reuse(extra_arg: &str) {
     let fixture = LiveCommand::new(extra_arg, "15s");
     fixture.wait_for_source();
+    let (status, ordinary) = fixture.run_env(&[("CTL_MERGE", "1")]);
+    assert_eq!(status, 0, "{ordinary}");
     let mut measured = std::time::Instant::now();
     let (status, first) = fixture.run();
     let cold = measured.elapsed();
@@ -196,6 +299,26 @@ fn a_real_run_reuses_no_pass_when_an_untracked_name_changes_the_verdict() {
 
 #[test]
 #[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_no_pass_when_a_recorded_absence_now_exists() {
+    let fixture = LiveCommand::new(", \"visible\"", "15s");
+    let root = &fixture.root;
+    std::fs::write(root.join(".git/info/exclude"), b"/visible\n").unwrap();
+    fixture.wait_for_source();
+    let (status, doc) = fixture.run();
+    assert_eq!(status, 0, "{doc}");
+    assert_eq!(doc["cache"][0]["decision"], "miss", "{doc}");
+    let (status, doc) = fixture.run();
+    assert_eq!(status, 0, "{doc}");
+    assert_eq!(doc["cache"][0]["decision"], "hit", "{doc}");
+
+    std::fs::write(root.join("visible"), b"an ignored fixture").unwrap();
+    let (status, doc) = fixture.run();
+    assert_eq!(status, 1, "{doc}");
+    assert_eq!(doc["cache"][0]["decision"], "unkeyable", "{doc}");
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
 fn a_real_run_reuses_no_source_with_an_outside_hardlink() {
     let fixture = LiveCommand::new("", "15s");
     let outside = tempfile::tempdir().unwrap();
@@ -285,22 +408,39 @@ exec /usr/bin/git "$@"
 
 struct LiveCommand {
     work: tempfile::TempDir,
+    root: std::path::PathBuf,
     home: tempfile::TempDir,
 }
 
 impl LiveCommand {
     fn new(extra_arg: &str, timeout: &str) -> Self {
+        Self::make(extra_arg, timeout, false)
+    }
+
+    fn make(extra_arg: &str, timeout: &str, nested: bool) -> Self {
         use std::os::unix::fs::PermissionsExt;
 
         let work = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
-        let root = work.path();
+        let root = if nested {
+            let root = work.path().join("project");
+            std::fs::create_dir(&root).unwrap();
+            root
+        } else {
+            work.path().to_owned()
+        };
         let program = root.join("command");
         let source =
             std::env::var_os("FAST_GATE_TEST_CACHE_COMMAND").expect("static command fixture");
         std::fs::copy(source, &program).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(root.join("input"), b"A").unwrap();
+        let extra_arg = extra_arg.replace("{checkout}", root.to_str().unwrap());
+        let test_env = if extra_arg.contains(r#""locale""#) {
+            "FAST_GATE_TEST_VALUE = \"bound\""
+        } else {
+            ""
+        };
         std::fs::write(
             root.join("fast-gate.toml"),
             format!(
@@ -317,6 +457,7 @@ timeout = "{timeout}"
 [target.t.env]
 LC_ALL = "C"
 TZ = "UTC0"
+{test_env}
 
 [target.t.audit]
 strict = true
@@ -325,17 +466,17 @@ environment = []
             ),
         )
         .unwrap();
-        crate::common::git(root, &["init", "-q", "-b", "main"]);
-        crate::common::git(root, &["add", "--", "command", "input", "fast-gate.toml"]);
-        crate::common::git(root, &["commit", "-q", "-m", "tracked inputs"]);
-        Self { work, home }
+        crate::common::git(work.path(), &["init", "-q", "-b", "main"]);
+        crate::common::git(work.path(), &["add", "-A"]);
+        crate::common::git(work.path(), &["commit", "-q", "-m", "tracked inputs"]);
+        Self { work, root, home }
     }
 
     fn wait_for_source(&self) {
         use std::os::unix::fs::MetadataExt;
         let changed = ["command", "input", "fast-gate.toml"]
             .map(|path| {
-                let stat = std::fs::metadata(self.work.path().join(path)).unwrap();
+                let stat = std::fs::metadata(self.root.join(path)).unwrap();
                 std::time::UNIX_EPOCH
                     + std::time::Duration::new(stat.ctime() as u64, stat.ctime_nsec() as u32)
             })
@@ -358,8 +499,11 @@ environment = []
 
     fn invoke(&self, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
         let mut vars = vec![("FASTGATE_GUARD", "required")];
+        if self.root != self.work.path() {
+            vars.push(("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1"));
+        }
         vars.extend_from_slice(env);
-        crate::common::fixture::run(self.work.path(), self.home.path(), args, &vars)
+        crate::common::fixture::run(&self.root, self.home.path(), args, &vars)
     }
 }
 

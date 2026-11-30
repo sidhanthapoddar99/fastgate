@@ -78,7 +78,7 @@ pub(crate) fn observed(
         .collect()
 }
 
-fn observation(
+pub(crate) fn observation(
     seen: &fast_gate_observe::Input,
     directory_projection: Option<DirectoryProjection>,
 ) -> Result<Observation, Unkeyable> {

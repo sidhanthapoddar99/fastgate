@@ -2,6 +2,7 @@
 
 mod calls;
 mod fields;
+mod launch;
 mod writes;
 pub use writes::WriteEvidence;
 
@@ -149,6 +150,15 @@ impl Parsed {
                 .any(|errno| result.starts_with(errno))
         {
             self.faults.insert(Unkeyable::SandboxDenied);
+        }
+        if self.protected && launch::observed_sandbox(name, &args) {
+            self.faults.insert(Unkeyable::ObservedSandbox);
+        }
+        if self.protected
+            && matches!(name, "write" | "writev" | "fcntl" | "fcntl64")
+            && launch::ordinary_output(name, &args)
+        {
+            return Some(());
         }
         if self.writes.is_some() {
             writes::record(self, pid, name, &args, result)?;

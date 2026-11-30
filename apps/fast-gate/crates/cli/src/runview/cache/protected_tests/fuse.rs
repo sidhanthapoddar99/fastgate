@@ -314,6 +314,7 @@ fn recipe<'a>(
         args,
         machine: Some(machine),
         native_policy: None,
+        mount_policy: None,
         checkout: None,
         path_arguments: &[],
     }
@@ -351,7 +352,7 @@ fn verify_command(
         Lookup::Miss(reason) if reason.contains("unbound ambient")
     ));
     assert!(
-        matches!(prepare().authorize_hit(now, || Ok(())).unwrap(), Lookup::Miss(reason) if reason.contains("unbound ambient"))
+        matches!(prepare().authorize_hit(now, |_| Ok(())).unwrap(), Lookup::Miss(reason) if reason.contains("unbound ambient"))
     );
     let deadline = Instant::now() + Duration::from_secs(15);
     let other = identity(&format!("{}-unrelated", run.run_id));

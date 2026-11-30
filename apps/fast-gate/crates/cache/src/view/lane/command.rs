@@ -9,20 +9,21 @@ use super::paths::Checkout;
 use super::{LaneSource, unavailable};
 use crate::view::{Reads, RecipeKey};
 use crate::{
-    Cache, Candidate, Context, Input, Lookup, NativePolicy, Prepared, Unkeyable, key::feed,
+    Cache, Candidate, Context, Input, Lookup, NativePolicy, Prepared, Snapshot, Unkeyable,
+    key::feed,
 };
-use fast_gate_observe::{Recorder, RunIdentity, Trace, probe};
+use fast_gate_observe::{Recorder, RunIdentity, Trace};
 use fast_gate_process::{
     deadline::MonotonicDeadline,
-    process::capture::OutputPipe,
-    sandbox::launch::{Command, DeclaredFacts, MOUNTED_HELPER, Pending},
+    process::capture::OutputPipes,
+    sandbox::launch::{Command, DeclaredFacts, MOUNTED_HELPER, MountPolicy, Pending},
 };
 use fast_gate_queue::{Ended, Launch, Lease};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     ffi::OsString,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     process::Stdio,
     time::{Instant, SystemTime},
 };
@@ -34,6 +35,7 @@ pub struct CommandRecipe<'a> {
     pub args: &'a [OsString],
     pub machine: Option<&'a DeclaredFacts>,
     pub native_policy: Option<NativePolicy>,
+    pub mount_policy: Option<MountPolicy>,
     pub checkout: Option<&'a Path>,
     /// Zero-based operands that the caller identified as paths. All other argv is literal.
     pub path_arguments: &'a [usize],
@@ -96,6 +98,13 @@ impl<'a> CommandRecipe<'a> {
         if let Some(policy) = self.native_policy {
             policy.key(&mut hash);
         }
+        if let Some(mount) = self.mount_policy {
+            feed(
+                &mut hash,
+                b"checkout mount restrictions",
+                &mount.key_flags(),
+            );
+        }
         feed(
             &mut hash,
             b"program",
@@ -121,7 +130,7 @@ pub struct CommandRecording<'a, 'view> {
     launch: Pending,
     proof: TraceProof,
     refusal: Option<crate::store::ResultAttempt>,
-    output: Option<OutputPipe>,
+    output: Option<OutputPipes>,
 }
 
 struct TraceProof {
@@ -200,20 +209,10 @@ impl PreparedCommand<'_> {
         if !reuse {
             return Ok(Lookup::Miss("reuse was bypassed by request"));
         }
-        let (_, machine) = match self.native_policy() {
-            Ok(bound) => bound,
-            Err(reason) => return Ok(Lookup::Miss(reason)),
-        };
-        let found = self.checked.lookup(self.cache, now, true)?;
-        if matches!(found, Lookup::Hit(_)) {
-            let machine = machine.clone();
-            probe::within(self.source.deadline, move || machine.recheck())
-                .and_then(|result| result)
-                .map_err(|_| {
-                    Unkeyable("the declared native machine facts could not be rechecked".into())
-                })?;
+        if let Err(reason) = self.native_policy() {
+            return Ok(Lookup::Miss(reason));
         }
-        Ok(found)
+        self.checked.lookup(self.cache, now, true)
     }
 
     /// The last decision before committing to skip. Check the live caller's recipe
@@ -221,19 +220,29 @@ impl PreparedCommand<'_> {
     pub fn authorize_hit(
         &self,
         now: SystemTime,
-        live: impl FnOnce() -> Result<(), Unkeyable> + Send + 'static,
+        live: impl FnOnce(&[PathBuf]) -> Result<(), Unkeyable> + Send + 'static,
     ) -> Result<Lookup, Unkeyable> {
         let pass = match self.lookup(now, true)? {
             Lookup::Hit(pass) => pass,
             miss => return Ok(miss),
         };
-        let (policy, _) = self.native_policy().map_err(|why| Unkeyable(why.into()))?;
+        let (policy, machine) = self.native_policy().map_err(|why| Unkeyable(why.into()))?;
+        let machine = machine.clone();
+        let affinity = self.checked.before.affinity_revision();
+        let absent = self.checked.before.missing_paths();
+        let owner = rustix::thread::gettid();
         self.cache.authorize_before(
             (self.checked.before.key(), Some(self.family())),
             pass,
             policy,
             self.source.deadline,
-            live,
+            move || {
+                machine.recheck_for(owner).map_err(|_| {
+                    Unkeyable("the declared native machine facts could not be rechecked".into())
+                })?;
+                live(&absent)?;
+                Snapshot::recheck_affinity(affinity, owner)
+            },
         )
     }
 
@@ -310,7 +319,7 @@ impl PreparedCommand<'_> {
     fn begin_with_output(
         &self,
         deadline: Instant,
-        output_limit: Option<usize>,
+        output: Option<(usize, MountPolicy)>,
     ) -> Result<CommandRecording<'_, '_>, Unkeyable> {
         let deadline = deadline.min(self.source.deadline);
         let cutoff = MonotonicDeadline::from_instant(deadline)
@@ -331,7 +340,7 @@ impl PreparedCommand<'_> {
             .begin(Some(deadline))
             .map_err(unavailable)?
             .ok_or_else(|| Unkeyable("a live tracer could not start".into()))?;
-        let (launch, output) = self.launch(&program, &trace, deadline, cutoff, output_limit)?;
+        let (launch, output) = self.launch(&program, &trace, deadline, cutoff, output)?;
         let clock = self
             .native_policy()
             .ok()
@@ -356,7 +365,11 @@ impl PreparedCommand<'_> {
         deadline: Instant,
         output_limit: usize,
     ) -> Result<CommandRecording<'_, '_>, Unkeyable> {
-        let mut recording = self.begin_with_output(deadline, Some(output_limit))?;
+        let mount = self
+            .recipe
+            .mount_policy
+            .ok_or_else(|| Unkeyable("the checkout mount restrictions are unavailable".into()))?;
+        let mut recording = self.begin_with_output(deadline, Some((output_limit, mount)))?;
         recording.refusal = Some(
             self.cache
                 .reserve_attempt(self.family(), recording.proof.until)?,
@@ -422,8 +435,8 @@ impl PreparedCommand<'_> {
         trace: &fast_gate_observe::Trace,
         deadline: Instant,
         cutoff: MonotonicDeadline,
-        output_limit: Option<usize>,
-    ) -> Result<(Pending, Option<OutputPipe>), Unkeyable> {
+        output: Option<(usize, MountPolicy)>,
+    ) -> Result<(Pending, Option<OutputPipes>), Unkeyable> {
         let mount = self
             .source
             .grant
@@ -442,11 +455,11 @@ impl PreparedCommand<'_> {
             machine: self.recipe.machine,
             trace_output: Some(writer),
         };
-        match output_limit {
-            Some(bytes) => {
+        match output {
+            Some((bytes, mount)) => {
                 let mut argv0 = OsString::from("./");
                 argv0.push(self.recipe.program);
-                Pending::with_output(&command, &tracer, cutoff, bytes, argv0)
+                Pending::with_output(&command, &tracer, cutoff, bytes, argv0, mount)
                     .map(|(pending, capture)| (pending, Some(capture)))
             }
             None => Pending::new(&command, &tracer, cutoff).map(|pending| (pending, None)),

@@ -15,7 +15,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod pipe;
-pub use pipe::OutputPipe;
+pub use pipe::OutputPipes;
 
 pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 const GRACE: Duration = Duration::from_secs(2);

@@ -47,6 +47,18 @@ Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`sets
 ## Documentation
 `docs/` is the agent-ks tracker: the plan, the design and its reviews. It is not committed to this repo yet.
 
+### Command result cache configuration
+
+For a whole command target with a checkout-relative executable, opt in with
+`project.deterministic-apart-from-traced-inputs = true` and a positive
+`project.result-cache-clock-ttl`. Set `strict = true` and an explicit
+`environment` list under `[target.<name>.audit]`. The command then receives
+its `[target.<name>.env]` values plus only the named inherited variables.
+The same environment applies when running with `--no-cache`, when a saved
+pass cannot be reused, and during sealed recording. Generated values such
+as `FASTGATE_RUN_DIR` are supplied only when named. A command that requests
+a per-run value cannot reuse a saved pass.
+
 ## Lock files
 `apps/fast-gate/Cargo.lock` is committed, because the program is a binary and its builds must be repeatable.
 

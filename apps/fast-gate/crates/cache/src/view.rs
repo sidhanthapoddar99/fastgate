@@ -268,41 +268,36 @@ impl<'a> Prepared<'a> {
         passed: bool,
     ) -> Result<Candidate, Unkeyable> {
         let after = self.again(now, deadline)?;
-        let Some(cpus) = evidence.cpu_affinity() else {
-            return self.stage_for(
-                &self.before,
-                &after,
-                &self.inputs,
-                evidence,
-                entered_projection,
-                (wall_ms, passed),
-            );
-        };
-        let affinity = Input::cpu_affinity();
-        if self.inputs.contains(&affinity) {
-            if !self.before.matches_affinity(cpus) {
+        let inputs = self.observed_inputs(evidence, entered_projection)?;
+        let verify_affinity = |snapshot: &Snapshot| {
+            if evidence
+                .cpu_affinity()
+                .is_some_and(|mask| !snapshot.matches_affinity(mask))
+            {
                 return Err(unbound_affinity());
             }
+            Ok(())
+        };
+        if inputs == self.inputs {
+            verify_affinity(&self.before)?;
             return self.stage_for(
                 &self.before,
                 &after,
-                &self.inputs,
+                &inputs,
                 evidence,
                 entered_projection,
                 (wall_ms, passed),
             );
         }
         if !self.pin.entered().sealed_source || !self.before.unchanged(&after) {
-            return Err(unbound_affinity());
+            return Err(Unkeyable(
+                "the observed inputs cannot extend this source snapshot".into(),
+            ));
         }
-        // The first trace can extend this key with the fact it observed. The file inputs
-        // remain in the same sealed source, and the extra fact must match the trace itself.
-        let mut inputs = self.inputs.clone();
-        inputs.insert(affinity);
+        // The sealed tree proves the same absence before and after the trace. An affinity
+        // learned from the trace must additionally match the actual command thread.
         let before = self.capture(&inputs, now, deadline)?;
-        if !before.matches_affinity(cpus) {
-            return Err(unbound_affinity());
-        }
+        verify_affinity(&before)?;
         let after = self.capture(&inputs, now, deadline)?;
         self.stage_for(
             &before,
@@ -312,6 +307,25 @@ impl<'a> Prepared<'a> {
             entered_projection,
             (wall_ms, passed),
         )
+    }
+
+    fn observed_inputs(
+        &self,
+        evidence: &Evidence,
+        projection: Option<DirectoryProjection>,
+    ) -> Result<BTreeSet<Input>, Unkeyable> {
+        let mut inputs = self.inputs.clone();
+        if evidence.cpu_affinity().is_some() {
+            inputs.insert(Input::cpu_affinity());
+        }
+        for observed in evidence
+            .inputs()
+            .iter()
+            .filter(|input| input.presence == fast_gate_observe::Presence::Missing)
+        {
+            inputs.insert(crate::evidence::observation(observed, projection)?.input);
+        }
+        Ok(inputs)
     }
 
     fn stage_for(

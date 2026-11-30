@@ -286,9 +286,21 @@ fn launcher(
     let slice = target_slice(t);
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
     let watched = super::observation::target(req, t)?;
-    let mut env = watched
-        .as_ref()
-        .and_then(|w| w.environment.clone())
+    let explicit = (watched.is_none() && t.part.is_none() && req.staging.is_none())
+        .then(|| super::CommandEnvironment::for_target(req.config, t.name, req.root))
+        .flatten()
+        .map(|env| {
+            env.values(|name| match name {
+                "FASTGATE_RUN_DIR" => Some(req.scratch.staging().to_string_lossy().into_owned()),
+                "FASTGATE_SLICE" => slice.as_ref().map(|slice| slice.name.clone()),
+                _ => None,
+            })
+        })
+        .transpose()
+        .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string())))?;
+    let uses_explicit_environment = explicit.is_some();
+    let mut env = explicit
+        .or_else(|| watched.as_ref().and_then(|w| w.environment.clone()))
         .unwrap_or_else(|| super::run_env(req, &t.run.env));
     env.extend(route.environment());
     if req.part.is_some()
@@ -314,6 +326,7 @@ fn launcher(
         .with_unit_evidence(t.share.hold_unit());
     let launcher = match watched {
         Some(watched) => launcher.with_recorder(watched.recorder, watched.environment.is_some()),
+        None if uses_explicit_environment => launcher.with_explicit_environment(),
         None => launcher,
     };
     Ok((

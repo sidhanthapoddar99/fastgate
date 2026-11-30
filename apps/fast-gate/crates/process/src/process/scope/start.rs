@@ -95,8 +95,7 @@ close_inherited() {
     [[ -L $entry ]] || continue
     exec {fd}>&- || return 1
   done
-  exec </dev/null || return 1
-  [[ $directory/0 -ef /dev/null && -p $directory/1 && -p $directory/2 ]] || return 1
+  # Verify the final table without following any of its names outside procfs.
   for entry in "$directory"/*; do
     case ${entry##*/} in
       0|1|2) ;;
@@ -105,13 +104,22 @@ close_inherited() {
   done
 }
 close_inherited || exit 125
+[[ -p /proc/$BASHPID/fd/1 && -p /proc/$BASHPID/fd/2 ]] || exit 125
 "#;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Environment<'a> {
     pub isolated: bool,
     pub removed: &'a [&'a str],
-    pub recorded: bool,
+    pub descriptors: Descriptors,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum Descriptors {
+    #[default]
+    Inherit,
+    NullInput,
+    Pipes,
 }
 
 pub(super) fn check_script(names: &[&str], environment: Environment<'_>) -> Result<String, String> {
@@ -155,8 +163,17 @@ shopt -s execfail || exit 125
         }
         text.push_str(&format!("unset -v {name} || exit 125\n"));
     }
-    if environment.recorded {
-        text.push_str(RECORDED_DESCRIPTORS);
+    match environment.descriptors {
+        Descriptors::Inherit => {}
+        Descriptors::NullInput => {
+            text.push_str("exec </dev/null || exit 125\n");
+            text.push_str(RECORDED_DESCRIPTORS);
+            text.push_str("[[ /proc/$BASHPID/fd/0 -ef /dev/null ]] || exit 125\n");
+        }
+        Descriptors::Pipes => {
+            text.push_str(RECORDED_DESCRIPTORS);
+            text.push_str("[[ -p /proc/$BASHPID/fd/0 ]] || exit 125\n");
+        }
     }
     text.push_str("printf ready > \"$1\" || exit 125\n");
     for (i, name) in names.iter().enumerate() {
@@ -205,7 +222,7 @@ mod tests {
         let script = wait_script(
             &[],
             Environment {
-                recorded: true,
+                descriptors: Descriptors::NullInput,
                 ..Environment::default()
             },
         )

@@ -73,6 +73,10 @@ impl CommandRecording<'_, '_> {
         });
         let (exit, mut verdict) =
             command_verdict(finished, authorized.is_ok(), interrupt.requested());
+        let refused_setup = authorized.is_err()
+            && !interrupt.requested()
+            && finished.left == 0
+            && payload_status.is_some();
         let wall_ms = finished.wall_ms;
         let candidate = authorized
             .ok()
@@ -82,7 +86,7 @@ impl CommandRecording<'_, '_> {
                     .certify(self.proof, authorized, finished, verify)
                     .ok()
             });
-        let fallback = matches!(exit, 0 | 1) && candidate.is_none();
+        let fallback = refused_setup || matches!(exit, 0 | 1) && candidate.is_none();
         if fallback {
             verdict = Verdict::Unjudged(
                 "the sealed execution could not prove ordinary checkout semantics".into(),

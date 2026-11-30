@@ -71,3 +71,16 @@ fn a_decoded_permission_still_expires_at_the_exec_gate() {
         io::ErrorKind::TimedOut
     );
 }
+
+#[test]
+fn the_helper_refuses_an_unexpected_extra_descriptor() {
+    let unexpected = File::open("/dev/null").unwrap();
+    let table = Dir::new(File::open("/proc/self/fd").unwrap()).unwrap();
+    assert!(
+        clean_descriptors(table)
+            .unwrap_err()
+            .to_string()
+            .contains("unexpected descriptor")
+    );
+    drop(unexpected);
+}

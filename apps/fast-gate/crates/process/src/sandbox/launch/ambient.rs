@@ -3,8 +3,10 @@
 mod cpus;
 
 use super::environment::Variables;
+use super::inherited::Inherited;
 use rustix::{
     fs as unix,
+    process::Pid,
     system::{sysinfo, uname},
     thread::sched_getaffinity,
 };
@@ -17,7 +19,7 @@ use std::{
     path::{Component, Path},
 };
 
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 const CGROUP: &str = "/sys/fs/cgroup";
 
 /// A projected hostname plus the observed machine facts and exact declared locale settings.
@@ -29,6 +31,7 @@ pub struct DeclaredFacts {
     hostname: String,
     timezone: OsString,
     locale: OsString,
+    inherited: Inherited,
 }
 
 impl DeclaredFacts {
@@ -36,6 +39,20 @@ impl DeclaredFacts {
         hostname: &str,
         environment: &Variables,
         planned_memory: Option<u64>,
+    ) -> io::Result<Self> {
+        Self::capture_for(
+            hostname,
+            environment,
+            planned_memory,
+            rustix::thread::gettid(),
+        )
+    }
+
+    pub fn capture_for(
+        hostname: &str,
+        environment: &Variables,
+        planned_memory: Option<u64>,
+        owner: Pid,
     ) -> io::Result<Self> {
         if hostname.is_empty()
             || hostname.len() > 64
@@ -45,13 +62,14 @@ impl DeclaredFacts {
         {
             return Err(invalid("the declared hostname is invalid"));
         }
-        let class = machine_class(hostname.as_bytes())?;
+        let class = machine_class(hostname.as_bytes(), owner)?;
         Ok(Self {
             class,
             execution: execution_digest(&class, planned_memory)?,
             hostname: hostname.to_owned(),
             timezone: declared(environment, "TZ")?,
             locale: declared(environment, "LC_ALL")?,
+            inherited: Inherited::capture_for(owner)?,
         })
     }
 
@@ -60,12 +78,21 @@ impl DeclaredFacts {
         field(&mut digest, &self.class);
         field(&mut digest, self.timezone.as_encoded_bytes());
         field(&mut digest, self.locale.as_encoded_bytes());
+        let inherited =
+            serde_json::to_vec(&self.inherited).expect("the native launch facts serialize");
+        field(&mut digest, &inherited);
         digest.finalize().into()
     }
 
     /// Refresh the same prelaunch facts before crediting a hit.
     pub fn recheck(&self) -> io::Result<()> {
-        if machine_class(self.hostname.as_bytes())? != self.class {
+        self.recheck_for(rustix::thread::gettid())
+    }
+
+    pub fn recheck_for(&self, owner: Pid) -> io::Result<()> {
+        if machine_class(self.hostname.as_bytes(), owner)? != self.class
+            || Inherited::capture_for(owner)? != self.inherited
+        {
             return Err(invalid("the declared native machine facts changed"));
         }
         Ok(())
@@ -98,11 +125,11 @@ fn declared(environment: &Variables, name: &str) -> io::Result<OsString> {
 }
 
 pub(super) fn current_machine() -> io::Result<[u8; 32]> {
-    let class = machine_class(uname().nodename().to_bytes())?;
+    let class = machine_class(uname().nodename().to_bytes(), rustix::thread::gettid())?;
     execution_digest(&class, None)
 }
 
-fn machine_class(hostname: &[u8]) -> io::Result<[u8; 32]> {
+fn machine_class(hostname: &[u8], owner: Pid) -> io::Result<[u8; 32]> {
     let mut digest = start_digest();
     let kernel = uname();
     for value in [
@@ -115,7 +142,7 @@ fn machine_class(hostname: &[u8]) -> io::Result<[u8; 32]> {
         field(&mut digest, value.to_bytes());
     }
     field(&mut digest, hostname);
-    let affinity = sched_getaffinity(None)?;
+    let affinity = sched_getaffinity(Some(owner))?;
     cpus::bind(&mut digest, &affinity)?;
     let memory = sysinfo();
     let total_bytes = u128::from(memory.totalram) * u128::from(memory.mem_unit);

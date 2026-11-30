@@ -25,11 +25,19 @@ _start:
         je output_failure
         cmpb $110, (%rsi)              /* check the exact ordinary argv[0] */
         je name_probe
+        cmpb $112, (%rsi)              /* stdout and stderr must not alias */
+        je pipes_probe
+        cmpb $103, (%rsi)              /* observe the namespace's groups */
+        je groups_probe
+        cmpb $99, (%rsi)               /* expected literal working directory */
+        je cwd_probe
+        cmpb $114, (%rsi)              /* explicitly listed per-run variable */
+        je run_environment
+        cmpq $0, 64(%rsp)
+        jne error
         movq 40(%rsp), %rsi             /* first environment entry */
         testq %rsi, %rsi
         jz error
-        cmpq $0, 64(%rsp)               /* exact scrubbed environment */
-        jne error
         leaq test_env(%rip), %rdi
         movl $test_env_end-test_env, %ecx
         repe cmpsb
@@ -106,6 +114,69 @@ name_probe:
         movl $expected_name_end-expected_name, %ecx
         repe cmpsb
         jne error
+        jmp open
+run_environment:
+        movq 40(%rsp), %rsi
+        testq %rsi, %rsi
+        jz error
+        leaq run_dir_var(%rip), %rdi
+        movl $run_dir_var_end-run_dir_var, %ecx
+        repe cmpsb
+        jne error
+        jmp open
+cwd_probe:
+        leaq 4(%rsi), %r9              /* strip "cwd=" */
+        subq $4096, %rsp
+        movq %rsp, %rdi
+        movl $4096, %esi
+        movl $79, %eax                 /* getcwd */
+        syscall
+        testq %rax, %rax
+        js error
+        movq %rax, %rcx
+        movq %r9, %rsi
+        repe cmpsb
+        jne error
+        addq $4096, %rsp
+        jmp open
+pipes_probe:
+        movl $72, %eax                  /* fcntl */
+        movl $1, %edi
+        movl $3, %esi                   /* F_GETFL */
+        syscall
+        testq %rax, %rax
+        js error
+        movl %eax, %r12d
+        movl %eax, %edx
+        orl $2048, %edx                 /* O_NONBLOCK */
+        movl $4, %esi                   /* F_SETFL */
+        movl $72, %eax
+        syscall
+        testq %rax, %rax
+        js error
+        movl $72, %eax
+        movl $2, %edi
+        movl $3, %esi
+        syscall
+        testq %rax, %rax
+        js error
+        testl $2048, %eax
+        jnz error
+        movl $72, %eax
+        movl $1, %edi
+        movl $4, %esi
+        movl %r12d, %edx
+        syscall
+        testq %rax, %rax
+        js error
+        jmp open
+groups_probe:
+        movl $115, %eax                /* getgroups */
+        xorl %edi, %edi
+        xorl %esi, %esi
+        syscall
+        testq %rax, %rax
+        js error
         jmp open
 affinity_probe:
         subq $128, %rsp
@@ -188,3 +259,6 @@ stderr_end:
 expected_name:
         .asciz "./command"
 expected_name_end:
+run_dir_var:
+        .ascii "FASTGATE_RUN_DIR=/"
+run_dir_var_end:

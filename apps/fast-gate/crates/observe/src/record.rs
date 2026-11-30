@@ -26,7 +26,12 @@ const SYSCALLS: &str = concat!(
 );
 const PROTECTED_SYSCALLS: &str = concat!(
     "perf_event_open,keyctl,add_key,request_key,mount,umount2,",
-    "open_tree,move_mount,fsopen,fsconfig,fsmount,mount_setattr"
+    "open_tree,move_mount,fsopen,fsconfig,fsmount,mount_setattr,",
+    "%creds,getgroups,getgroups32,getpid,getppid,gettid,getpgrp,getpgid,getsid,",
+    "uname,sethostname,setdomainname,sysinfo,",
+    "capget,capset,umask,getrlimit,ugetrlimit,setrlimit,prlimit64,",
+    "rt_sigaction,rt_sigprocmask,rt_sigpending,sigaltstack,statfs,fstatfs,",
+    "write,writev,fcntl,fcntl64"
 );
 
 pub struct Recorder {

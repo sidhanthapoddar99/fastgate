@@ -92,22 +92,11 @@ impl<'a> Eligible<'a> {
         let RunKind::Command { argv, junit: false } = &run.kind else {
             return None;
         };
-        if run.budget.is_some()
-            || !run.wrap.is_empty()
-            || run.cwd.as_ref().is_some_and(|cwd| cwd != &loaded.root)
-        {
-            return None;
-        }
         let (program, rest) = argv.split_first()?;
         let program = Path::new(program.strip_prefix("./")?);
-        let audit = &loaded.project.target.get(target)?.value.audit;
-        if !audit.strict {
-            return None;
-        }
-        let env = fast_gate_run::session::scrubbed_environment(run, audit.environment.as_deref()?)?;
-        if env.contains_key("TMPDIR") || env.contains_key("FG_TEMP_CONTROL") {
-            return None;
-        }
+        let env =
+            fast_gate_run::session::CommandEnvironment::for_target(config, target, &loaded.root)?
+                .stable()?;
         let env = env
             .into_iter()
             .map(|(name, value)| (name.into(), value.into()))
@@ -153,9 +142,10 @@ impl Prepared {
         let helper = std::env::current_exe().map_err(|_| unavailable())?;
         let env = run.env.clone();
         let memory = grant.grant.memory;
+        let owner = rustix::thread::gettid();
         let (helper_digest, machine) = fast_gate_observe::probe::within(deadline, move || {
             let helper = Sha256::digest(std::fs::read("/proc/self/exe")?).into();
-            let machine = DeclaredFacts::capture("fast-gate", &env, Some(memory))?;
+            let machine = DeclaredFacts::capture_for("fast-gate", &env, Some(memory), owner)?;
             Ok::<_, std::io::Error>((helper, machine))
         })
         .map_err(|_| unavailable())?
@@ -209,6 +199,7 @@ impl Prepared {
             args: &command.argv,
             machine: Some(&self.machine),
             native_policy: Some(command.policy),
+            mount_policy: Some(self.files.mount()),
             checkout: None,
             path_arguments: &[],
         };
@@ -307,25 +298,37 @@ impl Prepared {
         driver: &Driver<'_, '_>,
         work: &Work<'_>,
         deadline: Instant,
-    ) -> impl FnOnce() -> Result<(), Unkeyable> + Send + 'static {
+    ) -> impl FnOnce(&[PathBuf]) -> Result<(), Unkeyable> + Send + 'static {
         let recipe = driver.recipe;
         let limits = driver.queue.limits;
         let matches = work.matches.cloned();
         let files = self.files.clone();
-        move || {
-            files.recheck(deadline)?;
-            let same = matches
-                .as_ref()
-                .and_then(|matches| crate::selection::load(matches).ok())
-                .is_some_and(|fresh| super::Recipe::new(&fresh, &limits) == recipe);
-            if !same {
-                return Err(Unkeyable(
-                    "the live command recipe changed before reuse".into(),
-                ));
-            }
-            Ok(())
+        move |absent| {
+            revalidate(&files, absent, deadline, || {
+                let same = matches
+                    .as_ref()
+                    .and_then(|matches| crate::selection::load(matches).ok())
+                    .is_some_and(|fresh| super::Recipe::new(&fresh, &limits) == recipe);
+                if !same {
+                    return Err(Unkeyable(
+                        "the live command recipe changed before reuse".into(),
+                    ));
+                }
+                Ok(())
+            })
         }
     }
+}
+
+fn revalidate(
+    files: &source::Files,
+    absent: &[PathBuf],
+    deadline: Instant,
+    reload_recipe: impl FnOnce() -> Result<(), Unkeyable>,
+) -> Result<(), Unkeyable> {
+    files.recheck_inventory()?;
+    reload_recipe()?;
+    files.recheck_pinned(absent, deadline)
 }
 
 fn take_job(admitted: &mut Option<AdmittedJob>) -> AdmittedJob {
@@ -336,4 +339,30 @@ fn take_job(admitted: &mut Option<AdmittedJob>) -> AdmittedJob {
 
 fn unavailable() -> Unkeyable {
     Unkeyable("the native command's executable or machine facts could not be identified".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edit_while_the_recipe_reloads_invalidates_the_pinned_source() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("input");
+        let git = std::process::Command::new("/usr/bin/git")
+            .args(["init", "-q"])
+            .current_dir(root.path())
+            .status()
+            .unwrap();
+        assert!(git.success());
+        std::fs::write(&path, b"A").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let files = source::Files::read(root.path(), 4096, deadline).unwrap();
+        assert!(revalidate(&files, &[], deadline, || Ok(())).is_ok());
+        let refused = revalidate(&files, &[], deadline, || {
+            std::fs::write(path, b"B").unwrap();
+            Ok(())
+        });
+        assert!(refused.is_err());
+    }
 }

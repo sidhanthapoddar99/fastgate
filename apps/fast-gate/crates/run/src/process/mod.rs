@@ -57,6 +57,7 @@ pub struct Launcher {
     charges: Mutex<Charges>,
     recorder: Mutex<Option<Recorder>>,
     isolated: bool,
+    explicit: bool,
     writes: Option<launch::WriteBoundary>,
 }
 
@@ -138,6 +139,7 @@ impl Launcher {
             charges: Mutex::new(Charges::new()),
             recorder: Mutex::new(None),
             isolated: false,
+            explicit: false,
             writes: None,
         }
     }

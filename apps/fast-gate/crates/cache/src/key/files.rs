@@ -40,9 +40,14 @@ impl Root {
         .map_err(|_| Unkeyable("the project root could not be pinned".into()))
     }
 
-    pub fn capture(&self, input: &Input, now: SystemTime) -> Result<Entry, Unkeyable> {
+    pub fn capture(
+        &self,
+        input: &Input,
+        now: SystemTime,
+        owner: rustix::process::Pid,
+    ) -> Result<Entry, Unkeyable> {
         if input.kind == InputKind::CpuAffinity && input.path == Path::new(".") {
-            return affinity();
+            return affinity(owner);
         }
         let path = &input.path;
         if !normalized(path) || protected(path) {
@@ -133,9 +138,9 @@ impl Root {
     }
 }
 
-fn affinity() -> Result<Entry, Unkeyable> {
+pub(super) fn affinity(owner: rustix::process::Pid) -> Result<Entry, Unkeyable> {
     use rustix::thread::{CpuSet, sched_getaffinity};
-    let set = sched_getaffinity(None)
+    let set = sched_getaffinity(Some(owner))
         .map_err(|_| Unkeyable("the observable cpu affinity could not be read".into()))?;
     let mask = (0..CpuSet::MAX_CPU)
         .filter(|&cpu| set.is_set(cpu))

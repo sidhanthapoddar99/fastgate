@@ -79,6 +79,7 @@ impl RecipeFixture {
             args: &self.args,
             machine: None,
             native_policy: None,
+            mount_policy: None,
             checkout: Some(&self.checkout),
             path_arguments: &[0],
         }

@@ -1,8 +1,9 @@
 //! Snapshot the working bytes allowed in a result-cache source publication.
 
 use fast_gate_cache::{Input, InputKind, Unkeyable};
+use fast_gate_process::sandbox::launch::MountPolicy;
 use fast_gate_queue::lanes::capture::{self, FileRevision};
-use fast_gate_queue::lanes::{Snapshot, Source};
+use fast_gate_queue::lanes::{RootIdentity, Snapshot, Source};
 use rustix::{
     fd::OwnedFd,
     fs::{self as unix, Mode, OFlags, ResolveFlags, Stat},
@@ -19,6 +20,7 @@ pub(crate) struct Files {
     dir: OwnedFd,
     files: Vec<FileInput>,
     modes: BTreeMap<PathBuf, u16>,
+    mount: MountPolicy,
 }
 
 const INSIDE: ResolveFlags = ResolveFlags::BENEATH
@@ -57,6 +59,10 @@ impl Files {
         let repo = fast_gate_git::Repo::open(root).map_err(|_| invalid_source())?;
         let names = repo.file_candidates().map_err(|_| invalid_source())?;
         let dir = open_root(root)?;
+        let mount = MountPolicy::read(&dir).map_err(|_| invalid_source())?;
+        if !mount.can_execute() {
+            return Err(invalid_source());
+        }
         let mut files = Vec::with_capacity(names.len());
         for path in &names {
             fast_gate_observe::probe::remaining(until).map_err(|_| invalid_source())?;
@@ -70,6 +76,7 @@ impl Files {
             dir,
             files,
             modes,
+            mount,
         };
         captured.recheck(until)?;
         Ok(captured)
@@ -79,7 +86,16 @@ impl Files {
         &self.root
     }
 
+    pub(super) fn mount(&self) -> MountPolicy {
+        self.mount
+    }
+
     pub(super) fn recheck(&self, until: Instant) -> Result<(), Unkeyable> {
+        self.recheck_inventory()?;
+        self.recheck_pinned(&[], until)
+    }
+
+    pub(super) fn recheck_inventory(&self) -> Result<(), Unkeyable> {
         let repo = fast_gate_git::Repo::open(&self.root).map_err(|_| invalid_source())?;
         let names = repo.file_candidates().map_err(|_| invalid_source())?;
         if !names
@@ -89,12 +105,42 @@ impl Files {
         {
             return Err(invalid_source());
         }
+        Ok(())
+    }
+
+    pub(super) fn recheck_pinned(
+        &self,
+        absent: &[PathBuf],
+        until: Instant,
+    ) -> Result<(), Unkeyable> {
         let named = open_root(&self.root)?;
+        self.recheck_root(&named)?;
         for file in &self.files {
             fast_gate_observe::probe::remaining(until).map_err(|_| invalid_source())?;
             file.revision
                 .recheck(&named, &file.path)
                 .map_err(|_| invalid_source())?;
+        }
+        for path in absent {
+            fast_gate_observe::probe::remaining(until).map_err(|_| invalid_source())?;
+            if !missing_at(&named, path) {
+                return Err(Unkeyable(
+                    "an input recorded as absent is now visible or could not be checked".into(),
+                ));
+            }
+        }
+        self.recheck_root(&open_root(&self.root)?)
+    }
+
+    fn recheck_root(&self, root: &OwnedFd) -> Result<(), Unkeyable> {
+        let identity = |fd| RootIdentity::read(fd).map_err(|_| invalid_source());
+        if identity(root)? != identity(&self.dir)? {
+            return Err(invalid_source());
+        }
+        if MountPolicy::read(root).map_err(|_| invalid_source())? != self.mount {
+            return Err(Unkeyable(
+                "the checkout mount flags changed before credit".into(),
+            ));
         }
         Ok(())
     }
@@ -152,6 +198,9 @@ impl Files {
     }
 
     pub(super) fn verify_modes(&self, provider: &Path, until: Instant) -> Result<(), Unkeyable> {
+        self.mount
+            .verify_projection(open_root(provider)?)
+            .map_err(|_| invalid_source())?;
         let mut checked = BTreeSet::new();
         for path in self.files.iter().flat_map(|file| file.path.ancestors()) {
             if !checked.insert(path) {
@@ -201,8 +250,7 @@ impl Files {
     }
 
     fn missing(&self, path: &Path) -> bool {
-        !fast_gate_observe::forbidden(path)
-            && matches!(self.open_name(path), Err(rustix::io::Errno::NOENT))
+        missing_at(&self.dir, path)
     }
 
     fn stat(&self, path: &Path) -> Result<Stat, Unkeyable> {
@@ -212,14 +260,23 @@ impl Files {
     }
 
     fn open_name(&self, path: &Path) -> rustix::io::Result<OwnedFd> {
-        unix::openat2(
-            &self.dir,
-            path,
-            OFlags::PATH | OFlags::CLOEXEC,
-            Mode::empty(),
-            INSIDE,
-        )
+        open_name(&self.dir, path)
     }
+}
+
+fn open_name(dir: &OwnedFd, path: &Path) -> rustix::io::Result<OwnedFd> {
+    unix::openat2(
+        dir,
+        path,
+        OFlags::PATH | OFlags::CLOEXEC,
+        Mode::empty(),
+        INSIDE,
+    )
+}
+
+fn missing_at(dir: &OwnedFd, path: &Path) -> bool {
+    !fast_gate_observe::forbidden(path)
+        && matches!(open_name(dir, path), Err(rustix::io::Errno::NOENT))
 }
 
 fn directory_modes(

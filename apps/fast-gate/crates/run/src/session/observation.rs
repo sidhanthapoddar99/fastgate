@@ -125,10 +125,14 @@ fn can_scrub(run: &Run, names: &[String]) -> bool {
 }
 
 fn keyable_name(name: &str) -> bool {
-    crate::process::scope::valid_name(name)
-        && !name.starts_with("LD_")
-        && !name.starts_with("FASTGATE_GUARD_")
-        && !matches!(name, "BASH_ENV" | "ENV" | "GLIBC_TUNABLES" | "LOCPATH")
+    !unsafe_in_guard(name)
+}
+
+pub(super) fn unsafe_in_guard(name: &str) -> bool {
+    !crate::process::scope::valid_name(name)
+        || name.starts_with("LD_")
+        || name.starts_with("FASTGATE_GUARD_")
+        || matches!(name, "BASH_ENV" | "ENV" | "GLIBC_TUNABLES" | "LOCPATH")
 }
 
 fn manifest(run: &Run) -> Option<&str> {

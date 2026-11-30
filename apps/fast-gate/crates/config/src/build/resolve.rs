@@ -25,6 +25,8 @@ pub struct Config {
     pub project_id: Option<String>,
     pub deterministic_apart_from_traced_inputs: bool,
     pub result_cache_clock_ttl: Option<Duration>,
+    /// Explicit environment names on strict targets, used by command result caching.
+    pub strict_target_environments: BTreeMap<String, Vec<String>>,
     /// `defaults.tier`.
     pub tier: Tier,
     /// `defaults.budget`.
@@ -133,6 +135,17 @@ pub fn resolve(
             .as_ref()
             .is_some_and(|declared| declared.value),
         result_cache_clock_ttl,
+        strict_target_environments: file
+            .target
+            .iter()
+            .filter_map(|(name, target)| {
+                let audit = &target.value.audit;
+                audit
+                    .strict
+                    .then_some(audit.environment.as_ref()?)
+                    .map(|names| (name.clone(), names.clone()))
+            })
+            .collect(),
         tier,
         budget,
         fail_fast: file.defaults.fail_fast.value,

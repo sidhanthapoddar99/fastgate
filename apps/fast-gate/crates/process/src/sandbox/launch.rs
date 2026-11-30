@@ -4,22 +4,29 @@ mod ambient;
 mod control;
 mod entry;
 mod environment;
+mod inherited;
+mod mount_policy;
+mod payload_io;
 pub mod writes;
 
 pub use ambient::DeclaredFacts;
 pub use entry::dispatch;
+pub use mount_policy::MountPolicy;
 
-use crate::{deadline::MonotonicDeadline, process::capture::OutputPipe};
+use crate::{deadline::MonotonicDeadline, process::capture::OutputPipes};
 use control::Control;
 use entry::{DISPATCH, EXECUTE, READY, Setup, TraceSink};
+pub use environment::explicit_prefix;
 use environment::{Environment, Variables};
+use inherited::Inherited;
+use payload_io::PayloadPipes;
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
 use std::{
     ffi::OsString,
     io::{self, IoSliceMut, Write},
     num::NonZeroU64,
     os::{
-        fd::{AsFd, BorrowedFd, OwnedFd},
+        fd::{BorrowedFd, OwnedFd},
         unix::net::UnixStream,
     },
     path::Path,
@@ -47,7 +54,7 @@ pub struct Pending {
     argv: Vec<OsString>,
     child: Option<UnixStream>,
     trace_output: Option<OwnedFd>,
-    output: Option<OwnedFd>,
+    pipes: Option<PayloadPipes>,
     supervisor: UnixStream,
     environment: Environment,
     helper_digest: [u8; 32],
@@ -86,10 +93,12 @@ impl Pending {
         cutoff: MonotonicDeadline,
         bytes: usize,
         argv0: OsString,
-    ) -> io::Result<(Self, OutputPipe)> {
-        let (capture, output) = OutputPipe::open(bytes)?;
+        mount: MountPolicy,
+    ) -> io::Result<(Self, OutputPipes)> {
+        let (capture, [stdout, stderr]) = OutputPipes::open(bytes)?;
+        let pipes = PayloadPipes::new(stdout, stderr)?;
         Ok((
-            Self::prepare(command, trace, cutoff, Some((output, argv0)))?,
+            Self::prepare(command, trace, cutoff, Some((pipes, argv0, mount)))?,
             capture,
         ))
     }
@@ -98,7 +107,7 @@ impl Pending {
         command: &Command<'_>,
         trace: &[String],
         cutoff: MonotonicDeadline,
-        payload: Option<(OwnedFd, OsString)>,
+        payload: Option<(PayloadPipes, OsString, MountPolicy)>,
     ) -> io::Result<Self> {
         cutoff.time_left()?;
         if let Some(machine) = command.machine {
@@ -109,7 +118,10 @@ impl Pending {
             .trace_output
             .map(|fd| rustix::io::fcntl_dupfd_cloexec(fd, 0))
             .transpose()?;
-        let (output, argv0) = payload.unzip();
+        let (pipes, argv0, mount) = match payload {
+            Some((pipes, argv0, mount)) => (Some(pipes), Some(argv0), Some(mount)),
+            None => (None, None, None),
+        };
         let config = serde_json::to_string(&Setup {
             root: command.logical_root.to_owned(),
             cutoff,
@@ -118,10 +130,9 @@ impl Pending {
             declare_machine: command.machine.is_some(),
             trace: trace_output.as_ref().map(TraceSink::identify).transpose()?,
             argv0,
-            output: output
-                .as_ref()
-                .map(|pipe| TraceSink::identify(pipe.as_fd()))
-                .transpose()?,
+            mount,
+            inherited: pipes.as_ref().map(|_| Inherited::capture()).transpose()?,
+            pipes: pipes.as_ref().map(PayloadPipes::proof).transpose()?,
         })?;
         let mut argv: Vec<OsString> = [
             "/usr/bin/bwrap",
@@ -198,7 +209,7 @@ impl Pending {
             argv,
             child: Some(child),
             trace_output,
-            output,
+            pipes,
             supervisor,
             environment,
             helper_digest: command.helper_digest,
@@ -226,7 +237,10 @@ impl Pending {
     }
 
     pub fn take_stdout(&mut self) -> Stdio {
-        self.output.take().map_or_else(Stdio::null, Stdio::from)
+        self.pipes
+            .as_mut()
+            .and_then(|pipes| pipes.stdout.take())
+            .map_or_else(Stdio::null, Stdio::from)
     }
 
     pub fn cutoff(&self) -> MonotonicDeadline {
@@ -248,6 +262,9 @@ impl Pending {
             stream: &self.supervisor,
             cutoff: self.cutoff,
         };
+        if let Some(pipes) = self.pipes {
+            pipes.send(&control)?;
+        }
         let (root, helper, machine) = receive_root(&control)?;
         if helper != self.helper_digest {
             return Err(io::Error::other("the protected helper image changed"));

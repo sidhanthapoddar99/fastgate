@@ -61,7 +61,17 @@ pub struct AdmittedJob(pub(crate) Box<Lease>);
 impl AdmittedJob {
     pub fn matches_target(&self, project: &fast_gate_home::ProjectId, target: &str) -> bool {
         let who = &self.0.record().ticket.who;
-        who.project == project.as_str() && who.target.strip_prefix("run:target:") == Some(target)
+        who.project == project.as_str()
+            && who.target.strip_prefix("run:target:").is_some_and(|label| {
+                label == target
+                    || label
+                        .strip_prefix(target)
+                        .and_then(|tail| tail.strip_prefix(':'))
+                        .is_some_and(|digest| {
+                            digest.len() == 64
+                                && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                        })
+            })
     }
 
     pub fn grant(&self) -> OwnedGrant {
