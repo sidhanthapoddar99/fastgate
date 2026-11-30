@@ -7,6 +7,53 @@ use crate::common;
 use crate::common::{Sample, code, stdout};
 use serde_json::Value;
 
+#[test]
+fn a_waiting_leaf_reports_its_hold_on_stderr_and_in_the_pass_receipt() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let sample = crate::queue::sample();
+    let out = sample.run(&["queue", "exec", "--edit", "--json", "--", "true"]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let exec: Value = serde_json::from_slice(&out.stdout).expect("queue exec receipt");
+    let project = exec["exec"]["project"].as_str().expect("the checkout's ID");
+    let hold = sample.run(&["queue", "hold", "--project", project]);
+    assert_eq!(code(&hold), 0, "{}", stdout(&hold));
+
+    let log = tempfile::NamedTempFile::new_in(sample.dir.path()).expect("progress capture");
+    let child = sample
+        .command()
+        .args(["run", "t", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(log.reopen().expect("stderr writer"))
+        .spawn()
+        .expect("the job coordinator started");
+    let end = Instant::now() + Duration::from_secs(15);
+    let saw_wait = loop {
+        let text = std::fs::read_to_string(log.path()).expect("progress");
+        if text.contains("its project is held") {
+            break true;
+        }
+        if Instant::now() >= end {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let released = sample.run(&["queue", "release", "--project", project]);
+    let out = child.wait_with_output().expect("the job completed");
+    assert_eq!(code(&released), 0, "{}", stdout(&released));
+    assert!(saw_wait, "{}", std::fs::read_to_string(log.path()).unwrap());
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let receipt: Value = serde_json::from_slice(&out.stdout).expect("stdout contains one receipt");
+    let waits = &receipt["admission_waits"][receipt["run_id"].as_str().expect("run ID")];
+    assert_eq!(waits["target"], "t", "{receipt}");
+    assert_eq!(
+        waits["samples"][0]["reason"],
+        serde_json::json!({"kind":"held","by":"project"})
+    );
+    assert_eq!(receipt["cases"]["passed"], 1);
+}
+
 /// A project file beside the sample's own, with a passing and a failing command target.
 fn with_targets(s: &Sample) -> String {
     let path = s.dir.path().join("two.toml");

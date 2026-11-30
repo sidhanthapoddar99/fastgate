@@ -184,8 +184,11 @@ pub(super) fn launch(
     {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
+    let (run, target) = (request.run.clone(), request.target.clone());
     let mut lease = queue
-        .admit(request, Wait::yes(), &mut |_| {})
+        .admit(request, Wait::yes(), &mut |verdict| {
+            ctx.admission.observe(&run, &target, verdict);
+        })
         .map_err(queue_fault)?;
     let output = rustix::fs::memfd_create(c"fast-gate-report", rustix::fs::MemfdFlags::CLOEXEC)
         .map(File::from)

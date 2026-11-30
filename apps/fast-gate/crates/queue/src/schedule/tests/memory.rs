@@ -105,7 +105,18 @@ fn old_run_usage_cannot_credit_a_new_host_read() {
         &[live],
         vec![ticket("a", "p", Class::Edit, (1, 1), 16, 0)],
     );
-    assert!(matches!(reason(&p, "a"), Reason::Floor { .. }), "{p:?}");
+    assert_eq!(
+        reason(&p, "a"),
+        Reason::Floor {
+            available: 26 * GIB,
+            floor: budget(&m).reserve_memory,
+            need: 16 * GIB,
+            machine_available: 42 * GIB,
+            charged: 16 * GIB,
+            reserve: budget(&m).reserve_memory,
+        },
+        "{p:?}"
+    );
 }
 
 #[test]

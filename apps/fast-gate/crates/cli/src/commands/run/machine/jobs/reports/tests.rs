@@ -52,6 +52,7 @@ fn exceeding_the_combined_budget_keeps_settled_rows_and_names_the_remainder() {
         path: vec!["run".into()],
         run_worker: None,
         json: true,
+        admission: &Default::default(),
     };
     let outcome = assemble(
         &ctx,

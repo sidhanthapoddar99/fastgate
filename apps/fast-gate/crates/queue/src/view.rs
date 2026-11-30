@@ -295,6 +295,7 @@ fn estimate_waits(waiting: &mut [Waiting], ends: &[(Option<u64>, u32, u64)]) {
                 available,
                 floor,
                 need,
+                ..
             }) => Some((0, (need + floor).saturating_sub(*available))),
             _ => None,
         };
@@ -423,14 +424,20 @@ fn memory_text(r: &Reason) -> String {
             bytes(*free)
         ),
         Reason::Floor {
-            available,
+            machine_available,
             floor,
             need,
+            charged,
+            reserve,
+            ..
         } => format!(
-            "{} is available; with its {} that leaves less than the {} kept free",
-            bytes(*available),
+            "waiting for memory: need {}, available {}, reserve {} (job {}, existing charges {}, effective floor {})",
+            bytes(floor.saturating_add(*need).saturating_add(*charged)),
+            bytes(*machine_available),
+            bytes(*reserve),
             bytes(*need),
-            bytes(*floor)
+            bytes(*charged),
+            bytes(*floor),
         ),
         Reason::Cgroup { need, room } => format!(
             "it needs {} and a cgroup above it leaves {}, after the runs under it",
