@@ -3,11 +3,11 @@
 
 use crate::tree::source::Source;
 use fast_gate_diag::{Diagnostic, codes};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A share of something whose size is known only on the machine: a percentage of it, or a count
 /// of its units (threads or bytes).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Amount {
     /// A whole percentage, 0 to 100.

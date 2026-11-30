@@ -95,6 +95,17 @@ fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
 }
 
 #[test]
+fn native_cargo_uses_the_default_disk_placement_and_explains_it() {
+    let sample = project();
+    let (doc, exit) = run(&sample, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    let target = &doc["targets"][0];
+    assert_eq!(target["build_placement"], "disk", "{doc}");
+    assert!(target["build_placement_reason"].is_string());
+    assert!(sample.dir.path().join("target/debug").is_dir());
+}
+
+#[test]
 fn cargo_runs_binary_and_documentation_tests_with_stable_ids_and_counts() {
     let sample = project();
     let (doc, exit) = run(&sample, &[], &[("RUSTC_BOOTSTRAP", "0")]);

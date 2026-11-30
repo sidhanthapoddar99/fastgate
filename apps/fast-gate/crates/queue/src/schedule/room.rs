@@ -126,6 +126,13 @@ impl Room {
         room
     }
 
+    pub(super) fn build_memory_room(&self) -> u64 {
+        if self.pressure.is_some_and(|value| value >= PRESSURE_STOP) {
+            return 0;
+        }
+        self.memory.min(self.live.saturating_sub(self.floor)).max(0) as u64
+    }
+
     /// A different waiter may have a tighter budget. Keep all existing debits and rebase the
     /// remaining resources onto its own policy plus every committed or projected grant's reserve.
     pub fn set_budget(&mut self, next: Budget) {

@@ -468,3 +468,41 @@ fn every_explain_hint_names_a_key_explain_knows() {
         fast_gate_config::explain::explain(key).unwrap_or_else(|e| panic!("{key}: {}", e.cause));
     }
 }
+
+#[test]
+fn whole_unit_tool_options_are_refused_with_the_unit_and_source() {
+    let errors = errors(&[(
+        "fast-gate.toml",
+        "[target.python-types]\nrung = \"typecheck\"\nrunner = \"mypy\"\nversion = \"2.4.1\"\nreads = [\"**/*.py\"]\nargs = [\"--strict\"]\n",
+    )]);
+    let fault = errors
+        .iter()
+        .find(|d| d.code.id == "FG9008")
+        .expect("unit fault");
+    assert!(fault.cause.contains("python-types"));
+    assert!(fault.cause.contains("takes no args"));
+    let location = fault.location.as_ref().expect("source");
+    assert_eq!(location.line, Some(6));
+    assert!(
+        location
+            .key
+            .as_deref()
+            .is_some_and(|key| key.starts_with("target.python-types.args")),
+        "{location:?}"
+    );
+}
+
+#[test]
+fn a_typescript_project_file_is_typed_config_for_the_unit() {
+    let dir = project(&[(
+        "fast-gate.toml",
+        "[target.web-types]\nrung = \"typecheck\"\nrunner = \"tsc\"\nroot = \"web\"\nproject-file = \"ts/strict.json\"\nversion = \"7.0.2\"\nreads = [\"**/*.ts\"]\n",
+    )]);
+    let config = load(Find::Upward(dir.path().into()))
+        .expect("typed unit")
+        .config;
+    let check = &config.checks["web-types"];
+    assert_eq!(check.unit.root, "web");
+    assert_eq!(check.unit.project_file.as_deref(), Some("ts/strict.json"));
+    assert!(config.runs.is_empty());
+}

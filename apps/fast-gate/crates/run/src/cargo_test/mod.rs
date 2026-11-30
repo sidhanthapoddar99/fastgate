@@ -185,7 +185,7 @@ impl CargoTestRunner<'_> {
         let argv = wrap::command(
             ctx,
             &producer.folder,
-            args::build_command(self.settings),
+            ctx.cargo_command(args::build_command(self.settings)),
             harness,
             programs,
             self.docs,

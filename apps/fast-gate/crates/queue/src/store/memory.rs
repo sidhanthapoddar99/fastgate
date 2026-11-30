@@ -322,12 +322,24 @@ impl Store {
         }
     }
 
+    /// Probe paths for this launch and its active claims before taking account admission.
+    pub(crate) fn disk_observation(
+        &self,
+        registration: &Registration,
+    ) -> Result<crate::disk::ProbeSet> {
+        let scan = self.scan()?;
+        Ok(crate::disk::ProbeSet::observe(
+            crate::disk::registered_policies(&scan.leases, registration),
+        ))
+    }
+
     /// An admitted command makes one last read immediately before forking. The same rule is used
     /// before fast-gate starts another producer inside that lease.
-    pub(crate) fn memory_allows_start(
+    pub(crate) fn resources_allow_start(
         &self,
         registration: &Registration,
         watch: &Watch,
+        disk: &crate::disk::ProbeSet,
     ) -> Result<()> {
         if let Some(why) = self.retirement_for(registration)? {
             return Err(Box::new(Diagnostic::error(&code::FLOOR_BROKEN, why)));
@@ -339,6 +351,7 @@ impl Store {
             )));
         }
         let scan = self.scan()?;
+        disk.check(crate::disk::registered_policies(&scan.leases, registration))?;
         let kept = scan.leases.iter().filter_map(|l| l.lease.kept);
         let reserve = kept
             .map(|k| k.floor.max(k.memory))

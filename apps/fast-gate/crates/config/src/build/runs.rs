@@ -146,6 +146,7 @@ pub(super) fn run_of(
         Runner::Command => command_kind(target, faults),
         Runner::Rust => rust_kind(target, rust_runner, cwd.is_some(), paths, faults),
         Runner::Parts => parts_kind(target, faults),
+        _ => unreachable!("tool runners resolve as checks"),
     };
     let per_case = !matches!(
         &kind,
@@ -296,6 +297,7 @@ pub(super) fn check_parts(
             let why = match targets.get(&part.value) {
                 None => "has no target declaration",
                 Some(t) if t.value.runner == Runner::Parts => "is itself a target with parts",
+                Some(t) if t.value.runner.tool().is_some() => "is a native check tool",
                 Some(t) if t.value.selection != target::Selection::OptIn => {
                     "must have `selection = \"opt-in\"`"
                 }
@@ -444,7 +446,7 @@ fn cargo_paths(
 /// reports cases. A heavy target that reports cases must set its own, because the fast budget
 /// would fail it and no other number is written down.
 /// A `timeout` key's value, or the default; a value that does not parse is a fault.
-fn timeout_of(key: Option<&Sourced<String>>, faults: &mut Vec<Diagnostic>) -> Duration {
+pub(super) fn timeout_of(key: Option<&Sourced<String>>, faults: &mut Vec<Diagnostic>) -> Duration {
     let Some(t) = key else {
         return DEFAULT_TIMEOUT;
     };
@@ -527,6 +529,7 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
                 ("timeout", def.timeout.is_some()),
             ],
         ),
+        _ => unreachable!("tool runners resolve as checks"),
     };
     let rust_only = [
         ("lib", def.lib.is_some()),
@@ -539,6 +542,7 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
     ];
     let foreign = set
         .into_iter()
+        .chain(super::checks::keys(def))
         .chain([("parts", def.runner != Runner::Parts && def.parts.is_some())])
         .chain(rust_only.into_iter().filter(|_| def.runner != Runner::Rust));
     for (key, _) in foreign.filter(|(_, is_set)| *is_set) {

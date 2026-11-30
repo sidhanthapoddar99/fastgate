@@ -30,7 +30,7 @@
           "description": "The report path in this run's folder, when --sarif was requested."
         },
         "summary": {
-          "$ref": "#/$defs/summary"
+          "$ref": "envelope.json#/$defs/check-summary"
         },
         "units": {
           "type": "array",
@@ -61,31 +61,6 @@
     }
   ],
   "$defs": {
-    "count": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "summary": {
-      "type": "object",
-      "required": [
-        "units",
-        "passed",
-        "failed",
-        "not_run",
-        "errors",
-        "warnings",
-        "files"
-      ],
-      "properties": {
-        "units": { "$ref": "#/$defs/count" },
-        "passed": { "$ref": "#/$defs/count" },
-        "failed": { "$ref": "#/$defs/count" },
-        "not_run": { "$ref": "#/$defs/count" },
-        "errors": { "$ref": "#/$defs/count", "description": "Findings of a rule set to fail." },
-        "warnings": { "$ref": "#/$defs/count", "description": "Findings of a rule set to warn." },
-        "files": { "$ref": "#/$defs/count", "description": "Test files read." }
-      }
-    },
     "unit": {
       "type": "object",
       "required": [
@@ -107,9 +82,9 @@
           "type": "array",
           "items": { "$ref": "#/$defs/finding" }
         },
-        "files": { "$ref": "#/$defs/count" },
-        "checked": { "$ref": "#/$defs/count" },
-        "millis": { "$ref": "#/$defs/count" }
+        "files": { "$ref": "envelope.json#/$defs/check-count" },
+        "checked": { "$ref": "envelope.json#/$defs/check-count" },
+        "millis": { "$ref": "envelope.json#/$defs/check-count" }
       }
     },
     "finding": {

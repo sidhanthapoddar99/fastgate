@@ -168,6 +168,7 @@ fn fast_gate_agrees(case: &Case, scratch: &Scratch, want: &[Key]) {
         mode: Mode::Check,
         threads: 2,
         limit: Duration::from_secs(600),
+        control: Default::default(),
     };
     let got = run_all(std::slice::from_ref(&unit), ctx, 2).remove(0);
     let codes: Vec<_> = got.problems().iter().map(|d| d.code.id).collect();

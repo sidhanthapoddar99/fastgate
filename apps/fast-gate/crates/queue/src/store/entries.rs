@@ -402,6 +402,7 @@ mod tests {
                 cap: Cap::default(),
                 checkout_cap: Cap::default(),
                 bounds: Vec::new(),
+                disk: None,
                 asked_at_ms: 0,
                 seq: 0,
                 registered_tick: None,

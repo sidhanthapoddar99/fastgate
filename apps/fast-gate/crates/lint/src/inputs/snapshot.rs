@@ -6,7 +6,7 @@ use std::fs::Metadata;
 use std::io;
 use std::path::Path;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Snapshot(BTreeMap<String, Option<Identity>>);
 
 impl Snapshot {

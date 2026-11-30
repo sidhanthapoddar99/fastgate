@@ -297,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "clap",
  "fast-gate-config",
@@ -305,7 +305,9 @@ dependencies = [
  "fast-gate-findings",
  "fast-gate-git",
  "fast-gate-home",
+ "fast-gate-lint",
  "fast-gate-observe",
+ "fast-gate-process",
  "fast-gate-queue",
  "fast-gate-run",
  "fast-gate-select",
@@ -322,9 +324,10 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-config"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "fast-gate-diag",
+ "fast-gate-lint",
  "fast-gate-select",
  "globset",
  "jsonc-parser",
@@ -340,14 +343,14 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-diag"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "fast-gate-findings"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "fast-gate-diag",
  "jsonschema",
@@ -357,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-git"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "fast-gate-diag",
  "tempfile",
@@ -365,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-home"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "fast-gate-diag",
  "libc",
@@ -377,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-lint"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-findings",
@@ -394,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-observe"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "nix",
  "rustix",
@@ -403,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-process"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "fast-gate-diag",
  "libc",
@@ -417,7 +420,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-queue"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "fast-gate-config",
  "fast-gate-diag",
@@ -432,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-run"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "fast-gate-config",
  "fast-gate-diag",
@@ -441,9 +444,11 @@ dependencies = [
  "libc",
  "nix",
  "quick-xml",
+ "rustc-stable-hash",
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "strsim",
  "tempfile",
  "toml",
@@ -451,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-select"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "fast-gate-diag",
  "globset",
@@ -459,7 +464,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-testcode"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-findings",
@@ -476,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-timings"
-version = "0.1.16"
+version = "0.1.18"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-home",
@@ -1021,6 +1026,12 @@ dependencies = [
  "smallvec",
  "sqlite-wasm-rs",
 ]
+
+[[package]]
+name = "rustc-stable-hash"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "781442f29170c5c93b7185ad559492601acdc71d5bb0706f5868094f45cfcd08"
 
 [[package]]
 name = "rustix"

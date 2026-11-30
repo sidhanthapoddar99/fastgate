@@ -250,7 +250,10 @@ fn why_text(w: &Why) -> String {
             bytes(r.memory),
             duration(r.running_ms)
         );
-        if let Some(why) = &w.memory_start_block {
+        for why in [&r.disk_start_block, &w.memory_start_block]
+            .into_iter()
+            .flatten()
+        {
             let _ = write!(text, "; new work must wait: {why}");
         }
         text.push('\n');

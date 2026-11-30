@@ -251,6 +251,9 @@ pub struct Ticket {
     /// leaves is read again at every plan, never kept here, because it changes as runs come and go.
     #[serde(default)]
     pub bounds: Vec<PathBuf>,
+    /// Filesystems this run can write to. Old tickets leave this unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<crate::disk::Policy>,
     pub asked_at_ms: u64,
     /// Where the run registered among all runs, counted under the admission lock, so two runs that
     /// asked in one millisecond go in the order they arrived. `0` from a writer that did not count.

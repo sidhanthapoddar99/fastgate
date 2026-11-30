@@ -15,6 +15,7 @@ type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
 
 impl Launcher {
     pub(crate) fn with_recorder(mut self, recorder: Recorder, isolated: bool) -> Self {
+        lock(&self.charges).require_cgroup();
         self.recorder = Mutex::new(Some(recorder));
         self.isolated = isolated;
         self
@@ -132,17 +133,16 @@ impl Launcher {
             .stderr(Stdio::piped())
             .process_group(0);
         if let Some(check) = &self.work_check {
-            check(deadline, &mut || Ok(()))?;
+            check(owned::WorkPhase::Preflight, deadline, &mut || Ok(()))?;
         }
         let fault = |e: &std::io::Error| start_error(&full[0], e);
         owned::launch(
             || cmd.spawn(),
-            |pid, authorize| {
-                self.hold_producer(pid, deadline).map_err(|e| fault(&e))?;
-                match &self.work_check {
-                    Some(check) => check(deadline, authorize),
-                    None => authorize(),
-                }
+            deadline,
+            |pid| self.hold_producer(pid, deadline).map_err(|e| fault(&e)),
+            |authorize| match &self.work_check {
+                Some(check) => check(owned::WorkPhase::Handoff, deadline, authorize),
+                None => authorize(),
             },
             fault,
         )
@@ -160,6 +160,7 @@ impl Launcher {
                 lock(&self.unit_checks).push(unit.map_err(std::io::Error::other)?);
             }
         }
+        lock(&self.charges).starting(slice.as_ref().and_then(scope::Slice::locate));
         Ok(())
     }
 

@@ -416,6 +416,9 @@ impl Call {
         scope_owner: &crate::scope::SliceOwnership,
         notes: &mut StartNotes<'_>,
     ) -> fast_gate_diag::Result<Option<Admission>> {
+        // Probe outside admission on each attempt. The post-attach check refreshes memory
+        // while keeping the same bounded disk evidence under this authorization lock.
+        let disk = store.disk_observation(&self.registration)?;
         let a = store.admission_for_start(deadline)?;
         let Some(record) = self.start_registration(store, asked)? else {
             return Ok(None);
@@ -423,7 +426,7 @@ impl Call {
         let inherited_watch = self.inherited_watch(store, &record).map_err(start_fault)?;
         let read = || {
             if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref()) {
-                store.memory_allows_start(&self.registration, watch)?;
+                store.resources_allow_start(&self.registration, watch, &disk)?;
             }
             Ok(())
         };

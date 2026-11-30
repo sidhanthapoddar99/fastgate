@@ -19,9 +19,15 @@
         "cpu": "25%",
         "memory": "20%",
         "memory-floor": "1.5GiB",
+        "disk-floor": "5%",
         "edit-lane": "15%",
         "starve-after": "10m"
       }
+    },
+    "builds": {
+      "$ref": "#/$defs/Builds",
+      "description": "Retained native build output on tmpfs, across all checkouts on this machine.",
+      "default": {}
     }
   },
   "title": "fast-gate global config",
@@ -94,6 +100,12 @@
           "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
           "default": "1.5GiB"
         },
+        "disk-floor": {
+          "type": "string",
+          "description": "Free space kept on each known output filesystem, excluding tmpfs. A percentage is\nresolved against that filesystem's capacity. Zero disables the floor.",
+          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
+          "default": "5%"
+        },
         "edit-lane": {
           "type": "string",
           "description": "The share of fast-gate's budget that only edit-loop runs, a single test or a name\nfilter, may use, so a machine full of suites still starts one test at once: a percentage.",
@@ -109,6 +121,18 @@
         }
       },
       "description": "`[reserve]`: the machine's reserve and the queue's rules."
+    },
+    "Builds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ram-budget": {
+          "type": "string",
+          "description": "Total RAM cache budget. An absent or zero value keeps native targets on disk.",
+          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
+        }
+      },
+      "description": "`[builds]`: optional capacity for verified RAM-backed native build targets."
     }
   }
 }

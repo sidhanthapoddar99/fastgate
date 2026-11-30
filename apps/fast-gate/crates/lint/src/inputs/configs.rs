@@ -22,6 +22,8 @@ fn names(tool: Tool) -> &'static [&'static str] {
             ".oxlintrc.jsonc",
             "oxlint.config.ts",
             "package.json",
+            ".eslintignore",
+            ".gitignore",
         ],
         Tool::Oxfmt => &[
             ".oxfmtrc.json",
@@ -39,16 +41,20 @@ fn names(tool: Tool) -> &'static [&'static str] {
 /// The candidates for `unit` over `files`, project-root paths of the files it checks.
 pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<String>, String> {
     let mut watched = BTreeSet::new();
-    let defaults = folders(root, &unit.cwd(root), files)
-        .into_iter()
+    let dirs = folders(root, &unit.cwd(root), files);
+    let defaults = dirs
+        .iter()
         .flat_map(|dir| names(unit.tool).iter().map(move |name| dir.join(name)));
     let project = unit
         .project_file
         .as_ref()
         .map(|file| unit.cwd(root).join(file));
+    let suppressions =
+        (unit.tool == Tool::Oxlint).then(|| unit.cwd(root).join("oxlint-suppressions.json"));
     let candidates = defaults
+        .chain(suppressions)
         .chain(user_configs(unit.tool))
-        .chain(named_files(unit, root))
+        .chain(named_files(unit, root, &dirs))
         .chain(project.iter().cloned());
     for path in candidates {
         let candidate = shown(root, &path);
@@ -113,7 +119,7 @@ fn user_configs(tool: Tool) -> Vec<PathBuf> {
 }
 
 /// Files explicitly named by the tool's options are config inputs.
-fn named_files(unit: &Unit, root: &Path) -> Vec<PathBuf> {
+fn named_files(unit: &Unit, root: &Path, dirs: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
     let mut args = unit.args.iter();
     let mut files = Vec::new();
     while let Some(arg) = args.next() {
@@ -132,6 +138,10 @@ fn named_files(unit: &Unit, root: &Path) -> Vec<PathBuf> {
         let path = unit.cwd(root).join(value);
         if unit.tool == Tool::Ruff && value.contains('=') && !path.is_file() {
             continue; // Inline Ruff config, not a filesystem path.
+        }
+        // Oxlint gives its walker the option as a custom ignore name in every directory.
+        if unit.tool == Tool::Oxlint && flag == "--ignore-path" && Path::new(value).is_relative() {
+            files.extend(dirs.iter().map(|dir| dir.join(value)));
         }
         files.push(path);
     }
