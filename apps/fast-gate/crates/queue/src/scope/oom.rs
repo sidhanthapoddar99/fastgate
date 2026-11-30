@@ -117,21 +117,24 @@ impl Slice {
 
 /// After the launcher died, an unreadable, absent or unidentified scope proves nothing. Another
 /// activation under this run's unit name contradicts the identity the launcher recorded.
+///
+/// This path only reads. A reset addressed by unit name could reach a successor that took the
+/// name after the read and erase that successor's own OOM result. A failed scope left here keeps
+/// a name no later launch reuses, because each launch's unit name is unique.
 fn scope_oom_evidence(unit: &str, expected: &str) -> Result<bool, String> {
-    let Ok(record) = scope_record(unit, expected) else {
-        return Ok(false);
-    };
+    match scope_record(unit, expected) {
+        Ok(record) => recorded_oom(unit, record),
+        Err(_) => Ok(false),
+    }
+}
+
+/// Judges an already-read scope record. It takes no manager handle, so judging a failed scope
+/// cannot change what systemd keeps for it.
+fn recorded_oom(unit: &str, record: ScopeRecord) -> Result<bool, String> {
     match record {
         ScopeRecord::Gone | ScopeRecord::Unidentified => Ok(false),
         ScopeRecord::Other => Err(not_this_scope(unit)),
-        ScopeRecord::Ours { result, failed } => {
-            if failed {
-                // The dead launcher can no longer clear its own failed unit. The result is
-                // already read, so a refused reset leaves only a stale entry behind.
-                let _ = reset_failed(unit);
-            }
-            Ok(result.as_deref() == Some("oom-kill"))
-        }
+        ScopeRecord::Ours { result, .. } => Ok(result.as_deref() == Some("oom-kill")),
     }
 }
 
@@ -427,6 +430,22 @@ mod tests {
             assert_eq!(memory_kills(reading), expected);
         }
         assert!(memory_kills("oom_kill 0\noom_group_kill unknown\n").is_err());
+    }
+
+    #[test]
+    fn a_dead_launchers_scope_record_is_judged_without_touching_the_unit() {
+        let unit = "fixture.scope";
+        let ours = |result: Option<&str>, failed| ScopeRecord::Ours {
+            result: result.map(str::to_owned),
+            failed,
+        };
+        assert_eq!(recorded_oom(unit, ours(Some("oom-kill"), true)), Ok(true));
+        assert_eq!(recorded_oom(unit, ours(Some("oom-kill"), false)), Ok(true));
+        assert_eq!(recorded_oom(unit, ours(Some("exit-code"), true)), Ok(false));
+        assert_eq!(recorded_oom(unit, ours(None, true)), Ok(false));
+        assert_eq!(recorded_oom(unit, ScopeRecord::Gone), Ok(false));
+        assert_eq!(recorded_oom(unit, ScopeRecord::Unidentified), Ok(false));
+        assert!(recorded_oom(unit, ScopeRecord::Other).is_err());
     }
 
     #[test]
