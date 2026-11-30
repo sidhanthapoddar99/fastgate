@@ -22,6 +22,8 @@ fn names(tool: Tool) -> &'static [&'static str] {
             ".oxlintrc.jsonc",
             "oxlint.config.ts",
             "package.json",
+            ".eslintignore",
+            ".gitignore",
         ],
         Tool::Oxfmt => &[
             ".oxfmtrc.json",

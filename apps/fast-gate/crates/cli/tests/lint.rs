@@ -235,3 +235,80 @@ fn clearing_or_deleting_either_kind_of_fragment_checks_the_new_scope() {
         }
     }
 }
+
+fn oxlint_fixture() -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    fs::write(
+        root.join("fast-gate.toml"),
+        r#"[target.javascript]
+runner = "oxlint"
+rung = "lint"
+version = "1.95.0"
+root = "app"
+paths = ["src"]
+launcher = ["sh"]
+executable = "./oxlint"
+reads = ["app/src/**"]
+[[rule]]
+paths = ["app/.eslintignore", "app/.gitignore", "app/oxlint-suppressions.json"]
+ignore = true
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("app/src")).unwrap();
+    fs::write(root.join("app/src/a.ts"), "const good = 1;\n").unwrap();
+    fs::write(root.join("app/src/b.ts"), "debugger;\n").unwrap();
+    fs::write(
+        root.join("app/oxlint"),
+        r#"
+if [ "$1" = --version ]; then echo 'Version: 1.95.0'; exit 0; fi
+case "$*" in
+  *--debug=files*)
+    echo src/a.ts
+    if ! grep -qs b.ts .eslintignore .gitignore; then echo src/b.ts; fi
+    exit 0 ;;
+esac
+case "$*" in
+  *src/b.ts*)
+    if ! grep -qs b.ts oxlint-suppressions.json; then
+      echo '{"diagnostics":[{"message":"unexpected debugger","code":"eslint(no-debugger)","severity":"error","filename":"src/b.ts"}],"number_of_files":2}'
+      exit 1
+    fi
+    echo '{"diagnostics":[],"number_of_files":2}' ;;
+  *) echo '{"diagnostics":[],"number_of_files":1}' ;;
+esac
+"#,
+    )
+    .unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "configure native Oxlint"]);
+    sample
+}
+
+#[test]
+fn removing_an_oxlint_ignore_or_suppression_checks_unchanged_sources() {
+    for (name, entry) in [
+        (".eslintignore", "src/b.ts\n"),
+        (".gitignore", "src/b.ts\n"),
+        (
+            "oxlint-suppressions.json",
+            r#"{"src/b.ts":{"eslint(no-debugger)":{"count":1}}}"#,
+        ),
+    ] {
+        let sample = oxlint_fixture();
+        let root = sample.dir.path();
+        let input = format!("app/{name}");
+        fs::write(root.join(&input), entry).unwrap();
+        git(root, &["add", &input]);
+        git(root, &["commit", "-qm", "hide the tracked finding"]);
+        fs::remove_file(root.join(input)).unwrap();
+        let (doc, out) = sample.json(&["lint"]);
+        assert_eq!(code(&out), 1, "{name}: {doc}");
+        assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
+        assert_eq!(
+            doc["units"][0]["findings"][0]["file"], "app/src/b.ts",
+            "{doc}"
+        );
+    }
+}
