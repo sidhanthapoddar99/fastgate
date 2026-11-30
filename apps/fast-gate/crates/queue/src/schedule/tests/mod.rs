@@ -1,4 +1,5 @@
 mod memory;
+mod snapshot;
 mod turns;
 
 use super::*;

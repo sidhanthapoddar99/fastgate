@@ -12,6 +12,7 @@
 pub mod admit;
 mod bounded_io;
 pub mod history;
+pub mod jobs;
 pub mod launch;
 pub mod lease;
 pub mod machine;
