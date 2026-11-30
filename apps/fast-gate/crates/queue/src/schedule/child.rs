@@ -77,6 +77,10 @@ impl Children {
         Ok(i64::from(threads))
     }
 
+    pub(super) fn charges_machine(&self, ticket: &Ticket) -> bool {
+        super::unbacked(ticket, |parent| self.0.contains_key(parent))
+    }
+
     pub(super) fn has_ancestor(&self, ticket: &Ticket, parent: &Registration) -> bool {
         ticket.parent.as_ref() == Some(parent)
             || self

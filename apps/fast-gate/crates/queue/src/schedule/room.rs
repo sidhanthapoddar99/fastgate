@@ -85,12 +85,12 @@ impl Room {
     pub fn new(budget: &Budget, machine: &Machine, leases: &[Live]) -> Self {
         let held_threads: i64 = leases
             .iter()
-            .filter(|l| l.lease.ticket.allocation_parent().is_none())
+            .filter(|l| super::machine_charge(&l.lease.ticket, leases))
             .map(|l| i64::from(l.lease.grant.threads))
             .sum();
         let held_memory = leases
             .iter()
-            .filter(|l| l.lease.ticket.allocation_parent().is_none())
+            .filter(|l| super::machine_charge(&l.lease.ticket, leases))
             .map(Live::charged)
             .map(as_i64)
             .fold(0_i64, i64::saturating_add);
@@ -446,7 +446,7 @@ impl Room {
     /// when this room was made.
     pub fn take(&mut self, t: &Ticket, threads: u32, memory: u64, new: bool) {
         self.busy |= !t.ask.claims_only();
-        let top = t.allocation_parent().is_none();
+        let top = self.children.charges_machine(t);
         if t.ask.alone && top {
             self.alone = Some(t.registration());
         }
@@ -528,7 +528,7 @@ impl Room {
 fn others_threads(machine: &Machine, leases: &[Live]) -> i64 {
     let ours: f64 = leases
         .iter()
-        .filter(|l| l.lease.ticket.allocation_parent().is_none())
+        .filter(|l| super::machine_charge(&l.lease.ticket, leases))
         .filter_map(|l| l.cpu_threads)
         .sum();
     (machine.busy_threads - ours).max(0.0).ceil() as i64

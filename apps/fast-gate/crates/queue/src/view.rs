@@ -177,7 +177,7 @@ impl Queue {
     fn ends(&self, leases: &[Live]) -> Vec<(Option<u64>, u32, u64)> {
         leases
             .iter()
-            .filter(|live| live.lease.ticket.allocation_parent().is_none())
+            .filter(|live| crate::schedule::machine_charge(&live.lease.ticket, leases))
             .map(|l| {
                 let who = &l.lease.ticket.who;
                 let left = self

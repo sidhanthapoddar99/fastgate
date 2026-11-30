@@ -53,6 +53,21 @@ impl Live {
     }
 }
 
+/// A child whose exact parent is absent still occupies machine capacity.
+pub(crate) fn machine_charge(ticket: &Ticket, live: &[Live]) -> bool {
+    unbacked(ticket, |parent| {
+        live.iter().any(|lease| {
+            !lease.lease.ticket.ask.claims_only() && lease.lease.ticket.registration() == *parent
+        })
+    })
+}
+
+fn unbacked(ticket: &Ticket, present: impl FnOnce(&Registration) -> bool) -> bool {
+    ticket
+        .allocation_parent()
+        .is_none_or(|parent| parent.seq >= ticket.seq || !present(parent))
+}
+
 /// A waiting ticket, the hold on it if there is one, the limits of its bounds as read now, and its
 /// project's last grant.
 #[derive(Debug, Clone, PartialEq)]

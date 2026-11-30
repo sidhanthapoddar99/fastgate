@@ -20,7 +20,7 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
         };
         let sum = leases
             .iter()
-            .filter(|l| l.lease.ticket.allocation_parent().is_none())
+            .filter(|l| super::machine_charge(&l.lease.ticket, leases))
             .filter(under)
             .map(Live::charged)
             .fold(0_u64, u64::saturating_add);

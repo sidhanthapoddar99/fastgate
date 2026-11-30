@@ -98,3 +98,21 @@ fn a_lowered_kernel_limit_caps_combined_grants_while_siblings_are_idle() {
         }
     );
 }
+
+#[test]
+fn a_live_child_without_its_exact_parent_still_charges_the_machine() {
+    let outer = parent();
+    let orphan = child(&outer, "orphan", 3, 4, 8);
+    let mut successor = outer.clone();
+    successor.seq = 4;
+    let elsewhere = ticket("elsewhere", "outside", Class::Suite, (16, 16), 8, 0);
+    let plan = run(
+        &machine(),
+        &[live(orphan, 4), live(successor, 4)],
+        vec![elsewhere],
+    );
+    assert_eq!(
+        reason(&plan, "elsewhere"),
+        Reason::Threads { need: 16, free: 12 }
+    );
+}
