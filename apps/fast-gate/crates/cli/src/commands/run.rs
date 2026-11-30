@@ -222,7 +222,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         picked: &picked,
                         filter: filter.as_ref(),
                         run_id: &run_id,
-                        cache_enabled: !audit && cache::bypass(m).is_none(),
                     },
                 );
             }

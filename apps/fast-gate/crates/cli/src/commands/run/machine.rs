@@ -112,7 +112,6 @@ pub(super) struct Work<'a> {
     pub picked: &'a Picked,
     pub filter: Option<&'a Filter>,
     pub run_id: &'a str,
-    pub cache_enabled: bool,
 }
 
 pub(super) fn launch(
@@ -163,7 +162,8 @@ pub(super) fn launch(
             project: work.project,
             run_id: work.run_id,
             units: &work.picked.targets,
-            full: work.cache_enabled,
+            // The queue may publish only once it owns a protected execution receipt.
+            full: false,
         },
     )
 }

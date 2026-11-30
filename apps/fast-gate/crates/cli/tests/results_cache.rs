@@ -18,7 +18,7 @@ fn delta_runs_targets_without_observed_evidence_and_keeps_the_explanation() {
         json!([{
             "target": "t",
             "decision": "unkeyable",
-            "why": "the target has no verified observed-input record"
+            "why": "the target has no verified protected execution view"
         }])
     );
     let dir = Path::new(delta["run_dir"].as_str().expect("run dir"));
@@ -45,5 +45,5 @@ fn why_shows_the_reason_even_with_only_summary_output() {
     let s = Sample::new();
     let out = s.run(&["run", "t", "--quiet", "--why"]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
-    assert!(stdout(&out).contains("cache t — the target has no verified observed-input record"));
+    assert!(stdout(&out).contains("cache t — the target has no verified protected execution view"));
 }

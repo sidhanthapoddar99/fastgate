@@ -38,7 +38,7 @@ pub fn notes<'a>(m: &ArgMatches, picked: &'a Picked) -> Vec<Note<'a>> {
     let (decision, why) = bypass(m).map_or(
         (
             Decision::Unkeyable,
-            "the target has no verified observed-input record",
+            "the target has no verified protected execution view",
         ),
         |why| (Decision::Bypassed, why),
     );
