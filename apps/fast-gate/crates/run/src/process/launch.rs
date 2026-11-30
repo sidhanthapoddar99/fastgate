@@ -15,6 +15,7 @@ type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
 
 impl Launcher {
     pub(crate) fn with_recorder(mut self, recorder: Recorder, isolated: bool) -> Self {
+        lock(&self.charges).require_cgroup();
         self.recorder = Mutex::new(Some(recorder));
         self.isolated = isolated;
         self
@@ -159,6 +160,7 @@ impl Launcher {
                 lock(&self.unit_checks).push(unit.map_err(std::io::Error::other)?);
             }
         }
+        lock(&self.charges).starting(slice.as_ref().and_then(scope::Slice::locate));
         Ok(())
     }
 

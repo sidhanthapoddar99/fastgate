@@ -23,10 +23,11 @@ pub(super) fn verify_scope(
     lease: &Lease,
     loaded: &Loaded,
     id: &ProjectId,
-) -> Result<(), Failure> {
+) -> Result<PathBuf, Failure> {
     let (cap, checkout_cap) = project::caps(queue, loaded, &mut Vec::new())?;
     let checkout = project::checkout_root(loaded)?;
-    Ok(lease.verify_share(id.as_str(), &checkout, cap, checkout_cap)?)
+    lease.verify_share(id.as_str(), &checkout, cap, checkout_cap)?;
+    Ok(checkout)
 }
 
 pub(super) fn unleased() -> Failure {
@@ -48,6 +49,27 @@ impl Reserved {
             .into());
         }
         Ok(Self { lease, slice })
+    }
+
+    pub(super) fn build_cache(
+        &self,
+        home: &Path,
+    ) -> Result<fast_gate_queue::builds::Cache, String> {
+        let global = fast_gate_config::load_global(home).map_err(|faults| {
+            faults.first().map_or_else(
+                || "machine configuration is unreadable".into(),
+                |fault| fault.cause.clone(),
+            )
+        })?;
+        let config = global.global.builds;
+        if config.ram_budget.is_none() {
+            return Err("no machine RAM build budget is set".into());
+        }
+        let machine = fast_gate_queue::machine::probe().map_err(|d| d.cause)?;
+        let budget = config
+            .budget_bytes(machine.memory_total)
+            .ok_or("the machine RAM build budget is zero")?;
+        self.lease.ram_builds(budget)
     }
 
     pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {
@@ -127,6 +149,12 @@ pub(super) fn launch(
     }
     let mut request = request(queue, &work, &mut warnings)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
+    if queue
+        .disk_policy(&request.worktree)?
+        .is_some_and(|policy| policy.needs_reclamation())
+    {
+        fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
+    }
     let (project, target, class) = (
         request.project.clone(),
         request.target.clone(),

@@ -4,6 +4,7 @@
 
 use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
+use crate::builds::{self, Placement, studio};
 use crate::cargo_test::CargoTestRunner;
 use crate::command::CommandRunner;
 use crate::contract::{Filter, Listing, RunCtx};
@@ -87,7 +88,8 @@ pub(super) fn run(
 ) -> Leaf {
     let log_name = format!("{}.log", t.name);
     let log = t.dir.path().join(&log_name);
-    let (folder, launcher) = match launcher(req, t, &log_name) {
+    let route = route(req, t);
+    let (folder, launcher) = match launcher(req, t, &log_name, &route) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
@@ -101,6 +103,7 @@ pub(super) fn run(
         width: t.share.width(),
         priorities: req.priorities.get(t.name).unwrap_or(&none),
         launcher: &launcher,
+        cargo_placement: route.cargo_placement(),
     };
     progress(Event::Start(t.name));
     let started = Instant::now();
@@ -137,6 +140,8 @@ pub(super) fn run(
             "none"
         },
         peak_bytes,
+        writes: launcher.writes(),
+        build_placement: route.observed(),
         log,
         parts: Vec::new(),
         observations: launcher.observation().into_iter().collect(),
@@ -192,27 +197,86 @@ pub(super) fn judged(
     }
 }
 
+enum Route {
+    Native(Placement),
+    Studio(studio::Entry),
+}
+
+impl Route {
+    fn observed(self) -> Placement {
+        match self {
+            Self::Native(placement) => placement,
+            Self::Studio(entry) if entry.routed() => Placement::Ram(entry.target),
+            Self::Studio(_) => {
+                Placement::Disk("Studio did not start the managed native Cargo route".into())
+            }
+        }
+    }
+
+    fn cargo_placement(&self) -> Option<&Placement> {
+        match self {
+            Self::Native(placement) => Some(placement),
+            Self::Studio(_) => None,
+        }
+    }
+
+    fn environment(&self) -> Vec<(String, String)> {
+        match self {
+            Self::Native(_) => Vec::new(),
+            Self::Studio(entry) => entry.environment().to_vec(),
+        }
+    }
+}
+
+fn route(req: &Request<'_>, t: &In<'_>) -> Route {
+    if !studio::applies(req.root, t.run) {
+        return Route::Native(builds::placement(req.root, t.run, req.build_cache));
+    }
+    let entry = req.build_cache.map_err(str::to_owned).and_then(|cache| {
+        let part = t
+            .part
+            .map_or_else(|| "target".to_owned(), |part| part.index.to_string());
+        let scratch = Folder::claim(
+            &req.scratch
+                .staging()
+                .join(format!("studio-cargo-{}-{part}", t.index)),
+        )?;
+        let scope = target_slice(t).ok_or("the Studio Cargo entry has no verified target scope")?;
+        studio::prepare(req.root, t.run, cache, &scratch, &scope.name)
+    });
+    match entry {
+        Ok(entry) => Route::Studio(entry),
+        Err(why) => Route::Native(Placement::Disk(why)),
+    }
+}
+
+fn target_slice(t: &In<'_>) -> Option<crate::process::scope::Slice> {
+    t.slice.map(|s| match t.part {
+        Some(part) => s.part(t.index, part.index),
+        None => s.target(t.index),
+    })
+}
+
 /// The target's folder, made by this run alone, and the launcher that starts its children in its
 /// own slice.
 fn launcher(
     req: &Request<'_>,
     t: &In<'_>,
     log_name: &str,
+    route: &Route,
 ) -> fast_gate_diag::Result<(Folder, Launcher)> {
     let folder = t
         .dir
         .claim_child(t.name)
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
-    let slice = t.slice.map(|s| match t.part {
-        Some(part) => s.part(t.index, part.index),
-        None => s.target(t.index),
-    });
+    let slice = target_slice(t);
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
     let watched = super::observation::target(req, t)?;
-    let env = watched
+    let mut env = watched
         .as_ref()
         .and_then(|w| w.environment.clone())
         .unwrap_or_else(|| super::run_env(req, &t.run.env));
+    env.extend(route.environment());
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check())
@@ -274,4 +338,86 @@ pub fn unknown(req: &Request<'_>, name: &str) -> TargetReport {
         format!("target `{name}` was asked for, but the config has no run for it"),
     );
     faulted(name, req.dir.path().join(format!("{name}.log")), d)
+}
+
+#[cfg(test)]
+mod cargo_placement_tests {
+    use super::*;
+    use std::fs;
+    use std::process::Command;
+
+    #[test]
+    fn independent_nested_cargo_fixtures_keep_their_own_targets() {
+        let fixture = tempfile::tempdir_in("/dev/shm").expect("fixture tmpfs");
+        let root = fixture.path();
+        for (name, source) in [
+            (
+                "first",
+                "#[test] fn first() { println!(\"proof-of-first\"); }",
+            ),
+            (
+                "second",
+                "#[test] fn second() { println!(\"proof-of-second\"); }",
+            ),
+        ] {
+            let nested = root.join(name);
+            fs::create_dir_all(nested.join("src")).expect("nested crate");
+            fs::write(
+                nested.join("Cargo.toml"),
+                "[package]\nname = 'same-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
+            )
+            .expect("nested manifest");
+            fs::write(nested.join("src/lib.rs"), source).expect("nested sources");
+        }
+        fs::create_dir(root.join("src")).expect("outer sources");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = 'outer-fixture'\nedition = '2024'\n",
+        )
+        .expect("outer manifest");
+        fs::write(
+            root.join("src/lib.rs"),
+            r#"
+#[test]
+fn nested_cargo() {
+    use std::{path::Path, process::Command};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for name in ["first", "second"] {
+        let nested = root.join(name);
+        let output = Command::new(env!("CARGO"))
+            .args(["test", "--offline", "--quiet", "--", "--nocapture"])
+            .current_dir(&nested)
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("proof-of-{name}")));
+        assert!(nested.join("target/debug").is_dir(), "nested Cargo used a foreign target");
+    }
+}
+"#,
+        )
+        .expect("code that invokes both nested workers");
+        let ram = root.join("ram").join("outer");
+        let route = Route::Native(Placement::Ram(ram.clone()));
+        let base = ["cargo", "test", "--offline", "--quiet"]
+            .map(String::from)
+            .to_vec();
+        let argv = route
+            .cargo_placement()
+            .expect("managed route")
+            .cargo_command(base);
+        let output = Command::new(env!("CARGO"))
+            .args(&argv[1..])
+            .current_dir(root)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .env_remove("CARGO_BUILD_BUILD_DIR")
+            .envs(route.environment())
+            .output()
+            .expect("outer Cargo");
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            ram.join("debug").is_dir(),
+            "the outer target uses the admitted placement"
+        );
+    }
 }

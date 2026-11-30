@@ -69,6 +69,18 @@ impl Repo {
         })
     }
 
+    /// Worktree paths registered with this repository. Git's nul format preserves unusual paths.
+    pub fn worktrees(&self) -> fast_gate_diag::Result<Vec<PathBuf>> {
+        use std::os::unix::ffi::OsStrExt;
+        let ran = git(&self.top, &["worktree", "list", "--porcelain", "-z"], &[])?;
+        Ok(ran
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter_map(|field| field.strip_prefix(b"worktree "))
+            .map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path)))
+            .collect())
+    }
+
     /// The commit checked out, or `None` on a branch with no commit yet.
     pub fn head(&self) -> fast_gate_diag::Result<Option<String>> {
         let ran = git(

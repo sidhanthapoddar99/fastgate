@@ -15,6 +15,7 @@ pub struct Limits {
     pub reserve_cpu: Amount,
     pub reserve_memory: Amount,
     pub memory_floor: Amount,
+    pub disk_floor: Amount,
     /// A percentage of fast-gate's budget.
     pub edit_lane: u8,
     pub starve_after: Duration,
@@ -34,6 +35,7 @@ impl Limits {
             reserve_cpu: parse(&r.cpu.value, Unit::Threads, "reserve.cpu")?,
             reserve_memory: parse(&r.memory.value, Unit::Memory, "reserve.memory")?,
             memory_floor: parse(&r.memory_floor.value, Unit::Memory, "reserve.memory-floor")?,
+            disk_floor: parse(&r.disk_floor.value, Unit::Memory, "reserve.disk-floor")?,
             edit_lane: lane,
             starve_after: fast_gate_config::build::duration::parse(starve)
                 .map_err(|why| bad("reserve.starve-after", starve, &why))?,
@@ -229,6 +231,7 @@ mod tests {
             reserve_cpu: Amount::Count(0),
             reserve_memory: Amount::Count(0),
             memory_floor: Amount::Count(0),
+            disk_floor: Amount::Count(0),
             edit_lane: 15,
             starve_after: std::time::Duration::from_secs(600),
         };

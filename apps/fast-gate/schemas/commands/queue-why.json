@@ -79,6 +79,10 @@
             "memory",
             "floor",
             "cgroup",
+            "disk-floor",
+            "disk-impossible",
+            "disk-unknown",
+            "disk-paths",
             "slot",
             "lock",
             "behind-lock",
@@ -174,6 +178,9 @@
         "pid": {
           "type": "integer",
           "minimum": 0
+        },
+        "disk_start_block": {
+          "type": "string"
         },
         "group_uncertainty": {
           "type": "string"

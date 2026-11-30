@@ -114,14 +114,46 @@ fn refuses_a_producer_between_the_reserve_and_the_hard_floor() {
     let store = &queue.store;
     assert!(watch.breached().is_none());
     let fault = store
-        .memory_allows_start(&reg, &watch)
+        .resources_allow_start(
+            &reg,
+            &watch,
+            &store.disk_observation(&reg).expect("disk readings"),
+        )
         .expect_err("below reserve");
     assert_eq!(fault.exit_code(), 3);
     assert!(fault.cause.contains("below the reserve"));
     memory(&watch, 100 << 20);
     store
-        .memory_allows_start(&reg, &watch)
+        .resources_allow_start(
+            &reg,
+            &watch,
+            &store.disk_observation(&reg).expect("disk readings"),
+        )
         .expect("reserve holds");
+}
+
+#[test]
+fn an_optional_cache_declines_a_new_startup_block_without_waiting() {
+    let dir = tempfile::tempdir().expect("fixture");
+    let (queue, watch) = queue(dir.path());
+    let (lease, _, _) = running(&queue, dir.path(), "run");
+    memory(&watch, 100 << 20);
+    drop(
+        lease
+            .cache_admission(&watch)
+            .expect("room at worker startup"),
+    );
+
+    memory(&watch, 4 << 20);
+    let Err(fault) = lease.cache_admission(&watch) else {
+        panic!("cache admission succeeded while available RAM was below its floor");
+    };
+    assert_eq!(fault.exit_code(), 3);
+    assert!(fault.cause.contains("below the reserve"));
+    let _next = queue
+        .store
+        .admission()
+        .expect("declining the cache releases admission");
 }
 
 #[test]

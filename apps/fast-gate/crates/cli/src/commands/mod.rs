@@ -29,6 +29,8 @@ commands! {
     typecheck,
     lint_tests,
     config,
+    doctor,
+    builds,
     home,
     queue,
 }
