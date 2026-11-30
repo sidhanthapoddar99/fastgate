@@ -82,6 +82,7 @@ impl Shared {
                     reader: ReaderRoom {
                         threads: NonZeroU32::MIN,
                         memory: NonZeroU64::new(READER_BYTES).unwrap(),
+                        locks: Default::default(),
                     },
                     provider_ram: 32 << 20,
                 },

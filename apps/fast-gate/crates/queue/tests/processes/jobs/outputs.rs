@@ -50,6 +50,7 @@ fn producer(root: &Path) -> (GenerationId, AdmittedJob) {
                 reader: ReaderRoom {
                     threads: NonZeroU32::new(1).unwrap(),
                     memory: NonZeroU64::new(64 << 20).unwrap(),
+                    locks: Default::default(),
                 },
             },
         )

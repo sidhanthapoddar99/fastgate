@@ -353,7 +353,34 @@ impl JobLedger {
             }
             deadline = deadline.max(job.deadline_tick());
         }
+        self.check_reader_lock_overlap(id, manifest)?;
         Ok(deadline)
+    }
+
+    fn check_reader_lock_overlap(
+        &self,
+        id: &GenerationId,
+        manifest: &OutputManifest,
+    ) -> Result<()> {
+        use crate::model::LockMode::Exclusive;
+        for other in self.output_records()? {
+            if other.id.invocation() == id.invocation()
+                && manifest.reader.locks.iter().any(|(name, mode)| {
+                    other
+                        .manifest
+                        .reader
+                        .locks
+                        .get(name)
+                        .is_some_and(|held| *held == Exclusive || *mode == Exclusive)
+                })
+            {
+                return Err(refused(
+                    id.producer(),
+                    "shared outputs of one graph cannot reserve conflicting locks",
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn output_path(&self, id: &GenerationId) -> PathBuf {
@@ -507,7 +534,7 @@ impl Store {
             OutputCap::Ram { bytes } => bytes.get(),
             OutputCap::Disk { .. } => 0,
         };
-        let reader = claim.manifest.reader;
+        let reader = &claim.manifest.reader;
         if grant.memory
             < ram
                 .saturating_add(reader.memory.get())
