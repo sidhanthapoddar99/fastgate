@@ -1,6 +1,6 @@
 //! Changes placement after Studio's own native profile and target routing have run.
 
-use super::namespace;
+use super::{cargo_config, namespace};
 use crate::folder::Folder;
 use fast_gate_config::{Run, RunKind};
 #[cfg(test)]
@@ -65,7 +65,7 @@ pub(crate) fn applies(root: &Path, run: &Run) -> bool {
         && root.join("scripts/common/package-cargo.sh").is_file()
 }
 
-pub(super) fn disk_path(root: &Path, run: &Run) -> Option<PathBuf> {
+pub(super) fn disk_path(root: &Path, run: &Run) -> Option<(PathBuf, PathBuf)> {
     if !applies(root, run) {
         return None;
     }
@@ -76,7 +76,8 @@ pub(super) fn disk_path(root: &Path, run: &Run) -> Option<PathBuf> {
     } else {
         "target"
     };
-    Some(workspace.join(target))
+    let target = workspace.join(target);
+    Some((workspace, target))
 }
 
 pub(crate) fn prepare(
@@ -87,7 +88,7 @@ pub(crate) fn prepare(
     scope: &str,
 ) -> Result<Entry, String> {
     let lane = lane(run).ok_or("no supported Studio native Cargo entry")?;
-    if !applies(root, run) || super::cargo_config_is_custom(root)? {
+    if !applies(root, run) || cargo_config::Config::read(root, &run.env)?.custom() {
         return Err(
             "the Studio native routing or Cargo configuration could not be verified".into(),
         );
@@ -98,7 +99,7 @@ pub(crate) fn prepare(
         return Err("the Studio Cargo workspace is not at its managed path".into());
     }
     let manifest = workspace.join("Cargo.toml");
-    let expected = disk_path(&root, run).ok_or("the Studio disk target was not found")?;
+    let (_, expected) = disk_path(&root, run).ok_or("the Studio disk target was not found")?;
     let target = namespace(cache, &workspace, &expected)?;
     let path = run.env.get("PATH").map(String::as_str).map_or_else(
         || std::env::var("PATH").map_err(|error| error.to_string()),

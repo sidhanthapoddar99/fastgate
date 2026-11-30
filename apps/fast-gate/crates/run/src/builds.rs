@@ -1,15 +1,15 @@
 //! Placement of the native Cargo outputs of one run target.
 
+mod cargo_config;
 pub(crate) mod studio;
 
 use fast_gate_config::{Run, RunKind};
 use sha2::{Digest, Sha256};
-use std::fs::{self, DirBuilder};
+use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
-const TARGET: &str = "CARGO_TARGET_DIR";
-const BUILD: &str = "CARGO_BUILD_BUILD_DIR";
+use cargo_config::{BUILD, Config, TARGET, TARGET_CONFIG};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Placement {
@@ -54,53 +54,58 @@ pub fn native(root: &Path, run: &Run) -> bool {
 }
 
 /// Known disk outputs of this run, even when admission may place them on tmpfs later.
-pub fn disk_paths(root: &Path, run: &Run) -> Vec<PathBuf> {
-    let mut paths = output_env(root, |key| run.env.get(key).map(std::ffi::OsString::from));
-    match &run.kind {
-        RunKind::CargoTest(test) => {
-            paths.extend(cargo_outputs(root, &test.manifest, &test.target_dir))
-        }
-        RunKind::Nextest(test) => {
-            paths.extend(cargo_outputs(root, &test.manifest, &test.target_dir))
-        }
-        _ => {}
+pub fn disk_paths(root: &Path, run: &Run) -> Result<Vec<PathBuf>, String> {
+    if let Some((manifest, explicit)) = native_settings(run) {
+        // Let the runner report a missing or invalid manifest through its usual result.
+        let workspace = workspace(root, manifest)
+            .unwrap_or_else(|_| root.join(manifest).parent().unwrap_or(root).to_path_buf());
+        let mut paths = Config::read(root, &run.env)?.paths(root, &workspace, explicit)?;
+        paths.extend(
+            cargo_config::env(&run.env, "TMPDIR")
+                .filter(|value| !value.is_empty())
+                .map(|value| root.join(value)),
+        );
+        paths.push(workspace);
+        return Ok(paths);
     }
-    paths.extend(studio::disk_path(root, run));
-    paths
+    let mut paths = output_env(root, |key| run.env.get(key).map(std::ffi::OsString::from));
+    if let Some((workspace, expected)) = studio::disk_path(root, run) {
+        paths.extend(Config::read(root, &run.env)?.paths(root, &workspace, None)?);
+        paths.push(expected);
+    }
+    Ok(paths)
+}
+
+fn native_settings(run: &Run) -> Option<(&str, Option<&str>)> {
+    match &run.kind {
+        RunKind::Nextest(n) => Some((&n.manifest, n.target_dir.as_deref())),
+        RunKind::CargoTest(c) => Some((&c.manifest, c.target_dir.as_deref())),
+        _ => None,
+    }
+}
+
+fn workspace(root: &Path, manifest: &str) -> Result<PathBuf, String> {
+    crate::nextest::workspace::root_of(root, manifest)
+        .map_err(|error| format!("the Cargo workspace could not be found: {error:?}"))?
+        .canonicalize()
+        .map_err(|error| error.to_string())
 }
 
 pub fn output_env(
     root: &Path,
     from_config: impl Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Vec<PathBuf> {
-    [
-        TARGET,
-        BUILD,
-        "CARGO_BUILD_TARGET_DIR",
-        "CARGO_HOME",
-        "TMPDIR",
-    ]
-    .into_iter()
-    .filter_map(|key| from_config(key).or_else(|| std::env::var_os(key)))
-    .filter(|value| !value.is_empty())
-    .map(|value| root.join(value))
-    .collect()
-}
-
-fn cargo_outputs(root: &Path, manifest: &str, target: &Option<String>) -> Vec<PathBuf> {
-    let workspace =
-        crate::nextest::workspace::root_of(root, manifest).unwrap_or_else(|_| root.to_path_buf());
-    let target = target
-        .as_ref()
-        .map_or_else(|| workspace.join("target"), |dir| root.join(dir));
-    vec![workspace, target]
+    [TARGET, BUILD, TARGET_CONFIG, "CARGO_HOME", "TMPDIR"]
+        .into_iter()
+        .filter_map(|key| from_config(key).or_else(|| std::env::var_os(key)))
+        .filter(|value| !value.is_empty())
+        .map(|value| root.join(value))
+        .collect()
 }
 
 pub(crate) fn placement(root: &Path, run: &Run, cache: Result<&Path, &str>) -> Placement {
-    let (manifest, output) = match &run.kind {
-        RunKind::Nextest(n) => (&n.manifest, n.target_dir.as_deref()),
-        RunKind::CargoTest(c) => (&c.manifest, c.target_dir.as_deref()),
-        _ => return Placement::Disk("this runner has no managed native Cargo entry".into()),
+    let Some((manifest, output)) = native_settings(run) else {
+        return Placement::Disk("this runner has no managed native Cargo entry".into());
     };
     let result = cache
         .map_err(str::to_owned)
@@ -118,18 +123,20 @@ fn select(
     if !run.wrap.is_empty() {
         return Err("the configured wrapper controls its own Cargo environment".into());
     }
-    if has_override(run) || cargo_config_is_custom(root)? {
+    let config = Config::read(root, &run.env)?;
+    if config.custom() {
         return Err("Cargo already has an explicit directory or compiler target override".into());
     }
     let checkout = root.canonicalize().map_err(|e| e.to_string())?;
-    let workspace = crate::nextest::workspace::root_of(root, manifest)
-        .map_err(|e| format!("the Cargo workspace could not be found: {e:?}"))?
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
+    let workspace = workspace(root, manifest)?;
     if !workspace.starts_with(&checkout) {
         return Err("the Cargo workspace is outside its checkout".into());
     }
-    let original = output.map_or_else(|| workspace.join("target"), |path| root.join(path));
+    let original = config
+        .paths(root, &workspace, output)?
+        .into_iter()
+        .next()
+        .ok_or("Cargo's target directory could not be resolved")?;
     let target = namespace(cache, &workspace, &original)?;
     if output.is_some() {
         Ok(Placement::RamBuildDir(target))
@@ -161,71 +168,15 @@ pub(crate) fn namespace(root: &Path, workspace: &Path, output: &Path) -> Result<
     Ok(path)
 }
 
-fn has_override(run: &Run) -> bool {
-    [
-        TARGET,
-        BUILD,
-        "CARGO_BUILD_TARGET_DIR",
-        "CARGO_BUILD_TARGET",
-    ]
-    .into_iter()
-    .any(|key| run.env.contains_key(key) || std::env::var_os(key).is_some())
-}
-
-/// A project or Cargo home that explicitly routes outputs or selects another target owns that
-/// layout. Inspect only Cargo's configuration files.
-fn cargo_config_is_custom(cwd: &Path) -> Result<bool, String> {
-    let home = std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")));
-    let configs = cwd.ancestors().map(|dir| dir.join(".cargo")).chain(home);
-    for folder in configs {
-        match folder.symlink_metadata() {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => return Ok(true),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e.to_string()),
-        }
-        for name in ["config", "config.toml"] {
-            if overrides(&folder.join(name))? {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
-}
-
-fn overrides(path: &Path) -> Result<bool, String> {
-    match path.symlink_metadata() {
-        Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => return Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    }
-    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let doc: toml::Value = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(doc.get("include").is_some()
-        || doc.get("build").is_some_and(|build| {
-            ["target", "target-dir", "build-dir"]
-                .into_iter()
-                .any(|key| build.get(key).is_some())
-        }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use fast_gate_config::CargoTest;
     use std::collections::BTreeMap;
+    use std::fs;
 
-    #[test]
-    fn the_native_settings_are_applied_only_after_a_cache_is_admitted() {
-        let tree = tempfile::tempdir().expect("tree");
-        let root = tree.path();
-        fs::write(root.join("Cargo.toml"), "[package]\nname = 'fixture'\n").expect("manifest");
-        let cache = root.join("tmpfs-fixture");
-        fs::create_dir(&cache).expect("cache");
-        let mut run = Run {
+    fn runner() -> Run {
+        Run {
             kind: RunKind::CargoTest(CargoTest {
                 manifest: "Cargo.toml".into(),
                 packages: vec![],
@@ -241,7 +192,70 @@ mod tests {
             budget: None,
             needs: vec![],
             timeout: fast_gate_config::DEFAULT_TIMEOUT,
-        };
+        }
+    }
+
+    #[test]
+    fn a_disk_fallback_probes_the_cargo_configured_output_filesystems() {
+        let input = tempfile::tempdir().expect("checkout");
+        let external = tempfile::tempdir_in("/dev/shm").expect("another output mount");
+        let root = input.path();
+        fs::write(root.join("Cargo.toml"), "[package]\nname = 'fixture'\n").expect("manifest");
+        fs::create_dir(root.join(".cargo")).expect("Cargo config");
+        let target = external.path().join("final");
+        let cargo_home = external.path().join("cargo-home");
+        fs::write(
+            root.join(".cargo/external.toml"),
+            format!("[build]\ntarget-dir = {:?}\n", target),
+        )
+        .expect("included target");
+        fs::write(
+            root.join(".cargo/config.toml"),
+            r#"
+include = ["external.toml"]
+[build]
+build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
+"#,
+        )
+        .expect("selected Cargo config");
+        let mut run = runner();
+        run.env.insert(
+            "CARGO_HOME".into(),
+            cargo_home.to_string_lossy().into_owned(),
+        );
+        let output = disk_paths(root, &run).expect("resolved");
+        assert!(output.contains(&target));
+        assert!(output.contains(&cargo_home));
+        assert!(!output.contains(&root.join("target")));
+        let intermediate = output
+            .iter()
+            .find(|path| path.starts_with(cargo_home.join("temporary")))
+            .expect("resolved build-dir");
+        assert_eq!(
+            intermediate
+                .strip_prefix(cargo_home.join("temporary"))
+                .expect("hash")
+                .components()
+                .count(),
+            2
+        );
+        let ram = root.join("ram");
+        fs::create_dir(&ram).expect("RAM fixture");
+        assert!(matches!(
+            placement(root, &run, Ok(&ram)),
+            Placement::Disk(_)
+        ));
+    }
+
+    #[test]
+    fn the_native_settings_are_applied_only_after_a_cache_is_admitted() {
+        let tree = tempfile::tempdir().expect("tree");
+        let root = tree.path();
+        fs::write(root.join("Cargo.toml"), "[package]\nname = 'fixture'\n").expect("manifest");
+        let cache = root.join("tmpfs-fixture");
+        fs::create_dir(&cache).expect("cache");
+        let mut run = runner();
+
         assert!(
             placement(root, &run, Err("disabled"))
                 .environment()

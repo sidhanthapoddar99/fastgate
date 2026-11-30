@@ -17,6 +17,7 @@ libc.workspace = true
 nix.workspace = true
 quick-xml.workspace = true
 rustix = { workspace = true, features = ["fs"] }
+rustc-stable-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
