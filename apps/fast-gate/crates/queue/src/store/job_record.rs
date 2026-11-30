@@ -305,7 +305,12 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn verify_job_worker(&self, registration: &Registration, input: &str) -> Result<()> {
+    pub(crate) fn verify_job_worker(
+        &self,
+        registration: &Registration,
+        invocation: &Registration,
+        input: &str,
+    ) -> Result<()> {
         let _a = self.admission()?;
         let Some((_, job)) = self.granted_job(registration)? else {
             return Err(refused(&registration.run, "its job record disappeared"));
@@ -320,7 +325,11 @@ impl Store {
             Phase::Running(_) => receipt.is_some(),
             _ => false,
         };
-        if !authorized || record.stage != Stage::Running || job.input() != input {
+        if !authorized
+            || record.stage != Stage::Running
+            || job.input() != input
+            || job.invocation() != invocation
+        {
             return Err(refused(
                 job.id(),
                 "its exact payload handoff or selection could not be verified",

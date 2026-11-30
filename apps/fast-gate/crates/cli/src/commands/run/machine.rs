@@ -149,6 +149,9 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
+    if jobs::independent(ctx, &work) {
+        return jobs::dispatch(ctx, home, queue, warnings, &work);
+    }
     let mut request = request(queue, &work, &mut warnings)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
     if queue
@@ -156,9 +159,6 @@ pub(super) fn launch(
         .is_some_and(|policy| policy.needs_reclamation())
     {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
-    }
-    if let Some(target) = jobs::independent_leaf(ctx, &work) {
-        return jobs::single(ctx, home, queue, warnings, &work, request, target);
     }
     let (project, target, class) = (
         request.project.clone(),

@@ -16,6 +16,7 @@ pub struct TargetJob {
     pub selection: Vec<String>,
     pub target: String,
     pub registration: Registration,
+    pub invocation: Registration,
 }
 
 impl WorkerPlan {
@@ -37,6 +38,10 @@ impl WorkerPlan {
 }
 
 impl TargetJob {
+    pub fn needs_packet(&self) -> bool {
+        self.selection.len() > 1
+    }
+
     /// The ordinary checkout's existing selection seal, restricted to this job.
     pub fn input(&self) -> serde_json::Result<String> {
         serde_json::to_string(&(&self.selection, &self.target))
@@ -56,6 +61,10 @@ mod tests {
                 run: fast_gate_queue::RunId::new("test").unwrap(),
                 seq: 1,
             },
+            invocation: Registration {
+                run: fast_gate_queue::RunId::new("test").unwrap(),
+                seq: 2,
+            },
         };
         let current = job.selection.clone();
         assert!(WorkerPlan::Target(job).matches(&current));
@@ -65,6 +74,10 @@ mod tests {
             registration: Registration {
                 run: fast_gate_queue::RunId::new("test").unwrap(),
                 seq: 1,
+            },
+            invocation: Registration {
+                run: fast_gate_queue::RunId::new("test").unwrap(),
+                seq: 2,
             },
         };
         assert!(!WorkerPlan::Target(job).matches(&current));

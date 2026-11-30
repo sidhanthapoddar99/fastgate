@@ -600,7 +600,8 @@ fn a_leaf_worker_requires_its_own_verified_job_grant() {
     let plan = serde_json::json!({
         "selection": ["t"],
         "target": "t",
-        "registration": {"run": "not-a-grant", "seq": 1}
+        "registration": {"run": "not-a-grant", "seq": 1},
+        "invocation": {"run": "not-a-grant", "seq": 2}
     })
     .to_string();
     let out = s.run_env(&["__run", &plan, "run", "t", "--json"], &[]);
@@ -640,4 +641,66 @@ command = ["sh", "-c", 'test -f "$LEDGER/$FASTGATE_LEASE.json"']
     assert_eq!(job["phase"]["phase"], "done");
     assert_eq!(job["phase"]["detail"]["verdict"], "pass");
     assert_eq!(parent["phase"]["phase"], "drained");
+}
+
+#[test]
+fn independent_targets_retire_distinct_leases_and_combine_their_results() {
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[target.first]
+runner = "command"
+command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > first-lease']
+
+[target.second]
+runner = "command"
+command = ["sh", "-c", 'test -s first-lease && printf "%s" "$FASTGATE_LEASE" > second-lease']
+"#,
+    )
+    .unwrap();
+    let (doc, out) = s.json(&["run", "first", "second"]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    assert_eq!(doc["targets"][0]["name"], "first");
+    assert_eq!(doc["targets"][1]["name"], "second");
+    assert_eq!(doc["cases"]["passed"], 2);
+    let first = std::fs::read_to_string(s.dir.path().join("first-lease")).unwrap();
+    let second = std::fs::read_to_string(s.dir.path().join("second-lease")).unwrap();
+    assert_ne!(first, second);
+    let run_dir = std::path::Path::new(doc["run_dir"].as_str().unwrap());
+    for target in doc["targets"].as_array().unwrap() {
+        let log = std::path::Path::new(target["log"].as_str().unwrap());
+        assert!(
+            log.starts_with(run_dir) && log.is_file(),
+            "{}",
+            log.display()
+        );
+    }
+}
+
+#[test]
+fn selecting_two_consumers_does_not_repeat_their_shared_prepare() {
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[step.seed]
+command = ["sh", "-c", 'printf good > seed']
+
+[target.first]
+runner = "command"
+needs = ["seed"]
+command = ["sh", "-c", 'printf broken > seed']
+
+[target.second]
+runner = "command"
+needs = ["seed"]
+command = ["sh", "-c", 'test "$(cat seed)" = good']
+"#,
+    )
+    .unwrap();
+    let (doc, out) = s.json(&["run", "first", "second"]);
+    assert_eq!(code(&out), 1, "{}", stdout(&out));
+    assert_eq!(doc["steps"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["targets"][1]["status"], "failed");
 }

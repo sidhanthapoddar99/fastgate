@@ -120,7 +120,12 @@ impl RetiredJob {
 
 impl Lease {
     /// The leaf worker must own this handoff in its real enclosing lease.
-    pub fn verify_job_worker(&self, registration: &Registration, input: &str) -> Result<()> {
+    pub fn verify_job_worker(
+        &self,
+        registration: &Registration,
+        invocation: &Registration,
+        input: &str,
+    ) -> Result<()> {
         if !self.is_inherited() || self.record().ticket.registration() != *registration {
             return Err(Diagnostic::error(
                 &code::COMMAND_NOT_RUN,
@@ -128,6 +133,7 @@ impl Lease {
             )
             .into());
         }
-        self.store.verify_job_worker(registration, input)
+        self.store
+            .verify_job_worker(registration, invocation, input)
     }
 }

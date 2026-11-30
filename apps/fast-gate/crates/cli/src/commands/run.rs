@@ -200,7 +200,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             Some(lease) => {
                 if let Some(job) = target_job {
                     let input = job.input().map_err(machine::output_fault)?;
-                    lease.verify_job_worker(&job.registration, &input)?;
+                    lease.verify_job_worker(&job.registration, &job.invocation, &input)?;
                 }
                 let checkout = machine::verify_scope(&queue, &lease, &loaded, &project)?;
                 if ctx.run_worker.is_some() {
@@ -230,7 +230,11 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     } else {
         None
     };
-    let run_dir = run_dir(&home, &project, &run_id)?;
+    let directory = target_job.filter(|job| job.needs_packet()).map_or_else(
+        || run_id.clone(),
+        |job| format!("{}/{}", job.invocation.run, run_id),
+    );
+    let run_dir = run_dir(&home, &project, &directory)?;
     let (commit, clean_at_start) = if audit {
         super::audit::source_at_start(&loaded.root)?
     } else {

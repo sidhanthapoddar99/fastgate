@@ -1,0 +1,301 @@
+//! Validate the per-leaf documents and assemble one report for the original selection.
+
+use super::{Ctx, Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
+use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, Printed};
+use fast_gate_queue::launch::TempUsage;
+use serde_json::{Value, json};
+use std::fs::File;
+use std::io::{Read, Seek};
+use std::path::Path;
+
+pub(super) struct Packet {
+    worker: JobPacket,
+    exit: u8,
+    bytes: usize,
+}
+
+impl Packet {
+    pub(super) fn read(
+        mut report: File,
+        run: &RunId,
+        target: &str,
+        exit: u8,
+        warnings: Vec<Diagnostic>,
+        temp: Option<TempUsage>,
+    ) -> Result<Self, Failure> {
+        report.rewind().map_err(output_fault)?;
+        let mut bytes = Vec::new();
+        report
+            .take((JOB_REPORT_LIMIT + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(output_fault)?;
+        if bytes.len() > JOB_REPORT_LIMIT {
+            return Err(fault("the leaf report exceeded its memory limit"));
+        }
+        let mut worker: JobPacket = serde_json::from_slice(&bytes).map_err(output_fault)?;
+        let doc = &mut worker.document;
+        if doc["command"] != "run" || doc["ok"] != (exit == 0) || doc["exit_code"] != exit {
+            return Err(fault("the leaf report contradicts the verified exit"));
+        }
+        let expected = doc["run_id"] == run.as_str()
+            && doc["targets"]
+                .as_array()
+                .is_some_and(|rows| rows.len() == 1 && rows[0]["name"] == target);
+        if !expected {
+            return Err(fault(format!(
+                "the worker did not report its exact job for {target}"
+            )));
+        }
+        if !doc["stopped"].is_null() && !doc["stopped"].is_object() {
+            return Err(fault("the leaf report has an invalid stop record"));
+        }
+        if exit == 0 && !valid_pass(doc) {
+            return Err(fault(format!(
+                "the leaf cannot certify a pass for {target}"
+            )));
+        }
+        append_warnings(doc, &mut worker.diagnostics, warnings)?;
+        if let Some(temp) = temp {
+            doc["tmpfs"] = json!(temp);
+        }
+        Ok(Self {
+            worker,
+            exit,
+            bytes: bytes.len(),
+        })
+    }
+}
+
+fn valid_pass(doc: &Value) -> bool {
+    let counts = &doc["cases"];
+    doc["targets"][0]["status"] == "passed"
+        && doc["stopped"].is_null()
+        && counts["passed"]
+            .as_u64()
+            .is_some_and(|n| n > 0 && counts["selected"] == n)
+        && ["failed", "not_run", "unjudged"]
+            .iter()
+            .all(|status| counts[*status] == 0)
+}
+
+pub(super) struct Reports<'a> {
+    work: &'a Work<'a>,
+    packets: Vec<Packet>,
+    bytes: usize,
+}
+
+impl<'a> Reports<'a> {
+    pub(super) fn new(work: &'a Work<'a>) -> Self {
+        Self {
+            work,
+            packets: Vec::new(),
+            bytes: 0,
+        }
+    }
+
+    pub(super) fn push(&mut self, mut leaf: Packet, remaining: &[String]) -> Result<bool, Failure> {
+        self.bytes = self
+            .bytes
+            .checked_add(leaf.bytes)
+            .filter(|total| *total <= JOB_REPORT_LIMIT)
+            .ok_or_else(|| fault("the selected jobs exceeded the combined report memory limit"))?;
+        let stopped = !leaf.worker.document["stopped"].is_null();
+        if stopped {
+            leaf.worker.document["stopped"]["untouched_targets"] = json!(remaining);
+        }
+        self.packets.push(leaf);
+        Ok(stopped)
+    }
+
+    pub(super) fn finish(
+        self,
+        ctx: &Ctx<'_>,
+        dir: &Path,
+        warnings: Vec<Diagnostic>,
+    ) -> Result<Outcome, Failure> {
+        let first = self
+            .packets
+            .first()
+            .ok_or_else(|| fault("the invocation has no worker receipts"))?;
+        let exit = self.packets.iter().map(|p| p.exit).max().unwrap_or(3);
+        let mut doc = first.worker.document.clone();
+        doc["run_id"] = json!(self.work.run_id);
+        doc["run_dir"] = json!(dir);
+        doc["ok"] = json!(exit == 0);
+        doc["exit_code"] = json!(exit);
+        doc["targets"] = json!(collect(&self.packets, "targets")?);
+        doc["failures"] = json!(collect(&self.packets, "failures")?);
+        doc["diagnostics"] = json!(collect(&self.packets, "diagnostics")?);
+        doc["cases"] = self.counts()?;
+        merge_measurements(&mut doc, &self.packets)?;
+        if let Some(last) = self.packets.last() {
+            doc["stopped"] = last.worker.document["stopped"].clone();
+        }
+        let omitted = doc["stopped"]["untouched_targets"]
+            .as_array()
+            .map_or(0, Vec::len);
+        if self.packets.len() + omitted != self.work.picked.targets.len() {
+            return Err(fault(
+                "the worker receipts do not cover the exact selection",
+            ));
+        }
+        bound_failures(&mut doc, &self.packets)?;
+        let mut diagnostics = String::new();
+        append_warnings(&mut doc, &mut diagnostics, warnings)?;
+        let printed = if ctx.json {
+            Printed {
+                exit,
+                stderr: String::new(),
+                stdout: emit::bounded_json(&doc, JOB_REPORT_LIMIT).map_err(output_fault)?,
+            }
+        } else {
+            for packet in &self.packets {
+                diagnostics.push_str(&packet.worker.diagnostics);
+            }
+            Printed {
+                exit,
+                stderr: diagnostics,
+                stdout: self.text(&doc, dir, omitted),
+            }
+        };
+        Ok(Outcome::supervised(printed))
+    }
+
+    fn counts(&self) -> Result<Value, Failure> {
+        let mut totals = serde_json::Map::new();
+        for name in [
+            "selected", "passed", "failed", "not_run", "unjudged", "skipped",
+        ] {
+            let mut total = 0_u64;
+            for packet in &self.packets {
+                total = packet.worker.document["cases"][name]
+                    .as_u64()
+                    .and_then(|count| total.checked_add(count))
+                    .ok_or_else(|| {
+                        fault(format!("a worker's {name} case count could not be read"))
+                    })?;
+            }
+            totals.insert(name.into(), json!(total));
+        }
+        Ok(Value::Object(totals))
+    }
+
+    fn text(&self, doc: &Value, dir: &Path, omitted: usize) -> String {
+        use std::fmt::Write;
+        let mut out = format!("fast-gate run: {}\n", self.work.picked.header);
+        for packet in &self.packets {
+            for line in packet.worker.text.lines() {
+                if !["fast-gate run:", "summary:", "left out:", "machine:"]
+                    .iter()
+                    .any(|prefix| line.starts_with(prefix))
+                {
+                    let _ = writeln!(out, "{line}");
+                }
+            }
+        }
+        if let Some(names) = doc["stopped"]["untouched_targets"]
+            .as_array()
+            .filter(|list| !list.is_empty())
+        {
+            let names = names
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(out, "untouched targets: {names}");
+        }
+        let count = |status| {
+            self.packets
+                .iter()
+                .filter(|p| p.worker.document["targets"][0]["status"] == status)
+                .count()
+        };
+        let c = &doc["cases"];
+        let _ = writeln!(
+            out,
+            "summary: {} target(s) selected: {} passed, {} failed, {} not run, {} no tests; cases: {} selected, {} passed, {} failed, {} not run, {} unjudged, {} skipped",
+            self.work.picked.targets.len(),
+            count("passed"),
+            count("failed"),
+            count("not_run") + omitted,
+            count("no_tests"),
+            c["selected"],
+            c["passed"],
+            c["failed"],
+            c["not_run"],
+            c["unjudged"],
+            c["skipped"],
+        );
+        let _ = writeln!(
+            out,
+            "machine: queue machine, width {}; logs: {}",
+            doc["width"],
+            dir.display()
+        );
+        out
+    }
+}
+
+fn collect(packets: &[Packet], key: &str) -> Result<Vec<Value>, Failure> {
+    let mut result = Vec::new();
+    for packet in packets {
+        let array = packet.worker.document[key]
+            .as_array()
+            .ok_or_else(|| fault(format!("a leaf report has no {key} list")))?;
+        result.extend(array.iter().cloned());
+    }
+    Ok(result)
+}
+
+fn append_warnings(
+    doc: &mut Value,
+    text: &mut String,
+    warnings: Vec<Diagnostic>,
+) -> Result<(), Failure> {
+    let diagnostics = doc["diagnostics"]
+        .as_array_mut()
+        .ok_or_else(|| fault("the leaf report has no diagnostics"))?;
+    for warning in &warnings {
+        diagnostics.push(
+            serde_json::to_value(fast_gate_diag::render::json(warning)).map_err(output_fault)?,
+        );
+        text.push_str(&fast_gate_diag::render::text(warning));
+    }
+    Ok(())
+}
+
+fn merge_measurements(doc: &mut Value, packets: &[Packet]) -> Result<(), Failure> {
+    let mut width = 0;
+    let mut load: Option<f64> = None;
+    let mut over = false;
+    for packet in packets {
+        let leaf = &packet.worker.document;
+        width = width.max(
+            leaf["width"]
+                .as_u64()
+                .ok_or_else(|| fault("the leaf has no thread count"))?,
+        );
+        if let Some(peak) = leaf["machine"]["load_max"].as_f64() {
+            load = Some(load.map_or(peak, |previous| previous.max(peak)));
+        }
+        over |= leaf["machine"]["over_full"]
+            .as_bool()
+            .ok_or_else(|| fault("the leaf has no machine pressure result"))?;
+    }
+    doc["width"] = json!(width);
+    doc["machine"] = json!({"load_max": load, "over_full": over});
+    Ok(())
+}
+
+fn bound_failures(doc: &mut Value, packets: &[Packet]) -> Result<(), Failure> {
+    let failures = doc["failures"]
+        .as_array_mut()
+        .ok_or_else(|| fault("the result has no failure list"))?;
+    let truncated = failures.len() > crate::runview::failures::MAX_FAILURES
+        || packets
+            .iter()
+            .any(|p| p.worker.document["truncated"] == true);
+    failures.truncate(crate::runview::failures::MAX_FAILURES);
+    doc["truncated"] = json!(truncated);
+    Ok(())
+}

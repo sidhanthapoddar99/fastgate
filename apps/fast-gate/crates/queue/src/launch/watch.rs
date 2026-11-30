@@ -24,6 +24,11 @@ pub(super) enum StartWindow {
 }
 
 impl StartWait {
+    /// Start one absolute budget before admission, rather than restarting it at launch.
+    pub fn deadline_after(cap: Duration) -> fast_gate_diag::Result<Instant> {
+        Instant::now().checked_add(cap).ok_or_else(clock_limit)
+    }
+
     pub(super) fn begin(self) -> GateResult<StartWindow> {
         let window = match self {
             Self::No => StartWindow::No,

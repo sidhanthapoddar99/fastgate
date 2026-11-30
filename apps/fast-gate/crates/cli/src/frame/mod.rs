@@ -125,7 +125,17 @@ fn dispatch(
         root,
     };
     let command = ctx.path.join(" ");
-    emit::result(json, &command, (spec.run)(&ctx, sub))
+    let result = (spec.run)(&ctx, sub);
+    if ctx
+        .run_worker
+        .as_ref()
+        .and_then(WorkerPlan::target)
+        .is_some_and(TargetJob::needs_packet)
+    {
+        emit::job_result(&command, result)
+    } else {
+        emit::result(json, &command, result)
+    }
 }
 
 /// The matches of the deepest subcommand.
