@@ -1,13 +1,87 @@
 //! Ownership for a test payload that runs in a queue launcher, including in another cgroup.
 
 use fast_gate_queue::machine::procs::{exited_within, pin, same_process, start_of};
+use fast_gate_queue::store::LaunchRecord;
 use rustix::process::{Signal, pidfd_send_signal};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
+
+/// Retain the fixture's own launch record so teardown can retire its slice even
+/// if the starter has exited or normal queue recovery has removed the record.
+pub struct SliceCleanup {
+    path: PathBuf,
+    record: Option<LaunchRecord>,
+}
+
+impl SliceCleanup {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path, record: None }
+    }
+
+    pub fn read(&self) -> io::Result<Option<LaunchRecord>> {
+        match std::fs::read(&self.path) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn remember(&mut self) {
+        self.record = Some(
+            self.read()
+                .expect("fixture launch record")
+                .expect("launch published"),
+        );
+    }
+
+    pub fn dir(&self) -> Option<&Path> {
+        self.record.as_ref()?.slice_dir.as_deref()
+    }
+
+    fn retire(&mut self) -> Result<(), String> {
+        let record = match self.record.take() {
+            Some(record) => Some(record),
+            None => self
+                .read()
+                .map_err(|e| format!("{}: {e}", self.path.display()))?,
+        };
+        let Some(record) = record else {
+            return Ok(());
+        };
+        let Some(dir) = record.slice_dir.as_deref() else {
+            return Ok(());
+        };
+        if matches!(dir.try_exists(), Ok(false)) {
+            return Ok(());
+        }
+        record.stop_verified_slice();
+        if matches!(dir.try_exists(), Ok(false)) {
+            Ok(())
+        } else {
+            Err(format!(
+                "the fixture's verified slice did not unlink: {}",
+                dir.display()
+            ))
+        }
+    }
+}
+
+impl Drop for SliceCleanup {
+    fn drop(&mut self) {
+        if let Err(why) = self.retire() {
+            if std::thread::panicking() {
+                eprintln!("{why}");
+            } else {
+                panic!("{why}");
+            }
+        }
+    }
+}
 
 /// The start tick prevents an old readiness record from pinning a recycled PID.
 const ANNOUNCE: &str = r#"

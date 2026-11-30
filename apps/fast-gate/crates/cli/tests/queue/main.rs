@@ -33,26 +33,23 @@ pub(crate) fn sample() -> Sample {
 /// The directly owned CLI child and, for a held command, the payload's shutdown channel.
 pub(crate) struct Bg {
     child: Child,
-    record: std::path::PathBuf,
     gate: Option<held::Gate>,
+    slice: held::SliceCleanup,
 }
 
 impl Drop for Bg {
     fn drop(&mut self) {
-        if self.gate.take().is_some() && self.wait_for_exit(Duration::from_secs(5)).is_some() {
-            return;
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if let Ok(bytes) = std::fs::read(&self.record)
-            && let Ok(record) =
-                serde_json::from_slice::<fast_gate_queue::store::LaunchRecord>(&bytes)
-        {
-            if let Some((pid, start)) = record.supervisor {
+        let held = self.gate.take().is_some();
+        if !held || self.wait_for_exit(Duration::from_secs(5)).is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            if let Ok(Some(record)) = self.slice.read()
+                && let Some((pid, start)) = record.supervisor
+            {
                 let _ = fast_gate_queue::machine::procs::signal_pinned(pid, start);
             }
-            record.stop_verified_slice();
         }
+        // The slice guard runs after the processes have been shut down on either path.
     }
 }
 
@@ -65,6 +62,7 @@ impl Bg {
         let (gate, input) = held::Gate::new();
         let mut bg = Self::spawn(s, args, env, input, Some(gate));
         bg.gate.as_mut().expect("fixture gate").ready();
+        bg.slice.remember();
         bg
     }
 
@@ -99,8 +97,8 @@ impl Bg {
             .expect("fast-gate starts");
         Self {
             child,
-            record,
             gate,
+            slice: held::SliceCleanup::new(record),
         }
     }
 
@@ -273,12 +271,14 @@ fn a_held_fixture_retires_launcher_and_payload_on_unwind() {
         let env = [("PATH", tools.path().to_str().expect("fixture path"))];
         let mode = if systemd { &[][..] } else { &env[..] };
         let mut proof = None;
+        let mut slice = None;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut full = fill_with(&s, mode);
-            let record: fast_gate_queue::store::LaunchRecord =
-                serde_json::from_slice(&std::fs::read(&full.record).expect("running record"))
-                    .expect("launch record");
-            assert_eq!(record.slice.is_some(), systemd);
+            slice = full.slice.dir().map(std::path::Path::to_path_buf);
+            assert_eq!(slice.is_some(), systemd);
+            if let Some(dir) = &slice {
+                assert!(dir.try_exists().expect("inspect the live slice"));
+            }
             proof = Some(full.gate.as_mut().expect("gate").ready().duplicate());
             panic!("injected holder assertion");
         }));
@@ -288,5 +288,31 @@ fn a_held_fixture_retires_launcher_and_payload_on_unwind() {
             Some("injected holder assertion")
         );
         assert!(proof.expect("live launcher and payload").exited());
+        if let Some(dir) = slice {
+            assert!(!dir.try_exists().expect("inspect the retired slice"));
+        }
     }
+}
+
+#[test]
+fn a_crashed_holder_unlinks_its_slice_even_if_the_test_unwinds() {
+    let s = sample();
+    let mut full = fill(&s);
+    let slice = full.slice.dir().expect("owned slice").to_path_buf();
+    let crashed_slice = slice.clone();
+    let unwind = std::panic::catch_unwind(move || {
+        full.crash();
+        assert!(
+            crashed_slice
+                .try_exists()
+                .expect("inspect the crashed slice")
+        );
+        panic!("injected crash assertion");
+    });
+    let panic = unwind.expect_err("the injected assertion unwound");
+    assert_eq!(
+        panic.downcast_ref::<&str>().copied(),
+        Some("injected crash assertion")
+    );
+    assert!(!slice.try_exists().expect("inspect the retired slice"));
 }

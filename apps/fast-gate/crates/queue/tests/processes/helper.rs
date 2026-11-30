@@ -123,6 +123,7 @@ impl Kid {
 pub struct Descendant {
     pub gate: held::Gate,
     pub starter: Kid,
+    pub slice: held::SliceCleanup,
 }
 
 pub fn descendant(root: &Path, threads: u32, plain: bool) -> Descendant {
@@ -133,8 +134,20 @@ pub fn descendant(root: &Path, threads: u32, plain: bool) -> Descendant {
     if plain {
         command.env("FGQ_PLAIN", "1");
     }
+    let record = queue(root)
+        .store
+        .lease_path(&RunId::new("h").expect("fixture run"))
+        .with_extension("run");
+    let slice = held::SliceCleanup::new(record);
     let starter = Kid(command.spawn().expect("start descendant fixture"));
-    Descendant { gate, starter }
+    let mut held = Descendant {
+        gate,
+        starter,
+        slice,
+    };
+    held.gate.ready();
+    held.slice.remember();
+    held
 }
 
 /// A direct launch must also be reaped when a fixture assertion fails.

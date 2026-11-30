@@ -1049,6 +1049,15 @@ fn an_unwinding_fixture_retires_its_descendant_after_the_starter_exits() {
         let dir = tempfile::tempdir().expect("temp");
         let mut holder = helper::descendant(dir.path(), 2, plain);
         let proof = holder.gate.ready().duplicate();
+        let slice = holder.slice.dir().map(Path::to_path_buf);
+        assert_eq!(
+            slice.is_none(),
+            plain,
+            "the fixture must use the requested containment"
+        );
+        if let Some(dir) = &slice {
+            assert!(dir.try_exists().expect("inspect the live slice"));
+        }
         assert_eq!(holder.starter.code(), Some(0));
         let unwind = std::panic::catch_unwind(move || {
             let _guard = holder;
@@ -1059,5 +1068,8 @@ fn an_unwinding_fixture_retires_its_descendant_after_the_starter_exits() {
             proof.exited(),
             "plain {plain}: owned launcher and payload must be gone"
         );
+        if let Some(dir) = slice {
+            assert!(!dir.try_exists().expect("inspect the retired slice"));
+        }
     }
 }
