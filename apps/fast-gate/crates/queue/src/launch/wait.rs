@@ -8,6 +8,7 @@ use crate::machine;
 use crate::model::now_ms;
 use crate::store::{Presence, io};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const START_TIMEOUT: Duration = Duration::from_secs(20);
@@ -61,6 +62,19 @@ impl Startup {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum ReceiptOwner {
+    Waiter,
+    Job,
+}
+
+pub(super) fn remove_receipt(ack: &Path, group: bool) {
+    let _ = std::fs::remove_file(ack);
+    if group {
+        let _ = std::fs::remove_dir_all(machine::group::witness_dir(ack));
+    }
+}
+
 impl Started {
     /// The process ID of the launcher, the command's parent.
     pub fn pid(&self) -> u32 {
@@ -82,13 +96,13 @@ impl Started {
     /// reads what the slice measured. A run whose end cannot be told, or whose slice still holds a
     /// process, is FG8011, exit 3: its lease stays for as long as that is so.
     pub fn wait(self) -> fast_gate_diag::Result<Finished> {
-        self.wait_with(None, || false, |_| {})
+        self.wait_with(None, || false, |_| {}, ReceiptOwner::Waiter)
     }
 
     /// Ask the supervisor to retire on deadline and keep the registration when retirement is not
     /// established. Only a settled, clean return can supply a completion receipt.
     pub fn wait_until(self, deadline: Instant) -> fast_gate_diag::Result<Finished> {
-        self.wait_with(Some(deadline), || false, |_| {})
+        self.wait_with(Some(deadline), || false, |_| {}, ReceiptOwner::Waiter)
     }
 
     /// Waits through a caller's terminal interrupt, asking the launcher to retire its tree.
@@ -97,7 +111,25 @@ impl Started {
         interrupt: &super::Interrupt,
         observe: impl FnMut(&std::path::Path),
     ) -> fast_gate_diag::Result<Finished> {
-        self.wait_with(None, || interrupt.requested(), observe)
+        self.wait_with(
+            None,
+            || interrupt.requested(),
+            observe,
+            ReceiptOwner::Waiter,
+        )
+    }
+
+    pub(super) fn wait_job(
+        self,
+        interrupt: Option<&super::Interrupt>,
+        observe: impl FnMut(&Path),
+    ) -> fast_gate_diag::Result<Finished> {
+        self.wait_with(
+            None,
+            || interrupt.is_some_and(super::Interrupt::requested),
+            observe,
+            ReceiptOwner::Job,
+        )
     }
 
     fn wait_with(
@@ -105,6 +137,7 @@ impl Started {
         deadline: Option<Instant>,
         interrupted: impl Fn() -> bool,
         observe: impl FnMut(&std::path::Path),
+        receipt: ReceiptOwner,
     ) -> fast_gate_diag::Result<Finished> {
         let (status, peak, startup_end) = match self.poll(deadline, interrupted, observe) {
             Ok(ended) => ended,
@@ -131,7 +164,9 @@ impl Started {
             (Some(caller), Some(startup)) => Some(caller.min(startup)),
             (caller, startup) => caller.or(startup),
         };
-        crate::bounded_io::within(deadline, || self.finish(status, peak, ack, deadline))
+        crate::bounded_io::within(deadline, || {
+            self.finish(status, peak, ack, deadline, receipt)
+        })
     }
 
     fn finish(
@@ -140,6 +175,7 @@ impl Started {
         peak: Option<u64>,
         ack: Option<Ack>,
         deadline: Option<Instant>,
+        receipt: ReceiptOwner,
     ) -> fast_gate_diag::Result<Finished> {
         let wall_ms = self.began.elapsed().as_millis() as u64;
         let (used, kills, scope_oom) = self.settle(deadline)?;
@@ -158,10 +194,8 @@ impl Started {
                 .end_launch(&a, &self.registration, ack_name(&self.ack))?;
         }
         drop(a);
-        // Keep the acknowledgement when the command's outcome is uncertain.
-        let _ = std::fs::remove_file(&self.ack);
-        if self.owns && self.slice.is_none() {
-            let _ = std::fs::remove_dir_all(machine::group::witness_dir(&self.ack));
+        if receipt == ReceiptOwner::Waiter {
+            remove_receipt(&self.ack, self.owns && self.slice.is_none());
         }
         let measured = used
             .filter(|_| matches!(ended, Ended::Exited(_) | Ended::Retired(_)))

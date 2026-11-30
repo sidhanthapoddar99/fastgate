@@ -100,7 +100,8 @@ PATH="$FG_REAL_PATH" exec systemctl "$@"
     assert!(!s.dir.path().join("ran").exists());
 
     let queue = s.runtime().join("fastgate/queue");
-    let live = queue.join("v1");
+    let store = active_store(&queue);
+    let live = store.root();
     let ack = std::fs::read_dir(live.join("launch"))
         .expect("launch acknowledgements")
         .flatten()
@@ -116,13 +117,20 @@ PATH="$FG_REAL_PATH" exec systemctl "$@"
         .flatten()
         .find(|entry| entry.path().extension().is_some_and(|ext| ext == "monitor"))
         .expect("durable monitor claim was retained");
-    let store = fast_gate_queue::Store::at(&queue).expect("fixture queue");
     let end = Instant::now() + Duration::from_secs(5);
     while claim.path().exists() && Instant::now() < end {
         store.cleanup();
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(!claim.path().exists(), "the sweep retired the claim");
+}
+
+fn active_store(path: &std::path::Path) -> fast_gate_queue::Store {
+    let legacy = fast_gate_queue::Store::at(path).expect("fixture queue");
+    if path.join("jobs.activation").is_file() {
+        return legacy.activate_jobs().unwrap().store().unwrap();
+    }
+    legacy
 }
 
 struct RefusedStop {
@@ -161,8 +169,7 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     }
 
     fn store(&self) -> fast_gate_queue::Store {
-        fast_gate_queue::Store::at(&self.sample.runtime().join("fastgate/queue"))
-            .expect("fixture queue")
+        active_store(&self.sample.runtime().join("fastgate/queue"))
     }
 
     fn assert_retirement_pending(&self, run: &fast_gate_queue::RunId) -> u32 {

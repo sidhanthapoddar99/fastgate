@@ -14,6 +14,7 @@ mod bounded_io;
 pub mod builds;
 pub mod disk;
 pub mod history;
+pub mod jobs;
 pub mod lanes;
 pub mod launch;
 pub mod lease;
