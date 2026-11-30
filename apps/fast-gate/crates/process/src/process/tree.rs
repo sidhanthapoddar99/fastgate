@@ -91,6 +91,7 @@ pub fn become_subreaper() -> Result<(), String> {
 struct Proc {
     parent: i32,
     group: i32,
+    session: i32,
     started: u64,
     /// Its leader has ended and no thread of it still runs.
     zombie: bool,
@@ -113,7 +114,11 @@ pub(super) struct Live {
 
 impl Scan {
     fn live(&self) -> Vec<Live> {
-        descendants(self.own, &self.procs)
+        self.descendants(self.own)
+    }
+
+    fn descendants(&self, pid: i32) -> Vec<Live> {
+        descendants(pid, &self.procs)
             .into_iter()
             .filter_map(|pid| {
                 let process = self.procs.get(&pid)?;
@@ -202,10 +207,15 @@ fn retire_verified_group(pid: i32, start: u64) -> Result<(), String> {
         if let Some(why) = seen.errors.first() {
             fault.get_or_insert_with(|| why.clone());
         }
-        // Identify the group after reading its members, before using their PID/start pairs.
-        // If its leader disappeared during the scan, membership of that group is ambiguous.
+        // Only the recorded leader and its observed descendants have signal authority.
         if group_start(pid) == Ok(Some((pid, start))) {
-            let live = live_group(&seen, pid, start);
+            let mut live = seen.descendants(pid);
+            if live.is_empty() {
+                live.push(Live {
+                    pid,
+                    started: start,
+                });
+            }
             kill_seen(&live, &mut fault);
         }
         confirm_group_gone(pid, start).is_ok()
@@ -217,18 +227,31 @@ fn retire_verified_group(pid: i32, start: u64) -> Result<(), String> {
     }
 }
 
-fn live_group(seen: &Scan, group: i32, start: u64) -> Vec<Live> {
-    let processes = seen.procs.iter().filter_map(|(&pid, p)| {
-        (p.group == group && p.started >= start && !p.zombie).then_some(Live {
-            pid,
-            started: p.started,
-        })
-    });
-    let (mut members, leader): (Vec<_>, Vec<_>) = processes.partition(|p| p.pid != group);
-    if members.is_empty() {
-        members = leader;
+/// Kill a probe and members of the private session it created before exec. The caller still
+/// owns the unreaped session leader, so neither the session nor the leader ID can be reused.
+pub fn kill_child_session(child: &std::process::Child) -> Result<(), String> {
+    let session = child.id() as i32;
+    let seen = scan();
+    if !seen
+        .procs
+        .get(&session)
+        .is_some_and(|proc| proc.session == session)
+    {
+        return Err(format!("probe {session} has no verified private session"));
     }
-    members
+    let mut fault = seen.errors.into_iter().next();
+    for (pid, proc) in seen.procs {
+        if proc.session == session
+            && !proc.zombie
+            && let Err(why) = signal(Live {
+                pid,
+                started: proc.started,
+            })
+        {
+            fault.get_or_insert(why);
+        }
+    }
+    fault.map_or(Ok(()), Err)
 }
 
 /// Numeric reuse with a new leader proves the old group has gone. Otherwise only the kernel's
@@ -249,15 +272,15 @@ fn confirm_group_gone(group: i32, start: u64) -> Result<(), String> {
 }
 
 /// Kills every live process of the targets' trees, pass after pass, because a process can start
-/// another while the pass before kills it, and every group of a child fast-gate started and has not
-/// reaped, which no failed read can hide; then reaps those that were fast-gate's own children.
+/// another while the pass before kills it. The direct children fast-gate still owns are
+/// signalled separately, so a failed process table read cannot hide them.
 /// A pass that cannot read the whole table still kills what it found, and the passes go on until
 /// the deadline. `Ok(true)` once a whole look finds none left, `Ok(false)` when some outlive the
 /// wait, or why the table could not be read when no whole look was had at the end.
 pub fn kill_all() -> Result<bool, String> {
     kill_passes(
         &mut || {
-            super::owned::kill_groups();
+            super::owned::kill_children();
             reap();
             scan()
         },
@@ -407,7 +430,8 @@ fn parse_stat(bytes: &[u8]) -> Option<Proc> {
     Some(Proc {
         parent: f.next()?.parse().ok()?,
         group: f.next()?.parse().ok()?,
-        started: f.nth(16)?.parse().ok()?,
+        session: f.next()?.parse().ok()?,
+        started: f.nth(15)?.parse().ok()?,
         zombie: state == "Z",
     })
 }

@@ -6,6 +6,7 @@ use super::open::read_small;
 use super::{Admission, Store, io};
 use crate::model::{FORMAT, Registration, RunId};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -105,20 +106,35 @@ impl LaunchRecord {
             Err(d) => return Presence::Unknown(d.cause),
         }
         if let Some(dir) = &self.slice_dir {
-            if matches!(
+            let counted = if matches!(
                 self.slice_ownership,
                 crate::scope::SliceOwnership::Owned { .. }
-            ) && let Err(why) = self.slice_ownership.pin(dir)
-            {
-                if dir
-                    .symlink_metadata()
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-                {
-                    return Presence::Absent;
+            ) {
+                match self.slice_ownership.pin_if_present(dir) {
+                    Ok(Some(pin)) => {
+                        return match owned_population(dir, &pin) {
+                            Ok(Some(true)) => Presence::Present,
+                            Ok(Some(false)) => Presence::Retiring,
+                            Ok(None) => Presence::Absent,
+                            Err(why) => Presence::Unknown(why),
+                        };
+                    }
+                    Ok(None) => return Presence::Absent,
+                    Err(why) => return Presence::Unknown(why.to_string()),
                 }
-                return Presence::Unknown(why);
-            }
-            return match populated(dir) {
+            } else if self.slice_ownership.unverified() {
+                // Old records have no ownership claim. Preserve their legacy liveness check.
+                populated(dir)
+            } else if crate::bounded_io::missing(dir).unwrap_or(false) {
+                // No launcher can admit work until it binds the newly created slice.
+                Ok(false)
+            } else {
+                Err(format!(
+                    "the cgroup at {} has no verified inode",
+                    dir.display()
+                ))
+            };
+            return match counted {
                 Ok(true) => Presence::Present,
                 Ok(false) => Presence::Absent,
                 Err(why) => Presence::Unknown(why),
@@ -145,6 +161,8 @@ impl LaunchRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Presence {
     Present,
+    /// The owned slice is empty and still linked. Its charge remains until it is removed.
+    Retiring,
     Absent,
     Unknown(String),
 }
@@ -157,14 +175,34 @@ pub fn populated(dir: &Path) -> Result<bool, String> {
     let text = match crate::bounded_io::text(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return match std::fs::symlink_metadata(dir) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            return match crate::bounded_io::missing(dir) {
+                Ok(true) => Ok(false),
                 Err(e) => Err(format!("{} cannot be read: {e}", dir.display())),
-                Ok(_) => Err(format!("{} has no cgroup.events", dir.display())),
+                Ok(false) => Err(format!("{} has no cgroup.events", dir.display())),
             };
         }
         Err(e) => return Err(format!("{} cannot be read: {e}", file.display())),
     };
+    parse_population(&file, &text)
+}
+
+pub(crate) fn populated_owned(dir: &Path, pin: &OwnedFd) -> Result<bool, String> {
+    Ok(owned_population(dir, pin)?.unwrap_or(false))
+}
+
+fn owned_population(dir: &Path, pin: &OwnedFd) -> Result<Option<bool>, String> {
+    let path = dir.join("cgroup.events");
+    let error = |e| format!("{} cannot be read: {e}", path.display());
+    let pin = pin.try_clone().map_err(error)?;
+    crate::bounded_io::with_deadline(move || {
+        fast_gate_process::cgroup::retirement_file(&pin, "cgroup.events")
+    })
+    .map_err(error)?
+    .map(|text| parse_population(&path, &text))
+    .transpose()
+}
+
+fn parse_population(file: &Path, text: &str) -> Result<bool, String> {
     match text
         .lines()
         .find_map(|l| l.trim().strip_prefix("populated "))
@@ -213,6 +251,22 @@ impl Store {
             return Presence::Unknown(format!("{} names no run", lease.display()));
         };
         match self.launch_record(&run) {
+            // The caller has checked that the starter's lock is gone. The authorization gate
+            // requires that lock and publishes an owned tree before any payload can start.
+            // Reclaim an unattached launch from that proof, independently of its cgroup counter.
+            Ok(Some(r))
+                if matches!(r.stage, Stage::Launching | Stage::Ended)
+                    && r.supervisor.is_none()
+                    && r.group.is_none()
+                    && r.registered.is_some()
+                    && r.ack.is_some()
+                    && matches!(
+                        r.slice_ownership,
+                        crate::scope::SliceOwnership::Created { .. }
+                    ) =>
+            {
+                Presence::Absent
+            }
             Ok(Some(r)) => r.presence(),
             Ok(None) => Presence::Unknown(format!("run {run} has a lease but no launch record")),
             Err(d) => Presence::Unknown(d.cause.clone()),

@@ -106,20 +106,27 @@ pub(crate) fn remaining(cap: Duration) -> Duration {
     })
 }
 
+pub(crate) fn call_deadline() -> Option<Instant> {
+    CALL_DEADLINE.get()
+}
+
 pub(crate) fn with_deadline<T: Send + 'static>(
     read: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
     let (send, receive) = mpsc::sync_channel(1);
-    let deadline = Instant::now() + remaining(READ_TIMEOUT);
+    let end = Instant::now() + READ_TIMEOUT;
+    let deadline = call_deadline().map_or(end, |at| at.min(end));
     let job = Box::new(move || {
         if Instant::now() < deadline {
             let _ = send.send(read());
         }
     });
     submit_read(job, deadline)?;
-    receive
+    let result = receive
         .recv_timeout(time_left(deadline)?)
-        .map_err(|_| read_timeout())?
+        .map_err(|_| read_timeout())?;
+    time_left(deadline)?;
+    result
 }
 
 /// Wait for a bounded queue slot and use the same deadline for the read itself.
@@ -164,6 +171,15 @@ fn read_timeout() -> io::Error {
 pub(crate) fn text(path: &Path) -> io::Result<String> {
     let path = path.to_path_buf();
     with_deadline(move || text_now(&path))
+}
+
+pub(crate) fn missing(path: &Path) -> io::Result<bool> {
+    let path = path.to_path_buf();
+    with_deadline(move || match path.symlink_metadata() {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e),
+    })
 }
 
 pub(crate) fn text_now(path: &Path) -> io::Result<String> {

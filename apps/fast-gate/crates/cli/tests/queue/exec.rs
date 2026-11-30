@@ -198,8 +198,8 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     }
     assert!(slice.exists(), "{}", slice.display());
     full.crash();
-    // The killed command, a grandchild nobody waits on, lets go of the lease a moment later.
-    settles(&s, 0, 0);
+    // Admission schedules retirement after the processes exit. The slice still holds the
+    // old charge until the manager removes it.
     let out = s.run(&["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     let end = Instant::now() + Duration::from_secs(3);
@@ -211,7 +211,7 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
         "the dead run's slice is gone: {}",
         slice.display()
     );
-    assert!(!record.exists(), "the launch record went with the lease");
+    settles(&s, 0, 0);
 }
 
 #[test]

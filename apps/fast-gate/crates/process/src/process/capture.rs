@@ -186,7 +186,7 @@ impl Session {
         let mut command = wrapped(command, slice.as_ref(), &marker, isolated)?;
         let started = Instant::now();
         let deadline = started + limit;
-        let mut child = self.start(&mut command, check, deadline, limit)?;
+        let mut child = self.start(&mut command, slice.as_ref(), check, deadline, limit)?;
         let pid = child.id() as i32;
         let writer = match write_input(&mut child, input, deadline) {
             Ok(writer) => writer,
@@ -210,6 +210,7 @@ impl Session {
     fn start(
         &self,
         command: &mut Command,
+        slice: Option<&scope::Slice>,
         check: Option<WorkCheck<'_>>,
         deadline: Instant,
         limit: Duration,
@@ -229,6 +230,11 @@ impl Session {
         };
         authorize(owned::WorkPhase::Preflight, &mut || Ok(()))
             .and_then(|()| {
+                if let Some(slice) = slice {
+                    slice
+                        .prepare(Some(deadline))
+                        .map_err(|why| fault(&io::Error::other(why)))?;
+                }
                 owned::launch_in(
                     || {
                         if Instant::now() >= deadline {
@@ -434,11 +440,19 @@ fn open_slice(
     Ok(slice)
 }
 
-pub(super) fn stop_scopes() {
+pub(super) fn stop_scopes() -> bool {
     let slices = std::mem::take(&mut *lock(&SLICES));
+    let mut proved = true;
     for slice in slices.into_values() {
-        let _ = slice.stop();
+        if let Err(why) = slice.stop() {
+            eprintln!(
+                "fast-gate: retirement was not proved for capture slice {}. {why}",
+                slice.name
+            );
+            proved = false;
+        }
     }
+    proved
 }
 
 fn wrapped(
