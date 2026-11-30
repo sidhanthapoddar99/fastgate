@@ -120,10 +120,10 @@ fn a_cargo_build_failure_blocks_later_parts_even_with_the_opt_out() {
     .unwrap();
     config(
         &sample,
-        &PARTS.replace(
+        &format!("[defaults]\nrust-runner = 'cargo-test'\n{}", PARTS.replace(
             "runner = \"command\"\ncommand = [\"sh\", \"-c\", \"printf first >> order; exit 1\"]",
-            "runner = \"cargo-test\"",
-        ),
+            "runner = \"rust\"",
+        )),
     );
     let out = common::fixture::run(
         dir,

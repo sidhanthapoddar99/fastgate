@@ -24,22 +24,60 @@ pub use process::guard;
 pub use case::{CaseId, CaseResult, Reported};
 pub use verdict::{CaseStatus, TargetStatus, Why};
 
-/// Arguments available to both Cargo-based runners.
-fn cargo_args(
-    manifest: &str,
-    packages: &[String],
-    features: &[String],
-    target_dir: Option<&str>,
-) -> Vec<String> {
-    let mut args = vec!["--manifest-path".into(), manifest.to_owned()];
-    for package in packages {
-        args.extend(["-p".into(), package.clone()]);
+/// The same Cargo build inputs for both Rust runners and the doctest pass.
+fn cargo_args(build: &fast_gate_config::RustBuild, profile_flag: &str) -> Vec<String> {
+    let mut args = cargo_selection_args(build);
+    if let Some(dir) = &build.target_dir {
+        args.extend(["--target-dir".into(), dir.clone()]);
     }
-    if !features.is_empty() {
-        args.extend(["--features".into(), features.join(",")]);
-    }
-    if let Some(dir) = target_dir {
-        args.extend(["--target-dir".into(), dir.to_owned()]);
+    if let Some(profile) = &build.profile {
+        args.extend([profile_flag.into(), profile.clone()]);
     }
     args
+}
+
+fn cargo_selection_args(build: &fast_gate_config::RustBuild) -> Vec<String> {
+    let mut args = vec![
+        "--locked".into(),
+        "--manifest-path".into(),
+        build.manifest.clone(),
+    ];
+    for package in &build.packages {
+        args.extend(["-p".into(), package.clone()]);
+    }
+    if !build.features.is_empty() {
+        args.extend(["--features".into(), build.features.join(",")]);
+    }
+    args
+}
+
+fn cargo_target_args(targets: &fast_gate_config::RustTargets) -> impl Iterator<Item = String> + '_ {
+    [
+        (targets.lib, "--lib"),
+        (targets.bins, "--bins"),
+        (targets.tests, "--tests"),
+    ]
+    .into_iter()
+    .filter(|(selected, _)| *selected)
+    .map(|(_, flag)| flag.to_owned())
+    .chain(
+        targets
+            .named
+            .iter()
+            .flat_map(|name| ["--test".into(), name.clone()]),
+    )
+}
+
+fn test_width(cap: Option<std::num::NonZeroU32>, granted: u32) -> u32 {
+    cap.map_or(granted, |threads| granted.min(threads.get()))
+        .max(1)
+}
+
+// Cargo's subprocesses see the same runner protocol environment. The nextest opt-in has no
+// meaning to Cargo itself, but a build script may track it or NO_COLOR as a build input.
+fn rust_runner_env() -> [(String, String); 2] {
+    [
+        (nextest::args::LIBTEST_JSON_ENV.to_owned(), "1".to_owned()),
+        ("NO_COLOR".to_owned(), "1".to_owned()),
+    ]
 }

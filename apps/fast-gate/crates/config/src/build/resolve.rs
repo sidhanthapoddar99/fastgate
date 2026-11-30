@@ -97,7 +97,15 @@ pub fn resolve(
             );
         } else {
             runs.extend(
-                run_of(target, heavy, budget, &paths, &mut faults).map(|run| (name.clone(), run)),
+                run_of(
+                    target,
+                    file.defaults.rust_runner.value,
+                    heavy,
+                    budget,
+                    &paths,
+                    &mut faults,
+                )
+                .map(|run| (name.clone(), run)),
             );
         }
         model.targets.insert(name.clone(), t);

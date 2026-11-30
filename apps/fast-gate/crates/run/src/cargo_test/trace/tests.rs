@@ -3,7 +3,7 @@ use super::*;
 const VERSION: &str = "fast-gate-cargo-version cargo fixture";
 
 fn running() -> Trace {
-    let mut trace = Trace::new(Mode::Run { pick: None });
+    let mut trace = Trace::new(Mode::Run(Programs::default()), DocPolicy::Cargo);
     trace.read(VERSION);
     trace
 }
@@ -24,7 +24,7 @@ const DOC_END: &str = r#"{"fast_gate_doctests_end":"library"}"#;
 
 #[test]
 fn only_a_version_opens_the_build_phase() {
-    let mut missing = Trace::new(Mode::Run { pick: None });
+    let mut missing = Trace::new(Mode::Run(Programs::default()), DocPolicy::Cargo);
     assert!(matches!(missing.phase, Phase::AwaitingVersion));
     missing.read(BUILT);
     assert!(matches!(missing.phase, Phase::Invalid { .. }));
@@ -58,9 +58,13 @@ fn a_binary_is_named_by_its_artifact_and_returns_to_between_at_suite_end() {
 
 #[test]
 fn an_excluded_program_never_opens_a_suite() {
-    let mut trace = Trace::new(Mode::Run {
-        pick: Some(Program::Doc("other".into())),
-    });
+    let mut trace = Trace::new(
+        Mode::Run(Programs {
+            doc_packages: Some(BTreeSet::from(["other".into()])),
+            ..Programs::default()
+        }),
+        DocPolicy::Automatic,
+    );
     for line in [
         VERSION,
         BUILT,
@@ -75,7 +79,7 @@ fn an_excluded_program_never_opens_a_suite() {
 
 #[test]
 fn discovery_collects_the_configured_ignore_policy_and_rejects_run_events() {
-    let mut trace = Trace::new(Mode::Discover(RunIgnored::Only));
+    let mut trace = Trace::new(Mode::Discover(RunIgnored::Only), DocPolicy::Cargo);
     for line in [
         VERSION,
         BUILT,
@@ -94,7 +98,7 @@ fn discovery_collects_the_configured_ignore_policy_and_rejects_run_events() {
         [CaseId("library::doctest ignored".into())]
     );
 
-    let mut wrong = Trace::new(Mode::Discover(RunIgnored::All));
+    let mut wrong = Trace::new(Mode::Discover(RunIgnored::All), DocPolicy::Cargo);
     for line in [VERSION, BUILT, DOC, START] {
         wrong.read(line);
     }

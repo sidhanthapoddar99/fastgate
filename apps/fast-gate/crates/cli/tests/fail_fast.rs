@@ -11,7 +11,7 @@ use std::path::Path;
 
 const NEXT: &str = r#"
 [target.rust]
-runner = "nextest"
+runner = "rust"
 manifest = "Cargo.toml"
 
 [target.zz-selected]
@@ -73,6 +73,7 @@ fn write_fixture(dir: &Path, lanes: u32) {
         "[package]\nname = 'fail-fast-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
     )
     .expect("manifest");
+    fixture::lock(dir, "fail-fast-fixture");
     fs::write(
         dir.join(".config/nextest.toml"),
         format!(

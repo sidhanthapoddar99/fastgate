@@ -14,7 +14,7 @@ fn a_runner_path_can_leave_the_project_only_through_a_declared_external_root() {
     let p = Setup::new(
         &[(
             "fast-gate.toml",
-            "[target.t]\nrunner = \"nextest\"\ncwd = \"linked\"\nmanifest = \"linked/Cargo.toml\"\n",
+            "[target.t]\nrunner = \"rust\"\ncwd = \"linked\"\nmanifest = \"linked/Cargo.toml\"\n",
         )],
         &[],
     );
@@ -39,7 +39,7 @@ fn a_runner_path_can_leave_the_project_only_through_a_declared_external_root() {
     let RunKind::Nextest(settings) = &target.kind else {
         panic!("nextest")
     };
-    assert_eq!(settings.manifest, config_path.to_str().unwrap());
+    assert_eq!(settings.build.manifest, config_path.to_str().unwrap());
     assert!(loaded.config.external[0].targets.contains("t"));
 }
 
@@ -101,7 +101,7 @@ fn a_literal_relative_path_can_name_an_external_file_directly() {
     let p = Setup::new(
         &[(
             "sub/fast-gate.toml",
-            "[target.t]\nrunner = \"nextest\"\nmanifest = \"../Cargo.toml\"\n",
+            "[target.t]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n",
         )],
         &[],
     );
@@ -114,7 +114,7 @@ fn a_literal_relative_path_can_name_an_external_file_directly() {
         panic!("nextest")
     };
     assert_eq!(
-        settings.manifest,
+        settings.build.manifest,
         p.project.path().join("Cargo.toml").to_str().unwrap()
     );
 }
@@ -124,7 +124,7 @@ fn a_nextest_target_directory_can_be_the_project_root() {
     let p = Setup::new(
         &[(
             "fast-gate.toml",
-            "[target.t]\nrunner = \"nextest\"\ntarget-dir = \".\"\n",
+            "[target.t]\nrunner = \"rust\"\ntarget-dir = \".\"\n",
         )],
         &[],
     );
@@ -132,7 +132,7 @@ fn a_nextest_target_directory_can_be_the_project_root() {
     let RunKind::Nextest(settings) = &loaded.config.runs["t"].kind else {
         panic!("nextest")
     };
-    assert_eq!(settings.target_dir.as_deref(), Some("."));
+    assert_eq!(settings.build.target_dir.as_deref(), Some("."));
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn the_default_manifest_resolves_links_using_the_same_boundary_as_an_explicit_ma
     let external = tempfile::tempdir().expect("outside project");
     let manifest = external.path().join("Cargo.toml");
     std::fs::write(&manifest, "[workspace]\n").expect("external manifest");
-    let target = "[target.t]\nrunner = \"nextest\"\n";
+    let target = "[target.t]\nrunner = \"rust\"\n";
     let p = Setup::new(&[("fast-gate.toml", target)], &[]);
     let root = p.project.path();
     symlink(&manifest, root.join("Cargo.toml")).expect("outward default link");
@@ -204,8 +204,8 @@ fn the_default_manifest_resolves_links_using_the_same_boundary_as_an_explicit_ma
     let RunKind::Nextest(settings) = &loaded.config.runs["t"].kind else {
         panic!("expected nextest");
     };
-    assert_eq!(settings.manifest, manifest.to_str().unwrap());
-    assert_eq!(settings.manifest_declared, root.join("Cargo.toml"));
+    assert_eq!(settings.build.manifest, manifest.to_str().unwrap());
+    assert_eq!(settings.build.manifest_declared, root.join("Cargo.toml"));
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn a_higher_config_layer_cannot_hide_invalid_path_spellings() {
         &[
             (
                 "fast-gate.toml",
-                "[target.t]\nrunner = \"nextest\"\ncwd = \"~other/work\"\nmanifest = \"$WORK/Cargo.toml\"\ntarget-dir = \"$WORK/target\"\n[step.setup]\ncommand = [\"true\"]\ninputs = [\"~other/input\"]\noutputs = [\"generated/*/../out\"]\n[external.shared]\nroot = \"$WORK/shared\"\ntargets = [\"t\"]\n",
+                "[target.t]\nrunner = \"rust\"\ncwd = \"~other/work\"\nmanifest = \"$WORK/Cargo.toml\"\ntarget-dir = \"$WORK/target\"\n[step.setup]\ncommand = [\"true\"]\ninputs = [\"~other/input\"]\noutputs = [\"generated/*/../out\"]\n[external.shared]\nroot = \"$WORK/shared\"\ntargets = [\"t\"]\n",
             ),
             (
                 "fast-gate.local.toml",

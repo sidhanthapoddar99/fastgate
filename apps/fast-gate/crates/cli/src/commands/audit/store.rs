@@ -92,12 +92,14 @@ pub(crate) fn stamp(loaded: &Loaded) -> String {
                 .as_ref()
                 .map(|path| path.as_os_str().as_encoded_bytes());
             let cargo = match &run.kind {
-                RunKind::CargoTest(runner) => {
-                    Some((runner.manifest.as_str(), runner.target_dir.as_deref()))
-                }
-                RunKind::Nextest(runner) => {
-                    Some((runner.manifest.as_str(), runner.target_dir.as_deref()))
-                }
+                RunKind::CargoTest(runner) => Some((
+                    runner.build.manifest.as_str(),
+                    runner.build.target_dir.as_deref(),
+                )),
+                RunKind::Nextest(runner) => Some((
+                    runner.build.manifest.as_str(),
+                    runner.build.target_dir.as_deref(),
+                )),
                 _ => None,
             };
             (name, cwd, cargo)
