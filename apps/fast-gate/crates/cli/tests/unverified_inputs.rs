@@ -219,7 +219,11 @@ ignore = true
     std::os::unix::fs::symlink("Cargo2.toml", &alias).expect("repoint the tracked alias");
     let (plan, output) = s.json(&["plan", "--changed", "HEAD"]);
     assert_eq!(code(&output), 0, "{plan}");
-    assert_eq!(names(&plan), ["rust"]);
+    assert_eq!(names(&plan), ["consumer", "rust"]);
+    assert_eq!(
+        plan["targets"][0]["reasons"][0]["kind"],
+        "tracked-link-changed"
+    );
 }
 
 #[test]

@@ -266,13 +266,17 @@ pub(crate) fn changed(
         paths: changed.paths,
         outside: changed.outside,
     };
-    let inputs = selection::inputs::unverified(loaded, &repo, &changes);
-    let plan = fast_gate_select::for_rung_with_inputs(
-        compiled,
-        select(compiled, &changes)?,
-        rung,
-        &inputs,
-    )?;
+    let plan = if let Some(link) = &changed.tracked_link {
+        fast_gate_select::for_changed_link(compiled, &changes, rung, link)?
+    } else {
+        let inputs = selection::inputs::unverified(loaded, &repo, &changes);
+        fast_gate_select::for_rung_with_inputs(
+            compiled,
+            select(compiled, &changes)?,
+            rung,
+            &inputs,
+        )?
+    };
     Ok(Made {
         plan,
         header: format!("for the changes since {reference}"),

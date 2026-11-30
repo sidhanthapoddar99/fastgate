@@ -62,6 +62,15 @@ gate must never have. Run fast-gate from the checkout the variables name, or uns
     next: Some("printenv GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE"),
 };
 
+pub const HIDDEN_PATH: Code = Code {
+    id: "FG3007",
+    exit: ExitClass::CouldNotRun,
+    title: "the git index can hide changes to a tracked path",
+    explain: "A changed-only run needs every tracked change. Git's assume-unchanged and skip-worktree \
+flags can hide a working-tree edit from the diff. Clear the reported flag before retrying.",
+    next: Some("git ls-files -v"),
+};
+
 pub const ALL: &[&Code] = &[
     &NOT_A_REPO,
     &UNKNOWN_REF,
@@ -69,4 +78,5 @@ pub const ALL: &[&Code] = &[
     &GIT_FAILED,
     &PATH_NOT_UTF8,
     &FOREIGN_CHECKOUT,
+    &HIDDEN_PATH,
 ];

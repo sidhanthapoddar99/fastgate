@@ -200,6 +200,7 @@
             "no-target-reached",
             "full-run",
             "unverified-input",
+            "tracked-link-changed",
             "follows"
           ]
         },

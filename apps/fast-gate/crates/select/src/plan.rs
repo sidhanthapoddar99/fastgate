@@ -95,6 +95,8 @@ pub enum Why {
     },
     /// An input cannot be compared with a previous run, so its consumers must run.
     UnverifiedInput,
+    /// A tracked symbolic link changed, so every automatic target on the rung is selected.
+    TrackedLinkChanged,
     /// No change set was given: the full run is every default target.
     FullRun,
     /// The target is a check unit that follows `name`, which the changes selected or reached.

@@ -1,0 +1,98 @@
+//! Reads changed paths with their Git modes and checks that the index exposes changes.
+
+use crate::run::{fail, path_string};
+use fast_gate_diag::{Diagnostic, Result, codes::git};
+
+pub struct Change {
+    pub path: String,
+    pub symlink: bool,
+}
+
+fn records<'a>(bytes: &'a [u8], command: &str) -> Result<impl Iterator<Item = &'a [u8]> + use<'a>> {
+    if !bytes.is_empty() && !bytes.ends_with(b"\0") {
+        return Err(malformed(command));
+    }
+    Ok(bytes
+        .split_inclusive(|&byte| byte == 0)
+        .map(|record| &record[..record.len() - 1]))
+}
+
+fn malformed(command: &str) -> Box<Diagnostic> {
+    fail(
+        &git::GIT_FAILED,
+        format!("`{command}` returned an invalid record"),
+    )
+}
+
+/// `--raw -z --no-renames` yields a header and one path per change.
+pub fn parse(bytes: &[u8]) -> Result<Vec<Change>> {
+    let command = "git diff --raw -z";
+    let mut records = records(bytes, command)?;
+    let mut out = Vec::new();
+    while let Some(header) = records.next() {
+        let mut fields = header.splitn(5, |&byte| byte == b' ');
+        let [Some(old), Some(new), Some(_), Some(_), Some(status)] =
+            std::array::from_fn(|_| fields.next())
+        else {
+            return Err(malformed(command));
+        };
+        if old.len() != 7
+            || old[0] != b':'
+            || new.len() != 6
+            || !matches!(
+                status.first(),
+                Some(b'A' | b'D' | b'M' | b'T' | b'U' | b'X' | b'B')
+            )
+        {
+            return Err(malformed(command));
+        }
+        let path = records
+            .next()
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| malformed(command))?;
+        out.push(Change {
+            path: path_string(path)?,
+            symlink: old == b":120000" || new == b"120000",
+        });
+    }
+    Ok(out)
+}
+
+/// `ls-files -v` uses S for skip-worktree and lowercase for assume-unchanged.
+pub fn require_visible(bytes: &[u8]) -> Result<()> {
+    let command = "git ls-files -v -z";
+    for record in records(bytes, command)? {
+        let [tag, b' ', path @ ..] = record else {
+            return Err(malformed(command));
+        };
+        if path.is_empty() || !tag.is_ascii_alphabetic() {
+            return Err(malformed(command));
+        }
+        if tag.eq_ignore_ascii_case(&b'S') || tag.is_ascii_lowercase() {
+            return Err(hidden(*tag, path_string(path)?));
+        }
+    }
+    Ok(())
+}
+
+fn hidden(tag: u8, path: String) -> Box<Diagnostic> {
+    let flags = match tag {
+        b's' => &["skip-worktree", "assume-unchanged"][..],
+        b'S' => &["skip-worktree"],
+        _ => &["assume-unchanged"],
+    };
+    let quoted = format!("'{}'", path.replace('\'', r"'\''"));
+    let command = flags
+        .iter()
+        .map(|flag| format!("git update-index --no-{flag} -- {quoted}"))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    Box::new(
+        Diagnostic::error(
+            &git::HIDDEN_PATH,
+            format!("`{path}` is marked {}", flags.join(" and ")),
+        )
+        .note("Run the following command from the Git work tree root.")
+        .next(command),
+    )
+}

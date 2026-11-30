@@ -49,6 +49,11 @@ pub fn reason(r: &Reason) -> String {
         }
         Why::NoTargetReached { rule: rr, owner } => no_target(path, rr, owner.as_deref()),
         Why::UnverifiedInput => format!("{path}: no earlier input state is available"),
+        Why::TrackedLinkChanged => {
+            format!(
+                "{path}: a tracked symlink changed, so every automatic target on this rung is selected"
+            )
+        }
         Why::FullRun => "no change set: the full run is every default target".into(),
         Why::Follows { name } => format!("follows `{name}`, which the changes select"),
     }
