@@ -129,3 +129,43 @@ async function runOverlap(cpu: number, memory: number, bothFit: boolean) {
 live("two checkouts hold distinct grants when both fit", () => runOverlap(2, 512, true), 65_000);
 live("a CPU-tight peer waits for retirement", () => runOverlap(1, 512, false), 65_000);
 live("a RAM-tight peer waits for retirement", () => runOverlap(2, 256, false), 65_000);
+
+live("an unavailable pin starts no payload", async () => {
+  const missing = `0.0.0-${"0".repeat(40)}`;
+  const result = await launch([
+    ctl, "gate-queue", "trial", missing, "1", "256", "--",
+    "printf", "unexpected-payload",
+  ]);
+  expect(result.code).toBe(3);
+  expect(result.err).toContain("trial pin or resource profile is invalid");
+  expect(result.out).toBe("");
+});
+
+live("the live queue fences legacy and exact cancellation retires the job", async () => {
+  const fixture = await mkdtemp(join(root, "logs", "gate-cancel-"));
+  const ready = join(fixture, "ready");
+  const release = join(fixture, "release");
+  const job = trial(
+    root, "timeout", "30s", "bash", "-ec",
+    'printf "%s\\n" "$FASTGATE_LEASE" > "$1"; until test -e "$2"; do sleep .05; done',
+    "fixture", ready, release,
+  );
+  try {
+    const id = (await waitFor(() => marker(ready), "the cancellable payload")).trim();
+    const state = resolve(binary!, "../../..");
+    const exclusive = await launch(["flock", "-n", "-x", join(state, "mode.lock"), "true"]);
+    expect(exclusive.code).toBe(1);
+    const cancel = await launch([binary!, "queue", "cancel", id, "--json"]);
+    expect(cancel.code).toBe(0);
+    expect(JSON.parse(cancel.out).cancel[0].run).toBe(id);
+    const ended = await job;
+    expect(ended.code).toBe(3);
+    const receipt = JSON.parse(await readFile(join(state, "receipts", id, "exec.json"), "utf8"));
+    expect(receipt.exec.ended).toBe("cancelled");
+    expect(receipt.exec.left).toBe(0);
+  } finally {
+    await writeFile(release, "");
+    await job;
+    await rm(fixture, { recursive: true, force: true });
+  }
+}, 45_000);

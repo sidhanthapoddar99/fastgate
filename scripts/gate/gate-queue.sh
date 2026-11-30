@@ -84,6 +84,8 @@ case "$command" in
   run)
     state=$(fg_queue_state) || fg_queue_unavailable "cannot find the account's pin directory"
     if [[ -e $state/active || -L $state/active ]]; then
+      [[ $worktree == "$CTL_ROOT" ]] ||
+        fg_queue_unavailable "run queued work from its own CTL checkout. Use an explicit trial to qualify another checkout"
       exec bash "$wrapper" active worker "$worktree" -- "$@"
     fi
     exec bash "$wrapper" legacy "$worktree" -- "$@" ;;
