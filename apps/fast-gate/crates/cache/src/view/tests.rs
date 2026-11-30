@@ -106,6 +106,7 @@ fn a_stalled_recheck_cannot_credit_an_existing_pass() {
     let receipt = Candidate::stage_checked(snapshot(), snapshot(), &run, &[])
         .unwrap()
         .bind(&cache);
+    let measured = receipt.wall_ms();
     cache.publish(receipt, now).unwrap();
     let ready = Prepared::prepare(
         &provider,
@@ -126,4 +127,22 @@ fn a_stalled_recheck_cannot_credit_an_existing_pass() {
         Lookup::Hit(_)
     ));
     release.send(()).unwrap();
+    for _ in 0..2 {
+        assert!(matches!(
+            healthy.credit_hit(&cache, now, true).unwrap(),
+            Lookup::Hit(_)
+        ));
+    }
+    let store = fast_gate_home::Reader::open(
+        &home.path(fast_gate_home::Area::Store),
+        fast_gate_home::store::MIGRATIONS,
+    )
+    .unwrap();
+    let (count, milliseconds): (i64, i64) = store
+        .connection()
+        .query_row("SELECT count(*), sum(wall_ms) FROM cache_hit", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((count, milliseconds), (1, i64::try_from(measured).unwrap()));
 }

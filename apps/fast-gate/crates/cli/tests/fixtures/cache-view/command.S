@@ -17,6 +17,14 @@ _start:
         movl $test_env_end-test_env, %ecx
         repe cmpsb
         jne error
+        subq $16, %rsp
+        movl $228, %eax                 /* clock_gettime */
+        xorl %edi, %edi                 /* CLOCK_REALTIME */
+        movq %rsp, %rsi
+        syscall
+        addq $16, %rsp
+        testq %rax, %rax
+        jne error
 open:
         movq 16(%rsp), %rsi
         movl $257, %eax                 /* openat */

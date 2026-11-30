@@ -94,10 +94,16 @@ impl LaneSource<'_> {
 
 impl PreparedCommand<'_> {
     pub fn lookup(&self, now: SystemTime, reuse: bool) -> Result<Lookup, Unkeyable> {
+        if reuse && let Some(reason) = unbound_machine_inputs() {
+            return Ok(Lookup::Miss(reason));
+        }
         self.checked.lookup(self.cache, now, reuse)
     }
 
     pub fn credit_hit(&self, now: SystemTime, reuse: bool) -> Result<Lookup, Unkeyable> {
+        if reuse && let Some(reason) = unbound_machine_inputs() {
+            return Ok(Lookup::Miss(reason));
+        }
         self.checked.credit_hit(self.cache, now, reuse)
     }
 
@@ -168,14 +174,16 @@ impl PreparedCommand<'_> {
                 "the protected command did not pass in full".into(),
             ));
         }
-        self.checked
-            .stage(
-                &recorder.finish_before(deadline),
-                finished.wall_ms,
-                SystemTime::now(),
-                deadline,
-            )
-            .map(|candidate| candidate.bind(self.cache))
+        let candidate = self.checked.stage(
+            &recorder.finish_before(deadline),
+            finished.wall_ms,
+            SystemTime::now(),
+            deadline,
+        )?;
+        if let Some(reason) = unbound_machine_inputs() {
+            return Err(Unkeyable(reason.into()));
+        }
+        Ok(candidate.bind(self.cache))
     }
 
     fn launch(
@@ -207,6 +215,13 @@ impl PreparedCommand<'_> {
         )
         .map_err(unavailable)
     }
+}
+
+/// A native launch may read ambient state without a traced file operation. Admit reuse only
+/// when its execution policy proves that the entire class is keyed or constrained. In particular,
+/// system calls alone cannot establish what the payload's live vDSO clock returned.
+fn unbound_machine_inputs() -> Option<&'static str> {
+    Some("the native launch has unbound ambient machine inputs")
 }
 
 fn start(

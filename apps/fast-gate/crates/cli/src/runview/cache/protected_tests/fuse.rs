@@ -1,6 +1,5 @@
 use super::*;
 use fast_gate_cache::{CommandRecipe, LaneSource};
-use fast_gate_home::{Area, Reader, store::MIGRATIONS};
 use fast_gate_process::sandbox::launch::{Command, Pending};
 use fast_gate_queue::{
     Lease,
@@ -19,13 +18,14 @@ const LOGICAL: &str = "/lane-source";
 
 #[test]
 #[ignore = "requires the native FUSE provider and an unprivileged namespace entry"]
-fn a_real_registered_publication_can_certify_and_reuse_a_command() {
+fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     let helper = fixture_path("FAST_GATE_TEST_CACHE_HELPER");
     let command = fixture_path("FAST_GATE_TEST_CACHE_COMMAND");
     let f = Fixture::new();
     let queue = f.queue();
     let first = identity("fuse-first");
-    let second = identity("fuse-hit");
+    let second = identity("fuse-repeat");
+    let metadata = identity("fuse-metadata");
     let duplex = identity("fuse-duplex");
     let held = identity("fuse-stalled-ready");
     let mut writer = reserve(&queue, &f, &first);
@@ -62,30 +62,43 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
     let mut context = context("input");
     context.environment = &environment;
     context.fast_gate_binary = Sha256::digest(fs::read(&helper).unwrap()).into();
-    let wall_ms = certify(
+    let evaluated_at = SystemTime::now() + Duration::from_secs(3);
+    verify_command(
         &f,
         &mut writer,
         &publication.claim(&pins, &registration).unwrap(),
         &first,
         &keyed_inputs,
         &recipe(&context, &helper, &argv()),
+        evaluated_at,
     );
     let duplex_id = RunId::new(&duplex.run_id).unwrap();
     let held_id = RunId::new(&held.run_id).unwrap();
-    pins.publish(&generation, &registration, [second_id, duplex_id, held_id])
-        .unwrap();
+    let meta_id = RunId::new(&metadata.run_id).unwrap();
+    pins.publish(
+        &generation,
+        &registration,
+        [second_id, duplex_id, held_id, meta_id],
+    )
+    .unwrap();
     let mut reader = reserve(&queue, &f, &second);
     let reader_id = reader.registration();
     pins.start_reader(&generation, reader_id.clone()).unwrap();
-    check_hit(
+    verify_command(
         &f,
+        &mut reader,
         &publication.claim(&pins, &reader_id).unwrap(),
-        &first,
         &second,
         &keyed_inputs,
         &recipe(&context, &helper, &argv()),
+        evaluated_at + Duration::from_secs(60),
     );
-    check_accounting(&f, &second, wall_ms);
+    assert!(!f.home.path(fast_gate_home::Area::Store).exists());
+    drop(reader);
+    pins.reader_retired(&generation, &reader_id).unwrap();
+    let mut reader = reserve(&queue, &f, &metadata);
+    let reader_id = reader.registration();
+    pins.start_reader(&generation, reader_id.clone()).unwrap();
     let inputs = keyed_inputs
         .into_iter()
         .chain([Input {
@@ -98,7 +111,7 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
         &f,
         &mut reader,
         &grant,
-        &second,
+        &metadata,
         &inputs,
         &recipe(
             &context,
@@ -184,18 +197,24 @@ fn argv() -> [OsString; 2] {
     ["input".into(), "check-environment".into()]
 }
 
-fn certify(
+fn verify_command(
     f: &Fixture,
     lease: &mut Lease,
     grant: &SourceGrant<'_>,
     run: &RunIdentity,
     inputs: &BTreeSet<Input>,
     recipe: &CommandRecipe<'_>,
-) -> u64 {
+    now: SystemTime,
+) {
     let source = LaneSource::from_grant(grant, CAP, Instant::now() + Duration::from_secs(20))
         .expect("registered read-only source");
     let cache = f.cache();
-    let now = SystemTime::now() + Duration::from_secs(3);
+    let foreign = Cache::open(&f.home, &ProjectId::explicit("another-project").unwrap()).unwrap();
+    let wrong_store = source
+        .prepare_command(run, recipe, inputs, &foreign, now)
+        .err()
+        .unwrap();
+    assert!(wrong_store.0.contains("another cache project"));
     let prepare = || {
         source
             .prepare_command(run, recipe, inputs, &cache, now)
@@ -203,23 +222,26 @@ fn certify(
     };
     assert!(matches!(
         prepare().lookup(now, true).unwrap(),
-        Lookup::Miss(_)
+        Lookup::Miss(reason) if reason.contains("unbound ambient")
     ));
+    assert!(
+        matches!(prepare().credit_hit(now, true).unwrap(), Lookup::Miss(reason) if reason.contains("unbound ambient"))
+    );
     let deadline = Instant::now() + Duration::from_secs(15);
     let fifo = f.dir.path().join("trace-pipe");
-    let mut unrelated = reserve(&f.queue(), f, &identity("another-queue-launch"));
+    let other = identity(&format!("{}-unrelated", run.run_id));
+    let mut unrelated = reserve(&f.queue(), f, &other);
     let why = prepare()
         .execute(&mut unrelated, &fifo, deadline)
         .unwrap_err();
     assert!(why.0.contains("another queue lease"), "{why:?}");
     reject_wrong_target(&source, lease, run, recipe, inputs, &cache, &fifo);
-    let candidate = prepare()
-        .execute(lease, &fifo, deadline)
-        .expect("retired sealed command");
-    let wall_ms = candidate.wall_ms();
-    let published = cache.publish(candidate, SystemTime::now()).unwrap();
-    assert_eq!(published.wall_ms, Some(wall_ms));
-    wall_ms
+    let why = prepare().execute(lease, &fifo, deadline).unwrap_err();
+    assert!(why.0.contains("unbound ambient"), "{why:?}");
+    println!(
+        "{} retired with a complete trace and without cache credit",
+        run.run_id
+    );
 }
 
 fn reject_wrong_target(
@@ -253,79 +275,6 @@ fn reject_wrong_target(
         .execute(lease, fifo, Instant::now() + Duration::from_secs(5))
         .unwrap_err();
     assert!(why.0.contains("another queue target"), "{why:?}");
-}
-
-fn check_hit(
-    f: &Fixture,
-    grant: &SourceGrant<'_>,
-    owner: &RunIdentity,
-    run: &RunIdentity,
-    inputs: &BTreeSet<Input>,
-    command: &CommandRecipe<'_>,
-) {
-    let source =
-        LaneSource::from_grant(grant, CAP, Instant::now() + Duration::from_secs(20)).unwrap();
-    let cache = f.cache();
-    let now = SystemTime::now();
-    let foreign = Cache::open(&f.home, &ProjectId::explicit("another-project").unwrap()).unwrap();
-    let rejected = source
-        .prepare_command(run, command, inputs, &foreign, now)
-        .err()
-        .expect("a grant in the other project cannot use this store");
-    assert!(rejected.0.contains("another cache project"));
-    let ready = source
-        .prepare_command(run, command, inputs, &cache, now)
-        .unwrap();
-    for args in [
-        ["other".into(), "check-environment".into()],
-        ["input".into(), "different-argument".into()],
-    ] {
-        let altered = recipe(command.context, command.helper, &args);
-        let other = source
-            .prepare_command(run, &altered, inputs, &cache, now)
-            .unwrap();
-        assert!(matches!(other.lookup(now, true).unwrap(), Lookup::Miss(_)));
-    }
-    let wrong_environment = BTreeMap::new();
-    let altered = Context {
-        environment: &wrong_environment,
-        ..*command.context
-    };
-    let altered = recipe(&altered, command.helper, command.args);
-    let other = source
-        .prepare_command(run, &altered, inputs, &cache, now)
-        .unwrap();
-    assert!(matches!(other.lookup(now, true).unwrap(), Lookup::Miss(_)));
-    assert!(matches!(
-        ready.credit_hit(now, false).unwrap(),
-        Lookup::Miss(_)
-    ));
-    for _ in 0..2 {
-        assert!(matches!(
-            ready.credit_hit(now, true).unwrap(),
-            Lookup::Hit(pass) if pass.run_id == owner.run_id
-        ));
-    }
-    println!("a second registered FUSE reader reused the retired traced pass");
-}
-
-fn check_accounting(f: &Fixture, hit: &RunIdentity, wall_ms: u64) {
-    let reader = Reader::open(&f.home.path(Area::Store), MIGRATIONS).expect("home hit store");
-    let mut query = reader
-        .connection()
-        .prepare("SELECT project, run_id, target, lane, wall_ms FROM cache_hit")
-        .unwrap();
-    let mut rows = query.query([]).unwrap();
-    let row = rows.next().unwrap().expect("one credited hit");
-    assert_eq!(row.get::<_, String>(0).unwrap(), f.project.as_str());
-    assert_eq!(row.get::<_, String>(1).unwrap(), hit.run_id);
-    assert_eq!(row.get::<_, String>(2).unwrap(), hit.target);
-    assert_eq!(row.get::<_, String>(3).unwrap(), hit.lane);
-    assert_eq!(
-        row.get::<_, i64>(4).unwrap(),
-        i64::try_from(wall_ms).unwrap()
-    );
-    assert!(rows.next().unwrap().is_none());
 }
 
 fn deny_namespace_metadata(
