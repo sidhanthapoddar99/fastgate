@@ -46,7 +46,10 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<St
         .project_file
         .as_ref()
         .map(|file| unit.cwd(root).join(file));
+    let suppressions =
+        (unit.tool == Tool::Oxlint).then(|| unit.cwd(root).join("oxlint-suppressions.json"));
     let candidates = defaults
+        .chain(suppressions)
         .chain(user_configs(unit.tool))
         .chain(named_files(unit, root))
         .chain(project.iter().cloned());

@@ -132,3 +132,29 @@ fn an_unreadable_native_report_is_exit_three_with_its_base() {
     assert_eq!(doc["units"][0]["status"], "not-run", "{doc}");
     assert_eq!(doc["diagnostics"][0]["code"], "FG9004", "{doc}");
 }
+
+#[test]
+fn oxlint_suppression_writers_are_refused_before_any_child() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let project = root.join("fast-gate.toml");
+    let config = fs::read_to_string(&project)
+        .unwrap()
+        .replace("runner = \"ruff\"", "runner = \"oxlint\"")
+        .replace("./ruff", "./oxlint")
+        .replace("0.17.6", "1.95.0");
+    fs::write(
+        root.join("app/oxlint"),
+        "touch ../calls.log oxlint-suppressions.json",
+    )
+    .unwrap();
+    for flag in ["--suppress-all", "--prune-suppressions"] {
+        fs::write(&project, format!("{config}args = [{flag:?}]\n")).unwrap();
+        let (doc, out) = sample.json(&["lint"]);
+        assert_eq!(code(&out), 2, "{doc}");
+        assert_eq!(doc["diagnostics"][0]["code"], "FG9008", "{doc}");
+        assert_eq!(doc["diagnostics"][0]["location"]["file"], "fast-gate.toml");
+        assert!(!root.join("calls.log").exists());
+        assert!(!root.join("app/oxlint-suppressions.json").exists());
+    }
+}
