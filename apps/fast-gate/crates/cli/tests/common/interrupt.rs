@@ -105,7 +105,15 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
         let dir = record.slice_dir.as_ref().expect("verified slice");
         let pin = std::fs::File::open(dir).expect("refused slice remains linked");
         assert!(rustix::fs::fstat(&pin).expect("cgroup stat").st_nlink > 0);
-        assert_eq!(fast_gate_queue::store::populated(dir), Ok(false));
+        // The terminal acknowledgement precedes the launcher's own cgroup exit.
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while fast_gate_queue::store::populated(dir).expect("linked slice population") {
+            assert!(
+                Instant::now() < deadline,
+                "the acknowledged launcher did not leave its slice"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert_eq!(store.tree(run).expect("tree verdict"), TreeState::Unknown);
         store
             .scan()
