@@ -120,6 +120,10 @@ pub struct PreparedCommand<'a> {
 pub struct CommandRecording<'a, 'view> {
     prepared: &'a PreparedCommand<'view>,
     launch: Pending,
+    proof: TraceProof,
+}
+
+struct TraceProof {
     recorder: Recorder,
     trace: Trace,
     clock: Option<crate::store::LaunchClock>,
@@ -130,6 +134,7 @@ pub struct CommandResult {
     pub exit: u8,
     pub wall_ms: u64,
     pub published: bool,
+    pub fallback: bool,
 }
 
 enum Certified {
@@ -192,37 +197,45 @@ impl PreparedCommand<'_> {
         if !reuse {
             return Ok(Lookup::Miss("reuse was bypassed by request"));
         }
-        let (policy, machine) = match self.native_policy() {
+        let (_, machine) = match self.native_policy() {
             Ok(bound) => bound,
             Err(reason) => return Ok(Lookup::Miss(reason)),
         };
         let found = self.checked.lookup(self.cache, now, true)?;
-        if let Lookup::Hit(pass) = &found {
+        if matches!(found, Lookup::Hit(_)) {
             let machine = machine.clone();
             probe::within(self.source.deadline, move || machine.recheck())
                 .and_then(|result| result)
                 .map_err(|_| {
                     Unkeyable("the declared native machine facts could not be rechecked".into())
                 })?;
-            if !pass.fresh_for(policy, SystemTime::now().max(now)) {
-                return Ok(Lookup::Miss("the clock fact expired or was not recorded"));
-            }
-            if self
-                .cache
-                .refuses(self.checked.before.key(), self.source.deadline)?
-            {
-                return Ok(Lookup::Miss("this result key recorded a failure"));
-            }
         }
         Ok(found)
     }
 
-    pub fn credit_hit(&self, now: SystemTime, reuse: bool) -> Result<Lookup, Unkeyable> {
-        let decision = self.lookup(now, reuse)?;
-        if let Lookup::Hit(pass) = &decision {
-            self.cache.record_hit(self.checked.run, pass)?;
-        }
-        Ok(decision)
+    /// The last decision before committing to skip. Check the live caller's recipe
+    /// and inputs before sampling the clock under the failure marker's lock.
+    pub fn authorize_hit(
+        &self,
+        now: SystemTime,
+        live: impl FnOnce() -> Result<(), Unkeyable> + Send + 'static,
+    ) -> Result<Lookup, Unkeyable> {
+        let pass = match self.lookup(now, true)? {
+            Lookup::Hit(pass) => pass,
+            miss => return Ok(miss),
+        };
+        let (policy, _) = self.native_policy().map_err(|why| Unkeyable(why.into()))?;
+        self.cache.authorize_before(
+            self.checked.before.key(),
+            pass,
+            policy,
+            self.source.deadline,
+            live,
+        )
+    }
+
+    pub fn record_hit(&self, pass: &crate::Pass) -> Result<(), Unkeyable> {
+        self.cache.record_hit(self.checked.run, pass)
     }
 
     fn native_policy(&self) -> Result<(NativePolicy, &DeclaredFacts), &'static str> {
@@ -263,14 +276,7 @@ impl PreparedCommand<'_> {
             .wait_until(cutoff)
             .map_err(|_| Unkeyable("the protected command could not retire".into()))?;
         let authorized = authorized.map_err(unavailable)?;
-        match self.certify(
-            recording.recorder,
-            recording.trace,
-            recording.clock,
-            authorized,
-            &finished,
-            recording.until,
-        )? {
+        match self.certify(recording.proof, authorized, &finished, |_| Ok(()))? {
             Certified::Pass(candidate) => Ok(candidate),
             Certified::Fail(failure) => {
                 self.cache.record_failure(failure)?;
@@ -308,22 +314,28 @@ impl PreparedCommand<'_> {
         Ok(CommandRecording {
             prepared: self,
             launch,
-            recorder,
-            trace,
-            clock,
-            until: deadline,
+            proof: TraceProof {
+                recorder,
+                trace,
+                clock,
+                until: deadline,
+            },
         })
     }
 
     fn certify(
         &self,
-        mut recorder: Recorder,
-        trace: Trace,
-        clock: Option<crate::store::LaunchClock>,
+        proof: TraceProof,
         authorized: fast_gate_queue::lanes::SourceExecution<'_>,
         finished: &fast_gate_queue::Finished,
-        deadline: Instant,
+        verify: impl FnOnce(&fast_gate_observe::Evidence) -> Result<(), Unkeyable>,
     ) -> Result<Certified, Unkeyable> {
+        let TraceProof {
+            mut recorder,
+            trace,
+            clock,
+            until: deadline,
+        } = proof;
         if !authorized.matches_context(
             &self.recipe.context.fast_gate_binary,
             self.checked.recipe.context().environment,
@@ -343,8 +355,10 @@ impl PreparedCommand<'_> {
                 "the protected command did not pass in full".into(),
             ));
         }
+        let evidence = recorder.finish_before(deadline);
+        verify(&evidence)?;
         let candidate = self.checked.stage(
-            &recorder.finish_before(deadline),
+            &evidence,
             authorized.entered().directory_projection(),
             finished.wall_ms,
             SystemTime::now(),
@@ -402,6 +416,7 @@ impl CommandRecording<'_, '_> {
         interrupt: &Interrupt,
         source_old_enough: bool,
         runtime: Duration,
+        verify: impl FnOnce(&fast_gate_observe::Evidence) -> Result<(), Unkeyable>,
     ) -> fast_gate_diag::Result<CommandResult> {
         let grant = self.prepared.source.grant;
         if !job.matches_target(
@@ -429,29 +444,30 @@ impl CommandRecording<'_, '_> {
                 exit: 3,
                 wall_ms: 0,
                 published: false,
+                fallback: false,
             });
         };
         let cutoff = MonotonicDeadline::after(runtime).unwrap_or(self.launch.cutoff());
         let authorized = grant.authorize_launch(self.launch);
         let retired = job.retire_until(*started, interrupt, cutoff)?;
         let finished = retired.finished();
-        let (exit, verdict) = command_verdict(finished, authorized.is_ok(), interrupt.requested());
+        let (exit, mut verdict) =
+            command_verdict(finished, authorized.is_ok(), interrupt.requested());
         let wall_ms = finished.wall_ms;
         let candidate = authorized
             .ok()
             .filter(|_| matches!(exit, 0 | 1))
             .and_then(|authorized| {
                 self.prepared
-                    .certify(
-                        self.recorder,
-                        self.trace,
-                        self.clock,
-                        authorized,
-                        finished,
-                        self.until,
-                    )
+                    .certify(self.proof, authorized, finished, verify)
                     .ok()
             });
+        let fallback = matches!(exit, 0 | 1) && candidate.is_none();
+        if fallback {
+            verdict = Verdict::Unjudged(
+                "the sealed execution could not prove ordinary checkout semantics".into(),
+            );
+        }
         let settled = retired.finish(verdict)?;
         let exit = match settled.result() {
             Some(Verdict::Pass) if exit == 0 => 0,
@@ -475,6 +491,7 @@ impl CommandRecording<'_, '_> {
             exit,
             wall_ms,
             published,
+            fallback,
         })
     }
 }

@@ -38,6 +38,7 @@ pub(crate) struct Parsed {
     generated: BTreeSet<PathBuf>,
     pipes: BTreeSet<u64>,
     boundary: Option<(PathBuf, PathBuf)>,
+    protected: bool,
 }
 
 impl Parsed {
@@ -139,6 +140,13 @@ impl Parsed {
         if self.boundary.is_some() && !self.enter_payload(pid, name, &args, result)? {
             return Some(());
         }
+        if self.protected
+            && ["-1 EACCES ", "-1 EPERM ", "-1 EROFS "]
+                .into_iter()
+                .any(|errno| result.starts_with(errno))
+        {
+            self.faults.insert(Unkeyable::SandboxDenied);
+        }
         calls::record(self, pid, name, &args, result)
     }
 
@@ -182,6 +190,7 @@ pub(crate) fn read_payload(
 ) -> Parsed {
     let mut parsed = Parsed {
         scratch,
+        protected: boundary.is_some(),
         boundary,
         ..Parsed::default()
     };

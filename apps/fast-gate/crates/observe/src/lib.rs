@@ -76,6 +76,7 @@ pub enum Unkeyable {
     Docker,
     Network,
     UnverifiedDescriptor,
+    SandboxDenied,
     IoUring,
     UnobservedStep(String),
     InheritedEnvironment,

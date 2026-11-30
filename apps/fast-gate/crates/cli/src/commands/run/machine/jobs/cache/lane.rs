@@ -22,7 +22,6 @@ use std::{
 };
 
 pub(super) const SHM: NonZeroU64 = NonZeroU64::new(1 << 20).unwrap();
-const SOURCE: &str = "/lane-source";
 
 pub(super) struct Lane {
     pins: LanePins,
@@ -48,7 +47,7 @@ impl Lane {
         private(&parent)?;
         let control = parent.join("control");
         private(&control)?;
-        let policy = Sha256::digest(b"fast-gate protected command source v1").into();
+        let policy = Sha256::digest(b"fast-gate protected command checkout semantics v2").into();
         let lane = LanePool::new(project.clone(), NonZeroU16::MIN)
             .choose(BuildKey(policy), &[LaneStatus::Empty])
             .map_err(|_| unbound())?
@@ -85,7 +84,7 @@ impl Lane {
             SourceIntent {
                 manifest: snapshot.manifest().digest(),
                 policy,
-                logical_root: SOURCE.into(),
+                logical_root: files.root().to_owned(),
             },
         )
         .map_err(|_| unbound())?;
@@ -94,7 +93,7 @@ impl Lane {
                 &mut pins,
                 (&generation, registration),
                 &mount,
-                Path::new(SOURCE),
+                files.root(),
                 policy,
                 bytes,
             )

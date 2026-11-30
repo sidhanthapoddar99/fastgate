@@ -121,6 +121,87 @@ fn a_real_run_reuses_no_result_after_the_sealed_runtime_cap() {
     assert_ne!(doc["cache"][0]["decision"], "hit");
 }
 
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_no_pass_when_an_untracked_name_changes_the_verdict() {
+    for ignored in [false, true] {
+        let fixture = LiveCommand::new(", \"visible\"", "15s");
+        let root = fixture.work.path();
+        if ignored {
+            std::fs::write(root.join(".gitignore"), b"/visible\n").unwrap();
+        }
+        std::fs::write(root.join("visible"), b"a harmless fixture").unwrap();
+        for _ in 0..2 {
+            let (status, doc) = fixture.run();
+            assert_eq!(status, 1, "{doc}");
+            assert_eq!(doc["targets"][0]["status"], "failed", "{doc}");
+            assert_eq!(doc["cache"][0]["decision"], "unkeyable", "{doc}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_no_pass_after_a_live_credit_input_changes() {
+    for edit in [
+        "printf '!' > input",
+        "chmod 644 command",
+        "sed -i 's/deterministic-apart-from-traced-inputs = true/deterministic-apart-from-traced-inputs = false/' fast-gate.toml",
+    ] {
+        let fixture = LiveCommand::new(", \"affinity\"", "15s");
+        fixture.wait_for_source();
+        let (status, doc) = fixture.run();
+        assert_eq!(
+            (status, &doc["cache"][0]["decision"]),
+            (0, &json!("miss")),
+            "{doc}"
+        );
+        let shim = git_credit_edit(edit);
+        let path = std::env::join_paths(
+            std::iter::once(shim.path().to_owned())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let (status, doc) = fixture.run_env(&[("PATH", path.to_str().unwrap())]);
+        assert!(
+            shim.path().join("edited").is_file(),
+            "the edit reached the live check"
+        );
+        assert_ne!(doc["cache"][0]["decision"], "hit", "{doc}");
+        if edit.starts_with("printf") {
+            assert_eq!(status, 1, "{doc}");
+        }
+        if edit.starts_with("sed") {
+            assert_eq!(status, 0, "{doc}");
+            assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
+        }
+    }
+}
+
+fn git_credit_edit(edit: &str) -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let shim = tempfile::tempdir().unwrap();
+    let git = shim.path().join("git");
+    let script = format!(
+        r#"#!/bin/sh
+if [ "$1" = '-C' ] && [ "$3" = 'ls-files' ] && [ "$6" = '--others' ]; then
+    n=$(cat "$0.count" 2>/dev/null || true)
+    n=$(([object Object] + 1))
+    printf '%s' "$n" > "$0.count"
+    if [ "$n" = 3 ]; then
+        (cd "$2" && {edit}) || exit 2
+        touch "{base}/edited"
+    fi
+fi
+exec /usr/bin/git "$@"
+"#,
+        base = shim.path().display()
+    );
+    std::fs::write(&git, script).unwrap();
+    std::fs::set_permissions(git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    shim
+}
+
 struct LiveCommand {
     work: tempfile::TempDir,
     home: tempfile::TempDir,
@@ -157,6 +238,7 @@ LC_ALL = "C"
 TZ = "UTC0"
 
 [target.t.audit]
+strict = true
 environment = []
 "#
             ),
@@ -183,11 +265,17 @@ environment = []
     }
 
     fn run(&self) -> (i32, Value) {
+        self.run_env(&[])
+    }
+
+    fn run_env(&self, env: &[(&str, &str)]) -> (i32, Value) {
+        let mut vars = vec![("FASTGATE_GUARD", "required")];
+        vars.extend_from_slice(env);
         let out = crate::common::fixture::run(
             self.work.path(),
             self.home.path(),
             &["run", "t", "--json"],
-            &[("FASTGATE_GUARD", "required")],
+            &vars,
         );
         let doc = serde_json::from_slice(&out.stdout)
             .unwrap_or_else(|why| panic!("{why}: {}", stdout(&out)));

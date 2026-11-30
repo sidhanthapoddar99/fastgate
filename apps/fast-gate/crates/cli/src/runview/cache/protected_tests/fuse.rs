@@ -351,7 +351,7 @@ fn verify_command(
         Lookup::Miss(reason) if reason.contains("unbound ambient")
     ));
     assert!(
-        matches!(prepare().credit_hit(now, true).unwrap(), Lookup::Miss(reason) if reason.contains("unbound ambient"))
+        matches!(prepare().authorize_hit(now, || Ok(())).unwrap(), Lookup::Miss(reason) if reason.contains("unbound ambient"))
     );
     let deadline = Instant::now() + Duration::from_secs(15);
     let other = identity(&format!("{}-unrelated", run.run_id));

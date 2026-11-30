@@ -161,8 +161,43 @@ impl Driver<'_, '_> {
         target: &str,
         run: RunId,
         logs: LogDirectory,
-        mut warnings: Vec<Diagnostic>,
+        warnings: Vec<Diagnostic>,
     ) -> Result<LeafOutcome, Failure> {
+        if let Some(outcome) = self.leaf_attempt(target, run, logs, warnings.clone())? {
+            return Ok(outcome);
+        }
+        let matches = self
+            .work
+            .matches
+            .ok_or_else(|| fault("the run arguments are missing"))?;
+        let fresh = crate::selection::load(matches)?;
+        if !fresh.config.runs.contains_key(target) {
+            return Err(fault(
+                "the selected target changed before ordinary execution",
+            ));
+        }
+        let work = Work {
+            loaded: &fresh,
+            result_reuse: false,
+            ..*self.work
+        };
+        let ordinary = Driver {
+            work: &work,
+            recipe: Recipe::new(&fresh, &self.queue.limits),
+            ..*self
+        };
+        ordinary
+            .leaf_attempt(target, RunId::generate(), logs, warnings)?
+            .ok_or_else(|| fault("the ordinary job did not settle"))
+    }
+
+    fn leaf_attempt(
+        &self,
+        target: &str,
+        run: RunId,
+        logs: LogDirectory,
+        mut warnings: Vec<Diagnostic>,
+    ) -> Result<Option<LeafOutcome>, Failure> {
         let picked = Picked {
             targets: vec![target.into()],
             header: self.work.picked.header.clone(),
@@ -221,9 +256,10 @@ impl Driver<'_, '_> {
             return Err(Diagnostic::error(&code::CANCELLED, "the run was interrupted").into());
         }
         let mut admitted = Some(job);
-        if let Some(outcome) = cache::attempt(self, &work, &plan, &input, deadline, &mut admitted)?
-        {
-            return Ok(outcome);
+        match cache::attempt(self, &work, &plan, &input, deadline, &mut admitted)? {
+            cache::Attempt::Report(outcome) => return Ok(Some(*outcome)),
+            cache::Attempt::RetryOrdinary => return Ok(None),
+            cache::Attempt::Ordinary => {}
         }
         job = admitted.expect("an uncached job retains its admitted lease");
         plan.registration = job.grant().registration;
@@ -269,6 +305,7 @@ impl Driver<'_, '_> {
             peak: peaks[0],
         }
         .packet(self.ctx, target)
+        .map(Some)
     }
 }
 

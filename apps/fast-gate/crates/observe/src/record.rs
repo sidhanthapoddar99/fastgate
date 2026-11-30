@@ -24,6 +24,10 @@ const SYSCALLS: &str = concat!(
     "ptrace,process_vm_readv,process_vm_writev,fanotify_init,inotify_add_watch,io_setup,io_submit,bpf,",
     "sched_getaffinity,sched_setaffinity"
 );
+const PROTECTED_SYSCALLS: &str = concat!(
+    "perf_event_open,keyctl,add_key,request_key,mount,umount2,",
+    "open_tree,move_mount,fsopen,fsconfig,fsmount,mount_setattr"
+);
 
 pub struct Recorder {
     classifier: Classifier,
@@ -231,30 +235,43 @@ impl Trace {
     }
 
     pub fn prefix(&self) -> Vec<String> {
-        Self::prefix_to(&format!(
-            "/proc/{}/fd/{}",
-            std::process::id(),
-            self.writer.as_raw_fd()
-        ))
+        Self::prefix_to(
+            &format!(
+                "/proc/{}/fd/{}",
+                std::process::id(),
+                self.writer.as_raw_fd()
+            ),
+            false,
+        )
     }
 
     /// The protected supervisor attaches this exact writer to strace's inherited stderr.
     pub fn inherited_output(&self) -> (BorrowedFd<'_>, Vec<String>) {
-        (self.writer.as_fd(), Self::prefix_to("/proc/self/fd/2"))
+        (
+            self.writer.as_fd(),
+            Self::prefix_to("/proc/self/fd/2", true),
+        )
     }
 
-    fn prefix_to(output: &str) -> Vec<String> {
+    fn prefix_to(output: &str, protected: bool) -> Vec<String> {
+        let filter = if protected {
+            format!("trace={SYSCALLS},{PROTECTED_SYSCALLS}")
+        } else {
+            format!("trace={SYSCALLS}")
+        };
+        // A seccomp ERRNO rejection takes precedence over strace's seccomp event.
+        // The protected producer must see those rejected calls as well.
         [
             STRACE,
             "-f",
-            "--seccomp-bpf",
+            if protected { "-q" } else { "--seccomp-bpf" },
             "--kill-on-exit",
             "-q",
             "-s",
             "0",
             "-yy",
             "-e",
-            &format!("trace={SYSCALLS}"),
+            &filter,
             "-o",
             output,
             "--",

@@ -25,6 +25,14 @@ const FAILED: &str = "failed";
 
 pub(super) struct Results(OwnedFd);
 
+pub(super) struct KeyLock(OwnedFd);
+
+impl Drop for KeyLock {
+    fn drop(&mut self) {
+        let _ = fs::flock(&self.0, fs::FlockOperation::Unlock);
+    }
+}
+
 impl Results {
     pub(super) fn pin(path: &Path) -> io::Result<Self> {
         Ok(Self(fs::openat2(
@@ -66,14 +74,21 @@ impl Results {
     }
 
     pub(super) fn mark_failure(&self, key: &str) -> io::Result<()> {
-        let directory = self.ensure_leaf(key)?;
-        match fs::mkdirat(&directory, FAILED, Mode::RUSR | Mode::XUSR) {
+        let lock = self.lock_key(key)?;
+        let directory = &lock.0;
+        match fs::mkdirat(directory, FAILED, Mode::RUSR | Mode::XUSR) {
             Ok(()) | Err(Errno::EXIST) => {}
             Err(why) => return Err(why.into()),
         }
-        fs::fsync(&directory)?;
+        fs::fsync(directory)?;
         fs::fsync(&self.0)?;
         Ok(())
+    }
+
+    pub(super) fn lock_key(&self, key: &str) -> io::Result<KeyLock> {
+        let directory = self.ensure_leaf(key)?;
+        fs::flock(&directory, fs::FlockOperation::NonBlockingLockExclusive)?;
+        Ok(KeyLock(directory))
     }
 
     fn ensure_leaf(&self, key: &str) -> io::Result<OwnedFd> {

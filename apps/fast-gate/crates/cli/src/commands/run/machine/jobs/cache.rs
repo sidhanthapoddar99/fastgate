@@ -20,6 +20,12 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+pub(super) enum Attempt {
+    Ordinary,
+    RetryOrdinary,
+    Report(Box<LeafOutcome>),
+}
+
 pub(super) fn attempt(
     driver: &Driver<'_, '_>,
     work: &Work<'_>,
@@ -27,29 +33,35 @@ pub(super) fn attempt(
     input: &str,
     deadline: Instant,
     admitted: &mut Option<AdmittedJob>,
-) -> Result<Option<LeafOutcome>, Failure> {
+) -> Result<Attempt, Failure> {
     let Some(run) = Eligible::check(work, &plan.target) else {
-        return Ok(None);
+        return Ok(Attempt::Ordinary);
     };
     if !driver.queue.scopes {
-        return Ok(None);
+        return Ok(Attempt::Ordinary);
     }
     let job = admitted
         .as_ref()
         .expect("the coordinator owns its admitted job");
     let Ok(preparation) = Prepared::new(driver, work, &run, job, deadline) else {
-        return Ok(None);
+        return Ok(Attempt::Ordinary);
     };
     if !same_recipe(driver, work) {
         let _ = preparation.lane.retire();
-        return Ok(None);
+        return Ok(Attempt::Ordinary);
     }
-    let result = preparation.run(driver, &run, input, deadline, admitted);
+    let result = preparation.run(driver, work, &run, input, (deadline, admitted));
     let retired = preparation.lane.retire();
     let Some(result) = result? else {
-        return Ok(None);
+        return Ok(Attempt::Ordinary);
     };
-    report::deliver(driver, work, plan, result, retired.err()).map(Some)
+    if result.fallback {
+        retired.map_err(|_| super::fault("the discarded source view could not retire"))?;
+        return Ok(Attempt::RetryOrdinary);
+    }
+    report::deliver(driver, work, plan, result, retired.err())
+        .map(Box::new)
+        .map(Attempt::Report)
 }
 
 fn same_recipe(driver: &Driver<'_, '_>, work: &Work<'_>) -> bool {
@@ -89,6 +101,9 @@ impl<'a> Eligible<'a> {
         let (program, rest) = argv.split_first()?;
         let program = Path::new(program.strip_prefix("./")?);
         let audit = &loaded.project.target.get(target)?.value.audit;
+        if !audit.strict {
+            return None;
+        }
         let env = fast_gate_run::session::scrubbed_environment(run, audit.environment.as_deref()?)?
             .into_iter()
             .map(|(name, value)| (name.into(), value.into()))
@@ -107,7 +122,7 @@ impl<'a> Eligible<'a> {
 struct Prepared {
     lane: lane::Lane,
     cache: Cache,
-    files: source::Files,
+    files: std::sync::Arc<source::Files>,
     helper: PathBuf,
     helper_digest: [u8; 32],
     machine: DeclaredFacts,
@@ -125,7 +140,11 @@ impl Prepared {
         let grant = job.grant();
         let funded = NonZeroU64::new(grant.grant.memory / 8)
             .ok_or_else(|| Unkeyable("no memory for the protected source".into()))?;
-        let files = source::Files::read(&work.loaded.root, funded.get(), deadline)?;
+        let files = std::sync::Arc::new(source::Files::read(
+            &work.loaded.root,
+            funded.get(),
+            deadline,
+        )?);
         files.inputs(run.program)?;
         let helper = std::env::current_exe().map_err(|_| unavailable())?;
         let env = run.env.clone();
@@ -164,11 +183,12 @@ impl Prepared {
     fn run(
         &self,
         driver: &Driver<'_, '_>,
+        work: &Work<'_>,
         command: &Eligible<'_>,
         input: &str,
-        deadline: Instant,
-        admitted: &mut Option<AdmittedJob>,
+        job: (Instant, &mut Option<AdmittedJob>),
     ) -> Result<Option<report::Result>, Failure> {
+        let (deadline, admitted) = job;
         let context = Context {
             unit: &self.run.target,
             lane: &self.run.lane,
@@ -191,6 +211,18 @@ impl Prepared {
         let Ok(grant) = self.lane.claim(deadline) else {
             return Ok(None);
         };
+        let Ok(mount) = grant.mount_request_before(lane::SHM, deadline) else {
+            return Ok(None);
+        };
+        let provider = mount.provider().to_owned();
+        let files = self.files.clone();
+        if !matches!(
+            fast_gate_observe::probe::within(deadline, move || files
+                .verify_modes(&provider, deadline)),
+            Ok(Ok(()))
+        ) {
+            return Ok(None);
+        }
         if !lane::static_executable(&grant, command.program, deadline) {
             return Ok(None);
         }
@@ -211,31 +243,40 @@ impl Prepared {
         if driver.interrupt.requested() {
             return Ok(None);
         }
-        if let Ok(Lookup::Hit(pass)) = prepared.credit_hit(now, true) {
-            admitted
-                .take()
-                .expect("the hit owns its admitted job")
-                .finish_unstarted("satisfied by a verified cached pass".into())?;
-            return Ok(Some(report::Result {
-                decision: Decision::Hit,
-                why: "reused a verified passing result",
-                exit: 0,
-                wall_ms: pass.wall_ms.unwrap_or_default(),
-                ran: false,
-            }));
+        match prepared.authorize_hit(now, self.live_check(driver, work, deadline)) {
+            Ok(Lookup::Hit(pass)) => {
+                take_job(admitted)
+                    .finish_unstarted("satisfied by a verified cached pass".into())?;
+                let _ = prepared.record_hit(&pass);
+                return Ok(Some(report::Result::hit(pass)));
+            }
+            Err(_) => {
+                take_job(admitted)
+                    .finish_unstarted("the cached result could not be revalidated".into())?;
+                return Ok(Some(report::Result::retry()));
+            }
+            Ok(Lookup::Miss(_)) => {}
         }
         let Ok(recording) = prepared.begin(deadline) else {
             return Ok(None);
         };
-        let job = admitted
-            .take()
-            .expect("the sealed execution owns its admitted job");
+        let job = take_job(admitted);
         let result = recording.run_job(
             job,
             input,
             driver.interrupt,
             self.files.old_enough(now),
             command.timeout,
+            |trace| {
+                let inputs = trace.inputs().clone();
+                let files = self.files.clone();
+                fast_gate_observe::probe::within(deadline, move || {
+                    files.verify_trace(inputs, deadline)
+                })
+                .map_err(|_| {
+                    Unkeyable("the live trace could not be compared to the checkout".into())
+                })?
+            },
         )?;
         Ok(Some(report::Result {
             decision: if result.published {
@@ -251,8 +292,40 @@ impl Prepared {
             exit: result.exit,
             wall_ms: result.wall_ms,
             ran: true,
+            fallback: result.fallback,
         }))
     }
+
+    fn live_check(
+        &self,
+        driver: &Driver<'_, '_>,
+        work: &Work<'_>,
+        deadline: Instant,
+    ) -> impl FnOnce() -> Result<(), Unkeyable> + Send + 'static {
+        let recipe = driver.recipe;
+        let limits = driver.queue.limits;
+        let matches = work.matches.cloned();
+        let files = self.files.clone();
+        move || {
+            files.recheck(deadline)?;
+            let same = matches
+                .as_ref()
+                .and_then(|matches| crate::selection::load(matches).ok())
+                .is_some_and(|fresh| super::Recipe::new(&fresh, &limits) == recipe);
+            if !same {
+                return Err(Unkeyable(
+                    "the live command recipe changed before reuse".into(),
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
+fn take_job(admitted: &mut Option<AdmittedJob>) -> AdmittedJob {
+    admitted
+        .take()
+        .expect("the cache owns the exact admitted job")
 }
 
 fn unavailable() -> Unkeyable {

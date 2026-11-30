@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod authorization;
 mod clock;
 mod disk;
 #[cfg(test)]
@@ -273,8 +275,43 @@ impl Cache {
         Ok(self.verify_receipt(&key, found, now))
     }
 
-    pub(crate) fn refuses(&self, key: &Key, deadline: Instant) -> Result<bool, Unkeyable> {
-        self.refuses_key(&key.hex(), deadline)
+    pub(crate) fn authorize_before(
+        &self,
+        key: &Key,
+        pass: Pass,
+        policy: NativePolicy,
+        deadline: Instant,
+        live: impl FnOnce() -> Result<(), Unkeyable> + Send + 'static,
+    ) -> Result<Lookup, Unkeyable> {
+        self.authorize_at(key, pass, policy, deadline, live, SystemTime::now)
+    }
+
+    fn authorize_at(
+        &self,
+        key: &Key,
+        pass: Pass,
+        policy: NativePolicy,
+        deadline: Instant,
+        live: impl FnOnce() -> Result<(), Unkeyable> + Send + 'static,
+        wall: impl FnOnce() -> SystemTime + Send + 'static,
+    ) -> Result<Lookup, Unkeyable> {
+        let key = key.hex();
+        let directory = Arc::clone(&self.directory);
+        probe::within(deadline, move || {
+            let fault = |_| Unkeyable("the result key could not be locked and checked".into());
+            let _lock = directory.lock_key(&key).map_err(fault)?;
+            if directory.failed(&key).map_err(fault)? {
+                return Ok(Lookup::Miss("this result key recorded a failure"));
+            }
+            live()?;
+            probe::remaining(deadline).map_err(fault)?;
+            if !pass.fresh_for(policy, wall()) {
+                return Ok(Lookup::Miss("the clock fact expired or was not recorded"));
+            }
+            probe::remaining(deadline).map_err(fault)?;
+            Ok(Lookup::Hit(pass))
+        })
+        .map_err(|_| Unkeyable("the hit could not be authorized before the deadline".into()))?
     }
 
     fn refuses_key(&self, key: &str, deadline: Instant) -> Result<bool, Unkeyable> {

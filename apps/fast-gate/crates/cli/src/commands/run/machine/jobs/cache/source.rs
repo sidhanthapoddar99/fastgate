@@ -3,14 +3,26 @@
 use fast_gate_cache::{Input, InputKind, Unkeyable};
 use fast_gate_queue::lanes::capture::{self, FileRevision};
 use fast_gate_queue::lanes::{Snapshot, Source};
-use rustix::fs::{self as unix, Mode, OFlags, ResolveFlags, Stat};
+use rustix::{
+    fd::OwnedFd,
+    fs::{self as unix, Mode, OFlags, ResolveFlags, Stat},
+};
 use std::{
     collections::BTreeSet,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-pub(crate) struct Files(Vec<FileInput>);
+pub(crate) struct Files {
+    root: PathBuf,
+    dir: OwnedFd,
+    files: Vec<FileInput>,
+}
+
+const INSIDE: ResolveFlags = ResolveFlags::BENEATH
+    .union(ResolveFlags::NO_SYMLINKS)
+    .union(ResolveFlags::NO_XDEV);
 
 struct FileInput {
     path: PathBuf,
@@ -21,7 +33,7 @@ struct FileInput {
 
 impl Files {
     pub(crate) fn old_enough(&self, now: SystemTime) -> bool {
-        self.0.iter().all(|file| {
+        self.files.iter().all(|file| {
             u64::try_from(file.stat.st_ctime)
                 .ok()
                 .and_then(|secs| {
@@ -42,15 +54,8 @@ impl Files {
 
     fn capture(root: &Path, mut left: u64, until: Instant) -> Result<Self, Unkeyable> {
         let repo = fast_gate_git::Repo::open(root).map_err(|_| invalid_source())?;
-        let names = repo.tracked().map_err(|_| invalid_source())?;
-        let dir = unix::openat2(
-            unix::CWD,
-            root,
-            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY,
-            Mode::empty(),
-            ResolveFlags::NO_SYMLINKS,
-        )
-        .map_err(|_| invalid_source())?;
+        let names = repo.file_candidates().map_err(|_| invalid_source())?;
+        let dir = open_root(root)?;
         let mut files = Vec::with_capacity(names.len());
         for path in &names {
             fast_gate_observe::probe::remaining(until).map_err(|_| invalid_source())?;
@@ -58,31 +63,46 @@ impl Files {
             left -= file.bytes.len() as u64;
             files.push(file);
         }
-        if repo.tracked().map_err(|_| invalid_source())? != names {
+        let captured = Self {
+            root: root.to_owned(),
+            dir,
+            files,
+        };
+        captured.recheck(until)?;
+        Ok(captured)
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(super) fn recheck(&self, until: Instant) -> Result<(), Unkeyable> {
+        let repo = fast_gate_git::Repo::open(&self.root).map_err(|_| invalid_source())?;
+        let names = repo.file_candidates().map_err(|_| invalid_source())?;
+        if !names
+            .iter()
+            .map(Path::new)
+            .eq(self.files.iter().map(|file| file.path.as_path()))
+        {
             return Err(invalid_source());
         }
-        for file in &files {
+        let named = open_root(&self.root)?;
+        for file in &self.files {
             fast_gate_observe::probe::remaining(until).map_err(|_| invalid_source())?;
             file.revision
-                .recheck(&dir, &file.path)
+                .recheck(&named, &file.path)
                 .map_err(|_| invalid_source())?;
         }
-        let found = unix::statat(unix::CWD, root, unix::AtFlags::SYMLINK_NOFOLLOW)
-            .map_err(|_| invalid_source())?;
-        let opened = unix::fstat(&dir).map_err(|_| invalid_source())?;
-        if (found.st_dev, found.st_ino) != (opened.st_dev, opened.st_ino) {
-            return Err(invalid_source());
-        }
-        Ok(Self(files))
+        Ok(())
     }
 
     pub(crate) fn snapshot(&self) -> Result<Snapshot<'_>, Unkeyable> {
-        Snapshot::new(self.0.iter().map(|file| {
+        Snapshot::new(self.files.iter().map(|file| {
             (
                 file.path.clone(),
-                Source::File {
+                Source::FileMode {
                     bytes: &file.bytes,
-                    executable: file.stat.st_mode & 0o111 != 0,
+                    mode: file.stat.st_mode & 0o7777,
                 },
             )
         }))
@@ -91,14 +111,16 @@ impl Files {
 
     pub(crate) fn inputs(&self, program: &Path) -> Result<BTreeSet<Input>, Unkeyable> {
         if !self
-            .0
+            .files
             .iter()
             .any(|file| file.path == program && file.stat.st_mode & 0o111 != 0)
         {
-            return Err(Unkeyable("the command is not a tracked executable".into()));
+            return Err(Unkeyable(
+                "the command is not an inventoried executable".into(),
+            ));
         }
         Ok(self
-            .0
+            .files
             .iter()
             .map(|file| Input {
                 path: file.path.clone(),
@@ -116,6 +138,87 @@ impl Files {
             ])
             .collect())
     }
+
+    pub(super) fn verify_modes(&self, provider: &Path, until: Instant) -> Result<(), Unkeyable> {
+        let mut checked = BTreeSet::new();
+        for path in self.files.iter().flat_map(|file| file.path.ancestors()) {
+            if !checked.insert(path) {
+                continue;
+            }
+            fast_gate_observe::probe::remaining(until).map_err(|_| invalid_source())?;
+            let relative = if path.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                path
+            };
+            let source = self.stat(relative)?;
+            let mirror =
+                std::fs::symlink_metadata(provider.join(relative)).map_err(|_| invalid_source())?;
+            if (source.st_mode, source.st_uid, source.st_gid)
+                != (mirror.mode(), mirror.uid(), mirror.gid())
+            {
+                return Err(invalid_source());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn verify_trace(
+        &self,
+        inputs: BTreeSet<fast_gate_observe::Input>,
+        until: Instant,
+    ) -> Result<(), Unkeyable> {
+        use fast_gate_observe::{InputKind, InputSource, Presence};
+        self.recheck(until)?;
+        for input in inputs {
+            fast_gate_observe::probe::remaining(until).map_err(|_| invalid_source())?;
+            if input.source != InputSource::Project {
+                return Err(invalid_source());
+            }
+            match input.presence {
+                Presence::Missing if self.missing(&input.path) => {}
+                Presence::Present
+                    if matches!(
+                        input.kind,
+                        InputKind::Content | InputKind::Executable | InputKind::WorkingDirectory
+                    ) => {}
+                _ => return Err(invalid_source()),
+            }
+        }
+        Ok(())
+    }
+
+    fn missing(&self, path: &Path) -> bool {
+        !fast_gate_observe::forbidden(path)
+            && matches!(self.open_name(path), Err(rustix::io::Errno::NOENT))
+    }
+
+    fn stat(&self, path: &Path) -> Result<Stat, Unkeyable> {
+        self.open_name(path)
+            .and_then(unix::fstat)
+            .map_err(|_| invalid_source())
+    }
+
+    fn open_name(&self, path: &Path) -> rustix::io::Result<OwnedFd> {
+        unix::openat2(
+            &self.dir,
+            path,
+            OFlags::PATH | OFlags::CLOEXEC,
+            Mode::empty(),
+            INSIDE,
+        )
+    }
+}
+
+fn open_root(root: &Path) -> Result<OwnedFd, Unkeyable> {
+    unix::openat2(
+        unix::CWD,
+        root,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )
+    .map_err(|_| invalid_source())
 }
 
 impl FileInput {
@@ -137,5 +240,5 @@ impl FileInput {
 }
 
 fn invalid_source() -> Unkeyable {
-    Unkeyable("the current tracked source could not be verified for the protected view".into())
+    Unkeyable("the current checkout could not be verified for the protected view".into())
 }

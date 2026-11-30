@@ -26,6 +26,31 @@ pub(super) struct Result {
     pub exit: u8,
     pub wall_ms: u64,
     pub ran: bool,
+    pub fallback: bool,
+}
+
+impl Result {
+    pub(super) fn hit(pass: fast_gate_cache::Pass) -> Self {
+        Self {
+            decision: Decision::Hit,
+            why: "reused a verified passing result",
+            exit: 0,
+            wall_ms: pass.wall_ms.unwrap_or_default(),
+            ran: false,
+            fallback: false,
+        }
+    }
+
+    pub(super) fn retry() -> Self {
+        Self {
+            decision: Decision::Unkeyable,
+            why: "the checkout could not be revalidated",
+            exit: 3,
+            wall_ms: 0,
+            ran: false,
+            fallback: true,
+        }
+    }
 }
 
 pub(super) fn deliver(

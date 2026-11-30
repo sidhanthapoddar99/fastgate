@@ -17,6 +17,8 @@ _start:
         je affinity_probe
         cmpb $104, (%rsi)              /* protected runtime cap probe */
         je wait_for_retirement
+        cmpb $118, (%rsi)              /* check a working-tree name */
+        je visible_probe
         movq 40(%rsp), %rsi             /* first environment entry */
         testq %rsi, %rsi
         jz error
@@ -70,6 +72,15 @@ done:
         syscall
 wait_for_retirement:
         jmp wait_for_retirement
+visible_probe:
+        movl $257, %eax                 /* openat */
+        movl $-100, %edi                /* AT_FDCWD */
+        xorl %edx, %edx
+        syscall
+        xorl %edi, %edi
+        testq %rax, %rax
+        setns %dil
+        jmp done
 affinity_probe:
         subq $128, %rsp
         movl $204, %eax                 /* sched_getaffinity */

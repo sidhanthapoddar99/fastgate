@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 /// Bytes supplied by the already-authorized snapshot capture for one allowlisted path.
 pub enum Source<'a> {
     File { bytes: &'a [u8], executable: bool },
+    FileMode { bytes: &'a [u8], mode: u32 },
     Symlink(&'a Path),
 }
 
@@ -94,14 +95,16 @@ impl<'a> Snapshot<'a> {
                 }
             }
             let entry = match source {
-                Source::File { bytes, executable } => {
-                    files.insert(path.clone(), bytes);
-                    Entry::File {
-                        digest: Sha256::digest(bytes).into(),
-                        size: bytes.len() as u64,
-                        mode: if executable { 0o755 } else { 0o644 },
-                    }
+                Source::File { bytes, executable } => insert_file(
+                    &mut files,
+                    &path,
+                    bytes,
+                    if executable { 0o755 } else { 0o644 },
+                ),
+                Source::FileMode { bytes, mode } if mode & !0o777 == 0 => {
+                    insert_file(&mut files, &path, bytes, mode)
                 }
+                Source::FileMode { .. } => return Err(invalid_source_path(&path)),
                 Source::Symlink(target) => {
                     if target.is_absolute() || target.as_os_str().is_empty() {
                         return Err(invalid_source_path(&path));
@@ -126,6 +129,20 @@ impl<'a> Snapshot<'a> {
 
     pub fn manifest(&self) -> &MirrorManifest {
         &self.manifest
+    }
+}
+
+fn insert_file<'a>(
+    files: &mut BTreeMap<PathBuf, &'a [u8]>,
+    path: &Path,
+    bytes: &'a [u8],
+    mode: u32,
+) -> Entry {
+    files.insert(path.to_owned(), bytes);
+    Entry::File {
+        digest: Sha256::digest(bytes).into(),
+        size: bytes.len() as u64,
+        mode,
     }
 }
 
