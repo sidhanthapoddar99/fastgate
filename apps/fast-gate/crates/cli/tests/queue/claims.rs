@@ -6,9 +6,8 @@ use serde_json::Value;
 use std::time::Duration;
 
 /// Not a test: the command a run in `connections_claimed_inside_queue_exec_…` runs. Inside the run's
-/// lease it claims 2 connections per thread of the pool `pg-test`, which holds 4, without waiting.
-/// It exits 0 once it holds them, 3 when it would wait, and with `FGQ_CLAIM=stay` holds them until
-/// it is ended.
+/// lease it claims two connections per thread, filling a pool sized to the lease width.
+/// It exits 0 when it acquires them, 3 when it would wait, or holds until cancelled in stay mode.
 #[test]
 fn claim_helper() {
     use fast_gate_queue::{Ask, Cap, Class, Priority, Request, RunId, Wait};
@@ -17,6 +16,10 @@ fn claim_helper() {
     };
     let home = std::path::PathBuf::from(std::env::var_os("FASTGATE_HOME").expect("a home"));
     let queue = helper_queue(&home);
+    let width: u32 = std::env::var("FASTGATE_LEASE_THREADS")
+        .expect("the enclosing width")
+        .parse()
+        .expect("numeric width");
     let ask = Ask {
         threads_min: 1,
         threads_max: 1,
@@ -37,7 +40,7 @@ fn claim_helper() {
         target: "db".into(),
         class: Class::Edit,
         priority: Priority::Normal,
-        ask: ask.connections("pg-test", 2, 4).expect("a pool"),
+        ask: ask.connections("pg-test", 2, 2 * width).expect("a pool"),
         cap: Cap::default(),
         checkout_cap: Default::default(),
     };
@@ -45,7 +48,9 @@ fn claim_helper() {
         Ok(lease) => {
             assert!(lease.is_inherited(), "the claim is part of the run");
             if mode == "stay" {
-                std::thread::sleep(Duration::from_secs(600));
+                loop {
+                    std::thread::park();
+                }
             }
             0
         }
@@ -77,6 +82,8 @@ fn helper_queue(home: &std::path::Path) -> fast_gate_queue::Queue {
 #[test]
 fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run() {
     let s = sample();
+    let available = fast_gate_queue::machine::own_threads().expect("fixture CPU allowance");
+    let width = (available / 2).clamp(1, 2).to_string();
     let me = std::env::current_exe().expect("this test binary");
     let me = me.to_str().expect("a UTF-8 path");
     let exec = |run: &str| -> Vec<String> {
@@ -85,7 +92,7 @@ fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run(
             "exec",
             "--edit",
             "--threads",
-            "2",
+            &width,
             "--memory",
             "8MiB",
             "--run",
@@ -103,7 +110,15 @@ fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run(
     let args = exec("a");
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut holding = Bg::start_env(&s, &args, &[("FGQ_CLAIM", "stay")]);
-    settles(&s, 2, 0);
+    let live = settles(&s, 2, 0);
+    assert!(
+        live["running"]
+            .as_array()
+            .expect("running rows")
+            .iter()
+            .any(|row| row["target"] == "db"),
+        "the connection claim is live: {live:#}"
+    );
     let runtime = s.runtime();
     let claimant = [
         ("FGQ_CLAIM", "once"),
@@ -112,15 +127,14 @@ fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run(
             runtime.to_str().expect("fixture runtime"),
         ),
     ];
-    let args = exec("b");
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = s.run_env(&args, &claimant);
-    assert_eq!(
-        code(&out),
-        3,
-        "4 of 4 connections are claimed: {}",
-        stderr(&out)
-    );
+    // An independent contender needs a second CPU to reach its connection claim.
+    // The queue process harness also exercises cross-run contention with a synthetic budget.
+    if available >= 2 {
+        let args = exec("b");
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = s.run_env(&args, &claimant);
+        assert_eq!(code(&out), 3, "the pool is claimed: {}", stderr(&out));
+    }
     let (doc, out) = s.json(&["queue", "cancel", "a"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     assert_ne!(doc["cancel"][0]["reached"]["kind"], "not-found", "{doc:#}");
