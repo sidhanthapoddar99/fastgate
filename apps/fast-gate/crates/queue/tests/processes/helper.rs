@@ -100,6 +100,7 @@ pub enum Mode {
     Detached,
     ManagerAppears,
     WaitMemory,
+    InterruptAtGate,
 }
 
 /// A helper child, killed when the test lets go of it, so a failed test leaves no process behind.
@@ -215,10 +216,21 @@ fn lower_memory_at_handoff(args: &[OsString]) {
     }
 }
 
+fn pause_payload_at_handoff(args: &[OsString]) {
+    if args.first().is_some_and(|arg| arg == "--fastgate-payload")
+        && let Some(root) = std::env::var_os("FGQ_PAUSE_PAYLOAD")
+    {
+        let root = PathBuf::from(root);
+        std::fs::write(root.join("gate-paused"), "").expect("payload gate is waiting");
+        await_file(&root, "gate-release");
+    }
+}
+
 pub fn run_helper() {
     let args: Vec<OsString> = std::env::args_os().collect();
     if let Some(at) = args.iter().position(|a| a == "fgq-launch") {
         lower_memory_at_handoff(&args[at + 1..]);
+        pause_payload_at_handoff(&args[at + 1..]);
         std::process::exit(fast_gate_queue::launch::launcher(&args[at + 1..]));
     }
     if let Some(at) = args.iter().position(|a| a == "fgq-allocate") {
@@ -241,6 +253,39 @@ pub fn run_helper() {
     let req = request(&run, &var("FGQ_PROJECT"), class, threads);
     let write = |name: &str, text: &str| std::fs::write(root.join(name), text).expect("signal");
     match mode.as_str() {
+        "InterruptAtGate" => {
+            use fast_gate_queue::launch::{Interrupt, StartWait};
+            use fast_gate_queue::{Ended, Launch};
+
+            let mut lease = q
+                .enclosing()
+                .expect("look up parent")
+                .expect("inherited lease");
+            let interrupt = Interrupt::catch().expect("catch foreground interrupt");
+            let Launch::Started(started) = lease
+                .launch_observed(
+                    &[
+                        "touch".into(),
+                        root.join("unexpected-payload").into_os_string(),
+                    ],
+                    StartWait::Unlimited,
+                    &interrupt,
+                    |cmd| {
+                        cmd.env("FGQ_PAUSE_PAYLOAD", &root);
+                    },
+                )
+                .expect("launcher starts")
+            else {
+                panic!("the already-started launcher must report cancellation");
+            };
+            let finished = started
+                .wait_observed(&interrupt, |_| {})
+                .expect("wait for retirement");
+            assert!(interrupt.requested());
+            assert_eq!(finished.ended, Ended::Cancelled(None));
+            write("inherited-not-run", "");
+            std::process::exit(130);
+        }
         "WaitMemory" => {
             let mut lease = q.admit(req, Wait::No, &mut |_| {}).expect("admitted");
             let result = lease

@@ -197,18 +197,39 @@ impl Started {
         let memory = self.start_window.deadline()?;
         let mut asked = false;
         loop {
-            if !asked && interrupted() {
-                self.request_interrupt(&pidfd)?;
-                asked = true;
+            if let Some(foreground) = &self.foreground
+                && foreground
+                    .answer(self.child.id())
+                    .map_err(|e| self.unknown(&format!("foreground authorization failed: {e}")))?
+            {
+                self.foreground = None;
             }
-            if let Some(slice) = &self.slice {
+            if !asked && interrupted() {
+                if self.foreground.is_none() {
+                    self.request_interrupt(&pidfd)?;
+                    asked = true;
+                } else if !matches!(startup, Startup::Opening(_)) {
+                    // The launcher may already hold admission while preparing its request.
+                    self.signal_launcher(&pidfd)?;
+                    asked = true;
+                }
+            }
+            if self.foreground.is_none()
+                && let Some(slice) = &self.slice
+            {
                 let dir = slice.dir();
                 observe(&dir);
                 if let Some(used) = machine::usage(&dir) {
                     peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
                 }
             }
-            if machine::procs::exited_within(&pidfd, POLL).map_err(|why| self.unknown(&why))? {
+            let exited = match &self.foreground {
+                Some(foreground) => foreground
+                    .exited_within(&pidfd, POLL)
+                    .map_err(|e| e.to_string()),
+                None => machine::procs::exited_within(&pidfd, POLL),
+            };
+            if exited.map_err(|why| self.unknown(&why))? {
                 let status = self
                     .child
                     .wait()

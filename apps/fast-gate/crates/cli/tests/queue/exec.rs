@@ -6,6 +6,75 @@ use serde_json::Value;
 use std::time::Duration;
 
 #[test]
+fn an_interrupt_during_owned_setup_never_spawns_the_payload() {
+    use crate::common::interrupt::interrupt_at_barrier;
+    use fast_gate_queue::{RunId, Store, TreeState};
+    use std::os::unix::fs::PermissionsExt;
+
+    if crate::common::guard_off() {
+        return;
+    }
+    let s = sample();
+    let root = s.dir.path();
+    let shim = root.join("busctl");
+    std::fs::write(
+        &shim,
+        r#"#!/bin/sh
+case " $* " in
+  *' StartTransientUnit '*)
+    PATH="$FG_REAL_PATH" busctl "$@" || exit $?
+    touch created
+    for attempt in $(seq 1 300); do
+      if [ -f release-create ]; then exit 0; fi
+      sleep 0.02
+    done
+    exit 42 ;;
+esac
+PATH="$FG_REAL_PATH" exec busctl "$@"
+"#,
+    )
+    .expect("write manager shim");
+    std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    let real = std::env::var("PATH").expect("PATH");
+    let path = format!("{}:{real}", root.display());
+    let out = interrupt_at_barrier(
+        s.command()
+            .args([
+                "queue",
+                "exec",
+                "--json",
+                "--edit",
+                "--run",
+                "setup-interrupt",
+                "--memory",
+                "64MiB",
+                "--",
+                "touch",
+                "payload-ran",
+            ])
+            .env("PATH", path)
+            .env("FG_REAL_PATH", real),
+        &root.join("created"),
+        || std::fs::write(root.join("release-create"), "").expect("release the manager response"),
+    );
+    assert_eq!(code(&out), 130, "{}{}", stdout(&out), stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one report");
+    assert_eq!(doc["exec"]["ended"], "not-run", "{doc}");
+    assert!(!root.join("payload-ran").exists());
+    let store = Store::at(&s.runtime().join("fastgate/queue")).expect("private queue");
+    let run = RunId::new("setup-interrupt").expect("run ID");
+    assert_eq!(store.tree(&run).expect("tree"), TreeState::Exited);
+    assert!(
+        !store
+            .scan()
+            .unwrap()
+            .leases
+            .iter()
+            .any(|lease| lease.lease.run() == &run)
+    );
+}
+
+#[test]
 fn foreground_interrupt_stops_queue_exec_and_finishes_its_log() {
     use crate::common::interrupt::interrupt_when_ready;
     use fast_gate_queue::{RunId, Store, TreeState};

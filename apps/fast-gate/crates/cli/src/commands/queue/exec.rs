@@ -147,6 +147,9 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         result => result?,
     };
     let ended = match finished.as_ref().map(|f| &f.ended) {
+        None | Some(Ended::Cancelled(None)) if interrupted => {
+            Ended::NotRun("interrupted before the command started".to_owned())
+        }
         Some(Ended::Exited(status)) if interrupted => Ended::Cancelled(Some(*status)),
         Some(ended) => ended.clone(),
         None => Ended::Cancelled(None),
@@ -223,7 +226,7 @@ fn launch(
         }
         None => (Vec::new(), None),
     };
-    let launched = lease.launch_with_memory_wait(argv, memory_wait, |cmd| {
+    let launched = lease.launch_observed(argv, memory_wait, interrupt, |cmd| {
         if let Some((out, err)) = streams {
             cmd.stdout(out).stderr(err).env(capture::INHERITED, "1");
         }

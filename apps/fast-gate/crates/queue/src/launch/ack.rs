@@ -99,9 +99,22 @@ impl AckFile {
     }
 
     /// Publish startup permission only after the starter has a child handle.
+    #[cfg(test)]
     pub(super) fn authorize(path: &Path, seq: u64) -> std::io::Result<()> {
+        Self::authorize_if(path, seq, || true).map(drop)
+    }
+
+    pub(super) fn authorize_if(
+        path: &Path,
+        seq: u64,
+        permitted: impl FnOnce() -> bool,
+    ) -> std::io::Result<bool> {
         let mut file = Self::wait_reserved(path, seq, StartupPhase::Reserved)?;
-        file.line("authorized")
+        if !permitted() {
+            return Ok(false);
+        }
+        file.line("authorized")?;
+        Ok(true)
     }
 
     pub(super) fn claim(path: &Path, seq: u64) -> std::io::Result<Self> {

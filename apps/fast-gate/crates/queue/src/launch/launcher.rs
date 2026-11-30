@@ -127,12 +127,19 @@ pub(super) struct Call {
     pub(super) watch: Option<Watch>,
     pub(super) tree: Tree,
     wait: StartWindow,
+    foreground: Option<String>,
     executable: Vec<OsString>,
     command: Vec<OsString>,
 }
 
 impl Call {
     fn parse(args: &[OsString]) -> Option<Self> {
+        let (foreground, args) = match args {
+            [flag, name, rest @ ..] if flag == super::handoff::FOREGROUND => {
+                (Some(name.to_str()?.to_owned()), rest)
+            }
+            args => (None, args),
+        };
         let [
             ack,
             cancel,
@@ -172,6 +179,7 @@ impl Call {
             }),
             tree: Tree::parse(tree)?,
             wait: start_wait(wait.to_str()?)?,
+            foreground,
             executable: executable.to_vec(),
             command: command.to_vec(),
         })
@@ -319,6 +327,9 @@ impl Call {
         let Some(resources) = prepared.map_err(|why| timed_why(deadline, why))? else {
             return Ok(None);
         };
+        if asked.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         let (child, pending) = self.spawn_gate(&resources, deadline)?;
         let grant = self.grant(store, asked, ack, pending, deadline, &resources.scope_owner);
         match grant {
@@ -398,6 +409,16 @@ impl Call {
         let Some(a) = check.map_err(|d| d.cause)? else {
             return Ok(None);
         };
+        super::check_time(deadline, None).map_err(|d| d.cause)?;
+        if asked.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        if let Some(foreground) = &self.foreground
+            && !super::handoff::foreground_permits(foreground, deadline)
+                .map_err(|err| err.to_string())?
+        {
+            return Ok(None);
+        }
         super::check_time(deadline, None).map_err(|d| d.cause)?;
         if asked.load(Ordering::Relaxed) {
             return Ok(None);

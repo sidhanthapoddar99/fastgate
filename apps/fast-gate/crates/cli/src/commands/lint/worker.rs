@@ -147,27 +147,36 @@ fn start(
         .min()
         .unwrap_or(fast_gate_config::DEFAULT_TIMEOUT);
     let interrupt = Interrupt::catch().map_err(report_fault)?;
-    let Launch::Started(started) =
-        lease.launch_with_memory_wait(&args, StartWait::For(wait), |cmd| {
+    let finished = lease
+        .launch_observed(&args, StartWait::For(wait), &interrupt, |cmd| {
             cmd.stdout(out).stderr(err);
-        })?
-    else {
-        return Err(
-            Diagnostic::error(&code::CANCELLED, "lint was cancelled before it started").into(),
-        );
-    };
-    let finished = started.wait_observed(&interrupt, |_| {});
+        })
+        .and_then(|launch| match launch {
+            Launch::Started(started) => started.wait_observed(&interrupt, |_| {}).map(Some),
+            Launch::Cancelled => Ok(None),
+        });
     if interrupt.requested() {
+        let message = match &finished {
+            Ok(None)
+            | Ok(Some(Finished {
+                ended: Ended::Cancelled(None),
+                ..
+            })) => "lint was interrupted before the check started",
+            _ => "lint was interrupted",
+        };
         let mut outcome = super::comparison(reference, Some(&pick.base), "")
             .exit(Exit::Interrupted)
             .diagnostics(warnings)
-            .diagnostic(Diagnostic::error(&code::CANCELLED, "lint was interrupted"));
+            .diagnostic(Diagnostic::error(&code::CANCELLED, message));
         if let Err(fault) = finished {
             outcome = outcome.diagnostic((*fault).note("retirement was not proved"));
         }
         return Ok(outcome);
     }
-    let exit = worker_exit(finished?)?;
+    let finished = finished?.ok_or_else(|| {
+        Diagnostic::error(&code::CANCELLED, "lint was cancelled before it started")
+    })?;
+    let exit = worker_exit(finished)?;
     let printed = Printed {
         exit,
         stdout: stdout.read()?,

@@ -8,6 +8,10 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 pub fn interrupt_when_ready(command: &mut Command, ready: &Path) -> Output {
+    interrupt_at_barrier(command, ready, || {})
+}
+
+pub fn interrupt_at_barrier(command: &mut Command, ready: &Path, release: impl FnOnce()) -> Output {
     let mut child = command
         .stdout(Stdio::piped())
         .spawn()
@@ -27,6 +31,7 @@ pub fn interrupt_when_ready(command: &mut Command, ready: &Path) -> Output {
         std::thread::sleep(Duration::from_millis(20));
     }
     pidfd_send_signal(&pin, Signal::INT).expect("interrupt fixture");
+    release();
     let deadline = Instant::now() + Duration::from_secs(15);
     while child.try_wait().expect("status").is_none() {
         if Instant::now() >= deadline {

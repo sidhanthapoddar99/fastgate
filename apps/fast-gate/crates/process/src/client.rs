@@ -122,7 +122,16 @@ fn elapsed() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "systemd client deadline elapsed")
 }
 
-pub fn spawn(mut cmd: Command, deadline: Instant) -> io::Result<Child> {
+pub fn spawn(cmd: Command, deadline: Instant) -> io::Result<Child> {
+    spawn_if(cmd, deadline, || true)
+}
+
+/// Check permission on the bounded spawn worker just before invoking the operating system.
+pub fn spawn_if(
+    mut cmd: Command,
+    deadline: Instant,
+    permitted: impl FnOnce() -> bool + Send + 'static,
+) -> io::Result<Child> {
     spawn_with(
         deadline,
         |work| {
@@ -131,7 +140,12 @@ pub fn spawn(mut cmd: Command, deadline: Instant) -> io::Result<Child> {
                 .spawn(work)
                 .map(drop)
         },
-        move || cmd.spawn(),
+        move || {
+            if !permitted() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            cmd.spawn()
+        },
     )
 }
 
