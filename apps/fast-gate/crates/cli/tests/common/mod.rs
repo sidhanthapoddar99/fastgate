@@ -79,15 +79,21 @@ impl Sample {
         cmd
     }
 
+    pub fn queue_entries(&self, folder: &str) -> impl Iterator<Item = std::fs::DirEntry> {
+        let root = self.runtime().join("fastgate/queue");
+        ["v2", "v1"]
+            .into_iter()
+            .filter_map(move |version| std::fs::read_dir(root.join(version).join(folder)).ok())
+            .flatten()
+            .flatten()
+    }
+
     /// Observe the fixture's private lease before starting a producer deadline.
     pub fn await_admission(&self, child: &mut Child) -> Instant {
-        let leases = self.runtime().join("fastgate/queue/v1/leases");
         let suffix = format!("-{}.json", child.id());
         loop {
-            if std::fs::read_dir(&leases)
-                .into_iter()
-                .flatten()
-                .flatten()
+            if self
+                .queue_entries("leases")
                 .any(|entry| entry.file_name().to_string_lossy().ends_with(&suffix))
             {
                 return Instant::now();

@@ -1,0 +1,280 @@
+use super::*;
+use crate::Store;
+
+fn run(name: &str) -> RunId {
+    RunId::new(name).unwrap()
+}
+
+#[test]
+fn coordinator_death_persists_a_fence_on_the_same_invocation() {
+    let dir = tempfile::tempdir().unwrap();
+    let v1 = Store::at(dir.path()).unwrap();
+    let ledger = v1.activate_jobs().unwrap();
+    let registration = ledger
+        .register_invocation(run("parent"), dir.path())
+        .unwrap();
+    let mut coordinator = ledger.invocation(&registration).unwrap();
+
+    let mut child = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let birth = procs::start_of(pid).unwrap();
+    let a = ledger.admission().unwrap();
+    coordinator.coordinator = (pid, birth);
+    let path = ledger.invocation_path(&registration.run);
+    durable(
+        &path,
+        atomic::write(&path, &encode(&path, &coordinator).unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert!(ledger.require_open(&a, &registration).is_ok());
+    a.release().unwrap();
+
+    assert!(procs::signal_identity(pid, birth, rustix::process::Signal::KILL).unwrap());
+    child.wait().unwrap();
+    let a = ledger.admission().unwrap();
+    assert!(
+        ledger
+            .require_open(&a, &registration)
+            .unwrap_err()
+            .cause
+            .contains("coordinator is gone")
+    );
+    a.release().unwrap();
+    let ledger = v1.activate_jobs().unwrap();
+    let persisted = ledger.invocation(&registration).unwrap();
+    assert_eq!(persisted.phase(), &Phase::Closing(Close::CoordinatorLost));
+    assert_eq!(persisted.checkout_identity, coordinator.checkout_identity);
+}
+
+#[test]
+fn a_replaced_checkout_refuses_further_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    let ledger = Store::at(dir.path()).unwrap().activate_jobs().unwrap();
+    let registration = ledger
+        .register_invocation(run("parent"), &checkout)
+        .unwrap();
+    std::fs::rename(&checkout, dir.path().join("old")).unwrap();
+    std::fs::create_dir(&checkout).unwrap();
+    let a = ledger.admission().unwrap();
+    assert!(
+        ledger
+            .require_open(&a, &registration)
+            .unwrap_err()
+            .cause
+            .contains("checkout changed identity")
+    );
+    let persisted = ledger.invocation(&registration).unwrap();
+    assert!(matches!(persisted.phase(), Phase::Closing(Close::Stop(_))));
+}
+
+mod recovery {
+    use super::*;
+    use crate::jobs::lifecycle::Verdict;
+    use crate::machine::Machine;
+    use crate::model::Limits;
+    use crate::{Ask, Cap, Class, Priority, Probe, Queue, Request, Wait};
+    use std::time::{Duration, Instant};
+
+    struct Fixture {
+        dir: tempfile::TempDir,
+        ledger: JobLedger,
+        invocation: Registration,
+        id: RunId,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let ledger = Store::at(dir.path()).unwrap().activate_jobs().unwrap();
+            let invocation = ledger
+                .register_invocation(run("parent"), dir.path())
+                .unwrap();
+            Self {
+                dir,
+                ledger,
+                invocation,
+                id: run("job"),
+            }
+        }
+
+        fn queue(&self, store: Store) -> Queue {
+            let mut queue = Queue::new(store, Limits::from_config(&Default::default()).unwrap());
+            queue.scopes = false;
+            queue.probe = Probe::Fixed(Machine::fixed(8, 32 << 30, 32 << 30));
+            queue
+        }
+
+        fn request(&self, id: RunId) -> Request {
+            Request {
+                run: id,
+                project: "project".into(),
+                target: "job".into(),
+                worktree: self.dir.path().into(),
+                class: Class::Suite,
+                priority: Priority::Normal,
+                ask: Ask {
+                    threads_min: 1,
+                    threads_max: 1,
+                    memory: 1 << 30,
+                    slots: Default::default(),
+                    locks: Default::default(),
+                    alone: false,
+                },
+                cap: Cap::default(),
+                checkout_cap: Cap::default(),
+            }
+        }
+
+        fn grant(&self) -> crate::jobs::lifecycle::AdmittedJob {
+            self.ledger
+                .register_job(
+                    self.id.clone(),
+                    self.invocation.clone(),
+                    "view".into(),
+                    Instant::now() + Duration::from_secs(20),
+                )
+                .unwrap();
+            let ready = self.ledger.ready_job(&self.id, &self.invocation).unwrap();
+            self.queue(self.ledger.store().unwrap())
+                .admit_job(self.request(self.id.clone()), &ready, &mut |_| {})
+                .unwrap()
+        }
+
+        fn crash_coordinator(&self) {
+            let mut child = std::process::Command::new("/bin/sleep")
+                .arg("30")
+                .spawn()
+                .unwrap();
+            let pid = child.id();
+            let birth = procs::start_of(pid).unwrap();
+            let a = self.ledger.admission().unwrap();
+            let mut record = self.ledger.invocation(&self.invocation).unwrap();
+            record.coordinator = (pid, birth);
+            self.ledger.write_invocation(&record).unwrap();
+            a.release().unwrap();
+            assert!(procs::signal_identity(pid, birth, rustix::process::Signal::KILL).unwrap());
+            child.wait().unwrap();
+        }
+
+        fn fresh_maintainer(&self) -> JobLedger {
+            let opened = Store::at(self.dir.path()).unwrap();
+            let ledger = opened.activate_jobs().unwrap();
+            ledger.store().unwrap().cleanup();
+            ledger
+        }
+
+        fn assert_drained(&self, verdict: impl FnOnce(&Verdict) -> bool) {
+            let ledger = self.fresh_maintainer();
+            let job = ledger.job(&self.id, &self.invocation).unwrap();
+            assert!(job.result().is_some_and(verdict), "{job:?}");
+            assert_eq!(
+                ledger.invocation(&self.invocation).unwrap().phase(),
+                &Phase::Drained
+            );
+            assert!(!ledger.store().unwrap().lease_path(&self.id).exists());
+        }
+    }
+
+    #[test]
+    fn a_crash_after_membership_alone_recovers_as_not_run() {
+        let f = Fixture::new();
+        let a = f.ledger.admission().unwrap();
+        let mut owner = f.ledger.invocation(&f.invocation).unwrap();
+        f.ledger.register_member(&a, &mut owner, &f.id).unwrap();
+        a.release().unwrap();
+        f.crash_coordinator();
+        f.assert_drained(|verdict| matches!(verdict, Verdict::NotRun(_)));
+    }
+
+    #[test]
+    fn a_crash_after_a_grant_before_launch_recovers_as_not_run() {
+        let f = Fixture::new();
+        let grant = f.grant();
+        f.crash_coordinator();
+        grant.0.release().unwrap();
+        f.assert_drained(|verdict| matches!(verdict, Verdict::NotRun(_)));
+    }
+
+    #[test]
+    fn an_abandoned_reservation_before_the_launch_record_does_not_block_admission() {
+        let f = Fixture::new();
+        let grant = f.grant();
+        let registration = grant.grant().registration;
+        let store = f.ledger.store().unwrap();
+        let a = store.admission().unwrap();
+        store
+            .reserve_job_launch(&a, &registration, Some("view"), "reserved-before-crash")
+            .unwrap();
+        assert_eq!(
+            store.registered_launch(&registration).unwrap().stage,
+            crate::store::Stage::Admitted
+        );
+        a.release().unwrap();
+
+        f.crash_coordinator();
+        grant.0.release().unwrap();
+        let reopened = Store::at(f.dir.path()).unwrap().activate_jobs().unwrap();
+        let peer = f
+            .queue(reopened.store().unwrap())
+            .admit(f.request(run("unrelated")), Wait::No, &mut |_| {})
+            .expect("the interrupted handoff cannot block a fresh request");
+        peer.release().unwrap();
+        reopened.recover_closed();
+        let abandoned = reopened.job(&f.id, &f.invocation).unwrap();
+        assert!(matches!(abandoned.result(), Some(Verdict::NotRun(_))));
+        assert_eq!(
+            reopened.invocation(&f.invocation).unwrap().phase(),
+            &Phase::Drained
+        );
+    }
+
+    #[test]
+    fn a_crash_after_physical_retirement_recovers_as_unjudged() {
+        let f = Fixture::new();
+        let grant = f.grant();
+        let store = f.ledger.store().unwrap();
+        let a = store.admission().unwrap();
+        let mut launch = store.launch_record(&f.id).unwrap().unwrap();
+        launch.stage = crate::store::Stage::Ended;
+        launch.ack = Some("retired-receipt".into());
+        store.write_launch(&a, &f.id, &launch).unwrap();
+        a.release().unwrap();
+        f.crash_coordinator();
+        grant.0.release().unwrap();
+        f.assert_drained(|verdict| matches!(verdict, Verdict::Unjudged(_)));
+    }
+
+    #[test]
+    fn an_uncertain_tree_keeps_its_job_and_physical_lease() {
+        let f = Fixture::new();
+        let grant = f.grant();
+        let store = f.ledger.store().unwrap();
+        let a = store.admission().unwrap();
+        let mut launch = store.launch_record(&f.id).unwrap().unwrap();
+        launch.stage = crate::store::Stage::Running;
+        store.write_launch(&a, &f.id, &launch).unwrap();
+        a.release().unwrap();
+        f.crash_coordinator();
+        grant.0.release().unwrap();
+        let ledger = f.fresh_maintainer();
+        let job = ledger.job(&f.id, &f.invocation).unwrap();
+        assert!(job.result().is_none(), "{job:?}");
+        assert!(matches!(
+            ledger.invocation(&f.invocation).unwrap().phase(),
+            Phase::Closing(_)
+        ));
+        assert!(
+            store
+                .scan()
+                .unwrap()
+                .damaged
+                .iter()
+                .any(|entry| entry.lease && entry.run == f.id.as_str())
+        );
+    }
+}

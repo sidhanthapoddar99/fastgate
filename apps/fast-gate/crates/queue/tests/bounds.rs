@@ -9,7 +9,7 @@ use fast_gate_queue::{
     Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Store, Wait,
 };
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const GIB: u64 = 1 << 30;
 
@@ -117,4 +117,43 @@ fn a_limit_that_can_no_longer_be_read_ends_the_wait_with_exit_3() {
         std::fs::remove_file(cg.join("memory.current")).expect("removed");
     });
     assert_eq!(d.code.id, code::MACHINE_UNREADABLE.id, "{}", d.cause);
+}
+
+#[test]
+fn a_job_waits_for_shared_room_until_its_deadline_and_leaves_no_ticket() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path(), &cgroup(dir.path(), "max"));
+    let _blocker = q
+        .admit(request("blocker", 6, GIB), Wait::No, &mut |_| {})
+        .expect("blocker");
+    let waiting = request("job", 6, GIB);
+    let id = waiting.run.clone();
+    let mut reported = false;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let ended = q
+        .admit(waiting, Wait::Until(deadline), &mut |_| reported = true)
+        .expect_err("no grant before deadline");
+
+    assert!(reported, "the job must wait when it does not fit");
+    assert!(Instant::now() >= deadline);
+    assert_eq!(ended.code.id, code::COMMAND_NOT_RUN.id, "{}", ended.cause);
+    assert!(q.store.state(&id).expect("read state").is_none());
+}
+
+#[test]
+fn the_admission_lock_cannot_extend_a_jobs_deadline() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path(), &cgroup(dir.path(), "max"));
+    let lock = q.store.admission().expect("another holder");
+    let deadline = Instant::now() + Duration::from_millis(100);
+    let waiting = request("job", 1, GIB);
+    let ended = q
+        .admit(waiting, Wait::Until(deadline), &mut |_| {
+            panic!("no ticket can be written")
+        })
+        .expect_err("the lock outlasted the deadline");
+
+    lock.release().expect("release the lock");
+    assert_eq!(ended.code.id, code::COMMAND_NOT_RUN.id, "{}", ended.cause);
+    assert!(ended.cause.contains("admission deadline"));
 }

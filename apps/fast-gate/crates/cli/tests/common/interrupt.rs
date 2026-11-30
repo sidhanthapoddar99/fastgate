@@ -44,6 +44,18 @@ pub fn interrupt_at_barrier(command: &mut Command, ready: &Path, release: impl F
     child.wait_with_output().expect("interrupted result")
 }
 
+pub fn active_store(path: &Path) -> fast_gate_queue::Store {
+    let legacy = fast_gate_queue::Store::at(path).expect("fixture queue");
+    if path.join("jobs.activation").is_file() {
+        return legacy
+            .activate_jobs()
+            .expect("activate job layout")
+            .store()
+            .expect("job store");
+    }
+    legacy
+}
+
 pub struct RefusedStop {
     pub sample: Sample,
     path: String,
@@ -79,8 +91,7 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     }
 
     pub fn store(&self) -> fast_gate_queue::Store {
-        fast_gate_queue::Store::at(&self.sample.runtime().join("fastgate/queue"))
-            .expect("fixture queue")
+        active_store(&self.sample.runtime().join("fastgate/queue"))
     }
 
     pub fn assert_retirement_pending(&self, run: &fast_gate_queue::RunId) -> u32 {

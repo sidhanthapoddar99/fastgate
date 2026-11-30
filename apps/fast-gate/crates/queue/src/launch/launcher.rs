@@ -283,19 +283,21 @@ pub fn launcher(args: &[OsString]) -> i32 {
         }
     }
     let pid = child.id();
-    let (line, troubled) = match procs::start_of(pid) {
-        Some(start) => (format!("started {pid} {start}"), false),
-        None => ("unknown".to_owned(), true),
-    };
-    let written = ack.line(&line).is_ok();
+    let started = procs::start_of(pid)
+        .ok_or_else(|| "the spawned command's identity could not be recorded".to_owned())
+        .and_then(|birth| {
+            store
+                .record_job_exec(&call.registration, ack_name(&call.ack))
+                .map(|()| format!("started {pid} {birth}"))
+                .map_err(|d| d.cause)
+        });
+    let line = started.as_deref().unwrap_or("unknown");
+    let written = ack.line(line);
+    let trouble = started
+        .err()
+        .or_else(|| written.err().map(|e| e.to_string()));
     super::supervise::run(
-        &call,
-        &store,
-        &mut child,
-        &mut ack,
-        &asked,
-        resources,
-        troubled || !written,
+        &call, &store, &mut child, &mut ack, &asked, resources, trouble,
     )
 }
 
@@ -459,6 +461,7 @@ impl Call {
                     self.attach(store, &a, record, scope_owner)
                         .map_err(start_fault)?;
                 }
+                store.arm_job_gate(&a, &self.registration, ack_name(&self.ack))?;
                 Ok(a)
             },
             read,

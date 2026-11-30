@@ -41,7 +41,7 @@ struct MonitorClaim {
 impl Store {
     /// Sets the dead entries aside. Only under the admission lock, so no entry being written is
     /// mistaken for a dead one.
-    pub fn reclaim(&self, _: &Admission, dead: &[PathBuf]) -> fast_gate_diag::Result<()> {
+    pub fn reclaim(&self, a: &Admission, dead: &[PathBuf]) -> fast_gate_diag::Result<()> {
         let leases = self.dir("leases");
         for path in dead {
             let lease = path.parent() == Some(leases.as_path()) && is_json(path);
@@ -49,7 +49,7 @@ impl Store {
                 remove(path)?;
                 continue;
             };
-            self.pend_launch(path)?;
+            self.pend_launch(a, path)?;
             let to = self.dir("retired").join(name);
             std::fs::rename(path, &to).map_err(|e| io(path, "retired", &e))?;
             let launch = path.with_extension("run");
@@ -111,7 +111,7 @@ impl Store {
         Ok(())
     }
 
-    fn pend_launch(&self, path: &Path) -> fast_gate_diag::Result<()> {
+    fn pend_launch(&self, a: &Admission, path: &Path) -> fast_gate_diag::Result<()> {
         let run = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -126,6 +126,7 @@ impl Store {
         let record = self
             .launch_record(&run)?
             .ok_or_else(|| super::unknown(&run, "the launch record disappeared before cleanup"))?;
+        self.recover_dead_job_lease(a, path, &run)?;
         self.pend_record(record)
     }
 
@@ -286,6 +287,10 @@ impl Store {
             state.pruned = now_ms();
         }
         state.write(&stamp);
+        drop(stamp);
+        if let Some(ledger) = self.jobs() {
+            ledger.recover_closed();
+        }
     }
 
     fn cleanup_one(&self, path: &Path) {

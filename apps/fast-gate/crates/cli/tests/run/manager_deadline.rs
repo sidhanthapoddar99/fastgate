@@ -1,4 +1,4 @@
-use crate::common::interrupt::{RefusedStop, interrupt_when_ready};
+use crate::common::interrupt::{RefusedStop, active_store, interrupt_when_ready};
 use crate::common::{Sample, code, guard_off, stdout};
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
@@ -101,7 +101,8 @@ PATH="$FG_REAL_PATH" exec systemctl "$@"
     assert!(!s.dir.path().join("ran").exists());
 
     let queue = s.runtime().join("fastgate/queue");
-    let live = queue.join("v1");
+    let store = active_store(&queue);
+    let live = store.root();
     let ack = std::fs::read_dir(live.join("launch"))
         .expect("launch acknowledgements")
         .flatten()
@@ -117,7 +118,6 @@ PATH="$FG_REAL_PATH" exec systemctl "$@"
         .flatten()
         .find(|entry| entry.path().extension().is_some_and(|ext| ext == "monitor"))
         .expect("durable monitor claim was retained");
-    let store = fast_gate_queue::Store::at(&queue).expect("fixture queue");
     let end = Instant::now() + Duration::from_secs(5);
     while claim.path().exists() && Instant::now() < end {
         store.cleanup();

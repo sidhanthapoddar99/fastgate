@@ -7,6 +7,7 @@ mod floor;
 #[path = "../common/held.rs"]
 mod held;
 mod helper;
+mod jobs;
 mod nested;
 mod supervise;
 
