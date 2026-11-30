@@ -2,6 +2,7 @@
 //! the loader reads them, the JSON Schema is generated from them, and `config explain` prints
 //! their doc comments and defaults.
 
+use super::audit::Audit;
 use crate::de::Sourced;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,9 @@ pub struct ProjectFile {
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
+    /// Settings for auditing a target's observed inputs.
+    #[serde(default)]
+    pub audit: Audit,
     /// Named filesystem trees that can be read by targets outside Git's change list.
     #[serde(default)]
     #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
@@ -63,6 +67,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "project",
     "defaults",
     "selection",
+    "audit",
     "external",
     "share",
     "rule",

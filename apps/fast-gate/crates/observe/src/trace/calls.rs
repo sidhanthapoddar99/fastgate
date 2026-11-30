@@ -1,0 +1,315 @@
+//! Each supported syscall either records what it can read or supplies proof it is housekeeping.
+
+use super::{Access, Parsed, fields};
+use crate::{InputKind as Kind, Presence, Unkeyable};
+use std::path::PathBuf;
+
+pub(super) fn record(
+    trace: &mut Parsed,
+    pid: u32,
+    name: &str,
+    args: &[&str],
+    result: &str,
+) -> Option<()> {
+    let call = Call { pid, args, result };
+    match name {
+        "open" => call.open(trace, None, 0, 1),
+        "openat" | "openat2" => call.open(trace, Some(0), 1, 2),
+        "execve" => call.exec(trace, None, 0),
+        "execveat" => call.exec(trace, Some(0), 1),
+        "chdir" => call.chdir(trace, None, 0),
+        "fchdir" => call.chdir(trace, Some(0), 0),
+        "stat" | "stat64" | "lstat" | "lstat64" | "access" | "readlink" | "statfs" | "statfs64"
+        | "getxattr" | "lgetxattr" | "listxattr" | "llistxattr" => {
+            call.path_read(trace, Kind::Metadata, None, 0)
+        }
+        "newfstatat" | "fstatat64" | "statx" | "faccessat" | "faccessat2" | "readlinkat" => {
+            call.path_read(trace, Kind::Metadata, Some(0), 1)
+        }
+        "fstat" | "fstat64" | "fstatfs" | "fstatfs64" | "fgetxattr" | "flistxattr" => {
+            call.fd_read(trace, Kind::Metadata, 0)
+        }
+        "getdents" | "getdents64" => call.fd_read(trace, Kind::DirectoryListing, 0),
+        "read" | "readv" | "pread64" | "preadv" | "preadv2" | "splice" | "copy_file_range" => {
+            call.fd_read(trace, Kind::Content, 0)
+        }
+        "sendfile" | "sendfile64" => call.fd_read(trace, Kind::Content, 1),
+        "mmap" | "mmap2" if call.arg(3)?.contains("MAP_ANON") => Some(()),
+        "mmap" | "mmap2" => call.fd_read(trace, Kind::Content, 4),
+        "pipe" | "pipe2" => call.pipe(trace),
+        "clone" | "clone3" | "fork" | "vfork" => call.spawn(trace),
+        "connect" | "accept" | "accept4" | "sendto" | "recvfrom" | "sendmsg" | "recvmsg"
+        | "sendmmsg" | "recvmmsg" => {
+            trace.faults.insert(Unkeyable::Network);
+            Some(())
+        }
+        "io_uring_setup" | "io_uring_enter" | "io_uring_register" if call.success() => {
+            trace.faults.insert(Unkeyable::IoUring);
+            Some(())
+        }
+        "getcwd" | "exit" | "exit_group" | "wait4" | "waitid" | "waitpid" | "kill" | "tkill"
+        | "tgkill" | "pidfd_send_signal" | "socket" | "socketpair" | "bind" | "listen"
+        | "shutdown" | "getsockname" | "getpeername" | "setsockopt" | "getsockopt"
+        | "io_uring_setup" | "io_uring_enter" | "io_uring_register" => Some(()),
+        "prctl" if !call.arg(0)?.contains("SECCOMP") => Some(()),
+        "ioctl" if call.result.starts_with("-1 ENOTTY") => Some(()),
+        "mkdir" => call.mkdir(trace, None, 0),
+        "mkdirat" => call.mkdir(trace, Some(0), 1),
+        "rmdir" | "unlink" | "creat" | "chmod" | "truncate" => {
+            trace.generated.clear();
+            call.path_read(trace, Kind::Metadata, None, 0)
+        }
+        "unlinkat" | "fchmodat" | "fchmodat2" => {
+            trace.generated.clear();
+            call.path_read(trace, Kind::Metadata, Some(0), 1)
+        }
+        "rename" | "link" => {
+            trace.generated.clear();
+            call.path_read(trace, Kind::Metadata, None, 0)?;
+            call.path_read(trace, Kind::Metadata, None, 1)
+        }
+        "renameat" | "renameat2" | "linkat" => {
+            trace.generated.clear();
+            call.path_read(trace, Kind::Metadata, Some(0), 1)?;
+            call.path_read(trace, Kind::Metadata, Some(2), 3)
+        }
+        "symlink" => {
+            trace.generated.clear();
+            call.path_read(trace, Kind::Metadata, None, 1)
+        }
+        "symlinkat" => {
+            trace.generated.clear();
+            call.path_read(trace, Kind::Metadata, Some(1), 2)
+        }
+        // Unknown syscall names are fixed by strace, never derived from a trace argument.
+        _ if name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') =>
+        {
+            trace
+                .faults
+                .insert(Unkeyable::UnsupportedOperation(name.to_owned()));
+            Some(())
+        }
+        _ => None,
+    }
+}
+
+struct Call<'a> {
+    pid: u32,
+    args: &'a [&'a str],
+    result: &'a str,
+}
+
+impl Call<'_> {
+    fn arg(&self, i: usize) -> Option<&str> {
+        self.args.get(i).copied()
+    }
+
+    fn success(&self) -> bool {
+        !self.result.starts_with('-') && !self.result.starts_with('?')
+    }
+
+    fn presence(&self) -> Presence {
+        if self.success() {
+            Presence::Present
+        } else if self.result.starts_with("-1 ENOENT ") {
+            Presence::Missing
+        } else {
+            Presence::Unknown
+        }
+    }
+
+    fn path(&self, trace: &Parsed, dir: Option<usize>, idx: usize) -> Option<PathBuf> {
+        let path = PathBuf::from(fields::quoted(self.arg(idx)?)?);
+        if path.is_absolute() {
+            return Some(path);
+        }
+        let base = match dir {
+            Some(n) => fd_path(self.arg(n)?)?,
+            None => trace.cwd.get(&self.pid)?.clone(),
+        };
+        Some(base.join(path))
+    }
+
+    fn path_read(
+        &self,
+        trace: &mut Parsed,
+        kind: Kind,
+        dir: Option<usize>,
+        idx: usize,
+    ) -> Option<()> {
+        trace.access(Access {
+            kind,
+            path: self.path(trace, dir, idx)?,
+            resolved: None,
+            presence: self.presence(),
+        });
+        Some(())
+    }
+
+    fn fd_read(&self, trace: &mut Parsed, kind: Kind, idx: usize) -> Option<()> {
+        let fd = self.arg(idx)?;
+        if let Some(path) = fd_path(fd) {
+            trace.access(Access {
+                kind,
+                path: path.clone(),
+                resolved: Some(path),
+                presence: Presence::Present,
+            });
+        } else if fd.contains("<TCP") || fd.contains("<UDP") || fd.contains("<UNIX") {
+            trace.faults.insert(Unkeyable::Network);
+        } else if self.success() && !pipe_identity(fd).is_some_and(|id| trace.pipes.contains(&id)) {
+            trace.faults.insert(Unkeyable::UnverifiedDescriptor);
+        }
+        Some(())
+    }
+
+    fn pipe(&self, trace: &mut Parsed) -> Option<()> {
+        if self.success() {
+            let endpoints = self.arg(0)?.strip_prefix('[')?.strip_suffix(']')?;
+            let (reader, writer) = endpoints.split_once(',')?;
+            let pipe = pipe_identity(reader)?;
+            if pipe_identity(writer)? != pipe || !trace.pipes.insert(pipe) {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    fn mkdir(&self, trace: &mut Parsed, dir: Option<usize>, idx: usize) -> Option<()> {
+        let path = self.path(trace, dir, idx)?;
+        if !self.success() || !trace.create(&path) {
+            trace.access(Access {
+                kind: Kind::Metadata,
+                path,
+                resolved: None,
+                presence: self.presence(),
+            });
+        }
+        Some(())
+    }
+
+    fn open(&self, trace: &mut Parsed, dir: Option<usize>, idx: usize, flags: usize) -> Option<()> {
+        let path = self.path(trace, dir, idx)?;
+        let flags = self.arg(flags)?;
+        let resolved = self.success().then(|| fd_path(self.result)).flatten();
+        if self.success() && resolved.is_none() {
+            return None;
+        }
+        if flags.contains("O_CREAT")
+            && flags.contains("O_EXCL")
+            && resolved.as_ref() == Some(&path)
+            && trace.create(&path)
+        {
+            return Some(());
+        }
+        let kind = if !self.success()
+            || flags.contains("O_DIRECTORY")
+            || flags.contains("O_PATH")
+            || flags.contains("O_WRONLY")
+            || flags.contains("O_TRUNC")
+            || flags.contains("O_EXCL")
+        {
+            Kind::Metadata
+        } else {
+            Kind::Content
+        };
+        trace.access(Access {
+            kind,
+            path,
+            resolved,
+            presence: self.presence(),
+        });
+        Some(())
+    }
+
+    fn exec(&self, trace: &mut Parsed, dir: Option<usize>, idx: usize) -> Option<()> {
+        let path = self.path(trace, dir, idx)?;
+        if path.file_name().is_some_and(|n| n == "docker") {
+            trace.faults.insert(Unkeyable::Docker);
+        }
+        let kind = if self.success() {
+            Kind::Executable
+        } else {
+            Kind::Metadata
+        };
+        let resolved = dir
+            .filter(|_| {
+                self.success()
+                    && self.arg(idx) == Some("\"\"")
+                    && self
+                        .arg(4)
+                        .is_some_and(|flags| flags.split('|').any(|flag| flag == "AT_EMPTY_PATH"))
+            })
+            .and_then(|fd| fd_path(self.arg(fd)?));
+        trace.access(Access {
+            kind,
+            path,
+            resolved,
+            presence: self.presence(),
+        });
+        Some(())
+    }
+
+    fn chdir(&self, trace: &mut Parsed, dir: Option<usize>, idx: usize) -> Option<()> {
+        let path = if dir.is_some() {
+            fd_path(self.arg(idx)?)?
+        } else {
+            self.path(trace, dir, idx)?
+        };
+        let kind = if self.success() {
+            // A relative argument on another thread could race a shared cwd.
+            if trace.live.len() > 1 {
+                trace.incomplete();
+            }
+            if dir.is_some() {
+                trace.cwd.insert(self.pid, path.clone());
+            } else {
+                trace.cwd.remove(&self.pid);
+            }
+            Kind::WorkingDirectory
+        } else {
+            Kind::Metadata
+        };
+        let resolved = (self.success() && dir.is_some()).then(|| path.clone());
+        trace.access(Access {
+            kind,
+            path,
+            resolved,
+            presence: self.presence(),
+        });
+        Some(())
+    }
+
+    fn spawn(&self, trace: &mut Parsed) -> Option<()> {
+        if self.success() {
+            if self.args.iter().any(|a| a.contains("CLONE_UNTRACED")) {
+                trace.incomplete();
+            }
+            let child: u32 = self.result.split_whitespace().next()?.parse().ok()?;
+            if !trace.spawned.insert(child) {
+                trace.incomplete();
+            }
+            if !trace.exited.contains(&child)
+                && trace.live.insert(child)
+                && let Some(cwd) = trace.cwd.get(&self.pid)
+            {
+                trace.cwd.insert(child, cwd.clone());
+            }
+        }
+        Some(())
+    }
+}
+
+fn fd_path(fd: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(fields::decode(fields::annotation(fd)?)?);
+    (!path.as_os_str().as_encoded_bytes().ends_with(b" (deleted)") && path.is_absolute())
+        .then_some(path)
+}
+
+fn pipe_identity(fd: &str) -> Option<u64> {
+    let (number, object) = fd.trim().split_once("<pipe:[")?;
+    let _ = number.parse::<u32>().ok()?;
+    object.strip_suffix("]>")?.parse().ok()
+}

@@ -8,6 +8,8 @@
 
 mod around;
 mod fail_fast;
+mod observation;
+pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
 mod parts;
 mod steps;
 mod target;
@@ -40,6 +42,7 @@ pub struct Request<'a> {
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
     pub run_id: &'a str,
+    pub observation: Option<&'a Observations>,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
     /// Cases to start first, per target.
@@ -75,6 +78,8 @@ pub struct TargetReport {
     pub peak_scope: &'static str,
     pub log: PathBuf,
     pub parts: Vec<PartReport>,
+    /// In-memory evidence from this exact workload, including failed executions.
+    pub observations: Vec<fast_gate_observe::Evidence>,
 }
 
 impl TargetReport {
@@ -469,6 +474,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         peak_scope: "none",
         log,
         parts: Vec::new(),
+        observations: Vec::new(),
     }
 }
 

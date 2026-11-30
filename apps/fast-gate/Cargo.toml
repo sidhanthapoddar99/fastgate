@@ -14,10 +14,11 @@ members = [
   "crates/run",
   "crates/process",
   "crates/queue",
+  "crates/observe",
 ]
 
 [workspace.package]
-version = "0.1.15"
+version = "0.1.16"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -39,6 +40,7 @@ fast-gate-findings = { path = "crates/findings" }
 fast-gate-git = { path = "crates/git" }
 fast-gate-home = { path = "crates/home" }
 fast-gate-lint = { path = "crates/lint" }
+fast-gate-observe = { path = "crates/observe" }
 fast-gate-process = { path = "crates/process" }
 fast-gate-queue = { path = "crates/queue" }
 fast-gate-run = { path = "crates/run" }

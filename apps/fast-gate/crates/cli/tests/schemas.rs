@@ -124,6 +124,19 @@ fn every_example_exits_as_it_says_and_passes_its_commands_schema() {
             );
             None
         };
+        let audit_sample = (path == "audit").then(|| {
+            let audit = Sample::new();
+            std::fs::write(
+                audit.dir.path().join("fast-gate.toml"),
+                format!(
+                    "{}\n[target.t]\nrunner = \"command\"\ncommand = [\"/bin/sh\",\"-c\",\":\"]\n",
+                    common::audit_system_roots()
+                ),
+            )
+            .expect("write the documented audit fixture");
+            audit
+        });
+        let sample = audit_sample.as_ref().unwrap_or(sample);
         let failing = examples(c, "failing");
         if schema.is_some() {
             assert!(!failing.is_empty(), "`{path}` has no failing example");

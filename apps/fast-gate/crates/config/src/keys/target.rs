@@ -19,6 +19,9 @@ use std::num::NonZeroU32;
     ]
 ))]
 pub struct TargetDef {
+    /// Settings for capturing and checking this target's observed inputs.
+    #[serde(default)]
+    pub audit: super::audit::TargetAudit,
     /// The gate rung this target belongs to.
     #[serde(default)]
     pub rung: Rung,

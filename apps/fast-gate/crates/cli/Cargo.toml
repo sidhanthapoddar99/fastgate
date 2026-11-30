@@ -17,6 +17,7 @@ fast-gate-diag.workspace = true
 fast-gate-git.workspace = true
 fast-gate-home.workspace = true
 fast-gate-lint.workspace = true
+fast-gate-observe.workspace = true
 fast-gate-process.workspace = true
 fast-gate-findings.workspace = true
 fast-gate-testcode.workspace = true

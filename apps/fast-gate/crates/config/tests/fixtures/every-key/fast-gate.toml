@@ -122,6 +122,19 @@ project-file = "tsconfig.json"
 args = []
 follows = ["web-frontend"]
 
+[audit]
+max-age-seconds = 604800
+derived = { "logs/dev/test-build" = "stage-registry" }
+
+[audit.external.tools]
+root = "/usr"
+identity-file = "bin/sh"
+aliases = ["/bin", "/lib"]
+
+[target.platform-api.audit]
+strict = true
+environment = ["PATH"]
+
 [external.example]
 root = "."
 targets = ["platform-api"]
