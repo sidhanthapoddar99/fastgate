@@ -120,7 +120,13 @@ pub(super) fn constrain_prepare(
         .flat_map(|path| [path.declared.clone(), PathBuf::from(&path.glob)])
         .collect();
     Ok(launcher.with_write_boundary(
-        WriteProfile::Prepare(declared),
+        WriteProfile::Prepare {
+            declared,
+            producer: match req.staging {
+                Some(Staging::Produce { lookup, .. }) => Some(lookup.to_owned()),
+                _ => None,
+            },
+        },
         roots,
         temporary,
         req.dir,

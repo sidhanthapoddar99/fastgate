@@ -619,26 +619,15 @@ cpu = "4"
 
 [target.bundle]
 runner = "parts"
-parts = ["independent", "reader-a", "reader-b"]
-prepare-output = { root = "studio", bytes = 4194304, producer-private = ["private"] }
+parts = ["reader-a", "reader-b"]
+prepare-output = { root = "studio", bytes = 4194304 }
 
 [step.prepare]
 timeout = "15s"
 command = ["sh", "-ec", '''
-touch private/prepare.live
-until test -f independent.live; do sleep .02; done
 mkdir -p "$FASTGATE_RUN_DIR/studio"
 printf expected > "$FASTGATE_RUN_DIR/studio/witness"
 dd if=/dev/zero of="$FASTGATE_RUN_DIR/studio/payload" bs=1024 count=512 status=none
-''']
-
-[target.independent]
-runner = "command"
-selection = "opt-in"
-timeout = "15s"
-command = ["sh", "-ec", '''
-touch independent.live
-until test -f private/prepare.live; do sleep .02; done
 ''']
 
 [target.reader-a]
@@ -671,7 +660,6 @@ printf "reader-b finished\n"
 "#;
     let root = sample.dir.path();
     std::fs::write(root.join("fast-gate.toml"), source).unwrap();
-    std::fs::write(root.join("independent.live"), []).unwrap();
     let (proof, code) = stage_command(
         &sample,
         queue_disk.path(),
@@ -679,31 +667,21 @@ printf "reader-b finished\n"
         false,
     );
     assert_eq!(code, 0, "{proof}");
-    std::fs::remove_file(root.join("independent.live")).unwrap();
-    std::fs::remove_file(root.join("private/prepare.live")).unwrap();
     // The second publication uses history. The combined disk allocation is less
     // than three copies of the payload, so it cannot also fund the provider.
     for _ in 0..2 {
         let (doc, code) = stage_command(&sample, queue_disk.path(), &["run", "bundle"], false);
         assert_eq!(code, 0, "{doc}");
-        assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+        assert_eq!(doc["cases"]["passed"], 2, "{doc}");
         assert_eq!(doc["steps"][0]["name"], "prepare", "{doc}");
         assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
-        clear_stage_markers(root);
         assert!(output_backing_empty(queue_disk.path()));
     }
     std::fs::write(root.join("exceed-scratch"), []).unwrap();
     assert_learned_scratch_stop(&sample, queue_disk.path());
-    clear_stage_markers(root);
     let (doc, code) = stage_command(&sample, queue_disk.path(), &["run", "bundle"], false);
     assert_eq!(code, 0, "{doc}");
-    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
-}
-
-fn clear_stage_markers(root: &Path) {
-    for marker in ["private/prepare.live", "independent.live"] {
-        std::fs::remove_file(root.join(marker)).unwrap();
-    }
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
 }
 
 fn output_backing_empty(queue_disk: &Path) -> bool {
@@ -834,6 +812,11 @@ command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
     assert_prepare_failure(
         &signaled,
         "prepare step `prepare` was killed by signal 15 (SIGTERM)",
+    );
+    assert!(
+        !prepare_step_log(&signaled)
+            .with_file_name("prepare-output-view.sock")
+            .exists()
     );
     std::fs::remove_file(marker).unwrap();
     std::fs::write(&file, config.replace("printf verified", "printf different")).unwrap();
@@ -1451,6 +1434,109 @@ while ! test -f release; do sleep .02; done
     assert_eq!(prepare_proofs(&sample).len(), 1);
 }
 
+#[test]
+#[ignore = "requires bubblewrap, guarded strace and local queue disk"]
+fn a_sandboxed_prepare_can_resolve_its_verified_output_view() {
+    let sample = common::Sample::new();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let helper = env!("CARGO_BIN_EXE_fast-gate");
+    single_prepare(
+        &sample,
+        &format!(
+            r#"
+view=$("{helper}" __output-view producer "$FASTGATE_OUTPUT_GENERATION")
+test "$view" = "$FASTGATE_RUN_DIR"
+wrong=$(/usr/bin/python3 -I -B -c 'import json, os; generation=json.loads(os.environ["FASTGATE_OUTPUT_GENERATION"]); generation["producer"]="wrong-producer"; print(json.dumps(generation))')
+if refusal=$("{helper}" __output-view producer "$wrong" 2>&1); then exit 27; else test "$?" -eq 3; fi
+printf '%s\n' "$refusal" | grep -q 'the prepare producer query was refused'
+echo producer-query-ready
+while ! test -f release-query; do sleep .02; done
+"#
+        ),
+    );
+    let mut child = sample
+        .command()
+        .args(["audit", "bundle", "--prepare", "--json"])
+        .env("FASTGATE_PRIVATE_QUEUE", disk.path())
+        .env("PATH", "/usr/bin:/bin")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let runs = sample.home.path().join("fastgate/runs");
+    let Some(log) = await_prepare_log(&mut child, &runs, "prepare", "producer-query-ready") else {
+        std::fs::write(sample.dir.path().join("release-query"), []).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let log = if report["diagnostics"][0]["notes"].is_array() {
+            std::fs::read_to_string(prepare_step_log(&report)).unwrap_or_default()
+        } else {
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        panic!("the producer did not reach its query barrier: {report}\n{log}");
+    };
+    let folder = std::fs::File::open(log.parent().unwrap()).unwrap();
+    use std::os::fd::AsRawFd;
+    let socket = PathBuf::from(format!(
+        "/proc/self/fd/{}/prepare-output-view.sock",
+        folder.as_raw_fd()
+    ));
+    let outside = query_from_host(&socket);
+    std::fs::write(sample.dir.path().join("release-query"), []).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(common::code(&out), 0, "{report}");
+    assert_eq!(
+        outside.unwrap(),
+        [0],
+        "a caller outside the producer cgroup was accepted"
+    );
+    let err = std::os::unix::net::UnixStream::connect(&socket).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+}
+
+pub(super) fn await_prepare_log(
+    child: &mut std::process::Child,
+    runs: &Path,
+    step: &str,
+    marker: &str,
+) -> Option<PathBuf> {
+    let cutoff = Instant::now() + Duration::from_secs(45);
+    loop {
+        if let Some(log) = prepare_log_at_barrier(runs, step, marker) {
+            return Some(log);
+        }
+        if child.try_wait().unwrap().is_some() || Instant::now() >= cutoff {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn prepare_log_at_barrier(runs: &Path, step: &str, marker: &str) -> Option<PathBuf> {
+    std::fs::read_dir(runs)
+        .ok()?
+        .filter_map(Result::ok)
+        .find_map(|project| {
+            std::fs::read_dir(project.path())
+                .ok()?
+                .filter_map(Result::ok)
+                .find_map(|run| {
+                    let path = run.path().join(format!("step.{step}.log"));
+                    let log = std::fs::read_to_string(&path).ok()?;
+                    log.lines().any(|line| line == marker).then_some(path)
+                })
+        })
+}
+
+fn query_from_host(path: &Path) -> std::io::Result<[u8; 1]> {
+    use std::io::Read;
+    let mut peer = std::os::unix::net::UnixStream::connect(path)?;
+    peer.set_read_timeout(Some(Duration::from_secs(3)))?;
+    let mut result = [0; 1];
+    peer.read_exact(&mut result)?;
+    Ok(result)
+}
+
 fn prepare_step_log(report: &serde_json::Value) -> PathBuf {
     report["diagnostics"][0]["notes"]
         .as_array()
@@ -1755,7 +1841,7 @@ cpu = "3"
 
 [step.shared]
 command = ["sh", "-ec", '''
-printf 'shared\n' >> private/calls
+echo shared-prepare-fixture
 mkdir -p "$FASTGATE_RUN_DIR/studio"
 printf ready > "$FASTGATE_RUN_DIR/studio/shared"
 ''']
@@ -1766,13 +1852,13 @@ command = ["sh", "-ec", 'test -f "$FASTGATE_RUN_DIR/studio/shared"; touch "$FAST
 [target.first]
 runner = "command"
 needs = ["shared"]
-prepare-output = { root = "studio", bytes = 4194304, producer-private = ["private"] }
+prepare-output = { root = "studio", bytes = 4194304 }
 command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test "$(cat "$FASTGATE_RUN_DIR/studio/shared")" = ready']
 
 [target.second]
 runner = "command"
 needs = ["shared", "extra"]
-prepare-output = { root = "studio", bytes = 4194304, producer-private = ["private"] }
+prepare-output = { root = "studio", bytes = 4194304 }
 command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test -e "$FASTGATE_RUN_DIR/studio/extra"']
 "#,
     )
@@ -1799,16 +1885,19 @@ command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test -e "$FASTGA
         false,
     );
     assert_eq!(code, 0, "{proof}");
-    std::fs::remove_file(root.join("private/calls")).unwrap();
     let (doc, code) = stage_command(&sample, disk.path(), &["run", "first", "second"], false);
     assert_eq!(code, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     assert_eq!(doc["steps"].as_array().unwrap().len(), 2, "{doc}");
     assert_eq!(doc["steps"][0]["name"], "shared", "{doc}");
     assert_eq!(doc["steps"][1]["name"], "extra", "{doc}");
+    let log = doc["steps"][0]["log"].as_str().unwrap();
+    let log = std::fs::read_to_string(log).unwrap();
     assert_eq!(
-        std::fs::read_to_string(root.join("private/calls")).unwrap(),
-        "shared\n"
+        log.lines()
+            .filter(|line| *line == "shared-prepare-fixture")
+            .count(),
+        1
     );
     assert!(output_backing_empty(disk.path()));
 }
@@ -1862,7 +1951,7 @@ command = ["false"]
 
 #[test]
 #[ignore = "requires guarded strace, unprivileged FUSE and local queue disk"]
-fn a_dependent_expired_before_publication_keeps_the_completed_peer_receipt() {
+fn a_dependent_expired_before_publication_reports_the_peer_held_at_the_barrier() {
     let (sample, disk) = coverage_fixture(
         r#"
 [step.prepare]
@@ -1887,11 +1976,12 @@ command = ["touch", "dependent-ran"]
     assert_eq!(code, 3, "{doc}");
     assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
     assert_eq!(doc["targets"][0]["name"], "peer", "{doc}");
-    assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
+    assert_eq!(doc["targets"][0]["state"], "not_started", "{doc}");
+    assert!(doc["targets"][0]["cases"].is_null(), "{doc}");
     assert_eq!(doc["targets"][1]["name"], "dependent", "{doc}");
     assert_eq!(doc["targets"][1]["state"], "expired_before_exec", "{doc}");
     assert!(doc["targets"][1]["cases"].is_null());
-    assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 0, "{doc}");
     assert_eq!(
         doc["publication"],
         serde_json::json!({"status": "incomplete", "target": "dependent", "part": null}),

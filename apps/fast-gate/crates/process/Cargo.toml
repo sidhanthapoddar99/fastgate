@@ -18,7 +18,7 @@ test-scratch = []
 fast-gate-diag.workspace = true
 landlock.workspace = true
 libc.workspace = true
-nix.workspace = true
+nix = { workspace = true, features = ["socket"] }
 rustix.workspace = true
 seccompiler.workspace = true
 serde.workspace = true

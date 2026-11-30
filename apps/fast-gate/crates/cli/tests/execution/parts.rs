@@ -30,6 +30,7 @@ needs = ["prepare"]
 [step.prepare]
 command = ["sh", "-c", "touch \"$FASTGATE_RUN_DIR/fixture\" && printf step >> \"$FASTGATE_RUN_DIR/order\""]
 "#;
+const FIRST_COMMAND: &str = r#"command = ["sh", "-c", "printf first >> \"$FASTGATE_RUN_DIR/order\"; cp \"$FASTGATE_RUN_DIR/order\" order; exit 1"]"#;
 
 fn config(sample: &Sample, text: &str) {
     fs::write(sample.dir.path().join("fast-gate.toml"), text).expect("target config");
@@ -90,7 +91,7 @@ fn a_could_not_run_part_blocks_later_parts_even_with_the_opt_out() {
     config(
         &sample,
         &PARTS.replace(
-            "command = [\"sh\", \"-c\", \"printf first >> order; exit 1\"]",
+            FIRST_COMMAND,
             "command = [\"/no-such-fast-gate-test-command\"]",
         ),
     );
@@ -119,10 +120,13 @@ fn a_cargo_build_failure_blocks_later_parts_even_with_the_opt_out() {
     .unwrap();
     config(
         &sample,
-        &format!("[defaults]\nrust-runner = 'cargo-test'\n{}", PARTS.replace(
-            "runner = \"command\"\ncommand = [\"sh\", \"-c\", \"printf first >> order; exit 1\"]",
-            "runner = \"rust\"",
-        )),
+        &format!(
+            "[defaults]\nrust-runner = 'cargo-test'\n{}",
+            PARTS.replace(
+                &format!("runner = \"command\"\n{FIRST_COMMAND}"),
+                "runner = \"rust\"",
+            )
+        ),
     );
     let out = common::fixture::run(
         dir,
@@ -172,10 +176,24 @@ fn a_preexisting_link_at_the_parent_log_cannot_truncate_a_project_file() {
     let config_text = PARTS.replace("[target.mix]", "[target.mix]\nneeds = ['plant']")
         + r#"
 [step.plant]
-command = ["sh", "-c", 'set -- "$FASTGATE_HOME"/runs/*/*; test "$#" = 1 && ln -s "$PWD/keep" "$1/mix.log"']
+command = ["sh", "-ec", 'echo log-link-ready; until test -f link-planted; do sleep .02; done']
 "#;
     config(&sample, &config_text);
-    let (doc, out) = sample.json(&["run", "mix"]);
+    let mut child = sample
+        .command()
+        .args(["run", "mix", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let runs = sample.home.path().join("fastgate/runs");
+    let log = super::graph_queue::await_prepare_log(&mut child, &runs, "plant", "log-link-ready");
+    let linked = log.map(|log| std::os::unix::fs::symlink(&keep, log.with_file_name("mix.log")));
+    fs::write(sample.dir.path().join("link-planted"), []).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    linked
+        .unwrap_or_else(|| panic!("the prepare did not reach its log-link barrier: {doc}"))
+        .unwrap();
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc.to_string().contains("the log"));
     assert_eq!(fs::read_to_string(keep).unwrap(), "keep");
@@ -192,7 +210,7 @@ parts = ["use-stage"]
 needs = ["stage"]
 
 [step.stage]
-command = ["sh", "-c", 'printf %s "$FASTGATE_RUN_DIR" > stage-path; printf "fixture input" > "$FASTGATE_RUN_DIR/raw"']
+command = ["sh", "-ec", 'printf "stage-path=%s\n" "$FASTGATE_RUN_DIR"; printf "fixture input" > "$FASTGATE_RUN_DIR/raw"']
 
 [target.use-stage]
 runner = "command"
@@ -205,8 +223,12 @@ command = ["sh", "-c", 'test "$(cat "$FASTGATE_RUN_DIR/raw")" = "fixture input" 
         let out = sample.run_env(&["run", "mix", "--json"], &[("FIXTURE_EXIT", expected)]);
         let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(code(&out).to_string(), expected, "{doc}");
-        let stage = fs::read_to_string(sample.dir.path().join("stage-path")).unwrap();
-        let path = std::path::Path::new(&stage);
+        let log = fs::read_to_string(doc["steps"][0]["log"].as_str().unwrap()).unwrap();
+        let stage = log
+            .lines()
+            .find_map(|line| line.strip_prefix("stage-path="))
+            .unwrap();
+        let path = std::path::Path::new(stage);
         let evidence = doc["run_dir"].as_str().unwrap();
         assert!(!path.starts_with(evidence), "{path:?} inside {evidence}");
         assert!(!path.exists(), "{path:?} survived the run");
@@ -259,7 +281,7 @@ parts = ["redirect", "consume"]
 needs = ["prepare"]
 
 [step.prepare]
-command = ["sh", "-c", 'echo once >> preparation; echo original > prepared']
+command = ["sh", "-ec", 'test "$(cat prepared)" = original; echo prepared-once']
 outputs = ["prepared"]
 
 [target.redirect]
@@ -273,16 +295,18 @@ selection = "opt-in"
 command = ["sh", "-c", "cat prepared > consumed"]
 "#,
     );
+    let root = sample.dir.path();
+    fs::write(root.join("prepared"), "original\n").unwrap();
     let (doc, out) = sample.json(&["run", "mix"]);
     assert_eq!(code(&out), 3, "{doc}");
     let parts = &doc["targets"][0]["parts"];
     assert_eq!(parts[0]["status"], "passed", "{doc}");
     assert_eq!(parts[1]["status"], "not_run", "{doc}");
     assert!(doc.to_string().contains("different location"), "{doc}");
-    let root = sample.dir.path();
+    let log = fs::read_to_string(doc["steps"][0]["log"].as_str().unwrap()).unwrap();
     assert_eq!(
-        fs::read_to_string(root.join("preparation")).unwrap(),
-        "once\n"
+        log.lines().filter(|line| *line == "prepared-once").count(),
+        1
     );
     assert!(!root.join("consumed").exists());
 }

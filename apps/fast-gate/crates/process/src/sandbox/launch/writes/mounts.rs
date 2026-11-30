@@ -6,6 +6,7 @@ use crate::sandbox::launch::{Control, EXECUTE, namespace_prefix, receive_descrip
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
 mod exclude;
+mod query;
 mod watch;
 use exclude::ExcludedViews;
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, StatxFlags};
@@ -125,6 +126,7 @@ pub(super) fn launch(
     cutoff: MonotonicDeadline,
     receipt: (PathBuf, (u64, u64), String),
     declared: &[PathBuf],
+    producer: Option<String>,
 ) -> io::Result<ExitCode> {
     let started = now()?;
     let mut env: BTreeMap<_, _> = std::env::vars_os().collect();
@@ -180,6 +182,14 @@ pub(super) fn launch(
         setup.devices.push(device);
         descriptors.push(fd);
     }
+    let producer = producer
+        .map(|generation| query::Server::bind(&receipt.0, receipt.1, generation))
+        .transpose()?;
+    if let Some(producer) = &producer {
+        let socket = rxio::fcntl_dupfd_cloexec(producer.socket(), 0)?;
+        bind(&mut argv, &socket, Path::new(query::PATH), "--ro-bind-fd")?;
+        descriptors.push(socket);
+    }
     let helper = fs::open(
         "/proc/self/exe",
         OFlags::PATH | OFlags::CLOEXEC,
@@ -188,6 +198,7 @@ pub(super) fn launch(
     .map_err(|e| at("pin prepare helper", e.into()))?;
     bind(&mut argv, &helper, Path::new(HELPER), "--ro-bind-fd")
         .map_err(|e| at("bind prepare helper", e))?;
+    descriptors.push(helper);
     roots.sort_by(|a, b| a.path().cmp(b.path()));
     roots.dedup_by(|a, b| a.path() == b.path());
     for root in roots {
@@ -238,31 +249,27 @@ pub(super) fn launch(
     if setup.writable.is_empty() {
         return Err(io::Error::other("the prepare has no writable mount"));
     }
-    let status = supervise(&mut command, cutoff);
+    let status = supervise(&mut command, cutoff, producer.as_ref(), &descriptors);
+    drop(producer);
     if let Some(detail) = status.as_ref().err().and_then(MountChanged::detail) {
         record_change(receipt, detail)?;
     }
-    status
+    let payload = status?;
+    if let Some(signal) = payload.signal() {
+        let signal = nix::sys::signal::Signal::try_from(signal)?;
+        nix::sys::signal::raise(signal)?;
+        return Err(io::Error::other(
+            "the prepare signal did not terminate the launcher",
+        ));
+    }
+    Ok(ExitCode::from(shell_code(payload)))
 }
 
 fn record_change(
     (path, identity, name): (PathBuf, (u64, u64), String),
     detail: &str,
 ) -> io::Result<()> {
-    let folder = super::open_dir(&path)?;
-    let stat = fs::fstat(&folder)?;
-    if (stat.st_dev, stat.st_ino) != identity
-        || stat.st_uid != rustix::process::geteuid().as_raw()
-        || stat.st_mode & 0o077 != 0
-        || !matches!(
-            Path::new(&name).components().collect::<Vec<_>>().as_slice(),
-            [Component::Normal(_)]
-        )
-    {
-        return Err(io::Error::other(
-            "the prepare mount receipt directory changed",
-        ));
-    }
+    let folder = notice_folder(&path, identity, &name)?;
     let file = fs::openat(
         folder,
         name,
@@ -272,7 +279,38 @@ fn record_change(
     writeln!(File::from(file), "{detail}")
 }
 
-fn supervise(command: &mut Command, cutoff: MonotonicDeadline) -> io::Result<ExitCode> {
+pub(super) fn producer_query(generation: &str) -> io::Result<Option<String>> {
+    query::request(generation)
+}
+
+pub(super) fn retire_producer_query(path: &Path, identity: (u64, u64)) -> io::Result<()> {
+    query::retire(path, identity)
+}
+
+fn notice_folder(path: &Path, identity: (u64, u64), name: &str) -> io::Result<OwnedFd> {
+    let folder = super::open_dir(path)?;
+    let stat = fs::fstat(&folder)?;
+    if (stat.st_dev, stat.st_ino) != identity
+        || stat.st_uid != rustix::process::geteuid().as_raw()
+        || stat.st_mode & 0o077 != 0
+        || !matches!(
+            Path::new(name).components().collect::<Vec<_>>().as_slice(),
+            [Component::Normal(_)]
+        )
+    {
+        return Err(io::Error::other(
+            "the prepare mount receipt directory changed",
+        ));
+    }
+    Ok(folder)
+}
+
+fn supervise(
+    command: &mut Command,
+    cutoff: MonotonicDeadline,
+    producer: Option<&query::Server>,
+    binds: &[OwnedFd],
+) -> io::Result<ExitStatus> {
     cutoff.time_left()?;
     let (parent, child_socket) = UnixStream::pair().map_err(|e| at("make prepare control", e))?;
     let mut child = command
@@ -282,53 +320,67 @@ fn supervise(command: &mut Command, cutoff: MonotonicDeadline) -> io::Result<Exi
     command.stdin(Stdio::null());
     let pidfd = pidfd_open(Pid::from_child(&child), PidfdFlags::empty())
         .map_err(|e| at("pin prepare supervisor", e.into()))?;
-    let observed: io::Result<ExitStatus> = (|| {
-        let mut control = Control {
-            stream: &parent,
-            cutoff,
-        };
-        let ([mountinfo], _, _) =
-            receive_descriptors(&control).map_err(|e| at("receive mount stream", e))?;
-        let mut mounts = MountWatch::open(mountinfo).map_err(|e| at("open mount watcher", e))?;
-        control
-            .write_all(&[CHECK])
-            .map_err(|e| at("request mount check", e))?;
-        expect(&mut control, CHECK).map_err(|e| at("await mount check", e))?;
-        mounts
-            .finish()
-            .map_err(|e| at("confirm initial mount tree", e))?;
-        control
-            .write_all(&[EXECUTE])
-            .map_err(|e| at("authorize prepare", e))?;
-        mounts
-            .until_exit(&pidfd)
-            .map_err(|e| at("watch prepare mounts", e))?;
-        let mut receipt = [0; 4];
-        control
-            .read_exact(&mut receipt)
-            .map_err(|e| at("read prepare exit status", e))?;
-        Ok(ExitStatus::from_raw(i32::from_le_bytes(receipt)))
-    })();
-    if observed.is_err() {
-        let _ = pidfd_send_signal(&pidfd, Signal::KILL);
-    }
-    let status = child
-        .wait()
-        .map_err(|e| at("retire prepare supervisor", e))?;
-    let payload = observed?;
+    let (status, payload) = std::thread::scope(|threads| {
+        let observed = (|| {
+            // bwrap got its mount pins. Any later host verifier starts without them.
+            for fd in binds {
+                rxio::fcntl_setfd(fd, FdFlags::CLOEXEC)?;
+            }
+            if let Some(producer) = producer {
+                std::thread::Builder::new().spawn_scoped(threads, || {
+                    if let Err(why) = producer.serve(&pidfd, cutoff) {
+                        eprintln!("fast-gate prepare producer query: {why}");
+                    }
+                })?;
+            }
+            observe(&parent, cutoff, &pidfd)
+        })();
+        if observed.is_err() {
+            let _ = pidfd_send_signal(&pidfd, Signal::KILL);
+        }
+        let status = child
+            .wait()
+            .map_err(|e| at("retire prepare supervisor", e))?;
+        Ok::<_, io::Error>((status, observed?))
+    })?;
     if status.code() != Some(shell_code(payload).into()) {
         return Err(io::Error::other(
             "the sandbox and payload exit statuses disagree",
         ));
     }
-    if let Some(signal) = payload.signal() {
-        let signal = nix::sys::signal::Signal::try_from(signal)?;
-        nix::sys::signal::raise(signal)?;
-        return Err(io::Error::other(
-            "the prepare signal did not terminate the launcher",
-        ));
-    }
-    Ok(ExitCode::from(shell_code(payload)))
+    Ok(payload)
+}
+
+fn observe(
+    parent: &UnixStream,
+    cutoff: MonotonicDeadline,
+    pidfd: &OwnedFd,
+) -> io::Result<ExitStatus> {
+    let mut control = Control {
+        stream: parent,
+        cutoff,
+    };
+    let ([mountinfo], _, _) =
+        receive_descriptors(&control).map_err(|e| at("receive mount stream", e))?;
+    let mut mounts = MountWatch::open(mountinfo).map_err(|e| at("open mount watcher", e))?;
+    control
+        .write_all(&[CHECK])
+        .map_err(|e| at("request mount check", e))?;
+    expect(&mut control, CHECK).map_err(|e| at("await mount check", e))?;
+    mounts
+        .finish()
+        .map_err(|e| at("confirm initial mount tree", e))?;
+    control
+        .write_all(&[EXECUTE])
+        .map_err(|e| at("authorize prepare", e))?;
+    mounts
+        .until_exit(pidfd)
+        .map_err(|e| at("watch prepare mounts", e))?;
+    let mut receipt = [0; 4];
+    control
+        .read_exact(&mut receipt)
+        .map_err(|e| at("read prepare exit status", e))?;
+    Ok(ExitStatus::from_raw(i32::from_le_bytes(receipt)))
 }
 
 fn shell_code(status: ExitStatus) -> u8 {

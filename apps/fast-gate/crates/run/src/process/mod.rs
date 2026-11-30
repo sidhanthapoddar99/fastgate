@@ -394,6 +394,8 @@ impl Launcher {
         }
         if retired == Retire::Unknown {
             owned::block_launches();
+        } else {
+            self.retire_prepare_query();
         }
         retired
     }

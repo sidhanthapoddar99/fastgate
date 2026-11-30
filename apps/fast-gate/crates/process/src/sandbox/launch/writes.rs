@@ -77,12 +77,24 @@ pub fn prepare_prefix(
     cutoff: crate::deadline::MonotonicDeadline,
     receipt: (PathBuf, (u64, u64), String),
     declared: &[PathBuf],
+    producer: Option<&str>,
 ) -> io::Result<Vec<String>> {
     let mut prefix = protected_prefix(PREPARE, roots, env)?;
     prefix.insert(4, serde_json::to_string(&cutoff)?);
     prefix.insert(5, serde_json::to_string(&receipt)?);
     prefix.insert(6, serde_json::to_string(declared)?);
+    prefix.insert(7, serde_json::to_string(&producer)?);
     Ok(prefix)
+}
+
+/// A sandboxed producer's queue lookup is served by its outer launcher.
+pub fn producer_query(generation: &str) -> io::Result<Option<String>> {
+    mounts::producer_query(generation)
+}
+
+/// Remove a query name left by a launcher whose process tree has retired.
+pub fn retire_producer_query(path: &Path, identity: (u64, u64)) -> io::Result<()> {
+    mounts::retire_producer_query(path, identity)
 }
 
 fn protected_prefix(
@@ -182,6 +194,7 @@ fn execute(
             serde_json::from_str(&take_text(args)?)?,
             serde_json::from_str(&take_text(args)?)?,
             serde_json::from_str::<Vec<PathBuf>>(&take_text(args)?)?,
+            serde_json::from_str::<Option<String>>(&take_text(args)?)?,
         ))
     } else {
         None
@@ -207,8 +220,8 @@ fn execute(
         verify_pipe_or_null(fd, access)
             .map_err(|why| io::Error::other(format!("verify launcher {name}: {why}")))?;
     }
-    if let Some((cutoff, receipt, declared)) = cutoff {
-        return mounts::launch(roots, command, cutoff, receipt, &declared);
+    if let Some((cutoff, receipt, declared, producer)) = cutoff {
+        return mounts::launch(roots, command, cutoff, receipt, &declared, producer);
     }
     let handles = roots
         .iter()

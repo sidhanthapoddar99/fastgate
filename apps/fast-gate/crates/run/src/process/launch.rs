@@ -16,7 +16,10 @@ use std::{
 type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
 
 pub(crate) enum WriteProfile {
-    Prepare(Vec<PathBuf>),
+    Prepare {
+        declared: Vec<PathBuf>,
+        producer: Option<String>,
+    },
     Reader,
 }
 
@@ -81,6 +84,23 @@ impl Launcher {
             .receipts
             .read(&self.mount_receipt_name())?
             .is_some())
+    }
+
+    pub(super) fn retire_prepare_query(&self) {
+        let Some(boundary) = &self.writes else {
+            return;
+        };
+        if matches!(
+            &boundary.profile,
+            WriteProfile::Prepare {
+                producer: Some(_),
+                ..
+            }
+        ) && let Err(why) =
+            writes::retire_producer_query(boundary.receipts.path(), boundary.receipts.identity())
+        {
+            self.fault(Diagnostic::error(&code::INTERRUPTED, why.to_string()));
+        }
     }
 
     pub(crate) fn with_explicit_environment(mut self) -> Self {
@@ -228,7 +248,7 @@ impl Launcher {
             .as_ref()
             .map(|boundary| {
                 let prefix = match &boundary.profile {
-                    WriteProfile::Prepare(declared) => deadline
+                    WriteProfile::Prepare { declared, producer } => deadline
                         .and_then(fast_gate_process::deadline::MonotonicDeadline::from_instant)
                         .ok_or_else(|| std::io::Error::other("the prepare has no startup deadline"))
                         .and_then(|cutoff| {
@@ -243,6 +263,7 @@ impl Launcher {
                                 cutoff,
                                 receipt,
                                 declared,
+                                lock(&self.slice).as_ref().and(producer.as_deref()),
                             )
                         }),
                     WriteProfile::Reader => writes::prefix(&boundary.roots, &mut env),
