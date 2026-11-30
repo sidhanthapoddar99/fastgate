@@ -82,9 +82,11 @@ impl StartWindow {
 
     pub(super) fn deadline(self) -> GateResult<Option<Instant>> {
         match self {
-            Self::Until(cutoff) | Self::LaneUntil(cutoff) => {
-                cutoff.advisory(|| {}).map(Some).ok_or_else(clock_limit)
-            }
+            Self::Until(cutoff) => Instant::now()
+                .checked_add(cutoff.remaining())
+                .map(Some)
+                .ok_or_else(clock_limit),
+            Self::LaneUntil(cutoff) => cutoff.advisory(|| {}).map(Some).ok_or_else(clock_limit),
             Self::No | Self::Unlimited => Ok(None),
         }
     }

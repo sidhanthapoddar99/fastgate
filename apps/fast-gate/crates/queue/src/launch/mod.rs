@@ -155,6 +155,12 @@ pub struct Finished {
 type LaneGate<'a> =
     dyn FnMut(&Slice, &SliceOwnership, MonotonicDeadline) -> std::io::Result<()> + 'a;
 
+#[derive(Default)]
+struct LaunchBinding<'a> {
+    job_input: Option<&'a str>,
+    lane_gate: Option<&'a mut LaneGate<'a>>,
+}
+
 fn bind_lane_scope(
     slice: Option<&Slice>,
     owned: &SliceOwnership,
@@ -221,40 +227,57 @@ impl Lease {
         setup: impl FnOnce(&mut Command),
         create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
     ) -> fast_gate_diag::Result<Launch> {
-        self.launch_with_gate(argv, wait, job_input, setup, create, None)
+        self.launch_with_gate(
+            argv,
+            wait,
+            setup,
+            create,
+            LaunchBinding {
+                job_input,
+                ..LaunchBinding::default()
+            },
+        )
     }
 
-    pub(crate) fn launch_lane(
+    pub(crate) fn launch_lane<'gate>(
         &mut self,
         argv: &[OsString],
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
-        gate: &mut LaneGate<'_>,
+        gate: &'gate mut LaneGate<'gate>,
     ) -> fast_gate_diag::Result<Launch> {
         let wait = match wait {
             StartWait::For(_) | StartWait::Until(_) => wait,
             StartWait::No | StartWait::Unlimited => StartWait::For(handoff::SPAWN_TIMEOUT),
         };
-        self.launch_with_gate(argv, wait, None, setup, Slice::create, Some(gate))
+        self.launch_with_gate(
+            argv,
+            wait,
+            setup,
+            Slice::create,
+            LaunchBinding {
+                lane_gate: Some(gate),
+                ..LaunchBinding::default()
+            },
+        )
     }
 
     fn launch_with_gate(
         &mut self,
         argv: &[OsString],
         wait: StartWait,
-        job_input: Option<&str>,
         setup: impl FnOnce(&mut Command),
         create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
-        gate: Option<&mut LaneGate<'_>>,
+        binding: LaunchBinding<'_>,
     ) -> fast_gate_diag::Result<Launch> {
         let wait = wait.begin()?;
-        let wait = if gate.is_some() {
+        let wait = if binding.lane_gate.is_some() {
             wait.for_lane()?
         } else {
             wait
         };
         crate::bounded_io::within_cutoff(wait.cutoff(), || {
-            self.launch_in_window(argv, wait, job_input, setup, create, gate)
+            self.launch_in_window(argv, wait, setup, create, binding)
         })
     }
 
@@ -262,11 +285,14 @@ impl Lease {
         &mut self,
         argv: &[OsString],
         wait: StartWindow,
-        job_input: Option<&str>,
         setup: impl FnOnce(&mut Command),
         create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
-        gate: Option<&mut LaneGate<'_>>,
+        binding: LaunchBinding<'_>,
     ) -> fast_gate_diag::Result<Launch> {
+        let LaunchBinding {
+            job_input,
+            lane_gate,
+        } = binding;
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
@@ -355,7 +381,7 @@ impl Lease {
             argv,
             wait,
             setup,
-            gate,
+            lane_gate,
         )?;
         Ok(Launch::Started(Box::new(Started {
             child,
