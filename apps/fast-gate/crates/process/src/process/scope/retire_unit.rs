@@ -3,9 +3,7 @@
 use super::manager_command;
 use crate::client::{self, Capture, valid_invocation};
 use rustix::fd::OwnedFd;
-use rustix::fs::{Mode, OFlags};
 use serde::Deserialize;
-use std::io::Read;
 use std::time::Duration;
 
 const SERVICE: &str = "org.freedesktop.systemd1";
@@ -76,16 +74,9 @@ pub(super) fn stop_object(object: &str, group: &OwnedFd) -> Result<(), String> {
 }
 
 fn empty(group: &OwnedFd) -> bool {
-    let fd = rustix::fs::openat(
-        group,
-        "cgroup.events",
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        Mode::empty(),
-    );
-    fd.is_ok_and(|fd| {
-        let mut events = String::new();
-        std::fs::File::from(fd)
-            .read_to_string(&mut events)
-            .is_ok_and(|_| events.lines().any(|line| line == "populated 0"))
-    })
+    match crate::cgroup::retirement_file(group, "cgroup.events") {
+        Ok(None) => true,
+        Ok(Some(events)) => events.lines().any(|line| line == "populated 0"),
+        Err(_) => false,
+    }
 }

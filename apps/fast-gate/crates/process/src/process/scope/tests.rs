@@ -6,6 +6,7 @@ fn run_slice(id: &str) -> RunSlice {
     RunSlice {
         dir: PathBuf::from("/sys/fs/cgroup/x").join(&name),
         claim: SliceClaim::new(&name).expect("claim"),
+        pin: None,
         name,
     }
 }
@@ -183,6 +184,7 @@ fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
         dir: dir.join(&name),
         name,
         claim,
+        pin: None,
     };
     let confirmed = slice.confirm();
     slice.stop().expect("stop slice");
@@ -236,8 +238,9 @@ impl LiveRunner {
     fn create(slice: RunSlice) -> Self {
         start_transient(&slice.claim).expect("manager accepted the test slice");
         let mut owned = Self(slice);
-        let identity = owned.0.confirm().expect("the test slice became active");
+        let (pin, identity) = owned.0.confirm().expect("the test slice became active");
         owned.0.claim.bind(identity);
+        owned.0.pin = Some(Arc::new(pin));
         owned
     }
 }
@@ -258,6 +261,41 @@ fn fixture_name(root: &Path) -> String {
         std::process::id(),
         root.file_name().expect("fixture name").to_string_lossy()
     )
+}
+
+#[test]
+fn a_removed_owned_cgroup_retires_even_when_its_open_counter_returns_enodev() {
+    use std::io::Read;
+
+    let root = tempfile::tempdir().expect("scratch root");
+    let owned = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let pin = owned.0.pin.as_ref().expect("verified group");
+    let unavailable = || Err::<String, io::Error>(rustix::io::Errno::NODEV.into());
+    let error = cgroup::retirement_read(pin, unavailable).expect_err("linked group is unknown");
+    assert_eq!(
+        error.raw_os_error(),
+        Some(rustix::io::Errno::NODEV.raw_os_error())
+    );
+    let mut count = std::fs::File::open(owned.0.dir.join("pids.current")).expect("live metric");
+    owned.0.stop().expect("retire the verified group");
+    assert!(cgroup::unlinked(pin));
+    let mut number = String::new();
+    {
+        let result = cgroup::retirement_read(pin, || {
+            let error = count
+                .read_to_string(&mut number)
+                .expect_err("retired counter");
+            assert_eq!(
+                error.raw_os_error(),
+                Some(rustix::io::Errno::NODEV.raw_os_error())
+            );
+            Err::<String, _>(error)
+        });
+        assert!(result.expect("the retired group has no counter").is_none());
+    }
+    let unverified = run_slice("unverified");
+    assert!(unverified.target(0).retired().is_err());
+    assert_eq!(owned.0.target(0).retired(), Ok(true));
 }
 
 #[test]

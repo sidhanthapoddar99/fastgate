@@ -8,10 +8,14 @@
 //! retired, and kills it. Stopping the run's slice stops every slice below it.
 
 use super::manager::{self, command as manager_command};
+use crate::cgroup;
 use crate::client::{self, Capture};
 use rustix::fd::OwnedFd;
+use rustix::fs::{Mode, OFlags, openat};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -34,6 +38,7 @@ pub struct RunSlice {
     pub name: String,
     pub dir: PathBuf,
     claim: SliceClaim,
+    pin: Option<Arc<OwnedFd>>,
 }
 
 /// Whether a failed start could have left a live or pending unit.
@@ -63,8 +68,9 @@ impl RunSlice {
     ) -> Result<Self, StartFailure> {
         let mut slice = Self::prepared(run_id, parent, || Ok(manager.dir()), &record)?;
         start_transient(&slice.claim)?;
-        let confirmed = slice.confirm().and_then(|identity| {
+        let confirmed = slice.confirm().and_then(|(pin, identity)| {
             slice.claim.bind(identity);
+            slice.pin = Some(Arc::new(pin));
             record(&slice.claim)
         });
         if let Err(why) = confirmed {
@@ -101,11 +107,16 @@ impl RunSlice {
         };
         let claim = SliceClaim::new(&name).map_err(StartFailure::Unsubmitted)?;
         record(&claim).map_err(StartFailure::Unsubmitted)?;
-        Ok(Self { dir, name, claim })
+        Ok(Self {
+            dir,
+            name,
+            claim,
+            pin: None,
+        })
     }
 
     /// The slice exists and its `memory.swap.max` reads 0.
-    fn confirm(&self) -> Result<Identity, String> {
+    fn confirm(&self) -> Result<(OwnedFd, Identity), String> {
         // The folder can appear before systemd writes the slice's limits, so the limit is read
         // until it holds; a read every 2 ms keeps the wait short.
         let path = self.dir.join("memory.swap.max");
@@ -114,7 +125,7 @@ impl RunSlice {
             read().is_ok_and(|v| v == "0")
         }) {
             return match self.claim.observe(&self.dir)? {
-                Observed::Bound(_pin, identity) => Ok(identity),
+                Observed::Bound(pin, identity) => Ok((pin, identity)),
                 Observed::Absent => Err("the runner slice did not realize its ownership".into()),
             };
         }
@@ -140,6 +151,7 @@ impl RunSlice {
             dir: self.dir.join(&name),
             name,
             scopes: AtomicU32::new(0),
+            parent: self.pin.clone(),
         }
     }
 
@@ -258,6 +270,7 @@ pub struct Slice {
     /// stops.
     dir: PathBuf,
     scopes: AtomicU32,
+    parent: Option<Arc<OwnedFd>>,
 }
 
 impl Slice {
@@ -348,18 +361,46 @@ impl Slice {
     /// Whether no process is left in the slice: its count reads 0, or its folder is known not to
     /// exist. A folder that cannot be looked at, or a count that cannot be read, is not retired.
     pub fn retired(&self) -> Result<bool, String> {
-        emptied(&self.dir)
+        let path = self.dir.join("pids.current");
+        let fault = |why| format!("{} could not be read: {why}", path.display());
+        let group = self.group().map_err(fault)?;
+        let Some(group) = group else { return Ok(true) };
+        match cgroup::retirement_file(&group, "pids.current").map_err(fault)? {
+            None => Ok(true),
+            Some(text) => text
+                .trim()
+                .parse::<u64>()
+                .map(|n| n == 0)
+                .map_err(|e| format!("{} had no valid process count: {e}", path.display())),
+        }
     }
 
     /// Kills every process in the slice.
     pub fn kill(&self) -> bool {
-        kill_dir(&self.dir)
+        let Ok(Some(group)) = self.group() else {
+            return false;
+        };
+        openat(
+            &group,
+            "cgroup.kill",
+            OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .is_ok_and(|file| std::fs::File::from(file).write_all(b"1").is_ok())
     }
-}
 
-/// Kills every process in the cgroup at `dir`.
-fn kill_dir(dir: &Path) -> bool {
-    std::fs::write(dir.join("cgroup.kill"), "1").is_ok()
+    fn group(&self) -> io::Result<Option<OwnedFd>> {
+        let parent = self
+            .parent
+            .as_ref()
+            .ok_or_else(|| io::Error::other("the run has no verified cgroup ownership"))?;
+        match cgroup::child(parent, &self.name) {
+            Ok(group) => Ok(Some(group)),
+            Err(rustix::io::Errno::NOENT) => Ok(None),
+            Err(rustix::io::Errno::NODEV) if cgroup::unlinked(parent) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
 }
 
 pub fn run_slice_name(run: &str) -> String {
@@ -419,26 +460,6 @@ fn recover_with(
 
 fn missing(dir: &Path) -> bool {
     matches!(std::fs::symlink_metadata(dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-}
-
-/// Whether no process is left in the cgroup at `dir`: its count reads 0, or the folder is gone.
-/// A count that cannot be read in a folder that is there is not empty.
-fn emptied(dir: &Path) -> Result<bool, String> {
-    let path = dir.join("pids.current");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => text
-            .trim()
-            .parse::<u64>()
-            .map(|n| n == 0)
-            .map_err(|e| format!("{} had no valid process count: {e}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            match std::fs::symlink_metadata(dir) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
-                _ => Err(format!("{} could not be read: {e}", path.display())),
-            }
-        }
-        Err(e) => Err(format!("{} could not be read: {e}", path.display())),
-    }
 }
 
 fn clean(run_id: &str) -> String {

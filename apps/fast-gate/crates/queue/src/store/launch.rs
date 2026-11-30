@@ -6,6 +6,7 @@ use super::open::read_small;
 use super::{Admission, Store, io};
 use crate::model::{FORMAT, Registration, RunId};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -105,20 +106,19 @@ impl LaunchRecord {
             Err(d) => return Presence::Unknown(d.cause),
         }
         if let Some(dir) = &self.slice_dir {
-            if matches!(
+            let counted = if matches!(
                 self.slice_ownership,
                 crate::scope::SliceOwnership::Owned { .. }
-            ) && let Err(why) = self.slice_ownership.pin(dir)
-            {
-                if dir
-                    .symlink_metadata()
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-                {
-                    return Presence::Absent;
+            ) {
+                match self.slice_ownership.pin(dir) {
+                    Ok(pin) => populated_owned(dir, &pin),
+                    Err(_) if missing(dir) => return Presence::Absent,
+                    Err(why) => return Presence::Unknown(why),
                 }
-                return Presence::Unknown(why);
-            }
-            return match populated(dir) {
+            } else {
+                populated(dir)
+            };
+            return match counted {
                 Ok(true) => Presence::Present,
                 Ok(false) => Presence::Absent,
                 Err(why) => Presence::Unknown(why),
@@ -165,6 +165,29 @@ pub fn populated(dir: &Path) -> Result<bool, String> {
         }
         Err(e) => return Err(format!("{} cannot be read: {e}", file.display())),
     };
+    parse_population(&file, &text)
+}
+
+pub(crate) fn populated_owned(dir: &Path, pin: &OwnedFd) -> Result<bool, String> {
+    let path = dir.join("cgroup.events");
+    let error = |e| format!("{} cannot be read: {e}", path.display());
+    let pin = pin.try_clone().map_err(error)?;
+    match crate::bounded_io::with_deadline(move || {
+        fast_gate_process::cgroup::retirement_file(&pin, "cgroup.events")
+    })
+    .map_err(error)?
+    {
+        Some(text) => parse_population(&path, &text),
+        None => Ok(false),
+    }
+}
+
+fn missing(dir: &Path) -> bool {
+    dir.symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn parse_population(file: &Path, text: &str) -> Result<bool, String> {
     match text
         .lines()
         .find_map(|l| l.trim().strip_prefix("populated "))

@@ -230,11 +230,11 @@ impl Started {
             slice.stop_owned(planned, true);
             self.unknown(&why)
         })?;
-        let _held = owned.pin(&dir).map_err(|why| self.unknown(&why))?;
+        let held = owned.pin(&dir).map_err(|why| self.unknown(&why))?;
         let end = Instant::now() + GRACE;
         let mut observation_error = None;
         loop {
-            match crate::store::populated(&dir) {
+            match crate::store::populated_owned(&dir, &held) {
                 Ok(false) => break,
                 Ok(true) => {}
                 Err(why) => {
@@ -255,7 +255,7 @@ impl Started {
         if let Some(why) = observation_error {
             return Err(self.unknown(&why));
         }
-        match crate::store::populated(&dir) {
+        match crate::store::populated_owned(&dir, &held) {
             Ok(false) => Ok((
                 used,
                 kills.map_err(|why| self.unknown(&why))?,
