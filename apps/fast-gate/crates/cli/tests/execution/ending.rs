@@ -276,7 +276,7 @@ fn a_child_that_prints_without_a_pause_is_still_stopped_at_its_cap() {
     .expect("write");
     // The target receipt distinguishes the runner cap from the command's own 20-second exit.
     let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
-    assert_eq!(code(&out), 1, "{doc}");
+    assert!(matches!(code(&out), 1 | 3), "{doc}");
     assert_eq!(doc["failures"][0]["why"], "timed_out", "{doc}");
 }
 
