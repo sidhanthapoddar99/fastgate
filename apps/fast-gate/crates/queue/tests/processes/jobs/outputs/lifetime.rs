@@ -1,6 +1,6 @@
 use super::{CAP, disk_fixture, helper, serial};
 use fast_gate_home::ProjectId;
-use fast_gate_queue::jobs::lifecycle::{AdmittedJob, Verdict};
+use fast_gate_queue::jobs::lifecycle::{AdmittedJob, Job, Verdict};
 use fast_gate_queue::jobs::output::{
     GenerationId, JobOutputs, OutputCap, OutputManifest, OutputProviderRoot, OutputRole, ReaderRoom,
 };
@@ -252,12 +252,12 @@ fn seal(backing: &OutputProviderRoot, registration: &Registration) -> Publicatio
     }
 }
 
-fn read_shared(
+fn run_reader(
     fixture: &Shared,
     mut job: AdmittedJob,
     pins: &mut LanePins,
     generation: &Generation,
-) {
+) -> (Ended, Job) {
     let registration = job.grant().registration;
     pins.start_reader(generation, registration.clone()).unwrap();
     let argv = [
@@ -275,16 +275,19 @@ fn read_shared(
         panic!("a protected reader should start");
     };
     let retired = job.retire(*started).unwrap();
-    assert!(
-        matches!(retired.finished().ended, Ended::Exited(status) if status.success()),
-        "{:?}",
-        retired.finished().ended
-    );
-    assert_eq!(
-        retired.finish(Verdict::Pass).unwrap().result(),
-        Some(&Verdict::Pass)
-    );
+    let ended = retired.finished().ended.clone();
+    let result = retired.finish(Verdict::Pass).unwrap();
     pins.reader_retired(generation, &registration).unwrap();
+    (ended, result)
+}
+
+fn read_shared(fixture: &Shared, job: AdmittedJob, pins: &mut LanePins, generation: &Generation) {
+    let (ended, done) = run_reader(fixture, job, pins, generation);
+    assert!(
+        matches!(ended, Ended::Exited(status) if status.success()),
+        "{ended:?}"
+    );
+    assert_eq!(done.result(), Some(&Verdict::Pass));
 }
 
 pub(crate) fn verify_output_fixture(args: &[OsString]) {
@@ -510,4 +513,48 @@ fn an_unpublished_output_is_removed_when_its_reader_cannot_start() {
         assert!(matches!(blocked.result(), Some(Verdict::NotRun(_))));
     }
     next.release().unwrap();
+}
+
+#[test]
+#[ignore = "requires a locally approved unprivileged FUSE mount"]
+fn a_successful_reader_is_unjudged_when_its_published_digest_disagrees() {
+    let _one = serial();
+    let dir = disk_fixture();
+    let f = Shared::new(dir.path());
+    let (mut publication, stage) = prepare(&f);
+    let path = f
+        .ledger
+        .root()
+        .join(format!("output-{}.json", f.generation.producer()));
+    let mut evidence: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let first = &mut evidence["phase"]["view"]["content"][0];
+    *first = (first.as_u64().unwrap() ^ 1).into();
+    assert!(matches!(
+        fast_gate_home::atomic::write(&path, &serde_json::to_vec(&evidence).unwrap()).unwrap(),
+        fast_gate_home::atomic::Written::Durable
+    ));
+
+    let (ended, done) = run_reader(
+        &f,
+        grant(f.reader(0)),
+        &mut publication.pins,
+        &publication.generation,
+    );
+    assert!(
+        matches!(
+            ended,
+            Ended::Retired(ref reason) if reason.contains("shared output digest changed")
+        ),
+        "{ended:?}"
+    );
+    assert!(matches!(done.result(), Some(Verdict::Unjudged(_))));
+
+    let unused = f.reader(1);
+    f.queue.cancel_job(unused.registration()).unwrap();
+    drop(unused);
+    drop(publication);
+    f.ledger.retire_output(&f.generation).unwrap();
+    assert!(!stage.exists());
+    f.ledger.drain_invocation(&f.invocation).unwrap();
 }
