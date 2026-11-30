@@ -417,7 +417,10 @@ fn targets(
     } else if matches!(guard, Guard::Required)
         && targets_use_cargo(&run.loaded.root, &run.loaded.config, &picked.targets)
     {
-        run.machine.build_cache(run.home.root())
+        let budget = session::start_budget(&run.loaded.config, &picked.targets);
+        fast_gate_process::deadline::MonotonicDeadline::after(budget)
+            .ok_or_else(|| "the RAM placement deadline does not fit the clock".to_owned())
+            .and_then(|deadline| run.machine.build_cache(run.home.root(), deadline))
     } else {
         Err("this run has no guarded native Cargo target".to_owned())
     };

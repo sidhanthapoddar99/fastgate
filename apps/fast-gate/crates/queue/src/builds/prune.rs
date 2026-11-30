@@ -66,9 +66,7 @@ pub fn run(store: Option<&Store>) -> io::Result<Report> {
     if !disk::exists(&root)? {
         return Ok(report);
     }
-    let _admission = store
-        .admission()
-        .map_err(|fault| super::diagnostic(*fault))?;
+    let _catalogue = disk::lock_catalogue(&root)?;
     let boot = crate::store::boot_id().map_err(|fault| super::diagnostic(*fault))?;
     for item in root.read_dir()? {
         let item = item?;
@@ -114,6 +112,7 @@ fn prune_one(store: &Store, bucket: &Path, boot: &str, report: &mut Report) -> i
     }
     let payload = bucket.join(disk::PAYLOAD);
     let target = tree::Target::open(&pinned, entry.payload)?;
+    let _cargo = target.lock_cargo()?;
     let before = target.allocated()?;
     let removed = prune_artifacts(bucket, &payload, &target, report);
     let after = target.allocated()?;

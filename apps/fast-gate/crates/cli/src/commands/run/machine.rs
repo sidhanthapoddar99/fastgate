@@ -10,8 +10,11 @@ mod jobs;
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_home::{Home, ProjectId};
+use fast_gate_queue::builds::Budget;
 use fast_gate_queue::launch::StartWait;
-use fast_gate_queue::{Ask, Class, Ended, Launch, Lease, Priority, Queue, Request, RunId, Wait};
+use fast_gate_queue::{
+    Ask, Class, Ended, Launch, Lease, Limits, Priority, Queue, Request, RunId, Wait,
+};
 use fast_gate_run::contract::Filter;
 use fast_gate_run::machine::{Machine, Need, Share};
 use std::fs::File;
@@ -56,6 +59,7 @@ impl Reserved {
     pub(super) fn build_cache(
         &self,
         home: &Path,
+        deadline: fast_gate_process::deadline::MonotonicDeadline,
     ) -> Result<fast_gate_queue::builds::Cache, String> {
         let global = fast_gate_config::load_global(home).map_err(|faults| {
             faults.first().map_or_else(
@@ -63,15 +67,17 @@ impl Reserved {
                 |fault| fault.cause.clone(),
             )
         })?;
-        let config = global.global.builds;
-        if config.ram_budget.is_none() {
-            return Err("no machine RAM build budget is set".into());
-        }
+        let limits = Limits::from_config(&global.global.reserve).map_err(|d| d.cause)?;
         let machine = fast_gate_queue::machine::probe().map_err(|d| d.cause)?;
-        let budget = config
-            .budget_bytes(machine.memory_total)
-            .ok_or("the machine RAM build budget is zero")?;
-        self.lease.ram_builds(budget)
+        let budget =
+            Budget::resolve(&global.global.builds, limits, &machine).map_err(|d| d.cause)?;
+        match budget {
+            Budget::Configured(0) => Err("the configured machine RAM build budget is zero".into()),
+            Budget::MachineDefault(0) => {
+                Err("the machine default leaves no RAM build budget".into())
+            }
+            _ => self.lease.ram_builds(budget.bytes(), deadline),
+        }
     }
 
     pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {

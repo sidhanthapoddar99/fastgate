@@ -76,6 +76,7 @@ pub(super) fn recover(store: &Store, path: &Path, boot: &str) -> io::Result<()> 
     }
     match tree::Target::open(&bucket, record.payload) {
         Ok(target) => {
+            let _cargo = target.lock_cargo()?;
             target.allocated()?;
             target.remove(&bucket)?;
         }

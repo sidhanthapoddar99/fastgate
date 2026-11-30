@@ -44,15 +44,9 @@ pub struct Request {
 }
 
 /// An idle tmpfs cache still lowers MemAvailable after its writer's lease disappears.
-fn replan_after_cache(
-    store: &Store,
-    admission: &Admission,
-    ticket: &Ticket,
-    mut plan: impl FnMut() -> fast_gate_diag::Result<(Scan, Plan)>,
-) -> fast_gate_diag::Result<(Scan, Plan)> {
-    let initial = plan()?;
-    let short = match initial.1.verdict(&ticket.run) {
-        Some(Verdict::Waits {
+fn cache_shortfall(verdict: &Verdict) -> u64 {
+    match verdict {
+        Verdict::Waits {
             reason:
                 crate::schedule::Reason::Floor {
                     available,
@@ -60,16 +54,9 @@ fn replan_after_cache(
                     need,
                 },
             ..
-        }) => floor.saturating_add(*need).saturating_sub(*available),
+        } => floor.saturating_add(*need).saturating_sub(*available),
         _ => 0,
-    };
-    if short > 0
-        && !initial.0.cancels.contains(&ticket.run)
-        && crate::builds::idle_for_admission(store, admission, short)
-    {
-        return plan();
     }
-    Ok(initial)
 }
 
 /// Where the queue reads the machine's state.

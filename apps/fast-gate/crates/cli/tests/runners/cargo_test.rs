@@ -94,14 +94,72 @@ fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
 }
 
 #[test]
-fn native_cargo_uses_the_default_disk_placement_and_explains_it() {
+fn native_cargo_uses_disk_when_the_configured_ram_budget_is_zero() {
     let sample = project();
+    let home = sample.home.path().join("fastgate");
+    fs::create_dir_all(&home).expect("fixture home");
+    fs::write(home.join("config.toml"), "[builds]\nram-budget = '0GiB'\n")
+        .expect("disable RAM placement");
     let (doc, exit) = run(&sample, &[], &[]);
     assert_eq!(exit, 0, "{doc}");
     let target = &doc["targets"][0];
     assert_eq!(target["build_placement"], "disk", "{doc}");
     assert!(target["build_placement_reason"].is_string());
+    if !common::guard_off() {
+        assert_eq!(
+            target["build_placement_reason"],
+            "the configured machine RAM build budget is zero"
+        );
+    }
     assert!(sample.dir.path().join("target/debug").is_dir());
+}
+
+#[test]
+fn native_cargo_uses_the_automatic_ram_budget_and_reports_the_checkout() {
+    let sample = project();
+    let (doctor, out) = sample.json(&["doctor"]);
+    assert_eq!(code(&out), 0, "{doctor}");
+    let budget = doctor["ram_builds"]["effective_bytes"]
+        .as_u64()
+        .expect("RAM budget");
+    let runtime = sample.runtime();
+    let space = rustix::fs::statvfs(&runtime).expect("fixture tmpfs space");
+    let free = space.f_bavail.saturating_mul(space.f_frsize);
+    let swap = fs::read_to_string("/proc/swaps").expect("host swap status");
+    if common::guard_off()
+        || swap.lines().skip(1).any(|line| !line.trim().is_empty())
+        || budget.min(free) < 4 << 30
+    {
+        return;
+    }
+    let (doc, exit) = run(
+        &sample,
+        &[],
+        &[(
+            "FASTGATE_PRIVATE_QUEUE",
+            runtime.to_str().expect("runtime path"),
+        )],
+    );
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["targets"][0]["build_placement"], "ram", "{doc}");
+    assert!(!sample.dir.path().join("target/debug").exists());
+
+    let (doctor, out) = sample.json(&["doctor"]);
+    assert_eq!(code(&out), 0, "{doctor}");
+    let ram = &doctor["ram_builds"];
+    assert_eq!(ram["effective_bytes"], budget);
+    let holding = &ram["checkouts"][0];
+    assert_eq!(
+        holding["checkout"],
+        sample.dir.path().to_str().expect("checkout path")
+    );
+    assert!(
+        holding["retained_bytes"]
+            .as_u64()
+            .is_some_and(|bytes| bytes > 0),
+        "{doctor}"
+    );
+    assert_eq!(holding["reserved_growth_bytes"], 0, "{doctor}");
 }
 
 #[test]
@@ -739,12 +797,18 @@ fn switching_rust_runner_reuses_every_cargo_build_unit_in_both_directions() {
     )
     .unwrap();
     let shared = "profile = 'verification'\nthreads = 2\nfeatures = ['fixture']\ntarget-dir = 'shared-build'\n";
+    let runtime = sample.runtime();
+    let runtime = runtime.to_str().expect("runtime path");
     for (i, config) in [NEXTEST, CONFIG, NEXTEST].iter().enumerate() {
         fs::write(root.join("fast-gate.toml"), format!("{config}{shared}")).unwrap();
         let (doc, exit) = run(
             &sample,
             &[],
-            &[("CARGO_TERM_VERBOSE", "true"), ("RUSTDOC", "rustdoc")],
+            &[
+                ("CARGO_TERM_VERBOSE", "true"),
+                ("RUSTDOC", "rustdoc"),
+                ("FASTGATE_PRIVATE_QUEUE", runtime),
+            ],
         );
         assert_eq!(exit, 0, "{doc}");
         assert_eq!(doc["cases"]["passed"], 5, "{doc}");
