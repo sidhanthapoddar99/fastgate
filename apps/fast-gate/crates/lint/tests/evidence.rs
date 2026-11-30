@@ -2,9 +2,8 @@
 //! calls clean, its whole report was read, it checked the files it was given, and no file changed.
 //! Anything else is not run, never passed. Each state goes through `run`, not only the parsers.
 
-mod common;
-
-use common::{Project, codes};
+use crate::common;
+use crate::common::{Project, codes};
 use fast_gate_lint::{Mode, Status, Tool};
 
 fn ruff_project() -> Project {
