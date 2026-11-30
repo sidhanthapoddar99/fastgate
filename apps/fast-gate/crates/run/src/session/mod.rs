@@ -8,9 +8,12 @@
 
 mod around;
 mod fail_fast;
+pub mod graph;
 mod observation;
 pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
 mod parts;
+mod staging;
+pub use staging::{PrepareMode, Staging};
 mod steps;
 mod target;
 mod watchers;
@@ -40,6 +43,9 @@ pub struct Request<'a> {
     pub config: &'a Config,
     /// The targets to run, in order.
     pub targets: &'a [String],
+    /// A supervised worker can execute a single part of its assigned parent.
+    pub part: Option<&'a String>,
+    pub staging: Option<Staging<'a>>,
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
     pub run_id: &'a str,
@@ -56,6 +62,8 @@ pub struct Request<'a> {
     pub guard: Guard,
     /// Stop admitting work after the first failure the runner can verify.
     pub fail_fast: bool,
+    /// Fence other jobs when this worker verifies the first failed case.
+    pub close_on_failure: Option<&'a dyn Fn() -> fast_gate_diag::Result<()>>,
     /// The most test processes the run asks for.
     pub threads: u32,
 }
@@ -148,6 +156,13 @@ impl Report {
         if self.targets.is_empty() && self.steps.is_empty() && self.no_work.is_some() {
             return diagnostics;
         }
+        if self.targets.is_empty() && !self.steps.is_empty() {
+            return if self.steps.iter().all(|step| step.passed) {
+                diagnostics
+            } else {
+                diagnostics.max(3)
+            };
+        }
         exit_of(&self.targets)
             .max(diagnostics)
             .max(u8::from(self.stopped.is_some()))
@@ -159,7 +174,8 @@ pub fn run(
     req: &Request<'_>,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fast_gate_diag::Result<Report> {
-    let _shared_outputs = if uses_shared_paths(req) {
+    verify_assignment(req)?;
+    let _shared_outputs = if req.staging.is_none() && uses_shared_paths(req) {
         if matches!(req.guard, Guard::Off) {
             return Err(guard::unavailable(
                 "shared step paths need a recoverable run slice",
@@ -185,14 +201,20 @@ pub fn run(
         }
     };
     let mut done = steps::Done::default();
-    let (mut targets, stopped) = each_target(
-        req,
-        share.as_ref(),
-        slice.as_ref(),
-        &watch,
-        &mut done,
-        progress,
-    );
+    let (mut targets, stopped) = match req.staging {
+        Some(Staging::Produce { steps, .. }) => {
+            done.reports = staging::produce(req, steps, slice.as_ref(), share.as_ref());
+            (Vec::new(), None)
+        }
+        _ => each_target(
+            req,
+            share.as_ref(),
+            slice.as_ref(),
+            &watch,
+            &mut done,
+            progress,
+        ),
+    };
     owned::hold_if_stopping();
     if req.filter.is_some() {
         spare_filter_misses(&mut targets);
@@ -223,6 +245,38 @@ pub fn run(
     })
 }
 
+fn verify_assignment(req: &Request<'_>) -> fast_gate_diag::Result<()> {
+    if let Some(staging) = req.staging {
+        return staging.verify(req);
+    }
+    let Some(part) = req.part else {
+        return Ok(());
+    };
+    let [parent] = req.targets else {
+        return Err(assignment_fault(part));
+    };
+    let id = fast_gate_config::JobId::Part {
+        parent: parent.clone(),
+        name: part.clone(),
+    };
+    if req.config.graph.leaves(parent).is_some_and(|leaves| {
+        leaves
+            .iter()
+            .any(|leaf| leaf.id == id && leaf.needs.is_empty())
+    }) {
+        return Ok(());
+    }
+    Err(assignment_fault(part))
+}
+
+fn assignment_fault(part: &str) -> Box<Diagnostic> {
+    Diagnostic::error(
+        &code::CANNOT_START,
+        format!("part `{part}`: the worker could not verify its part and prepare assignment"),
+    )
+    .into()
+}
+
 fn uses_shared_paths(req: &Request<'_>) -> bool {
     req.targets
         .iter()
@@ -239,10 +293,12 @@ fn uses_shared_paths(req: &Request<'_>) -> bool {
                     .into_iter()
                     .flat_map(|run| &run.needs)
                     .filter_map(|step| req.config.steps.get(step))
-                    .flat_map(|step| step.inputs.iter().chain(&step.outputs))
-                    .any(|path| {
-                        Path::new(&path.glob).is_absolute()
-                            || path.glob.contains(['*', '?', '[', '{'])
+                    .any(|step| {
+                        !step.outputs.is_empty()
+                            || step.inputs.iter().any(|path| {
+                                Path::new(&path.glob).is_absolute()
+                                    || path.glob.contains(['*', '?', '[', '{'])
+                            })
                     })
         })
 }
@@ -288,8 +344,21 @@ fn run_env(req: &Request<'_>, env: &BTreeMap<String, String>) -> BTreeMap<String
     let mut env = env.clone();
     env.insert(
         "FASTGATE_RUN_DIR".to_owned(),
-        req.scratch.staging().to_string_lossy().into_owned(),
+        req.staging
+            .map_or_else(
+                || req.scratch.staging(),
+                |staging| staging.path().to_path_buf(),
+            )
+            .to_string_lossy()
+            .into_owned(),
     );
+    if let Some(staging) = req.staging {
+        env.insert("FASTGATE_OUTPUT_GENERATION".into(), staging.lookup().into());
+        env.insert(
+            "FASTGATE_LOCAL_RUN_DIR".into(),
+            req.scratch.staging().to_string_lossy().into_owned(),
+        );
+    }
     env
 }
 
@@ -428,6 +497,7 @@ fn each_target(
             Some((step, why)) => steps::blocked(req, name, &step, why.as_deref()),
             None => match &run.kind {
                 fast_gate_config::RunKind::Parts(names) => {
+                    let names = req.part.map_or(names.as_slice(), std::slice::from_ref);
                     parts::run(req, &t, names, watch, done, progress, &mut phase)
                 }
                 _ => target::run(req, &t, watch, progress, &mut phase).report,

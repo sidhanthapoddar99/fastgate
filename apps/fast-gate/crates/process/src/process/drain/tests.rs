@@ -109,7 +109,7 @@ fn assert_pipe_grace(close_after: Duration, late: bool) {
     assert!(!pipes.closed_by(started + close_after));
     pipes.close(started);
     let slot = Arc::new(Mutex::new(Some(Exit {
-        code: Ok(Some(0)),
+        status: Ok(ChildStatus::Exited(0)),
         at: started,
         child,
     })));

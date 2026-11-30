@@ -333,11 +333,12 @@ impl Call<'_> {
             if !trace.spawned.insert(child) {
                 trace.incomplete();
             }
-            if !trace.exited.contains(&child)
-                && trace.live.insert(child)
-                && let Some(cwd) = trace.cwd.get(&self.pid)
-            {
-                trace.cwd.insert(child, cwd.clone());
+            if !trace.exited.contains(&child) {
+                trace.live.insert(child);
+                // A vfork child can report its exec before strace resumes the parent.
+                if let Some(cwd) = trace.cwd.get(&self.pid).cloned() {
+                    trace.cwd.entry(child).or_insert(cwd);
+                }
             }
         }
         Some(())

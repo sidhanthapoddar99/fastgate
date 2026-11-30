@@ -9,6 +9,7 @@
 //! The exit is seen without reaping the child, so its process ID, which is its group's, stays its
 //! own until the launcher reaps it after its whole tree retired.
 
+use nix::sys::signal::Signal;
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
 mod reader;
@@ -40,9 +41,14 @@ enum Msg {
     Exited,
 }
 
-/// How the child ended, when it was seen: its exit code, or `None` for a signal.
+/// The terminal status witnessed by waitid.
+enum ChildStatus {
+    Exited(i32),
+    Signaled(Signal),
+}
+
 struct Exit {
-    code: Result<Option<i32>, String>,
+    status: Result<ChildStatus, String>,
     at: Instant,
     child: Child,
 }
@@ -72,6 +78,7 @@ pub struct Drained {
     pub(super) captured: [Option<Vec<u8>>; 2],
     /// The exit code; `None` when a signal ended the child or its exit was not seen.
     pub exit: Option<i32>,
+    pub signal: Option<Signal>,
     pub wall: Option<Duration>,
     pub termination: Termination,
     /// The tree was killed but never let go of its output, so the wait stopped watching it.
@@ -303,16 +310,16 @@ fn watch_exit(
 fn watch(child: Child, slot: Slot, tx: Sender<Msg>) {
     let pid = Pid::from_raw(child.id() as i32);
     let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT;
-    let code = loop {
+    let status = loop {
         match waitid(Id::Pid(pid), flags) {
-            Ok(WaitStatus::Exited(_, c)) => break Ok(Some(c)),
-            Ok(WaitStatus::Signaled(..)) => break Ok(None),
+            Ok(WaitStatus::Exited(_, c)) => break Ok(ChildStatus::Exited(c)),
+            Ok(WaitStatus::Signaled(_, signal, _)) => break Ok(ChildStatus::Signaled(signal)),
             Ok(_) | Err(nix::errno::Errno::EINTR) => {}
             Err(e) => break Err(format!("the child's exit could not be seen: {e}")),
         }
     };
     let exit = Exit {
-        code,
+        status,
         at: Instant::now(),
         child,
     };
@@ -425,8 +432,9 @@ impl Loop {
         let Some(exit) = slot.take() else {
             return false;
         };
-        match exit.code {
-            Ok(code) => self.d.exit = code,
+        match exit.status {
+            Ok(ChildStatus::Exited(code)) => self.d.exit = Some(code),
+            Ok(ChildStatus::Signaled(signal)) => self.d.signal = Some(signal),
             Err(why) => self.d.unseen = Some(why),
         }
         self.d.child = Some(exit.child);

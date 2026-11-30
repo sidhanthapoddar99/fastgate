@@ -57,6 +57,7 @@ pub struct Launcher {
     charges: Mutex<Charges>,
     recorder: Mutex<Option<Recorder>>,
     isolated: bool,
+    writes: Option<launch::WriteBoundary>,
 }
 
 /// The value behind `m`, even when a thread that held it panicked.
@@ -79,6 +80,7 @@ pub struct Finished {
 pub struct Ended {
     /// The exit status; `None` when a signal ended it.
     pub exit: Option<i32>,
+    pub signal: Option<nix::sys::signal::Signal>,
     /// fast-gate killed the tree at its cap.
     pub killed: bool,
     pub wall: Duration,
@@ -136,6 +138,7 @@ impl Launcher {
             charges: Mutex::new(Charges::new()),
             recorder: Mutex::new(None),
             isolated: false,
+            writes: None,
         }
     }
 
@@ -269,6 +272,7 @@ impl Launcher {
                 let retire = self.freeze();
                 let interrupted = Ended {
                     exit: None,
+                    signal: None,
                     killed: true,
                     wall: started.elapsed(),
                 };
@@ -309,6 +313,7 @@ impl Launcher {
         }
         let ended = Ended {
             exit: drained.exit,
+            signal: drained.signal,
             killed: drained.termination == drain::Termination::WorkloadCap,
             wall: drained.wall.unwrap_or_else(|| started.elapsed()),
         };

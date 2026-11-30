@@ -105,6 +105,7 @@ fn sentinel(run: RunId, binding: &Binding) -> Lease {
                 threads_min: 0,
                 threads_max: 0,
                 memory: 0,
+                temp: None,
                 slots: Default::default(),
                 locks: Default::default(),
                 alone: false,

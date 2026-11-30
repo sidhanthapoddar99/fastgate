@@ -3,6 +3,7 @@
 //! checks that need the whole model, such as whether a name in `reaches` exists, belong to the
 //! model's own validation in `fast-gate-select`.
 
+use super::graph::RunGraph;
 use super::names::check_name;
 use super::paths::{ExternalInput, Paths};
 use super::rules::{explicit_rule, owns_rule, patterns};
@@ -34,6 +35,8 @@ pub struct Config {
     pub model: Model,
     /// What each target runs, by target name.
     pub runs: BTreeMap<String, Run>,
+    /// The executable leaves and their prepare dependencies.
+    pub graph: RunGraph,
     /// Native check runners, by target name.
     pub checks: BTreeMap<String, super::checks::Check>,
     /// The steps targets share, by name.
@@ -134,6 +137,7 @@ pub fn resolve(
         budget,
         fail_fast: file.defaults.fail_fast.value,
         model,
+        graph: RunGraph::compile(&runs),
         runs,
         checks,
         steps,

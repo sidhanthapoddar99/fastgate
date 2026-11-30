@@ -23,6 +23,8 @@ pub struct JobPacket {
     pub document: Value,
     pub text: String,
     pub diagnostics: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<super::worker::JobEvidence>,
 }
 
 pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
@@ -32,6 +34,7 @@ pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Pri
                 pack_job(
                     render_outcome(false, command, outcome, JOB_REPORT_LIMIT)?,
                     render_outcome(true, command, outcome, JOB_REPORT_LIMIT)?,
+                    outcome.evidence.as_ref(),
                 )
             },
             |_| {
@@ -46,6 +49,7 @@ pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Pri
             pack_job(
                 failed(false, command, &diags, exit),
                 failed(true, command, &diags, exit),
+                None,
             )
         }
     };
@@ -62,7 +66,11 @@ pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Pri
     })
 }
 
-fn pack_job(text: Printed, json: Printed) -> io::Result<Printed> {
+fn pack_job(
+    text: Printed,
+    json: Printed,
+    evidence: Option<&super::worker::JobEvidence>,
+) -> io::Result<Printed> {
     if text.exit != json.exit {
         return Err(io::Error::other(
             "the text and structured leaf reports disagree",
@@ -72,6 +80,7 @@ fn pack_job(text: Printed, json: Printed) -> io::Result<Printed> {
         document: serde_json::from_str(&json.stdout).map_err(io::Error::other)?,
         text: text.stdout,
         diagnostics: text.stderr,
+        evidence: evidence.cloned(),
     };
     let value = serde_json::to_value(packet).map_err(io::Error::other)?;
     Ok(Printed {

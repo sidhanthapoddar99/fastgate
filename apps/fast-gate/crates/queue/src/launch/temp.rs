@@ -24,6 +24,7 @@ const DATA: &str = "data";
 const SCRATCH: &str = "scratch";
 const PREFIX: &str = "run-";
 pub(crate) const CONTROL_ENV: &str = "FG_TEMP_CONTROL";
+#[cfg(test)]
 const MIB: u64 = 1 << 20;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -134,7 +135,7 @@ impl TempRun {
         root: &Path,
         registration: Registration,
         owner: Owner,
-        budget: u64,
+        limits: crate::model::TempLimits,
     ) -> io::Result<Self> {
         let handle = tree::open_dir(root)?;
         check_private(&handle)?;
@@ -154,8 +155,8 @@ impl TempRun {
             tmpdir_peak_bytes: 0,
             scratch_peak_bytes: 0,
             shmem_peak_bytes: None,
-            tmpdir_limit_bytes: (budget / 4).clamp(1, 2048 * MIB),
-            scratch_limit_bytes: (budget / 10).clamp(1, 256 * MIB),
+            tmpdir_limit_bytes: limits.tmpdir,
+            scratch_limit_bytes: limits.scratch,
         };
         Ok(Self {
             path: root.join(claim.name()),

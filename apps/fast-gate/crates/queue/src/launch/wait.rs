@@ -189,7 +189,7 @@ impl Started {
         let wall_ms = self.began.elapsed().as_millis() as u64;
         let (used, kills, scope_oom) = self.settle(deadline)?;
         let a = self.store.admission_for_start(deadline)?;
-        let _registration = self.store.registered_launch(&self.registration)?;
+        let record = self.store.registered_launch(&self.registration)?;
         let result = ended(ack.as_ref(), status, |why| self.unknown(why));
         let ended = if scope_oom {
             Ended::Retired("systemd recorded an OOM kill in the launcher scope".into())
@@ -199,8 +199,13 @@ impl Started {
             memory_outcome(result?, kills)
         };
         if self.owns {
-            self.store
-                .end_launch(&a, &self.registration, ack_name(&self.ack))?;
+            let ack = ack_name(&self.ack);
+            if record.pending_creation() && matches!(ended, Ended::Cancelled(None)) {
+                // A gated cancellation can retire the slice before the launcher attaches.
+                self.store.finish_unstarted(&a, &self.registration, ack)?;
+            } else {
+                self.store.end_launch(&a, &self.registration, ack)?;
+            }
         }
         drop(a);
         if receipt == ReceiptOwner::Waiter {

@@ -23,8 +23,13 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
     let live_tree = root.join("live-slice");
     std::fs::create_dir(&live_tree).expect("slice");
     std::fs::write(live_tree.join("cgroup.events"), "populated 1\n").expect("live");
-    let live = TempRun::start(root, registration(), Owner::Slice(live_tree), 16 * MIB)
-        .expect("live claim");
+    let live = TempRun::start(
+        root,
+        registration(),
+        Owner::Slice(live_tree),
+        crate::model::TempLimits::for_memory(16 * MIB),
+    )
+    .expect("live claim");
     let live_path = live.path.clone();
     // Lose the launcher lock while a descendant still holds the cgroup.
     live._lock.unlock().expect("release the live claim lock");
@@ -34,7 +39,7 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
         root,
         registration(),
         Owner::Slice(root.join("gone")),
-        16 * MIB,
+        crate::model::TempLimits::for_memory(16 * MIB),
     )
     .expect("dead claim");
     let dead_path = dead.path.clone();
@@ -72,7 +77,7 @@ fn tmpdir_and_registered_scratch_have_separate_caps() {
         root,
         registration(),
         Owner::Slice(root.join("fake")),
-        8 * MIB,
+        crate::model::TempLimits::for_memory(8 * MIB),
     )
     .expect("claim");
     let scratch = root.join("runner");
@@ -123,7 +128,13 @@ fn a_sweep_repairs_tempdir_interrupted_before_binding_or_after_directory_removal
     sweep(root).expect("finish an interrupted reservation");
     assert!(!path.exists() && !marker.exists());
 
-    let temp = TempRun::start(root, registration(), owner(), 8 * MIB).expect("bound run");
+    let temp = TempRun::start(
+        root,
+        registration(),
+        owner(),
+        crate::model::TempLimits::for_memory(8 * MIB),
+    )
+    .expect("bound run");
     let marker = root.join(claim::sidecar(temp.claim.name()));
     std::fs::remove_dir_all(&temp.path).expect("folder removed before sidecar");
     assert!(marker.exists());
@@ -141,7 +152,7 @@ fn a_valid_claim_does_not_authorize_removing_a_replacement_directory() {
         root,
         registration(),
         Owner::Slice(root.join("gone")),
-        16 * MIB,
+        crate::model::TempLimits::for_memory(16 * MIB),
     )
     .expect("bound claim");
     let claimed = temp.path.clone();

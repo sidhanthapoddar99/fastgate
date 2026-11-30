@@ -179,6 +179,7 @@ fn request(run: &RunIdentity, worktree: &Path) -> Request {
             threads_min: 1,
             threads_max: 1,
             memory: GIB,
+            temp: None,
             slots: Default::default(),
             locks: Default::default(),
             alone: false,

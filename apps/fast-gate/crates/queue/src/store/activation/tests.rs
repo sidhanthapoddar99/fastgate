@@ -68,6 +68,7 @@ pub(super) fn request(id: RunId, root: &Path) -> crate::Request {
             threads_min: 1,
             threads_max: 1,
             memory: 256 << 20,
+            temp: None,
             slots: Default::default(),
             locks: Default::default(),
             alone: false,

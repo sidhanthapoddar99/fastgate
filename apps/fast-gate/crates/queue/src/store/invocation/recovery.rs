@@ -45,7 +45,9 @@ impl JobLedger {
         let a = self.admission()?;
         let mut invocation = self.stored_invocation(&snapshot.registration)?;
         if self.needs_recovery(&invocation)? {
-            self.close_record(&mut invocation, Close::CoordinatorLost)?;
+            if invocation.boot != boot_id()? || !self.coordinator_live(&invocation)? {
+                self.close_record(&mut invocation, Close::CoordinatorLost)?;
+            }
             self.drain_record(&a, &mut invocation)?;
         }
         Ok(())

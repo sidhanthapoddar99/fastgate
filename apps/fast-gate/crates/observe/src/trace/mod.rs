@@ -2,6 +2,8 @@
 
 mod calls;
 mod fields;
+mod writes;
+pub use writes::WriteEvidence;
 
 use crate::{InputKind, Presence, Unkeyable};
 use std::{
@@ -27,6 +29,7 @@ pub(crate) struct Parsed {
     pub accesses: BTreeSet<Access>,
     pub faults: BTreeSet<Unkeyable>,
     pub affinity: Option<Vec<u32>>,
+    pub writes: Option<WriteEvidence>,
     primary: Option<u32>,
     live: BTreeSet<u32>,
     exited: BTreeSet<u32>,
@@ -147,6 +150,9 @@ impl Parsed {
         {
             self.faults.insert(Unkeyable::SandboxDenied);
         }
+        if self.writes.is_some() {
+            writes::record(self, pid, name, &args, result)?;
+        }
         calls::record(self, pid, name, &args, result)
     }
 
@@ -179,19 +185,21 @@ impl Parsed {
 
 #[cfg(test)]
 pub(crate) fn read(source: impl BufRead, root: &Path, scratch: Option<PathBuf>) -> Parsed {
-    read_payload(source, root, scratch, None)
+    decode(source, root, scratch, None, false)
 }
 
-pub(crate) fn read_payload(
+pub(crate) fn decode(
     mut source: impl BufRead,
     root: &Path,
     scratch: Option<PathBuf>,
     boundary: Option<(PathBuf, PathBuf)>,
+    record_writes: bool,
 ) -> Parsed {
     let mut parsed = Parsed {
         scratch,
         protected: boundary.is_some(),
         boundary,
+        writes: record_writes.then(WriteEvidence::default),
         ..Parsed::default()
     };
     if consume(&mut source, root, &mut parsed).is_err()
@@ -238,7 +246,12 @@ fn consume(source: &mut impl BufRead, root: &Path, parsed: &mut Parsed) -> io::R
             {
                 parsed.incomplete();
             }
-            if parsed.accesses.len() > PATH_LIMIT {
+            if parsed.accesses.len() > PATH_LIMIT
+                || parsed
+                    .writes
+                    .as_ref()
+                    .is_some_and(|writes| writes.paths.len() > PATH_LIMIT)
+            {
                 parsed.incomplete();
                 return Ok(());
             }

@@ -42,6 +42,7 @@ fn ticket(
             threads_min: threads.0,
             threads_max: threads.1,
             memory: gib * GIB,
+            temp: None,
             slots: Default::default(),
             locks: Default::default(),
             alone: false,

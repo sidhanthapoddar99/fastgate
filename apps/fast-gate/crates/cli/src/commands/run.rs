@@ -180,10 +180,15 @@ pub(super) fn audit(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     execute(ctx, m, true)
 }
 
+fn result_reuse(m: &ArgMatches, audit: bool, guard: &Guard) -> bool {
+    !audit && matches!(guard, Guard::Required) && cache::bypass(m).is_none()
+}
+
 fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let guard = Guard::from_env()?;
     let loaded = selection::load(m)?;
     let mut picked = runview::pick(&loaded, m)?;
+    let prepare_audit = audit && m.get_flag("prepare");
     let target_job = ctx
         .run_worker
         .as_ref()
@@ -192,7 +197,17 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         .run_worker
         .as_ref()
         .is_some_and(|plan| !plan.matches(&picked.targets))
-        || (audit && target_job.is_some())
+        || (audit
+            && target_job.is_some_and(|job| {
+                !prepare_audit
+                    || !matches!(
+                        job.staging.as_deref(),
+                        Some(crate::frame::worker::StagingJob::Produce {
+                            mode: session::PrepareMode::Audit,
+                            ..
+                        })
+                    )
+            }))
     {
         return Err(Diagnostic::error(
             &code::CANNOT_START,
@@ -204,17 +219,34 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         picked.targets.retain(|name| name == &job.target);
     }
     let rerun = rerun_of(m);
-    let filter = if audit { None } else { filter_of(m) };
+    let filter = if prepare_audit {
+        m.get_one::<String>("case")
+            .map(|id| Filter::Case(fast_gate_run::CaseId(id.clone())))
+    } else if audit {
+        None
+    } else {
+        filter_of(m)
+    };
     let quiet = audit || m.get_flag("quiet");
+    let fail_fast = !audit && !m.get_flag("no-fail-fast") && loaded.config.fail_fast;
+    let max_output = if audit {
+        30
+    } else {
+        m.get_one::<usize>("max-output").copied().unwrap_or(30)
+    };
     let (home, project) = runview::home_and_project(&loaded)?;
     let nothing = runview::nothing_to_run(&picked);
     let mut run_id = new_run_id();
+    let mut entered_staging = None;
     let machine = if nothing.is_none() {
         let (mut queue, warnings) = super::queue::open_for(&home)?;
         queue
             .disk_paths
             .extend(disk_outputs(&loaded, &picked.targets)?);
         match queue.enclosing()? {
+            Some(_) if prepare_audit && target_job.is_none() => {
+                return Err(machine::fault("a prepare audit needs its own queue job"));
+            }
             Some(lease) => {
                 if let Some(job) = target_job {
                     let input = job.input().map_err(machine::output_fault)?;
@@ -227,6 +259,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                                 "the job could not verify the coordinator's execution recipe",
                             )
                         })?;
+                    if let Some(staging) = &job.staging {
+                        entered_staging = Some(staging.enter(&lease)?);
+                    }
                 }
                 let checkout = machine::verify_scope(&queue, &lease, &loaded, &project)?;
                 if ctx.run_worker.is_some() {
@@ -250,10 +285,12 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         filter: filter.as_ref(),
                         run_id: &run_id,
                         rerun: &rerun,
-                        result_reuse: !audit
-                            && matches!(guard, Guard::Required)
-                            && cache::bypass(m).is_none(),
+                        result_reuse: result_reuse(m, audit, &guard),
                         matches: (!audit).then_some(m),
+                        fail_fast,
+                        quiet,
+                        max_output,
+                        prepare_audit,
                     },
                 );
             }
@@ -261,8 +298,14 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     } else {
         None
     };
+    let staging = entered_staging.as_ref().map(|proof| proof.assignment());
+    let producer_started =
+        matches!(staging, Some(session::Staging::Produce { .. })).then(std::time::SystemTime::now);
+    if matches!(staging, Some(session::Staging::Produce { .. })) {
+        picked.targets.clear();
+    }
     let run_dir = report_directory(&home, &project, &run_id, target_job)?;
-    let (commit, clean_at_start) = if audit {
+    let (commit, clean_at_start) = if audit && !prepare_audit {
         super::audit::source_at_start(&loaded.root)?
     } else {
         (head_of(&loaded.root), false)
@@ -287,8 +330,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 run_dir: &run_dir,
                 scratch: &scratch,
                 machine,
-                fail_fast: !audit && !m.get_flag("no-fail-fast") && loaded.config.fail_fast,
-                audit,
+                job: target_job,
+                staging,
+                fail_fast,
+                audit: audit && !prepare_audit,
                 commit: commit.as_deref(),
             };
             let mut progress = Progress::new(ctx.json, quiet);
@@ -314,7 +359,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             .iter()
             .flat_map(|t| t.diagnostics.iter().cloned()),
     );
-    if audit {
+    if audit && !prepare_audit {
         let exit = worst(&report);
         return Ok(super::audit::finish(
             &loaded,
@@ -327,23 +372,64 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         )?
         .diagnostics(diags));
     }
-    let cache_notes = cache::notes(m, &picked, &loaded.config.runs);
+    let cache_notes = if audit {
+        Vec::new()
+    } else {
+        cache::notes(m, &picked, &loaded.config.runs)
+    };
     diags.extend(cache::retain(&run_dir, &cache_notes));
     let shown = Shown {
         cache_notes: &cache_notes,
-        explain_cache: m.get_flag("why"),
+        explain_cache: !audit && m.get_flag("why"),
         picked: &picked,
         report: &report,
         run_id: &run_id,
         run_dir: run_dir.path(),
-        max_output: m.get_one::<usize>("max-output").copied().unwrap_or(30),
+        max_output,
         quiet,
         rerun: &rerun,
     };
-    Ok(output::outcome(&shown)
+    let outcome = output::outcome(&shown)
         .field("root", &loaded.root)
         .diagnostics(diags)
-        .exit(worst(&report)))
+        .exit(worst(&report));
+    Ok(worker_evidence(
+        outcome,
+        target_job,
+        &report,
+        producer_started,
+    ))
+}
+
+fn worker_evidence(
+    mut outcome: Outcome,
+    target_job: Option<&crate::frame::TargetJob>,
+    report: &Report,
+    producer_started: Option<std::time::SystemTime>,
+) -> Outcome {
+    if let Some(started) = producer_started {
+        outcome = outcome.field("producer_started", started);
+        if let Some(why) = report.steps.iter().find_map(|step| step.why.as_deref()) {
+            outcome = outcome.field("prepare_failure", why);
+        }
+    }
+    if let Some(job) = target_job
+        && let [target] = report.targets.as_slice()
+    {
+        let reason = match target.parts.as_slice() {
+            [session::PartReport::Result { reason, .. }] => *reason,
+            _ => None,
+        };
+        outcome = outcome.job_evidence(crate::frame::worker::JobEvidence {
+            reason,
+            filter_missed: target.filter_missed,
+            cases: match job.part {
+                Some(_) => record::case_rows(report),
+                None => Vec::new(),
+            },
+        });
+    }
+    outcome
 }
 
 fn mask_scratch_warnings(diags: &mut [Diagnostic], loaded: &Loaded, filter: Option<&Filter>) {
@@ -378,6 +464,8 @@ struct Started<'a> {
     run_dir: &'a Folder,
     scratch: &'a fast_gate_run::folder::Scratch,
     machine: &'a machine::Reserved,
+    job: Option<&'a crate::frame::TargetJob>,
+    staging: Option<session::Staging<'a>>,
     fail_fast: bool,
     audit: bool,
     commit: Option<&'a str>,
@@ -412,8 +500,8 @@ fn targets(
             None
         }
     };
-    let cache = if run.audit {
-        Err("input audits use the configured Cargo output paths".to_owned())
+    let cache = if run.audit || run.staging.is_some() {
+        Err("this route uses the configured Cargo output paths".to_owned())
     } else if matches!(guard, Guard::Required)
         && targets_use_cargo(&run.loaded.root, &run.loaded.config, &picked.targets)
     {
@@ -424,10 +512,19 @@ fn targets(
     } else {
         Err("this run has no guarded native Cargo target".to_owned())
     };
+    let close = || {
+        let job = run
+            .job
+            .expect("only an assigned part fences the invocation");
+        run.machine.close_after_case_failure(&job.invocation)
+    };
+    let part = run.job.and_then(|job| job.part.as_ref());
     let req = Request {
         root: &run.loaded.root,
         config: &run.loaded.config,
         targets: &picked.targets,
+        part,
+        staging: run.staging,
         dir: run.run_dir,
         run_id: run.run_id,
         observation: observations.as_ref(),
@@ -443,6 +540,7 @@ fn targets(
         threads: u32::MAX,
         guard,
         fail_fast: run.fail_fast,
+        close_on_failure: part.map(|_| &close as &dyn Fn() -> fast_gate_diag::Result<()>),
     };
     let report = session::run(&req, &mut |e| progress.event(e))?;
     if report.exit() == 0
@@ -460,7 +558,9 @@ fn targets(
     }
 
     let at = (run.loaded.root.as_path(), run.commit.map(str::to_owned));
-    if keys.is_some()
+    if part.is_none()
+        && !matches!(run.staging, Some(session::Staging::Produce { .. }))
+        && keys.is_some()
         && let Err(d) = record::record(run.home, run.project, at, run.run_id, &report)
     {
         diags.push(warn(d));
@@ -558,8 +658,14 @@ fn report_directory(
         && let crate::frame::LogDirectory::Invocation(identity) = worker.logs
     {
         let (runs, _) = home.project_dir(Area::Runs, project)?;
-        return Folder::reopen_claim(&runs.join(worker.invocation.run.as_str()), identity)
-            .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into());
+        let open = || {
+            let root = Folder::reopen_claim(&runs.join(worker.invocation.run.as_str()), identity)?;
+            match &worker.part {
+                Some(part) => root.claim_child(&format!("part-{run_id}-{part}")),
+                None => Ok(root),
+            }
+        };
+        return open().map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into());
     }
     run_dir(home, project, run_id)
 }

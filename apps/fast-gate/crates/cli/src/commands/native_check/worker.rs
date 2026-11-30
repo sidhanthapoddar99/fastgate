@@ -66,6 +66,7 @@ pub(super) fn run(
                         .kind
                         .initial_memory()
                         .min(limit.memory.unwrap_or(u64::MAX)),
+                    temp: None,
                     slots: Default::default(),
                     locks: Default::default(),
                     alone: false,

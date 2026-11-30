@@ -159,6 +159,9 @@ pub struct Ask {
     pub threads_max: u32,
     /// Bytes: the run's whole process tree at its peak.
     pub memory: u64,
+    /// Independent limits for the two RAM-backed temporary areas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temp: Option<TempLimits>,
     #[serde(default)]
     pub slots: BTreeMap<String, Slot>,
     #[serde(default)]
@@ -167,6 +170,27 @@ pub struct Ask {
     /// estimate lowered to the most it may be granted holds only with the machine to itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub alone: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TempLimits {
+    pub tmpdir: u64,
+    pub scratch: u64,
+}
+
+impl TempLimits {
+    pub const COLD: Self = Self {
+        tmpdir: 1 << 30,
+        scratch: 256 << 20,
+    };
+
+    /// Explicit and older requests without learned temporary limits.
+    pub fn for_memory(memory: u64) -> Self {
+        Self {
+            tmpdir: (memory / 4).clamp(1, 2 << 30),
+            scratch: (memory / 10).clamp(1, 256 << 20),
+        }
+    }
 }
 
 /// Resource ceilings. A percentage stays relative until the admission plan chooses its budget.
