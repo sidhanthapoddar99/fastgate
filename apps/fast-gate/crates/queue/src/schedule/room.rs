@@ -237,6 +237,9 @@ impl Room {
                 available: self.live.max(0) as u64,
                 floor: self.floor as u64,
                 need: t.ask.memory,
+                machine_available: self.available,
+                charged: as_i64(self.available).saturating_sub(self.live).max(0) as u64,
+                reserve: self.budget.reserve_memory,
             });
         }
         let (threads, memory) = self.free_for(t, share_lane);

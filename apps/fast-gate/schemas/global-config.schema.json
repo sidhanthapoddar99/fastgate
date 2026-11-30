@@ -17,7 +17,6 @@
       "description": "How much of the machine fast-gate leaves free for everything else, and how its runs share\nthe rest. Every fast-gate run on the machine, from every project and worktree, waits in one\nqueue until its share fits.",
       "default": {
         "cpu": "25%",
-        "memory": "20%",
         "memory-floor": "1.5GiB",
         "disk-floor": "5%",
         "edit-lane": "15%",
@@ -90,9 +89,8 @@
         },
         "memory": {
           "type": "string",
-          "description": "Memory left free for everything else: a size, such as `16GiB`, or a percentage of the\nmachine's memory, such as `20%`.",
-          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$",
-          "default": "20%"
+          "description": "Memory left free for everything else: a size, such as `16GiB`, or a percentage of the\nmachine's memory, such as `20%`. If unset, keep the smaller of 20% and 8 GiB, raised\nto the hard memory floor when needed.",
+          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
         },
         "memory-floor": {
           "type": "string",

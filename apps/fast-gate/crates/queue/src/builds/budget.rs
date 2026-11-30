@@ -22,8 +22,7 @@ impl Budget {
             return Ok(Self::Configured(explicit));
         }
         let keep = limits
-            .reserve_memory
-            .of(total)
+            .reserve_bytes(total)
             .max(limits.memory_floor.of(total));
         let automatic = (total / 8).min(total.saturating_sub(keep));
         Ok(Self::MachineDefault(automatic / GIB * GIB))
@@ -48,7 +47,7 @@ mod tests {
         let builds = Builds::default();
         let resolve = |limits| Budget::resolve(&builds, limits, &machine).unwrap();
         assert_eq!(resolve(limits), Budget::MachineDefault(15 * GIB));
-        limits.reserve_memory = Amount::Count(115 * GIB);
+        limits.reserve_memory = Some(Amount::Count(115 * GIB));
         assert_eq!(resolve(limits), Budget::MachineDefault(8 * GIB));
         limits.memory_floor = Amount::Count(120 * GIB + GIB / 2);
         assert_eq!(resolve(limits), Budget::MachineDefault(2 * GIB));
