@@ -264,7 +264,7 @@ launcher = ["sh"]
 executable = "./oxlint"
 reads = ["app/src/**"]
 [[rule]]
-paths = ["app/.eslintignore", "app/.gitignore", "app/oxlint-suppressions.json"]
+paths = ["app/.eslintignore", "app/.gitignore", "app/oxlint-suppressions.json", "app/src/.customignore"]
 ignore = true
 "#,
     )
@@ -279,7 +279,7 @@ if [ "$1" = --version ]; then echo 'Version: 1.95.0'; exit 0; fi
 case "$*" in
   *--debug=files*)
     echo src/a.ts
-    if ! grep -qs b.ts .eslintignore .gitignore; then echo src/b.ts; fi
+    if ! grep -qs b.ts .eslintignore .gitignore src/.customignore; then echo src/b.ts; fi
     exit 0 ;;
 esac
 case "$*" in
@@ -324,6 +324,37 @@ fn removing_an_oxlint_ignore_or_suppression_checks_unchanged_sources() {
             "{doc}"
         );
     }
+}
+
+#[test]
+fn removing_an_oxlint_custom_ignore_in_a_child_directory_checks_unchanged_sources() {
+    let sample = oxlint_fixture();
+    let root = sample.dir.path();
+    let project = root.join("fast-gate.toml");
+    let config = fs::read_to_string(&project).unwrap().replace(
+        "reads = [\"app/src/**\"]",
+        "reads = [\"app/src/**\"]\nargs = [\"--ignore-path=.customignore\"]",
+    );
+    fs::write(&project, config).unwrap();
+    let ignore = "app/src/.customignore";
+    fs::write(root.join(ignore), "b.ts\n").unwrap();
+    git(root, &["add", "fast-gate.toml", ignore]);
+    git(
+        root,
+        &["commit", "-qm", "ignore a source from its own directory"],
+    );
+
+    let (before, out) = sample.json(&["lint", "--changed", "HEAD~1"]);
+    assert_eq!(code(&out), 0, "{before}");
+    assert_eq!(before["units"][0]["checked"], 1, "{before}");
+    fs::remove_file(root.join(ignore)).unwrap();
+    let (after, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 1, "{after}");
+    assert_eq!(after["units"][0]["checked"], 2, "{after}");
+    assert_eq!(
+        after["units"][0]["findings"][0]["file"], "app/src/b.ts",
+        "{after}"
+    );
 }
 
 #[test]
