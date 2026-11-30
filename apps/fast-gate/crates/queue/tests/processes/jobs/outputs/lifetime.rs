@@ -8,9 +8,10 @@ use fast_gate_queue::lanes::{
     BuildKey, Generation, LanePins, LanePool, LaneStatus, Mirror, MountIntent, PublishedSource,
     Snapshot, Source, SourceIntent,
 };
+use fast_gate_queue::launch::RetiredJob;
 use fast_gate_queue::machine::Machine;
 use fast_gate_queue::model::{Amount, Registration};
-use fast_gate_queue::store::JobLedger;
+use fast_gate_queue::store::{JobLedger, OutputWriter};
 use fast_gate_queue::{
     Class, Ended, JobAdmission, Launch, Probe, Queue, QueuedJob, Request, RunId, Wait,
 };
@@ -18,6 +19,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::num::{NonZeroU16, NonZeroU32, NonZeroU64};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 const DATA: &[u8] = b"original shared registry";
@@ -135,7 +137,7 @@ struct Publication {
     mirror: Mirror,
 }
 
-fn prepare(fixture: &Shared) -> (Publication, PathBuf) {
+fn produce(fixture: &Shared) -> (RetiredJob, OutputWriter, Registration) {
     let mut producer = grant(fixture.submit(
         fixture.generation.producer(),
         1 << 30,
@@ -165,6 +167,12 @@ fn prepare(fixture: &Shared) -> (Publication, PathBuf) {
     };
     let retired = producer.retire(*started).unwrap();
     assert!(matches!(retired.finished().ended, Ended::Exited(status) if status.success()));
+    (retired, writer, reg)
+}
+
+fn prepare(fixture: &Shared) -> (Publication, PathBuf) {
+    let (retired, writer, reg) = produce(fixture);
+    let stage = writer.path().to_owned();
     let backing = retired.output_provider_root(&writer).unwrap();
     let mut publication = seal(&backing, &reg);
     let read = publication.source.claim(&publication.pins, &reg).unwrap();
@@ -324,8 +332,92 @@ fn the_last_reader_has_room_and_keeps_its_exact_sealed_output() {
     source.retire(&mut pins).unwrap();
     mirror.evict(&mut pins, &generation).unwrap();
     pins.finish_retirement(&generation).unwrap();
+    drop(source);
+    drop(mirror);
+    drop(pins);
     f.ledger.retire_output(&f.generation).unwrap();
     assert!(!stage.exists());
     f.ledger.drain_invocation(&f.invocation).unwrap();
     f.competitor().unwrap().release().unwrap();
+}
+
+#[test]
+fn a_dead_producer_coordinator_leaves_a_recoverable_provider() {
+    assert_abandoned_output_recovered("protecting");
+}
+
+#[test]
+fn a_dead_reader_coordinator_leaves_a_recoverable_provider() {
+    assert_abandoned_output_recovered("published");
+}
+
+fn assert_abandoned_output_recovered(cut: &str) {
+    let _one = serial();
+    let dir = disk_fixture();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "processes::helper",
+            "--",
+            "fgq-abandon-output",
+            cut,
+        ])
+        .arg(dir.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let generation: GenerationId =
+        serde_json::from_slice(&fs::read(dir.path().join("generation.json")).unwrap()).unwrap();
+    let stage = dir.path().join(".fastgate-outputs/generation-prepare");
+    assert!(stage.join("studio/witness").exists());
+    assert_eq!(
+        fs::read_dir(stage.join(".fastgate-provider/payload"))
+            .unwrap()
+            .count(),
+        2,
+        "the abandoned mount and the mirror stage survived the child"
+    );
+
+    let queue = helper::queue(dir.path());
+    let ledger = queue
+        .store
+        .activate_jobs()
+        .unwrap()
+        .activate_outputs()
+        .unwrap();
+    let store = ledger.store().unwrap();
+    store.cleanup();
+    ledger.retire_output(&generation).unwrap();
+    assert!(!stage.exists());
+    ledger.drain_invocation(generation.invocation()).unwrap();
+}
+
+pub(crate) fn abandon_output_fixture(cut: &OsStr, root: &Path) -> ! {
+    let fixture = Shared::new(root);
+    match cut.to_str().unwrap() {
+        "protecting" => {
+            let (retired, writer, registration) = produce(&fixture);
+            let backing = retired.output_provider_root(&writer).unwrap();
+            let publication = seal(&backing, &registration);
+            let _source = publication
+                .source
+                .claim(&publication.pins, &registration)
+                .unwrap();
+            write_generation_and_exit(&fixture);
+        }
+        "published" => {
+            let _publication = prepare(&fixture);
+            write_generation_and_exit(&fixture);
+        }
+        _ => panic!("unknown abandonment cut"),
+    }
+}
+
+fn write_generation_and_exit(fixture: &Shared) -> ! {
+    fs::write(
+        fixture.checkout.join("generation.json"),
+        serde_json::to_vec(&fixture.generation).unwrap(),
+    )
+    .unwrap();
+    std::process::exit(0);
 }

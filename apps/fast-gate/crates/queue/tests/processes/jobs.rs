@@ -264,4 +264,4 @@ mod ready;
 
 mod outputs;
 
-pub(crate) use outputs::verify_output_fixture;
+pub(crate) use outputs::{abandon_output_fixture, verify_output_fixture};

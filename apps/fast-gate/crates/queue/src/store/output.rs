@@ -64,10 +64,18 @@ enum Phase {
         peak: u64,
         bytes: u64,
     },
+    Protecting {
+        allocation: Allocation,
+        root: RootIdentity,
+        peak: u64,
+        bytes: u64,
+        control: RootIdentity,
+    },
     Published {
         allocation: Allocation,
         root: RootIdentity,
         view: PublishedView,
+        control: RootIdentity,
         bytes: u64,
     },
     Removing {
@@ -96,6 +104,10 @@ struct PublishedView {
 enum Removal {
     Unbound,
     Bound(RootIdentity),
+    Protected {
+        root: RootIdentity,
+        control: RootIdentity,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,8 +131,10 @@ enum Move {
     Reserve(Allocation),
     Bind(Registration, RootIdentity),
     Measure(Registration, u64, u64),
+    Protect(Registration, RootIdentity),
     Publish(Registration, PublishedView),
     BeginRemove(Removal),
+    ProviderRemoved(RootIdentity),
     Removed,
 }
 
@@ -156,15 +170,32 @@ impl Generation {
                 Phase::Measured {
                     allocation,
                     root,
+                    peak,
                     bytes,
+                },
+                Move::Protect(producer, control),
+            ) if producer == allocation.producer => Phase::Protecting {
+                allocation: allocation.clone(),
+                root: *root,
+                peak: *peak,
+                bytes: *bytes,
+                control,
+            },
+            (
+                Phase::Protecting {
+                    allocation,
+                    root,
+                    bytes,
+                    control,
                     ..
                 },
                 Move::Publish(producer, view),
             ) if producer == allocation.producer => Phase::Published {
                 allocation: allocation.clone(),
                 root: *root,
-                view,
                 bytes: *bytes,
+                control: *control,
+                view,
             },
             (Phase::Declared, Move::Removed) | (Phase::Removing { .. }, Move::Removed) => {
                 Phase::Released
@@ -177,14 +208,45 @@ impl Generation {
                 Phase::Filling { allocation, root }
                 | Phase::Measured {
                     allocation, root, ..
-                }
-                | Phase::Published {
-                    allocation, root, ..
                 },
                 Move::BeginRemove(Removal::Bound(found)),
             ) if *root == found => Phase::Removing {
                 allocation: allocation.clone(),
                 backing: Removal::Bound(found),
+            },
+            (
+                Phase::Protecting {
+                    allocation,
+                    root,
+                    control,
+                    ..
+                }
+                | Phase::Published {
+                    allocation,
+                    root,
+                    control,
+                    ..
+                },
+                Move::BeginRemove(Removal::Protected {
+                    root: found,
+                    control: journal,
+                }),
+            ) if *root == found && *control == journal => Phase::Removing {
+                allocation: allocation.clone(),
+                backing: Removal::Protected {
+                    root: found,
+                    control: journal,
+                },
+            },
+            (
+                Phase::Removing {
+                    allocation,
+                    backing: Removal::Protected { root, control },
+                },
+                Move::ProviderRemoved(retired),
+            ) if *control == retired => Phase::Removing {
+                allocation: allocation.clone(),
+                backing: Removal::Bound(*root),
             },
             _ => return false,
         };

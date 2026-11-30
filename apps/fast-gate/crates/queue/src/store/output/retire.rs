@@ -16,45 +16,19 @@ impl JobLedger {
         if matches!(record.phase, Phase::Released) {
             return Ok(());
         }
-        for participant in std::iter::once(run).chain(&record.manifest.consumers) {
-            let settled = self.stored_job(participant)?.is_some_and(|job| {
-                job.invocation() == id.invocation()
-                    && job.on_boot(&record.boot)
-                    && job.result().is_some()
-            });
-            if !settled || !lease_and_ticket_gone(&store, participant) {
-                return Err(refused(
-                    participant,
-                    "its shared output still has a live reference",
-                ));
-            }
-        }
+        verify_participants(self, &store, &record)?;
         if matches!(record.phase, Phase::Declared) {
             return self.move_output(&a, record, Move::Removed);
-        }
-        if let Phase::Published { view, .. } = &record.phase
-            && record.boot == crate::store::boot_id()?
-            && !crate::bounded_io::missing(&view.path)
-                .map_err(|error| io(&view.path, "checked for provider retirement", &error))?
-        {
-            return Err(refused(
-                run,
-                "its protected output provider still holds the generation",
-            ));
         }
         if !matches!(record.phase, Phase::Removing { .. }) {
             let binding = match &record.phase {
                 Phase::Reserved(_) => Removal::Unbound,
-                Phase::Filling { allocation, root }
-                | Phase::Measured {
-                    allocation, root, ..
-                }
-                | Phase::Published {
-                    allocation, root, ..
-                } => {
-                    backing::verify_bound(run, &record.boot, allocation, *root)?;
-                    Removal::Bound(*root)
-                }
+                Phase::Filling { root, .. } | Phase::Measured { root, .. } => Removal::Bound(*root),
+                Phase::Protecting { root, control, .. }
+                | Phase::Published { root, control, .. } => Removal::Protected {
+                    root: *root,
+                    control: *control,
+                },
                 _ => return Err(refused(run, "its output phase could not be retired")),
             };
             self.move_output(&a, record, Move::BeginRemove(binding))?;
@@ -71,6 +45,7 @@ impl JobLedger {
         else {
             return Err(refused(run, "its output retirement is not committed"));
         };
+        let binding = self.remove_provider(id, &record.boot, &allocation, binding)?;
         backing::remove(run, &record.boot, &allocation, binding)?;
         let a = self.admission()?;
         let record = self
@@ -81,6 +56,36 @@ impl JobLedger {
             return Ok(());
         }
         self.move_output(&a, record, Move::Removed)
+    }
+
+    fn remove_provider(
+        &self,
+        id: &GenerationId,
+        boot: &str,
+        allocation: &super::Allocation,
+        binding: Removal,
+    ) -> Result<Removal> {
+        let run = id.producer();
+        match binding {
+            Removal::Protected { root, control } => {
+                backing::recover_provider(run, boot, allocation, root, control)?;
+                let a = self.admission()?;
+                let current = self
+                    .read_output(run)?
+                    .filter(|current| current.id == *id)
+                    .ok_or_else(|| refused(run, "its retirement claim changed"))?;
+                match current.phase {
+                    Phase::Released => return Ok(Removal::Bound(root)),
+                    Phase::Removing {
+                        backing: Removal::Bound(_),
+                        ..
+                    } => {}
+                    _ => self.move_output(&a, current, Move::ProviderRemoved(control))?,
+                }
+                Ok(Removal::Bound(root))
+            }
+            binding => Ok(binding),
+        }
     }
 
     pub(in crate::store) fn recover_outputs(&self, invocation: Option<&Registration>) {
@@ -117,4 +122,27 @@ fn lease_and_ticket_gone(store: &Store, run: &crate::RunId) -> bool {
         entries::liveness(&store.ticket_path(run)),
         Liveness::Gone | Liveness::Dead
     )
+}
+
+fn verify_participants(
+    ledger: &JobLedger,
+    store: &Store,
+    record: &super::Generation,
+) -> Result<()> {
+    let id = &record.id;
+    let run = id.producer();
+    for participant in std::iter::once(run).chain(&record.manifest.consumers) {
+        let settled = ledger.stored_job(participant)?.is_some_and(|job| {
+            job.invocation() == id.invocation()
+                && job.on_boot(&record.boot)
+                && job.result().is_some()
+        });
+        if !settled || !lease_and_ticket_gone(store, participant) {
+            return Err(refused(
+                participant,
+                "its shared output still has a live reference",
+            ));
+        }
+    }
+    Ok(())
 }

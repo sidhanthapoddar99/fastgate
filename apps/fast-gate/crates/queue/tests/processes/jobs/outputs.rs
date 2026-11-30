@@ -125,4 +125,4 @@ fn the_final_output_sample_cannot_credit_a_fast_successful_writer_over_budget() 
 }
 
 mod lifetime;
-pub(crate) use lifetime::verify_output_fixture;
+pub(crate) use lifetime::{abandon_output_fixture, verify_output_fixture};
