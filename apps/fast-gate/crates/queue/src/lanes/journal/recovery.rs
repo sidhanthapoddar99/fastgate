@@ -1,4 +1,4 @@
-use super::{Kind, Object};
+use super::{Child, Kind, Object};
 use crate::lanes::RootIdentity;
 use crate::lanes::fs::{directory, entry};
 use crate::model::Registration;
@@ -6,6 +6,7 @@ use crate::store::{Liveness, Presence};
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, AtFlags, Dir, FileType};
 use rustix::io::Errno;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -29,18 +30,22 @@ pub(super) fn retired(store: &crate::Store, owner: &Registration, boot: &str) ->
     Ok(())
 }
 
-pub(super) fn object(intent: &Object) -> io::Result<()> {
+pub(super) fn object(intent: &Object, inventory: &BTreeMap<PathBuf, Child>) -> io::Result<()> {
     intent.validate()?;
     let parent = intent.open_parent()?;
     if let Kind::Mount { label } = &intent.kind {
         crate::lanes::mirror::recover_mount(intent, label)?;
     }
-    remove_root(&parent, intent)?;
+    remove_root(&parent, intent, inventory)?;
     fs::fsync(&parent)?;
     Ok(())
 }
 
-fn remove_root(parent: impl AsFd, intent: &Object) -> io::Result<()> {
+fn remove_root(
+    parent: impl AsFd,
+    intent: &Object,
+    inventory: &BTreeMap<PathBuf, Child>,
+) -> io::Result<()> {
     let live = optional_directory(&parent, &intent.name)?;
     let old = match &intent.temporary_name {
         Some(name) => optional_directory(&parent, name)?,
@@ -59,7 +64,7 @@ fn remove_root(parent: impl AsFd, intent: &Object) -> io::Result<()> {
     {
         return Err(Errno::STALE.into());
     }
-    let files = inspect(&root, intent)?;
+    let files = inspect(&root, inventory)?;
     for (path, identity) in files.into_iter().rev() {
         crate::lanes::mirror::recover_unlink(&root, &path, identity)?;
     }
@@ -80,9 +85,9 @@ fn optional_directory(parent: impl AsFd, name: &str) -> io::Result<Option<OwnedF
 
 fn inspect(
     root: &OwnedFd,
-    intent: &Object,
-) -> io::Result<std::collections::BTreeMap<PathBuf, RootIdentity>> {
-    let mut files = std::collections::BTreeMap::new();
+    inventory: &BTreeMap<PathBuf, Child>,
+) -> io::Result<BTreeMap<PathBuf, RootIdentity>> {
+    let mut files = BTreeMap::new();
     let mut dirs = vec![PathBuf::new()];
     while let Some(path) = dirs.pop() {
         let at = directory(
@@ -101,11 +106,10 @@ fn inspect(
             }
             let name = OsStr::from_bytes(name);
             let next = path.join(name);
-            let expected = intent.children.get(&next).ok_or(Errno::STALE)?;
-            if intent.kind != Kind::Stage
-                || next
-                    .components()
-                    .any(|part| !matches!(part, Component::Normal(_)))
+            let expected = inventory.get(&next).ok_or(Errno::STALE)?;
+            if next
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
             {
                 return Err(Errno::STALE.into());
             }

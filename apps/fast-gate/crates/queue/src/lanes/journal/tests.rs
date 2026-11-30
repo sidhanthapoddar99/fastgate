@@ -48,6 +48,7 @@ fn launch(store: &Store, writer: &Registration, stage: Stage) {
 
 fn stage(root: &Path, name: &str) -> Object {
     Object {
+        nonce: RunId::generate(),
         parent: root.into(),
         parent_identity: RootIdentity::read(File::open(root).unwrap()).unwrap(),
         name: name.into(),
@@ -55,8 +56,59 @@ fn stage(root: &Path, name: &str) -> Object {
         bound: None,
         provider: None,
         temporary_name: None,
-        children: BTreeMap::new(),
     }
+}
+
+#[test]
+fn generation_and_mount_writes_do_not_scale_with_staging_inventory() {
+    let control = private_tempdir();
+    let payload = private_tempdir();
+    let mut journal = journal(control.path());
+    let mut live = owner();
+    journal.begin(None, live.clone()).unwrap();
+    let stage = stage(payload.path(), "stage");
+    journal.reserve(&live, [("stage".into(), stage)]).unwrap();
+    let root = payload.path().join("stage");
+    std::fs::create_dir(&root).unwrap();
+    let root_id = RootIdentity::read(File::open(&root).unwrap()).unwrap();
+    journal.bind(&live, "stage", root_id).unwrap();
+
+    let mut sizes = Vec::new();
+    for count in [583, 6_431] {
+        let inventory = (0..count)
+            .map(|index| {
+                (
+                    format!("data/source-{index:05}.rs").into(),
+                    Child {
+                        previous: Some(root_id),
+                        create: None,
+                    },
+                )
+            })
+            .collect();
+        journal.stage(&live, inventory).unwrap();
+        let previous = live.clone();
+        live.generation += 1;
+        journal.begin(Some(&previous), live.clone()).unwrap();
+        let plan = MountIntent::plan(payload.path()).unwrap();
+        journal
+            .reserve(&live, [(plan.label().into(), plan.claim().unwrap())])
+            .unwrap();
+        let hot = std::fs::metadata(control.path().join(RECORD))
+            .unwrap()
+            .len();
+        let staged = std::fs::metadata(control.path().join(STAGE_INVENTORY))
+            .unwrap()
+            .len();
+        println!(
+            "{count} staged entries, generation and mount record {hot} B, staging inventory {staged} B"
+        );
+        sizes.push((hot, staged));
+        journal.removed(&live, plan.label()).unwrap();
+    }
+    assert!(sizes.iter().all(|(hot, _)| *hot < 2 * 1024));
+    assert!(sizes[0].0.abs_diff(sizes[1].0) < 32);
+    assert!(sizes[1].1 > sizes[0].1 * 10);
 }
 
 #[test]
@@ -113,7 +165,7 @@ fn stage_root_and_child_prepare_cuts_are_owned_after_reopen() {
     let store = Store::at(queue.path()).unwrap();
     let owner = owner();
     launch(&store, &owner.writer, Stage::Admitted);
-    for child_created in [false, true] {
+    for child_created in [true, false] {
         let mut before = journal(control.path());
         before.begin(None, owner.clone()).unwrap();
         before

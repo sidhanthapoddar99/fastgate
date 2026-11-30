@@ -7,6 +7,7 @@ use fast_gate_home::atomic::{self, Written};
 use rustix::fd::AsRawFd;
 use rustix::fs::{self, FileType, FlockOperation, Mode, OFlags, ResolveFlags};
 use rustix::io::Errno;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -18,6 +19,7 @@ mod recovery;
 mod tests;
 
 const RECORD: &str = "ownership.json";
+const STAGE_INVENTORY: &str = "stage-inventory.json";
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -31,6 +33,7 @@ pub(super) struct Owner {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Object {
+    pub nonce: RunId,
     pub parent: PathBuf,
     pub parent_identity: RootIdentity,
     pub name: String,
@@ -38,7 +41,13 @@ pub(super) struct Object {
     pub bound: Option<RootIdentity>,
     pub provider: Option<RootIdentity>,
     pub temporary_name: Option<String>,
-    pub children: BTreeMap<PathBuf, Child>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StageInventory {
+    claim: RunId,
+    children: BTreeMap<PathBuf, Child>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -90,7 +99,7 @@ impl LaneJournal {
         let boot = crate::store::boot_id().map_err(io::Error::other)?;
         let project = lane.project().to_string();
         let slot = lane.slot();
-        let record = read(&root)?.unwrap_or_else(|| Record {
+        let record = read(&root, RECORD)?.unwrap_or_else(|| Record {
             version: 1,
             boot: boot.into(),
             project: project.clone(),
@@ -145,10 +154,23 @@ impl LaneJournal {
         // A source mount may keep a reference to the stage. Retire providers first.
         ids.sort_by_key(|id| id == "stage");
         for id in ids {
-            recovery::object(self.object(owner, &id)?)?;
+            let object = self.object(owner, &id)?;
+            let inventory = self.stage_inventory(object)?;
+            recovery::object(object, &inventory)?;
             self.removed(owner, &id)?;
         }
         self.finish(owner)
+    }
+
+    fn stage_inventory(&self, object: &Object) -> io::Result<BTreeMap<PathBuf, Child>> {
+        if object.kind != Kind::Stage {
+            return Ok(BTreeMap::new());
+        }
+        let inventory = read::<StageInventory>(&self.root, STAGE_INVENTORY)?;
+        Ok(inventory
+            .filter(|stored| stored.claim == object.nonce)
+            .map(|stored| stored.children)
+            .unwrap_or_default())
     }
 
     pub(super) fn begin(&mut self, previous: Option<&Owner>, owner: Owner) -> io::Result<()> {
@@ -278,18 +300,16 @@ impl LaneJournal {
         children: BTreeMap<PathBuf, Child>,
     ) -> io::Result<()> {
         self.check(owner)?;
-        self.change(|record| {
-            let stage = record
-                .claims
-                .get_mut("stage")
-                .filter(|thing| thing.kind == Kind::Stage && thing.bound.is_some())
-                .ok_or(Errno::STALE)?;
-            if stage.temporary_name.is_some() {
-                return Err(Errno::STALE.into());
-            }
-            stage.children = children;
-            Ok(())
-        })
+        let stage = self.object(owner, "stage")?;
+        if stage.kind != Kind::Stage || stage.bound.is_none() || stage.temporary_name.is_some() {
+            return Err(Errno::STALE.into());
+        }
+        // The generation and mount records never rewrite the retained staging inventory.
+        let inventory = StageInventory {
+            claim: stage.nonce.clone(),
+            children,
+        };
+        self.persist(STAGE_INVENTORY, &inventory)
     }
 
     pub(super) fn rename_stage(&mut self, owner: &Owner, name: &str) -> io::Result<()> {
@@ -337,13 +357,19 @@ impl LaneJournal {
         }
         let mut candidate = self.record.clone();
         update(&mut candidate)?;
-        let bytes = serde_json::to_vec(&candidate).map_err(io::Error::other)?;
+        self.persist(RECORD, &candidate)?;
+        self.record = candidate;
+        Ok(())
+    }
+
+    fn persist(&mut self, name: &str, value: &impl Serialize) -> io::Result<()> {
+        let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
         if bytes.len() as u64 > MAX_BYTES {
             return Err(Errno::FBIG.into());
         }
-        let path = PathBuf::from(format!("/proc/self/fd/{}", self.root.as_raw_fd())).join(RECORD);
+        let path = PathBuf::from(format!("/proc/self/fd/{}", self.root.as_raw_fd())).join(name);
         match atomic::write(&path, &bytes) {
-            Ok(Written::Durable) => self.record = candidate,
+            Ok(Written::Durable) => {}
             Ok(Written::DurabilityUnknown(error)) => {
                 self.fenced = true;
                 return Err(error);
@@ -389,10 +415,10 @@ fn valid_name(name: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn read(root: &File) -> io::Result<Option<Record>> {
+fn read<T: DeserializeOwned>(root: &File, name: &str) -> io::Result<Option<T>> {
     let fd = match fs::openat2(
         root,
-        RECORD,
+        name,
         OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
         Mode::empty(),
         super::fs::WITHIN,

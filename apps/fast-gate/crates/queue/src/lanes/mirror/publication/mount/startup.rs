@@ -57,6 +57,7 @@ impl MountIntent {
             .zip(self.path.file_name())
             .ok_or(Errno::INVAL)?;
         Ok(Object {
+            nonce: RunId::generate(),
             parent: parent.to_path_buf(),
             parent_identity: self.parent,
             name: filename.to_str().ok_or(Errno::INVAL)?.into(),
@@ -66,7 +67,6 @@ impl MountIntent {
             bound: None,
             provider: None,
             temporary_name: None,
-            children: Default::default(),
         })
     }
 

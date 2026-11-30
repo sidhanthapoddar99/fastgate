@@ -29,6 +29,7 @@ pub(super) fn claim_root(pins: &LanePins, parent: impl AsFd, name: &OsStr) -> Re
     pins.claim_object(
         "stage".into(),
         Object {
+            nonce: crate::RunId::generate(),
             parent: path,
             parent_identity,
             name: name.to_str().ok_or(Errno::INVAL)?.into(),
@@ -36,7 +37,6 @@ pub(super) fn claim_root(pins: &LanePins, parent: impl AsFd, name: &OsStr) -> Re
             bound: None,
             provider: None,
             temporary_name: None,
-            children: Default::default(),
         },
     )
     .map_err(errno)
