@@ -1,0 +1,150 @@
+//! Selection rules must cover exact inputs that Git or the declared producer can supply.
+
+use fast_gate_config::Loaded;
+use fast_gate_diag::{Diagnostic, codes::run as code};
+use fast_gate_observe::{Input, InputKind, InputSource, Unkeyable};
+use fast_gate_select::{Compiled, Fate, reach};
+use std::{collections::BTreeSet, path::Path};
+
+pub(super) struct Inventory {
+    files: BTreeSet<String>,
+    directories: BTreeSet<String>,
+}
+
+impl Inventory {
+    pub fn read(repo: &fast_gate_git::Repo) -> fast_gate_diag::Result<Self> {
+        let files: BTreeSet<_> = repo.files()?.into_iter().collect();
+        let directories = files
+            .iter()
+            .flat_map(|file| {
+                Path::new(file)
+                    .ancestors()
+                    .skip(1)
+                    .filter_map(Path::to_str)
+                    .map(str::to_owned)
+            })
+            .collect();
+        Ok(Self { files, directories })
+    }
+
+    pub fn issues(
+        &self,
+        loaded: &Loaded,
+        target: &str,
+        inputs: &BTreeSet<Input>,
+    ) -> Vec<Diagnostic> {
+        inputs
+            .iter()
+            .filter_map(|input| self.missing(loaded, target, input))
+            .collect()
+    }
+
+    fn missing(&self, loaded: &Loaded, target: &str, input: &Input) -> Option<Diagnostic> {
+        let path = input.path.to_str()?;
+        match &input.source {
+            InputSource::External { .. } => return None,
+            InputSource::Derived { producer } => {
+                let configured = loaded.config.runs.get(target)?;
+                if !configured.needs.contains(producer) {
+                    return Some(undeclared(
+                        target,
+                        path,
+                        &format!("add `{producer}` to its `needs`"),
+                    ));
+                }
+                let step = &loaded.config.steps[producer];
+                let patterns = fast_gate_select::matcher::PatternSet::new(
+                    &step.outputs,
+                    "producer outputs",
+                    &mut Vec::new(),
+                );
+                if patterns.is_some_and(|patterns| patterns.is_match(path)) {
+                    return None;
+                }
+                return Some(undeclared(
+                    target,
+                    path,
+                    &format!("declare the path under `[step.{producer}].outputs`"),
+                ));
+            }
+            InputSource::Project => {}
+        }
+        if path == "."
+            && matches!(
+                input.kind,
+                InputKind::WorkingDirectory | InputKind::Metadata
+            )
+        {
+            return None;
+        }
+        if !rule_covers(&loaded.compiled, target, path) {
+            return Some(undeclared(
+                target,
+                path,
+                &format!("add a matching rule to `[target.{target}].reads`"),
+            ));
+        }
+        if self.files.contains(path) || self.directories.contains(path) {
+            return None;
+        }
+        if input.kind == InputKind::Metadata
+            && loaded
+                .root
+                .join(path)
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return None;
+        }
+        Some(undeclared(
+            target,
+            path,
+            "track the input or declare a keyed producer for it",
+        ))
+    }
+}
+
+fn rule_covers(compiled: &Compiled, target: &str, path: &str) -> bool {
+    let Ok(trace) = fast_gate_select::trace(compiled, path) else {
+        return false;
+    };
+    if trace.readers.iter().any(|(name, _)| name == target) {
+        return true;
+    }
+    let Fate::Owned { owner, .. } = trace.fate else {
+        return false;
+    };
+    let reached = reach::reach(compiled.model(), &owner);
+    reached.followed.contains_key(target) || reached.direct.contains_key(target)
+}
+
+fn undeclared(target: &str, path: &str, fix: &str) -> Diagnostic {
+    Diagnostic::error(
+        &code::UNDECLARED_INPUT,
+        format!("target `{target}` observed input `{path}` outside its declared inventory"),
+    )
+    .note(fix)
+}
+
+pub(super) fn unkeyable(target: &str, reasons: &BTreeSet<Unkeyable>) -> Vec<Diagnostic> {
+    reasons
+        .iter()
+        .filter(|reason| **reason != Unkeyable::InheritedEnvironment)
+        .map(|reason| {
+            Diagnostic::error(
+                &code::AUDIT_INCOMPLETE,
+                format!("target `{target}` has incomplete input evidence ({reason:?})"),
+            )
+            .next(format!("fast-gate audit {target}"))
+        })
+        .collect()
+}
+
+pub(super) fn severity(mut findings: Vec<Diagnostic>, strict: bool) -> Vec<Diagnostic> {
+    if !strict {
+        for finding in &mut findings {
+            finding.severity = fast_gate_diag::Severity::Warning;
+        }
+    }
+    findings
+}

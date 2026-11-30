@@ -209,12 +209,13 @@ fn supervised(
         .first()
         .and_then(|name| work.loaded.config.runs.get(name))
         .map_or(fast_gate_config::DEFAULT_TIMEOUT, |run| run.timeout);
-    let Launch::Started(started) = lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
-        cmd.stdout(out);
-        if ctx.json {
-            cmd.stderr(std::process::Stdio::null());
-        }
-    })?
+    let Launch::Started(started) =
+        lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
+            cmd.stdout(out);
+            if ctx.json {
+                cmd.stderr(std::process::Stdio::null());
+            }
+        })?
     else {
         return Err(
             Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
@@ -271,7 +272,12 @@ fn finish<'a>(
         Ended::Exited(_) => return Err(fault("the runner left processes that had to be stopped")),
     };
     if exit == 130 || interrupted {
-        return Ok(Outcome::supervised(emit::failed(ctx.json, "run", &[], 130)));
+        return Ok(Outcome::supervised(emit::failed(
+            ctx.json,
+            &ctx.path[0],
+            &[],
+            130,
+        )));
     }
     let mut stdout = String::new();
     file.rewind()
@@ -285,11 +291,12 @@ fn finish<'a>(
         stderr: String::new(),
         exit,
     };
-    relay(ctx.json, printed, warnings, finished.temp).map(Outcome::supervised)
+    relay(ctx.json, &ctx.path[0], printed, warnings, finished.temp).map(Outcome::supervised)
 }
 
 fn relay(
     json: bool,
+    command: &str,
     mut printed: Printed,
     warnings: Vec<Diagnostic>,
     temp: Option<fast_gate_queue::launch::TempUsage>,
@@ -305,7 +312,7 @@ fn relay(
     let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(output_fault)?;
     if doc["exit_code"] != printed.exit
         || doc["ok"] != (printed.exit == 0)
-        || doc["command"] != "run"
+        || doc["command"] != command
     {
         return Err(fault("the runner's final report contradicts its exit"));
     }

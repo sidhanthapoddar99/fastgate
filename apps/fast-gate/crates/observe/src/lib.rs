@@ -1,0 +1,111 @@
+//! Observes one guarded execution. Only the recorder produces in-memory execution evidence.
+
+mod classify;
+mod dep_info;
+mod executable;
+mod record;
+mod trace;
+
+pub use classify::{External, Policy, forbidden};
+pub use record::{Recorder, Trace};
+
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, path::PathBuf};
+
+pub const VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunIdentity {
+    pub run_id: String,
+    pub target: String,
+    pub lane: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InputKind {
+    Content,
+    Executable,
+    Metadata,
+    DirectoryListing,
+    WorkingDirectory,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InputSource {
+    Project,
+    Derived { producer: String },
+    External { provider: String, identity: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Input {
+    pub kind: InputKind,
+    pub path: PathBuf,
+    pub source: InputSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Unkeyable {
+    TracerUnavailable,
+    IncompleteTrace,
+    UnsupportedOperation(String),
+    UnknownRoot(PathBuf),
+    ForbiddenPath,
+    Docker,
+    Network,
+    IoUring,
+    InheritedEnvironment,
+    Filtered,
+}
+
+/// Evidence from the active launcher. Persisted audits never deserialize into this type.
+#[derive(Debug)]
+pub struct Evidence {
+    identity: RunIdentity,
+    inputs: BTreeSet<Input>,
+    unkeyable: BTreeSet<Unkeyable>,
+    reads_git: bool,
+    environment: BTreeSet<String>,
+}
+
+impl Evidence {
+    pub fn version(&self) -> u32 {
+        VERSION
+    }
+
+    pub fn identity(&self) -> &RunIdentity {
+        &self.identity
+    }
+
+    pub fn inputs(&self) -> &BTreeSet<Input> {
+        &self.inputs
+    }
+
+    pub fn unkeyable(&self) -> &BTreeSet<Unkeyable> {
+        &self.unkeyable
+    }
+
+    pub fn reads_git(&self) -> bool {
+        self.reads_git
+    }
+
+    /// Paths that carry a secret cannot become reusable inputs or appear in a persisted audit.
+    pub fn hide_private_paths(&mut self, private: impl Fn(&str) -> bool) {
+        let before = self.inputs.len() + self.unkeyable.len();
+        self.inputs
+            .retain(|input| !input.path.to_str().is_some_and(&private));
+        self.unkeyable.retain(|reason| {
+            !matches!(reason, Unkeyable::UnknownRoot(path) if path.to_str().is_some_and(&private))
+        });
+        if self.inputs.len() + self.unkeyable.len() != before {
+            self.unkeyable.insert(Unkeyable::ForbiddenPath);
+        }
+    }
+
+    pub fn declared_environment(&self) -> &BTreeSet<String> {
+        &self.environment
+    }
+}

@@ -202,6 +202,15 @@ pub fn start_prefix(
     start_prefix_with(slice, marker, names, false, &[])
 }
 
+/// Starts a producer with only the explicitly carried variables exported.
+pub fn start_isolated_prefix(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+) -> Result<Vec<String>, String> {
+    start_prefix_with(slice, marker, names, true, &[])
+}
+
 pub(super) fn start_prefix_with(
     slice: Option<&Slice>,
     marker: &Path,

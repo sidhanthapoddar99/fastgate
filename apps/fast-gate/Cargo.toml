@@ -14,6 +14,7 @@ members = [
   "crates/run",
   "crates/process",
   "crates/queue",
+  "crates/observe",
 ]
 
 [workspace.package]
@@ -38,6 +39,7 @@ fast-gate-diag = { path = "crates/diag" }
 fast-gate-findings = { path = "crates/findings" }
 fast-gate-git = { path = "crates/git" }
 fast-gate-home = { path = "crates/home" }
+fast-gate-observe = { path = "crates/observe" }
 fast-gate-process = { path = "crates/process" }
 fast-gate-queue = { path = "crates/queue" }
 fast-gate-run = { path = "crates/run" }

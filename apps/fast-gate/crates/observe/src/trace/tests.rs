@@ -1,0 +1,98 @@
+use super::*;
+use std::io::Cursor;
+
+fn parse(trace: &str) -> Parsed {
+    read(Cursor::new(trace), Path::new("/p"), None)
+}
+
+#[test]
+fn children_and_resumed_syscalls_keep_each_kind() {
+    let parsed = parse(concat!(
+        "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n",
+        "1 clone(child_stack=NULL, flags=SIGCHLD) = 2\n",
+        "2 openat(AT_FDCWD</p>, \"link\", O_RDONLY <unfinished ...>\n",
+        "1 newfstatat(AT_FDCWD</p>, \"missing\", 0x0, 0)   = -1 ENOENT (No such file or directory)\n",
+        "2 <... openat resumed>) = 3</p/content>\n",
+        "2 mmap(NULL, 1024, PROT_READ, MAP_PRIVATE, 3</p/mapped>, 0) = 0x1\n",
+        "2 getdents64(4</p/a,b>, 0x0, 4096) = 0\n",
+        "2 chdir(\"/p/nested\") = 0\n",
+        "2 +++ exited with 0 +++\n",
+        "1 +++ exited with 1 +++\n",
+    ));
+    assert!(parsed.matches_exit(Some(1)));
+    let observed = |kind, path, resolved: Option<&str>| {
+        parsed.accesses.contains(&Access {
+            kind,
+            path: PathBuf::from(path),
+            resolved: resolved.map(PathBuf::from),
+        })
+    };
+    assert!(observed(InputKind::Content, "/p/link", Some("/p/content")));
+    assert!(observed(InputKind::Content, "/p/mapped", None));
+    assert!(observed(InputKind::Metadata, "/p/missing", None));
+    assert!(observed(InputKind::DirectoryListing, "/p/a,b", None));
+    assert!(observed(InputKind::WorkingDirectory, "/p/nested", None));
+    assert!(observed(InputKind::Executable, "/usr/bin/example", None));
+}
+
+#[test]
+fn a_dropped_child_or_an_unparsed_line_cannot_certify() {
+    let start = "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n";
+    let end = "1 +++ exited with 0 +++\n";
+    for broken in [
+        "1 clone(child_stack=NULL, flags=SIGCHLD) = 2\n",
+        "1 openat(AT_FDCWD</p>, \"x\" <unfinished ...>\n",
+        "1 openat(AT_FDCWD</p>, \"unparseable\\\", O_RDONLY) = 3</p/x>\n",
+        "strace: trace was interrupted\n",
+    ] {
+        assert!(
+            parse(&format!("{start}{broken}{end}"))
+                .faults
+                .contains(&Unkeyable::IncompleteTrace),
+            "{broken}"
+        );
+    }
+}
+
+#[test]
+fn docker_network_and_io_uring_prohibit_a_key() {
+    let parsed = parse(concat!(
+        "1 execve(\"/usr/bin/docker\", [...], 0x0) = 0\n",
+        "1 connect(3<UNIX-STREAM:[5]>, {sa_family=AF_UNIX}, 16) = 0\n",
+        "1 io_uring_setup(32, {flags=0}) = 4\n",
+        "1 +++ exited with 0 +++\n",
+    ));
+    assert_eq!(
+        parsed.faults,
+        BTreeSet::from([Unkeyable::Docker, Unkeyable::Network, Unkeyable::IoUring])
+    );
+}
+
+#[test]
+fn a_private_output_is_not_an_input_but_an_earlier_read_is() {
+    let parsed = read(
+        Cursor::new(concat!(
+            "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n",
+            "1 openat(AT_FDCWD</p>, \"/scratch/earlier\", O_RDONLY) = -1 ENOENT (No such file or directory)\n",
+            "1 openat(AT_FDCWD</p>, \"/scratch/earlier\", O_WRONLY|O_CREAT|O_EXCL, 0600) = 3</scratch/earlier>\n",
+            "1 openat(AT_FDCWD</p>, \"/scratch/new\", O_WRONLY|O_CREAT|O_EXCL, 0600) = 4</scratch/new>\n",
+            "1 read(4</scratch/new>, \"\"..., 4) = 4\n",
+            "1 +++ exited with 0 +++\n",
+        )),
+        Path::new("/p"),
+        Some(PathBuf::from("/scratch")),
+    );
+    assert!(parsed.faults.is_empty());
+    assert!(
+        parsed
+            .accesses
+            .iter()
+            .any(|entry| entry.path == Path::new("/scratch/earlier"))
+    );
+    assert!(
+        parsed
+            .accesses
+            .iter()
+            .all(|entry| entry.path != Path::new("/scratch/new"))
+    );
+}

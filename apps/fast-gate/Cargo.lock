@@ -305,6 +305,7 @@ dependencies = [
  "fast-gate-findings",
  "fast-gate-git",
  "fast-gate-home",
+ "fast-gate-observe",
  "fast-gate-queue",
  "fast-gate-run",
  "fast-gate-select",
@@ -314,6 +315,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "strsim",
  "tempfile",
 ]
@@ -390,6 +392,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast-gate-observe"
+version = "0.1.11"
+dependencies = [
+ "nix",
+ "rustix",
+ "serde",
+]
+
+[[package]]
 name = "fast-gate-process"
 version = "0.1.11"
 dependencies = [
@@ -423,6 +434,7 @@ version = "0.1.11"
 dependencies = [
  "fast-gate-config",
  "fast-gate-diag",
+ "fast-gate-observe",
  "fast-gate-process",
  "libc",
  "nix",

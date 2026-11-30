@@ -1,0 +1,169 @@
+//! Composes and starts one workload under the launcher, with the recorder inside its guard.
+
+use super::{Ended, Launcher, lock, owned, scope};
+use fast_gate_diag::{Diagnostic, codes::run as code};
+use fast_gate_observe::{Evidence, Recorder, Trace, Unkeyable};
+use std::{
+    os::unix::process::CommandExt,
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::{Mutex, atomic::Ordering},
+    time::Instant,
+};
+
+type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
+
+impl Launcher {
+    pub(crate) fn with_recorder(mut self, recorder: Recorder, isolated: bool) -> Self {
+        self.recorder = Mutex::new(Some(recorder));
+        self.isolated = isolated;
+        self
+    }
+
+    pub(crate) fn observation(&self) -> Option<Evidence> {
+        let mut evidence = lock(&self.recorder).take()?.finish();
+        evidence.hide_private_paths(|path| self.redactor.apply(path) != path);
+        Some(evidence)
+    }
+
+    pub(super) fn begin_trace(&self, env: &[(String, String)]) -> Option<Trace> {
+        let mut state = lock(&self.recorder);
+        let recorder = state.as_mut()?;
+        recorder.environment(env.iter().map(|(name, _)| name.clone()));
+        recorder.begin()
+    }
+
+    pub(super) fn stop_trace(&self, trace: Option<Trace>, ended: Option<&Ended>) {
+        if let (Some(trace), Some(recorder)) = (trace, lock(&self.recorder).as_mut()) {
+            if let Some(ended) = ended {
+                recorder.ended(trace, ended.exit, ended.killed);
+            } else {
+                recorder.refuse(Unkeyable::IncompleteTrace);
+            }
+        }
+    }
+
+    /// The full command line, and with a slice, the marker its check leaves once the child is
+    /// seen inside the guard, named for this one start.
+    /// Every setting the command gets on top of fast-gate's own environment: the target's, the
+    /// runner's `extra`, and the slice's name.
+    pub(super) fn child_env(&self, extra: &[(String, String)]) -> Vec<(String, String)> {
+        let mut env: Vec<(String, String)> = self
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .chain(extra.iter().cloned())
+            .collect();
+        if !self.isolated
+            && let Some(slice) = lock(&self.slice).as_ref()
+        {
+            env.push((scope::SLICE_ENV.to_owned(), slice.name.clone()));
+        }
+        if self.work_check.is_some() && std::env::var_os("FG_TEMP_CONTROL").is_some() {
+            env.retain(|(name, _)| !matches!(name.as_str(), "TMPDIR" | "FG_TEMP_CONTROL"));
+        }
+        env
+    }
+
+    /// The whole command line, the guard's marker, and the settings to start it with. Under a
+    /// guard, the settings are carried past the guard's own programs, which run with fast-gate's
+    /// environment alone, so a target's `PATH` or `LD_PRELOAD` cannot change the check.
+    pub(super) fn command_line(
+        &self,
+        argv: &[String],
+        env: Vec<(String, String)>,
+        trace: Option<&Trace>,
+    ) -> fast_gate_diag::Result<ChildArgs> {
+        let n = self.starts.fetch_add(1, Ordering::Relaxed);
+        let marker = self.log_path.with_extension(format!("guard{n}"));
+        let slice = lock(&self.slice);
+        let (carried, mut env): (Vec<_>, Vec<_>) = env
+            .into_iter()
+            .partition(|(name, _)| slice.is_some() || scope::valid_name(name));
+        let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
+        let prefix = if self.isolated {
+            scope::start_isolated_prefix(slice.as_ref(), &marker, &names)
+        } else {
+            scope::start_prefix(slice.as_ref(), &marker, &names)
+        };
+        let mut full = prefix.map_err(|why| {
+            if slice.is_some() {
+                crate::guard::unavailable(&why)
+            } else {
+                Box::new(Diagnostic::error(&code::CANNOT_START, why))
+            }
+        })?;
+        if let Some(trace) = trace {
+            full.extend(trace.prefix());
+        }
+        full.extend(self.wrap.iter().cloned());
+        full.extend(argv.iter().cloned());
+        // bash -p preserves non-shell Unix keys in the inherited environment. They cannot
+        // bind a variable in the guard-off acknowledgement shell.
+        env.extend(scope::guard_env(&carried));
+        Ok((full, marker, env))
+    }
+
+    pub(super) fn spawn(
+        &self,
+        full: &[String],
+        env: &[(String, String)],
+        deadline: Option<Instant>,
+    ) -> fast_gate_diag::Result<Child> {
+        let mut cmd = Command::new(&full[0]);
+        cmd.args(&full[1..]);
+        cmd.current_dir(&self.root)
+            .envs(env.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        if let Some(check) = &self.work_check {
+            check(deadline)?;
+        }
+        owned::launch(|| cmd.spawn(), |pid| self.hold_producer(pid))
+            .map_err(|e| start_error(&full[0], &e))
+    }
+
+    fn hold_producer(&self, pid: u32) -> std::io::Result<()> {
+        let slice = lock(&self.slice);
+        if let (Some(hold), Some(slice)) = (self.hold_unit, slice.as_ref()) {
+            let scope = slice.producer_scope(pid).map_err(std::io::Error::other)?;
+            let parent = scope.parent().expect("verified producer slice");
+            let units = [hold(parent), hold(&scope)];
+            for unit in units {
+                lock(&self.unit_checks).push(unit.map_err(std::io::Error::other)?);
+            }
+        }
+        Ok(())
+    }
+
+    /// Kills the tree of the child `pid`: every process in the slice, or with no slice the
+    /// child's group and every other process of the targets' trees.
+    pub(super) fn kill_tree(&self, pid: u32) {
+        if let Some(slice) = lock(&self.slice).as_ref()
+            && slice.kill()
+        {
+            return;
+        }
+        let _ = nix::sys::signal::killpg(
+            nix::unistd::Pid::from_raw(pid as i32),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+        match super::tree::kill_all() {
+            Ok(true) => {}
+            Ok(false) => self.fault(Diagnostic::error(
+                &code::INTERRUPTED,
+                "the process tree outlived the kill grace",
+            )),
+            Err(why) => self.fault(Diagnostic::error(&code::INTERRUPTED, why)),
+        }
+    }
+}
+
+fn start_error(program: &str, e: &std::io::Error) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::CANNOT_START,
+        format!("`{program}` could not be started: {e}"),
+    ))
+}

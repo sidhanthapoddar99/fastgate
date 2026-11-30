@@ -24,6 +24,7 @@ commands! {
     explain,
     schema,
     check,
+    audit,
     lint_tests,
     config,
     home,

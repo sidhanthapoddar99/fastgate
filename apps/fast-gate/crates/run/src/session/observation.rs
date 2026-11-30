@@ -1,0 +1,101 @@
+//! Chooses the execution and environment that are allowed to produce input evidence.
+
+use super::{Request, target};
+use fast_gate_config::{Run, RunKind};
+use fast_gate_observe::{Policy, Recorder, RunIdentity, Unkeyable};
+use std::collections::BTreeMap;
+
+/// Targets selected for a fresh audit or a full, recordable execution.
+pub struct Observations {
+    pub policy: Policy,
+    pub targets: BTreeMap<String, Option<Vec<String>>>,
+    pub audit: bool,
+}
+
+pub(super) struct Watched {
+    pub recorder: Recorder,
+    pub environment: Option<BTreeMap<String, String>>,
+}
+
+pub(super) fn target(req: &Request<'_>, t: &target::In<'_>) -> Option<Watched> {
+    let plan = req.observation?;
+    let (target, lane) = t
+        .part
+        .map_or((t.name, "whole"), |(parent, _)| (parent, t.name));
+    let allowed = plan
+        .targets
+        .get(t.name)
+        .or_else(|| plan.targets.get(target))?;
+    if !plan.audit && (t.filter.is_some() || t.part.is_some()) {
+        return None;
+    }
+    let environment = allowed
+        .as_ref()
+        .and_then(|names| scrubbed_environment(t.run, names));
+    if !plan.audit && environment.is_none() {
+        return None;
+    }
+    let identity = RunIdentity {
+        run_id: req.run_id.to_owned(),
+        target: target.to_owned(),
+        lane: lane.to_owned(),
+    };
+    let mut recorder = Recorder::new(plan.policy.clone(), identity);
+    recorder.scratch(req.scratch.path().to_owned());
+    recorder.environment(allowed.iter().flatten().cloned());
+    if let Some(manifest) = manifest(t.run) {
+        match crate::nextest::workspace::root_of(req.root, manifest) {
+            Ok(root) => recorder.cargo_workspace(root),
+            Err(_) => recorder.refuse(Unkeyable::UnsupportedOperation(
+                "cargo-workspace".to_owned(),
+            )),
+        }
+    }
+    if environment.is_none() {
+        recorder.refuse(Unkeyable::InheritedEnvironment);
+    }
+    Some(Watched {
+        recorder,
+        environment,
+    })
+}
+
+/// The same exact environment used for a simple command and for its cache lookup. Returns none
+/// when a runner requires a private report or staging environment that the key cannot model yet.
+pub fn scrubbed_environment(run: &Run, names: &[String]) -> Option<BTreeMap<String, String>> {
+    if !matches!(run.kind, RunKind::Command { junit: false, .. }) || !run.needs.is_empty() {
+        return None;
+    }
+    if !names
+        .iter()
+        .chain(run.env.keys())
+        .all(|name| keyable_name(name))
+    {
+        return None;
+    }
+    let mut env = run.env.clone();
+    for name in names {
+        if !env.contains_key(name)
+            && let Some(value) = std::env::var_os(name)
+        {
+            env.insert(name.clone(), value.into_string().ok()?);
+        }
+    }
+    env.insert("_".into(), "/usr/bin/strace".into());
+    Some(env)
+}
+
+fn keyable_name(name: &str) -> bool {
+    crate::process::scope::valid_name(name)
+        && !name.starts_with("LD_")
+        && !name.starts_with("FASTGATE_GUARD_")
+        && !matches!(name, "BASH_ENV" | "ENV" | "GLIBC_TUNABLES" | "LOCPATH")
+}
+
+fn manifest(run: &Run) -> Option<&str> {
+    match &run.kind {
+        RunKind::Nextest(run) => Some(&run.manifest),
+        RunKind::CargoTest(run) => Some(&run.manifest),
+        _ => None,
+    }
+}

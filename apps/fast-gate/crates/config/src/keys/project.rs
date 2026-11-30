@@ -2,6 +2,7 @@
 //! the loader reads them, the JSON Schema is generated from them, and `config explain` prints
 //! their doc comments and defaults.
 
+use super::audit::Audit;
 use crate::de::Sourced;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,9 @@ pub struct ProjectFile {
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
+    /// Settings for auditing a target's observed inputs.
+    #[serde(default)]
+    pub audit: Audit,
     /// The most of fast-gate's machine budget this project's runs may hold at once, across all
     /// its worktrees. Without it, a project may use the whole budget.
     #[serde(default)]
@@ -54,6 +58,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "project",
     "defaults",
     "selection",
+    "audit",
     "share",
     "rule",
     "group",

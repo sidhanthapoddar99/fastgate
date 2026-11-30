@@ -23,6 +23,7 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         project: section(top, "project", sink),
         defaults: section(top, "defaults", sink),
         selection: section(top, "selection", sink),
+        audit: section(top, "audit", sink),
         share: section(top, "share", sink),
         rule: each_in_array(top, "rule", sink),
         group: each_in_table(top, "group", sink),
