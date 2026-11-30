@@ -66,6 +66,7 @@ pub(super) const EXITS: &[(u8, &str)] = &[
         "a config or usage error, including an unknown base or unit",
     ),
     (3, "a selected check could not run"),
+    (130, "the foreground user interrupted the check"),
 ];
 
 pub(super) fn command(kind: Kind) -> Command {
@@ -139,6 +140,9 @@ fn execute(
     } else {
         worker::run(ctx, reference, &loaded, &repo, &pick, &observed, &seal)?
     };
+    if report.exit_code(ctx.json) == Exit::Interrupted.code() {
+        return Ok((report, Default::default()));
+    }
     if ctx.run_worker.is_none() {
         observed.confirm(m, reference, &loaded, &pick, !no_work)?;
     }

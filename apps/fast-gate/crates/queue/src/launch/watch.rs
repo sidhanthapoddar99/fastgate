@@ -25,6 +25,31 @@ pub(super) enum StartWindow {
     Unlimited,
 }
 
+pub(super) const OPENING_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The starter and launcher share one opening watchdog. A memory wait can begin only after
+/// the launcher has prepared its scope and acknowledged that it is waiting for memory.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StartTimers {
+    pub(super) opening: Duration,
+    pub(super) memory: StartWindow,
+}
+
+impl StartTimers {
+    pub(super) fn begin(memory: StartWindow) -> Self {
+        let cutoff = monotonic_now() + OPENING_TIMEOUT;
+        let opening = match memory {
+            StartWindow::Until(end) | StartWindow::LaneUntil(end) => cutoff.min(end),
+            _ => cutoff,
+        };
+        Self { opening, memory }
+    }
+
+    pub(super) fn opening_deadline(self) -> GateResult<Instant> {
+        instant_at(self.opening)
+    }
+}
+
 impl StartWait {
     /// Start one absolute budget before admission, rather than restarting it at launch.
     pub fn deadline_after(cap: Duration) -> fast_gate_diag::Result<Instant> {
@@ -81,10 +106,7 @@ impl StartWindow {
 
     pub(super) fn deadline(self) -> GateResult<Option<Instant>> {
         match self {
-            Self::Until(at) => Instant::now()
-                .checked_add(at.saturating_sub(monotonic_now()))
-                .map(Some)
-                .ok_or_else(clock_limit),
+            Self::Until(at) => instant_at(at).map(Some),
             Self::LaneUntil(at) => MonotonicDeadline::from_stamp(at)
                 .advisory(|| {})
                 .map(Some)
@@ -92,6 +114,17 @@ impl StartWindow {
             Self::No | Self::Unlimited => Ok(None),
         }
     }
+}
+
+fn instant_at(at: Duration) -> GateResult<Instant> {
+    let now = Instant::now();
+    let tick = monotonic_now();
+    if at >= tick {
+        now.checked_add(at - tick)
+    } else {
+        now.checked_sub(tick - at)
+    }
+    .ok_or_else(clock_limit)
 }
 
 fn clock_limit() -> Box<Diagnostic> {

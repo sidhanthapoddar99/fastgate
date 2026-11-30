@@ -6,7 +6,7 @@ use super::super::queue;
 use super::probe::Observation;
 use super::{Kind, header, pick::Pick};
 use crate::frame::emit::Printed;
-use crate::frame::spec::{Ctx, Failure, Outcome};
+use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_git::Repo;
@@ -174,19 +174,43 @@ fn start(
     let err = stderr.writer()?;
     let args = crate::frame::worker_args(&[seal.to_owned()]).map_err(report_fault)?;
     let interrupt = Interrupt::catch().map_err(report_fault)?;
-    let Launch::Started(started) =
-        lease.launch_with_memory_wait(&args, StartWait::For(wait), |cmd| {
+    let finished = lease
+        .launch_observed(&args, StartWait::For(wait), &interrupt, |cmd| {
             cmd.stdout(out).stderr(err);
-        })?
-    else {
-        return Err(Diagnostic::error(
+        })
+        .and_then(|launch| match launch {
+            Launch::Started(started) => started.wait_observed(&interrupt, |_| {}).map(Some),
+            Launch::Cancelled => Ok(None),
+        });
+    let kind = pick.kind;
+    if interrupt.requested() {
+        let when = match &finished {
+            Ok(None)
+            | Ok(Some(Finished {
+                ended: Ended::Cancelled(None),
+                ..
+            })) => " before the check started",
+            _ => "",
+        };
+        let mut outcome = super::comparison(kind, reference, Some(&pick.base), "")
+            .exit(Exit::Interrupted)
+            .diagnostics(warnings)
+            .diagnostic(Diagnostic::error(
+                &code::CANCELLED,
+                format!("{} was interrupted{when}", kind.name()),
+            ));
+        if let Err(fault) = finished {
+            outcome = outcome.diagnostic((*fault).note("retirement was not proved"));
+        }
+        return Ok((outcome, Default::default()));
+    }
+    let finished = finished?.ok_or_else(|| {
+        Diagnostic::error(
             &code::CANCELLED,
-            format!("{} was cancelled before it started", pick.kind.name()),
+            format!("{} was cancelled before it started", kind.name()),
         )
-        .into());
-    };
-    let finished = started.wait_observed(&interrupt, |_| {})?;
-    let exit = worker_exit(pick.kind, finished, interrupt.requested())?;
+    })?;
+    let exit = worker_exit(kind, finished)?;
     let (printed, receipt) = report::open_provisional(exit, stdout.read()?, stderr.read()?)?;
     relay(
         pick.kind,
@@ -199,17 +223,17 @@ fn start(
     .map(|printed| (Outcome::supervised(printed), receipt))
 }
 
-fn worker_exit(kind: Kind, finished: Finished, interrupted: bool) -> Result<u8, Failure> {
+fn worker_exit(kind: Kind, finished: Finished) -> Result<u8, Failure> {
     match finished.ended {
-        Ended::Exited(status) if finished.left == 0 && !interrupted => status
+        Ended::Exited(status) if finished.left == 0 => status
             .code()
             .and_then(|n| u8::try_from(n).ok())
             .ok_or_else(|| fault(format!("the {} worker ended with {status}", kind.name()))),
-        Ended::Exited(_) if !interrupted => Err(fault(format!(
+        Ended::Exited(_) => Err(fault(format!(
             "the {} worker left processes that had to be stopped",
             kind.name()
         ))),
-        Ended::Exited(_) | Ended::Cancelled(_) => Err(Diagnostic::error(
+        Ended::Cancelled(_) => Err(Diagnostic::error(
             &code::CANCELLED,
             format!("{} was cancelled", kind.name()),
         )

@@ -1,11 +1,15 @@
 //! Collect the kill evidence while a run still owns the units that can receive it.
 
-use super::{client, quiet, read_memory_limit, user_command};
+use super::{client, quiet, user_command};
+use fast_gate_process::cgroup;
 use fast_gate_process::client::{property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fgetxattr, open};
 use rustix::io::Errno;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub(crate) fn memory_kills(dir: &Path) -> Result<u64, String> {
     let file = dir.join("memory.events");
@@ -31,7 +35,7 @@ pub(crate) fn memory_kills(dir: &Path) -> Result<u64, String> {
 /// Keeps the cgroup inode readable even if systemd collects a successful unit.
 pub struct HeldUnit {
     dir: PathBuf,
-    fd: OwnedFd,
+    fd: Arc<OwnedFd>,
     scope: Option<(String, String)>,
 }
 
@@ -42,45 +46,55 @@ impl HeldUnit {
         Self::hold_until(dir, None)
     }
 
-    pub fn hold_until(dir: &Path, deadline: Option<std::time::Instant>) -> Result<Self, String> {
-        crate::bounded_io::within(deadline, || Self::pin(dir))
+    pub fn hold_until(dir: &Path, deadline: Option<Instant>) -> Result<Self, String> {
+        Self::hold_while(dir, deadline, || Ok(false))?
+            .ok_or_else(|| "the scope probe was cancelled".into())
     }
 
-    fn pin(dir: &Path) -> Result<Self, String> {
+    pub(super) fn hold_while(
+        dir: &Path,
+        deadline: Option<Instant>,
+        cancelled: impl Fn() -> Result<bool, String>,
+    ) -> Result<Option<Self>, String> {
+        crate::bounded_io::within(deadline, || {
+            let end = client::deadline();
+            crate::bounded_io::within(Some(end), || Self::pin(dir, end, cancelled))
+        })
+    }
+
+    fn pin(
+        dir: &Path,
+        end: Instant,
+        cancelled: impl Fn() -> Result<bool, String>,
+    ) -> Result<Option<Self>, String> {
         let unit = dir
             .file_name()
             .and_then(|u| u.to_str())
             .ok_or("invalid systemd unit name")?;
-        let fd = open(
-            dir,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
+        let path = dir.to_path_buf();
+        let fd = crate::bounded_io::with_deadline(move || {
+            open(
+                path,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(Into::into)
+        })
+        .map(Arc::new)
         .map_err(|e| format!("could not pin {} for memory evidence: {e}", dir.display()))?;
         let scope = if unit.ends_with(".scope") {
-            if read_memory_limit(dir, "memory.oom.group")? != 1 {
-                return Err(format!("{unit} did not apply OOMPolicy=kill"));
-            }
-            let shown = properties(unit, &["ControlGroup", "InvocationID"])?;
-            let invocation = property(&shown, "InvocationID")
-                .filter(|id| valid_invocation(id))
-                .ok_or_else(|| format!("{unit} has no verified invocation"))?;
-            if property(&shown, "ControlGroup")
-                .map(crate::machine::cgroup_dir)
-                .as_deref()
-                != Some(dir)
-            {
-                return Err(format!("systemd reported a different cgroup for {unit}"));
-            }
-            Some((unit.to_owned(), invocation.to_owned()))
+            let Some(invocation) = await_scope_invocation(unit, dir, &fd, end, cancelled)? else {
+                return Ok(None);
+            };
+            Some((unit.to_owned(), invocation))
         } else {
             None
         };
-        Ok(Self {
+        Ok(Some(Self {
             dir: dir.to_owned(),
             fd,
             scope,
-        })
+        }))
     }
 
     /// Either oomd mark, or a retained oom-kill result, proves the unit must not pass.
@@ -99,7 +113,7 @@ impl HeldUnit {
     fn marked(&self, name: &str) -> Result<bool, String> {
         let mut buf = [0u8; 32];
         let invalid = |why: &str| format!("{} {name} could not be read: {why}", self.dir.display());
-        match fgetxattr(&self.fd, name, &mut buf[..]) {
+        match fgetxattr(self.fd.as_ref(), name, &mut buf[..]) {
             Ok(n) => std::str::from_utf8(&buf[..n])
                 .ok()
                 .and_then(|s| s.parse::<u64>().ok())
@@ -109,6 +123,67 @@ impl HeldUnit {
             Err(e) => Err(invalid(&e.to_string())),
         }
     }
+}
+
+fn await_scope_invocation(
+    unit: &str,
+    dir: &Path,
+    fd: &Arc<OwnedFd>,
+    end: Instant,
+    cancelled: impl Fn() -> Result<bool, String>,
+) -> Result<Option<String>, String> {
+    let pin = Arc::clone(fd);
+    let policy =
+        crate::bounded_io::with_deadline(move || cgroup::retirement_file(&pin, "memory.oom.group"))
+            .map_err(|e| format!("could not read OOMPolicy for {unit}: {e}"))?;
+    if !policy.is_some_and(|policy| policy.trim() == "1") {
+        return Err(format!("{unit} did not apply OOMPolicy=kill"));
+    }
+    loop {
+        if cancelled()? {
+            return Ok(None);
+        }
+        if Instant::now() >= end {
+            return Err(format!(
+                "{unit} has no verified invocation before the startup deadline"
+            ));
+        }
+        let shown = properties(unit, &["ControlGroup", "ControlGroupId", "InvocationID"])?;
+        if let Some(invocation) = scope_identity(unit, dir, fd, &shown)? {
+            return Ok((!cancelled()?).then_some(invocation));
+        }
+        let remaining = end.saturating_duration_since(Instant::now());
+        std::thread::sleep(remaining.min(Duration::from_millis(20)));
+    }
+}
+
+/// A pending reply carries no identity. Any identity it supplies must match the held inode.
+fn scope_identity(
+    unit: &str,
+    dir: &Path,
+    fd: &Arc<OwnedFd>,
+    shown: &str,
+) -> Result<Option<String>, String> {
+    let group = property(shown, "ControlGroup").filter(|name| !name.is_empty());
+    if group.is_some_and(|name| crate::machine::cgroup_dir(name) != dir) {
+        return Err(format!("systemd reported a different cgroup for {unit}"));
+    }
+    let id = property(shown, "ControlGroupId").filter(|id| !id.is_empty() && *id != "0");
+    let pin = Arc::clone(fd);
+    let manager_id = id.map(str::to_owned);
+    crate::bounded_io::with_deadline(move || match manager_id {
+        Some(id) => cgroup::verify_id(&pin, Some(&id))
+            .map(drop)
+            .map_err(io::Error::other),
+        None if rustix::fs::fstat(pin.as_ref())?.st_nlink == 0 => {
+            Err(io::Error::other("the pinned scope has gone"))
+        }
+        None => Ok(()),
+    })
+    .map_err(|e| format!("could not verify {unit}'s cgroup: {e}"))?;
+    Ok(property(shown, "InvocationID")
+        .filter(|invocation| group.is_some() && id.is_some() && valid_invocation(invocation))
+        .map(str::to_owned))
 }
 
 pub(super) fn properties(unit: &str, names: &[&str]) -> Result<String, String> {
@@ -187,6 +262,29 @@ mod tests {
         }
         std::fs::write(file, "oom_kill 0\noom_group_kill unknown\n").expect("invalid counter");
         assert!(memory_kills(dir.path()).is_err());
+    }
+
+    #[test]
+    fn a_scope_reply_must_identify_the_pinned_inode_even_while_waiting() {
+        let root = tempfile::tempdir().expect("fixture");
+        let fd = Arc::new(OwnedFd::from(
+            std::fs::File::open(root.path()).expect("pin"),
+        ));
+        let ino = rustix::fs::fstat(fd.as_ref()).expect("stat").st_ino;
+        let unit = "fixture.scope";
+        let dir = crate::machine::cgroup_dir("/fixture.scope");
+        let shown = |ino, invocation| {
+            format!(
+                "ControlGroup=/fixture.scope\nControlGroupId={ino}\nInvocationID={invocation}\n"
+            )
+        };
+        let invocation = "0123456789abcdef0123456789abcdef";
+        assert_eq!(scope_identity(unit, &dir, &fd, &shown(ino, "")), Ok(None));
+        assert!(scope_identity(unit, &dir, &fd, &shown(ino + 1, "")).is_err());
+        assert_eq!(
+            scope_identity(unit, &dir, &fd, &shown(ino, invocation)),
+            Ok(Some(invocation.to_owned()))
+        );
     }
 
     #[test]

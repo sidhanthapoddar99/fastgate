@@ -1,3 +1,5 @@
+mod recovery;
+
 use super::*;
 use crate::lanes::mirror::tests::fixture;
 use crate::lanes::{Snapshot, Source};

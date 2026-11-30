@@ -4,6 +4,10 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::io::{self, Read};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 
 const MAX_OUTPUT: usize = 16 * 1024;
@@ -53,8 +57,31 @@ pub fn run_until(
     capture: Capture,
     end: Instant,
 ) -> io::Result<(ExitStatus, Vec<u8>)> {
+    run_tracked_until(cmd, capture, end).map_err(RunError::into_io)
+}
+
+/// Whether a failed client could have reached the manager.
+#[derive(Debug)]
+pub enum RunError {
+    NotSpawned(io::Error),
+    Unconfirmed(io::Error),
+}
+
+impl RunError {
+    pub fn into_io(self) -> io::Error {
+        match self {
+            Self::NotSpawned(error) | Self::Unconfirmed(error) => error,
+        }
+    }
+}
+
+pub fn run_tracked_until(
+    cmd: &mut Command,
+    capture: Capture,
+    end: Instant,
+) -> Result<(ExitStatus, Vec<u8>), RunError> {
     if end <= Instant::now() {
-        return Err(elapsed());
+        return Err(RunError::NotSpawned(elapsed()));
     }
     let mut command = std::mem::replace(cmd, Command::new("/bin/false"));
     command
@@ -69,12 +96,12 @@ pub fn run_until(
         } else {
             Stdio::null()
         });
-    let mut child = spawn(command, end)?;
+    let mut child = spawn_tracked(command, end, || true)?;
     let result = collect(&mut child, capture, end);
     if result.is_err() {
         stop(child);
     }
-    result
+    result.map_err(RunError::Unconfirmed)
 }
 
 fn collect(child: &mut Child, capture: Capture, end: Instant) -> io::Result<(ExitStatus, Vec<u8>)> {
@@ -139,7 +166,24 @@ fn elapsed() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "systemd client deadline elapsed")
 }
 
-pub fn spawn(mut cmd: Command, deadline: Instant) -> io::Result<Child> {
+pub fn spawn(cmd: Command, deadline: Instant) -> io::Result<Child> {
+    spawn_if(cmd, deadline, || true)
+}
+
+/// Check permission on the bounded spawn worker just before invoking the operating system.
+pub fn spawn_if(
+    cmd: Command,
+    deadline: Instant,
+    permitted: impl FnOnce() -> bool + Send + 'static,
+) -> io::Result<Child> {
+    spawn_tracked(cmd, deadline, permitted).map_err(RunError::into_io)
+}
+
+fn spawn_tracked(
+    mut cmd: Command,
+    deadline: Instant,
+    permitted: impl FnOnce() -> bool + Send + 'static,
+) -> Result<Child, RunError> {
     spawn_with(
         deadline,
         |work| {
@@ -148,7 +192,12 @@ pub fn spawn(mut cmd: Command, deadline: Instant) -> io::Result<Child> {
                 .spawn(work)
                 .map(drop)
         },
-        move || cmd.spawn(),
+        move || {
+            if !permitted() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            cmd.spawn()
+        },
     )
 }
 
@@ -156,13 +205,16 @@ fn spawn_with(
     deadline: Instant,
     dispatch: impl FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<()>,
     launch: impl FnOnce() -> io::Result<Child> + Send + 'static,
-) -> io::Result<Child> {
+) -> Result<Child, RunError> {
     if Instant::now() >= deadline {
-        return Err(elapsed());
+        return Err(RunError::NotSpawned(elapsed()));
     }
     let (send, recv) = std::sync::mpsc::sync_channel(0);
+    let permission = Arc::new(AtomicBool::new(true));
+    let worker_permission = Arc::clone(&permission);
     dispatch(Box::new(move || {
-        let child = if Instant::now() < deadline {
+        let child = if worker_permission.swap(false, Ordering::AcqRel) && Instant::now() < deadline
+        {
             launch()
         } else {
             Err(elapsed())
@@ -170,13 +222,19 @@ fn spawn_with(
         if let Err(std::sync::mpsc::SendError(Ok(child))) = send.send(child) {
             stop(child);
         }
-    }))?;
-    let child = recv
-        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .map_err(|_| elapsed())??;
+    }))
+    .map_err(RunError::NotSpawned)?;
+    let child = match recv.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(result) => result.map_err(RunError::NotSpawned)?,
+        Err(_) if permission.swap(false, Ordering::AcqRel) => {
+            // The worker had not taken permission. It can no longer spawn the client.
+            return Err(RunError::NotSpawned(elapsed()));
+        }
+        Err(_) => return Err(RunError::Unconfirmed(elapsed())),
+    };
     if Instant::now() >= deadline {
         stop(child);
-        return Err(elapsed());
+        return Err(RunError::Unconfirmed(elapsed()));
     }
     Ok(child)
 }
@@ -285,7 +343,7 @@ mod tests {
             || panic!("the expired manager client was invoked"),
         )
         .expect_err("the caller times out before the worker is released");
-        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(matches!(error, RunError::NotSpawned(e) if e.kind() == io::ErrorKind::TimedOut));
         release.send(()).expect("resume the delayed worker");
         worker
             .expect("worker dispatched")

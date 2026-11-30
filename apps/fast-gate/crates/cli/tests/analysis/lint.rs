@@ -67,6 +67,54 @@ reads = ["app/*.py"]
 }
 
 #[test]
+fn a_foreground_interrupt_preserves_lints_retirement_refusal_and_exits_130() {
+    use common::interrupt::{RefusedStop, interrupt_when_ready};
+
+    if common::guard_off() {
+        return;
+    }
+    let fx = RefusedStop::new(fixture());
+    let sample = &fx.sample;
+    let root = sample.dir.path();
+    let ready = sample.home.path().join("lint-ready");
+    let slow = RUFF.replace(
+        "out='[]'",
+        &format!(
+            "echo 'changed during lint' > a.py\ntouch '{}'\nexec sleep 60\nout='[]'",
+            ready.display()
+        ),
+    );
+    fs::write(root.join("app/ruff"), slow).unwrap();
+    fs::write(root.join("app/a.py"), "edited\n").unwrap();
+    let out = interrupt_when_ready(
+        sample.command().args(["lint", "--json"]).envs(fx.env()),
+        &ready,
+    );
+
+    let text = common::stdout(&out);
+    assert_eq!(
+        fs::read_to_string(root.join("app/a.py")).unwrap(),
+        "changed during lint\n"
+    );
+    assert_eq!(code(&out), 130, "{text}");
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(doc["ok"], false, "{doc}");
+    assert_eq!(doc["base_ref"], "HEAD", "{doc}");
+    assert_eq!(doc["base"].as_str().unwrap().len(), 40, "{doc}");
+    assert!(text.contains("retirement was not proved"), "{text}");
+    let (schema, output) = sample.json(&["schema", "lint"]);
+    assert_eq!(code(&output), 0);
+    assert!(
+        jsonschema::validator_for(&schema["schema"])
+            .unwrap()
+            .is_valid(&doc)
+    );
+    let scan = fx.store().scan().expect("queue scan");
+    let run = scan.leases.first().expect("retained grant").lease.run();
+    assert!(fx.assert_retirement_pending(run) > 0);
+}
+
+#[test]
 fn a_working_tree_change_checks_only_its_file_under_the_lease() {
     let sample = fixture();
     let root = sample.dir.path();

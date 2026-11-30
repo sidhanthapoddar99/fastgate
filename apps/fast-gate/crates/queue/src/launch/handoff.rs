@@ -9,6 +9,8 @@ use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub(super) const PAYLOAD: &str = "--fastgate-payload";
@@ -16,8 +18,128 @@ pub(crate) const SPAWN_TIMEOUT: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(5);
 
 pub(super) fn spawn(cmd: Command, deadline: Option<Instant>) -> io::Result<Child> {
+    spawn_if(cmd, deadline, || true)
+}
+
+pub(super) fn spawn_if(
+    cmd: Command,
+    deadline: Option<Instant>,
+    permitted: impl FnOnce() -> bool + Send + 'static,
+) -> io::Result<Child> {
     let limit = Instant::now() + SPAWN_TIMEOUT;
-    client::spawn(cmd, deadline.map_or(limit, |end| end.min(limit)))
+    client::spawn_if(cmd, deadline.map_or(limit, |end| end.min(limit)), permitted)
+}
+
+/// A child that never received startup permission must exit before its slice is retired.
+pub(super) fn retire_unsubmitted(mut child: Child, deadline: Option<Instant>) -> io::Result<()> {
+    let limit = deadline.map_or(SPAWN_TIMEOUT, |end| {
+        SPAWN_TIMEOUT.min(end.saturating_duration_since(Instant::now()))
+    });
+    let pin = crate::machine::procs::pin(child.id()).map_err(io::Error::other)?;
+    client::signal_child(&child, rustix::process::Signal::KILL)?;
+    if crate::machine::procs::exited_within(&pin, limit).map_err(io::Error::other)? {
+        child.wait()?;
+        Ok(())
+    } else {
+        let _ = std::thread::Builder::new().spawn(move || child.wait());
+        Err(timeout())
+    }
+}
+
+/// An observed launch obtains its last permission from the process that catches the user's
+/// interrupt. The per-receipt socket has no authority over an enclosing lease.
+#[derive(Debug)]
+pub(super) struct Foreground {
+    pub(super) name: String,
+    listener: UnixListener,
+    asked: Arc<AtomicBool>,
+}
+
+impl Foreground {
+    pub(super) fn listen(ack: &std::path::Path, asked: Arc<AtomicBool>) -> io::Result<Self> {
+        let (_, nonce) = super::ack_name(ack)
+            .split_once('+')
+            .ok_or_else(|| io::Error::other("the receipt has no launch nonce"))?;
+        let name = format!("fastgate-start-{}-{nonce}", std::process::id());
+        let listener = UnixListener::bind_addr(&address(OsStr::new(&name))?)?;
+        listener.set_nonblocking(true)?;
+        Ok(Self {
+            name,
+            listener,
+            asked,
+        })
+    }
+
+    /// Returns true when the one launch decision has been delivered.
+    pub(super) fn answer(&self, launcher: u32) -> io::Result<bool> {
+        let mut stream = match self.listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        verify_peer(&stream, launcher)?;
+        stream.set_write_timeout(Some(SPAWN_TIMEOUT))?;
+        stream.write_all(if self.asked.load(Ordering::Relaxed) {
+            b"n"
+        } else {
+            b"y"
+        })?;
+        Ok(true)
+    }
+
+    /// Wake on either the launcher's exit or its request for permission.
+    pub(super) fn exited_within(
+        &self,
+        pidfd: &rustix::fd::OwnedFd,
+        wait: Duration,
+    ) -> io::Result<bool> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let mut fds = [
+            PollFd::new(pidfd, PollFlags::IN),
+            PollFd::new(&self.listener, PollFlags::IN),
+        ];
+        let timeout = Timespec::try_from(wait).map_err(io::Error::other)?;
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(_) => Ok(!fds[0].revents().is_empty()),
+            Err(rustix::io::Errno::INTR) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+pub(super) const FOREGROUND: &str = "--fastgate-foreground";
+
+pub(super) fn foreground_permits(name: &str, deadline: Option<Instant>) -> io::Result<bool> {
+    let starter = name
+        .strip_prefix("fastgate-start-")
+        .and_then(|suffix| suffix.split_once('-'))
+        .and_then(|(pid, _)| pid.parse().ok())
+        .ok_or_else(|| io::Error::other("the foreground starter identity is invalid"))?;
+    let limit = deadline.map_or(SPAWN_TIMEOUT, |end| {
+        SPAWN_TIMEOUT.min(end.saturating_duration_since(Instant::now()))
+    });
+    if limit.is_zero() {
+        return Err(timeout());
+    }
+    let mut stream = UnixStream::connect_addr(&address(OsStr::new(name))?)?;
+    verify_peer(&stream, starter)?;
+    stream.set_read_timeout(Some(limit))?;
+    let mut reply = [0];
+    stream.read_exact(&mut reply)?;
+    match reply {
+        [b'y'] => Ok(true),
+        [b'n'] => Ok(false),
+        _ => Err(io::Error::other("invalid foreground authorization")),
+    }
+}
+
+fn verify_peer(stream: &UnixStream, expected: u32) -> io::Result<()> {
+    let peer = rustix::net::sockopt::socket_peercred(stream)?;
+    if peer.pid.as_raw_nonzero().get() as u32 != expected || peer.uid != rustix::process::geteuid()
+    {
+        return Err(io::Error::other("unexpected peer on the launch handoff"));
+    }
+    Ok(())
 }
 
 pub(super) struct Handoff {
@@ -58,12 +180,7 @@ impl Handoff {
                 Err(e) => return Err(e),
             }
         };
-        let peer = rustix::net::sockopt::socket_peercred(&stream)?;
-        if peer.pid.as_raw_nonzero().get() as u32 != expected
-            || peer.uid != rustix::process::geteuid()
-        {
-            return Err(io::Error::other("unexpected peer on the launch handoff"));
-        }
+        verify_peer(&stream, expected)?;
         stream.set_read_timeout(Some(SPAWN_TIMEOUT))?;
         stream.set_write_timeout(Some(SPAWN_TIMEOUT))?;
         Ok(Pending(stream))
@@ -122,6 +239,29 @@ fn timeout() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foreground_refuses_the_gate_after_its_own_interrupt() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let nonce = format!("t+approval-{}", std::process::id());
+        let approval =
+            Foreground::listen(std::path::Path::new(&nonce), flag.clone()).expect("listen");
+        let addr = approval.name.clone();
+        let worker = std::thread::spawn(move || foreground_permits(&addr, None));
+        flag.store(true, Ordering::Relaxed);
+        let deadline = Instant::now() + SPAWN_TIMEOUT;
+        while !approval
+            .answer(std::process::id())
+            .expect("reply to launch gate")
+        {
+            assert!(
+                Instant::now() < deadline,
+                "launcher did not ask for permission"
+            );
+            std::thread::sleep(POLL);
+        }
+        assert!(!worker.join().unwrap().expect("valid refusal"));
+    }
 
     #[test]
     fn a_revoked_pending_handoff_cannot_execute_late() {
