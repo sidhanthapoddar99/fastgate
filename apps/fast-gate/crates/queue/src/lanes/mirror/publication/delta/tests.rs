@@ -1,11 +1,8 @@
 use super::*;
 use crate::lanes::mirror::tests::fixture;
-use crate::lanes::{
-    CargoAnchor, CargoOutputRoot, CargoOutputRoots, RootIdentity, Snapshot, Source, SourceIntent,
-};
-use std::ffi::OsStr;
+use crate::lanes::{CargoAnchor, ManagedCargo, RetiredCargo, Snapshot, Source, SourceIntent};
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, FileTimes};
-use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 
 const CAP: NonZeroU64 = NonZeroU64::new(64).unwrap();
@@ -53,27 +50,24 @@ fn retained_cargo_anchors_fence_delta_and_full_capture() {
     pins.start_publication(&a, &owner, &plan).unwrap();
     pins.bind_publication(&a, &owner, &intent, &plan, mirror.root_identity())
         .unwrap();
+    let target = timed_output(temp.path(), "target", now - Duration::from_secs(7));
+    let build_start = now - Duration::from_secs(3);
+    let build = timed_output(temp.path(), "build", build_start);
+    let managed = |build, profile| {
+        ManagedCargo::from_argv(cargo_arguments(&target, build, profile), temp.path().into())
+    };
+    assert!(managed(None, "test").is_err());
+    let exact = managed(Some(&build), "test").unwrap();
+    pins.record_cargo(RetiredCargo::fixture(&a, &owner, &exact))
+        .unwrap();
     pins.publish(&a, &owner, []).unwrap();
     pins.retire_publication(&a, &intent, mirror.root_identity())
         .unwrap();
     pins.finish_publication(&a, &intent, mirror.root_identity())
         .unwrap();
 
-    let target = timed_output(temp.path(), "target", now - Duration::from_secs(7));
-    let build_start = now - Duration::from_secs(3);
-    let build = timed_output(temp.path(), "build", build_start);
-    let output = || CargoOutputRoots::Split {
-        target: output_root(&target),
-        build: output_root(&build),
-    };
     let deadline = Instant::now() + Duration::from_secs(5);
-    let anchor = CargoAnchor::capture(&pins, &a, output(), deadline).unwrap();
-    assert!(anchor.verify_outputs(&output()).is_ok());
-    assert!(
-        anchor
-            .verify_outputs(&CargoOutputRoots::Together(output_root(&target)))
-            .is_err()
-    );
+    let anchor = check_placement(&pins, &a, deadline, temp.path(), (&target, &build), &exact);
     owner.seq += 1;
     let b = pins.begin_warm_write(owner.clone(), anchor).unwrap();
 
@@ -115,9 +109,35 @@ fn retained_cargo_anchors_fence_delta_and_full_capture() {
 
     pins.discard_writer(&b, &owner).unwrap();
     assert_eq!(
-        CargoAnchor::capture(&pins, &b, output(), deadline).err(),
+        CargoAnchor::capture(&pins, &b, deadline).err(),
         Some(Errno::BUSY)
     );
+}
+
+fn check_placement(
+    pins: &LanePins,
+    generation: &Generation,
+    deadline: Instant,
+    parent: &Path,
+    (target, build): (&Path, &Path),
+    exact: &ManagedCargo,
+) -> CargoAnchor {
+    let anchor = CargoAnchor::capture(pins, generation, deadline).unwrap();
+    assert!(anchor.verify_outputs(exact).is_ok());
+    for (build, profile) in [(target, "test"), (build, "release")] {
+        let other =
+            ManagedCargo::from_argv(cargo_arguments(target, Some(build), profile), parent.into())
+                .unwrap();
+        assert!(anchor.verify_outputs(&other).is_err());
+    }
+    let moved = parent.join("original-build");
+    fs::rename(build, &moved).unwrap();
+    fs::create_dir(build).unwrap();
+    assert!(CargoAnchor::capture(pins, generation, deadline).is_err());
+    assert!(anchor.verify_outputs(exact).is_err());
+    fs::remove_dir(build).unwrap();
+    fs::rename(&moved, build).unwrap();
+    anchor
 }
 
 fn set_stamp(path: &Path, stamp: SystemTime) {
@@ -127,21 +147,32 @@ fn set_stamp(path: &Path, stamp: SystemTime) {
         .unwrap();
 }
 
-fn timed_output(parent: &Path, name: &str, stamp: SystemTime) -> File {
+fn timed_output(parent: &Path, name: &str, stamp: SystemTime) -> PathBuf {
     let output = parent.join(name);
     let unit = output.join("debug/.fingerprint/fixture-unit");
     fs::create_dir_all(&unit).unwrap();
     let invoked = unit.join("invoked.timestamp");
     File::create(&invoked).unwrap();
     set_stamp(&invoked, stamp);
-    File::open(output).unwrap()
+    output
 }
 
-fn output_root(dir: &File) -> CargoOutputRoot<'_> {
-    CargoOutputRoot {
-        dir: dir.as_fd(),
-        identity: RootIdentity::read(dir).unwrap(),
+fn cargo_arguments(target: &Path, build: Option<&Path>, profile: &str) -> Vec<OsString> {
+    let mut argv = vec![
+        "/managed/bin/cargo".into(),
+        "test".into(),
+        "--target-dir".into(),
+        target.into(),
+        "--profile".into(),
+        profile.into(),
+    ];
+    if let Some(build) = build {
+        argv.extend([
+            "--config".into(),
+            format!("build.build-dir={:?}", build.to_str().unwrap()).into(),
+        ]);
     }
+    argv
 }
 
 #[test]

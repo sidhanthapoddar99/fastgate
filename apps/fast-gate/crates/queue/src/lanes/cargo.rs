@@ -1,6 +1,6 @@
 use super::fs::{self, RootIdentity, directory, entry};
 use super::{Generation, LanePins};
-use rustix::fd::BorrowedFd;
+use rustix::fd::{AsFd, BorrowedFd};
 use rustix::fs::{Dir, FileType};
 use rustix::io::{Errno, Result};
 use std::ffi::OsStr;
@@ -8,20 +8,11 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// One prepared output backing and the identity the coordinator recorded for it.
-pub struct CargoOutputRoot<'a> {
-    pub dir: BorrowedFd<'a>,
-    pub identity: RootIdentity,
-}
-
-/// Exact output placement of the retired Cargo route, including its intermediates.
-pub enum CargoOutputRoots<'a> {
-    Together(CargoOutputRoot<'a>),
-    Split {
-        target: CargoOutputRoot<'a>,
-        build: CargoOutputRoot<'a>,
-    },
-}
+mod execution;
+mod route;
+pub use execution::{RetiredCargo, StartedCargo};
+pub use route::ManagedCargo;
+use route::OutputRoute;
 
 /// An upper mtime bound from a verified idle output tree. Capture under exclusive ownership,
 /// outside account admission. Launch must still verify the same output identities.
@@ -29,83 +20,47 @@ pub struct CargoAnchor {
     pub(super) generation: Generation,
     pub(super) manifest: [u8; 32],
     pub(super) newest: SystemTime,
-    roots: [Option<RootIdentity>; 2],
+    route: OutputRoute,
+    roots: [RootIdentity; 2],
 }
 
 impl CargoAnchor {
-    pub fn capture(
-        pins: &LanePins,
-        generation: &Generation,
-        outputs: CargoOutputRoots<'_>,
-        deadline: Instant,
-    ) -> Result<Self> {
+    pub fn capture(pins: &LanePins, generation: &Generation, deadline: Instant) -> Result<Self> {
         let manifest = pins.retired_source_manifest(generation)?;
-        let roots = outputs.identities();
-        let newest = match outputs {
-            CargoOutputRoots::Together(root) => scan(root, deadline)?,
-            CargoOutputRoots::Split { target, build } => {
-                if target.identity == build.identity {
-                    return Err(Errno::INVAL);
-                }
-                scan(target, deadline)?.max(scan(build, deadline)?)
-            }
+        let cargo = pins.retired_cargo(generation)?;
+        let [(target, first), (build, second)] = cargo.0.route.open()?;
+        if cargo.0.roots != [first, second] {
+            return Err(Errno::STALE);
+        }
+        let newest = newest_mtime(target.as_fd(), deadline, 128)?;
+        let newest = if first == second {
+            newest
+        } else {
+            newest.max(newest_mtime(build.as_fd(), deadline, 128)?)
         };
         Ok(Self {
             generation: generation.clone(),
             manifest,
             newest,
-            roots,
+            route: cargo.0.route.clone(),
+            roots: cargo.0.roots,
         })
     }
 
-    pub fn verify_outputs(&self, outputs: &CargoOutputRoots<'_>) -> Result<()> {
-        outputs.verify()?;
-        if outputs.identities() != self.roots {
+    pub fn verify_outputs(&self, launch: &ManagedCargo) -> Result<()> {
+        let roots = launch.route.open()?.map(|(_, identity)| identity);
+        self.verify_route(&launch.route, roots)
+    }
+
+    fn verify_route(&self, route: &OutputRoute, roots: [RootIdentity; 2]) -> Result<()> {
+        if route != &self.route || roots != self.roots {
             return Err(Errno::STALE);
         }
         Ok(())
     }
-}
-
-impl CargoOutputRoots<'_> {
-    fn identities(&self) -> [Option<RootIdentity>; 2] {
-        match self {
-            Self::Together(root) => [Some(root.identity), None],
-            Self::Split { target, build } => [Some(target.identity), Some(build.identity)],
-        }
-    }
-
-    fn verify(&self) -> Result<()> {
-        match self {
-            Self::Together(root) => root.verify(),
-            Self::Split { target, build } => {
-                target.verify()?;
-                build.verify()
-            }
-        }
-    }
-}
-
-impl CargoOutputRoot<'_> {
-    fn verify(&self) -> Result<()> {
-        if fs::RootIdentity::read(self.dir)? != self.identity
-            || FileType::from_raw_mode(rustix::fs::fstat(self.dir)?.st_mode) != FileType::Directory
-        {
-            return Err(Errno::STALE);
-        }
-        Ok(())
-    }
-}
-
-fn scan(root: CargoOutputRoot<'_>, deadline: Instant) -> Result<SystemTime> {
-    root.verify()?;
-    // Bound traversal depth and finish before the grant's preparation deadline. The owner
-    // keeps the root immutable while the fence is observed and until a new writer is pinned.
-    newest_mtime(root.dir, deadline, 128)
 }
 
 fn newest_mtime(dir: BorrowedFd<'_>, deadline: Instant, depth: u8) -> Result<SystemTime> {
-    use rustix::fd::AsFd;
     if depth == 0 || Instant::now() >= deadline {
         return Err(Errno::TIMEDOUT);
     }

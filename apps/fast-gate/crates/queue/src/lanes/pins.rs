@@ -1,4 +1,4 @@
-use super::{CargoAnchor, LaneId, MountIntent, RootIdentity};
+use super::{CargoAnchor, LaneId, MountIntent, RetiredCargo, RootIdentity};
 use crate::model::{Registration, RunId};
 use rustix::io::Errno;
 use std::collections::BTreeMap;
@@ -73,6 +73,7 @@ pub struct LanePins {
     source: Option<Binding>,
     stage: Option<RootIdentity>,
     warm: Option<CargoAnchor>,
+    cargo: Option<RetiredCargo>,
 }
 
 impl LanePins {
@@ -88,6 +89,7 @@ impl LanePins {
             source: None,
             stage: None,
             warm: None,
+            cargo: None,
         }
     }
 
@@ -110,6 +112,7 @@ impl LanePins {
         self.state = State::Writing(writer);
         self.source = None;
         self.warm = None;
+        self.cargo = None;
         Ok(self.generation.clone())
     }
 
@@ -150,6 +153,26 @@ impl LanePins {
     pub fn cargo_reuse(&self, generation: &Generation) -> Result<Option<&CargoAnchor>, PinError> {
         self.check_generation(generation)?;
         Ok(self.warm.as_ref())
+    }
+
+    /// Bind the managed producer's exact outcome before transferring its clean outputs.
+    pub fn record_cargo(&mut self, receipt: RetiredCargo) -> Result<(), PinError> {
+        self.check_writer(receipt.generation(), receipt.owner())?;
+        if self.cargo.is_some() {
+            return Err(PinError::Busy);
+        }
+        self.cargo = Some(receipt);
+        Ok(())
+    }
+
+    pub(super) fn retired_cargo(
+        &self,
+        generation: &Generation,
+    ) -> rustix::io::Result<&RetiredCargo> {
+        self.cargo
+            .as_ref()
+            .filter(|cargo| cargo.generation() == generation)
+            .ok_or(Errno::STALE)
     }
 
     pub(super) fn available_stage(
@@ -437,6 +460,7 @@ impl LanePins {
         self.state = State::Vacant;
         self.source = None;
         self.warm = None;
+        self.cargo = None;
         Ok(())
     }
 

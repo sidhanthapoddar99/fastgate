@@ -5,7 +5,7 @@ mod fs;
 mod mirror;
 mod pins;
 
-pub use cargo::{CargoAnchor, CargoOutputRoot, CargoOutputRoots};
+pub use cargo::{CargoAnchor, ManagedCargo, RetiredCargo, StartedCargo};
 pub use fs::RootIdentity;
 pub use mirror::{
     CacheSourceUse, CachedSource, EnteredSource, Mirror, MirrorManifest, MountIntent,
