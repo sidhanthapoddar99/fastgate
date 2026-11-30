@@ -40,6 +40,15 @@
         "ignore-untracked": []
       }
     },
+    "audit": {
+      "$ref": "#/$defs/Audit",
+      "description": "Settings for auditing a target's observed inputs.",
+      "default": {
+        "max-age-seconds": 604800,
+        "external": {},
+        "derived": {}
+      }
+    },
     "external": {
       "type": "object",
       "additionalProperties": {
@@ -138,6 +147,57 @@
             "type": "string"
           },
           "description": "Globs of untracked paths that never count as changed, such as installer output.",
+          "default": []
+        }
+      }
+    },
+    "Audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max-age-seconds": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "How many seconds an audit can seed a candidate input inventory.",
+          "default": 604800
+        },
+        "external": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/External"
+          },
+          "description": "External roots that a provider can identify and whose observed paths are keyed separately.",
+          "default": {}
+        },
+        "derived": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Project-relative roots produced by one of the project's named steps.",
+          "default": {}
+        }
+      }
+    },
+    "External": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "The absolute root containing the provider's files."
+        },
+        "identity-file": {
+          "type": "string",
+          "description": "A regular file under the root that identifies the installed provider."
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Absolute aliases, each resolving beneath the identified root.",
           "default": []
         }
       }
@@ -259,6 +319,13 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "audit": {
+          "$ref": "#/$defs/TargetAudit",
+          "description": "Settings for capturing and checking this target's observed inputs.",
+          "default": {
+            "strict": false
+          }
+        },
         "rung": {
           "$ref": "#/$defs/Rung",
           "description": "The gate rung this target belongs to.",
@@ -455,6 +522,25 @@
         }
       },
       "description": "One check fast-gate can run."
+    },
+    "TargetAudit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strict": {
+          "type": "boolean",
+          "description": "Fail check on an undeclared read or a missing, incomplete or stale audit for this target.",
+          "default": false
+        },
+        "environment": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "description": "If set, inherit exactly these variables for a recorded command. An empty list inherits none."
+        }
+      }
     },
     "Rung": {
       "type": "string",

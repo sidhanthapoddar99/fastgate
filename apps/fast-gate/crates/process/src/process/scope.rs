@@ -229,6 +229,34 @@ pub fn start_prefix(
     start_prefix_with(slice, marker, names, false, &[])
 }
 
+/// Starts a producer with only the explicitly carried variables exported.
+pub fn start_isolated_prefix(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+) -> Result<Vec<String>, String> {
+    start_prefix_with(slice, marker, names, true, &[])
+}
+
+/// Starts a recorded producer with a checked descriptor table and empty standard input.
+pub fn start_recorded_prefix(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+    isolated: bool,
+) -> Result<Vec<String>, String> {
+    start_with_environment(
+        slice,
+        marker,
+        names,
+        Environment {
+            isolated,
+            removed: &[],
+            recorded: true,
+        },
+    )
+}
+
 pub(super) fn start_prefix_with(
     slice: Option<&Slice>,
     marker: &Path,
@@ -236,7 +264,24 @@ pub(super) fn start_prefix_with(
     isolated: bool,
     removed: &[&str],
 ) -> Result<Vec<String>, String> {
-    let environment = Environment { isolated, removed };
+    start_with_environment(
+        slice,
+        marker,
+        names,
+        Environment {
+            isolated,
+            removed,
+            recorded: false,
+        },
+    )
+}
+
+fn start_with_environment(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+    environment: Environment<'_>,
+) -> Result<Vec<String>, String> {
     match slice {
         Some(slice) => slice.prefix_with(marker, names, environment, true),
         None => Ok(vec![

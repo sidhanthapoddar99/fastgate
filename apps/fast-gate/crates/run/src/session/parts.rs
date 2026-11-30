@@ -173,7 +173,10 @@ fn collect(
                     name,
                     run,
                     filter,
-                    part: Some((name, offset)),
+                    part: Some(target::Part {
+                        parent: parent.name,
+                        index: offset,
+                    }),
                     ..*parent
                 };
                 one(req, &part, parent.run, watch, done, progress, phase)
@@ -239,6 +242,7 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         peak_scope: "none",
         log: PathBuf::new(),
         parts: Vec::new(),
+        observations: Vec::new(),
     };
     let exit = merge_parts(&mut combined, records);
     combined.status = match exit {
@@ -262,6 +266,7 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
     for record in records {
         let part = match record {
             Part::Observed(mut leaf) => {
+                combined.observations.append(&mut leaf.observations);
                 if !combined.filter_missed {
                     spare_filter_miss(&mut leaf);
                 }

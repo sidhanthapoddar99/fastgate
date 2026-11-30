@@ -234,6 +234,22 @@ nextest refuses experimental features from a tool config.",
     next: Some("fast-gate check"),
 };
 
+pub const UNDECLARED_INPUT: Code = Code {
+    id: "FG6014",
+    exit: ExitClass::Failed,
+    title: "a target read an undeclared input",
+    explain: "The input recorder saw a path the target's selected inventory does not cover. Track the file and declare which targets read it, or declare the step that produced it.",
+    next: Some("fast-gate check"),
+};
+
+pub const AUDIT_INCOMPLETE: Code = Code {
+    id: "FG6050",
+    exit: ExitClass::CouldNotRun,
+    title: "a target's observed-input audit could not be verified",
+    explain: "Only a complete, recent audit under the current rules can supply an input inventory. Run the target under the input recorder and correct the findings it reports.",
+    next: Some("fast-gate audit --help"),
+};
+
 pub const ALL: &[&Code] = &[
     &UNKNOWN_STEP,
     &FOREIGN_KEY,

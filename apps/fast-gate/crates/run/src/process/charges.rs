@@ -10,6 +10,7 @@ pub(super) struct Charges {
     started: bool,
     pending: bool,
     complete: bool,
+    cgroup_only: bool,
 }
 
 impl Charges {
@@ -21,7 +22,12 @@ impl Charges {
             started: false,
             pending: false,
             complete: true,
+            cgroup_only: false,
         }
+    }
+
+    pub(super) fn require_cgroup(&mut self) {
+        self.cgroup_only = true;
     }
 
     pub(super) fn starting(&mut self, slice: Option<&Path>) {
@@ -60,6 +66,11 @@ impl Charges {
                 source: "io.stat",
             });
         }
+        if self.cgroup_only {
+            return Err(
+                "an input audit can reap helper processes outside the waited-child accounting window",
+            );
+        }
         Ok(Usage {
             bytes: self.waited.bytes()?,
             source: "getrusage",
@@ -75,6 +86,20 @@ fn read(slice: &Path) -> Option<Reading> {
 mod tests {
     use super::*;
     use std::fs::write;
+
+    #[test]
+    fn auditing_requires_cgroup_evidence_to_attribute_writes() {
+        let mut charges = Charges::new();
+        charges.require_cgroup();
+        charges.starting(None);
+        charges.retired(None, true);
+        assert!(
+            charges
+                .usage()
+                .expect_err("no measured scope")
+                .contains("input audit")
+        );
+    }
 
     #[test]
     fn a_complete_slice_delta_wins_and_a_partial_tree_is_unknown() {

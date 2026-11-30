@@ -33,6 +33,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "project" => check_fields::<ProjectSection>(node, name, &sink),
             "defaults" => defaults(node, &sink, &mut faults),
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
+            "audit" => check_fields::<crate::keys::audit::Audit>(node, name, &sink),
             "external" => each_entry::<ExternalDef>(node, name, &sink),
             "share" => {
                 check_fields::<ShareSection>(node, name, &sink);

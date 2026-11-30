@@ -1,0 +1,221 @@
+//! Sends strace output through a private anonymous pipe and keeps only parsed observations.
+
+mod bounded;
+mod classification;
+mod version;
+
+use crate::{Evidence, Policy, Presence, RunIdentity, Unkeyable, probe, trace};
+use classification::Classifier;
+use std::{
+    collections::BTreeMap,
+    io,
+    os::fd::{AsRawFd, OwnedFd},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+const FINALIZATION_BUDGET: Duration = Duration::from_secs(2);
+const STRACE: &str = "/usr/bin/strace";
+const SYSCALLS: &str = concat!(
+    "%file,%process,mmap,mmap2,getdents,getdents64,pipe,pipe2,read,readv,pread64,preadv,preadv2,",
+    "%network,%ipc,mq_open,mq_unlink,mq_timedsend,mq_timedreceive,mq_notify,mq_getsetattr,",
+    "sendfile,splice,copy_file_range,io_uring_setup,io_uring_enter,io_uring_register,",
+    "open_by_handle_at,pidfd_getfd,unshare,setns,seccomp,prctl,fstat,ioctl,",
+    "ptrace,process_vm_readv,process_vm_writev,fanotify_init,inotify_add_watch,io_setup,io_submit,bpf"
+);
+
+pub struct Recorder {
+    classifier: Classifier,
+    evidence: Evidence,
+    started: usize,
+    finished: usize,
+    scratch: Option<PathBuf>,
+    working_dir: Option<PathBuf>,
+}
+
+impl Recorder {
+    pub fn new(policy: Policy, identity: RunIdentity) -> Self {
+        Self {
+            classifier: Classifier::new(policy),
+            started: 0,
+            finished: 0,
+            scratch: None,
+            working_dir: None,
+            evidence: Evidence::new(identity),
+        }
+    }
+
+    pub fn scratch(&mut self, root: PathBuf) {
+        self.scratch = Some(root);
+    }
+
+    pub fn working_dir(&mut self, cwd: PathBuf) {
+        self.working_dir = Some(cwd);
+    }
+
+    pub fn cargo_workspace(&mut self, root: PathBuf) {
+        self.classifier.cargo_workspace = Some(root);
+    }
+
+    pub fn refuse(&mut self, reason: Unkeyable) {
+        self.evidence.unkeyable.insert(reason);
+    }
+
+    pub fn environment(&mut self, names: impl IntoIterator<Item = String>) {
+        self.evidence.record_environment(names);
+    }
+
+    /// A missing tracer can leave the normal workload runnable, but the result cannot get a key.
+    pub fn begin(&mut self, deadline: Option<Instant>) -> io::Result<Option<Trace>> {
+        if self
+            .evidence
+            .unkeyable
+            .contains(&Unkeyable::FinalizationTimedOut)
+        {
+            return Ok(None);
+        }
+        match version::supported(STRACE, probe::deadline(deadline)) {
+            Ok(true) => {}
+            Err(why) if why.kind() == io::ErrorKind::TimedOut => {
+                self.refuse(Unkeyable::AuditProbeTimedOut);
+                return Err(why);
+            }
+            _ => {
+                self.refuse(Unkeyable::TracerUnavailable);
+                return Ok(None);
+            }
+        }
+        let cwd = self
+            .working_dir
+            .as_ref()
+            .unwrap_or(&self.classifier.policy.root);
+        match Trace::start(cwd.clone(), self.scratch.clone()) {
+            Ok(trace) => {
+                self.started += 1;
+                Ok(Some(trace))
+            }
+            Err(_) => {
+                self.refuse(Unkeyable::IncompleteTrace);
+                Ok(None)
+            }
+        }
+    }
+
+    /// Called with the exit of the strace producer after its command and all output drained.
+    pub fn ended(&mut self, trace: Trace, exit: Option<i32>, killed: bool) {
+        let until = Instant::now() + FINALIZATION_BUDGET;
+        let parsed = match trace.finish(until) {
+            Ok(parsed) => parsed,
+            Err(why) => {
+                self.finalization_failed(why);
+                return;
+            }
+        };
+        if killed || !parsed.matches_exit(exit) {
+            self.refuse(Unkeyable::IncompleteTrace);
+        }
+        self.finished += 1;
+        self.evidence.unkeyable.extend(parsed.faults);
+        let classifier = self.classifier.clone();
+        let evidence = Evidence::new(self.evidence.identity.clone());
+        self.collect(until, move || {
+            classifier.run(evidence, parsed.accesses, until)
+        });
+    }
+
+    fn collect(
+        &mut self,
+        until: Instant,
+        work: impl FnOnce() -> io::Result<(Classifier, Evidence)> + Send + 'static,
+    ) {
+        let result = bounded::spawn("fast-gate trace inventory", work)
+            .and_then(|worker| bounded::wait(&worker, until))
+            .and_then(|classified| classified);
+        match result {
+            Ok((classifier, mut evidence)) => {
+                self.classifier = classifier;
+                self.evidence.inputs.append(&mut evidence.inputs);
+                self.evidence.unkeyable.append(&mut evidence.unkeyable);
+                self.evidence.environment.append(&mut evidence.environment);
+                self.evidence.reads_git |= evidence.reads_git;
+            }
+            Err(why) => self.finalization_failed(why),
+        }
+    }
+
+    fn finalization_failed(&mut self, why: io::Error) {
+        self.refuse(if why.kind() == io::ErrorKind::TimedOut {
+            Unkeyable::FinalizationTimedOut
+        } else {
+            Unkeyable::IncompleteTrace
+        });
+    }
+
+    pub fn finish(mut self) -> Evidence {
+        if self.finished != self.started || self.finished == 0 && self.evidence.unkeyable.is_empty()
+        {
+            self.refuse(Unkeyable::IncompleteTrace);
+        }
+        if contradictory_presence(&self.evidence) {
+            self.refuse(Unkeyable::ContradictoryPresence);
+        }
+        self.evidence
+    }
+}
+
+fn contradictory_presence(evidence: &Evidence) -> bool {
+    let mut known = BTreeMap::new();
+    evidence.inputs.iter().any(|input| {
+        input.presence != Presence::Unknown
+            && known
+                .insert((&input.source, &input.path), input.presence)
+                .is_some_and(|before| before != input.presence)
+    })
+}
+
+pub struct Trace {
+    writer: OwnedFd,
+    reader: bounded::TraceReader,
+}
+
+impl Trace {
+    fn start(root: PathBuf, scratch: Option<PathBuf>) -> io::Result<Self> {
+        let (writer, reader) = bounded::TraceReader::start(root, scratch)?;
+        Ok(Self { writer, reader })
+    }
+
+    pub fn prefix(&self) -> Vec<String> {
+        let output = format!(
+            "/proc/{}/fd/{}",
+            std::process::id(),
+            self.writer.as_raw_fd()
+        );
+        [
+            STRACE,
+            "-f",
+            "--seccomp-bpf",
+            "--kill-on-exit",
+            "-q",
+            "-s",
+            "0",
+            "-yy",
+            "-e",
+            &format!("trace={SYSCALLS}"),
+            "-o",
+            &output,
+            "--",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+    }
+
+    fn finish(self, until: Instant) -> io::Result<trace::Parsed> {
+        let Self { writer, reader } = self;
+        drop(writer);
+        reader.finish(until)
+    }
+}
+
+#[cfg(test)]
+mod tests;

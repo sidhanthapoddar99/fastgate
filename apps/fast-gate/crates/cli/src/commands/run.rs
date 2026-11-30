@@ -83,7 +83,7 @@ pub const SPEC: Spec = Spec {
 };
 
 /// The config's variables and the guard's.
-const RUN_VARS: &[EnvVar] = &[
+pub(super) const RUN_VARS: &[EnvVar] = &[
     HOME_VAR,
     CONFIG_VAR,
     CONFIG_DIR_VAR,
@@ -156,6 +156,14 @@ fn case_args() -> Vec<Arg> {
 }
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    execute(ctx, m, false)
+}
+
+pub(super) fn audit(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    execute(ctx, m, true)
+}
+
+fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let guard = Guard::from_env()?;
     let loaded = selection::load(m)?;
     let picked = runview::pick(&loaded, m)?;
@@ -170,8 +178,8 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         )
         .into());
     }
-    let filter = filter_of(m);
-    let quiet = m.get_flag("quiet");
+    let filter = if audit { None } else { filter_of(m) };
+    let quiet = audit || m.get_flag("quiet");
     let (home, project) = runview::home_and_project(&loaded)?;
     let nothing = runview::nothing_to_run(&picked);
     let mut run_id = new_run_id();
@@ -211,6 +219,11 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         None
     };
     let run_dir = run_dir(&home, &project, &run_id)?;
+    let (commit, clean_at_start) = if audit {
+        super::audit::source_at_start(&loaded.root)?
+    } else {
+        (head_of(&loaded.root), false)
+    };
     let mut diags = loaded.warnings.clone();
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
@@ -231,7 +244,9 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
                 run_dir: &run_dir,
                 scratch: &scratch,
                 machine,
-                fail_fast: !m.get_flag("no-fail-fast") && loaded.config.fail_fast,
+                fail_fast: !audit && !m.get_flag("no-fail-fast") && loaded.config.fail_fast,
+                audit,
+                commit: commit.as_deref(),
             };
             let mut progress = Progress::new(ctx.json, quiet);
             targets(
@@ -256,6 +271,19 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             .iter()
             .flat_map(|t| t.diagnostics.iter().cloned()),
     );
+    if audit {
+        let exit = worst(&report);
+        return Ok(super::audit::finish(
+            &loaded,
+            &home,
+            &project,
+            commit,
+            clean_at_start,
+            report,
+            exit,
+        )?
+        .diagnostics(diags));
+    }
     let shown = Shown {
         picked: &picked,
         report: &report,
@@ -304,6 +332,8 @@ struct Started<'a> {
     scratch: &'a fast_gate_run::folder::Scratch,
     machine: &'a machine::Reserved,
     fail_fast: bool,
+    audit: bool,
+    commit: Option<&'a str>,
 }
 
 /// Runs the picked targets and keeps the run in the store. The slow-first order only saves time,
@@ -327,7 +357,17 @@ fn targets(
             diags.push(warn(d));
             Default::default()
         });
-    let cache = if matches!(guard, Guard::Required)
+    let observations = match super::audit::observations(run.loaded, &picked.targets, run.audit) {
+        Ok(observations) => observations,
+        Err(d) if run.audit => return Err(d.into()),
+        Err(d) => {
+            diags.push(warn(d));
+            None
+        }
+    };
+    let cache = if run.audit {
+        Err("input audits use the configured Cargo output paths".to_owned())
+    } else if matches!(guard, Guard::Required)
         && targets_use_cargo(&run.loaded.root, &run.loaded.config, &picked.targets)
     {
         run.machine.build_cache(run.home.root())
@@ -340,6 +380,7 @@ fn targets(
         targets: &picked.targets,
         dir: run.run_dir,
         run_id: run.run_id,
+        observation: observations.as_ref(),
         filter,
         priorities: &priorities,
         machine: run.machine,
@@ -353,7 +394,6 @@ fn targets(
         guard,
         fail_fast: run.fail_fast,
     };
-    let commit = head_of(&run.loaded.root);
     let report = session::run(&req, &mut |e| progress.event(e))?;
     if report.exit() == 0
         && report
@@ -369,7 +409,7 @@ fn targets(
         ));
     }
 
-    let at = (run.loaded.root.as_path(), commit);
+    let at = (run.loaded.root.as_path(), run.commit.map(str::to_owned));
     if keys.is_some()
         && let Err(d) = record::record(run.home, run.project, at, run.run_id, &report)
     {

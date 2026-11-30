@@ -12,6 +12,7 @@ test-scratch = ["fast-gate-process/test-scratch"]
 [dependencies]
 fast-gate-config.workspace = true
 fast-gate-diag.workspace = true
+fast-gate-observe.workspace = true
 fast-gate-process.workspace = true
 libc.workspace = true
 nix.workspace = true

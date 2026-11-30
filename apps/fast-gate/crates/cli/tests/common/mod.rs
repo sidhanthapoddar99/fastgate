@@ -297,3 +297,29 @@ pub fn tidy(pid: i32) {
         .args(["-KILL", &pid.to_string()])
         .status();
 }
+
+/// Declare the host loader and system tools so audit examples can show a complete local run.
+pub fn audit_system_roots() -> String {
+    let aliases = ["/bin", "/lib", "/lib64"]
+        .into_iter()
+        .filter(|name| std::fs::canonicalize(name).is_ok_and(|p| p.starts_with("/usr")))
+        .collect::<Vec<_>>();
+    let mut config = format!(
+        r#"
+[audit.external.system]
+root = "/usr"
+identity-file = "bin/sh"
+aliases = {aliases:?}
+"#
+    );
+    if Path::new("/etc/ld.so.cache").is_file() {
+        config.push_str(
+            r#"
+[audit.external.loader]
+root = "/etc"
+identity-file = "ld.so.cache"
+"#,
+        );
+    }
+    config
+}

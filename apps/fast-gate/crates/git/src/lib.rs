@@ -226,6 +226,35 @@ impl Repo {
         Ok(paths)
     }
 
+    /// Verifies that the whole checkout still represents this commit. Callers can refuse
+    /// paths before Git compares working bytes, including paths tracked only at HEAD.
+    pub fn clean_at(
+        &self,
+        commit: &str,
+        allowed: impl Fn(&Path) -> bool,
+    ) -> fast_gate_diag::Result<bool> {
+        if !allowed(&self.top) || self.head()?.as_deref() != Some(commit) {
+            return Ok(false);
+        }
+        let tracked = self.git(&["ls-files", "-v", "-z"], &[])?;
+        let committed = self.git(&["ls-tree", "-r", "--name-only", "-z", commit], &[])?;
+        if !nul_paths(&tracked.stdout)?.iter().all(|entry| {
+            entry
+                .strip_prefix("H ")
+                .is_some_and(|path| allowed(Path::new(path)))
+        }) || !nul_paths(&committed.stdout)?
+            .iter()
+            .all(|path| allowed(Path::new(path)))
+        {
+            return Ok(false);
+        }
+        let changed = self.changed(commit, |_| false)?;
+        Ok(changed.base == commit
+            && changed.paths.is_empty()
+            && changed.outside.is_empty()
+            && self.head()?.as_deref() == Some(commit))
+    }
+
     /// The canonical Git directory shared by linked worktrees.
     pub fn common_dir(&self) -> fast_gate_diag::Result<PathBuf> {
         let common = self.git(
