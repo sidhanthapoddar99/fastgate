@@ -24,10 +24,19 @@ impl Store {
     }
 
     pub(crate) fn admission_until(&self, end: Instant) -> fast_gate_diag::Result<Admission> {
+        self.admission_until_checked(end, &|| Ok(()))
+    }
+
+    pub(crate) fn admission_until_checked(
+        &self,
+        end: Instant,
+        check: &dyn Fn() -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<Admission> {
         if let StoreKind::Jobs(ledger) = &self.kind {
-            return ledger.admission_until(end);
+            return ledger.admission_until_checked(end, check);
         }
-        let file = self.lock_file(end)?;
+        check()?;
+        let file = self.lock_file(end, check)?;
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let dir = rustix::fs::open(&self.root, flags, rustix::fs::Mode::empty())
             .map_err(|e| io(&self.root, "opened", &e.into()))?;
@@ -36,13 +45,17 @@ impl Store {
             let why = "it was moved or replaced since this fast-gate opened the queue";
             return Err(io(&self.root, "locked", &std::io::Error::other(why)));
         }
-        lock_until(&dir, &self.root, end)?;
+        lock_until(&dir, &self.root, end, check)?;
         Ok(Admission { file, dir })
     }
 
     /// The lock file, locked: the file that has the lock's name once it is held, so a waiter that
     /// locked a file since replaced takes the new one.
-    fn lock_file(&self, end: Instant) -> fast_gate_diag::Result<File> {
+    fn lock_file(
+        &self,
+        end: Instant,
+        check: &dyn Fn() -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<File> {
         let path = &self.lock;
         loop {
             let file = File::options()
@@ -56,7 +69,7 @@ impl Store {
             if !held.is_file() {
                 return Err(io(path, "opened", &std::io::ErrorKind::InvalidInput.into()));
             }
-            lock_until(&file, path, end)?;
+            lock_until(&file, path, end, check)?;
             // Gone or replaced since it was opened: take the file that has the name now. Any
             // other failure to look is an error, never a reason to try again forever.
             let named = match std::fs::symlink_metadata(path) {
@@ -71,14 +84,16 @@ impl Store {
     }
 }
 
-pub(in crate::store) fn lock_until(
+fn lock_until(
     fd: impl rustix::fd::AsFd,
     path: &Path,
     end: Instant,
+    check: &dyn Fn() -> fast_gate_diag::Result<()>,
 ) -> fast_gate_diag::Result<()> {
     use rustix::fs::FlockOperation::NonBlockingLockExclusive;
     use rustix::io::Errno;
     while Instant::now() < end {
+        check()?;
         match rustix::fs::flock(&fd, NonBlockingLockExclusive) {
             Ok(()) => return Ok(()),
             Err(Errno::WOULDBLOCK | Errno::INTR) => {

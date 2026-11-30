@@ -239,6 +239,26 @@ impl Queue {
         job: &Job,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<AdmittedJob> {
+        self.take_job(req, job, None, waiting)
+    }
+
+    pub fn admit_job_observed(
+        &self,
+        req: Request,
+        job: &Job,
+        interrupt: &crate::launch::Interrupt,
+        waiting: &mut dyn FnMut(&Verdict),
+    ) -> fast_gate_diag::Result<AdmittedJob> {
+        self.take_job(req, job, Some(interrupt), waiting)
+    }
+
+    fn take_job(
+        &self,
+        req: Request,
+        job: &Job,
+        interrupt: Option<&crate::launch::Interrupt>,
+        waiting: &mut dyn FnMut(&Verdict),
+    ) -> fast_gate_diag::Result<AdmittedJob> {
         check_ask(&req.ask)?;
         if &req.run != job.id() {
             return Err(job_admission(job, "the request names a different job"));
@@ -249,8 +269,17 @@ impl Queue {
         if self.enclosing()?.is_some() {
             return Err(job_admission(job, "it needs a verified child allocation"));
         }
-        self.take(req, None, WaitFor::Job { job, deadline }, waiting)
-            .map(AdmittedJob)
+        self.take(
+            req,
+            None,
+            WaitFor::Job {
+                job,
+                deadline,
+                interrupt,
+            },
+            waiting,
+        )
+        .map(AdmittedJob)
     }
 
     /// Waits in the queue for `req`'s own lease.
@@ -262,8 +291,8 @@ impl Queue {
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<Lease> {
         let started = Instant::now();
-        let wait = waiting_for.mode();
-        let deadline = wait.deadline();
+        waiting_for.check(&req.run)?;
+        let deadline = waiting_for.mode().deadline();
         let planned = match parent {
             Some(_) => None,
             None => crate::bounded_io::within(deadline, || self.choose_slice(&req.run))?,
@@ -278,7 +307,7 @@ impl Queue {
             crate::bounded_io::within(deadline, || policy.reclaim(&self.store, &disk_reader));
         }
         let run = own.run.clone();
-        let admission = wait.admission(&self.store, &run)?;
+        let admission = waiting_for.admission(&self.store, &run)?;
         self.store
             .check_job_wait(&admission, &run, &own.who.worktree, waiting_for.job())?;
         self.store.recover_memory(&admission)?;
@@ -296,7 +325,7 @@ impl Queue {
         let mut ticket = Some(own);
         loop {
             // Publish the ticket first, then probe without holding the account lock.
-            wait.check(&run)?;
+            waiting_for.check(&run)?;
             let disk = crate::bounded_io::within(deadline, || -> fast_gate_diag::Result<_> {
                 let outside = self.store.scan()?;
                 let own_disk = ticket.as_ref().and_then(|own| own.disk.as_ref());
@@ -307,9 +336,9 @@ impl Queue {
                 );
                 Ok((disk, !outside.retiring.is_empty()))
             });
-            wait.check(&run)?;
+            waiting_for.check(&run)?;
             let (disk, retiring) = disk?;
-            let a = wait.admission(&self.store, &run)?;
+            let a = waiting_for.admission(&self.store, &run)?;
             let step = crate::bounded_io::within(deadline, || {
                 self.step(&a, &mut ticket, &mut file, waiting_for, started, &disk)
             });
@@ -365,7 +394,7 @@ impl Queue {
             self.store.clear_cancel(&t.run)?;
             return Err(cancelled(&t.run));
         }
-        wait.check(&t.run)?;
+        waiting_for.check(&t.run)?;
         match plan.verdict(&t.run).cloned() {
             Some(Verdict::Granted { threads, memory }) => {
                 let t = ticket

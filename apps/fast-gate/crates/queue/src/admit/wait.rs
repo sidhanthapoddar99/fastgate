@@ -49,23 +49,17 @@ impl Wait {
         }
         Ok(())
     }
-
-    pub(super) fn admission(self, store: &Store, run: &RunId) -> fast_gate_diag::Result<Admission> {
-        self.check(run)?;
-        let locked = match self.deadline() {
-            Some(at) => store.admission_until(at),
-            None => store.admission(),
-        };
-        self.check(run)?;
-        locked
-    }
 }
 
 /// The same planner handles ordinary runs and jobs. A job carries its frozen wait identity.
 #[derive(Clone, Copy)]
 pub(super) enum WaitFor<'a> {
     Run(Wait),
-    Job { job: &'a Job, deadline: Instant },
+    Job {
+        job: &'a Job,
+        deadline: Instant,
+        interrupt: Option<&'a crate::launch::Interrupt>,
+    },
 }
 
 impl<'a> WaitFor<'a> {
@@ -74,6 +68,28 @@ impl<'a> WaitFor<'a> {
             Self::Run(wait) => wait,
             Self::Job { deadline, .. } => Wait::Until(deadline),
         }
+    }
+
+    pub(super) fn check(self, run: &RunId) -> fast_gate_diag::Result<()> {
+        if let Self::Job {
+            interrupt: Some(interrupt),
+            ..
+        } = self
+            && interrupt.requested()
+        {
+            return Err(super::cancelled(run));
+        }
+        self.mode().check(run)
+    }
+
+    pub(super) fn admission(self, store: &Store, run: &RunId) -> fast_gate_diag::Result<Admission> {
+        self.check(run)?;
+        let locked = match self.mode().deadline() {
+            Some(at) => store.admission_until_checked(at, &|| self.check(run)),
+            None => store.admission(),
+        };
+        self.check(run)?;
+        locked
     }
 
     pub(super) fn job(self) -> Option<&'a Job> {

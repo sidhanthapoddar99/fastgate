@@ -4,8 +4,8 @@ mod reports;
 
 use super::{Ctx, Ended, Failure, Home, Launch, Outcome, Picked, Queue, RunId, Work};
 use super::{fault, finish, output_fault, queue_fault, request, sample_peaks};
-use crate::frame::worker::Recipe;
 use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
+use crate::frame::{emit, worker::Recipe};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::jobs::invocation::Close;
 use fast_gate_queue::jobs::lifecycle::Verdict;
@@ -45,11 +45,15 @@ pub(super) fn dispatch(
     warnings: Vec<Diagnostic>,
     work: &Work<'_>,
 ) -> Result<Outcome, Failure> {
+    let interrupt = Interrupt::catch().map_err(output_fault)?;
     let ledger = queue.store.activate_jobs()?;
     let mut queue = queue.clone();
     queue.store = ledger.store()?;
     let checkout = super::project::checkout_root(work.loaded)?;
     let invocation = ledger.register_invocation(RunId::new(work.run_id)?, &checkout)?;
+    let _signal_fence = interrupt
+        .close_invocation_on_signal(ledger.clone(), invocation.clone())
+        .map_err(output_fault)?;
     let driver = Driver {
         recipe: Recipe::new(work.loaded, &queue.limits),
         ctx,
@@ -57,9 +61,27 @@ pub(super) fn dispatch(
         queue: &queue,
         ledger: &ledger,
         invocation: &invocation,
+        interrupt: &interrupt,
         work,
     };
-    match driver.run(warnings) {
+    let outcome = driver.run(warnings);
+    if interrupt.requested() {
+        let mut diagnostics = outcome.err().map(|failure| failure.0).unwrap_or_default();
+        if let Err(fault) = ledger.close_invocation(
+            &invocation,
+            Close::Stop("the coordinator was interrupted".into()),
+        ) {
+            diagnostics.push(*fault);
+        }
+        let _ = ledger.drain_invocation(&invocation);
+        return Ok(Outcome::supervised(emit::failed(
+            ctx.json,
+            "run",
+            &diagnostics,
+            130,
+        )));
+    }
+    match outcome {
         Ok(outcome) => {
             ledger.drain_invocation(&invocation)?;
             Ok(outcome)
@@ -82,6 +104,7 @@ struct Driver<'a, 'run> {
     queue: &'a Queue,
     ledger: &'a JobLedger,
     invocation: &'a Registration,
+    interrupt: &'a Interrupt,
     work: &'a Work<'run>,
 }
 
@@ -169,7 +192,6 @@ impl Driver<'_, '_> {
                 .map_err(output_fault)?;
         self.recipe.prepare_report(&report).map_err(output_fault)?;
         let writer = report.try_clone().map_err(output_fault)?;
-        let interrupt = Interrupt::catch().map_err(output_fault)?;
         self.ledger.register_job(
             run.clone(),
             self.invocation.clone(),
@@ -179,8 +201,12 @@ impl Driver<'_, '_> {
         let ready = self.ledger.ready_job(&run, self.invocation)?;
         let mut job = self
             .queue
-            .admit_job(request, &ready, &mut |_| {})
+            .admit_job_observed(request, &ready, self.interrupt, &mut |_| {})
             .map_err(queue_fault)?;
+        if self.interrupt.requested() {
+            job.finish_unstarted("the coordinator was interrupted".into())?;
+            return Err(Diagnostic::error(&code::CANCELLED, "the run was interrupted").into());
+        }
         plan.registration = job.grant().registration;
         let args = crate::frame::worker_args(&WorkerPlan::Target(plan)).map_err(output_fault)?;
         let start = job.launch(&input, &args, |cmd| {
@@ -196,7 +222,7 @@ impl Driver<'_, '_> {
             );
         };
         let mut peaks = [None];
-        let retired = job.retire_observed(*started, &interrupt, |slice| {
+        let retired = job.retire_observed(*started, self.interrupt, |slice| {
             sample_peaks(slice, &work, &mut peaks)
         })?;
         let receipt = retired.finished();
@@ -219,7 +245,7 @@ impl Driver<'_, '_> {
             run,
             report,
             retired,
-            interrupted: interrupt.requested(),
+            interrupted: self.interrupt.requested(),
             warnings,
             peak: peaks[0],
         })

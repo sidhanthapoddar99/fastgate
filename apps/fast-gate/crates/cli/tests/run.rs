@@ -782,3 +782,108 @@ command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(!root.join("ran-changed").exists());
 }
+
+#[test]
+fn interrupting_a_queued_leaf_stops_it_while_the_holder_stays() {
+    use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let s = Sample::new();
+    let root = s.dir.path();
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        r#"
+[share]
+cpu = "1"
+
+[target.t]
+runner = "command"
+command = ["touch", "leaf-ran"]
+timeout = "30s"
+"#,
+    )
+    .unwrap();
+    let live = s.runtime().join("fastgate/queue");
+    std::fs::create_dir_all(live.parent().unwrap()).unwrap();
+    let ledger = fast_gate_queue::Store::at(&live)
+        .unwrap()
+        .activate_jobs()
+        .unwrap();
+    let mut holder = s
+        .command()
+        .args([
+            "queue", "exec", "--threads", "1", "--memory", "256MiB", "--run", "holder", "--",
+            "sh", "-c",
+            "touch holder-ready; until test -e holder-go; do test -d \"$PWD\" || exit 88; sleep 0.01; done",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let holder_lease = ledger
+        .store()
+        .unwrap()
+        .lease_path(&fast_gate_queue::RunId::new("holder").unwrap());
+    while !holder_lease.exists() {
+        assert!(
+            holder.try_wait().unwrap().is_none(),
+            "holder exited before admission"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let admitted = Instant::now();
+    while !root.join("holder-ready").exists() {
+        assert!(
+            admitted.elapsed() < Duration::from_secs(20),
+            "holder payload"
+        );
+        assert!(holder.try_wait().unwrap().is_none(), "holder exited early");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut queued = s
+        .command()
+        .args(["run", "t", "--json"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let run = loop {
+        assert!(
+            queued.try_wait().unwrap().is_none(),
+            "the leaf never queued"
+        );
+        if let Some(entry) = s.queue_entries("tickets").next()
+            && let Some(id) = entry
+                .path()
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(str::to_owned)
+        {
+            break id;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let pidfd = pidfd_open(Pid::from_child(&queued), PidfdFlags::empty()).unwrap();
+    pidfd_send_signal(pidfd, Signal::INT).unwrap();
+    let sent = Instant::now();
+    while queued.try_wait().unwrap().is_none() && sent.elapsed() < Duration::from_secs(4) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let was_prompt = queued.try_wait().unwrap().is_some() && holder.try_wait().unwrap().is_none();
+    std::fs::write(root.join("holder-go"), "").unwrap();
+    assert!(holder.wait().unwrap().success());
+    let out = queued.wait_with_output().unwrap();
+    assert!(was_prompt, "interrupt was deferred until the holder left");
+    assert_eq!(code(&out), 130, "{}", stdout(&out));
+    assert!(!root.join("leaf-ran").exists());
+    let invocation: Value = serde_json::from_slice(
+        &std::fs::read(ledger.root().join(format!("invocation-{run}.json"))).unwrap(),
+    )
+    .unwrap();
+    let job: Value = serde_json::from_slice(
+        &std::fs::read(ledger.root().join(format!("job-{run}.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(invocation["phase"]["phase"], "drained");
+    assert_eq!(job["phase"]["detail"]["verdict"], "not-run");
+}

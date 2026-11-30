@@ -16,6 +16,7 @@
 mod ack;
 mod handoff;
 mod job;
+mod job_interrupt;
 mod launcher;
 mod supervise;
 pub(crate) mod temp;
@@ -25,6 +26,7 @@ mod watch;
 
 use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use job::RetiredJob;
+pub use job_interrupt::InvocationInterrupt;
 pub use launcher::launcher;
 use watch::StartWindow;
 pub(crate) use watch::start_block;
@@ -52,17 +54,19 @@ pub struct Interrupt {
     signals: Vec<signal_hook::SigId>,
 }
 
+const STOP_SIGNALS: [std::ffi::c_int; 3] = [
+    signal_hook::consts::SIGTERM,
+    signal_hook::consts::SIGINT,
+    signal_hook::consts::SIGHUP,
+];
+
 impl Interrupt {
     pub fn catch() -> std::io::Result<Self> {
         let mut flag = Self {
             asked: Default::default(),
             signals: Vec::new(),
         };
-        for signal in [
-            signal_hook::consts::SIGTERM,
-            signal_hook::consts::SIGINT,
-            signal_hook::consts::SIGHUP,
-        ] {
+        for signal in STOP_SIGNALS {
             let id = signal_hook::flag::register(signal, flag.asked.clone())?;
             flag.signals.push(id);
         }

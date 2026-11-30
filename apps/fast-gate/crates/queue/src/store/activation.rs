@@ -41,7 +41,15 @@ impl JobLedger {
     }
 
     pub(super) fn admission_until(&self, end: Instant) -> Result<Admission> {
-        let a = self.legacy.admission_until(end)?;
+        self.admission_until_checked(end, &|| Ok(()))
+    }
+
+    pub(super) fn admission_until_checked(
+        &self,
+        end: Instant,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Admission> {
+        let a = self.legacy.admission_until_checked(end, check)?;
         self.verify_active()?;
         Ok(a)
     }
