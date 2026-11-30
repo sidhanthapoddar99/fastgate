@@ -311,13 +311,7 @@ impl Store {
     ) -> Result<crate::disk::ProbeSet> {
         let scan = self.scan()?;
         Ok(crate::disk::ProbeSet::observe(
-            scan.leases.iter().filter_map(|live| {
-                let ticket = &live.lease.ticket;
-                (ticket.registration() == *registration
-                    || ticket.parent.as_ref() == Some(registration))
-                .then_some(ticket.disk.as_ref())
-                .flatten()
-            }),
+            crate::disk::registered_policies(&scan.leases, registration),
         ))
     }
 
@@ -339,15 +333,7 @@ impl Store {
             )));
         }
         let scan = self.scan()?;
-        for live in &scan.leases {
-            let ticket = &live.lease.ticket;
-            if (ticket.registration() == *registration
-                || ticket.parent.as_ref() == Some(registration))
-                && let Some(policy) = &ticket.disk
-            {
-                policy.check(disk)?;
-            }
-        }
+        disk.check(crate::disk::registered_policies(&scan.leases, registration))?;
         let kept = scan.leases.iter().filter_map(|l| l.lease.kept);
         let reserve = kept
             .map(|k| k.floor.max(k.memory))

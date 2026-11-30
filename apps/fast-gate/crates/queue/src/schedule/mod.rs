@@ -128,6 +128,10 @@ pub enum Reason {
         path: PathBuf,
         why: String,
     },
+    /// More than one output path blocks this run.
+    DiskPaths {
+        reasons: Vec<Reason>,
+    },
     /// A cgroup above the process that asked could not be read, so its room is unknown.
     Unprobed {
         why: String,

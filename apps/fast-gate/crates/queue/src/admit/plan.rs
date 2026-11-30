@@ -121,14 +121,16 @@ pub(super) fn plan_for(
         } else {
             None
         };
-        if held.is_none()
+        if (held.is_none() || own)
             && let Some(reason) = ticket.disk.as_ref().and_then(|policy| disk.blocked(policy))
         {
             if own && let Some(error) = crate::disk::unusable(&reason) {
                 return Err(error);
             }
-            refused.push((run, super::Verdict::Waits { reason, place: 0 }));
-            continue;
+            if held.is_none() {
+                refused.push((run, super::Verdict::Waits { reason, place: 0 }));
+                continue;
+            }
         }
         let bounds = ticket
             .bounds
@@ -292,6 +294,65 @@ mod tests {
             .expect_err("unavailable disk");
         assert_eq!(error.code.id, code::MACHINE_UNREADABLE.id);
         assert!(error.cause.contains("unavailable-output"), "{error:?}");
+    }
+
+    #[test]
+    fn a_temporary_shortage_cannot_hide_a_later_permanent_disk_fault() {
+        use crate::disk::{Policy, ProbeSet, Space};
+        let dir = tempfile::tempdir().expect("queue");
+        let q = queue(dir.path(), 0);
+        let first = dir.path().join("a-temporary");
+        let second = dir.path().join("z-permanent");
+        let floor = Amount::Count(75);
+        let mut ticket = q
+            .ticket(request("two-volumes", 1, dir.path()), None)
+            .expect("ticket");
+        ticket.disk = Policy::new(floor, [first.clone(), second.clone()]).expect("policy");
+        let temporary = Space {
+            path: first.clone(),
+            filesystem_device: 1,
+            total: 100,
+            user_capacity_ceiling: 100,
+            available: 25,
+            floor: 0,
+        };
+        let reserved = Space {
+            path: second.clone(),
+            filesystem_device: 2,
+            total: 100,
+            user_capacity_ceiling: 60,
+            available: 25,
+            floor: 0,
+        };
+        let scan = super::Scan::default();
+        let machine = q.machine().expect("machine");
+        for (fault, expected) in [
+            (Ok(Some(reserved)), code::NEVER_FITS.id),
+            (
+                Err("this volume cannot be read".into()),
+                code::MACHINE_UNREADABLE.id,
+            ),
+        ] {
+            let evidence = ProbeSet::fixture([
+                (first.clone(), Ok(Some(temporary.clone()))),
+                (second.clone(), fault),
+            ]);
+            let error = super::plan_for(
+                &q.limits,
+                &machine,
+                &scan,
+                vec![ticket.clone()],
+                &Default::default(),
+                Some(&ticket.run),
+                &evidence,
+            )
+            .expect_err("ordinary admission must fail before waiting");
+            assert_eq!(error.code.id, expected);
+            assert!(
+                error.cause.contains("a-temporary") && error.cause.contains("z-permanent"),
+                "{error:?}"
+            );
+        }
     }
 
     #[test]

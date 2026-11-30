@@ -82,6 +82,7 @@
             "disk-floor",
             "disk-impossible",
             "disk-unknown",
+            "disk-paths",
             "slot",
             "lock",
             "behind-lock",

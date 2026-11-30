@@ -147,7 +147,7 @@ impl Queue {
         let running: Vec<Running> = scan
             .leases
             .iter()
-            .map(|l| running(&self.store, l, now, &disk))
+            .map(|l| running(&self.store, l, now, &disk, &scan.leases))
             .collect();
         let mut waiting: Vec<Waiting> = Vec::new();
         for (run, verdict) in &plan.entries {
@@ -192,7 +192,13 @@ impl Queue {
     }
 }
 
-fn running(store: &crate::Store, l: &Live, now: u64, disk: &crate::disk::ProbeSet) -> Running {
+fn running(
+    store: &crate::Store,
+    l: &Live,
+    now: u64,
+    disk: &crate::disk::ProbeSet,
+    leases: &[Live],
+) -> Running {
     let t = &l.lease.ticket;
     Running {
         run: t.run.clone(),
@@ -208,10 +214,8 @@ fn running(store: &crate::Store, l: &Live, now: u64, disk: &crate::disk::ProbeSe
         running_ms: now.saturating_sub(l.lease.grant.at_ms),
         pid: t.who.pid,
         holder_alive: procs::same_process(t.who.pid, t.who.pid_start),
-        disk_start_block: t
-            .disk
-            .as_ref()
-            .and_then(|policy| disk.blocked(policy))
+        disk_start_block: disk
+            .blockages(crate::disk::registered_policies(leases, &t.registration()))
             .as_ref()
             .map(reason_text),
         group_uncertainty: group_uncertainty(store, t)
@@ -358,7 +362,7 @@ pub fn reason_text(r: &Reason) -> String {
             capacity,
             floor,
         } => format!(
-            "its disk floor of {} exceeds the capacity of {} at {}",
+            "its disk floor of {} exceeds the caller-available capacity of {} at {}",
             crate::bytes(*floor),
             crate::bytes(*capacity),
             path.display()
@@ -366,6 +370,11 @@ pub fn reason_text(r: &Reason) -> String {
         Reason::DiskUnknown { path, why } => {
             format!("disk space for {} is unknown: {why}", path.display())
         }
+        Reason::DiskPaths { reasons } => reasons
+            .iter()
+            .map(reason_text)
+            .collect::<Vec<_>>()
+            .join(". "),
         Reason::Unprobed { why } => format!("a cgroup above it could not be read: {why}"),
         Reason::ShareThreads { need, free } => {
             format!("it needs {need} threads and its project's share leaves {free}")

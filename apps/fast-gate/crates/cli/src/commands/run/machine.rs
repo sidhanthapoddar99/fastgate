@@ -133,12 +133,10 @@ pub(super) fn launch(
     }
     let mut request = request(queue, &work)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
-    if matches!(
-        queue
-            .disk_policy(&request.worktree)?
-            .and_then(|policy| policy.blocked()),
-        Some(fast_gate_queue::schedule::Reason::DiskFloor { .. })
-    ) {
+    if queue
+        .disk_policy(&request.worktree)?
+        .is_some_and(|policy| policy.needs_reclamation())
+    {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
     let (project, target, class) = (

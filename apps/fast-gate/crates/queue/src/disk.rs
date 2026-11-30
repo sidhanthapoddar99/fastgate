@@ -42,20 +42,13 @@ impl Policy {
         ProbeSet::observe(std::iter::once(self)).blocked(self)
     }
 
-    pub(crate) fn check(&self, evidence: &ProbeSet) -> fast_gate_diag::Result<()> {
-        let Some(reason) = evidence.blocked(self) else {
-            return Ok(());
-        };
-        Err(unusable(&reason).unwrap_or_else(|| {
-            Box::new(Diagnostic::error(
-                &code::WOULD_WAIT,
-                crate::view::reason_text(&reason),
-            ))
-        }))
+    pub fn needs_reclamation(&self) -> bool {
+        self.blocked()
+            .is_some_and(|reason| unusable(&reason).is_none())
     }
 
     pub(crate) fn reclaim(&self, store: &Store) {
-        if matches!(self.blocked(), Some(Reason::DiskFloor { .. })) {
+        if self.needs_reclamation() {
             // The RAM build cache is on tmpfs and cannot reclaim space on this disk.
             store.prune_for_space();
         }
@@ -105,29 +98,70 @@ impl ProbeSet {
     }
 
     pub(crate) fn blocked(&self, policy: &Policy) -> Option<Reason> {
-        policy
-            .paths
-            .iter()
-            .find_map(|path| match self.paths.get(path) {
-                Some(Ok(Some(space))) => {
-                    let mut space = space.clone();
-                    space.floor = policy.floor.of(space.total);
-                    space.blocked()
+        self.blockages(std::iter::once(policy))
+    }
+
+    pub(crate) fn blockages<'a>(
+        &self,
+        policies: impl IntoIterator<Item = &'a Policy>,
+    ) -> Option<Reason> {
+        let mut reasons = Vec::new();
+        for policy in policies {
+            for path in &policy.paths {
+                if let Some(reason) = self.path_blockage(path, policy.floor)
+                    && !reasons.contains(&reason)
+                {
+                    reasons.push(reason);
                 }
-                Some(Ok(None)) => None,
-                reading => {
-                    let why = reading
-                        .and_then(|result| result.as_ref().err())
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            "the output path changed since its last verified reading".into()
-                        });
-                    Some(Reason::DiskUnknown {
-                        path: path.clone(),
-                        why,
-                    })
-                }
-            })
+            }
+        }
+        match reasons.len() {
+            0 => None,
+            1 => reasons.pop(),
+            _ => Some(Reason::DiskPaths { reasons }),
+        }
+    }
+
+    pub(crate) fn check<'a>(
+        &self,
+        policies: impl IntoIterator<Item = &'a Policy>,
+    ) -> fast_gate_diag::Result<()> {
+        let Some(reason) = self.blockages(policies) else {
+            return Ok(());
+        };
+        Err(unusable(&reason).unwrap_or_else(|| {
+            Box::new(Diagnostic::error(
+                &code::WOULD_WAIT,
+                crate::view::reason_text(&reason),
+            ))
+        }))
+    }
+
+    fn path_blockage(&self, path: &Path, floor: Amount) -> Option<Reason> {
+        match self.paths.get(path) {
+            Some(Ok(Some(space))) => {
+                let mut space = space.clone();
+                space.floor = floor.of(space.total);
+                space.blocked()
+            }
+            Some(Ok(None)) => None,
+            reading => Some(Reason::DiskUnknown {
+                path: path.to_path_buf(),
+                why: reading
+                    .and_then(|result| result.as_ref().err())
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        "the output path changed since its last verified reading".into()
+                    }),
+            }),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture(paths: impl IntoIterator<Item = (PathBuf, Reading)>) -> Self {
+        Self {
+            paths: paths.into_iter().collect(),
+        }
     }
 }
 
@@ -142,6 +176,19 @@ fn submit_paths<'a>(
         .filter(|path| seen.insert((*path).clone()))
         .map(|path| (path.clone(), submit(path, end)))
         .collect()
+}
+
+/// The filesystem policy of one live run includes its active inherited claims.
+pub(crate) fn registered_policies<'a>(
+    leases: &'a [crate::schedule::Live],
+    registration: &'a crate::model::Registration,
+) -> impl Iterator<Item = &'a Policy> {
+    leases.iter().filter_map(|live| {
+        let ticket = &live.lease.ticket;
+        (ticket.registration() == *registration || ticket.parent.as_ref() == Some(registration))
+            .then_some(ticket.disk.as_ref())
+            .flatten()
+    })
 }
 
 fn disk_deadline() -> Instant {
@@ -202,15 +249,19 @@ fn submit(path: &Path, end: Instant) -> Arc<Pending> {
 }
 
 pub(crate) fn unusable(reason: &Reason) -> Option<Box<Diagnostic>> {
-    let code = match reason {
-        Reason::DiskImpossible { .. } => &code::NEVER_FITS,
-        Reason::DiskUnknown { .. } => &code::MACHINE_UNREADABLE,
-        _ => return None,
-    };
-    Some(Box::new(Diagnostic::error(
-        code,
-        crate::view::reason_text(reason),
-    )))
+    fn permanent(reason: &Reason) -> Option<&'static fast_gate_diag::Code> {
+        match reason {
+            Reason::DiskImpossible { .. } => Some(&code::NEVER_FITS),
+            Reason::DiskUnknown { .. } => Some(&code::MACHINE_UNREADABLE),
+            Reason::DiskPaths { reasons } => reasons
+                .iter()
+                .filter_map(permanent)
+                .max_by_key(|diagnostic| diagnostic.id == code::NEVER_FITS.id),
+            _ => None,
+        }
+    }
+    permanent(reason)
+        .map(|code| Box::new(Diagnostic::error(code, crate::view::reason_text(reason))))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -218,6 +269,7 @@ pub struct Space {
     pub path: PathBuf,
     pub filesystem_device: u64,
     pub total: u64,
+    pub user_capacity_ceiling: u64,
     pub available: u64,
     pub floor: u64,
 }
@@ -240,27 +292,52 @@ impl Space {
             return Ok(None);
         }
         let stat = fs::statvfs(probe)?;
+        Self::from_blocks(path, std::fs::metadata(probe)?.dev(), &stat, floor).map(Some)
+    }
+
+    fn from_blocks(
+        path: &Path,
+        device: u64,
+        stat: &fs::StatVfs,
+        floor: Amount,
+    ) -> io::Result<Self> {
+        if stat.f_bavail > stat.f_bfree || stat.f_bfree > stat.f_blocks || stat.f_frsize == 0 {
+            return Err(io::Error::other(
+                "filesystem returned inconsistent free-space counters",
+            ));
+        }
         let bytes = |blocks: u64| {
             blocks
                 .checked_mul(stat.f_frsize)
                 .ok_or_else(|| io::Error::other("filesystem capacity overflowed"))
         };
         let total = bytes(stat.f_blocks)?;
-        Ok(Some(Self {
+        let reserved = bytes(stat.f_bfree - stat.f_bavail)?;
+        Ok(Self {
             path: path.to_path_buf(),
-            filesystem_device: std::fs::metadata(probe)?.dev(),
+            filesystem_device: device,
             total,
+            user_capacity_ceiling: total - reserved,
             available: bytes(stat.f_bavail)?,
             floor: floor.of(total),
-        }))
+        })
     }
 
     fn blocked(self) -> Option<Reason> {
-        if self.floor > self.total {
+        if self.floor > self.user_capacity_ceiling {
             return Some(Reason::DiskImpossible {
                 path: self.path,
-                capacity: self.total,
+                capacity: self.user_capacity_ceiling,
                 floor: self.floor,
+            });
+        }
+        // At zero available blocks a filesystem can clamp the reported reserve difference.
+        // A floor within that upper bound cannot be proved attainable from this observation.
+        if self.available == 0 && self.floor > 0 {
+            return Some(Reason::DiskUnknown {
+                path: self.path,
+                why: "no caller-available blocks and the attainable disk floor cannot be verified"
+                    .into(),
             });
         }
         (self.available < self.floor).then_some(Reason::DiskFloor {
@@ -334,6 +411,7 @@ mod tests {
             path: path.into(),
             filesystem_device: 1,
             total: 100,
+            user_capacity_ceiling: 100,
             available: 5,
             floor: 5,
         };
@@ -350,6 +428,42 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn blocks_reserved_from_the_caller_lower_the_attainable_floor() {
+        let stat = fs::StatVfs {
+            f_bsize: 512,
+            f_frsize: 512,
+            f_blocks: 100,
+            f_bfree: 15,
+            f_bavail: 5,
+            f_files: 0,
+            f_ffree: 0,
+            f_favail: 0,
+            f_fsid: 1,
+            f_flag: fs::StatVfsMountFlags::empty(),
+            f_namemax: 255,
+        };
+        let path = Path::new("/reserved");
+        let space =
+            Space::from_blocks(path, 1, &stat, Amount::Percent(95)).expect("valid counters");
+        assert!(matches!(
+            space.blocked(),
+            Some(Reason::DiskImpossible {
+                capacity: 46080,
+                floor: 48640,
+                ..
+            })
+        ));
+        let clamped = fs::StatVfs {
+            f_bfree: 5,
+            f_bavail: 0,
+            ..stat
+        };
+        let space =
+            Space::from_blocks(path, 1, &clamped, Amount::Percent(10)).expect("zero caller blocks");
+        assert!(matches!(space.blocked(), Some(Reason::DiskUnknown { .. })));
     }
 
     #[test]
