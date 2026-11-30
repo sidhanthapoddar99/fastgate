@@ -10,6 +10,10 @@ use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(20);
 const MIN_PROBE_WINDOW: Duration = Duration::from_millis(1);
+/// How long a refused or failed manager call may still race with collection that systemd
+/// had already begun. A refusal does not start collection, so waiting out the whole cutoff
+/// would only delay an interrupted or cancelled caller.
+const COLLECTION_GRACE: Duration = Duration::from_secs(1);
 
 pub(super) fn pinned(
     group: OwnedFd,
@@ -49,17 +53,23 @@ fn pinned_with(
         // remaining time proportionally so that Kill and Stop still have time to run.
         let reserved = (remaining / 4).clamp(Duration::from_nanos(1), bounded_io::READ_TIMEOUT);
         let manager_end = deadline - reserved;
-        let manager_error = match request(invocation, manager_end) {
-            Ok(submitted) => submitted.kill_error,
-            Err(error) => Some(error),
+        let (manager_error, wait_until) = match request(invocation, manager_end) {
+            Ok(submitted) => (submitted.kill_error, deadline),
+            Err(error) => (Some(error), collection_grace(deadline)),
         };
         verify_unlink(
             manager_error,
             first.err(),
             || probe(&group),
-            || wait && retry_before(deadline),
+            || wait && retry_before(wait_until),
         )
     })
+}
+
+/// A Stop that the manager accepted is followed until the cutoff. After a failed call only a
+/// collection already in progress can unlink the pin, so the wait is short.
+fn collection_grace(deadline: Instant) -> Instant {
+    deadline.min(Instant::now() + COLLECTION_GRACE)
 }
 
 fn verify_unlink(
@@ -175,6 +185,54 @@ mod tests {
         assert_eq!(error.stage, RetirementStage::Stop);
         assert!(error.detail.starts_with("manager refused Stop"));
         assert!(path.is_dir());
+    }
+
+    #[test]
+    fn a_refused_stop_returns_within_the_collection_grace() {
+        let (_root, path, pin) = fixture();
+        let began = Instant::now();
+        let error = pinned_with(
+            pin,
+            INVOCATION,
+            began + Duration::from_secs(60),
+            true,
+            |_, _| {
+                Err(RetirementError::new(
+                    RetirementStage::Stop,
+                    "manager refused Stop",
+                ))
+            },
+            unlinked,
+        )
+        .expect_err("a refused Stop with a linked pin stays unproved");
+        assert_eq!(error.stage, RetirementStage::Stop);
+        assert!(
+            began.elapsed() < COLLECTION_GRACE * 2,
+            "{:?}",
+            began.elapsed()
+        );
+        assert!(path.is_dir());
+    }
+
+    #[test]
+    fn an_accepted_stop_follows_collection_past_the_grace() {
+        let (_root, path, pin) = fixture();
+        let began = Instant::now();
+        pinned_with(
+            pin,
+            INVOCATION,
+            began + Duration::from_secs(10),
+            true,
+            |_, _| Ok(StopSubmitted { kill_error: None }),
+            |group| {
+                if began.elapsed() > COLLECTION_GRACE + POLL {
+                    let _ = fs::remove_dir(&path);
+                }
+                unlinked(group)
+            },
+        )
+        .expect("an accepted Stop is followed until the cutoff");
+        assert!(began.elapsed() > COLLECTION_GRACE);
     }
 
     #[test]
