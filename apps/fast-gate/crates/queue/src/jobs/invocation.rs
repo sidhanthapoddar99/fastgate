@@ -31,19 +31,12 @@ pub(crate) enum Move {
     Drained,
 }
 
-/// The first failure may finish its neighbourhood inside its already authorized grant.
+/// Why the invocation no longer authorizes work.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cause", content = "detail", rename_all = "kebab-case")]
 pub enum Close {
-    FailFast(Registration),
     Stop(String),
     CoordinatorLost,
-}
-
-impl Close {
-    pub(crate) fn stops(&self, registration: &Registration) -> bool {
-        !matches!(self, Self::FailFast(trigger) if trigger == registration)
-    }
 }
 
 impl Invocation {
@@ -73,15 +66,11 @@ impl Invocation {
         &self.jobs
     }
 
-    /// Returns whether the ledger changed. An ordinary stop supersedes fail-fast.
+    /// Returns whether the ledger changed.
     pub fn advance(&mut self, event: Move) -> bool {
         let next = match (&self.phase, event) {
             (Phase::Open, Move::Register(job)) => return self.jobs.insert(job),
             (Phase::Open, Move::Close(cause)) => Phase::Closing(cause),
-            (
-                Phase::Closing(Close::FailFast(_)),
-                Move::Close(cause @ (Close::Stop(_) | Close::CoordinatorLost)),
-            ) => Phase::Closing(cause),
             (Phase::Open | Phase::Closing(_), Move::Drained) => Phase::Drained,
             _ => return false,
         };

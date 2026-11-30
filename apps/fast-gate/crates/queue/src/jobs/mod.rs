@@ -2,4 +2,3 @@
 
 pub mod invocation;
 pub mod lifecycle;
-pub mod snapshot;

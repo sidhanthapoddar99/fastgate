@@ -188,7 +188,7 @@ impl Store {
         if lease.registration != *registration {
             return Err(refused(&registration.run, "its queue grant changed"));
         }
-        ledger.stops_job(job.invocation(), registration)
+        ledger.stops_job(job.invocation())
     }
 
     fn granted_job(&self, registration: &Registration) -> Result<Option<(&JobLedger, Job)>> {

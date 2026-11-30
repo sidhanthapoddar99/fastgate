@@ -4,7 +4,6 @@ use super::activation::{durable, encode, publish_new};
 use super::job_record::refused;
 use super::{Admission, JobLedger, boot_id, check_dir, identity, io, read_small};
 use crate::jobs::invocation::{Close, Invocation, Move, Phase};
-use crate::jobs::lifecycle::Phase as JobPhase;
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
 use fast_gate_diag::Result;
@@ -39,12 +38,8 @@ impl JobLedger {
 
     /// Commit a fence against grants and final handoffs. The fence does not prove retirement.
     pub fn close_invocation(&self, registration: &Registration, cause: Close) -> Result<()> {
-        let a = self.admission()?;
-        let mut invocation = self.invocation(registration)?;
-        if invocation.phase() == &Phase::Open {
-            self.check_trigger(&a, registration, &cause)?;
-        }
-        self.close_record(&mut invocation, cause)
+        let _a = self.admission()?;
+        self.close_record(&mut self.invocation(registration)?, cause)
     }
 
     pub(super) fn register_member(
@@ -80,19 +75,6 @@ impl JobLedger {
         Ok(())
     }
 
-    fn check_trigger(&self, a: &Admission, invocation: &Registration, cause: &Close) -> Result<()> {
-        if let Close::FailFast(trigger) = cause {
-            let job = self.read_job(a, &trigger.run, invocation)?;
-            if !matches!(job.phase(), JobPhase::Running(lease) if lease.registration == *trigger) {
-                return Err(refused(
-                    &trigger.run,
-                    "it is not the verified running trigger",
-                ));
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn require_open(
         &self,
         _: &Admission,
@@ -106,16 +88,12 @@ impl JobLedger {
     }
 
     /// Return whether the invocation still permits this already authorized registration to run.
-    pub(crate) fn stops_job(&self, invocation: &Registration, job: &Registration) -> Result<bool> {
+    pub(crate) fn stops_job(&self, invocation: &Registration) -> Result<bool> {
         let invocation = self.invocation(invocation)?;
         if !self.coordinator_live(&invocation)? || !self.checkout_same(&invocation)? {
             return Ok(true);
         }
-        Ok(match invocation.phase() {
-            Phase::Open => false,
-            Phase::Closing(cause) => cause.stops(job),
-            Phase::Drained => true,
-        })
+        Ok(invocation.phase() != &Phase::Open)
     }
 
     pub(super) fn open_job_ticket(&self, registration: &Registration) -> Result<bool> {
