@@ -39,7 +39,7 @@ pub(super) fn target(
     }
     let environment = allowed
         .as_ref()
-        .and_then(|names| scrubbed_environment(t.run, names));
+        .and_then(|names| scrubbed_environment(t.run, names, |name| t.lease_value(name)));
     if !plan.audit && environment.is_none() {
         return Ok(None);
     }
@@ -93,13 +93,22 @@ pub(super) fn target(
 
 /// The same exact environment used for a simple command and for its cache lookup. Returns none
 /// when a runner requires a private report or staging environment that the key cannot model yet.
-pub fn scrubbed_environment(run: &Run, names: &[String]) -> Option<BTreeMap<String, String>> {
+pub fn scrubbed_environment(
+    run: &Run,
+    names: &[String],
+    lease_value: impl Fn(&str) -> Option<String>,
+) -> Option<BTreeMap<String, String>> {
     if !can_scrub(run, names) {
         return None;
     }
     let mut env = run.env.clone();
     for name in names {
-        if !env.contains_key(name)
+        if env.contains_key(name) {
+            continue;
+        }
+        if let Some(value) = lease_value(name) {
+            env.insert(name.clone(), value);
+        } else if !fast_gate_queue::LEASE_ENV_NAMES.contains(&name.as_str())
             && let Some(value) = std::env::var_os(name)
         {
             env.insert(name.clone(), value.into_string().ok()?);

@@ -1,7 +1,7 @@
 //! One machine queue per user, whatever home a run uses.
 
 use super::*;
-use crate::common::{code, stderr, stdout};
+use crate::common::{assert_json_exit, code, stderr, stdout};
 
 #[test]
 fn two_homes_share_one_queue_and_one_grant() {
@@ -24,6 +24,7 @@ fn two_homes_share_one_queue_and_one_grant() {
     let args = [
         "queue",
         "exec",
+        "--json",
         "--config-dir",
         "machine-settings",
         "--edit",
@@ -31,51 +32,49 @@ fn two_homes_share_one_queue_and_one_grant() {
         "--threads",
         &width,
         "--memory",
-        "8MiB",
+        EXEC_FIXTURE_MEMORY,
         "--",
         "true",
     ];
     let out = second.run_env(&args, &shared);
-    assert_eq!(
-        code(&out),
-        3,
-        "the other home's run holds the lane: {}",
-        stderr(&out)
-    );
-    assert!(stderr(&out).contains("FG8004"), "{}", stderr(&out));
+    let doc = assert_json_exit(&out, 3);
+    assert!(stdout(&out).contains("FG8004"), "{doc}");
     let listed = stdout(&second.run_env(&["queue"], &shared));
     assert!(
         listed.contains("full"),
         "the other home lists the run: {listed}"
     );
-    let alone = second.run(&args);
-    assert_eq!(
-        code(&alone),
-        0,
-        "another user's queue is apart: {}",
-        stderr(&alone)
-    );
+    assert_json_exit(&second.run(&args), 0);
 }
 
 #[test]
 fn an_isolated_test_queue_requires_a_runtime_folder() {
     let s = sample();
     for (value, args) in [
-        ("", &["queue"][..]),
+        ("", &["queue", "--json"][..]),
         (
             "relative/run",
-            &["queue", "exec", "--edit", "--memory", "8MiB", "--", "true"][..],
+            &[
+                "queue",
+                "exec",
+                "--json",
+                "--edit",
+                "--memory",
+                EXEC_FIXTURE_MEMORY,
+                "--",
+                "true",
+            ][..],
         ),
     ] {
         let out = s.run_env(
             args,
             &[("XDG_RUNTIME_DIR", value), ("FASTGATE_PRIVATE_QUEUE", "1")],
         );
-        assert_eq!(code(&out), 3, "{args:?}: {}", stderr(&out));
-        let err = stderr(&out);
+        let doc = assert_json_exit(&out, 3);
+        let err = stdout(&out);
         assert!(
             err.contains("FG8023") && err.contains("runtime must be absolute"),
-            "{err}"
+            "{args:?}\n{doc}"
         );
     }
     let missing = s.home.path().join("gone");

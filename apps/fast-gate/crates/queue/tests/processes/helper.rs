@@ -178,6 +178,10 @@ impl HeldLaunch {
         }
     }
 
+    pub fn started(&self) -> &fast_gate_queue::Started {
+        self.started.as_deref().expect("the launched command")
+    }
+
     pub fn wait(mut self) -> fast_gate_diag::Result<fast_gate_queue::Finished> {
         self.started.take().expect("the launched command").wait()
     }
@@ -326,8 +330,8 @@ pub fn run_helper() {
         return;
     }
     if args.iter().any(|a| a == "fgq-oom-scope") {
-        // Four times the fixture's cap, touched page by page, so only the kernel can end it.
-        std::hint::black_box(vec![0x42_u8; 1 << 30]);
+        // The fixture verifies a 128 MiB hard cap before asking for this allocation.
+        std::hint::black_box(vec![0x42_u8; 192 << 20]);
         return;
     }
     let Ok(mode) = std::env::var("FGQ_MODE") else {
