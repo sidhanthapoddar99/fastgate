@@ -49,6 +49,68 @@ PATH="$FG_REAL_PATH" exec "${0##*/}" "$@"
 }
 
 #[test]
+fn a_junit_target_waits_for_the_gated_scopes_invocation() {
+    if guard_off() {
+        return;
+    }
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"[target.t]
+runner = "command"
+command = ["sh", "-c", "test -f scope-verified && echo '<testsuite><testcase name=\"verified\" time=\"0.01\"/></testsuite>' > \"$FASTGATE_JUNIT\""]
+junit = true
+timeout = "30s"
+"#,
+    ).expect("config");
+    let shim = s.dir.path().join("systemctl");
+    std::fs::write(
+        &shim,
+        r#"#!/bin/sh
+case " $* " in
+    *' -p InvocationID '*_0_0.scope' ')
+        if [ ! -f "$FG_FIRST_PROBE" ]; then
+            touch "$FG_FIRST_PROBE"
+            "$FG_SYSTEMCTL" "$@" | sed 's/^InvocationID=.*/InvocationID=/'
+            exit $?
+        fi
+        touch "$FG_SCOPE_VERIFIED"
+        ;;
+esac
+exec "$FG_SYSTEMCTL" "$@"
+"#,
+    )
+    .expect("systemctl shim");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    let real_path = std::env::var("PATH").expect("PATH");
+    let systemctl = std::env::split_paths(&real_path)
+        .map(|dir| dir.join("systemctl"))
+        .find(|program| program.is_file())
+        .expect("systemctl");
+    let path = format!("{}:{real_path}", s.dir.path().display());
+    let first = s.dir.path().join("first-scope-probe");
+    let verified = s.dir.path().join("scope-verified");
+    let out = s.run_env(
+        &["run", "t", "--json"],
+        &[
+            ("PATH", &path),
+            ("FG_SYSTEMCTL", systemctl.to_str().expect("systemctl path")),
+            ("FG_FIRST_PROBE", first.to_str().expect("first marker")),
+            (
+                "FG_SCOPE_VERIFIED",
+                verified.to_str().expect("verified marker"),
+            ),
+        ],
+    );
+    assert!(
+        first.exists(),
+        "the fixture suppressed the first invocation"
+    );
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    assert!(verified.exists());
+}
+
+#[test]
 fn a_spawned_launcher_with_an_expired_ownership_probe_keeps_its_claim() {
     if guard_off() {
         return;
