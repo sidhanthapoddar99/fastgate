@@ -191,7 +191,7 @@ pub(super) fn launch(
     let mut peaks = vec![None; work.picked.targets.len()];
     let finished = match supervised(ctx, &mut lease, &output, &work, &mut peaks)? {
         Supervised::Ended(finished, interrupted) => (finished, interrupted),
-        Supervised::UnprovedInterrupt(fault) => {
+        Supervised::Interrupted(fault) => {
             warnings.push(*fault);
             return Ok(Outcome::supervised(emit::failed(
                 ctx.json,
@@ -277,7 +277,7 @@ fn request(
 
 enum Supervised {
     Ended(fast_gate_queue::Finished, bool),
-    UnprovedInterrupt(Box<Diagnostic>),
+    Interrupted(Box<Diagnostic>),
 }
 
 fn supervised(
@@ -291,25 +291,38 @@ fn supervised(
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let timeout = fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
-    let Launch::Started(started) =
-        lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
+    let finished = lease
+        .launch_observed(&args, StartWait::For(timeout), &interrupt, |cmd| {
             cmd.stdout(out);
             if ctx.json {
                 cmd.stderr(std::process::Stdio::null());
             }
-        })?
-    else {
-        return Err(
-            Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
-        );
-    };
-    let finished = started.wait_observed(&interrupt, |slice| sample_peaks(slice, work, peaks));
+        })
+        .and_then(|launch| match launch {
+            Launch::Started(started) => started
+                .wait_observed(&interrupt, |slice| sample_peaks(slice, work, peaks))
+                .map(Some),
+            Launch::Cancelled => Ok(None),
+        });
     let interrupted = interrupt.requested();
     match finished {
-        Err(fault) if interrupted => Ok(Supervised::UnprovedInterrupt(Box::new(
+        Ok(None)
+        | Ok(Some(fast_gate_queue::Finished {
+            ended: Ended::Cancelled(None),
+            ..
+        })) if interrupted => Ok(Supervised::Interrupted(Box::new(Diagnostic::error(
+            &code::CANCELLED,
+            "the run was interrupted before it started",
+        )))),
+        Err(fault) if interrupted => Ok(Supervised::Interrupted(Box::new(
             (*fault).note("the run was interrupted and retirement was not proved"),
         ))),
-        result => Ok(Supervised::Ended(result?, interrupted)),
+        result => {
+            let finished = result?.ok_or_else(|| {
+                Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started")
+            })?;
+            Ok(Supervised::Ended(finished, interrupted))
+        }
     }
 }
 

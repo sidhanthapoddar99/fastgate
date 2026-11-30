@@ -14,7 +14,7 @@
 use super::ack::{AckFile, StartNote, StartNotes};
 use super::handoff::{ExecProof, Handoff, Pending};
 use super::temp::{self, Owner, TempRun};
-use super::{StartWindow, Watch, ack_name};
+use super::{StartTimers, StartWindow, Watch, ack_name};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
 use crate::scope::{HeldUnit, Slice};
@@ -97,7 +97,7 @@ pub(super) fn args(
     slice: Option<&Path>,
     own_group: bool,
     seq: u64,
-    wait: StartWindow,
+    startup: StartTimers,
 ) -> Vec<OsString> {
     let tree = match (slice, own_group) {
         (Some(dir), _) => Tree::Slice(dir.to_path_buf()),
@@ -111,14 +111,13 @@ pub(super) fn args(
         watch.map_or_else(|| "-".into(), |w| w.meminfo.clone().into_os_string()),
         tree.arg(),
         seq.to_string().into(),
-        match wait {
+        match startup.memory {
             StartWindow::No => "-".into(),
-            StartWindow::Until(cap) => format!("{}:{}", cap.as_secs(), cap.subsec_nanos()).into(),
-            StartWindow::LaneUntil(cap) => {
-                format!("lane@{}:{}", cap.as_secs(), cap.subsec_nanos()).into()
-            }
+            StartWindow::Until(cap) => stamp(cap).into(),
+            StartWindow::LaneUntil(cap) => format!("lane@{}", stamp(cap)).into(),
             StartWindow::Unlimited => "+".into(),
         },
+        stamp(startup.opening).into(),
     ]
 }
 
@@ -129,13 +128,20 @@ pub(super) struct Call {
     pub(super) registration: Registration,
     pub(super) watch: Option<Watch>,
     pub(super) tree: Tree,
-    wait: StartWindow,
+    startup: StartTimers,
+    foreground: Option<String>,
     executable: Vec<OsString>,
     command: Vec<OsString>,
 }
 
 impl Call {
     fn parse(args: &[OsString]) -> Option<Self> {
+        let (foreground, args) = match args {
+            [flag, name, rest @ ..] if flag == super::handoff::FOREGROUND => {
+                (Some(name.to_str()?.to_owned()), rest)
+            }
+            args => (None, args),
+        };
         let [
             ack,
             cancel,
@@ -144,6 +150,7 @@ impl Call {
             tree,
             seq,
             wait,
+            opening,
             width,
             rest @ ..,
         ] = args
@@ -174,7 +181,11 @@ impl Call {
                 meminfo: meminfo.into(),
             }),
             tree: Tree::parse(tree)?,
-            wait: start_wait(wait.to_str()?)?,
+            startup: StartTimers {
+                opening: read_stamp(opening.to_str()?)?,
+                memory: start_wait(wait.to_str()?)?,
+            },
+            foreground,
             executable: executable.to_vec(),
             command: command.to_vec(),
         })
@@ -185,23 +196,24 @@ fn start_wait(arg: &str) -> Option<StartWindow> {
     Some(match arg {
         "-" => StartWindow::No,
         "+" => StartWindow::Unlimited,
-        cap => {
-            let (lane, time) = cap
-                .strip_prefix("lane@")
-                .map_or((false, cap), |time| (true, time));
-            let (seconds, nanos) = time.split_once(':')?;
-            let nanos = nanos.parse().ok()?;
-            if nanos >= 1_000_000_000 {
-                return None;
-            }
-            let at = Duration::new(seconds.parse().ok()?, nanos);
-            if lane {
-                StartWindow::LaneUntil(at)
-            } else {
-                StartWindow::Until(at)
-            }
-        }
+        cap => match cap.strip_prefix("lane@") {
+            Some(cap) => StartWindow::LaneUntil(read_stamp(cap)?),
+            None => StartWindow::Until(read_stamp(cap)?),
+        },
     })
+}
+
+fn stamp(at: Duration) -> String {
+    format!("{}:{}", at.as_secs(), at.subsec_nanos())
+}
+
+fn read_stamp(encoded: &str) -> Option<Duration> {
+    let (seconds, nanos) = encoded.split_once(':')?;
+    let nanos = nanos.parse().ok()?;
+    if nanos >= 1_000_000_000 {
+        return None;
+    }
+    Some(Duration::new(seconds.parse().ok()?, nanos))
 }
 
 /// `fast-gate __launch …`: runs the command under watch and returns the launcher's exit: the
@@ -228,11 +240,15 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     }
-    let Ok(deadline) = call.wait.deadline() else {
+    let Ok(deadline) = call.startup.opening_deadline() else {
         return 3;
     };
-    let Ok(mut ack) = crate::bounded_io::within(deadline, || {
-        AckFile::claim(&call.ack, call.registration.seq, call.wait.lane_cutoff())
+    let Ok(mut ack) = crate::bounded_io::within(Some(deadline), || {
+        AckFile::claim(
+            &call.ack,
+            call.registration.seq,
+            call.startup.memory.lane_cutoff(),
+        )
     }) else {
         return 3;
     };
@@ -332,14 +348,22 @@ impl Call {
         temp_root: Option<&Path>,
         ack: &mut AckFile,
     ) -> Result<Option<Attached>, String> {
-        self.wait.check_lane_cutoff().map_err(|d| d.cause)?;
-        let deadline = self.wait.deadline().map_err(|d| d.cause)?;
-        let prepared =
-            crate::bounded_io::within(deadline, || self.prepare(store, asked, temp_root, deadline));
-        let Some(resources) = prepared.map_err(|why| timed_why(deadline, why))? else {
+        self.startup
+            .memory
+            .check_lane_cutoff()
+            .map_err(|d| d.cause)?;
+        let opening = self.startup.opening_deadline().map_err(|d| d.cause)?;
+        let deadline = self.startup.memory.deadline().map_err(|d| d.cause)?;
+        let prepared = crate::bounded_io::within(Some(opening), || {
+            self.prepare(store, asked, temp_root, opening)
+        });
+        let Some(resources) = prepared.map_err(|why| timed_why(Some(opening), why))? else {
             return Ok(None);
         };
-        let (child, pending) = self.spawn_gate(&resources, deadline)?;
+        if asked.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let (child, pending) = self.spawn_gate(&resources, Some(opening))?;
         let grant = self.grant(store, asked, ack, pending, deadline, &resources.scope_owner);
         match grant {
             Ok(Some(proof)) => Ok(Some(Attached {
@@ -359,9 +383,11 @@ impl Call {
         store: &Store,
         asked: &AtomicBool,
         temp_root: Option<&Path>,
-        deadline: Option<Instant>,
+        opening: Instant,
     ) -> Result<Option<Resources>, String> {
-        let a = store.admission_for_start(deadline).map_err(|d| d.cause)?;
+        let a = store
+            .admission_for_start(Some(opening))
+            .map_err(|d| d.cause)?;
         let Some(record) = self.start_registration(store, asked).map_err(|d| d.cause)? else {
             return Ok(None);
         };
@@ -395,7 +421,15 @@ impl Call {
             Tree::Slice(dir) => {
                 let slice = Slice::from_dir(dir).ok_or("invalid launch slice")?;
                 let owner = slice.bind_ownership(&record.slice_ownership)?;
-                let units = slice.hold_launcher_units(&owner)?;
+                let Some(units) = slice.hold_launcher_units(&owner, opening, || {
+                    if asked.load(Ordering::Relaxed) {
+                        return Ok(true);
+                    }
+                    store.cancelled(&self.registration).map_err(|d| d.cause)
+                })?
+                else {
+                    return Ok(None);
+                };
                 (Some(units), owner)
             }
             _ => (None, crate::scope::SliceOwnership::Unverified),
@@ -418,7 +452,7 @@ impl Call {
         scope_owner: &crate::scope::SliceOwnership,
     ) -> Result<Option<ExecProof>, String> {
         let mut notes = StartNotes::new(ack, &self.ack);
-        let wait = self.wait != StartWindow::No;
+        let wait = self.startup.memory != StartWindow::No;
         let check = super::check_start(
             deadline,
             wait,
@@ -438,8 +472,21 @@ impl Call {
         if asked.load(Ordering::Relaxed) {
             return Ok(None);
         }
+        if let Some(foreground) = &self.foreground
+            && !super::handoff::foreground_permits(foreground, deadline)
+                .map_err(|err| err.to_string())?
+        {
+            return Ok(None);
+        }
+        super::check_time(deadline, None).map_err(|d| d.cause)?;
+        if asked.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         // The final authorization byte and the memory/cancel decision share admission.
-        self.wait.check_lane_cutoff().map_err(|d| d.cause)?;
+        self.startup
+            .memory
+            .check_lane_cutoff()
+            .map_err(|d| d.cause)?;
         let proof = pending.authorize().map_err(|e| e.to_string())?;
         a.release().map_err(|e| e.to_string())?;
         Ok(Some(proof))
@@ -705,6 +752,7 @@ mod tests {
     #[test]
     fn a_call_names_its_tree_and_a_malformed_one_is_refused() {
         let dir = Path::new("/q");
+        let startup = StartTimers::begin(StartWindow::No);
         let mut v = args(
             &dir.join("run+1.ack"),
             &dir.join("c"),
@@ -712,12 +760,14 @@ mod tests {
             Some(Path::new("/sys/x")),
             true,
             1,
-            StartWindow::No,
+            startup,
         );
         v.extend(["1", "/bin/true", "--", "true"].map(Into::into));
         let call = Call::parse(&v).expect("parses");
         assert_eq!(call.tree, Tree::Slice("/sys/x".into()));
         assert_eq!(call.watch, None);
+        assert_eq!(call.startup.opening, startup.opening);
+        assert_eq!(call.startup.memory, StartWindow::No);
         v.retain(|a| a != "--");
         assert!(Call::parse(&v).is_none(), "no `--`");
         assert!(Tree::parse("slice:relative".as_ref()).is_none());

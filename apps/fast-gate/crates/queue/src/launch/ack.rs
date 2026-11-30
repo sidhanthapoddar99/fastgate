@@ -100,25 +100,42 @@ impl AckFile {
     }
 
     /// Publish startup permission only after the starter has a child handle.
+    #[cfg(test)]
     pub(super) fn authorize(
         path: &Path,
         seq: u64,
         lane: Option<MonotonicDeadline>,
     ) -> std::io::Result<()> {
+        Self::authorize_if(path, seq, lane, || true).map(drop)
+    }
+
+    pub(super) fn authorize_if(
+        path: &Path,
+        seq: u64,
+        lane: Option<MonotonicDeadline>,
+        permitted: impl FnOnce() -> bool + Send + 'static,
+    ) -> std::io::Result<bool> {
         let deadline = Self::startup_deadline(lane);
         let mut file = Self::wait_reserved(path, seq, StartupPhase::Reserved, deadline)?;
+        let authorize = move || {
+            if deadline.remaining().is_zero() {
+                return Err(rustix::io::Errno::TIMEDOUT.into());
+            }
+            if !permitted() {
+                return Ok(false);
+            }
+            file.line("authorized")?;
+            Ok(true)
+        };
         let Some(cutoff) = lane else {
-            return file.line("authorized");
+            return authorize();
         };
         #[cfg(test)]
         let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StartupAck);
         bounded_io::write_before(cutoff, move || {
             #[cfg(test)]
             bounded_io::stalls::hold(stall);
-            if cutoff.expired() {
-                return Err(rustix::io::Errno::TIMEDOUT.into());
-            }
-            file.line("authorized")
+            authorize()
         })
     }
 
@@ -142,10 +159,10 @@ impl AckFile {
     fn startup_deadline(lane: Option<MonotonicDeadline>) -> Deadline {
         match lane {
             Some(cutoff) => Deadline::Monotonic(cutoff),
-            None => Deadline::Local(
-                bounded_io::call_deadline()
-                    .unwrap_or_else(|| Instant::now() + AUTHORIZATION_TIMEOUT),
-            ),
+            None => {
+                let cap = Instant::now() + AUTHORIZATION_TIMEOUT;
+                Deadline::Local(bounded_io::call_deadline().map_or(cap, |end| cap.min(end)))
+            }
         }
     }
 
@@ -267,14 +284,26 @@ fn poll_receipt(
     ))
 }
 
-/// What the launcher at `path` wrote: `None` when it wrote nothing yet. One that cannot be read,
-/// or holds a line this fast-gate does not know, is an error.
-pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
-    let text = match crate::bounded_io::text(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("{} cannot be read: {e}", path.display())),
+pub(super) fn launcher_ready(path: &Path, seq: u64) -> Result<bool, String> {
+    let Some(text) = read_receipt(path)? else {
+        return Ok(false);
     };
+    Ok(claimed_lines(path, seq, &text)?.is_some())
+}
+
+fn read_receipt(path: &Path) -> Result<Option<String>, String> {
+    match crate::bounded_io::text(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{} cannot be read: {e}", path.display())),
+    }
+}
+
+fn claimed_lines<'a>(
+    path: &Path,
+    seq: u64,
+    text: &'a str,
+) -> Result<Option<std::str::Lines<'a>>, String> {
     let mut lines = text.lines();
     let owner = owner(path, seq).map_err(|d| d.cause)?;
     if lines.next() != Some(owner.as_str()) {
@@ -288,10 +317,20 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         old => old,
     };
     match phase {
-        Some("ready") => {}
-        None => return Ok(None),
-        _ => return Err(format!("{} was not claimed by a launcher", path.display())),
+        Some("ready") => Ok(Some(lines)),
+        None => Ok(None),
+        _ => Err(format!("{} was not claimed by a launcher", path.display())),
     }
+}
+
+/// What the launcher at the given path wrote, or None when it has no start event yet.
+pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
+    let Some(text) = read_receipt(path)? else {
+        return Ok(None);
+    };
+    let Some(mut lines) = claimed_lines(path, seq, &text)? else {
+        return Ok(None);
+    };
     let Some(mut first) = lines.next() else {
         return Ok(None);
     };

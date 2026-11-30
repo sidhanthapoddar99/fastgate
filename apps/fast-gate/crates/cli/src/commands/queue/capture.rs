@@ -46,8 +46,14 @@ impl Capture {
         let (out, out_writer) = UnixStream::pair()?;
         let (err, err_writer) = UnixStream::pair()?;
         let out = Self::reader(out, io::stdout(), values.clone())?;
-        let err = Self::reader(err, io::stderr(), values)?;
-        Ok((vec![out, err], fd(out_writer), fd(err_writer)))
+        match Self::reader(err, io::stderr(), values) {
+            Ok(err) => Ok((vec![out, err], fd(out_writer), fd(err_writer))),
+            Err(error) => {
+                drop(out_writer);
+                let _ = finish_all(vec![out]);
+                Err(error)
+            }
+        }
     }
 
     fn reader(
@@ -62,13 +68,23 @@ impl Capture {
             .spawn(move || filter(input, sink, &secrets, signal))?;
         Ok(Self { done, worker })
     }
+}
 
-    pub(super) fn finish(self) -> io::Result<()> {
-        let _ = self.done.send(());
-        self.worker
-            .join()
-            .map_err(|_| io::Error::other("the output filter stopped unexpectedly"))?
+/// Tell every filter to drain before joining any of them.
+pub(super) fn finish_all(captures: Vec<Capture>) -> Vec<io::Error> {
+    for capture in &captures {
+        let _ = capture.done.send(());
     }
+    captures
+        .into_iter()
+        .filter_map(|capture| {
+            capture
+                .worker
+                .join()
+                .unwrap_or_else(|_| Err(io::Error::other("the output filter stopped unexpectedly")))
+                .err()
+        })
+        .collect()
 }
 
 fn same_capture_sink(out: impl AsFd, err: impl AsFd) -> io::Result<bool> {
@@ -170,6 +186,21 @@ fn write_filtered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finishing_filters_collects_every_diagnostic_even_after_a_failure() {
+        let capture = |message| {
+            let (done, signal) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                signal.recv().expect("receive drain request");
+                Err(io::Error::other(message))
+            });
+            Capture { done, worker }
+        };
+        let faults = finish_all(vec![capture("first filter"), capture("second filter")]);
+        let messages: Vec<_> = faults.iter().map(ToString::to_string).collect();
+        assert_eq!(messages, ["first filter", "second filter"]);
+    }
 
     #[test]
     fn only_the_two_pipe_writers_share_a_capture_filter() {

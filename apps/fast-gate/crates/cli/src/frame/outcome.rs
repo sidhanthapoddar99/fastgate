@@ -1,5 +1,4 @@
-//! What a command's `run` returns, and the exit code it maps to. A command's exit is at most 3: a
-//! crash, 70, belongs to the frame's panic handling alone.
+//! What a command's `run` returns, and how the frame reports its exit.
 
 use fast_gate_diag::{Diagnostic, ExitClass, Severity, codes::cli as code};
 use serde::Serialize;
@@ -19,6 +18,8 @@ pub enum Exit {
     Usage,
     /// A check could not run or could not be judged.
     CouldNotRun,
+    /// The foreground user interrupted the command.
+    Interrupted,
 }
 
 impl Exit {
@@ -28,6 +29,7 @@ impl Exit {
             Self::Failed => ExitClass::Failed.code(),
             Self::Usage => ExitClass::Usage.code(),
             Self::CouldNotRun => ExitClass::CouldNotRun.code(),
+            Self::Interrupted => 130,
         }
     }
 }
@@ -162,8 +164,11 @@ impl Outcome {
         all
     }
 
-    /// The worse of the set exit and the diagnostics' exit code, in this output mode, never above 3.
+    /// A foreground interrupt retains its shell status. Otherwise the worse exit wins.
     pub fn exit_code(&self, json: bool) -> u8 {
+        if self.exit == Exit::Interrupted {
+            return self.exit.code();
+        }
         clamp(
             self.exit
                 .code()
