@@ -216,8 +216,16 @@ fn metadata_step(
         .run(&sh(&files.list_script), &[], ctx.target_cap(), &mut |_| {
             true
         });
-    ctx.launcher.freeze()?;
+    let finished = ctx.launcher.finish();
     let ended = ended?;
+    if let Some(fault) = finished.faults.into_iter().next() {
+        return Err(Box::new(fault));
+    }
+    if finished.retire != crate::process::Retire::Clean {
+        return Err(fault::cannot(
+            "the retained nextest preparation did not retire cleanly",
+        ));
+    }
     if ended.exit != Some(0) || ended.killed {
         return Err(fault::failed(
             ctx,
