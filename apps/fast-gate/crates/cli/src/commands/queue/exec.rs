@@ -203,7 +203,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             Ended::Exited(_) => "exited",
             Ended::Cancelled(_) => "cancelled",
             Ended::NotRun(_) => "not-run",
-            Ended::Retired(_) => "retired",
+            Ended::MemoryLimit(_) | Ended::Retired(_) => "retired",
         },
         exit_code: status.and_then(|s| s.code()),
         signal: status.and_then(|s| s.signal()),
@@ -429,7 +429,7 @@ fn outcome(
         .unwrap_or_default();
     let how = match (ended, r.exit_code, r.signal) {
         (Ended::NotRun(why), ..) => format!("could not start it: {why}"),
-        (Ended::Retired(why), ..) => format!("was stopped: {why}"),
+        (Ended::MemoryLimit(why) | Ended::Retired(why), ..) => format!("was stopped: {why}"),
         (Ended::Cancelled(None), ..) => "was cancelled before it started".to_owned(),
         (Ended::Cancelled(Some(_)), ..) => "was cancelled".to_owned(),
         (_, Some(c), _) => format!("exited {c}"),
@@ -458,7 +458,7 @@ fn outcome(
             &code::COMMAND_NOT_RUN,
             format!("run {} could not start `{shown}`: {why}", r.run),
         )),
-        (Ended::Retired(why), _) => Some(Diagnostic::error(
+        (Ended::MemoryLimit(why) | Ended::Retired(why), _) => Some(Diagnostic::error(
             &code::FLOOR_BROKEN,
             format!("run {} was stopped: {why}", r.run),
         )),

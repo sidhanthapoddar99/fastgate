@@ -3,10 +3,10 @@
 mod report;
 
 use super::{
-    Delivery, Driver, Launching, Leaf, Prepared, Selection, fault, leaf_width, output_fault,
-    reports, staging,
+    Attempt, AttemptEnd, Delivery, Driver, Launching, Leaf, Prepared, Retry, Selection, fault,
+    leaf_width, output_fault, reports, staging,
 };
-use crate::frame::{LogDirectory, TargetJob};
+use crate::frame::{LogDirectory, TargetJob, worker::JobMemory};
 use fast_gate_config::JobId;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::jobs::{
@@ -43,6 +43,11 @@ enum Settled {
     Blocked(JobId),
     Stopped(String),
     Unjudged(Failure),
+}
+
+enum WorkerResult {
+    Settled(Settled),
+    Retry(Box<Retry>),
 }
 
 impl Settled {
@@ -275,6 +280,7 @@ impl Driver<'_, '_> {
                 }
             };
             let plan = TargetJob {
+                memory: JobMemory::Cold,
                 selection: self.work.picked.targets.clone(),
                 target: target.clone(),
                 part,
@@ -289,7 +295,7 @@ impl Driver<'_, '_> {
                     leaf_width(&self.work.loaded.config.runs[plan.part.as_ref().unwrap_or(target)])
                 }
             };
-            let job = self.register(plan, run.clone(), width, Vec::new())?;
+            let job = self.register(plan, run.clone(), width, Attempt::Initial, Vec::new())?;
             plans.insert(id.clone(), job);
         }
         Ok(plans)
@@ -396,7 +402,7 @@ impl Driver<'_, '_> {
     fn drive_until_settled(
         &self,
         batch: &mut Batch,
-        receive: &mpsc::Receiver<(JobId, Result<Settled, Failure>)>,
+        receive: &mpsc::Receiver<(JobId, Result<WorkerResult, Failure>)>,
         mut launch: impl FnMut(
             JobId,
             Prepared,
@@ -407,7 +413,7 @@ impl Driver<'_, '_> {
         loop {
             self.observe_trigger(batch)?;
             for (id, result) in receive.try_iter() {
-                self.settle_grant(batch, id, result.unwrap_or_else(Settled::Unjudged))?;
+                self.finish_worker(batch, id, result)?;
             }
             self.publish(batch)?;
             self.poll_tickets(batch, &mut launch)?;
@@ -415,7 +421,7 @@ impl Driver<'_, '_> {
                 return Ok(());
             }
             if let Ok((id, result)) = receive.recv_timeout(batch.next_poll()) {
-                self.settle_grant(batch, id, result.unwrap_or_else(Settled::Unjudged))?;
+                self.finish_worker(batch, id, result)?;
             }
         }
     }
@@ -498,7 +504,7 @@ impl Driver<'_, '_> {
         prepared: Prepared,
         job: AdmittedJob,
         writer: Option<staging::WriterPlan>,
-    ) -> Result<Settled, Failure> {
+    ) -> Result<WorkerResult, Failure> {
         let registration = job.grant().registration;
         let output = writer
             .map(|writer| {
@@ -507,17 +513,58 @@ impl Driver<'_, '_> {
             })
             .transpose()?;
         let Launching::Started(active) = self.start(prepared, job)? else {
-            return Ok(Settled::NotRun("cancelled before launch".into()));
+            return Ok(WorkerResult::Settled(Settled::NotRun(
+                "cancelled before launch".into(),
+            )));
         };
-        let leaf = self.retire(active)?;
+        let leaf = match self.finish_attempt(active)? {
+            AttemptEnd::Settled(leaf) => *leaf,
+            AttemptEnd::Retry(retry) => return Ok(WorkerResult::Retry(retry)),
+        };
         if let Some((writer, output)) = output
             && !matches!(leaf.retired.finished().ended, Ended::Cancelled(_))
         {
             return writer
                 .publish(leaf, output, &registration, self)
-                .map(|stage| Settled::Prepared(Box::new(stage)));
+                .map(|stage| WorkerResult::Settled(Settled::Prepared(Box::new(stage))));
         }
-        leaf.settled()
+        leaf.settled().map(WorkerResult::Settled)
+    }
+
+    fn finish_worker(
+        &self,
+        batch: &mut Batch,
+        id: JobId,
+        result: Result<WorkerResult, Failure>,
+    ) -> Result<(), Failure> {
+        match result {
+            Ok(WorkerResult::Settled(result)) => self.settle_grant(batch, id, result),
+            Ok(WorkerResult::Retry(retry)) => self.retry_worker(batch, id, *retry),
+            Err(failure) => self.settle_grant(batch, id, Settled::Unjudged(failure)),
+        }
+    }
+
+    fn retry_worker(&self, batch: &mut Batch, id: JobId, retry: Retry) -> Result<(), Failure> {
+        if batch.graph.stopped().is_some() || self.interrupt.requested() {
+            return self.settle_grant(batch, id, Settled::Unjudged(fault(
+                "the learned memory grant was exceeded and the invocation stopped before its retry",
+            )));
+        }
+        let old = batch.registrations[&id].clone();
+        let warning = retry.warning.clone();
+        let replacement = match self.register_retry(retry) {
+            Ok(replacement) => replacement,
+            Err(mut failure) => {
+                failure.0.insert(0, warning);
+                return self.settle_grant(batch, id, Settled::Unjudged(failure));
+            }
+        };
+        batch
+            .graph
+            .retry(&id, old)
+            .map_err(|_| fault("the graph refused the cold retry of its retired first attempt"))?;
+        batch.frozen.insert(id, replacement);
+        Ok(())
     }
 
     fn settle_grant(&self, batch: &mut Batch, id: JobId, result: Settled) -> Result<(), Failure> {
@@ -684,7 +731,7 @@ impl Leaf {
             Ended::Cancelled(None) => Settled::NotRun("cancelled before payload exec".into()),
             Ended::Cancelled(Some(_)) => Settled::Stopped("cancelled after payload exec".into()),
             Ended::NotRun(reason) => Settled::without_exec(reason.clone()),
-            Ended::Retired(reason) => {
+            Ended::MemoryLimit(reason) | Ended::Retired(reason) => {
                 let mut fault = Diagnostic::error(&code::COMMAND_NOT_RUN, reason);
                 if let Some(usage) = &receipt.temp {
                     fault.notes.push(usage.summary());

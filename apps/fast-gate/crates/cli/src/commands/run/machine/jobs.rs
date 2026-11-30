@@ -3,12 +3,16 @@
 mod cache;
 mod parallel;
 mod reports;
+mod retry;
 mod staging;
 
 use super::{Ctx, Ended, Failure, Home, Launch, Outcome, Picked, Queue, RunId, Work};
-use super::{fault, finish, output_fault, queue_fault, request, sample_peaks};
+use super::{MemoryBudget, fault, finish, output_fault, queue_fault, request, sample_peaks};
 use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
-use crate::frame::{emit, worker::Recipe};
+use crate::frame::{
+    emit,
+    worker::{JobMemory, Recipe},
+};
 use fast_gate_config::{JobId, RunKind};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::history::{MeasuredRun, WorkloadHistory};
@@ -18,6 +22,7 @@ use fast_gate_queue::launch::{Interrupt, RetiredJob, StartWait};
 use fast_gate_queue::model::Registration;
 use fast_gate_queue::store::JobLedger;
 use fast_gate_run::session::graph::Graph;
+use retry::{Attempt, AttemptEnd, Retry};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 
@@ -317,8 +322,10 @@ impl Driver<'_, '_> {
         logs: LogDirectory,
         warnings: Vec<Diagnostic>,
     ) -> Result<LeafOutcome, Failure> {
-        if let Some(outcome) = self.leaf_attempt(target, run, logs, warnings.clone())? {
-            return Ok(outcome);
+        match self.leaf_attempt(target, run, logs, warnings.clone())? {
+            SingleAttempt::Settled(outcome) => return Ok(*outcome),
+            SingleAttempt::Retry(retry) => return self.retry_leaf(*retry),
+            SingleAttempt::RetryOrdinary => {}
         }
         let matches = self
             .work
@@ -340,9 +347,11 @@ impl Driver<'_, '_> {
             recipe: Recipe::new(&fresh, &self.queue.limits),
             ..*self
         };
-        ordinary
-            .leaf_attempt(target, RunId::generate(), logs, warnings)?
-            .ok_or_else(|| fault("the ordinary job did not settle"))
+        match ordinary.leaf_attempt(target, RunId::generate(), logs, warnings)? {
+            SingleAttempt::Settled(outcome) => Ok(*outcome),
+            SingleAttempt::Retry(retry) => ordinary.retry_leaf(*retry),
+            SingleAttempt::RetryOrdinary => Err(fault("the ordinary job did not settle")),
+        }
     }
 
     fn leaf_attempt(
@@ -351,7 +360,7 @@ impl Driver<'_, '_> {
         run: RunId,
         logs: LogDirectory,
         warnings: Vec<Diagnostic>,
-    ) -> Result<Option<LeafOutcome>, Failure> {
+    ) -> Result<SingleAttempt, Failure> {
         let plan = TargetJob {
             selection: self.work.picked.targets.clone(),
             target: target.into(),
@@ -360,15 +369,10 @@ impl Driver<'_, '_> {
             registration: self.invocation.clone(),
             invocation: self.invocation.clone(),
             logs,
+            memory: JobMemory::Cold,
         };
-        let (request, prepared) = self.register(plan, run, u32::MAX, warnings)?;
-        let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
-        let job = self
-            .queue
-            .admit_job_observed(request, &ready, self.interrupt, &mut |verdict| {
-                self.ctx.admission.observe(&prepared.run, target, verdict);
-            })
-            .map_err(queue_fault)?;
+        let (request, prepared) = self.register(plan, run, u32::MAX, Attempt::Initial, warnings)?;
+        let job = self.admit_one(request, &prepared)?;
         let picked = Picked {
             targets: vec![target.into()],
             header: self.work.picked.header.clone(),
@@ -390,13 +394,49 @@ impl Driver<'_, '_> {
             prepared.deadline,
             &mut admitted,
         )? {
-            cache::Attempt::Report(outcome) => return Ok(Some(*outcome)),
-            cache::Attempt::RetryOrdinary => return Ok(None),
+            cache::Attempt::Report(outcome) => return Ok(SingleAttempt::Settled(outcome)),
+            cache::Attempt::RetryOrdinary => return Ok(SingleAttempt::RetryOrdinary),
             cache::Attempt::Ordinary => {}
         }
         let job = admitted.expect("an uncached job retains its admitted lease");
+        match self.finish_attempt(self.start_one(prepared, job)?)? {
+            AttemptEnd::Settled(leaf) => leaf
+                .packet(self.ctx, target)
+                .map(|report| SingleAttempt::Settled(Box::new(report))),
+            AttemptEnd::Retry(retry) => Ok(SingleAttempt::Retry(retry)),
+        }
+    }
+
+    fn retry_leaf(&self, retry: Retry) -> Result<LeafOutcome, Failure> {
+        let (request, prepared) = self.register_retry(retry)?;
+        let target = prepared.plan.target.clone();
+        let job = self.admit_one(request, &prepared)?;
+        self.retire(self.start_one(prepared, job)?)?
+            .packet(self.ctx, &target)
+    }
+
+    fn admit_one(
+        &self,
+        request: super::Request,
+        prepared: &Prepared,
+    ) -> Result<fast_gate_queue::jobs::lifecycle::AdmittedJob, Failure> {
+        let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
+        self.queue
+            .admit_job_observed(request, &ready, self.interrupt, &mut |verdict| {
+                self.ctx
+                    .admission
+                    .observe(&prepared.run, &prepared.plan.target, verdict);
+            })
+            .map_err(queue_fault)
+    }
+
+    fn start_one(
+        &self,
+        prepared: Prepared,
+        job: fast_gate_queue::jobs::lifecycle::AdmittedJob,
+    ) -> Result<Box<Active>, Failure> {
         match self.start(prepared, job)? {
-            Launching::Started(active) => self.retire(active)?.packet(self.ctx, target).map(Some),
+            Launching::Started(active) => Ok(active),
             Launching::NotRun => Err(Diagnostic::error(
                 &code::CANCELLED,
                 "the job was cancelled before launch",
@@ -407,9 +447,10 @@ impl Driver<'_, '_> {
 
     fn register(
         &self,
-        plan: TargetJob,
+        mut plan: TargetJob,
         run: RunId,
         threads_max: u32,
+        attempt: Attempt,
         mut warnings: Vec<Diagnostic>,
     ) -> Result<(fast_gate_queue::Request, Prepared), Failure> {
         let name = plan.part.as_ref().unwrap_or(&plan.target);
@@ -439,7 +480,10 @@ impl Driver<'_, '_> {
             }
             _ => timeout,
         };
-        let deadline = StartWait::deadline_after(timeout)?;
+        let deadline = match attempt {
+            Attempt::Initial => StartWait::deadline_after(timeout)?,
+            Attempt::ColdAt(deadline) => deadline,
+        };
         let timing_key = match (&plan.part, plan.staging.as_deref()) {
             (Some(part), Some(crate::frame::worker::StagingJob::Read { .. })) => {
                 Some(format!("run:published-part:{}::{part}", plan.target))
@@ -458,9 +502,26 @@ impl Driver<'_, '_> {
         } else {
             workload(&work, name, &plan)
         };
-        let (mut request, history) = request(self.queue, &work, timing_key, key, &mut warnings)?;
+        let policy = match (&plan.staging, attempt, plan.logs) {
+            (None, Attempt::Initial, LogDirectory::Private)
+                if self.queue.scopes && cache::uses_protected_grant(&work, name) =>
+            {
+                MemoryBudget::Cold
+            }
+            (None, Attempt::Initial, _) => MemoryBudget::Learned,
+            (Some(_), Attempt::Initial, _) => MemoryBudget::Staged,
+            (_, Attempt::ColdAt(_), _) => MemoryBudget::Cold,
+        };
+        let (mut request, history, memory) =
+            request(self.queue, &work, timing_key, key, policy, &mut warnings)?;
         request.ask.threads_max = threads_max;
-        warnings.extend(self.queue.fit_estimate(&mut request).map_err(queue_fault)?);
+        let fitted = self.queue.fit_estimate(&mut request).map_err(queue_fault)?;
+        plan.memory = if fitted.is_none() {
+            memory
+        } else {
+            JobMemory::Cold
+        };
+        warnings.extend(fitted);
         if self
             .queue
             .disk_policy(&request.worktree)?
@@ -573,6 +634,12 @@ fn leaf_width(run: &fast_gate_config::Run) -> u32 {
         RunKind::Parts(_) => unreachable!("a part is a leaf"),
     };
     max.map_or(u32::MAX, std::num::NonZeroU32::get)
+}
+
+enum SingleAttempt {
+    Settled(Box<LeafOutcome>),
+    Retry(Box<Retry>),
+    RetryOrdinary,
 }
 
 struct Prepared {

@@ -243,7 +243,9 @@ fn worker_exit(kind: Kind, finished: Finished) -> Result<u8, Failure> {
         )
         .into()),
         Ended::NotRun(why) => Err(fault(why)),
-        Ended::Retired(why) => Err(Diagnostic::error(&code::FLOOR_BROKEN, why).into()),
+        Ended::MemoryLimit(why) | Ended::Retired(why) => {
+            Err(Diagnostic::error(&code::FLOOR_BROKEN, why).into())
+        }
     }
 }
 

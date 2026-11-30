@@ -4,6 +4,7 @@
 use super::super::queue::project;
 use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
+use crate::frame::worker::JobMemory;
 use crate::runview::Picked;
 mod jobs;
 
@@ -181,7 +182,7 @@ pub(super) fn launch(
             )),
         }
     }
-    let (mut request, _) = request(queue, &work, None, None, &mut warnings)?;
+    let (mut request, _, _) = request(queue, &work, None, None, MemoryBudget::Cold, &mut warnings)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
     if queue
         .disk_policy(&request.worktree)?
@@ -211,7 +212,7 @@ pub(super) fn launch(
             )));
         }
     };
-    if matches!(finished.0.ended, Ended::Retired(_)) {
+    if matches!(finished.0.ended, Ended::MemoryLimit(_) | Ended::Retired(_)) {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
     finish(
@@ -228,8 +229,16 @@ fn request(
     work: &Work<'_>,
     timing_key: Option<String>,
     workload: Option<String>,
+    memory_policy: MemoryBudget,
     warnings: &mut Vec<Diagnostic>,
-) -> Result<(Request, Option<fast_gate_queue::history::WorkloadHistory>), Failure> {
+) -> Result<
+    (
+        Request,
+        Option<fast_gate_queue::history::WorkloadHistory>,
+        JobMemory,
+    ),
+    Failure,
+> {
     let project = work.project.as_str().to_owned();
     let (cap, checkout_cap) = project::caps(queue, work.loaded, warnings).map_err(|failure| {
         if let Some(diag) = failure.0.iter().find(|d| d.code.id == code::NO_BUDGET.id) {
@@ -268,11 +277,17 @@ fn request(
     let limit = cap.strictest(checkout_cap).resolved(&budget);
     let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
     let cold = cold_memory(queue).min(ceiling);
-    let (memory, temp) = history.as_ref().map_or(
-        (cold, fast_gate_queue::model::TempLimits::for_memory(cold)),
-        |history| history.resources(cold),
-    );
+    let (memory, temp) = match (memory_policy, &history) {
+        (MemoryBudget::Learned, Some(history)) => history.resources(cold),
+        (MemoryBudget::Staged, Some(history)) => (cold, history.resources(cold).1),
+        _ => (cold, fast_gate_queue::model::TempLimits::for_memory(cold)),
+    };
     let memory = memory.max(256 << 20).min(ceiling);
+    let grant = if memory < cold {
+        JobMemory::Learned
+    } else {
+        JobMemory::Cold
+    };
     Ok((
         Request {
             run: RunId::new(work.run_id)?,
@@ -294,6 +309,7 @@ fn request(
             checkout_cap,
         },
         history,
+        grant,
     ))
 }
 
@@ -309,6 +325,12 @@ fn cold_memory(queue: &Queue) -> u64 {
     } else {
         FIRST_MEMORY
     }
+}
+
+enum MemoryBudget {
+    Cold,
+    Learned,
+    Staged,
 }
 
 enum Supervised {
@@ -383,7 +405,7 @@ fn finish<'a>(
     peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
 ) -> Result<Outcome, Failure> {
     let exit = match &finished.ended {
-        Ended::Retired(why) => {
+        Ended::MemoryLimit(why) | Ended::Retired(why) => {
             let mut d = Diagnostic::error(&code::FLOOR_BROKEN, why);
             for (target, peak) in peaks {
                 let peak = peak.map_or_else(|| "unmeasured".to_owned(), fast_gate_queue::bytes);

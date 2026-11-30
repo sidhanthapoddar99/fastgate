@@ -1,7 +1,7 @@
 //! A planned name carries no authority. The manager must create the unit and the cgroup must
 //! still be the one it created before fast-gate reads it as evidence or acts on it.
 
-use super::{Slice, client, high_for, user_command};
+use super::{Slice, client, user_command};
 use fast_gate_process::cgroup;
 use fast_gate_process::client::{
     Capture, RunError, busctl_timeout, property, run_tracked_until, valid_invocation,
@@ -136,7 +136,7 @@ impl Slice {
             &bytes.to_string(),
             "MemoryHigh",
             "t",
-            &high_for(bytes).to_string(),
+            &u64::MAX.to_string(),
             "MemorySwapMax",
             "t",
             "0",
@@ -148,10 +148,10 @@ impl Slice {
             "true",
             "ManagedOOMMemoryPressure",
             "s",
-            "kill",
-            "ManagedOOMMemoryPressureLimit",
-            "u",
-            &pressure_scale().to_string(),
+            "auto",
+            "ManagedOOMSwap",
+            "s",
+            "auto",
             "0",
         ]);
         let (status, _) = run_tracked_until(&mut cmd, Capture::None, deadline)?;
@@ -342,11 +342,6 @@ fn inactive_without_job(output: &str) -> bool {
             || (property(output, "ActiveState") == Some("inactive")
                 && property(output, "InvocationID") == Some("")
                 && property(output, "ControlGroupId") == Some("0")))
-}
-
-fn pressure_scale() -> u32 {
-    // systemd stores ManagedOOMMemoryPressureLimit on the full uint32 scale.
-    (u64::from(u32::MAX) * 40 / 100) as u32
 }
 
 #[cfg(test)]

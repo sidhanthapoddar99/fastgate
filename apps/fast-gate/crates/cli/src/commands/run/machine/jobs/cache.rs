@@ -80,6 +80,11 @@ struct Eligible<'a> {
     timeout: Duration,
 }
 
+/// Protected execution settles its own trace job and does not accept an ordinary retry.
+pub(super) fn uses_protected_grant(work: &Work<'_>, target: &str) -> bool {
+    Eligible::check(work, target).is_some()
+}
+
 impl<'a> Eligible<'a> {
     fn check(work: &'a Work<'_>, target: &str) -> Option<Self> {
         let loaded = work.loaded;

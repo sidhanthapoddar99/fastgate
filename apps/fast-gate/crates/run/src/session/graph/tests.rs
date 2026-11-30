@@ -334,3 +334,48 @@ fn a_fence_observed_during_publication_keeps_the_exact_failure_trigger() {
         Some(State::NotRun(StopReason::CaseFailure))
     );
 }
+
+#[test]
+fn a_retry_replaces_only_its_first_registration_and_keeps_dependents_waiting() {
+    let mut graph = graph(None, true);
+    let mut queue = Queue::default();
+    queue.publish(&mut graph);
+    let producer = step("prepare");
+    let old = queue.handle(&producer);
+    assert_eq!(
+        graph.retry(&producer, old + 100),
+        Err(EventError::UnexpectedEvent)
+    );
+    graph.retry(&producer, old).unwrap();
+    assert_eq!(graph.state(&producer), Some(State::Ready));
+    assert_eq!(graph.state(&target("consumer")), Some(State::Waiting));
+    queue.publish(&mut graph);
+    let retry = queue.submitted.len() as u32;
+    assert_eq!(queue.submitted.last(), Some(&producer));
+    assert_eq!(
+        graph.retry(&producer, retry),
+        Err(EventError::UnexpectedEvent)
+    );
+    assert_eq!(
+        graph.observe(&producer, old, Observation::Finished(Completion::Passed)),
+        Err(EventError::UnexpectedEvent)
+    );
+    graph
+        .observe(&producer, retry, Observation::Finished(Completion::Passed))
+        .unwrap();
+    assert_eq!(graph.state(&target("consumer")), Some(State::Ready));
+}
+
+#[test]
+fn a_refused_retry_does_not_unlock_the_dependents() {
+    let mut graph = graph(None, true);
+    let mut queue = Queue::default();
+    queue.publish(&mut graph);
+    let producer = step("prepare");
+    graph.retry(&producer, queue.handle(&producer)).unwrap();
+    graph.reject_submission(&producer).unwrap();
+    assert_eq!(
+        graph.state(&target("consumer")),
+        Some(State::Blocked(&producer))
+    );
+}

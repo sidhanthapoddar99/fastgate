@@ -414,7 +414,7 @@ impl WriterPlan {
         let finish = leaf.retired.finished();
         let worker = match &finish.ended {
             Ended::Exited(status) => format!("the prepare worker ended with {status}"),
-            Ended::Retired(reason) => {
+            Ended::MemoryLimit(reason) | Ended::Retired(reason) => {
                 return Err(fault(format!(
                     "the queue stopped the prepare producer. {reason}"
                 )));

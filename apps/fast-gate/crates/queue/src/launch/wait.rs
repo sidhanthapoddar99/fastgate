@@ -7,6 +7,7 @@ use crate::bounded_io::{self, MonotonicDeadline};
 use crate::history::Measured;
 use crate::machine;
 use crate::model::now_ms;
+use crate::scope::MemoryKill;
 use crate::store::{Presence, io};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use rustix::fd::OwnedFd;
@@ -191,12 +192,12 @@ impl Started {
         let a = self.store.admission_for_start(deadline)?;
         let record = self.store.registered_launch(&self.registration)?;
         let result = ended(ack.as_ref(), status, |why| self.unknown(why));
-        let ended = if scope_oom {
+        let ended = if kills != MemoryKill::None {
+            memory_outcome(result.unwrap_or(Ended::Exited(status)), kills)
+        } else if scope_oom {
             Ended::Retired("systemd recorded an OOM kill in the launcher scope".into())
-        } else if kills != 0 && result.is_err() {
-            memory_outcome(Ended::Exited(status), kills)
         } else {
-            memory_outcome(result?, kills)
+            result?
         };
         if self.owns {
             let ack = ack_name(&self.ack);
@@ -212,7 +213,12 @@ impl Started {
             remove_receipt(&self.ack, self.owns && self.slice.is_none());
         }
         let measured = used
-            .filter(|_| matches!(ended, Ended::Exited(_) | Ended::Retired(_)))
+            .filter(|_| {
+                matches!(
+                    ended,
+                    Ended::Exited(_) | Ended::MemoryLimit(_) | Ended::Retired(_)
+                )
+            })
             .and_then(|u| Some((u, peak_of(peak)?)))
             .map(|(u, peak)| Measured {
                 at_ms: now_ms(),
@@ -380,7 +386,7 @@ impl Started {
     pub(super) fn settle(
         &self,
         deadline: Option<Instant>,
-    ) -> fast_gate_diag::Result<(Option<machine::Usage>, u64, bool)> {
+    ) -> fast_gate_diag::Result<(Option<machine::Usage>, MemoryKill, bool)> {
         let Some(slice) = &self.slice else {
             if self.owns {
                 let a = self.store.admission_for_start(deadline)?;
@@ -395,7 +401,7 @@ impl Started {
                     Presence::Unknown(why) => return Err(self.unknown(&why)),
                 }
             }
-            return Ok((None, 0, false));
+            return Ok((None, MemoryKill::None, false));
         };
         let dir = slice.dir();
         let record = self.store.registered_launch(&self.registration)?;
@@ -421,7 +427,7 @@ impl Started {
             std::thread::sleep(POLL.min(end.saturating_duration_since(Instant::now())));
         }
         let used = machine::usage(&dir);
-        let kills = crate::scope::memory_kills(&dir);
+        let kills = crate::scope::memory_kill(&dir);
         let scope_oom = crate::scope::scope_killed_for_launch(&slice.scope, ack_name(&self.ack));
         if !slice.stop_owned(&owned, false) {
             return Err(self.unknown("retirement was not proved for this run's owned slice"));
@@ -481,13 +487,19 @@ fn ended(
     })
 }
 
-fn memory_outcome(ended: Ended, kills: u64) -> Ended {
-    if kills == 0 || matches!(ended, Ended::Retired(_)) {
+fn memory_outcome(ended: Ended, kills: MemoryKill) -> Ended {
+    if matches!(ended, Ended::Retired(_)) {
         return ended;
     }
-    Ended::Retired(format!(
-        "run memory limit exceeded: the kernel recorded {kills} OOM kill(s)"
-    ))
+    match kills {
+        MemoryKill::None => ended,
+        MemoryKill::Kernel(count) => Ended::Retired(format!(
+            "the kernel recorded {count} OOM kill(s) in the run"
+        )),
+        MemoryKill::AtLimit(count) => Ended::MemoryLimit(format!(
+            "run memory limit exceeded: the kernel recorded {count} OOM kill(s)"
+        )),
+    }
 }
 
 /// The run's peak from its samples: only ever the sampled use less the cache the kernel can drop,
@@ -563,9 +575,18 @@ mod tests {
     #[test]
     fn a_successful_wrapper_does_not_hide_an_oom_kill() {
         let clean = Ended::Exited(std::os::unix::process::ExitStatusExt::from_raw(0));
-        assert_eq!(memory_outcome(clean.clone(), 0), clean);
+        assert_eq!(memory_outcome(clean.clone(), MemoryKill::None), clean);
         assert!(
-            matches!(memory_outcome(clean, 1), Ended::Retired(why) if why.contains("OOM kill"))
+            matches!(memory_outcome(clean.clone(), MemoryKill::Kernel(1)), Ended::Retired(why) if why.contains("OOM kill"))
+        );
+        assert!(matches!(
+            memory_outcome(clean, MemoryKill::AtLimit(1)),
+            Ended::MemoryLimit(_)
+        ));
+        let pressure = Ended::Retired("run memory pressure stayed high".into());
+        assert_eq!(
+            memory_outcome(pressure.clone(), MemoryKill::AtLimit(1)),
+            pressure
         );
     }
 

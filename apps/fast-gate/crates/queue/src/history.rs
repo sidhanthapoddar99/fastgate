@@ -146,7 +146,7 @@ struct Sample {
 /// What the history says about a target's next run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Estimate {
-    /// The largest recent peak, with a quarter more for headroom, rounded up to a MiB.
+    /// The highest recent peak, plus its spread or a quarter, rounded up to a MiB.
     pub memory: u64,
     /// The median recent wall time.
     pub wall_ms: u64,
@@ -391,9 +391,10 @@ fn read(path: &Path) -> fast_gate_diag::Result<Option<Peaks>> {
 /// The estimate from these runs, or `None` for none.
 pub fn estimate(runs: &[Measured]) -> Option<Estimate> {
     let top = runs.iter().map(|m| m.peak).max()?;
+    let low = runs.iter().map(|m| m.peak).min()?;
     let mib = 1u64 << 20;
     let memory = top
-        .saturating_add(top / 4)
+        .saturating_add((top - low).max(top / 4))
         .div_ceil(mib)
         .saturating_mul(mib);
     let mut walls: Vec<u64> = runs.iter().map(|m| m.wall_ms).collect();
@@ -584,12 +585,19 @@ mod tests {
     }
 
     #[test]
-    fn the_estimate_takes_the_top_peak_with_headroom_and_the_median_time() {
+    fn the_estimate_funds_the_observed_spread_and_keeps_the_median_time() {
         let mib = 1 << 20;
         let e = estimate(&[m(100 * mib, 10), m(400 * mib, 30), m(200 * mib, 20)]).expect("some");
-        assert_eq!(e.memory, 500 * mib);
+        assert_eq!(e.memory, 700 * mib);
         assert_eq!(e.wall_ms, 20);
         assert_eq!(estimate(&[]), None);
+        assert_eq!(estimate(&[m(400 * mib, 30)]).unwrap().memory, 500 * mib);
+        assert_eq!(
+            estimate(&[m(400 * mib, 30), m(396 * mib, 10)])
+                .unwrap()
+                .memory,
+            500 * mib
+        );
     }
 
     #[test]

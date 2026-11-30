@@ -558,6 +558,7 @@ fn targets(
         fail_fast: run.fail_fast,
         close_on_failure: run
             .job
+            .filter(|job| job.memory == crate::frame::worker::JobMemory::Cold)
             .map(|_| &close as &dyn Fn() -> fast_gate_diag::Result<()>),
     };
     let report = session::run(&req, &mut |e| progress.event(e))?;

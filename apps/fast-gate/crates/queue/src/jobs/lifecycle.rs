@@ -365,7 +365,7 @@ fn judge(report: &Verdict, proof: &Finished) -> Verdict {
     };
     match &proof.ended {
         Ended::NotRun(why) => Verdict::NotRun(why.clone()),
-        Ended::Retired(why) => Verdict::Unjudged(why.clone()),
+        Ended::MemoryLimit(why) | Ended::Retired(why) => Verdict::Unjudged(why.clone()),
         Ended::Cancelled(None) => Verdict::NotRun(reason()),
         Ended::Cancelled(Some(_)) => Verdict::Stopped(reason()),
         Ended::Exited(exit) if exit.success() && proof.left == 0 && *report == Verdict::Pass => {

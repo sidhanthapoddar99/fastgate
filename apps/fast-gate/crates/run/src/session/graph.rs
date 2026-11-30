@@ -44,6 +44,8 @@ pub enum EventError {
 enum Phase<H> {
     Pending,
     Submitted(H),
+    RetryReady,
+    Retried(H),
     CaseFailed(H),
     Finished(Completion),
 }
@@ -51,6 +53,7 @@ enum Phase<H> {
 enum Move<H> {
     Submit(H),
     SubmitFailed,
+    Retry(H),
     Observe(H, Observation),
 }
 
@@ -59,14 +62,18 @@ impl<H: Eq> Phase<H> {
         use Observation::{CaseFailed, Finished};
         let next = match (&*self, event) {
             (Self::Pending, Move::Submit(handle)) => Self::Submitted(handle),
-            (Self::Pending, Move::SubmitFailed) => Self::Finished(Completion::Unjudged),
-            (Self::Submitted(owned), Move::Observe(handle, CaseFailed)) if *owned == handle => {
-                Self::CaseFailed(handle)
+            (Self::RetryReady, Move::Submit(handle)) => Self::Retried(handle),
+            (Self::Pending | Self::RetryReady, Move::SubmitFailed) => {
+                Self::Finished(Completion::Unjudged)
             }
-            (Self::Submitted(owned), Move::Observe(handle, Finished(result)))
+            (Self::Submitted(owned), Move::Retry(handle)) if *owned == handle => Self::RetryReady,
+            (Self::Submitted(owned) | Self::Retried(owned), Move::Observe(handle, event))
                 if *owned == handle =>
             {
-                Self::Finished(result)
+                match event {
+                    CaseFailed => Self::CaseFailed(handle),
+                    Finished(result) => Self::Finished(result),
+                }
             }
             (Self::CaseFailed(owned), Move::Observe(handle, Finished(result)))
                 if *owned == handle
@@ -189,8 +196,8 @@ impl<H: Eq> Graph<H> {
     pub fn state(&self, id: &JobId) -> Option<State<'_>> {
         let node = self.jobs.get(id)?;
         Some(match node.phase {
-            Phase::Pending => self.pending(node),
-            Phase::Submitted(_) | Phase::CaseFailed(_) => State::Submitted,
+            Phase::Pending | Phase::RetryReady => self.pending(node),
+            Phase::Submitted(_) | Phase::Retried(_) | Phase::CaseFailed(_) => State::Submitted,
             Phase::Finished(result) => State::Finished(result),
         })
     }
@@ -232,6 +239,16 @@ impl<H: Eq> Graph<H> {
                 .expect("a ready job is pending");
         }
         Ok(())
+    }
+
+    /// Give a settled first attempt one new registration. The queue adapter proves retirement
+    /// and the failed grant before asking; dependents stay blocked until the replacement settles.
+    pub fn retry(&mut self, id: &JobId, handle: H) -> Result<(), EventError> {
+        if !matches!(self.admission, Admission::Open) {
+            return Err(EventError::UnexpectedEvent);
+        }
+        let node = self.jobs.get_mut(id).ok_or(EventError::UnknownJob)?;
+        node.phase.advance(Move::Retry(handle))
     }
 
     /// Stop after reconciling a failed submission with the queue's invocation fence.
