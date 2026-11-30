@@ -102,6 +102,36 @@ environment = []
 }
 
 #[test]
+fn an_audit_closes_a_callers_lock_descriptor_before_running_the_target() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let config = format!(
+        r#"{}
+[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", "if (: >&9) 2>/dev/null; then exit 1; fi"]
+[target.t.audit]
+environment = []
+"#,
+        common::audit_system_roots()
+    );
+    std::fs::write(root.join("fast-gate.toml"), config).unwrap();
+    let audit = sample.command();
+    let out = std::process::Command::new("/bin/bash")
+        .env_clear()
+        .envs(audit.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
+        .current_dir(root)
+        .args(["-p", "-c", r#"exec 9>>"$1"; shift; exec "$@""#, "fixture"])
+        .arg(root.join("caller.lock"))
+        .arg(audit.get_program())
+        .args(["audit", "t", "--json"])
+        .output()
+        .expect("run audit with the caller's lock FD open");
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("audit JSON");
+    assert_eq!(out.status.code(), Some(0), "{doc:#}");
+}
+
+#[test]
 fn a_pathname_only_exec_in_a_mutable_view_keeps_the_audit_incomplete() {
     let sample = Sample::new();
     let config = format!(

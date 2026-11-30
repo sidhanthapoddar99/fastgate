@@ -26,6 +26,8 @@ const WAIT: &str = r#"acknowledge() {
 acknowledge || exit 125
 "#;
 
+// The final shell is single-threaded. Close the inherited table above stderr and verify it again
+// after replacing the acknowledgement pipe. The readiness marker attests to the resulting table.
 const RECORDED_DESCRIPTORS: &str = r#"
 close_inherited() {
   local directory=/proc/$BASHPID/fd entry fd
@@ -38,11 +40,16 @@ close_inherited() {
     esac
     # The shell's glob can see its transient directory descriptor.
     [[ -L $entry ]] || continue
-    fg_start_marker=ready:inherited-descriptor
     exec {fd}>&- || return 1
-    [[ ! -L $entry ]] || return 1
   done
-  exec </dev/null
+  exec </dev/null || return 1
+  [[ $directory/0 -ef /dev/null && -p $directory/1 && -p $directory/2 ]] || return 1
+  for entry in "$directory"/*; do
+    case ${entry##*/} in
+      0|1|2) ;;
+      *) [[ ! -L $entry ]] || return 1 ;;
+    esac
+  done
 }
 close_inherited || exit 125
 "#;
@@ -95,11 +102,10 @@ shopt -s execfail || exit 125
         }
         text.push_str(&format!("unset -v {name} || exit 125\n"));
     }
-    text.push_str("fg_start_marker=ready\n");
     if environment.recorded {
         text.push_str(RECORDED_DESCRIPTORS);
     }
-    text.push_str("printf '%s' \"$fg_start_marker\" > \"$1\" || exit 125\n");
+    text.push_str("printf ready > \"$1\" || exit 125\n");
     for (i, name) in names.iter().enumerate() {
         text.push_str(&format!("{name}=${{FASTGATE_GUARD_V_{i}}} "));
     }
@@ -165,9 +171,13 @@ mod tests {
                 "/bin/bash",
                 "-p",
                 "-c",
-                "[[ ! -L /proc/$BASHPID/fd/9 && /proc/$BASHPID/fd/0 -ef /dev/null ]]",
+                r#"[[ ! -L /proc/$BASHPID/fd/9 && /proc/$BASHPID/fd/0 -ef /dev/null ]] || exit 1
+printf out
+printf err >&2"#,
             ])
             .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
             .expect("start guard");
         child
@@ -176,11 +186,11 @@ mod tests {
             .unwrap()
             .write_all(b"start\n")
             .expect("acknowledge the guard");
-        assert!(child.wait().expect("reap guard").success());
-        assert_eq!(
-            std::fs::read(marker).expect("guard marker"),
-            b"ready:inherited-descriptor"
-        );
+        let out = child.wait_with_output().expect("reap guard");
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"out");
+        assert_eq!(out.stderr, b"err");
+        assert_eq!(std::fs::read(marker).expect("guard marker"), b"ready");
     }
 
     #[test]
