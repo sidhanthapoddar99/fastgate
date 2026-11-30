@@ -65,8 +65,19 @@ impl Store {
     }
 }
 
+/// The expensive generated-content check runs once the reader tree has retired.
+#[derive(Clone, Copy)]
+pub(crate) enum InputCheck {
+    Handoff,
+    Retirement,
+}
+
 impl Store {
-    pub(crate) fn verify_output_inputs(&self, registration: &Registration) -> Result<()> {
+    pub(crate) fn verify_output_inputs(
+        &self,
+        registration: &Registration,
+        check: InputCheck,
+    ) -> Result<()> {
         let Some(ledger) = self.jobs().filter(|ledger| ledger.outputs_enabled()) else {
             return Ok(());
         };
@@ -81,6 +92,27 @@ impl Store {
                 return Err(refused(job.id(), "a shared output is no longer published"));
             };
             verify_published(&view, job.id())?;
+            if matches!(check, InputCheck::Retirement) {
+                let actual = super::fingerprint::published_digest(
+                    view.path,
+                    output.manifest.logical_root,
+                    output.manifest.cap.bytes(),
+                )
+                .map_err(|error| {
+                    refused(
+                        job.id(),
+                        &format!(
+                            "the retired reader's shared output could not be verified: {error}"
+                        ),
+                    )
+                })?;
+                if actual != view.content {
+                    return Err(refused(
+                        job.id(),
+                        "the retired reader's shared output digest changed",
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -103,6 +135,7 @@ pub(super) fn verify_published(view: &PublishedView, run: &crate::RunId) -> Resu
 }
 
 pub(crate) struct PreparedOutput {
+    pub(crate) peak: u64,
     id: GenerationId,
     view: PublishedView,
 }
@@ -120,7 +153,10 @@ impl Store {
             .filter(|record| record.id == writer.id && boot_id().ok() == Some(record.boot.as_str()))
             .ok_or_else(|| refused(run, "the shared output's measured record is missing"))?;
         let Phase::Measured {
-            allocation, root, ..
+            allocation,
+            root,
+            peak,
+            ..
         } = record.phase
         else {
             return Err(refused(run, "the producer has no final measurement"));
@@ -146,6 +182,16 @@ impl Store {
                 )
             })?;
         let path = mount.provider().to_owned();
+        let parent = writer
+            .path
+            .join(super::provider::NAME)
+            .join(super::provider::PAYLOAD);
+        if path.parent() != Some(parent.as_path()) {
+            return Err(refused(
+                run,
+                "the protected mount must use the funded provider parent",
+            ));
+        }
         let fd = backing::open(&path)?;
         source.verify_current_namespace(&fd).map_err(|error| {
             refused(
@@ -154,7 +200,7 @@ impl Store {
             )
         })?;
         backing::verify_bound(run, &record.boot, &allocation, root)?;
-        let matches = super::fingerprint::same_output(
+        let content = super::fingerprint::matched_digest(
             writer.path.clone(),
             path.clone(),
             record.manifest.logical_root,
@@ -167,19 +213,39 @@ impl Store {
             )
         })?;
         backing::verify_bound(run, &record.boot, &allocation, root)?;
+        let content = content.ok_or_else(|| {
+            refused(
+                run,
+                "the protected view differs from the retired writer's output",
+            )
+        })?;
         let view = PublishedView {
             path,
             identity: source.provider_root(),
             digest: source.manifest_digest(),
+            content,
         };
         verify_published(&view, run)?;
-        if !matches {
+        let combined = super::measure::allocated_with_provider(
+            &writer.path,
+            root,
+            record.manifest.cap.bytes(),
+            Some((view.path.clone(), view.identity)),
+        )
+        .map_err(|error| {
+            refused(
+                run,
+                &format!("its provider backing size could not be verified: {error}"),
+            )
+        })?;
+        if combined > record.manifest.cap.bytes() {
             return Err(refused(
                 run,
-                "the protected view differs from the retired writer's output",
+                "the staged output and provider setup exceeded their allocated budget",
             ));
         }
         Ok(PreparedOutput {
+            peak: peak.max(combined),
             id: record.id,
             view,
         })

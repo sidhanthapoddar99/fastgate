@@ -421,3 +421,90 @@ mod tests {
         }
     }
 }
+
+impl Store {
+    /// Resolve the storage budget for a named output producer in this fast-gate home.
+    pub fn output_budget(
+        &self,
+        project: &str,
+        target: &str,
+        configured: Option<std::num::NonZeroU64>,
+    ) -> fast_gate_diag::Result<std::num::NonZeroU64> {
+        read_output_peak(&self.output_peak_file(project, target))?
+            .or(configured)
+            .ok_or_else(|| {
+                Diagnostic::error(
+                    &code::COMMAND_NOT_RUN,
+                    format!(
+                        "output for {target} needs a measured peak or a project-declared budget"
+                    ),
+                )
+                .into()
+            })
+    }
+
+    pub(crate) fn remember_output_peak(
+        &self,
+        project: &str,
+        target: &str,
+        peak: u64,
+    ) -> fast_gate_diag::Result<()> {
+        let Some(peak) = std::num::NonZeroU64::new(peak) else {
+            return Ok(());
+        };
+        let path = self.output_peak_file(project, target);
+        make_dir(path.parent().expect("peak file has a directory"))?;
+        let _lock = lock(&path.with_extension("lock"))?;
+        let prior = read_output_peak(&path)?;
+        if prior.is_some_and(|value| value >= peak) {
+            return Ok(());
+        }
+        let bytes = serde_json::to_vec(&peak).map_err(|e| io(&path, "written", &e.into()))?;
+        match fast_gate_home::atomic::write(&path, &bytes)? {
+            fast_gate_home::atomic::Written::Durable => Ok(()),
+            fast_gate_home::atomic::Written::DurabilityUnknown(e) => Err(io(&path, "synced", &e)),
+        }
+    }
+
+    fn output_peak_file(&self, project: &str, target: &str) -> PathBuf {
+        self.dir("peaks")
+            .join(safe(project))
+            .join(format!("{}.output-bytes.json", safe(target)))
+    }
+}
+
+fn read_output_peak(path: &Path) -> fast_gate_diag::Result<Option<std::num::NonZeroU64>> {
+    read_small(path)?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(|e| io(path, "read", &e.into())))
+        .transpose()
+}
+
+#[cfg(test)]
+mod output_peak_tests {
+    use super::*;
+    use std::num::NonZeroU64;
+
+    #[test]
+    fn the_home_peak_takes_precedence_and_missing_budget_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        assert!(store.output_budget("project", "prepare", None).is_err());
+        let configured = NonZeroU64::new(1 << 20).unwrap();
+        assert_eq!(
+            store
+                .output_budget("project", "prepare", Some(configured))
+                .unwrap(),
+            configured
+        );
+        store
+            .remember_output_peak("project", "prepare", 64 << 10)
+            .unwrap();
+        assert_eq!(
+            store
+                .output_budget("project", "prepare", Some(configured))
+                .unwrap()
+                .get(),
+            64 << 10
+        );
+    }
+}

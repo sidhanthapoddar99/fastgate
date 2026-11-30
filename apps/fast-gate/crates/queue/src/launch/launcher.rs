@@ -376,7 +376,7 @@ impl Call {
         a.release().map_err(|e| e.to_string())?;
         if self.tree != Tree::Child {
             store
-                .verify_output_inputs(&self.registration)
+                .verify_output_inputs(&self.registration, crate::store::InputCheck::Handoff)
                 .map_err(|error| error.cause)?;
         }
         if let Some(watcher) = &mut output {
@@ -456,6 +456,9 @@ impl Call {
         // Probe outside admission on each attempt. The post-attach check refreshes memory
         // while keeping the same bounded disk evidence under this authorization lock.
         let disk = store.disk_observation(&self.registration)?;
+        if self.tree != Tree::Child {
+            store.verify_output_inputs(&self.registration, crate::store::InputCheck::Handoff)?;
+        }
         let a = store.admission_for_start(deadline)?;
         let Some(record) = self.start_registration(store, asked)? else {
             return Ok(None);

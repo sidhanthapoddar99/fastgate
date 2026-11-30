@@ -23,6 +23,15 @@ const CONFINED: ResolveFlags = ResolveFlags::BENEATH
 /// For an over-budget result, the returned lower bound is enough. A usable result counts the
 /// whole tree. Neither branch follows a symlink or opens a regular file for reading.
 pub(super) fn allocated(path: &Path, identity: RootIdentity, cap: u64) -> io::Result<u64> {
+    allocated_with_provider(path, identity, cap, None)
+}
+
+pub(super) fn allocated_with_provider(
+    path: &Path,
+    identity: RootIdentity,
+    cap: u64,
+    provider: Option<(std::path::PathBuf, RootIdentity)>,
+) -> io::Result<u64> {
     let path = path.to_owned();
     let end = Instant::now() + bounded_io::remaining(SAMPLE_LIMIT);
     bounded_io::within(Some(end), || {
@@ -43,8 +52,9 @@ pub(super) fn allocated(path: &Path, identity: RootIdentity, cap: u64) -> io::Re
                 bytes: 0,
                 remaining: MAX_ENTRIES,
                 inodes: BTreeSet::new(),
+                provider,
             };
-            scan.visit(root, 0)?;
+            scan.visit(root, 0, &mut path.clone())?;
             Ok(scan.bytes)
         })
     })
@@ -56,6 +66,7 @@ struct Scan {
     bytes: u64,
     remaining: usize,
     inodes: BTreeSet<u64>,
+    provider: Option<(std::path::PathBuf, RootIdentity)>,
 }
 
 impl Scan {
@@ -76,7 +87,12 @@ impl Scan {
         Ok(())
     }
 
-    fn visit(&mut self, directory: impl AsFd, depth: usize) -> io::Result<()> {
+    fn visit(
+        &mut self,
+        directory: impl AsFd,
+        depth: usize,
+        path: &mut std::path::PathBuf,
+    ) -> io::Result<()> {
         if depth > MAX_DEPTH {
             return Err(io::Error::other(
                 "the output tree exceeds the measurement depth limit",
@@ -92,6 +108,26 @@ impl Scan {
             if matches!(name.to_bytes(), b"." | b"..") {
                 continue;
             }
+            use std::os::unix::ffi::OsStrExt;
+            path.push(std::ffi::OsStr::from_bytes(name.to_bytes()));
+            if let Some((candidate, identity)) = &self.provider
+                && path == candidate
+            {
+                let known = fs::openat2(
+                    &directory,
+                    name,
+                    DIRECTORY,
+                    Mode::empty(),
+                    ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+                )?;
+                if RootIdentity::read(known)? != *identity {
+                    return Err(io::Error::other(
+                        "the shared output provider changed identity",
+                    ));
+                }
+                path.pop();
+                continue;
+            }
             let node = fs::openat2(
                 &directory,
                 name,
@@ -103,10 +139,11 @@ impl Scan {
             if FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
                 // Reopen the exact O_PATH directory, without re-resolving its name.
                 let child = fs::openat(&node, c".", DIRECTORY, Mode::empty())?;
-                self.visit(child, depth + 1)?;
+                self.visit(child, depth + 1, path)?;
             } else {
                 self.account(&stat)?;
             }
+            path.pop();
         }
         Ok(())
     }

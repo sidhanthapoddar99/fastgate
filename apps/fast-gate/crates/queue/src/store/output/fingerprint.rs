@@ -17,19 +17,30 @@ const WITHIN: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_SYMLINKS)
     .union(ResolveFlags::NO_MAGICLINKS);
 
-pub(super) fn same_output(
+pub(super) fn matched_digest(
     staging: PathBuf,
     protected: PathBuf,
     logical: PathBuf,
     bytes: u64,
-) -> io::Result<bool> {
+) -> io::Result<Option<[u8; 32]>> {
     let deadline = Instant::now() + bounded_io::remaining(Duration::from_secs(2));
     bounded_io::within(Some(deadline), || {
         bounded_io::with_deadline(move || {
             let staged = hash_root(&staging, &logical, bytes, deadline)?;
             let sealed = hash_root(&protected, &logical, bytes, deadline)?;
-            Ok(staged == sealed)
+            Ok((staged == sealed).then_some(sealed))
         })
+    })
+}
+
+pub(super) fn published_digest(
+    path: PathBuf,
+    logical: PathBuf,
+    bytes: u64,
+) -> io::Result<[u8; 32]> {
+    let deadline = Instant::now() + bounded_io::remaining(Duration::from_secs(2));
+    bounded_io::within(Some(deadline), || {
+        bounded_io::with_deadline(move || hash_root(&path, &logical, bytes, deadline))
     })
 }
 

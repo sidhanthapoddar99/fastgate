@@ -243,6 +243,14 @@ impl Supervisor<'_> {
                 )),
             }
         }
+        if self.call.tree != Tree::Child
+            && let Err(fault) = self.store.verify_output_inputs(
+                &self.call.registration,
+                crate::store::InputCheck::Retirement,
+            )
+        {
+            self.note(&format!("retired {}", fault.cause));
+        }
         if let Some(output) = self.resources.output.take()
             && let Err(why) = output.finish(self.store, &self.call.registration)
         {
