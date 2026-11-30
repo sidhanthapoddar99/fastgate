@@ -22,7 +22,8 @@ fn a_ready_helper_cannot_take_an_already_queued_frame_after_cutoff() {
         cutoff,
     };
     let root = File::open(".").unwrap();
-    report_descriptor(&child, &root, [0; 32], [0; 32]).unwrap();
+    let task = File::open("/proc/self").unwrap();
+    report_descriptors(&child, &[root.as_fd(), task.as_fd()], [0; 32], [0; 32]).unwrap();
     super::super::receive_root(&Control {
         stream: &supervisor,
         cutoff,
@@ -69,5 +70,59 @@ fn a_decoded_permission_still_expires_at_the_exec_gate() {
     assert_eq!(
         exec_before(&mut command, cutoff).unwrap_err().kind(),
         io::ErrorKind::TimedOut
+    );
+}
+
+#[test]
+fn the_helper_refuses_an_unexpected_extra_descriptor() {
+    let unexpected = File::open("/dev/null").unwrap();
+    let table = Dir::new(File::open("/proc/self/fd").unwrap()).unwrap();
+    assert!(
+        clean_descriptors(table)
+            .unwrap_err()
+            .to_string()
+            .contains("unexpected descriptor")
+    );
+    drop(unexpected);
+}
+
+#[test]
+fn exec_checks_the_mount_serving_the_named_file() {
+    use super::super::{MountPolicy, OrdinaryExecutable};
+    use std::path::Path;
+
+    let binary = std::env::current_exe().unwrap().canonicalize().unwrap();
+    let expected = OrdinaryExecutable::pin(&binary).unwrap();
+    assert!(
+        MountPolicy::read(expected.namespace())
+            .unwrap()
+            .can_execute()
+    );
+    assert!(
+        !MountPolicy::read(File::open("/proc/version").unwrap())
+            .unwrap()
+            .can_execute()
+    );
+
+    let checkout = rustix::io::fcntl_dupfd_cloexec(expected.namespace(), 0).unwrap();
+    let entered = File::open(binary.parent().unwrap()).unwrap();
+    let mut command = Command::new("no-payload-should-exec");
+    let cutoff = MonotonicDeadline::after(Duration::from_secs(5)).unwrap();
+    let error = exec_with_mount(
+        &mut command,
+        cutoff,
+        expected.mount,
+        checkout,
+        entered,
+        (
+            Path::new("/proc/version"),
+            Path::new(binary.file_name().unwrap()),
+        ),
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("mount serving the ordinary executable changed")
     );
 }

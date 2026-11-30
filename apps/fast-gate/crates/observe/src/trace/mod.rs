@@ -3,6 +3,7 @@
 mod calls;
 mod early;
 mod fields;
+mod launch;
 mod writes;
 pub use writes::WriteEvidence;
 
@@ -29,6 +30,7 @@ pub(crate) struct Access {
 pub(crate) struct Parsed {
     pub accesses: BTreeSet<Access>,
     pub faults: BTreeSet<Unkeyable>,
+    pub affinity: Option<Vec<u32>>,
     pub writes: Option<WriteEvidence>,
     pub read_only_denials: usize,
     primary: Option<u32>,
@@ -45,6 +47,7 @@ pub(crate) struct Parsed {
     generated: BTreeSet<PathBuf>,
     pipes: BTreeSet<u64>,
     boundary: Option<(PathBuf, PathBuf)>,
+    protected: bool,
 }
 
 struct Pending {
@@ -263,7 +266,27 @@ impl Parsed {
         let result = result.trim();
         let (name, args) = call.trim_end().strip_suffix(')')?.split_once('(')?;
         let args = fields::split(args)?;
-        if self.boundary.is_some() && !self.enter_payload(pid, name, &args, result)? {
+        let entering = self.boundary.is_some();
+        if entering && !self.enter_payload(pid, name, &args, result)? {
+            return Some(());
+        }
+        if self.protected
+            && ["-1 EACCES ", "-1 EPERM ", "-1 EROFS "]
+                .into_iter()
+                .any(|errno| result.starts_with(errno))
+        {
+            self.faults.insert(Unkeyable::SandboxDenied);
+        }
+        if self.protected
+            && (launch::observed_sandbox(name, &args)
+                || !entering && matches!(name, "execve" | "execveat"))
+        {
+            self.faults.insert(Unkeyable::ObservedSandbox);
+        }
+        if self.protected
+            && matches!(name, "write" | "writev" | "fcntl" | "fcntl64")
+            && launch::ordinary_output(name, &args)
+        {
             return Some(());
         }
         if self.writes.is_some() {
@@ -291,7 +314,7 @@ impl Parsed {
             helper.clear();
             return Some(false);
         }
-        if Path::new(&path) != payload.as_path() {
+        if path.as_bytes() != payload.as_os_str().as_encoded_bytes() {
             return None;
         }
         self.boundary = None;
@@ -313,6 +336,7 @@ pub(crate) fn decode(
 ) -> Parsed {
     let mut parsed = Parsed {
         scratch,
+        protected: boundary.is_some(),
         boundary,
         writes: record_writes.then(WriteEvidence::default),
         ..Parsed::default()

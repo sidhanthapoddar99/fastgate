@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 
 const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
+pub const LIGHT_JOBS: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "512");
+
 pub struct Sample {
     pub dir: tempfile::TempDir,
     pub home: tempfile::TempDir,
@@ -138,9 +140,13 @@ impl Sample {
 
     /// Runs with `--json` added and parses stdout as one document.
     pub fn json(&self, args: &[&str]) -> (Value, Output) {
+        self.json_env(args, &[])
+    }
+
+    pub fn json_env(&self, args: &[&str], env: &[(&str, &str)]) -> (Value, Output) {
         let mut all: Vec<&str> = args.to_vec();
         all.push("--json");
-        let out = self.run(&all);
+        let out = self.run_env(&all, env);
         let doc = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
             panic!(
                 "{all:?} printed no JSON document ({e}): {}",

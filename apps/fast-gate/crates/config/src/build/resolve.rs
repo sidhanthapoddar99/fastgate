@@ -23,6 +23,10 @@ use std::time::Duration;
 pub struct Config {
     /// `project.id`, when the file sets one.
     pub project_id: Option<String>,
+    pub deterministic_apart_from_traced_inputs: bool,
+    pub result_cache_clock_ttl: Option<Duration>,
+    /// Explicit environment names on strict targets, used by command result caching.
+    pub strict_target_environments: BTreeMap<String, Vec<String>>,
     /// `defaults.tier`.
     pub tier: Tier,
     /// `defaults.budget`.
@@ -70,6 +74,11 @@ pub fn resolve(
     let mut faults = Vec::new();
     let paths = Paths::new(root, home, file, &mut faults);
     let budget = budget_of(&file.defaults.budget, &mut faults);
+    let result_cache_clock_ttl = file
+        .project
+        .result_cache_clock_ttl
+        .as_ref()
+        .map(|ttl| budget_of(ttl, &mut faults));
     let tier = tier(file.defaults.tier.value);
     let mut model = Model {
         ignore_untracked: patterns(&file.selection.ignore_untracked, &mut faults),
@@ -120,6 +129,23 @@ pub fn resolve(
     }
     Ok(Config {
         project_id: file.project.id.as_ref().map(|s| s.value.clone()),
+        deterministic_apart_from_traced_inputs: file
+            .project
+            .deterministic_apart_from_traced_inputs
+            .as_ref()
+            .is_some_and(|declared| declared.value),
+        result_cache_clock_ttl,
+        strict_target_environments: file
+            .target
+            .iter()
+            .filter_map(|(name, target)| {
+                let audit = &target.value.audit;
+                audit
+                    .strict
+                    .then_some(audit.environment.as_ref()?)
+                    .map(|names| (name.clone(), names.clone()))
+            })
+            .collect(),
         tier,
         budget,
         fail_fast: file.defaults.fail_fast.value,

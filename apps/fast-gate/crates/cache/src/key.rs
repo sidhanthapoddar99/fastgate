@@ -15,7 +15,7 @@ use std::time::{Instant, SystemTime};
 type Hash = [u8; 32];
 
 /// Bump when the strong key changes meaning or representation.
-pub const KEY_VERSION: u32 = 7;
+pub const KEY_VERSION: u32 = 8;
 
 /// Everything about the effective unit besides the project files. Tool and derived identities
 /// must name verified inputs. An unknown identity makes the caller decline to construct a key.
@@ -30,7 +30,7 @@ pub struct Context<'a> {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Key(Hash);
+pub struct Key(pub(crate) Hash);
 
 impl Key {
     pub(crate) fn hex(&self) -> String {
@@ -69,7 +69,13 @@ impl Snapshot {
         now: SystemTime,
     ) -> Result<Self, Unkeyable> {
         let root = files::Root::open(root)?;
-        let captured = Self::capture(root, context.hash(), paths, now, None)?;
+        let captured = Self::capture(
+            root,
+            context.hash(),
+            paths,
+            (now, None),
+            rustix::thread::gettid(),
+        )?;
         Ok(Self::signed(context, keys, captured, None, None))
     }
 
@@ -110,10 +116,15 @@ impl Snapshot {
         let view = view.clone();
         let paths = paths.clone();
         let (now, deadline) = time;
+        let owner = rustix::thread::gettid();
         let captured = probe::within(deadline, move || -> Result<Captured, Unkeyable> {
             view.recheck()?;
             let root = files::Root::open(view.root.path())?;
-            let captured = Self::capture(root, sink, &paths, now, Some(deadline))?;
+            let mut captured = Self::capture(root, sink, &paths, (now, Some(deadline)), owner)?;
+            // A fresh mount's ctime describes projection, not changes to its immutable bytes.
+            if view.sealed_source {
+                captured.recently_changed = false;
+            }
             view.recheck()?;
             Ok(captured)
         })
@@ -133,8 +144,8 @@ impl Snapshot {
         root: files::Root,
         mut sink: Sha256,
         paths: &BTreeSet<Input>,
-        now: SystemTime,
-        deadline: Option<Instant>,
+        (now, deadline): (SystemTime, Option<Instant>),
+        owner: rustix::process::Pid,
     ) -> Result<Captured, Unkeyable> {
         let mut revisions = BTreeMap::new();
         let mut recently_changed = false;
@@ -144,7 +155,7 @@ impl Snapshot {
                     "the protected snapshot reached its deadline".into(),
                 ));
             }
-            let entry = root.capture(input, now)?;
+            let entry = root.capture(input, now, owner)?;
             feed(
                 &mut sink,
                 input.kind.tag(),
@@ -181,6 +192,47 @@ impl Snapshot {
 
     pub fn key(&self) -> &Key {
         &self.key
+    }
+
+    pub(crate) fn matches_affinity(&self, cpus: &[u32]) -> bool {
+        self.revisions
+            .get(&Input::cpu_affinity())
+            .is_some_and(|(observed, presence)| {
+                *presence == Presence::Present
+                    && *observed == files::affinity_digest(cpus.iter().copied())
+            })
+    }
+
+    pub(crate) fn missing_paths(&self) -> Vec<std::path::PathBuf> {
+        self.revisions
+            .iter()
+            .filter(|(_, (_, presence))| *presence == Presence::Missing)
+            .map(|(input, _)| input.path.clone())
+            .collect()
+    }
+
+    pub(crate) fn affinity_revision(&self) -> Option<Hash> {
+        self.revisions
+            .get(&Input::cpu_affinity())
+            .map(|(revision, _)| *revision)
+    }
+
+    pub(crate) fn recheck_affinity(
+        expected: Option<Hash>,
+        owner: rustix::process::Pid,
+    ) -> Result<(), Unkeyable> {
+        if let Some(expected) = expected
+            && expected != Self::read_affinity(owner)?
+        {
+            return Err(Unkeyable(
+                "the observed CPU affinity changed before credit".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn read_affinity(owner: rustix::process::Pid) -> Result<Hash, Unkeyable> {
+        Ok(files::affinity(owner)?.revision)
     }
 
     /// A hit must remain current through the end of a run that reused it.
@@ -299,6 +351,7 @@ impl crate::InputKind {
             Existence => b"existence",
             Directory => b"directory",
             WorkingDirectory => b"working-directory",
+            CpuAffinity => b"cpu-affinity",
         }
     }
 }

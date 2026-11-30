@@ -9,10 +9,10 @@ mod view;
 pub use evidence::{Input, InputKind, Observation, Presence, Unkeyable};
 pub use inventory::declared_paths;
 pub use key::{Context, KEY_VERSION, Key, Snapshot};
-pub use store::{Cache, Candidate, Lookup, Pass};
+pub use store::{Cache, Candidate, Lookup, NativePolicy, Pass, VerifiedFailure};
 pub use view::{
-    CommandRecipe, LaneSource, Prepared, PreparedCommand, ProtectedView, Provider, ViewBinding,
-    ViewPin, ViewStamp,
+    CommandRecipe, CommandRecording, CommandResult, LaneSource, Prepared, PreparedCommand,
+    ProtectedView, Provider, ViewBinding, ViewPin, ViewStamp,
 };
 
 #[cfg(test)]

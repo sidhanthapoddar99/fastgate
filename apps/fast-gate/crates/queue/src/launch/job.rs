@@ -6,6 +6,7 @@ use crate::jobs::lifecycle::{AdmittedJob, Job, Verdict};
 use crate::model::Registration;
 use crate::scope::Slice;
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
+use fast_gate_process::deadline::MonotonicDeadline;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -57,7 +58,7 @@ impl AdmittedJob {
     }
 
     pub fn retire(self, launcher: Started) -> Result<RetiredJob> {
-        self.retire_with(launcher, |launcher| launcher.wait_job(None, |_| {}))
+        self.retire_with(launcher, |launcher| launcher.wait_job(None, None, |_| {}))
     }
 
     pub fn retire_observed(
@@ -67,7 +68,20 @@ impl AdmittedJob {
         observe: impl FnMut(&Path),
     ) -> Result<RetiredJob> {
         self.retire_with(launcher, |launcher| {
-            launcher.wait_job(Some(interrupt), observe)
+            launcher.wait_job(None, Some(interrupt), observe)
+        })
+    }
+
+    /// The exact supervisor is asked to retire at the payload cutoff. An
+    /// unverified retirement leaves its charge in the queue.
+    pub fn retire_until(
+        self,
+        launcher: Started,
+        interrupt: &Interrupt,
+        cutoff: MonotonicDeadline,
+    ) -> Result<RetiredJob> {
+        self.retire_with(launcher, |launcher| {
+            launcher.wait_job(Some(cutoff), Some(interrupt), |_| {})
         })
     }
 

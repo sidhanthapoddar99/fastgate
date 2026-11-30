@@ -1,5 +1,7 @@
 use super::*;
 
+const FIXTURE_PROCESS: &str = "FG_TEST_RETAINED_PREP";
+
 #[test]
 fn valid_metadata_from_a_zero_exit_with_leftovers_is_refused() {
     with_run(|ctx| {
@@ -41,10 +43,11 @@ fn retained_metadata_refuses_missing_and_stale_lockfiles_without_restoring_them(
 }
 
 fn with_run(test: impl FnOnce(&RunCtx<'_>)) {
-    if cfg!(feature = "test-scratch") && std::env::var_os("FG_TEST_RUNTIME").is_none() {
+    if std::env::var_os(FIXTURE_PROCESS).is_none() {
         with_fixture_runtime();
         return;
     }
+    let _reaper = fast_gate_process::process::reaper::Reaper::start().expect("own fixture orphans");
     owned::install().unwrap();
     let dir = tempfile::Builder::new()
         .prefix("retained-prep-")
@@ -60,8 +63,10 @@ fn with_run(test: impl FnOnce(&RunCtx<'_>)) {
         &mut Vec::new(),
     )
     .unwrap();
-    let launcher =
-        Launcher::new(&root, &[], &BTreeMap::new(), &folder, "prepare.log", None).unwrap();
+    let launcher = Launcher::new(&root, &[], &BTreeMap::new(), &folder, "prepare.log", None)
+        .unwrap()
+        .with_short_fixture_grace();
+    let _retirement = FinishLauncher(&launcher);
     test(&RunCtx {
         root: &root,
         target: "test",
@@ -75,12 +80,33 @@ fn with_run(test: impl FnOnce(&RunCtx<'_>)) {
     });
 }
 
+struct FinishLauncher<'a>(&'a Launcher);
+
+impl Drop for FinishLauncher<'_> {
+    fn drop(&mut self) {
+        let finished = self.0.finish();
+        if !std::thread::panicking() {
+            assert_ne!(
+                finished.retire,
+                crate::process::Retire::Unknown,
+                "fixture retirement was not proved: {finished:?}"
+            );
+            assert_eq!(
+                crate::process::tree::no_children(),
+                Ok(true),
+                "fixture left a child"
+            );
+        }
+    }
+}
+
 fn with_fixture_runtime() {
     let runtime = tempfile::tempdir().unwrap();
     fs::set_permissions(runtime.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let test = std::thread::current();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test.name().unwrap(), "--nocapture"])
+        .env(FIXTURE_PROCESS, "1")
         .env("FG_TEST_RUNTIME", runtime.path())
         .output()
         .unwrap();

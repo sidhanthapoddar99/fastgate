@@ -19,6 +19,15 @@ const HELPER: &str = "/usr/bin/fusermount3";
 const DEADLINE: Duration = Duration::from_secs(2);
 
 pub(super) fn mount(path: &Path, label: &str) -> io::Result<OwnedFd> {
+    mount_with_options(path, label, "")
+}
+
+#[cfg(feature = "test-machine")]
+pub(super) fn mount_noexec(path: &Path, label: &str) -> io::Result<OwnedFd> {
+    mount_with_options(path, label, ",noexec")
+}
+
+fn mount_with_options(path: &Path, label: &str, extra: &str) -> io::Result<OwnedFd> {
     check_parent(path)?;
     let (receive, send) = UnixStream::pair()?;
     receive.set_read_timeout(Some(DEADLINE))?;
@@ -28,7 +37,7 @@ pub(super) fn mount(path: &Path, label: &str) -> io::Result<OwnedFd> {
             .env("_FUSE_COMMFD", "0")
             .arg("-o")
             .arg(format!(
-                "ro,nodev,nosuid,noatime,default_permissions,fsname={label}"
+                "ro,nodev,nosuid,noatime,default_permissions,fsname={label}{extra}"
             ))
             .arg("--")
             .arg(path),

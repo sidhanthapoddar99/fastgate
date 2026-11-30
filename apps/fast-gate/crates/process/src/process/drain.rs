@@ -14,6 +14,7 @@ use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
 mod reader;
 use super::capture::ByteBudget;
+pub(super) use reader::read_bytes;
 use reader::{Reading, reader};
 use std::io;
 use std::process::Child;

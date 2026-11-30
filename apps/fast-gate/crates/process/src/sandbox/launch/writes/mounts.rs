@@ -2,7 +2,7 @@
 
 use super::{PREPARE_EXEC, Root, entry, take_text, verify_pipe_or_null};
 use crate::deadline::MonotonicDeadline;
-use crate::sandbox::launch::{Control, EXECUTE, namespace_prefix, receive_root};
+use crate::sandbox::launch::{Control, EXECUTE, namespace_prefix, receive_descriptors};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
 mod exclude;
@@ -287,8 +287,8 @@ fn supervise(command: &mut Command, cutoff: MonotonicDeadline) -> io::Result<Exi
             stream: &parent,
             cutoff,
         };
-        let (mountinfo, _, _) =
-            receive_root(&control).map_err(|e| at("receive mount stream", e))?;
+        let ([mountinfo], _, _) =
+            receive_descriptors(&control).map_err(|e| at("receive mount stream", e))?;
         let mut mounts = MountWatch::open(mountinfo).map_err(|e| at("open mount watcher", e))?;
         control
             .write_all(&[CHECK])
@@ -422,7 +422,7 @@ fn authorize(setup: &Setup) -> io::Result<UnixStream> {
     // Open in the trusted helper, before it has received permission to start
     // the payload. The launcher keeps this same namespace stream through exit.
     let info = File::open("/proc/self/mountinfo").map_err(|e| at("open prepare mountinfo", e))?;
-    entry::report_descriptor(&control, &info, [0; 32], [0; 32])
+    entry::report_descriptors(&control, &[info.as_fd()], [0; 32], [0; 32])
         .map_err(|e| at("report prepare mountinfo", e))?;
     expect(&mut control, CHECK).map_err(|e| at("wait for prepare mount watch", e))?;
     setup

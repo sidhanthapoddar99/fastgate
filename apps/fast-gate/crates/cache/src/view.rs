@@ -4,7 +4,7 @@ mod lane;
 #[cfg(test)]
 mod tests;
 
-pub use lane::{CommandRecipe, LaneSource, PreparedCommand};
+pub use lane::{CommandRecipe, CommandRecording, CommandResult, LaneSource, PreparedCommand};
 
 use crate::{Cache, Candidate, Context, Input, Key, Lookup, Snapshot, Unkeyable};
 use fast_gate_home::CaseKeys;
@@ -44,6 +44,7 @@ pub struct ProtectedView {
     pub(crate) stamp: ViewStamp,
     pub(crate) binding: ViewBinding,
     pub(crate) directory_projection: Option<DirectoryProjection>,
+    pub(crate) sealed_source: bool,
 }
 
 impl ProtectedView {
@@ -67,6 +68,7 @@ impl ProtectedView {
             stamp,
             binding,
             directory_projection: None,
+            sealed_source: false,
         })
     }
 
@@ -238,6 +240,7 @@ impl<'a> Prepared<'a> {
     }
 
     /// Commit accounting when the caller has decided to skip on this protected result.
+    #[cfg(test)]
     fn credit_hit(&self, cache: &Cache, now: SystemTime, reuse: bool) -> Result<Lookup, Unkeyable> {
         let decision = self.lookup(cache, now, reuse)?;
         if let Lookup::Hit(pass) = &decision {
@@ -262,28 +265,112 @@ impl<'a> Prepared<'a> {
         wall_ms: u64,
         now: SystemTime,
         deadline: Instant,
+        passed: bool,
     ) -> Result<Candidate, Unkeyable> {
         let after = self.again(now, deadline)?;
-        Candidate::stage_in(
-            &self.before,
+        let inputs = self.observed_inputs(evidence, entered_projection)?;
+        let verify_affinity = |snapshot: &Snapshot| {
+            if evidence
+                .cpu_affinity()
+                .is_some_and(|mask| !snapshot.matches_affinity(mask))
+            {
+                return Err(unbound_affinity());
+            }
+            Ok(())
+        };
+        if inputs == self.inputs {
+            verify_affinity(&self.before)?;
+            return self.stage_for(
+                &self.before,
+                &after,
+                &inputs,
+                evidence,
+                entered_projection,
+                (wall_ms, passed),
+            );
+        }
+        if !self.pin.entered().sealed_source || !self.before.unchanged(&after) {
+            return Err(Unkeyable(
+                "the observed inputs cannot extend this source snapshot".into(),
+            ));
+        }
+        // The sealed tree proves the same absence before and after the trace. An affinity
+        // learned from the trace must additionally match the actual command thread.
+        let before = self.capture(&inputs, now, deadline)?;
+        verify_affinity(&before)?;
+        let after = self.capture(&inputs, now, deadline)?;
+        self.stage_for(
+            &before,
             &after,
+            &inputs,
+            evidence,
+            entered_projection,
+            (wall_ms, passed),
+        )
+    }
+
+    fn observed_inputs(
+        &self,
+        evidence: &Evidence,
+        projection: Option<DirectoryProjection>,
+    ) -> Result<BTreeSet<Input>, Unkeyable> {
+        let mut inputs = self.inputs.clone();
+        if evidence.cpu_affinity().is_some() {
+            inputs.insert(Input::cpu_affinity());
+        }
+        for observed in evidence
+            .inputs()
+            .iter()
+            .filter(|input| input.presence == fast_gate_observe::Presence::Missing)
+        {
+            inputs.insert(crate::evidence::observation(observed, projection)?.input);
+        }
+        Ok(inputs)
+    }
+
+    fn stage_for(
+        &self,
+        before: &Snapshot,
+        after: &Snapshot,
+        inputs: &BTreeSet<Input>,
+        evidence: &Evidence,
+        entered_projection: Option<DirectoryProjection>,
+        (wall_ms, passed): (u64, bool),
+    ) -> Result<Candidate, Unkeyable> {
+        Candidate::stage_in(
+            before,
+            after,
             self.run,
             evidence,
             entered_projection,
             wall_ms,
+            passed,
         )
-        .map(|candidate| candidate.remember(self.selector.clone(), self.inputs.clone()))
+        .map(|candidate| candidate.remember(self.selector.clone(), inputs.clone()))
     }
 
     fn again(&self, now: SystemTime, deadline: Instant) -> Result<Snapshot, Unkeyable> {
+        self.capture(&self.inputs, now, deadline)
+    }
+
+    fn capture(
+        &self,
+        inputs: &BTreeSet<Input>,
+        now: SystemTime,
+        deadline: Instant,
+    ) -> Result<Snapshot, Unkeyable> {
         self.pin.recheck_grant(deadline)?;
         Snapshot::take_in(
             self.pin.entered(),
             &self.recipe.context(),
-            &self.inputs,
+            inputs,
             self.keys,
             (now, deadline),
             self.recipe.invocation.as_ref(),
         )
     }
+}
+
+fn unbound_affinity() -> Unkeyable {
+    Unkeyable("the observed CPU affinity could not be bound to the cache lookup".into())
 }

@@ -171,8 +171,13 @@ impl Driver<'_, '_> {
         let job = loop {
             match waiting.poll_observed(self.interrupt)? {
                 JobAdmission::Waiting {
-                    job, retry_after, ..
+                    job,
+                    retry_after,
+                    reason,
                 } => {
+                    self.ctx
+                        .admission
+                        .observe(&registration.run, &prepared.plan.target, &reason);
                     waiting = job;
                     thread::sleep(retry_after);
                 }
@@ -485,8 +490,19 @@ impl Driver<'_, '_> {
             };
             match admission {
                 JobAdmission::Waiting {
-                    job, retry_after, ..
+                    job,
+                    retry_after,
+                    reason,
                 } => {
+                    let target = pending
+                        .plan
+                        .plan
+                        .part
+                        .as_deref()
+                        .unwrap_or(&pending.plan.plan.target);
+                    self.ctx
+                        .admission
+                        .observe(&job.registration().run, target, &reason);
                     pending.ticket = job;
                     pending.check_at = Instant::now() + retry_after;
                     batch.waiting.insert(id, pending);

@@ -29,6 +29,19 @@ use std::time::{Duration, Instant};
 /// running in its slice, before they are killed.
 pub const GRACE: Duration = Duration::from_secs(10);
 
+#[cfg(any(test, feature = "test-retirement"))]
+const FIXTURE_GRACE: Duration = Duration::from_millis(500);
+
+fn launcher_grace() -> Duration {
+    #[cfg(feature = "test-retirement")]
+    if std::env::var_os("FG_TEST_RUNTIME").is_some()
+        && std::env::var_os("FG_TEST_SHORT_RETIREMENT").is_some_and(|value| value == "1")
+    {
+        return FIXTURE_GRACE;
+    }
+    GRACE
+}
+
 /// Starts one target's children.
 pub struct Launcher {
     root: PathBuf,
@@ -58,6 +71,7 @@ pub struct Launcher {
     charges: Mutex<Charges>,
     recorder: Mutex<Option<Recorder>>,
     isolated: bool,
+    explicit: bool,
     writes: Option<launch::WriteBoundary>,
 }
 
@@ -126,7 +140,7 @@ impl Launcher {
             log_path,
             redactor: Redactor::from_process(env).with_arguments(wrap),
             slice: Mutex::new(slice),
-            grace: GRACE,
+            grace: launcher_grace(),
             forced: AtomicBool::new(false),
             starts: AtomicU32::new(0),
             launched: AtomicBool::new(false),
@@ -139,8 +153,15 @@ impl Launcher {
             charges: Mutex::new(Charges::new()),
             recorder: Mutex::new(None),
             isolated: false,
+            explicit: false,
             writes: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_short_fixture_grace(mut self) -> Self {
+        self.grace = FIXTURE_GRACE;
+        self
     }
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {

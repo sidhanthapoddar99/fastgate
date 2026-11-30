@@ -91,20 +91,15 @@ fn protected_prefix(
     env: &mut [(String, String)],
 ) -> io::Result<Vec<String>> {
     let current = std::env::current_exe()?;
-    let mut argv = vec![
+    let argv = vec![
         current.into_os_string().into_string().map_err(|_| {
             io::Error::other("the sealed launcher path cannot be passed as Unicode")
         })?,
         role.into(),
         serde_json::to_string(roots)?,
-        serde_json::to_string(&env.iter().map(|(name, _)| name).collect::<Vec<_>>())?,
+        super::environment::carry(env)?,
+        "--".into(),
     ];
-    // Payload overrides must reach the helper as inert values. For example LD_PRELOAD can
-    // affect the payload after Landlock, and cannot load a library into the helper before it.
-    for (index, (name, _)) in env.iter_mut().enumerate() {
-        *name = carrier(index);
-    }
-    argv.push("--".into());
     Ok(argv)
 }
 
@@ -201,13 +196,7 @@ fn execute(
         .ok_or_else(|| io::Error::other("no protected command"))?;
     let mut command = Command::new(program);
     command.args(args);
-    for (index, name) in keys.iter().enumerate() {
-        let key = carrier(index);
-        let value = std::env::var_os(&key).ok_or_else(|| {
-            io::Error::other("a payload environment value was not passed through the guard")
-        })?;
-        command.env_remove(key).env(name, value);
-    }
+    super::environment::restore(&mut command, &keys)?;
     entry::clean_descriptors(Dir::new(std::fs::File::open("/proc/self/fd")?)?)
         .map_err(|why| io::Error::other(format!("verify launcher descriptors: {why}")))?;
     for (fd, access, name) in [
@@ -240,10 +229,6 @@ fn execute(
     sandbox::enforce_writes(&grants)?;
     drop((handles, null));
     Err(command.exec())
-}
-
-fn carrier(index: usize) -> String {
-    format!("FASTGATE_WRITE_VALUE_{index}")
 }
 
 fn take_text(args: &mut impl Iterator<Item = std::ffi::OsString>) -> io::Result<String> {

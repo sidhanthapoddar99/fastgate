@@ -414,6 +414,14 @@ fn nextest_runs_and_judges_doc_cases_including_compile_fail() {
     let sample = project();
     let root = sample.dir.path();
     fs::write(root.join("fast-gate.toml"), NEXTEST).unwrap();
+    fs::write(
+        root.join("src/lib.rs"),
+        LIB.replace(
+            "/// assert_eq!(4, 2 + 2);",
+            "/// assert_eq!(4, 2 + 2);\n/// assert!(std::env::var_os(\"FIXTURE_DOC_FAIL\").is_none());",
+        ),
+    )
+    .unwrap();
     let (doc, exit) = run(&sample, &[], &[]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(
@@ -424,13 +432,13 @@ fn nextest_runs_and_judges_doc_cases_including_compile_fail() {
     assert_eq!(exit, 0, "doc-only name filter: {doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
 
-    fs::write(root.join("src/lib.rs"), LIB.replace("4, 2 + 2", "5, 2 + 2")).unwrap();
-    let (doc, exit) = run(&sample, &[], &[]);
+    let fail_doctest = [("FIXTURE_DOC_FAIL", "1")];
+    let (doc, exit) = run(&sample, &[], &fail_doctest);
     assert_eq!(exit, 1, "{doc}");
     assert_eq!(doc["cases"]["passed"], 4, "{doc}");
     let case = doc["failures"][0]["case"].as_str().expect("doc ID");
     assert!(case.starts_with("rustdoc/cargo-fixture "), "{doc}");
-    let (doc, exit) = run(&sample, &["--filter", "src/lib.rs"], &[]);
+    let (doc, exit) = run(&sample, &["--filter", "src/lib.rs"], &fail_doctest);
     assert_eq!(exit, 1, "the name filter also keeps the failure: {doc}");
     assert_eq!(doc["cases"]["selected"], 2, "{doc}");
 }

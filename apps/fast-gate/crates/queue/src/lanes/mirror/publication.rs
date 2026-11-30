@@ -20,6 +20,8 @@ use claims::{Claims, Controller, same_controller};
 pub use directory::DirectoryProjection;
 use freeze::FrozenTree;
 pub use launch::SourceExecution;
+#[cfg(feature = "test-machine")]
+pub use mount::NoexecCheckout;
 pub(in crate::lanes) use mount::recover_mount;
 use mount::{Bind, Mount, read_only_identity};
 pub use mount::{MountIntent, PublicationStartupError};

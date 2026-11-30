@@ -42,6 +42,7 @@ pub(super) struct Update<'a> {
     pub ack: &'a str,
     pub slice: &'a Slice,
     pub cutoff: MonotonicDeadline,
+    pub job_input: Option<&'a str>,
 }
 
 pub(super) enum Phase {
@@ -58,7 +59,14 @@ impl Update<'_> {
             slice,
             ack,
             cutoff,
+            job_input,
         } = self;
+        let job = if matches!(phase, Phase::Mark) {
+            let deadline = cutoff.instant().ok_or_else(super::watch::clock_limit)?;
+            store.stage_job_launch(registration, job_input, ack, deadline)?
+        } else {
+            None
+        };
         let a = store.lock_for_lane(cutoff)?;
         let (snapshot, reg, slice, ack) = (
             store.clone(),
@@ -80,18 +88,27 @@ impl Update<'_> {
         let Some(updates) = updates else {
             return Ok(false);
         };
-        write_updates(
+        let owner = store.clone();
+        let (a, installed) = write_updates(
             store.root(),
             cutoff,
             updates.into_iter().flatten(),
             a,
-            |_| Ok(()),
-        )?
-        .release()
-        .map_err(|e| store::io(store.root(), "unlocked", &e))?;
+            move |held| {
+                job.map(|job| owner.commit_open_handoff(held, job))
+                    .transpose()
+            },
+        )?;
+        a.release()
+            .map_err(|e| store::io(store.root(), "unlocked", &e))?;
+        if let Some(installed) = installed {
+            installed.sync()?;
+        }
         Ok(true)
     }
 }
+
+type Updates = [Option<RecordBytes>; 2];
 
 fn build_updates(
     store: &Store,
@@ -99,7 +116,7 @@ fn build_updates(
     slice: &Slice,
     ack: &str,
     phase: Phase,
-) -> Result<Option<[Option<RecordBytes>; 2]>> {
+) -> Result<Option<Updates>> {
     let mut record = store.registered_launch(registration)?;
     if store.cancelled(registration)? {
         return Ok(None);
@@ -107,7 +124,6 @@ fn build_updates(
     let registered = record.stage == Stage::Launching && record.ack.as_deref() == Some(ack);
     let (update, ownership) = match phase {
         Phase::Mark if record.stage == Stage::Admitted => {
-            store.check_lane_registration(registration)?;
             record.stage = Stage::Launching;
             record.ack = Some(ack.to_owned());
             (true, SliceOwnership::claim(ack))
@@ -140,13 +156,13 @@ pub(super) fn read<T: Send + 'static>(
     bounded_io::read_before(cutoff, || Ok(work())).map_err(|e| store::io(path, operation, &e))?
 }
 
-pub(super) fn write_updates(
+pub(super) fn write_updates<T: Send + 'static>(
     root: &Path,
     cutoff: MonotonicDeadline,
     updates: impl IntoIterator<Item = RecordBytes> + Send + 'static,
     admission: HeldAdmission,
-    finish: impl FnOnce(&Admission) -> Result<()> + Send + 'static,
-) -> Result<HeldAdmission> {
+    finish: impl FnOnce(&Admission) -> Result<T> + Send + 'static,
+) -> Result<(HeldAdmission, T)> {
     #[cfg(test)]
     let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StageWrite);
     let stages = bounded_io::write_before(cutoff, move || {
@@ -175,7 +191,7 @@ pub(super) fn write_updates(
         }
         cutoff.time_left()?;
         let result = finish(owned.get());
-        Ok(result.map(|()| owned))
+        Ok(result.map(|result| (owned, result)))
     });
     let unused = admission
         .lock()

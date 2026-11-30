@@ -128,6 +128,10 @@ impl Policy {
             _ => None,
         } {
             use std::os::unix::fs::{FileTypeExt, MetadataExt};
+            if self.protected.is_some() && kind == InputKind::Metadata {
+                evidence.unkeyable.insert(Unkeyable::UnverifiedDescriptor);
+                return;
+            }
             if !path.symlink_metadata().is_ok_and(|m| {
                 m.file_type().is_char_device() && m.rdev() == nix::sys::stat::makedev(1, device)
             }) {

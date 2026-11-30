@@ -41,7 +41,7 @@ toml.workspace = true
 
 [dev-dependencies]
 fast-gate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
-fast-gate-run = { workspace = true, features = ["test-scratch"] }
+fast-gate-run = { workspace = true, features = ["test-retirement", "test-scratch"] }
 jsonschema.workspace = true
 serde_json.workspace = true
 

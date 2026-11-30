@@ -3,6 +3,8 @@ config-dir = "."
 [project]
 id = "sample"
 include = []
+deterministic-apart-from-traced-inputs = true
+result-cache-clock-ttl = "5m"
 
 [defaults]
 tier = "fast"

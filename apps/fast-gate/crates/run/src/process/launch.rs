@@ -83,6 +83,12 @@ impl Launcher {
             .is_some())
     }
 
+    pub(crate) fn with_explicit_environment(mut self) -> Self {
+        self.isolated = true;
+        self.explicit = true;
+        self
+    }
+
     pub(crate) fn with_recorder(mut self, recorder: Recorder, isolated: bool) -> Self {
         lock(&self.charges).require_cgroup();
         self.recorder = Mutex::new(Some(recorder));
@@ -189,7 +195,10 @@ impl Launcher {
         {
             env.push((scope::SLICE_ENV.to_owned(), slice.name.clone()));
         }
-        if self.work_check.is_some() && std::env::var_os("FG_TEMP_CONTROL").is_some() {
+        if !self.explicit
+            && self.work_check.is_some()
+            && std::env::var_os("FG_TEMP_CONTROL").is_some()
+        {
             env.retain(|(name, _)| !matches!(name.as_str(), "TMPDIR" | "FG_TEMP_CONTROL"));
         }
         if let Some(boundary) = &self.writes {
@@ -243,13 +252,20 @@ impl Launcher {
                 })
             })
             .transpose()?;
+        let explicit = self
+            .explicit
+            .then(|| fast_gate_process::sandbox::launch::explicit_prefix(&marker, &mut env))
+            .transpose()
+            .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string())))?;
         let slice = lock(&self.slice);
         let (carried, mut env): (Vec<_>, Vec<_>) = env
             .into_iter()
             .partition(|(name, _)| slice.is_some() || scope::valid_name(name));
         let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
         // The recorded startup also clears inherited descriptors before a sealed write.
-        let prefix = if trace.is_some() || sealed.is_some() {
+        let prefix = if explicit.is_some() {
+            scope::start_explicit_prefix(slice.as_ref(), &marker, &names)
+        } else if trace.is_some() || sealed.is_some() {
             scope::start_recorded_prefix(slice.as_ref(), &marker, &names, self.isolated)
         } else if self.isolated {
             scope::start_isolated_prefix(slice.as_ref(), &marker, &names)
@@ -267,6 +283,7 @@ impl Launcher {
             full.extend(trace.prefix());
         }
         full.extend(sealed.into_iter().flatten());
+        full.extend(explicit.into_iter().flatten());
         full.extend(self.wrap.iter().cloned());
         full.extend(argv.iter().cloned());
         // bash -p preserves non-shell Unix keys in the inherited environment. They cannot

@@ -10,7 +10,11 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+pub(crate) mod fixture;
+
 const MAX_OUTPUT: usize = 16 * 1024;
+
 /// A finite budget for manager operations that have no enclosing run deadline.
 pub const DEFAULT_BUDGET: Duration = Duration::from_secs(90);
 
@@ -304,10 +308,10 @@ mod tests {
 
     #[test]
     fn a_client_with_open_output_cannot_hold_the_join() {
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", "sleep 1 & exit 0"]);
-        let d =
-            run(&mut cmd, Capture::Stdout, Duration::from_millis(100)).expect_err("open stdout");
+        let (mut cmd, holder) = fixture::pipe_holding_client();
+        let result = run(&mut cmd, Capture::Stdout, Duration::from_millis(100));
+        holder.release();
+        let d = result.expect_err("open stdout");
         assert_eq!(d.kind(), io::ErrorKind::TimedOut);
     }
 

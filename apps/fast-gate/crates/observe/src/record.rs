@@ -22,7 +22,17 @@ const SYSCALLS: &str = concat!(
     "%network,%ipc,mq_open,mq_unlink,mq_timedsend,mq_timedreceive,mq_notify,mq_getsetattr,",
     "sendfile,splice,copy_file_range,io_uring_setup,io_uring_enter,io_uring_register,",
     "open_by_handle_at,pidfd_getfd,unshare,setns,seccomp,prctl,fstat,ioctl,",
-    "ptrace,process_vm_readv,process_vm_writev,fanotify_init,inotify_add_watch,io_setup,io_submit,bpf"
+    "ptrace,process_vm_readv,process_vm_writev,fanotify_init,inotify_add_watch,io_setup,io_submit,bpf,",
+    "sched_getaffinity,sched_setaffinity"
+);
+const PROTECTED_SYSCALLS: &str = concat!(
+    "perf_event_open,keyctl,add_key,request_key,mount,umount2,",
+    "open_tree,move_mount,fsopen,fsconfig,fsmount,mount_setattr,",
+    "%creds,getgroups,getgroups32,getpid,getppid,gettid,getpgrp,getpgid,getsid,",
+    "uname,sethostname,setdomainname,sysinfo,personality,",
+    "capget,capset,umask,getrlimit,ugetrlimit,setrlimit,prlimit64,",
+    "rt_sigaction,rt_sigprocmask,rt_sigpending,sigaltstack,statfs,fstatfs,",
+    "write,writev,fcntl,fcntl64"
 );
 
 pub struct Recorder {
@@ -137,6 +147,19 @@ impl Recorder {
             self.passed += 1;
         }
         self.evidence.unkeyable.extend(parsed.faults);
+        if let Some(mask) = parsed.affinity {
+            if self
+                .evidence
+                .affinity
+                .as_ref()
+                .is_some_and(|known| known != &mask)
+            {
+                self.refuse(Unkeyable::UnsupportedOperation(
+                    "changing cpu affinity".into(),
+                ));
+            }
+            self.evidence.affinity = Some(mask);
+        }
         let classifier = self.classifier.clone();
         let evidence = Evidence::new(self.evidence.identity.clone());
         self.collect(until, move || {
@@ -260,42 +283,58 @@ impl Trace {
     }
 
     pub fn prefix(&self) -> Vec<String> {
-        self.prefix_to(&format!(
-            "/proc/{}/fd/{}",
-            std::process::id(),
-            self.writer.as_raw_fd()
-        ))
+        self.prefix_to(
+            &format!(
+                "/proc/{}/fd/{}",
+                std::process::id(),
+                self.writer.as_raw_fd()
+            ),
+            false,
+        )
     }
 
     /// The protected supervisor attaches this exact writer to strace's inherited stderr.
-    pub fn inherited_output(&self) -> (BorrowedFd<'_>, Vec<String>) {
-        (self.writer.as_fd(), self.prefix_to("/proc/self/fd/2"))
+    pub fn inherited_output(&self, sample_exec: bool) -> (BorrowedFd<'_>, Vec<String>) {
+        let mut argv = self.prefix_to("/proc/self/fd/2", true);
+        if sample_exec {
+            // Retain the actual image through the first exit entry for the procfd sample.
+            argv.insert(
+                argv.len() - 1,
+                "--inject=exit,exit_group:delay_enter=20ms".into(),
+            );
+        }
+        (self.writer.as_fd(), argv)
     }
 
-    fn prefix_to(&self, output: &str) -> Vec<String> {
-        let syscalls = if self.record_writes {
-            format!("trace={SYSCALLS},{WRITE_SYSCALLS}")
+    fn prefix_to(&self, output: &str, protected: bool) -> Vec<String> {
+        let mut filter = if protected {
+            format!("trace={SYSCALLS},{PROTECTED_SYSCALLS},exit,exit_group")
         } else {
             format!("trace={SYSCALLS}")
         };
-        [
-            STRACE,
-            "-f",
-            "--seccomp-bpf",
+        if self.record_writes {
+            filter.push(',');
+            filter.push_str(WRITE_SYSCALLS);
+        }
+        // A seccomp ERRNO rejection takes precedence over strace's seccomp event.
+        // The protected producer must see those rejected calls as well.
+        let mut prefix = vec![STRACE, "-f"];
+        if !protected {
+            prefix.push("--seccomp-bpf");
+        }
+        prefix.extend([
             "--kill-on-exit",
             "-q",
             "-s",
             "0",
             "-yy",
             "-e",
-            &syscalls,
+            &filter,
             "-o",
             output,
             "--",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+        ]);
+        prefix.into_iter().map(str::to_owned).collect()
     }
 
     fn finish(self, until: Instant) -> io::Result<trace::Parsed> {

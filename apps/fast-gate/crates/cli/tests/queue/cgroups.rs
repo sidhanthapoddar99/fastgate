@@ -113,6 +113,45 @@ fn a_run_under_a_callers_limit_gets_a_slice_capped_at_its_own_grant() {
 }
 
 #[test]
+fn an_impossible_exec_names_the_settings_and_never_enters_the_queue() {
+    systemd();
+    let s = Sample::new();
+    let args = [
+        "queue",
+        "exec",
+        "--json",
+        "--run",
+        "impossible",
+        "--memory",
+        "9GiB",
+        "--",
+        "touch",
+        "ran",
+    ];
+    let out = Capped::new()
+        .command(&s, "8G", &args)
+        .output()
+        .expect("runs");
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(code(&out), 2, "{doc}");
+    let diagnostic = &doc["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "FG8006", "{doc}");
+    let cause = diagnostic["cause"].as_str().expect("cause");
+    assert!(
+        cause.contains("needs 9.0 GiB") && cause.contains("at most 8.0 GiB"),
+        "{doc}"
+    );
+    let notes = diagnostic["notes"].to_string();
+    assert!(
+        notes.contains("--memory") && notes.contains("--threads"),
+        "{doc}"
+    );
+    let status = queue(&s);
+    assert_eq!(status["waiting"], serde_json::json!([]), "{status}");
+    assert!(!s.dir.path().join("ran").exists());
+}
+
+#[test]
 fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
     systemd();
     let s = sample();
