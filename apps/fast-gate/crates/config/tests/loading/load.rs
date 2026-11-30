@@ -69,6 +69,7 @@ fn the_sample_with_every_key_loads_its_options() {
         RunKind::Command {
             argv: vec!["./ctl".into(), "test".into(), "platform-api".into()],
             junit: true,
+            threads: None,
         }
     );
     assert_eq!(api.budget, Some(Duration::from_secs(120)));
@@ -111,6 +112,31 @@ fn native_result_reuse_requires_explicit_project_settings() {
     let invalid = format!("[project]\nresult-cache-clock-ttl = \"0s\"\n{TARGET_ONLY}");
     let diagnostics = errors(&[("fast-gate.toml", &invalid)]);
     assert_eq!(places(&diagnostics)[0].3, "project.result-cache-clock-ttl");
+}
+
+#[test]
+fn command_threads_are_positive_and_default_to_one() {
+    let dir = project(&[("fast-gate.toml", TARGET_ONLY)]);
+    let loaded = load(Find::Upward(dir.path().into())).expect("default command");
+    assert_eq!(loaded.config.runs["t"].kind.command_width(), Some(1));
+
+    let wide = format!("{TARGET_ONLY}threads = 3\n");
+    let dir = project(&[("fast-gate.toml", &wide)]);
+    let loaded = load(Find::Upward(dir.path().into())).expect("wide command");
+    assert_eq!(loaded.config.runs["t"].kind.command_width(), Some(3));
+
+    for value in ["0", "-1", "4294967296", "\"3\""] {
+        let invalid = format!("{TARGET_ONLY}threads = {value}\n");
+        let diags = errors(&[("fast-gate.toml", &invalid)]);
+        assert_eq!(places(&diags)[0].3, "target.t.threads");
+    }
+}
+
+#[test]
+fn a_command_cannot_override_its_configured_lease_width() {
+    let config = format!("{TARGET_ONLY}threads = 3\nenv.FASTGATE_LEASE_THREADS = '9'\n");
+    let diags = errors(&[("fast-gate.toml", &config)]);
+    assert_eq!(places(&diags)[0].3, "target.t.env.FASTGATE_LEASE_THREADS");
 }
 
 #[test]

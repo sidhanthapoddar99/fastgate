@@ -541,7 +541,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 1,
-          "description": "For a Rust target: the maximum number of test threads."
+          "description": "For a command target: the CPU width to reserve, with a default of one.\nFor a Rust target: the maximum number of test threads."
         },
         "wrap": {
           "type": "array",

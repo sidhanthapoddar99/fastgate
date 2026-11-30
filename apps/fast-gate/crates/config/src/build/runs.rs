@@ -54,13 +54,27 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 pub enum RunKind {
     /// A program and its arguments, run from the project root, and whether it writes a JUnit
     /// report to the path fast-gate gives it.
-    Command { argv: Vec<String>, junit: bool },
+    Command {
+        argv: Vec<String>,
+        junit: bool,
+        threads: Option<NonZeroU32>,
+    },
     /// `cargo nextest` over one Cargo manifest.
     Nextest(Nextest),
     /// `cargo test` over one Cargo manifest.
     CargoTest(CargoTest),
     /// An ordered selection of other targets, prepared and run one at a time.
     Parts(Vec<String>),
+}
+
+impl RunKind {
+    /// A command's exact CPU request. Rust runners take a share up to their ceiling.
+    pub fn command_width(&self) -> Option<u32> {
+        match self {
+            Self::Command { threads, .. } => Some(threads.map_or(1, NonZeroU32::get)),
+            _ => None,
+        }
+    }
 }
 
 /// Cargo inputs shared by nextest, libtest and rustdoc.
@@ -336,9 +350,18 @@ fn command_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Op
         faults.push(d);
         return None;
     }
+    if def.threads.is_some()
+        && let Some(value) = def.env.get("FASTGATE_LEASE_THREADS")
+    {
+        faults.push(value.diagnostic(
+            &codes::config::BAD_VALUE,
+            "FASTGATE_LEASE_THREADS comes from the queue grant",
+        ));
+    }
     Some(RunKind::Command {
         argv: argv.value.clone(),
         junit: def.junit.as_ref().is_some_and(|j| j.value),
+        threads: def.threads.as_ref().map(|threads| threads.value),
     })
 }
 
@@ -604,6 +627,7 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
                 ("env", !def.env.is_empty()),
                 ("budget", def.budget.is_some()),
                 ("timeout", def.timeout.is_some()),
+                ("threads", def.threads.is_some()),
             ],
         ),
         _ => unreachable!("tool runners resolve as checks"),
@@ -615,7 +639,6 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
         ("test", !def.test.is_empty()),
         ("doc", def.doc.is_some()),
         ("profile", def.profile.is_some()),
-        ("threads", def.threads.is_some()),
     ];
     let foreign = set
         .into_iter()

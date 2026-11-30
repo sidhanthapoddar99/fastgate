@@ -90,7 +90,7 @@ impl<'a> Eligible<'a> {
         let policy =
             NativePolicy::deterministic_apart_from_traced_inputs(config.result_cache_clock_ttl?)?;
         let run = config.runs.get(target)?;
-        let RunKind::Command { argv, junit: false } = &run.kind else {
+        let RunKind::Command { argv, junit: false, .. } = &run.kind else {
             return None;
         };
         let (program, rest) = argv.split_first()?;

@@ -192,6 +192,7 @@ fn serial(
     work: &Work<'_>,
 ) -> Result<Outcome, Failure> {
     let (mut request, _) = request(queue, work, None, None, &mut warnings)?;
+    serial_width(work, &mut request.ask);
     warnings.extend(queue.fit_default_memory(&mut request).map_err(queue_fault)?);
     if queue
         .disk_policy(&request.worktree)?
@@ -238,6 +239,25 @@ fn serial(
         (lease.run().clone(), wait)
     }).collect();
     with_handoff_waits(ctx, outcome, waits)
+}
+
+/// Serial targets share one lease, so the widest command must fit before any run.
+fn serial_width(work: &Work<'_>, ask: &mut Ask) {
+    let runs = &work.loaded.config.runs;
+    let leaves = work.picked.targets.iter().flat_map(|name| match &runs[name].kind {
+        fast_gate_config::RunKind::Parts(parts) => parts.as_slice(),
+        _ => std::slice::from_ref(name),
+    });
+    let mut only_commands = !work.picked.targets.is_empty();
+    for name in leaves {
+        match runs[name].kind.command_width() {
+            Some(width) => ask.threads_min = ask.threads_min.max(width),
+            None => only_commands = false,
+        }
+    }
+    if only_commands {
+        ask.threads_max = ask.threads_min;
+    }
 }
 
 fn request(

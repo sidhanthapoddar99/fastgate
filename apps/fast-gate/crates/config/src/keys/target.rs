@@ -117,6 +117,7 @@ pub struct TargetDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
     pub profile: Option<Sourced<String>>,
+    /// For a command target: the CPU width to reserve, with a default of one.
     /// For a Rust target: the maximum number of test threads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threads: Option<Sourced<NonZeroU32>>,

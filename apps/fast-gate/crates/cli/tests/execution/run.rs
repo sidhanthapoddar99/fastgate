@@ -149,6 +149,63 @@ fn a_target_reports_the_source_and_value_of_its_write_charge() {
 }
 
 #[test]
+fn a_command_receives_its_exact_cpu_grant_alone_and_beside_a_default_leaf() {
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[target.wide]
+runner = "command"
+threads = 3
+command = ["sh", "width-proof", "wide"]
+
+[target.default]
+runner = "command"
+command = ["sh", "width-proof", "default"]
+"#,
+    )
+    .expect("config");
+    std::fs::write(
+        s.dir.path().join("width-proof"),
+        r#"printf '%s' "$FASTGATE_LEASE_THREADS" > "$1""#,
+    )
+    .expect("command witness");
+    for targets in [&["run", "wide"][..], &["run", "wide", "default"][..]] {
+        let (doc, out) = s.json(targets);
+        assert_eq!(code(&out), 0, "{doc}");
+        assert_eq!(
+            std::fs::read_to_string(s.dir.path().join("wide")).unwrap(),
+            "3"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(s.dir.path().join("default")).unwrap(),
+        "1"
+    );
+}
+
+#[test]
+fn a_command_wider_than_its_project_cap_does_not_start() {
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[share]
+cpu = "2"
+
+[target.wide]
+runner = "command"
+threads = 3
+command = ["touch", "started"]
+"#,
+    )
+    .expect("config");
+    let (doc, out) = s.json(&["run", "wide"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(!s.dir.path().join("started").exists());
+}
+
+#[test]
 fn one_queue_lease_covers_build_and_test() {
     let s = Sample::new();
     let config = r#"
