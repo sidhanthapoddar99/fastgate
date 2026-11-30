@@ -1,4 +1,4 @@
-//! Builds once, lists cases against one retained build, and reuses it for payload execution.
+//! Laboratory build/list reuse. These observations have no authority to skip a production run.
 
 use super::{NextestRunner, Pass, args, fault, list, prepare, script, sh};
 use crate::{
@@ -147,8 +147,8 @@ impl RetainedNextest<'_> {
         self.root.recheck().map_err(io_fault)
     }
 
-    /// The lookup uses the retained bytes and listed cases under the same artifact pin.
-    pub fn with_cache_inputs<T>(
+    /// Inspect the laboratory inputs under the same artifact pin.
+    fn inspect_inputs<T>(
         &self,
         lookup: impl FnOnce(&BTreeMap<String, [u8; 32]>, &[crate::CaseId]) -> T,
     ) -> fast_gate_diag::Result<T> {

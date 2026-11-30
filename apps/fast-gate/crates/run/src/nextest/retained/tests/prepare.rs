@@ -77,6 +77,7 @@ fn with_run(test: impl FnOnce(&RunCtx<'_>)) {
 
 fn with_fixture_runtime() {
     let runtime = tempfile::tempdir().unwrap();
+    fs::set_permissions(runtime.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let test = std::thread::current();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test.name().unwrap(), "--nocapture"])

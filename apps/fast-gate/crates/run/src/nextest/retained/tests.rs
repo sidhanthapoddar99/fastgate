@@ -185,7 +185,7 @@ fn key_includes_retained_bytes(parent: &Path, retained: &RetainedNextest<'_>) {
     let tools = BTreeMap::new();
     let environment = BTreeMap::<OsString, OsString>::new();
     retained
-        .with_cache_inputs(|identities, cases| {
+        .inspect_inputs(|identities, cases| {
             assert_eq!(cases.len(), 1);
             let name = identities
                 .keys()

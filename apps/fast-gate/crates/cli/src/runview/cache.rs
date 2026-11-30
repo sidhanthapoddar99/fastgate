@@ -5,9 +5,11 @@ mod protected_tests;
 
 use super::Picked;
 use clap::ArgMatches;
+use fast_gate_config::{Run, RunKind};
 use fast_gate_diag::{Diagnostic, codes::home};
 use fast_gate_run::folder::Folder;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 #[derive(Serialize)]
 pub struct Note<'a> {
@@ -35,21 +37,28 @@ pub fn bypass(m: &ArgMatches) -> Option<&'static str> {
     }
 }
 
-pub fn notes<'a>(m: &ArgMatches, picked: &'a Picked) -> Vec<Note<'a>> {
-    let (decision, why) = bypass(m).map_or(
-        (
-            Decision::Unkeyable,
-            "the target has no verified protected execution view",
-        ),
-        |why| (Decision::Bypassed, why),
-    );
+pub fn notes<'a>(
+    m: &ArgMatches,
+    picked: &'a Picked,
+    runs: &BTreeMap<String, Run>,
+) -> Vec<Note<'a>> {
+    let bypass = bypass(m);
     picked
         .targets
         .iter()
-        .map(|target| Note {
-            target,
-            decision,
-            why,
+        .map(|target| {
+            let reason = match runs.get(target).map(|run| &run.kind) {
+                Some(RunKind::Nextest(_)) => "nextest has no sealed artifact and runtime grant",
+                _ => "the target has no verified protected execution view",
+            };
+            let (decision, why) = bypass.map_or((Decision::Unkeyable, reason), |why| {
+                (Decision::Bypassed, why)
+            });
+            Note {
+                target,
+                decision,
+                why,
+            }
         })
         .collect()
 }

@@ -301,7 +301,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         )?
         .diagnostics(diags));
     }
-    let cache_notes = cache::notes(m, &picked);
+    let cache_notes = cache::notes(m, &picked, &loaded.config.runs);
     diags.extend(cache::retain(&run_dir, &cache_notes));
     let shown = Shown {
         cache_notes: &cache_notes,

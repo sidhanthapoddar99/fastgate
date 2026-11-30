@@ -76,7 +76,13 @@ fn every_case_keeps_its_own_binary_and_a_second_run_with_priorities_passes() {
         // The second run used the slow-first order, and nextest took it: no fallback.
         let all = format!("{}{}", stdout(&out), common::stderr(&out));
         assert!(!all.contains("FG6034"), "{run}: {all}");
-        let tool = std::path::Path::new(json(&out)["run_dir"].as_str().expect("run_dir"))
+        let doc = json(&out);
+        assert_eq!(doc["cache"][0]["decision"], "unkeyable");
+        assert_eq!(
+            doc["cache"][0]["why"],
+            "nextest has no sealed artifact and runtime grant"
+        );
+        let tool = std::path::Path::new(doc["run_dir"].as_str().expect("run_dir"))
             .join("all/nextest-tool.toml");
         let tool = std::fs::read_to_string(tool).expect("the tool config");
         assert_eq!(
