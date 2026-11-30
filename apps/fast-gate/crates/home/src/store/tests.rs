@@ -137,21 +137,21 @@ fn target_completion_migration_refuses_pre_completion_readers_and_writers() {
 
 #[test]
 fn a_retry_never_starts_after_its_deadline() {
-    let busy = || {
-        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), None)
-    };
-    let deadline = Instant::now() + Duration::from_millis(40);
-    let mut late = 0;
-    let result: rusqlite::Result<()> = retry_until(deadline, |left| {
-        if Instant::now() >= deadline {
-            late += 1;
-        }
-        std::thread::sleep(left.min(Duration::from_millis(15)));
-        Err(busy())
-    });
-    assert!(result.is_err());
-    assert_eq!(late, 0, "an attempt started after the deadline");
-    assert!(Instant::now() < deadline + Duration::from_millis(20));
+    let clock = std::cell::Cell::new(Duration::from_millis(40));
+    let mut attempts = Vec::new();
+    let result: rusqlite::Result<()> = retry(
+        || clock.get(),
+        |_| clock.set(Duration::ZERO),
+        |left| {
+            attempts.push(left);
+            Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                None,
+            ))
+        },
+    );
+    assert!(is_busy(&result.expect_err("busy after backoff")));
+    assert_eq!(attempts, [Duration::from_millis(40)]);
     let locked = rusqlite::Error::SqliteFailure(
         rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_LOCKED),
         None,

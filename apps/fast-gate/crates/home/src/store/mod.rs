@@ -252,22 +252,37 @@ fn journal_mode_wal(conn: &Connection, path: &Path) -> fast_gate_diag::Result<St
 }
 
 /// Runs `attempt` with the time left until `deadline`, again after a growing pause while it answers
-/// busy. The clock is read after each attempt, because the attempt itself may have waited, so no
-/// pause and no attempt starts once the deadline has passed.
+/// busy. The clock is read after each busy attempt and again after backoff. Neither an attempt
+/// nor a scheduled pause can grant a retry past the deadline.
 fn retry_until<T>(
     deadline: Instant,
+    attempt: impl FnMut(Duration) -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    retry(
+        || deadline.saturating_duration_since(Instant::now()),
+        std::thread::sleep,
+        attempt,
+    )
+}
+
+fn retry<T>(
+    remaining: impl Fn() -> Duration,
+    mut sleep: impl FnMut(Duration),
     mut attempt: impl FnMut(Duration) -> rusqlite::Result<T>,
 ) -> rusqlite::Result<T> {
     let mut pause = Duration::from_millis(1);
+    let mut left = remaining();
     loop {
-        let result = attempt(deadline.saturating_duration_since(Instant::now()));
-        match result {
+        match attempt(left) {
             Err(e) if is_busy(&e) => {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left <= pause {
+                if remaining() <= pause {
                     return Err(e);
                 }
-                std::thread::sleep(pause);
+                sleep(pause);
+                left = remaining();
+                if left.is_zero() {
+                    return Err(e);
+                }
                 pause = (pause * 2).min(Duration::from_millis(50));
             }
             other => return other,
