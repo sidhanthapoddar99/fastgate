@@ -26,10 +26,32 @@ const WAIT: &str = r#"acknowledge() {
 acknowledge || exit 125
 "#;
 
+const RECORDED_DESCRIPTORS: &str = r#"
+close_inherited() {
+  local directory=/proc/$BASHPID/fd entry fd
+  [[ -r $directory && -x $directory ]] || return 1
+  for entry in "$directory"/*; do
+    fd=${entry##*/}
+    case $fd in
+      0|1|2) continue ;;
+      *[!0-9]*) return 1 ;;
+    esac
+    # The shell's glob can see its transient directory descriptor.
+    [[ -L $entry ]] || continue
+    fg_start_marker=ready:inherited-descriptor
+    exec {fd}>&- || return 1
+    [[ ! -L $entry ]] || return 1
+  done
+  exec </dev/null
+}
+close_inherited || exit 125
+"#;
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Environment<'a> {
     pub isolated: bool,
     pub removed: &'a [&'a str],
+    pub recorded: bool,
 }
 
 pub(super) fn check_script(names: &[&str], environment: Environment<'_>) -> Result<String, String> {
@@ -73,7 +95,11 @@ shopt -s execfail || exit 125
         }
         text.push_str(&format!("unset -v {name} || exit 125\n"));
     }
-    text.push_str("printf ready > \"$1\" || exit 125\n");
+    text.push_str("fg_start_marker=ready\n");
+    if environment.recorded {
+        text.push_str(RECORDED_DESCRIPTORS);
+    }
+    text.push_str("printf '%s' \"$fg_start_marker\" > \"$1\" || exit 125\n");
     for (i, name) in names.iter().enumerate() {
         text.push_str(&format!("{name}=${{FASTGATE_GUARD_V_{i}}} "));
     }
@@ -110,8 +136,52 @@ pub fn workload_observed(pid: u32, marker: &std::path::Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader};
+    use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn a_recorded_start_closes_an_inherited_pipe_and_replaces_stdin() {
+        let folder = tempfile::tempdir().expect("temp");
+        let marker = folder.path().join("start");
+        let script = wait_script(
+            &[],
+            Environment {
+                recorded: true,
+                ..Environment::default()
+            },
+        )
+        .expect("recorded startup script");
+        let mut child = Command::new("/bin/bash")
+            .args([
+                "-p",
+                "-c",
+                r#"exec 9< <(printf outside); exec /bin/bash -p -c "$@""#,
+                "fixture",
+                &script,
+                "recorded-start",
+            ])
+            .arg(&marker)
+            .args([
+                "/bin/bash",
+                "-p",
+                "-c",
+                "[[ ! -L /proc/$BASHPID/fd/9 && /proc/$BASHPID/fd/0 -ef /dev/null ]]",
+            ])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("start guard");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"start\n")
+            .expect("acknowledge the guard");
+        assert!(child.wait().expect("reap guard").success());
+        assert_eq!(
+            std::fs::read(marker).expect("guard marker"),
+            b"ready:inherited-descriptor"
+        );
+    }
 
     #[test]
     fn a_ready_marker_does_not_prove_the_workload_has_started() {

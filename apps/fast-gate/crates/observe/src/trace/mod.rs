@@ -34,6 +34,7 @@ pub(crate) struct Parsed {
     primary_exit: Option<Option<i32>>,
     scratch: Option<PathBuf>,
     generated: BTreeSet<PathBuf>,
+    pipes: BTreeSet<u64>,
 }
 
 impl Parsed {

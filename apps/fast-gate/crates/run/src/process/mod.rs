@@ -10,7 +10,7 @@ use fast_gate_process::process::{drain, retire};
 
 use crate::folder::Folder;
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use fast_gate_observe::Recorder;
+use fast_gate_observe::{Recorder, Unkeyable};
 use redact::Redactor;
 use scope::Slice;
 use std::collections::BTreeMap;
@@ -381,12 +381,19 @@ impl Launcher {
         let error =
             |why: String| Box::new(Diagnostic::error(&code::CANNOT_START, self.redact(&why)));
         match read {
-            Ok(bytes) if bytes == b"ready" => removed.map_err(|why| {
-                error(format!(
-                    "could not remove startup marker {}: {why}",
-                    marker.display()
-                ))
-            }),
+            Ok(bytes) if bytes == b"ready" || bytes == b"ready:inherited-descriptor" => {
+                if bytes != b"ready"
+                    && let Some(recorder) = lock(&self.recorder).as_mut()
+                {
+                    recorder.refuse(Unkeyable::UnverifiedDescriptor);
+                }
+                removed.map_err(|why| {
+                    error(format!(
+                        "could not remove startup marker {}: {why}",
+                        marker.display()
+                    ))
+                })
+            }
             Ok(_) => Err(error(format!(
                 "`{program}` could not be executed; see {}",
                 self.log_path.display()

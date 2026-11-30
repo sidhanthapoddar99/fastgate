@@ -69,6 +69,28 @@ fn docker_network_and_io_uring_prohibit_a_key() {
 }
 
 #[test]
+fn a_successful_read_requires_proven_pipe_or_file_provenance() {
+    let start = concat!(
+        "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n",
+        "1 pipe2([3<pipe:[17]>, 4<pipe:[17]>], O_CLOEXEC) = 0\n",
+        "1 clone(child_stack=NULL, flags=SIGCHLD) = 2\n",
+        "2 read(3<pipe:[17]>, \"\"..., 1) = 1\n",
+        "2 +++ exited with 0 +++\n",
+    );
+    let end = "1 +++ exited with 0 +++\n";
+    assert!(parse(&format!("{start}{end}")).faults.is_empty());
+    for descriptor in ["9<pipe:[21]>", "8<anon_inode:[eventfd]>"] {
+        let observed = parse(&format!(
+            "{start}1 read({descriptor}, \"\"..., 1) = 1\n{end}"
+        ));
+        assert_eq!(
+            observed.faults,
+            BTreeSet::from([Unkeyable::UnverifiedDescriptor])
+        );
+    }
+}
+
+#[test]
 fn a_private_output_is_not_an_input_but_an_earlier_read_is() {
     let parsed = read(
         Cursor::new(concat!(

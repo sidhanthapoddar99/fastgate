@@ -81,7 +81,9 @@ impl Launcher {
             .into_iter()
             .partition(|(name, _)| slice.is_some() || scope::valid_name(name));
         let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
-        let prefix = if self.isolated {
+        let prefix = if trace.is_some() {
+            scope::start_recorded_prefix(slice.as_ref(), &marker, &names, self.isolated)
+        } else if self.isolated {
             scope::start_isolated_prefix(slice.as_ref(), &marker, &names)
         } else {
             scope::start_prefix(slice.as_ref(), &marker, &names)

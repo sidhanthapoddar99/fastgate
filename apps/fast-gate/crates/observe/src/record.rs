@@ -15,7 +15,7 @@ use std::{
 
 const STRACE: &str = "/usr/bin/strace";
 const SYSCALLS: &str = concat!(
-    "%file,%process,mmap,mmap2,getdents,getdents64,read,readv,pread64,preadv,preadv2,",
+    "%file,%process,mmap,mmap2,getdents,getdents64,pipe,pipe2,read,readv,pread64,preadv,preadv2,",
     "%network,%ipc,mq_open,mq_unlink,mq_timedsend,mq_timedreceive,mq_notify,mq_getsetattr,",
     "sendfile,splice,copy_file_range,io_uring_setup,io_uring_enter,io_uring_register,",
     "open_by_handle_at,pidfd_getfd,unshare,setns,seccomp,prctl,fstat,ioctl,",

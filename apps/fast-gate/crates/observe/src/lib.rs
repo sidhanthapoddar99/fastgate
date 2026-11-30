@@ -56,6 +56,7 @@ pub enum Unkeyable {
     ForbiddenPath,
     Docker,
     Network,
+    UnverifiedDescriptor,
     IoUring,
     InheritedEnvironment,
     Filtered,

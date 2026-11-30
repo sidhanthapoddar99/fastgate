@@ -36,6 +36,7 @@ pub(super) fn record(
         "sendfile" | "sendfile64" => call.fd_read(trace, Kind::Content, 1),
         "mmap" | "mmap2" if call.arg(3)?.contains("MAP_ANON") => Some(()),
         "mmap" | "mmap2" => call.fd_read(trace, Kind::Content, 4),
+        "pipe" | "pipe2" => call.pipe(trace),
         "clone" | "clone3" | "fork" | "vfork" => call.spawn(trace),
         "connect" | "accept" | "accept4" | "sendto" | "recvfrom" | "sendmsg" | "recvmsg"
         | "sendmmsg" | "recvmmsg" => {
@@ -146,8 +147,20 @@ impl Call<'_> {
             });
         } else if fd.contains("<TCP") || fd.contains("<UDP") || fd.contains("<UNIX") {
             trace.faults.insert(Unkeyable::Network);
-        } else if self.success() && !fd.contains("<pipe:[") && !fd.contains("<anon_inode:") {
-            return None;
+        } else if self.success() && !pipe_identity(fd).is_some_and(|id| trace.pipes.contains(&id)) {
+            trace.faults.insert(Unkeyable::UnverifiedDescriptor);
+        }
+        Some(())
+    }
+
+    fn pipe(&self, trace: &mut Parsed) -> Option<()> {
+        if self.success() {
+            let endpoints = self.arg(0)?.strip_prefix('[')?.strip_suffix(']')?;
+            let (reader, writer) = endpoints.split_once(',')?;
+            let pipe = pipe_identity(reader)?;
+            if pipe_identity(writer)? != pipe || !trace.pipes.insert(pipe) {
+                return None;
+            }
         }
         Some(())
     }
@@ -262,4 +275,10 @@ fn fd_path(fd: &str) -> Option<PathBuf> {
     let path = PathBuf::from(fields::decode(fields::annotation(fd)?)?);
     (!path.as_os_str().as_encoded_bytes().ends_with(b" (deleted)") && path.is_absolute())
         .then_some(path)
+}
+
+fn pipe_identity(fd: &str) -> Option<u64> {
+    let (number, object) = fd.trim().split_once("<pipe:[")?;
+    let _ = number.parse::<u32>().ok()?;
+    object.strip_suffix("]>")?.parse().ok()
 }
