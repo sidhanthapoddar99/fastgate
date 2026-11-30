@@ -1,6 +1,7 @@
 use crate::key::{Key, Snapshot};
-use crate::{Unkeyable, VerifiedRun};
+use crate::{Observation, Unkeyable, evidence};
 use fast_gate_home::{CacheShare, Home, ProjectId, atomic, regular};
+use fast_gate_observe::{Evidence, RunIdentity};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -42,16 +43,30 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    /// The caller supplies the recording of a complete, unfiltered and passing unit.
-    pub fn stage(before: Snapshot, after: Snapshot, run: &VerifiedRun) -> Result<Self, Unkeyable> {
-        let key = before.prove(after, run)?;
+    /// The caller obtains the expected identity from its full passing verdict.
+    pub fn stage(
+        before: Snapshot,
+        after: Snapshot,
+        run: &RunIdentity,
+        recording: &Evidence,
+    ) -> Result<Self, Unkeyable> {
+        Self::stage_checked(before, after, run, &evidence::observed(run, recording)?)
+    }
+
+    pub(crate) fn stage_checked(
+        before: Snapshot,
+        after: Snapshot,
+        run: &RunIdentity,
+        observations: &[Observation],
+    ) -> Result<Self, Unkeyable> {
+        let key = before.prove(after, run, observations)?;
         if !valid_run_id(&run.run_id) {
             return Err(Unkeyable("the passing run has an invalid identity".into()));
         }
         Ok(Self {
             key,
             run_id: run.run_id.clone(),
-            unit: run.unit.clone(),
+            unit: run.target.clone(),
             lane: run.lane.clone(),
         })
     }

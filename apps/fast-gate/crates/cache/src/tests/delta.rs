@@ -1,10 +1,11 @@
-use fast_gate_cache::{
-    Cache, Candidate, Context, Input, InputKind, Lookup, Observation, Presence, Recording,
-    Snapshot, VerifiedRun, declared_paths,
+use crate::{
+    Cache, Candidate, Context, Input, InputKind, Lookup, Observation, Presence, Snapshot,
+    declared_paths,
 };
 use fast_gate_config::{Find, LoadOptions, Loaded, load};
 use fast_gate_git::Repo;
 use fast_gate_home::{Home, Located, ProjectId, Source};
+use fast_gate_observe::RunIdentity;
 use fast_gate_select::Changes;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -59,7 +60,7 @@ impl Branch {
 
     fn passed(&self, unit: &str, label: &str) {
         let cache = Cache::open(&self.home, &self.project).expect("results store");
-        let inputs = self
+        let inputs: Vec<_> = self
             .inputs(unit)
             .into_iter()
             .map(|input| Observation {
@@ -67,19 +68,14 @@ impl Branch {
                 presence: Presence::Present,
             })
             .collect();
-        let run = VerifiedRun {
+        let run = RunIdentity {
             run_id: label.into(),
-            unit: unit.into(),
+            target: unit.into(),
             lane: "ordinary".into(),
-            recording: Recording::Complete {
-                run_id: label.into(),
-                unit: unit.into(),
-                lane: "ordinary".into(),
-                inputs,
-            },
         };
-        let candidate = Candidate::stage(self.snapshot(unit), self.snapshot(unit), &run)
-            .expect("verified pass");
+        let candidate =
+            Candidate::stage_checked(self.snapshot(unit), self.snapshot(unit), &run, &inputs)
+                .expect("verified pass");
         cache.publish(candidate, now()).expect("published");
     }
 

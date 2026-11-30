@@ -94,7 +94,7 @@ impl Owner<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fast_gate_cache::{Context, Lookup, Recording, Snapshot, VerifiedRun};
+    use fast_gate_cache::{Context, Lookup, Snapshot};
     use std::collections::{BTreeMap, BTreeSet};
     use std::os::unix::process::ExitStatusExt;
     use std::path::Path;
@@ -120,22 +120,13 @@ mod tests {
     }
 
     fn recorded(root: &Path, home: &Home, project: &ProjectId, run_id: &str) -> Staged {
-        let candidate = Candidate::stage(
-            snapshot(root, home),
-            snapshot(root, home),
-            &VerifiedRun {
-                run_id: run_id.into(),
-                unit: "test".into(),
-                lane: WHOLE.into(),
-                recording: Recording::Complete {
-                    run_id: run_id.into(),
-                    unit: "test".into(),
-                    lane: WHOLE.into(),
-                    inputs: Vec::new(),
-                },
-            },
-        )
-        .expect("observed proof");
+        let candidate = serde_json::from_value(serde_json::json!({
+            "key": snapshot(root, home).key(),
+            "run_id": run_id,
+            "unit": "test",
+            "lane": WHOLE,
+        }))
+        .expect("fixture candidate packet");
         Staged::from_run(project, vec![candidate]).expect("batch")
     }
 

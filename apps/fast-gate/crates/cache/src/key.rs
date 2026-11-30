@@ -1,7 +1,8 @@
 mod files;
 
-use crate::{Input, Observation, Presence, Recording, Unkeyable, VerifiedRun};
+use crate::{Input, Observation, Presence, Unkeyable};
 use fast_gate_home::CaseKeys;
+use fast_gate_observe::RunIdentity;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,22 +108,13 @@ impl Snapshot {
         Ok(())
     }
 
-    pub(crate) fn prove(self, after: Self, run: &VerifiedRun) -> Result<Key, Unkeyable> {
-        let (run_id, unit, lane, inputs) = match &run.recording {
-            Recording::Complete {
-                run_id,
-                unit,
-                lane,
-                inputs,
-            } => (run_id, unit, lane, inputs),
-            Recording::Incomplete(why) => return Err(why.clone()),
-        };
-        if run_id != &run.run_id
-            || unit != &run.unit
-            || unit != &self.unit
-            || lane != &run.lane
-            || lane != &self.lane
-        {
+    pub(crate) fn prove(
+        self,
+        after: Self,
+        run: &RunIdentity,
+        inputs: &[Observation],
+    ) -> Result<Key, Unkeyable> {
+        if run.target != self.unit || run.lane != self.lane {
             return Err(Unkeyable(
                 "the recording belongs to another run, unit or lane".into(),
             ));
@@ -143,7 +135,12 @@ impl Snapshot {
 impl Context<'_> {
     fn hash(&self) -> Sha256 {
         let mut sink = Sha256::new();
-        feed(&mut sink, b"format", b"fast-gate-results-v1");
+        feed(&mut sink, b"format", b"fast-gate-results-v2");
+        feed(
+            &mut sink,
+            b"observation-format",
+            &fast_gate_observe::VERSION.to_le_bytes(),
+        );
         feed(&mut sink, b"version", env!("CARGO_PKG_VERSION").as_bytes());
         feed(&mut sink, b"engine", &self.fast_gate_binary);
         feed(

@@ -1,8 +1,6 @@
-use fast_gate_cache::{
-    Cache, Candidate, Context, Input, InputKind, Lookup, Observation, Presence, Recording,
-    Snapshot, VerifiedRun,
-};
+use crate::{Cache, Candidate, Context, Input, InputKind, Lookup, Observation, Presence, Snapshot};
 use fast_gate_home::{Home, Located, ProjectId, Source};
+use fast_gate_observe::{Policy, Recorder, RunIdentity};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
@@ -53,7 +51,7 @@ impl Fixture {
         slot: &Path,
         context: &Context<'_>,
         now: SystemTime,
-    ) -> Result<Snapshot, fast_gate_cache::Unkeyable> {
+    ) -> Result<Snapshot, crate::Unkeyable> {
         Snapshot::take(
             slot,
             context,
@@ -89,21 +87,23 @@ fn suite() -> Input {
     }
 }
 
-fn passed() -> VerifiedRun {
-    VerifiedRun {
+fn identity() -> RunIdentity {
+    RunIdentity {
         run_id: "previous-run".into(),
-        unit: "suite".into(),
+        target: "suite".into(),
         lane: "normal".into(),
-        recording: Recording::Complete {
-            run_id: "previous-run".into(),
-            unit: "suite".into(),
-            lane: "normal".into(),
-            inputs: vec![Observation {
-                input: suite(),
-                presence: Presence::Present,
-            }],
-        },
     }
+}
+
+fn seen_suite() -> Observation {
+    Observation {
+        input: suite(),
+        presence: Presence::Present,
+    }
+}
+
+fn stage(before: Snapshot, after: Snapshot) -> Result<Candidate, crate::Unkeyable> {
+    Candidate::stage_checked(before, after, &identity(), &[seen_suite()])
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn a_pass_is_shared_by_worktrees_and_its_key_can_be_reused_after_a_revert() {
     let a = f.slot("slot-a", "A");
     let b = f.slot("slot-b", "A");
     let ctx = context();
-    let candidate = Candidate::stage(f.snap(&a, &ctx), f.snap(&a, &ctx), &passed()).expect("stage");
+    let candidate = stage(f.snap(&a, &ctx), f.snap(&a, &ctx)).expect("stage");
     let pass = f.cache().publish(candidate, later()).expect("publish");
     let find = |slot: &Path| f.cache().find(f.snap(slot, &ctx).key(), later());
     assert_eq!(find(&b), Lookup::Hit(pass));
@@ -169,10 +169,10 @@ fn a_pass_with_a_changed_inode_or_recent_input_is_never_published() {
     fs::rename(slot.join("new"), slot.join("suite")).expect("swap same bytes");
     let after = f.snap(&slot, &ctx);
     assert_eq!(before.key(), after.key());
-    let why = Candidate::stage(before, after, &passed()).unwrap_err();
+    let why = stage(before, after).unwrap_err();
     assert!(why.0.contains("changed while"));
     let recent = f.snapshot(&slot, &ctx, SystemTime::now()).expect("recent");
-    let why = Candidate::stage(recent, f.snap(&slot, &ctx), &passed()).unwrap_err();
+    let why = stage(recent, f.snap(&slot, &ctx)).unwrap_err();
     assert!(why.0.contains("two seconds"));
 }
 
@@ -181,23 +181,27 @@ fn a_mismatched_or_unkeyed_recording_leaves_no_pass() {
     let f = Fixture::new();
     let slot = f.slot("slot-a", "A");
     let ctx = context();
-    let mut seen = passed();
-    seen.run_id = "wrong-run".into();
-    let publish =
-        |seen: &VerifiedRun| Candidate::stage(f.snap(&slot, &ctx), f.snap(&slot, &ctx), seen);
-    assert!(publish(&seen).unwrap_err().0.contains("another run"));
-    seen = passed();
-    if let Recording::Complete { inputs, .. } = &mut seen.recording {
-        inputs.push(Observation {
+    let run = identity();
+    let live = Recorder::new(Policy::project(slot.clone()), run.clone()).finish();
+    let mut wrong = run.clone();
+    wrong.run_id = "wrong-run".into();
+    let check =
+        |expected| Candidate::stage(f.snap(&slot, &ctx), f.snap(&slot, &ctx), expected, &live);
+    assert!(check(&wrong).unwrap_err().0.contains("another run"));
+    assert!(check(&run).unwrap_err().0.contains("incomplete"));
+
+    let seen = [
+        seen_suite(),
+        Observation {
             input: Input {
                 path: "undeclared".into(),
                 kind: InputKind::Content,
             },
             presence: Presence::Present,
-        });
-    }
+        },
+    ];
     assert!(
-        publish(&seen)
+        Candidate::stage_checked(f.snap(&slot, &ctx), f.snap(&slot, &ctx), &run, &seen)
             .unwrap_err()
             .0
             .contains("absent from its key")
@@ -223,13 +227,8 @@ fn a_pass_requires_each_observed_lookup_to_match_the_snapshots() {
     };
     let paths = BTreeSet::from([present.clone(), missing.clone()]);
     let snapshot = || Snapshot::take(&slot, &context(), &paths, &keys, later()).expect("snapshot");
-    let stage = |inputs| {
-        let mut run = passed();
-        if let Recording::Complete { inputs: seen, .. } = &mut run.recording {
-            *seen = inputs;
-        }
-        Candidate::stage(snapshot(), snapshot(), &run)
-    };
+    let stage =
+        |inputs: Vec<_>| Candidate::stage_checked(snapshot(), snapshot(), &identity(), &inputs);
     let found = Observation {
         input: present.clone(),
         presence: Presence::Present,
@@ -263,8 +262,7 @@ fn an_expired_or_future_receipt_is_a_miss() {
     let ctx = context();
     let cache = f.cache();
     let now = later();
-    let candidate =
-        Candidate::stage(f.snap(&slot, &ctx), f.snap(&slot, &ctx), &passed()).expect("stage");
+    let candidate = stage(f.snap(&slot, &ctx), f.snap(&slot, &ctx)).expect("stage");
     cache.publish(candidate, now).expect("pass");
     let current = f.snap(&slot, &ctx);
     let days = |count: u64| Duration::from_secs(count * 86_400);

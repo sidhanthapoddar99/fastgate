@@ -328,6 +328,7 @@ dependencies = [
  "fast-gate-config",
  "fast-gate-git",
  "fast-gate-home",
+ "fast-gate-observe",
  "fast-gate-select",
  "rustix",
  "serde",

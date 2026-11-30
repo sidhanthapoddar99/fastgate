@@ -1,3 +1,4 @@
+use fast_gate_observe::{Evidence, InputSource, RunIdentity};
 use std::path::PathBuf;
 
 /// What a recorder saw at a project path. Distinct operations at one path stay distinct.
@@ -34,23 +35,51 @@ pub struct Observation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Unkeyable(pub String);
 
-/// What the recorder established for a full unit. Its caller owns classifying out-of-tree
-/// and derived inputs and supplies their identities with the snapshot.
-pub enum Recording {
-    Complete {
-        run_id: String,
-        unit: String,
-        lane: String,
-        inputs: Vec<Observation>,
-    },
-    Incomplete(Unkeyable),
+pub(crate) fn observed(
+    expected: &RunIdentity,
+    recording: &Evidence,
+) -> Result<Vec<Observation>, Unkeyable> {
+    if recording.identity() != expected {
+        return Err(Unkeyable(
+            "the recording belongs to another run, unit or lane".into(),
+        ));
+    }
+    if recording.version() != fast_gate_observe::VERSION || !recording.unkeyable().is_empty() {
+        return Err(Unkeyable("the live recording is incomplete".into()));
+    }
+    if recording.reads_git() {
+        return Err(Unkeyable("the recording reads live Git state".into()));
+    }
+    recording.inputs().iter().map(observation).collect()
 }
 
-/// A complete record whose owner has verified a full passing verdict from the same run.
-/// Caller must withhold this on a filtered, failed, incomplete or interrupted run.
-pub struct VerifiedRun {
-    pub run_id: String,
-    pub unit: String,
-    pub lane: String,
-    pub recording: Recording,
+fn observation(seen: &fast_gate_observe::Input) -> Result<Observation, Unkeyable> {
+    if seen.source != InputSource::Project {
+        return Err(Unkeyable(
+            "the recording has an input outside the keyed project view".into(),
+        ));
+    }
+    let presence = match seen.presence {
+        fast_gate_observe::Presence::Present => Presence::Present,
+        fast_gate_observe::Presence::Missing => Presence::Missing,
+        fast_gate_observe::Presence::Unknown => {
+            return Err(Unkeyable(
+                "the recording has an unknown lookup outcome".into(),
+            ));
+        }
+    };
+    let kind = match seen.kind {
+        fast_gate_observe::InputKind::Content => InputKind::Content,
+        fast_gate_observe::InputKind::Executable => InputKind::Executable,
+        fast_gate_observe::InputKind::Metadata => InputKind::Metadata,
+        fast_gate_observe::InputKind::DirectoryListing => InputKind::Directory,
+        fast_gate_observe::InputKind::WorkingDirectory => InputKind::WorkingDirectory,
+    };
+    Ok(Observation {
+        input: Input {
+            path: seen.path.clone(),
+            kind,
+        },
+        presence,
+    })
 }
