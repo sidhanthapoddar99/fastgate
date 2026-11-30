@@ -33,7 +33,7 @@ impl JobLedger {
         }
     }
 
-    fn needs_recovery(&self, invocation: &Invocation) -> Result<bool> {
+    pub(in crate::store) fn needs_recovery(&self, invocation: &Invocation) -> Result<bool> {
         match invocation.phase() {
             Phase::Open => Ok(invocation.boot != boot_id()? || !self.coordinator_live(invocation)?),
             Phase::Closing(_) => Ok(true),

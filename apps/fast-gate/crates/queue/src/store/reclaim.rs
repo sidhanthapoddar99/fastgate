@@ -71,6 +71,9 @@ impl Store {
         paths: &[PathBuf],
     ) -> fast_gate_diag::Result<()> {
         for path in paths {
+            if self.grant_needs_sync(path)? {
+                continue;
+            }
             if let Some(lease) = self.read_lease(path)? {
                 let registration = lease.ticket.registration();
                 let record = self.registered_launch(&registration)?;
@@ -302,8 +305,8 @@ impl Store {
             state.pruned = now_ms();
         }
         state.write(&stamp);
-        drop(stamp);
         if let Some(ledger) = self.jobs() {
+            self.recover_uncommitted_grants();
             ledger.recover_closed();
             ledger.recover_outputs(None);
         }
@@ -783,7 +786,11 @@ mod tests {
         let store = Store::at(&root.path().join("queue")).expect("store");
         let run = RunId::new("monitor-phase").expect("run");
         let slice = Slice::for_run(&run);
-        let registration = Registration { run, seq: 1 };
+        let registration = Registration {
+            run,
+            seq: 1,
+            ledger_root: None,
+        };
         let ack = "monitor-phase+1.ack";
         let path = store.monitor_claim_path(ack);
         store

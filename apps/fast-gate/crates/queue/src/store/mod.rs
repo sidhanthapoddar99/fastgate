@@ -36,8 +36,10 @@ mod entries;
 mod files;
 mod identity;
 mod invocation;
+pub(crate) mod staged;
 #[cfg(test)]
 pub(crate) use invocation::checkout_test;
+mod job_grant;
 mod job_record;
 mod job_ticket;
 mod launch;
@@ -61,7 +63,7 @@ pub(crate) use launch::populated_owned;
 pub use launch::{LaunchRecord, Presence, Stage, populated};
 pub use marks::{Holds, Mark};
 pub use output::OutputWriter;
-pub(crate) use output::{DiskReserves, InputCheck, OutputDebit, OutputWatch};
+pub(crate) use output::{DiskReserves, InputCheck, OutputDebit, OutputRead, OutputWatch};
 
 use crate::model::{RunId, now_ms};
 use fast_gate_diag::{Diagnostic, codes::queue as code};

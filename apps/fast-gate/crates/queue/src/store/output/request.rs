@@ -2,6 +2,7 @@ use super::{Generation, Phase, Store, refused};
 use crate::admit::Request;
 use crate::jobs::lifecycle::Job;
 use crate::jobs::output::{JobOutputs, OutputCap};
+use crate::model::LockMode;
 use fast_gate_diag::Result;
 
 impl Store {
@@ -59,7 +60,7 @@ fn reserve_for_producer(request: &mut Request, record: &Generation) -> Result<()
         OutputCap::Ram { bytes } => bytes.get(),
         OutputCap::Disk { .. } => 0,
     };
-    let reader = record.manifest.reader;
+    let reader = &record.manifest.reader;
     let too_much = || {
         refused(
             &request.run,
@@ -78,6 +79,12 @@ fn reserve_for_producer(request: &mut Request, record: &Generation) -> Result<()
         .threads_min
         .checked_add(reader.threads.get())
         .ok_or_else(too_much)?;
+    for (name, mode) in &reader.locks {
+        let claim = request.ask.locks.entry(name.clone()).or_insert(*mode);
+        if *mode == LockMode::Exclusive {
+            *claim = *mode;
+        }
+    }
     request.ask.threads_max = request
         .ask
         .threads_max
@@ -93,11 +100,21 @@ fn check_reader(request: &Request, record: &Generation) -> Result<()> {
             "a required shared output has no published view",
         ));
     }
-    let room = record.manifest.reader;
-    if request.ask.memory > room.memory.get() || request.ask.threads_min > room.threads.get() {
+    let room = &record.manifest.reader;
+    if request.ask.memory > room.memory.get()
+        || request.ask.threads_min > room.threads.get()
+        || request.ask.alone
+        || !request.ask.slots.is_empty()
+        || request.ask.locks.iter().any(|(name, mode)| {
+            !room
+                .locks
+                .get(name)
+                .is_some_and(|held| held == mode || *held == LockMode::Exclusive)
+        })
+    {
         return Err(refused(
             &request.run,
-            "its working minimum exceeds the funded reader room",
+            "its CPU, memory or claims exceed the funded reader room",
         ));
     }
     Ok(())

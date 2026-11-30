@@ -21,11 +21,13 @@ fn producer(root: &Path) -> (GenerationId, AdmittedJob) {
         .activate_outputs()
         .unwrap();
     queue.store = ledger.store().unwrap();
+    let checkout = root.join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
     let invocation = ledger
-        .register_invocation(RunId::new("prepare-group").unwrap(), root)
+        .register_invocation(RunId::new("prepare-group").unwrap(), &checkout)
         .unwrap();
     let mut request = helper::request("prepare", "p", Class::Suite, 1);
-    request.worktree = root.to_path_buf();
+    request.worktree = checkout;
     let remaining = RunId::new("reader").unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
     for id in [request.run.clone(), remaining.clone()] {
@@ -48,6 +50,7 @@ fn producer(root: &Path) -> (GenerationId, AdmittedJob) {
                 reader: ReaderRoom {
                     threads: NonZeroU32::new(1).unwrap(),
                     memory: NonZeroU64::new(64 << 20).unwrap(),
+                    locks: Default::default(),
                 },
             },
         )

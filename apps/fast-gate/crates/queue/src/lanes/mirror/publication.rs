@@ -8,6 +8,8 @@ mod freeze;
 mod launch;
 mod mount;
 mod projection;
+
+pub(crate) use projection::without_submounts;
 mod source_tree;
 
 use super::{Contents, Mirror};
@@ -344,6 +346,12 @@ impl SourceGrant<'_> {
 
     pub fn provider_root(&self) -> RootIdentity {
         self.mount.identity()
+    }
+
+    // The output verifier resolves the name on its bounded reader, relative to its pinned
+    // backing, and checks that the provider still has this grant's exact root.
+    pub(crate) fn output_provider_path(&self) -> &Path {
+        self.mount.path()
     }
 
     /// Supply the source bind and private shared-memory parameters for one sandbox entry.

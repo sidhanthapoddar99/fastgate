@@ -162,12 +162,12 @@ impl LaneJournal {
     }
 
     pub(crate) fn recover_shared_output(
-        path: &Path,
+        root: rustix::fd::OwnedFd,
         payload: &Path,
         expected: RootIdentity,
         writer: &Registration,
     ) -> io::Result<()> {
-        let root = open_parent(path)?;
+        let root = File::from(root);
         if RootIdentity::durable(&root)? != expected {
             return Err(Errno::STALE.into());
         }

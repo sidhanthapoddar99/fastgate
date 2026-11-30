@@ -1,13 +1,16 @@
-use super::{GenerationId, RootIdentity, Store, measure};
+use super::{GenerationId, Store, measure};
 use crate::model::Registration;
+use rustix::fd::OwnedFd;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Active only in the exact owning supervisor. Peak samples need no ledger write during work.
 pub(crate) struct OutputWatch {
     pub(super) id: GenerationId,
     pub(super) path: PathBuf,
-    pub(super) root: RootIdentity,
+    pub(super) fd: Arc<OwnedFd>,
+    pub(super) logical: PathBuf,
     pub(super) cap: u64,
     pub(super) floor: Option<crate::model::Amount>,
     pub(super) peak: u64,
@@ -28,13 +31,19 @@ impl OutputWatch {
         registration: &Registration,
     ) -> Result<(), String> {
         let bytes = self.measure()?;
-        store
-            .record_output_measure(&self.id, registration, self.peak, bytes)
-            .map_err(|error| error.cause)
+        let deadline = store
+            .job_deadline(registration)
+            .map_err(|error| error.cause)?;
+        let content = super::fingerprint::staged_digest(self.fd, self.logical, self.cap, deadline)
+            .map_err(|error| format!("retired output could not be sealed: {error}"))?;
+        crate::bounded_io::within(Some(deadline), || {
+            store.record_output_measure(&self.id, registration, self.peak, bytes, content)
+        })
+        .map_err(|error| error.cause)
     }
 
     fn measure(&mut self) -> Result<u64, String> {
-        let bytes = measure::allocated(&self.path, self.root, self.cap)
+        let bytes = measure::allocated(self.fd.clone(), &self.path, self.cap)
             .map_err(|error| format!("shared output could not be measured: {error}"))?;
         self.peak = self.peak.max(bytes);
         if self.peak > self.cap {
@@ -52,7 +61,7 @@ impl OutputWatch {
     }
 
     fn disk_floor(&self, floor: crate::model::Amount) -> Result<(), String> {
-        let reading = crate::disk::Space::read(&self.path, floor)
+        let reading = crate::disk::Space::read_pinned(self.fd.clone(), self.path.clone(), floor)
             .map_err(|error| format!("shared output disk floor could not be read: {error}"))?
             .ok_or("the shared output's backing is no longer disk")?;
         if reading.available < reading.floor {

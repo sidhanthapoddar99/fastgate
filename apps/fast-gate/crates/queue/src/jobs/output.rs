@@ -1,8 +1,8 @@
 //! The identity and limits of a graph's shared output generation.
 
-use crate::model::{Registration, RunId};
+use crate::model::{LockMode, Registration, RunId};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 
@@ -60,11 +60,60 @@ impl OutputCap {
 }
 
 /// The least working grant reserved for a reader while the generation remains charged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReaderRoom {
     pub threads: std::num::NonZeroU32,
     pub memory: NonZeroU64,
+    #[serde(default)]
+    pub locks: BTreeMap<String, LockMode>,
+}
+
+impl ReaderRoom {
+    /// Freeze the supported reader resource shape before the producer can obtain a grant.
+    pub fn for_asks<'a>(
+        asks: impl IntoIterator<Item = &'a crate::model::Ask>,
+    ) -> Result<Self, &'static str> {
+        let mut locks = BTreeMap::new();
+        let (mut threads, mut memory) = (0, 0);
+        for ask in asks {
+            if ask.alone || !ask.slots.is_empty() {
+                return Err("funded output readers cannot run alone or claim counted slots");
+            }
+            threads = threads.max(ask.threads_min);
+            memory = memory.max(ask.memory);
+            for (name, mode) in &ask.locks {
+                let held = locks.entry(name.clone()).or_insert(*mode);
+                if *mode == LockMode::Exclusive {
+                    *held = *mode;
+                }
+            }
+        }
+        Ok(Self {
+            threads: std::num::NonZeroU32::new(threads)
+                .ok_or("shared output readers need a positive thread minimum")?,
+            memory: NonZeroU64::new(memory).ok_or("shared output readers need a memory budget")?,
+            locks,
+        })
+    }
+}
+
+/// The one durable publication and pass written into the producer's settled job.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputCommit {
+    pub(crate) id: GenerationId,
+    pub(crate) producer: Registration,
+    pub(crate) view: SealedOutput,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SealedOutput {
+    pub(crate) path: PathBuf,
+    pub(crate) identity: crate::lanes::RootIdentity,
+    pub(crate) digest: [u8; 32],
+    pub(crate) content: [u8; 32],
 }
 
 /// The generation ownership the coordinator bound into its exact worker input.
@@ -72,6 +121,29 @@ pub struct ReaderRoom {
 pub struct JobOutputs<'a> {
     pub produces: Option<&'a GenerationId>,
     pub reads: &'a [GenerationId],
+}
+
+/// Expected uses sealed into the ticket and carried by the physical lease.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputBindings {
+    pub(crate) produces: Option<GenerationId>,
+    pub(crate) reads: Vec<GenerationId>,
+}
+
+impl OutputBindings {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.produces.is_none() && self.reads.is_empty()
+    }
+}
+
+impl From<JobOutputs<'_>> for OutputBindings {
+    fn from(uses: JobOutputs<'_>) -> Self {
+        Self {
+            produces: uses.produces.cloned(),
+            reads: uses.reads.to_vec(),
+        }
+    }
 }
 
 /// Which access to a generation the enclosing job must prove.

@@ -96,10 +96,7 @@ fn independent_ready_tickets_publish_before_the_holder_releases() {
     assert_eq!(
         scan.tickets
             .iter()
-            .map(|entry| Registration {
-                run: entry.run.clone(),
-                seq: entry.seq
-            })
+            .map(fast_gate_queue::model::Ticket::registration)
             .collect::<std::collections::BTreeSet<_>>(),
         [first.registration().clone(), second.registration().clone()].into()
     );

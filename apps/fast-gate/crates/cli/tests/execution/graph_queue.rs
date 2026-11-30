@@ -403,6 +403,7 @@ fn the_output_wrapper_never_accepts_environment_as_ownership() {
         Registration {
             run: RunId::new("fake-invocation").unwrap(),
             seq: 1,
+            ledger_root: None,
         },
         RunId::new("fake-producer").unwrap(),
     );
@@ -485,6 +486,7 @@ fn a_funded_writer_proves_only_its_own_output_role() {
                 reader: ReaderRoom {
                     threads: NonZeroU32::MIN,
                     memory: NonZeroU64::new(ASK).unwrap(),
+                    locks: Default::default(),
                 },
                 provider_ram: 0,
             },

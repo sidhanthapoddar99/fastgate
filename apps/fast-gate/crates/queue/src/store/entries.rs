@@ -84,6 +84,7 @@ pub struct Scan {
     pub(crate) retiring: Vec<PathBuf>,
     pub(crate) disk_reserves: super::DiskReserves,
     pub(crate) output_debits: Vec<super::OutputDebit>,
+    pub(crate) output_recovery_due: bool,
 }
 
 impl Store {
@@ -97,7 +98,15 @@ impl Store {
 
     /// The liveness of a lease no one holds the lock of: what its run's processes show.
     fn unlocked(&self, path: &Path) -> Liveness {
-        match self.presence_of(path) {
+        let presence = self.presence_of(path);
+        if matches!(presence, Presence::Absent | Presence::Unknown(_)) {
+            match self.grant_needs_sync(path) {
+                Ok(true) => return Liveness::Retiring,
+                Ok(false) => {}
+                Err(error) => return Liveness::Unknown(error.cause),
+            }
+        }
+        match presence {
             Presence::Present => Liveness::Alive,
             Presence::Retiring => Liveness::Retiring,
             Presence::Absent => Liveness::Dead,
@@ -172,7 +181,7 @@ impl Store {
             }
         }
         scan.disk_reserves = self.output_disk_reserves()?;
-        scan.output_debits = self.output_debits(&scan.leases)?;
+        (scan.output_debits, scan.output_recovery_due) = self.output_debits(&scan.leases)?;
         scan.holds = self.holds()?;
         scan.cancels = self.cancels()?;
         Ok(scan)
@@ -432,6 +441,8 @@ mod tests {
                 disk: None,
                 asked_at_ms: 0,
                 seq: 0,
+                ledger_root: None,
+                output_bindings: Default::default(),
                 registered_tick: None,
                 deadline_tick: None,
                 policy: None,

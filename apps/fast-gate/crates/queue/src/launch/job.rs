@@ -176,10 +176,14 @@ impl RetiredJob {
                 return Err(fault);
             }
         };
-        let result = self.record(Verdict::Pass)?;
+        let result = store.record_output_publication(
+            &registration,
+            ack_name(&self.receipt),
+            &self.finished,
+            prepared.commit,
+        )?;
         let peak = prepared.peak;
         let provider_ram = prepared.provider_ram;
-        store.publish_prepared_output(&registration, prepared)?;
         super::wait::remove_receipt(&self.receipt, self.group);
         Ok((self.job.release_after(result)?, (peak, provider_ram)))
     }

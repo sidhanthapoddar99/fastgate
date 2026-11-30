@@ -3,7 +3,7 @@
 //! liveness reads it to follow the run's slice. It changes only under the admission lock.
 
 use super::open::read_small;
-use super::{Admission, Store, io};
+use super::{Admission, Store, io, staged};
 use crate::model::{FORMAT, Registration, RunId};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use rustix::fd::OwnedFd;
@@ -60,6 +60,9 @@ pub struct LaunchRecord {
     /// Without systemd: the command's process group leader, and its start time.
     #[serde(default)]
     pub group: Option<(u32, u64)>,
+    /// Successful reader lookups from the exact live launch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) output_reads: Vec<super::OutputRead>,
 }
 
 impl LaunchRecord {
@@ -76,6 +79,7 @@ impl LaunchRecord {
             slice_ownership: Default::default(),
             supervisor: None,
             group: None,
+            output_reads: Vec::new(),
         }
     }
 
@@ -286,6 +290,33 @@ impl Store {
         }
     }
 
+    pub(crate) fn stage_launch(
+        &self,
+        run: &RunId,
+        record: &LaunchRecord,
+        end: std::time::Instant,
+    ) -> fast_gate_diag::Result<staged::Prepared> {
+        let (path, bytes) = self.launch_update(run, record)?;
+        staged::Prepared::new(path, bytes, end, false)
+    }
+
+    pub(crate) fn commit_launch(
+        &self,
+        _: &Admission,
+        registration: &Registration,
+        before: &LaunchRecord,
+        prepared: staged::Prepared,
+    ) -> fast_gate_diag::Result<staged::Installed> {
+        if self.registered_launch(registration)? != *before {
+            return Err(super::job_record::refused(
+                &registration.run,
+                "its launch changed during staging",
+            ));
+        }
+        prepared.check_parent(self.pinned("leases"))?;
+        prepared.install(true)
+    }
+
     /// Writes `run`'s launch record, under the admission lock.
     pub(crate) fn write_launch(
         &self,
@@ -324,7 +355,7 @@ impl Store {
         match (lease, record) {
             (Some(l), Some(r))
                 if r.on_this_boot()?
-                    && l.ticket.seq == registration.seq
+                    && l.ticket.registration() == *registration
                     && r.registered.is_none_or(|seq| seq == registration.seq) =>
             {
                 Ok(r)

@@ -1,6 +1,7 @@
 use super::room::Room;
 use super::walk::Walk;
-use super::{Verdict, Waiter};
+use super::{Reason, Verdict, Waiter};
+use crate::model::LockMode;
 use crate::store::OutputDebit;
 
 struct Reserve<'a> {
@@ -45,10 +46,31 @@ impl<'a> OutputRoom<'a> {
 
     pub(super) fn can_drain(&self, waiter: &Waiter) -> bool {
         self.0.iter().any(|reserve| {
-            reserve.debit.readers.contains(&waiter.ticket.run)
+            Self::for_reader(reserve, waiter)
                 && reserve.threads >= waiter.ticket.ask.threads_min
                 && reserve.memory >= waiter.ticket.ask.memory
         })
+    }
+
+    fn for_reader(reserve: &Reserve<'_>, waiter: &Waiter) -> bool {
+        reserve.debit.readers.contains(&waiter.ticket.run)
+            && waiter.ticket.output_bindings.reads.first() == Some(&reserve.debit.generation)
+    }
+
+    fn conflicting_lock(&self, waiter: &Waiter) -> Option<Reason> {
+        use LockMode::Exclusive;
+        self.0
+            .iter()
+            .filter(|hold| !Self::for_reader(hold, waiter))
+            .find_map(|hold| {
+                waiter.ticket.ask.locks.iter().find_map(|(name, mode)| {
+                    hold.debit
+                        .reader_locks
+                        .get(name)
+                        .filter(|held| **held == Exclusive || *mode == Exclusive)
+                        .map(|_| Reason::Lock { name: name.clone() })
+                })
+            })
     }
 
     /// Project the funded portion as the selected reader's own room. Consumption transfers
@@ -60,15 +82,18 @@ impl<'a> OutputRoom<'a> {
         starved: bool,
         place: usize,
     ) -> Verdict {
+        if let Some(reason) = self.conflicting_lock(waiter) {
+            return Verdict::Waits { reason, place };
+        }
         let Some(reserve) = self
             .0
             .iter_mut()
-            .find(|hold| hold.debit.readers.contains(&waiter.ticket.run))
+            .find(|hold| Self::for_reader(hold, waiter))
         else {
             return walk.decide(waiter, starved, place);
         };
         reserve.apply(&mut walk.room, -1);
-        let verdict = walk.decide(waiter, starved, place);
+        let verdict = walk.decide_funded(waiter, place);
         if let Verdict::Granted { threads, memory } = &verdict {
             reserve.threads = reserve.threads.saturating_sub(*threads);
             reserve.memory = reserve.memory.saturating_sub(*memory);

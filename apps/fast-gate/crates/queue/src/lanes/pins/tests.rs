@@ -16,6 +16,7 @@ fn grant(run: &str, seq: u64) -> Registration {
     Registration {
         run: RunId::new(run).unwrap(),
         seq,
+        ledger_root: None,
     }
 }
 

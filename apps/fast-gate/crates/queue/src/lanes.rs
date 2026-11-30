@@ -6,6 +6,8 @@ mod journal;
 mod mirror;
 mod pins;
 
+pub(crate) use mirror::without_submounts;
+
 pub use cargo::{ApprovedCargo, CargoAnchor, ManagedCargo, RetiredCargo, StartedCargo};
 pub use fs::RootIdentity;
 pub use journal::LaneJournal;

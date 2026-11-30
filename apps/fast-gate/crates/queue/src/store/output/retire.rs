@@ -1,13 +1,13 @@
-use super::{GenerationId, JobLedger, Move, Phase, Removal, Store, backing, refused};
-use crate::model::Registration;
-use crate::store::{Liveness, entries, io};
+use super::{Generation, GenerationId, JobLedger, Move, Phase, Removal, Store, backing, refused};
+use crate::jobs::lifecycle::{Job, Move as JobMove, Phase as JobPhase, Verdict};
+use crate::model::{Registration, boot_ms};
+use crate::store::{Liveness, boot_id, entries, io};
 use fast_gate_diag::Result;
 
 impl JobLedger {
     /// Retire the exact backing after every declared job has a terminal result and no live tree.
     pub fn retire_output(&self, id: &GenerationId) -> Result<()> {
         let store = self.store()?;
-        let a = self.admission()?;
         let run = id.producer();
         let mut record = self
             .read_output(run)?
@@ -16,9 +16,13 @@ impl JobLedger {
         if matches!(record.phase, Phase::Released) {
             return Ok(());
         }
-        verify_participants(self, &store, &record)?;
+        self.settle_expired_waiters(&store, &record)?;
+        let a = self.admission()?;
+        self.verify_participants(&store, &record)?;
+        a.release()
+            .map_err(|error| io(self.root(), "unlocked", &error))?;
         if matches!(record.phase, Phase::Declared) {
-            return self.move_output(&a, record, Move::Removed);
+            return self.move_output(record, Move::Removed);
         }
         if !matches!(record.phase, Phase::Removing { .. }) {
             let binding = match &record.phase {
@@ -31,13 +35,11 @@ impl JobLedger {
                 },
                 _ => return Err(refused(run, "its output phase could not be retired")),
             };
-            self.move_output(&a, record, Move::BeginRemove(binding))?;
+            self.move_output(record, Move::BeginRemove(binding))?;
             record = self
                 .read_output(run)?
                 .ok_or_else(|| refused(run, "its retirement claim is missing"))?;
         }
-        a.release()
-            .map_err(|error| io(self.root(), "unlocked", &error))?;
         let Phase::Removing {
             allocation,
             backing: binding,
@@ -46,8 +48,8 @@ impl JobLedger {
             return Err(refused(run, "its output retirement is not committed"));
         };
         let binding = self.remove_provider(id, &record.boot, &allocation, binding)?;
+        let binding = self.begin_output_clear(id, &record.boot, &allocation, binding)?;
         backing::remove(run, &record.boot, &allocation, binding)?;
-        let a = self.admission()?;
         let record = self
             .read_output(run)?
             .filter(|record| record.id == *id)
@@ -55,7 +57,7 @@ impl JobLedger {
         if matches!(record.phase, Phase::Released) {
             return Ok(());
         }
-        self.move_output(&a, record, Move::Removed)
+        self.move_output(record, Move::Removed)
     }
 
     fn remove_provider(
@@ -69,7 +71,6 @@ impl JobLedger {
         match binding {
             Removal::Protected { root, control } => {
                 backing::recover_provider(run, boot, allocation, root, control)?;
-                let a = self.admission()?;
                 let current = self
                     .read_output(run)?
                     .filter(|current| current.id == *id)
@@ -77,15 +78,86 @@ impl JobLedger {
                 match current.phase {
                     Phase::Released => return Ok(Removal::Bound(root)),
                     Phase::Removing {
-                        backing: Removal::Bound(_),
+                        backing: Removal::Bound(_) | Removal::Clearing(_),
                         ..
                     } => {}
-                    _ => self.move_output(&a, current, Move::ProviderRemoved(control))?,
+                    _ => self.move_output(current, Move::ProviderRemoved(control))?,
                 }
                 Ok(Removal::Bound(root))
             }
             binding => Ok(binding),
         }
+    }
+
+    fn begin_output_clear(
+        &self,
+        id: &GenerationId,
+        boot: &str,
+        allocation: &super::Allocation,
+        binding: Removal,
+    ) -> Result<Removal> {
+        let Removal::Bound(root) = binding else {
+            return Ok(binding);
+        };
+        let run = id.producer();
+        backing::quarantine(run, boot, allocation, root)?;
+        let current = self
+            .read_output(run)?
+            .filter(|current| current.id == *id)
+            .ok_or_else(|| refused(run, "its retirement claim changed"))?;
+        match current.phase {
+            Phase::Released
+            | Phase::Removing {
+                backing: Removal::Clearing(_),
+                ..
+            } => {}
+            _ => self.move_output(current, Move::BeginClear(root))?,
+        }
+        Ok(Removal::Clearing(root))
+    }
+
+    fn settle_expired_waiters(&self, store: &Store, record: &Generation) -> Result<()> {
+        let boot = boot_id()?;
+        if record.boot != boot || !record.expired(boot, boot_ms()) {
+            return Ok(());
+        }
+        for run in std::iter::once(record.id.producer()).chain(&record.manifest.consumers) {
+            let job = self.participant(record, run)?;
+            let check = || unstarted(store, &job);
+            if !job.live()
+                && matches!(job.phase(), JobPhase::Blocked | JobPhase::Waiting)
+                && check()?
+            {
+                self.move_staged_job(
+                    job.clone(),
+                    JobMove::Close("its shared output wait expired".into()),
+                    |_| {
+                        check()?
+                            .then_some(())
+                            .ok_or_else(|| refused(run, "its expired waiter changed"))
+                    },
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_participants(&self, store: &Store, record: &Generation) -> Result<()> {
+        let boot = boot_id()?;
+        let expired = record.boot == boot && record.expired(boot, boot_ms());
+        for run in std::iter::once(record.id.producer()).chain(&record.manifest.consumers) {
+            let job = self.participant(record, run)?;
+            if !participant_retired(store, &job, expired)? {
+                return Err(refused(run, "its shared output still has a live reference"));
+            }
+        }
+        Ok(())
+    }
+
+    fn participant(&self, record: &Generation, run: &crate::RunId) -> Result<Job> {
+        self.stored_job(run)?
+            .filter(|job| job.invocation() == record.id.invocation() && job.on_boot(&record.boot))
+            .ok_or_else(|| refused(run, "its shared output job could not be verified"))
     }
 
     pub(in crate::store) fn recover_outputs(&self, invocation: Option<&Registration>) {
@@ -114,35 +186,32 @@ impl JobLedger {
     }
 }
 
-fn lease_and_ticket_gone(store: &Store, run: &crate::RunId) -> bool {
-    matches!(
+fn participant_retired(store: &Store, job: &Job, expired: bool) -> Result<bool> {
+    let run = job.id();
+    if !matches!(
         store.lease_liveness(&store.lease_path(run)),
         Liveness::Gone | Liveness::Dead
-    ) && matches!(
+    ) {
+        return Ok(false);
+    }
+    if matches!(
         entries::liveness(&store.ticket_path(run)),
         Liveness::Gone | Liveness::Dead
-    )
+    ) {
+        return Ok(job.result().is_some());
+    }
+    // A verified expired non-start may still own a ticket. It cannot acquire a physical grant.
+    if expired && !job.live() && matches!(job.result(), Some(Verdict::NotRun(_))) {
+        return unstarted(store, job);
+    }
+    Ok(false)
 }
 
-fn verify_participants(
-    ledger: &JobLedger,
-    store: &Store,
-    record: &super::Generation,
-) -> Result<()> {
-    let id = &record.id;
-    let run = id.producer();
-    for participant in std::iter::once(run).chain(&record.manifest.consumers) {
-        let settled = ledger.stored_job(participant)?.is_some_and(|job| {
-            job.invocation() == id.invocation()
-                && job.on_boot(&record.boot)
-                && job.result().is_some()
-        });
-        if !settled || !lease_and_ticket_gone(store, participant) {
-            return Err(refused(
-                participant,
-                "its shared output still has a live reference",
-            ));
-        }
-    }
-    Ok(())
+fn unstarted(store: &Store, job: &Job) -> Result<bool> {
+    let run = job.id();
+    Ok(store.read_lease(&store.lease_path(run))?.is_none()
+        && store.launch_record(run)?.is_none()
+        && store
+            .read_ticket(run)?
+            .is_none_or(|ticket| ticket.deadline_tick == Some(job.deadline_tick())))
 }

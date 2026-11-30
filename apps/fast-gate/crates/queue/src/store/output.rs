@@ -1,15 +1,18 @@
 //! The durable output claim belongs to the same ledger as its job and invocation.
 
-use super::activation::{durable, encode, identity::Filesystem, publish_new};
+use super::activation::{encode, identity::Filesystem};
 use super::job_record::refused;
-use super::{Admission, JobLedger, Store, boot_id, io, read_small};
-use crate::jobs::lifecycle::{Job, Phase as JobPhase};
-use crate::jobs::output::{GenerationId, OutputCap, OutputManifest};
+use super::{Admission, JobLedger, Store, boot_id, io, read_small, staged};
+use crate::jobs::lifecycle::Phase as JobPhase;
+use crate::jobs::output::{
+    GenerationId, OutputCap, OutputCommit, OutputManifest, SealedOutput as PublishedView,
+};
 use crate::lanes::RootIdentity;
 use crate::model::{Registration, RunId};
 use fast_gate_diag::Result;
-use serde::{Deserialize, Serialize};
+use rustix::fd::OwnedFd;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 mod backing;
 mod debit;
@@ -20,10 +23,12 @@ pub(crate) use drain::OutputDebit;
 mod measure;
 mod provider;
 mod request;
+mod state;
+use state::{Allocation, Generation, Move, Phase, Removal, id_matches};
 mod retire;
 mod view;
 mod watch;
-pub(crate) use view::InputCheck;
+pub(crate) use view::{InputCheck, OutputRead};
 pub(crate) use watch::OutputWatch;
 
 /// The directory reserved for this generation's single producer.
@@ -31,232 +36,13 @@ pub(crate) use watch::OutputWatch;
 pub struct OutputWriter {
     id: GenerationId,
     path: PathBuf,
+    fd: Arc<OwnedFd>,
 }
 
 impl OutputWriter {
     pub fn path(&self) -> &Path {
         &self.path
     }
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Generation {
-    id: GenerationId,
-    boot: String,
-    deadline: u64,
-    manifest: OutputManifest,
-    phase: Phase,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "phase", rename_all = "kebab-case", deny_unknown_fields)]
-enum Phase {
-    Declared,
-    Reserved(Allocation),
-    Filling {
-        allocation: Allocation,
-        root: RootIdentity,
-    },
-    Measured {
-        allocation: Allocation,
-        root: RootIdentity,
-        peak: u64,
-        bytes: u64,
-    },
-    Protecting {
-        allocation: Allocation,
-        root: RootIdentity,
-        peak: u64,
-        bytes: u64,
-        control: RootIdentity,
-    },
-    Published {
-        allocation: Allocation,
-        root: RootIdentity,
-        view: PublishedView,
-        control: RootIdentity,
-        bytes: u64,
-    },
-    Removing {
-        allocation: Allocation,
-        backing: Removal,
-    },
-    Released,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PublishedView {
-    path: PathBuf,
-    identity: RootIdentity,
-    digest: [u8; 32],
-    content: [u8; 32],
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "root",
-    rename_all = "kebab-case",
-    deny_unknown_fields
-)]
-enum Removal {
-    Unbound,
-    Bound(RootIdentity),
-    Protected {
-        root: RootIdentity,
-        control: RootIdentity,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Allocation {
-    producer: Registration,
-    project: String,
-    checkout: PathBuf,
-    parent: PathBuf,
-    parent_id: RootIdentity,
-    filesystem: Filesystem,
-}
-
-impl Allocation {
-    fn path(&self, run: &RunId) -> PathBuf {
-        self.parent.join(format!("generation-{run}"))
-    }
-}
-
-enum Move {
-    Reserve(Allocation),
-    Bind(Registration, RootIdentity),
-    Measure(Registration, u64, u64),
-    Protect(Registration, RootIdentity),
-    Publish(Registration, PublishedView),
-    BeginRemove(Removal),
-    ProviderRemoved(RootIdentity),
-    Removed,
-}
-
-impl Generation {
-    fn advance(&mut self, event: Move) -> bool {
-        let phase = match (&self.phase, event) {
-            (Phase::Declared, Move::Reserve(allocation))
-                if id_matches(&allocation.producer, &self.id) =>
-            {
-                Phase::Reserved(allocation)
-            }
-            (Phase::Reserved(allocation), Move::Bind(producer, root))
-                if producer == allocation.producer =>
-            {
-                Phase::Filling {
-                    allocation: allocation.clone(),
-                    root,
-                }
-            }
-            (Phase::Filling { allocation, root }, Move::Measure(producer, peak, bytes))
-                if producer == allocation.producer
-                    && bytes <= peak
-                    && peak <= self.manifest.cap.bytes() =>
-            {
-                Phase::Measured {
-                    allocation: allocation.clone(),
-                    root: *root,
-                    peak,
-                    bytes,
-                }
-            }
-            (
-                Phase::Measured {
-                    allocation,
-                    root,
-                    peak,
-                    bytes,
-                },
-                Move::Protect(producer, control),
-            ) if producer == allocation.producer => Phase::Protecting {
-                allocation: allocation.clone(),
-                root: *root,
-                peak: *peak,
-                bytes: *bytes,
-                control,
-            },
-            (
-                Phase::Protecting {
-                    allocation,
-                    root,
-                    bytes,
-                    control,
-                    ..
-                },
-                Move::Publish(producer, view),
-            ) if producer == allocation.producer => Phase::Published {
-                allocation: allocation.clone(),
-                root: *root,
-                bytes: *bytes,
-                control: *control,
-                view,
-            },
-            (Phase::Declared, Move::Removed) | (Phase::Removing { .. }, Move::Removed) => {
-                Phase::Released
-            }
-            (Phase::Reserved(allocation), Move::BeginRemove(Removal::Unbound)) => Phase::Removing {
-                allocation: allocation.clone(),
-                backing: Removal::Unbound,
-            },
-            (
-                Phase::Filling { allocation, root }
-                | Phase::Measured {
-                    allocation, root, ..
-                },
-                Move::BeginRemove(Removal::Bound(found)),
-            ) if *root == found => Phase::Removing {
-                allocation: allocation.clone(),
-                backing: Removal::Bound(found),
-            },
-            (
-                Phase::Protecting {
-                    allocation,
-                    root,
-                    control,
-                    ..
-                }
-                | Phase::Published {
-                    allocation,
-                    root,
-                    control,
-                    ..
-                },
-                Move::BeginRemove(Removal::Protected {
-                    root: found,
-                    control: journal,
-                }),
-            ) if *root == found && *control == journal => Phase::Removing {
-                allocation: allocation.clone(),
-                backing: Removal::Protected {
-                    root: found,
-                    control: journal,
-                },
-            },
-            (
-                Phase::Removing {
-                    allocation,
-                    backing: Removal::Protected { root, control },
-                },
-                Move::ProviderRemoved(retired),
-            ) if *control == retired => Phase::Removing {
-                allocation: allocation.clone(),
-                backing: Removal::Bound(*root),
-            },
-            _ => return false,
-        };
-        self.phase = phase;
-        true
-    }
-}
-
-fn id_matches(registration: &Registration, id: &GenerationId) -> bool {
-    registration.seq != 0 && &registration.run == id.producer()
 }
 
 impl JobLedger {
@@ -268,33 +54,44 @@ impl JobLedger {
     ) -> Result<GenerationId> {
         let a = self.admission()?;
         let id = GenerationId::planned(invocation.clone(), manifest.producer.clone());
-        let producer = self.check_output_manifest(&a, &id, &manifest)?;
+        let deadline = self.output_deadline(&a, &id, &manifest)?;
         let claim = Generation {
             id: id.clone(),
             boot: boot_id()?.into(),
-            deadline: producer.deadline_tick(),
+            deadline,
             manifest,
             phase: Phase::Declared,
         };
-        let path = self.output_path(&id);
-        let bytes = encode(&path, &claim)?;
-        if bytes.len() > crate::bounded_io::MAX_BYTES {
-            return Err(refused(id.producer(), "the output manifest is too large"));
-        }
-        publish_new(&path, &bytes)?;
+        a.release()
+            .map_err(|e| io(self.root(), "unlocked to stage", &e))?;
+        self.commit_output(None, &claim, |a| {
+            if self.output_deadline(a, &id, &claim.manifest)? != deadline {
+                return Err(refused(id.producer(), "the frozen output deadline changed"));
+            }
+            Ok(())
+        })?;
         Ok(id)
     }
 
-    fn check_output_manifest(
+    fn output_deadline(
         &self,
         a: &Admission,
         id: &GenerationId,
         manifest: &OutputManifest,
-    ) -> Result<Job> {
+    ) -> Result<u64> {
         let owner = self.require_open(a, id.invocation())?;
         self.require_outputs(id.producer())?;
         valid_manifest(id, manifest)?;
+        if let OutputCap::Disk { backing, .. } = &manifest.cap
+            && backing.starts_with(&owner.checkout)
+        {
+            return Err(refused(
+                id.producer(),
+                "shared output backing must be outside the checkout",
+            ));
+        }
         let participants = std::iter::once(&manifest.producer).chain(&manifest.consumers);
+        let mut deadline = 0;
         // The invocation reserves membership before the job is written. Require each complete
         // job record as well, so a partly published graph cannot authorize storage.
         for node in participants {
@@ -311,8 +108,36 @@ impl JobLedger {
                     "its output must be declared before it becomes ready",
                 ));
             }
+            deadline = deadline.max(job.deadline_tick());
         }
-        self.read_job(a, id.producer(), id.invocation())
+        self.check_reader_lock_overlap(id, manifest)?;
+        Ok(deadline)
+    }
+
+    fn check_reader_lock_overlap(
+        &self,
+        id: &GenerationId,
+        manifest: &OutputManifest,
+    ) -> Result<()> {
+        use crate::model::LockMode::Exclusive;
+        for other in self.output_records()? {
+            if other.id.invocation() == id.invocation()
+                && manifest.reader.locks.iter().any(|(name, mode)| {
+                    other
+                        .manifest
+                        .reader
+                        .locks
+                        .get(name)
+                        .is_some_and(|held| *held == Exclusive || *mode == Exclusive)
+                })
+            {
+                return Err(refused(
+                    id.producer(),
+                    "shared outputs of one graph cannot reserve conflicting locks",
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn output_path(&self, id: &GenerationId) -> PathBuf {
@@ -324,24 +149,75 @@ impl JobLedger {
         let Some(bytes) = read_small(&path)? else {
             return Ok(None);
         };
-        let record: Generation =
+        let mut record: Generation =
             serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
         if record.id.producer() != run || &record.manifest.producer != run {
             return Err(refused(run, "the output record changed identity"));
         }
+        if matches!(record.phase, Phase::Published { .. }) {
+            return Err(refused(
+                run,
+                "its output has no matching atomic producer commit",
+            ));
+        }
+        if matches!(record.phase, Phase::Protecting { .. })
+            && let Some(job) = self.stored_job(run)?
+            && let JobPhase::Published(commit) = job.phase()
+            && !record.advance(Move::Publish((**commit).clone()))
+        {
+            return Err(refused(
+                run,
+                "its producer outcome disagrees with the measured generation",
+            ));
+        }
         Ok(Some(record))
     }
 
-    fn move_output(&self, _: &Admission, mut claim: Generation, event: Move) -> Result<()> {
-        let path = self.output_path(&claim.id);
-        if !claim.advance(event) {
+    fn move_output(&self, claim: Generation, event: Move) -> Result<()> {
+        self.move_output_checked(claim, event, |_| Ok(()))
+    }
+
+    fn move_output_checked(
+        &self,
+        current: Generation,
+        event: Move,
+        verify: impl FnOnce(&Admission) -> Result<()>,
+    ) -> Result<()> {
+        let mut next = current.clone();
+        if !next.advance(event) {
             return Err(refused(
-                claim.id.producer(),
+                current.id.producer(),
                 "its output phase refused the transition",
             ));
         }
-        let bytes = encode(&path, &claim)?;
-        durable(&path, fast_gate_home::atomic::write(&path, &bytes)?)
+        self.commit_output(Some(&current), &next, verify)
+    }
+
+    fn commit_output(
+        &self,
+        before: Option<&Generation>,
+        after: &Generation,
+        verify: impl FnOnce(&Admission) -> Result<()>,
+    ) -> Result<()> {
+        let end = staged::deadline();
+        let path = self.output_path(&after.id);
+        let bytes = encode(&path, after)?;
+        let prepared = staged::Prepared::new(path, bytes, end, false)?;
+        crate::bounded_io::within(Some(end), || {
+            let a = self.admission_until(end)?;
+            if self.read_output(after.id.producer())?.as_ref() != before {
+                return Err(refused(
+                    after.id.producer(),
+                    "its output changed while staging a transition",
+                ));
+            }
+            verify(&a)?;
+            prepared.check_parent(Some(super::identity(self.root())?))?;
+            let installed = prepared.install(before.is_some())?;
+            a.release()
+                .map_err(|error| io(self.root(), "unlocked after output commit", &error))?;
+            installed.sync()
+        })
     }
 }
 
@@ -361,14 +237,54 @@ impl Store {
             .read_lease(&self.lease_path(run))?
             .filter(|lease| lease.ticket.registration() == *registration)
             .ok_or_else(|| refused(run, "the producer's output grant is missing"))?;
-        let allocation = backing::prepare(&claim.manifest.cap, registration, &lease.ticket.who)?;
-        let disk = self.output_disk_space(registration, &allocation, &claim.manifest.cap)?;
-        let a = self.admission()?;
+        let (allocation, parent) =
+            backing::prepare(&claim.manifest.cap, registration, &lease.ticket.who)?;
+        let disk =
+            self.output_disk_space(registration, &allocation, &parent, &claim.manifest.cap)?;
         let (ledger, job) = self
             .granted_job(registration)?
-            .filter(|(_, job)| job.invocation() == id.invocation() && job.live())
+            .filter(|(_, job)| job.invocation() == id.invocation())
             .ok_or_else(|| refused(run, "no live exact grant can fund its output"))?;
-        ledger.require_open(&a, id.invocation())?;
+        let end = job
+            .deadline()
+            .ok_or_else(|| refused(run, "its output deadline expired"))?;
+        crate::bounded_io::within(Some(end), || {
+            ledger.move_output_checked(claim.clone(), Move::Reserve(allocation.clone()), |a| {
+                self.check_funding(a, &claim, registration)?;
+                if let Some(space) = &disk {
+                    debit::check_room(self, run, space, claim.manifest.cap.bytes())?;
+                }
+                Ok(())
+            })?;
+            let created = backing::create(&allocation, &parent)?;
+            let backing::Created::Bound(fd, root) = created else {
+                self.change_output(id, Move::Collision(registration.clone()))?;
+                return Err(refused(
+                    run,
+                    "its output generation name already belongs to another directory",
+                ));
+            };
+            self.change_output(id, Move::Bind(registration.clone(), root))?;
+            Ok(OutputWriter {
+                id: id.clone(),
+                path: allocation.path(),
+                fd: Arc::new(fd),
+            })
+        })
+    }
+
+    fn check_funding(
+        &self,
+        a: &Admission,
+        claim: &Generation,
+        registration: &Registration,
+    ) -> Result<()> {
+        let run = &registration.run;
+        let (ledger, job) = self
+            .granted_job(registration)?
+            .filter(|(_, job)| job.invocation() == claim.id.invocation() && job.live())
+            .ok_or_else(|| refused(run, "no live exact grant can fund its output"))?;
+        ledger.require_open(a, claim.id.invocation())?;
         if !matches!(
             job.phase(),
             JobPhase::Admitted {
@@ -378,26 +294,14 @@ impl Store {
         ) {
             return Err(refused(run, "its output must be funded before launch"));
         }
-        self.check_output_allowance(&claim, &a, registration)?;
-        if let Some(space) = &disk {
-            debit::check_room(self, run, space, claim.manifest.cap.bytes())?;
-        }
-        self.change_output(&a, id, Move::Reserve(allocation.clone()))?;
-        a.release()
-            .map_err(|error| io(&allocation.parent, "unlocked", &error))?;
-        let (path, root) = backing::create(self, id, &allocation)?;
-        let a = self.admission()?;
-        self.change_output(&a, id, Move::Bind(registration.clone(), root))?;
-        Ok(OutputWriter {
-            id: id.clone(),
-            path,
-        })
+        self.check_output_allowance(claim, a, registration)
     }
 
     fn output_disk_space(
         &self,
         registration: &Registration,
         allocation: &Allocation,
+        parent: &OwnedFd,
         cap: &OutputCap,
     ) -> Result<Option<crate::disk::Space>> {
         if !matches!(cap, OutputCap::Disk { .. }) {
@@ -413,7 +317,14 @@ impl Store {
             .disk
             .as_ref()
             .map_or(crate::model::Amount::Count(0), crate::disk::Policy::floor);
-        let space = crate::disk::Space::read(&allocation.parent, floor)
+        let fd = rustix::io::dup(parent).map_err(|error| {
+            io(
+                &allocation.parent,
+                "pinned for disk measurement",
+                &error.into(),
+            )
+        })?;
+        let space = crate::disk::Space::read_pinned(Arc::new(fd), allocation.parent.clone(), floor)
             .map_err(|error| io(&allocation.parent, "measured for output charge", &error))?
             .filter(|space| space.filesystem_device == allocation.parent_id.device)
             .ok_or_else(|| refused(run, "its output disk did not match the planned backing"))?;
@@ -443,7 +354,7 @@ impl Store {
             OutputCap::Ram { bytes } => bytes.get(),
             OutputCap::Disk { .. } => 0,
         };
-        let reader = claim.manifest.reader;
+        let reader = &claim.manifest.reader;
         if grant.memory
             < ram
                 .saturating_add(reader.memory.get())
@@ -474,8 +385,9 @@ impl Store {
             {
                 Ok(Some(OutputWatch {
                     id: claim.id,
-                    path: allocation.path(run),
-                    root,
+                    path: allocation.path(),
+                    fd: Arc::new(backing::open_bound(run, &claim.boot, &allocation, root)?),
+                    logical: claim.manifest.logical_root,
                     cap: claim.manifest.cap.bytes(),
                     floor: match claim.manifest.cap {
                         OutputCap::Ram { .. } => None,
@@ -500,9 +412,23 @@ impl Store {
         registration: &Registration,
         peak: u64,
         bytes: u64,
+        seal: [u8; 32],
     ) -> Result<()> {
-        let a = self.admission()?;
-        self.change_output(&a, id, Move::Measure(registration.clone(), peak, bytes))
+        self.change_output(id, Move::Measure(registration.clone(), peak, bytes, seal))
+    }
+
+    pub(super) fn verify_output_commit(&self, commit: &OutputCommit) -> Result<()> {
+        let run = commit.id.producer();
+        let mut generation = self
+            .output_claim(run)?
+            .ok_or_else(|| refused(run, "its output claim disappeared before publication"))?;
+        if !generation.advance(Move::Publish(commit.clone())) {
+            return Err(refused(
+                run,
+                "its producer commit no longer matches the sealed output",
+            ));
+        }
+        Ok(())
     }
 
     fn output_claim(&self, run: &RunId) -> Result<Option<Generation>> {
@@ -512,7 +438,7 @@ impl Store {
         }
     }
 
-    fn change_output(&self, a: &Admission, id: &GenerationId, event: Move) -> Result<()> {
+    fn change_output(&self, id: &GenerationId, event: Move) -> Result<()> {
         let run = id.producer();
         let ledger = self
             .jobs()
@@ -521,7 +447,7 @@ impl Store {
             .read_output(run)?
             .filter(|record| &record.id == id)
             .ok_or_else(|| refused(run, "its output claim is missing"))?;
-        ledger.move_output(a, record, event)
+        ledger.move_output(record, event)
     }
 }
 
@@ -531,7 +457,12 @@ fn valid_manifest(id: &GenerationId, manifest: &OutputManifest) -> Result<()> {
         .components()
         .all(|part| matches!(part, Component::Normal(_)));
     let disk = match &manifest.cap {
-        OutputCap::Disk { backing, .. } => backing.is_absolute(),
+        OutputCap::Disk { backing, .. } => {
+            backing.is_absolute()
+                && backing
+                    .components()
+                    .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+        }
         OutputCap::Ram { .. } => true,
     };
     if !relative

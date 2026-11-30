@@ -1,6 +1,6 @@
 use super::{CAP, disk_fixture, helper, serial};
 use fast_gate_home::ProjectId;
-use fast_gate_queue::jobs::lifecycle::{AdmittedJob, Verdict};
+use fast_gate_queue::jobs::lifecycle::{AdmittedJob, Job, Verdict};
 use fast_gate_queue::jobs::output::{
     GenerationId, JobOutputs, OutputCap, OutputManifest, OutputProviderRoot, OutputRole, ReaderRoom,
 };
@@ -33,30 +33,25 @@ struct Shared {
     invocation: Registration,
     generation: GenerationId,
     checkout: PathBuf,
+    fixture: PathBuf,
     readers: [RunId; 2],
 }
 
 impl Shared {
     fn new(checkout: &Path) -> Self {
+        Self::with_deadline(checkout, Instant::now() + Duration::from_secs(40))
+    }
+
+    fn with_deadline(checkout: &Path, deadline: Instant) -> Self {
         fs::write(checkout.join("meminfo"), "MemAvailable: 33554432 kB\n").unwrap();
-        let mut queue = helper::queue(checkout);
-        queue.scopes = false;
-        queue.limits.edit_lane = 0;
-        queue.limits.memory_floor = Amount::Count(0);
-        queue.probe = Probe::Fixed(Machine::fixed(8, POOL_BYTES, POOL_BYTES));
-        let ledger = queue
-            .store
-            .activate_jobs()
-            .unwrap()
-            .activate_outputs()
-            .unwrap();
-        queue.store = ledger.store().unwrap();
+        let (queue, ledger) = open_queue(checkout);
+        let worktree = checkout.join("checkout");
+        fs::create_dir(&worktree).unwrap();
         let invocation = ledger
-            .register_invocation(RunId::new("group").unwrap(), checkout)
+            .register_invocation(RunId::new("group").unwrap(), &worktree)
             .unwrap();
         let producer = RunId::new("prepare").unwrap();
         let readers = [RunId::new("first").unwrap(), RunId::new("second").unwrap()];
-        let deadline = Instant::now() + Duration::from_secs(40);
         for name in std::iter::once(&producer).chain(&readers) {
             ledger
                 .register_job(name.clone(), invocation.clone(), "view".into(), deadline)
@@ -76,6 +71,7 @@ impl Shared {
                     reader: ReaderRoom {
                         threads: NonZeroU32::MIN,
                         memory: NonZeroU64::new(READER_BYTES).unwrap(),
+                        locks: Default::default(),
                     },
                     provider_ram: 32 << 20,
                 },
@@ -86,8 +82,22 @@ impl Shared {
             ledger,
             invocation,
             generation,
-            checkout: checkout.into(),
+            checkout: worktree,
+            fixture: checkout.into(),
             readers,
+        }
+    }
+
+    fn reopen(root: &Path, generation: GenerationId) -> Self {
+        let (queue, ledger) = open_queue(root);
+        Self {
+            queue,
+            ledger,
+            invocation: generation.invocation().clone(),
+            generation,
+            checkout: root.join("checkout"),
+            fixture: root.into(),
+            readers: [RunId::new("first").unwrap(), RunId::new("second").unwrap()],
         }
     }
 
@@ -117,10 +127,31 @@ impl Shared {
     }
 
     fn competitor(&self) -> fast_gate_diag::Result<fast_gate_queue::Lease> {
+        self.queue
+            .admit(self.competing_request(), Wait::No, &mut |_| {})
+    }
+
+    fn competing_request(&self) -> Request {
         let mut req = self.request(&RunId::new("landing").unwrap(), POOL_BYTES);
         req.priority = fast_gate_queue::Priority::Landing;
-        self.queue.admit(req, Wait::No, &mut |_| {})
+        req
     }
+}
+
+fn open_queue(root: &Path) -> (Queue, JobLedger) {
+    let mut queue = helper::queue(root);
+    queue.scopes = false;
+    queue.limits.edit_lane = 0;
+    queue.limits.memory_floor = Amount::Count(0);
+    queue.probe = Probe::Fixed(Machine::fixed(8, POOL_BYTES, POOL_BYTES));
+    let ledger = queue
+        .store
+        .activate_jobs()
+        .unwrap()
+        .activate_outputs()
+        .unwrap();
+    queue.store = ledger.store().unwrap();
+    (queue, ledger)
 }
 
 fn grant(ticket: QueuedJob) -> AdmittedJob {
@@ -190,6 +221,14 @@ fn prepare(fixture: &Shared) -> (Publication, PathBuf) {
 }
 
 fn seal(backing: &OutputProviderRoot, registration: &Registration) -> Publication {
+    seal_bytes(backing, registration, DATA)
+}
+
+fn seal_bytes(
+    backing: &OutputProviderRoot,
+    registration: &Registration,
+    bytes: &[u8],
+) -> Publication {
     let lane = LanePool::new(ProjectId::explicit("proof").unwrap(), NonZeroU16::MIN)
         .choose(BuildKey([1; 32]), &[LaneStatus::Empty])
         .unwrap()
@@ -209,7 +248,7 @@ fn seal(backing: &OutputProviderRoot, registration: &Registration) -> Publicatio
     let snapshot = Snapshot::new([(
         "studio/witness".into(),
         Source::File {
-            bytes: DATA,
+            bytes,
             executable: false,
         },
     )])
@@ -244,15 +283,8 @@ fn seal(backing: &OutputProviderRoot, registration: &Registration) -> Publicatio
     }
 }
 
-fn read_shared(
-    fixture: &Shared,
-    mut job: AdmittedJob,
-    pins: &mut LanePins,
-    generation: &Generation,
-) {
-    let registration = job.grant().registration;
-    pins.start_reader(generation, registration.clone()).unwrap();
-    let argv = [
+fn reader_argv(fixture: &Shared) -> [OsString; 9] {
+    [
         std::env::current_exe().unwrap().into_os_string(),
         "--exact".into(),
         "processes::helper".into(),
@@ -260,23 +292,46 @@ fn read_shared(
         "--test-threads=1".into(),
         "--".into(),
         "fgq-verify-output".into(),
-        fixture.checkout.clone().into_os_string(),
+        fixture.fixture.clone().into_os_string(),
         serde_json::to_string(&fixture.generation).unwrap().into(),
-    ];
-    let Launch::Started(started) = job.launch("view", &argv, |_| {}).unwrap() else {
+    ]
+}
+
+fn run_reader(
+    fixture: &Shared,
+    job: AdmittedJob,
+    pins: &mut LanePins,
+    generation: &Generation,
+) -> (Ended, Job) {
+    run_reader_command(job, pins, generation, &reader_argv(fixture), |_| {})
+}
+
+fn run_reader_command(
+    mut job: AdmittedJob,
+    pins: &mut LanePins,
+    generation: &Generation,
+    argv: &[OsString],
+    setup: impl FnOnce(&mut Command),
+) -> (Ended, Job) {
+    let registration = job.grant().registration;
+    pins.start_reader(generation, registration.clone()).unwrap();
+    let Launch::Started(started) = job.launch("view", argv, setup).unwrap() else {
         panic!("a protected reader should start");
     };
     let retired = job.retire(*started).unwrap();
-    assert!(
-        matches!(retired.finished().ended, Ended::Exited(status) if status.success()),
-        "{:?}",
-        retired.finished().ended
-    );
-    assert_eq!(
-        retired.finish(Verdict::Pass).unwrap().result(),
-        Some(&Verdict::Pass)
-    );
+    let ended = retired.finished().ended.clone();
+    let result = retired.finish(Verdict::Pass).unwrap();
     pins.reader_retired(generation, &registration).unwrap();
+    (ended, result)
+}
+
+fn read_shared(fixture: &Shared, job: AdmittedJob, pins: &mut LanePins, generation: &Generation) {
+    let (ended, done) = run_reader(fixture, job, pins, generation);
+    assert!(
+        matches!(ended, Ended::Exited(status) if status.success()),
+        "{ended:?}"
+    );
+    assert_eq!(done.result(), Some(&Verdict::Pass));
 }
 
 pub(crate) fn verify_output_fixture(args: &[OsString]) {
@@ -291,6 +346,15 @@ pub(crate) fn verify_output_fixture(args: &[OsString]) {
     assert_eq!(fs::read(view.root().join("studio/witness")).unwrap(), DATA);
     assert!(fs::write(view.root().join("studio/witness"), b"mutated").is_err());
     assert!(lease.verify_output_view(&id, OutputRole::Producer).is_err());
+    fs::write(Path::new(root).join("reader.ok"), b"verified").unwrap();
+    if std::env::var_os("FGQ_TEST_HOLD_OUTPUT_READER").is_some() {
+        let _ = std::io::Read::read(&mut std::io::stdin(), &mut [0]);
+    }
+
+    if let Some(claim) = std::env::var_os("FGQ_TEST_SHARED_CLAIM_TO_HIDE") {
+        let claim = PathBuf::from(claim);
+        fs::rename(&claim, claim.with_extension("hidden")).unwrap();
+    }
 }
 
 #[test]
@@ -341,59 +405,12 @@ fn the_last_reader_has_room_and_keeps_its_exact_sealed_output() {
     f.competitor().unwrap().release().unwrap();
 }
 
-#[test]
-fn a_dead_producer_coordinator_leaves_a_recoverable_provider() {
-    assert_abandoned_output_recovered("protecting");
-}
-
-#[test]
-fn a_dead_reader_coordinator_leaves_a_recoverable_provider() {
-    assert_abandoned_output_recovered("published");
-}
-
-fn assert_abandoned_output_recovered(cut: &str) {
-    let _one = serial();
-    let dir = disk_fixture();
-    let status = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "processes::helper",
-            "--",
-            "fgq-abandon-output",
-            cut,
-        ])
-        .arg(dir.path())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let generation: GenerationId =
-        serde_json::from_slice(&fs::read(dir.path().join("generation.json")).unwrap()).unwrap();
-    let stage = dir.path().join(".fastgate-outputs/generation-prepare");
-    assert!(stage.join("studio/witness").exists());
-    assert_eq!(
-        fs::read_dir(stage.join(".fastgate-provider/payload"))
-            .unwrap()
-            .count(),
-        2,
-        "the abandoned mount and the mirror stage survived the child"
-    );
-
-    let queue = helper::queue(dir.path());
-    let ledger = queue
-        .store
-        .activate_jobs()
-        .unwrap()
-        .activate_outputs()
-        .unwrap();
-    let store = ledger.store().unwrap();
-    store.cleanup();
-    ledger.retire_output(&generation).unwrap();
-    assert!(!stage.exists());
-    ledger.drain_invocation(generation.invocation()).unwrap();
-}
-
 pub(crate) fn abandon_output_fixture(cut: &OsStr, root: &Path) -> ! {
-    let fixture = Shared::new(root);
+    let fixture = if cut == "holding" {
+        Shared::with_deadline(root, Instant::now() + Duration::from_secs(8))
+    } else {
+        Shared::new(root)
+    };
     match cut.to_str().unwrap() {
         "protecting" => {
             let (retired, writer, registration) = produce(&fixture);
@@ -403,21 +420,35 @@ pub(crate) fn abandon_output_fixture(cut: &OsStr, root: &Path) -> ! {
                 .source
                 .claim(&publication.pins, &registration)
                 .unwrap();
-            write_generation_and_exit(&fixture);
+            write_generation_and_exit(&fixture, writer.path());
         }
         "published" => {
-            let _publication = prepare(&fixture);
-            write_generation_and_exit(&fixture);
+            let (_publication, stage) = prepare(&fixture);
+            write_generation_and_exit(&fixture, &stage);
+        }
+        "holding" => {
+            let (_publication, stage) = prepare(&fixture);
+            write_generation(&fixture, &stage);
+            let _ = std::io::Read::read(&mut std::io::stdin(), &mut [0]);
+            std::process::exit(0);
         }
         _ => panic!("unknown abandonment cut"),
     }
 }
 
-fn write_generation_and_exit(fixture: &Shared) -> ! {
-    fs::write(
-        fixture.checkout.join("generation.json"),
-        serde_json::to_vec(&fixture.generation).unwrap(),
-    )
-    .unwrap();
+fn write_generation_and_exit(fixture: &Shared, stage: &Path) -> ! {
+    write_generation(fixture, stage);
     std::process::exit(0);
 }
+
+fn write_generation(fixture: &Shared, stage: &Path) {
+    let pending = fixture.fixture.join("generation.part");
+    fs::write(
+        &pending,
+        serde_json::to_vec(&(&fixture.generation, stage)).unwrap(),
+    )
+    .unwrap();
+    fs::rename(pending, fixture.fixture.join("generation.json")).unwrap();
+}
+
+mod review;

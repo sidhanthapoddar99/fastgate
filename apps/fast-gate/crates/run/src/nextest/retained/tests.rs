@@ -131,6 +131,7 @@ fn exercise_retained(
     let writer = Registration {
         run: RunId::new("artifact-build").unwrap(),
         seq: 1,
+        ledger_root: None,
     };
     let generation = pins.begin_write(writer.clone()).unwrap();
     let owner = File::open(&lane_root).unwrap();

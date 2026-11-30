@@ -1,13 +1,14 @@
 //! One bounded allocated-block sample of an owned output root.
 
-use crate::bounded_io;
+use crate::bounded_io::{self, MonotonicDeadline};
 use crate::lanes::RootIdentity;
-use rustix::fd::AsFd;
+use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, Dir, FileType, Mode, OFlags, ResolveFlags};
 use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 const SAMPLE_LIMIT: Duration = Duration::from_millis(500);
 const MAX_DEPTH: usize = 128;
@@ -22,46 +23,34 @@ const CONFINED: ResolveFlags = ResolveFlags::BENEATH
 
 /// For an over-budget result, the returned lower bound is enough. A usable result counts the
 /// whole tree. Neither branch follows a symlink or opens a regular file for reading.
-pub(super) fn allocated(path: &Path, identity: RootIdentity, cap: u64) -> io::Result<u64> {
-    allocated_with_provider(path, identity, cap, None)
+pub(super) fn allocated(root: Arc<OwnedFd>, path: &Path, cap: u64) -> io::Result<u64> {
+    let path = path.to_owned();
+    let cap_end = MonotonicDeadline::after(SAMPLE_LIMIT).ok_or(io::ErrorKind::TimedOut)?;
+    let end = bounded_io::effective_cutoff(cap_end);
+    bounded_io::read_before(end, move || allocated_now(&*root, path, cap, None, end))
 }
 
-pub(super) fn allocated_with_provider(
-    path: &Path,
-    identity: RootIdentity,
+pub(super) fn allocated_now(
+    root: impl AsFd,
+    mut path: std::path::PathBuf,
     cap: u64,
     provider: Option<(std::path::PathBuf, RootIdentity)>,
+    end: MonotonicDeadline,
 ) -> io::Result<u64> {
-    let path = path.to_owned();
-    let end = Instant::now() + bounded_io::remaining(SAMPLE_LIMIT);
-    bounded_io::within(Some(end), || {
-        bounded_io::with_deadline(move || {
-            let root = fs::openat2(
-                fs::CWD,
-                &path,
-                DIRECTORY,
-                Mode::empty(),
-                ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-            )?;
-            if RootIdentity::durable(&root)? != identity {
-                return Err(io::Error::other("the output root changed identity"));
-            }
-            let mut scan = Scan {
-                end,
-                cap,
-                bytes: 0,
-                remaining: MAX_ENTRIES,
-                inodes: BTreeSet::new(),
-                provider,
-            };
-            scan.visit(root, 0, &mut path.clone())?;
-            Ok(scan.bytes)
-        })
-    })
+    let mut scan = Scan {
+        end,
+        cap,
+        bytes: 0,
+        remaining: MAX_ENTRIES,
+        inodes: BTreeSet::new(),
+        provider,
+    };
+    scan.visit(root, 0, &mut path)?;
+    Ok(scan.bytes)
 }
 
 struct Scan {
-    end: Instant,
+    end: MonotonicDeadline,
     cap: u64,
     bytes: u64,
     remaining: usize,
@@ -74,7 +63,7 @@ impl Scan {
         self.remaining = self.remaining.checked_sub(1).ok_or_else(|| {
             io::Error::other("the output tree exceeds the measurement entry limit")
         })?;
-        if Instant::now() >= self.end {
+        if self.end.expired() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "output measurement elapsed",

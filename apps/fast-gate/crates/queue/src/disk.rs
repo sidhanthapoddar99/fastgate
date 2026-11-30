@@ -326,6 +326,20 @@ impl Space {
         Ok(space)
     }
 
+    pub(crate) fn read_pinned(
+        fd: std::sync::Arc<rustix::fd::OwnedFd>,
+        path: PathBuf,
+        floor: Amount,
+    ) -> io::Result<Option<Self>> {
+        crate::bounded_io::read_before(crate::bounded_io::cutoff_for(disk_deadline())?, move || {
+            let fd = &*fd;
+            if fs::fstatfs(fd)?.f_type == 0x0102_1994 {
+                return Ok(None);
+            }
+            Self::from_blocks(&path, fs::fstat(fd)?.st_dev, &fs::fstatvfs(fd)?, floor).map(Some)
+        })
+    }
+
     fn read_now(path: &Path, floor: Amount) -> io::Result<Option<Self>> {
         #[cfg(test)]
         test_probe::before_read(path);

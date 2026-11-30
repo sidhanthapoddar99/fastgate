@@ -22,7 +22,6 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::io::{Read, Seek};
-use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -193,17 +192,7 @@ impl Group {
         plans: &mut BTreeMap<JobId, (Request, Prepared)>,
     ) -> Result<(), Failure> {
         let reads = self.plan.readers.iter().map(|id| &plans[id].0.ask);
-        let memory = reads
-            .clone()
-            .map(|ask| ask.memory)
-            .max()
-            .and_then(NonZeroU64::new)
-            .ok_or_else(|| fault("the generated stage has no funded reader memory"))?;
-        let threads = reads
-            .map(|ask| ask.threads_min)
-            .max()
-            .and_then(NonZeroU32::new)
-            .ok_or_else(|| fault("the generated stage has no funded reader threads"))?;
+        let reader = ReaderRoom::for_asks(reads).map_err(fault)?;
         let (request, prepared) = &plans[&JobId::Prepare];
         let cold = self.output.bytes;
         let (bytes, provider_ram) = match self.mode {
@@ -221,7 +210,7 @@ impl Group {
                     bytes,
                     backing: driver.queue.store.root().to_path_buf(),
                 },
-                reader: ReaderRoom { threads, memory },
+                reader,
                 provider_ram,
             },
         )?;

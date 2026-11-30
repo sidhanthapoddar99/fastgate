@@ -161,12 +161,17 @@ pub(crate) fn write_before<T: Send + 'static>(
     static WRITERS: OnceLock<io::Result<Workers>> = OnceLock::new();
     static SPACE: Space = (Mutex::new(()), Condvar::new());
     let writers = pool(&WRITERS, "fast-gate-lane-write", Some(&SPACE))?;
-    run(
-        writers,
-        &SPACE,
-        call_cutoff().map_or(deadline, |outer| deadline.min(outer)),
-        write,
-    )
+    run(writers, &SPACE, effective_cutoff(deadline), write)
+}
+
+pub(crate) fn effective_cutoff(deadline: MonotonicDeadline) -> MonotonicDeadline {
+    call_cutoff().map_or(deadline, |outer| deadline.min(outer))
+}
+
+pub(crate) fn cutoff_for(end: Instant) -> io::Result<MonotonicDeadline> {
+    MonotonicDeadline::from_instant(end)
+        .map(effective_cutoff)
+        .ok_or_else(read_timeout)
 }
 
 fn run<T: Send + 'static>(

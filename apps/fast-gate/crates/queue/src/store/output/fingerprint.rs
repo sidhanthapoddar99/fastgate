@@ -1,5 +1,5 @@
-use crate::bounded_io;
-use rustix::fd::AsFd;
+use crate::bounded_io::{self, MonotonicDeadline};
+use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, Dir, FileType, Mode, OFlags, ResolveFlags};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
@@ -7,7 +7,8 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Instant;
 
 const READ_DIR: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
@@ -17,42 +18,25 @@ const WITHIN: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_SYMLINKS)
     .union(ResolveFlags::NO_MAGICLINKS);
 
-pub(super) fn matched_digest(
-    staging: PathBuf,
-    protected: PathBuf,
+pub(super) fn staged_digest(
+    root: Arc<OwnedFd>,
     logical: PathBuf,
     bytes: u64,
-) -> io::Result<Option<[u8; 32]>> {
-    let deadline = Instant::now() + bounded_io::remaining(Duration::from_secs(2));
-    bounded_io::within(Some(deadline), || {
-        bounded_io::with_deadline(move || {
-            let staged = hash_root(&staging, &logical, bytes, deadline)?;
-            let sealed = hash_root(&protected, &logical, bytes, deadline)?;
-            Ok((staged == sealed).then_some(sealed))
-        })
-    })
-}
-
-pub(super) fn published_digest(
-    path: PathBuf,
-    logical: PathBuf,
-    bytes: u64,
+    deadline: Instant,
 ) -> io::Result<[u8; 32]> {
-    let deadline = Instant::now() + bounded_io::remaining(Duration::from_secs(2));
-    bounded_io::within(Some(deadline), || {
-        bounded_io::with_deadline(move || hash_root(&path, &logical, bytes, deadline))
+    let deadline = bounded_io::cutoff_for(deadline)?;
+    bounded_io::read_before(deadline, move || {
+        hash_entered(&*root, &logical, bytes, deadline)
     })
 }
 
-fn hash_root(root: &Path, logical: &Path, bytes: u64, end: Instant) -> io::Result<[u8; 32]> {
-    let root = fs::openat2(
-        fs::CWD,
-        root,
-        READ_DIR,
-        Mode::empty(),
-        ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-    )?;
-    let path = fs::openat2(&root, logical, READ_DIR, Mode::empty(), WITHIN)?;
+pub(super) fn hash_entered(
+    root: impl AsFd,
+    logical: &Path,
+    bytes: u64,
+    end: MonotonicDeadline,
+) -> io::Result<[u8; 32]> {
+    let path = fs::openat2(root, logical, READ_DIR, Mode::empty(), WITHIN)?;
     let mut cursor = HashTree {
         remaining: bytes,
         entries: 1_000_000,
@@ -66,13 +50,13 @@ fn hash_root(root: &Path, logical: &Path, bytes: u64, end: Instant) -> io::Resul
 struct HashTree {
     remaining: u64,
     entries: usize,
-    end: Instant,
+    end: MonotonicDeadline,
     hash: Sha256,
 }
 
 impl HashTree {
     fn tick(&self) -> io::Result<()> {
-        if Instant::now() >= self.end {
+        if self.end.expired() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "shared output verification elapsed",

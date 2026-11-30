@@ -133,10 +133,12 @@ mod tests {
             registration: Registration {
                 run: fast_gate_queue::RunId::new("test").unwrap(),
                 seq: 1,
+                ledger_root: None,
             },
             invocation: Registration {
                 run: fast_gate_queue::RunId::new("test").unwrap(),
                 seq: 2,
+                ledger_root: None,
             },
             logs: LogDirectory::Invocation((5, 8)),
         };
@@ -150,10 +152,12 @@ mod tests {
             registration: Registration {
                 run: fast_gate_queue::RunId::new("test").unwrap(),
                 seq: 1,
+                ledger_root: None,
             },
             invocation: Registration {
                 run: fast_gate_queue::RunId::new("test").unwrap(),
                 seq: 2,
+                ledger_root: None,
             },
             logs: LogDirectory::Invocation((5, 8)),
         };

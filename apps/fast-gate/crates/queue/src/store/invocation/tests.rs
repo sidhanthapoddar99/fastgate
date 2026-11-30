@@ -11,11 +11,13 @@ fn an_explicit_stop_or_coordinator_loss_also_fences_the_trigger() {
         let trigger = Registration {
             run: run("leaf"),
             seq: 2,
+            ledger_root: None,
         };
         let mut invocation = Invocation::open(
             Registration {
                 run: run("parent"),
                 seq: 1,
+                ledger_root: None,
             },
             "boot".into(),
             (3, 4),
@@ -28,6 +30,7 @@ fn an_explicit_stop_or_coordinator_loss_also_fences_the_trigger() {
             !invocation.advance(Move::Close(Close::FailFast(Registration {
                 run: run("sibling"),
                 seq: 3,
+                ledger_root: None,
             })))
         );
         assert!(invocation.advance(Move::Close(cause)));
@@ -237,15 +240,23 @@ mod recovery {
         let grant = f.grant();
         let registration = grant.grant().registration;
         let store = f.ledger.store().unwrap();
-        let a = store.admission().unwrap();
-        store
-            .reserve_job_launch(&a, &registration, Some("view"), "reserved-before-crash")
+        let change = store
+            .stage_job_launch(
+                &registration,
+                Some("view"),
+                "reserved-before-crash",
+                std::time::Instant::now() + std::time::Duration::from_secs(10),
+            )
+            .unwrap()
             .unwrap();
+        let a = store.admission().unwrap();
+        let installed = store.commit_open_handoff(&a, change).unwrap();
         assert_eq!(
             store.registered_launch(&registration).unwrap().stage,
             crate::store::Stage::Admitted
         );
         a.release().unwrap();
+        installed.sync().unwrap();
 
         f.crash_coordinator();
         grant.0.release().unwrap();

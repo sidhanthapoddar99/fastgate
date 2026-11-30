@@ -88,8 +88,24 @@ fn lock_arrival(t: &Ticket) -> (u64, u64) {
 
 impl Walk {
     pub fn decide(&mut self, w: &Waiter, starved: bool, place: usize) -> Verdict {
+        self.finish(w, place, self.check(w), Some(starved))
+    }
+
+    pub(super) fn decide_funded(&mut self, w: &Waiter, place: usize) -> Verdict {
+        // The funded locks already belong to this generation. Other live grants still bind.
+        let result = bounds(w, &self.spent).and_then(|()| self.room.fits(&w.ticket));
+        self.finish(w, place, result, None)
+    }
+
+    fn finish(
+        &mut self,
+        w: &Waiter,
+        place: usize,
+        check: Result<u32, Reason>,
+        ordinary_reservation: Option<bool>,
+    ) -> Verdict {
         let t = &w.ticket;
-        match self.check(w) {
+        match check {
             Ok(threads) => {
                 self.room.take(t, threads, t.ask.memory, true);
                 for b in &w.bounds {
@@ -101,7 +117,9 @@ impl Walk {
                 }
             }
             Err(reason) => {
-                if !super::nested_claim(t) {
+                if let Some(starved) = ordinary_reservation
+                    && !super::nested_claim(t)
+                {
                     self.waits(t, starved, &reason);
                 }
                 Verdict::Waits { reason, place }
