@@ -16,6 +16,7 @@ fn queue(dir: &Path, reserve: u64) -> Queue {
         reserve_cpu: Amount::Count(0),
         reserve_memory: Amount::Count(reserve),
         memory_floor: Amount::Count(GIB / 4),
+        disk_floor: Amount::Count(0),
         edit_lane: 15,
         starve_after: Duration::from_secs(600),
     };

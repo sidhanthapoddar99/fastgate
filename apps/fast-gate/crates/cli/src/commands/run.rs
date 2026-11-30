@@ -201,14 +201,20 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let nothing = runview::nothing_to_run(&picked);
     let mut run_id = new_run_id();
     let machine = if nothing.is_none() {
-        let (queue, warnings) = super::queue::open_for(&home)?;
+        let (mut queue, warnings) = super::queue::open_for(&home)?;
+        queue
+            .disk_paths
+            .extend(disk_outputs(&loaded, &picked.targets)?);
         match queue.enclosing()? {
             Some(lease) => {
-                machine::verify_scope(&queue, &lease, &loaded, &project)?;
+                let checkout = machine::verify_scope(&queue, &lease, &loaded, &project)?;
                 if ctx.run_worker.is_some() {
                     run_id = lease.run().to_string();
                 }
-                Some(machine::Reserved::new(lease, guard)?)
+                Some(machine::Reserved::new(
+                    queue.retain_outputs(lease, &checkout)?,
+                    guard,
+                )?)
             }
             None => {
                 return machine::launch(
@@ -381,6 +387,15 @@ fn targets(
             None
         }
     };
+    let cache = if run.audit {
+        Err("input audits use the configured Cargo output paths".to_owned())
+    } else if matches!(guard, Guard::Required)
+        && targets_use_cargo(&run.loaded.root, &run.loaded.config, &picked.targets)
+    {
+        run.machine.build_cache(run.home.root())
+    } else {
+        Err("this run has no guarded native Cargo target".to_owned())
+    };
     let req = Request {
         root: &run.loaded.root,
         config: &run.loaded.config,
@@ -393,11 +408,29 @@ fn targets(
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
+        build_cache: cache
+            .as_ref()
+            .map(fast_gate_queue::builds::Cache::directory)
+            .map_err(String::as_str),
         threads: u32::MAX,
         guard,
         fail_fast: run.fail_fast,
     };
     let report = session::run(&req, &mut |e| progress.event(e))?;
+    if report.exit() == 0
+        && report
+            .targets
+            .iter()
+            .any(|target| target.build_placement.name() != "disk")
+        && let Ok(cache) = &cache
+        && let Err(error) = cache.complete()
+    {
+        diags.push(Diagnostic::warning(
+            &code::CANNOT_START,
+            format!("the RAM build cache measurement could not be kept: {error}"),
+        ));
+    }
+
     let at = (run.loaded.root.as_path(), run.commit.map(str::to_owned));
     if keys.is_some()
         && let Err(d) = record::record(run.home, run.project, at, run.run_id, &report)
@@ -405,6 +438,50 @@ fn targets(
         diags.push(warn(d));
     }
     Ok(report)
+}
+
+fn disk_outputs(loaded: &Loaded, names: &[String]) -> Result<Vec<std::path::PathBuf>, Failure> {
+    // The project file can be below the checkout whose share the lease charges.
+    let mut paths = vec![loaded.root.clone()];
+    for run in names.iter().filter_map(|name| loaded.config.runs.get(name)) {
+        let outputs = fast_gate_run::builds::disk_paths(&loaded.root, run)
+            .map_err(|error| Diagnostic::error(&code::CANNOT_START, error))?;
+        paths.extend(outputs);
+        for step in run
+            .needs
+            .iter()
+            .filter_map(|name| loaded.config.steps.get(name))
+        {
+            paths.extend(
+                step.outputs
+                    .iter()
+                    .map(|output| loaded.root.join(&output.glob)),
+            );
+            paths.extend(fast_gate_run::builds::output_env(&loaded.root, |key| {
+                step.env.get(key).map(std::ffi::OsString::from)
+            }));
+        }
+        if let fast_gate_config::RunKind::Parts(parts) = &run.kind {
+            paths.extend(disk_outputs(loaded, parts)?);
+        }
+    }
+    Ok(paths)
+}
+
+fn targets_use_cargo(
+    root: &std::path::Path,
+    config: &fast_gate_config::Config,
+    names: &[String],
+) -> bool {
+    names
+        .iter()
+        .filter_map(|name| config.runs.get(name))
+        .any(|run| {
+            if let fast_gate_config::RunKind::Parts(parts) = &run.kind {
+                return targets_use_cargo(root, config, parts);
+            }
+            fast_gate_run::builds::native(root, run)
+        })
 }
 
 /// The commit the run tests, read before any target starts, because with the guard off every
@@ -481,5 +558,48 @@ mod run_dir_tests {
             super::run_dir(&home, &project, "1-2").is_err(),
             "a second claim of one folder"
         );
+    }
+}
+
+#[cfg(test)]
+mod disk_paths_tests {
+    use super::*;
+
+    #[test]
+    fn a_required_step_adds_its_own_output_destination() {
+        let checkout = tempfile::tempdir().expect("project");
+        let volume = tempfile::tempdir_in("/dev/shm").expect("step output");
+        let declared = volume.path().join("declared-output");
+        let path = checkout.path().join("fast-gate.toml");
+        std::fs::write(
+            &path,
+            format!(
+                r#"
+[step.prep]
+command = ["true"]
+env = {{ CARGO_BUILD_BUILD_DIR = {:?} }}
+outputs = [{:?}]
+
+[external.output]
+root = {:?}
+targets = ["main"]
+
+[target.main]
+runner = "command"
+command = ["true"]
+needs = ["prep"]
+"#,
+                volume.path(),
+                declared,
+                volume.path()
+            ),
+        )
+        .expect("project input");
+        let opts = fast_gate_config::LoadOptions::files_only(fast_gate_config::Find::File(path));
+        let project = fast_gate_config::load(&opts).expect("project loaded");
+        let output = disk_outputs(&project, &["main".into()]).expect("disk paths");
+        assert!(output.contains(&volume.path().to_path_buf()));
+        assert!(output.contains(&declared));
+        assert!(output.contains(&project.root));
     }
 }

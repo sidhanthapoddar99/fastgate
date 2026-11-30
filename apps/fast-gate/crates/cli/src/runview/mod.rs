@@ -35,7 +35,7 @@ pub struct Picked {
 
 /// The targets named on the command line, each checked against the config.
 pub fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure> {
-    let known: Vec<String> = loaded.config.model.targets.keys().cloned().collect();
+    let known: Vec<String> = loaded.config.runs.keys().cloned().collect();
     let mut faults = Vec::new();
     for n in names.iter().filter(|n| !known.contains(n)) {
         let mut d = Diagnostic::error(&code::UNKNOWN_TARGET, format!("no target is named `{n}`"));

@@ -17,6 +17,7 @@ pub mod tree;
 pub mod view;
 
 pub use build::amount::{self, Amount};
+pub use build::checks::Check;
 pub use build::resolve::Config;
 pub use build::runs::{
     CargoTest, CargoTestSelection, DEFAULT_TIMEOUT, Nextest, Run, RunKind, Step, StepPath,

@@ -151,6 +151,31 @@
         "scratch_limit_bytes": {"type": "integer", "minimum": 1}
       }
     },
+    "check-count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "check-summary": {
+      "type": "object",
+      "required": [
+        "units",
+        "passed",
+        "failed",
+        "not_run",
+        "errors",
+        "warnings",
+        "files"
+      ],
+      "properties": {
+        "units": { "$ref": "#/$defs/check-count" },
+        "passed": { "$ref": "#/$defs/check-count" },
+        "failed": { "$ref": "#/$defs/check-count" },
+        "not_run": { "$ref": "#/$defs/check-count" },
+        "errors": { "$ref": "#/$defs/check-count", "description": "Findings of a rule set to fail." },
+        "warnings": { "$ref": "#/$defs/check-count", "description": "Findings of a rule set to warn." },
+        "files": { "$ref": "#/$defs/check-count", "description": "Files read." }
+      }
+    },
     "source": {
       "description": "Where a value came from.",
       "oneOf": [

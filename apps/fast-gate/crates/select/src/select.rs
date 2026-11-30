@@ -31,6 +31,25 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The plan for these changes, or the config faults that make one impossible.
 pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagnostic>> {
+    pick_changes(compiled, changes, Defaults::Tests)
+}
+
+/// A selection to project onto check rungs. Check-only projects need no default test runner.
+pub fn select_checks(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagnostic>> {
+    pick_changes(compiled, changes, Defaults::Checks)
+}
+
+#[derive(Clone, Copy)]
+enum Defaults {
+    Tests,
+    Checks,
+}
+
+fn pick_changes(
+    compiled: &Compiled,
+    changes: &Changes,
+    defaults: Defaults,
+) -> Result<Plan, Vec<Diagnostic>> {
     let model = compiled.model();
     let traces = traces(compiled, changes)?;
     if traces.is_empty() {
@@ -47,7 +66,7 @@ pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagno
         .filter_map(|(t, picked)| fallback_reason(model, t, *picked))
         .collect();
     if !fallback.is_empty() {
-        return fall_back(model, fallback, (reasons, reached), traces);
+        return fall_back(model, fallback, (reasons, reached), traces, defaults);
     }
     if reasons.is_empty() {
         return Ok(empty(Outcome::AllIgnored, traces, reached));
@@ -55,6 +74,7 @@ pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagno
     let (run, covered) = split_covered(model, reasons);
     Ok(Plan {
         outcome: Outcome::Selected,
+        fallback: Vec::new(),
         run,
         covered,
         paths: traces,
@@ -88,6 +108,7 @@ pub fn for_changed_link(
     let (run, covered) = split_covered(model, picked);
     Ok(Plan {
         outcome: Outcome::Selected,
+        fallback: Vec::new(),
         run,
         covered,
         paths,
@@ -105,6 +126,7 @@ fn fall_back(
         BTreeMap<String, BTreeSet<String>>,
     ),
     traces: Vec<PathTrace>,
+    defaults: Defaults,
 ) -> Result<Plan, Vec<Diagnostic>> {
     let unowned = fallback
         .iter()
@@ -114,7 +136,8 @@ fn fall_back(
     } else {
         Outcome::NoTargetReached
     };
-    let mut plan = everything(model, outcome, fallback, reasons, traces).map_err(|d| vec![*d])?;
+    let mut plan =
+        everything(model, outcome, fallback, reasons, traces, defaults).map_err(|d| vec![*d])?;
     plan.reached = reached;
     Ok(plan)
 }
@@ -154,6 +177,7 @@ pub fn full(compiled: &Compiled) -> fast_gate_diag::Result<Plan> {
         why,
         BTreeMap::new(),
         Vec::new(),
+        Defaults::Tests,
     )
 }
 
@@ -250,6 +274,7 @@ fn empty(
         outcome,
         run: Vec::new(),
         covered: Vec::new(),
+        fallback: Vec::new(),
         paths,
         reached,
     }
@@ -290,11 +315,12 @@ fn everything(
     why: Vec<Reason>,
     selected: BTreeMap<String, Vec<Reason>>,
     paths: Vec<PathTrace>,
+    defaults: Defaults,
 ) -> fast_gate_diag::Result<Plan> {
     let mut picked: BTreeMap<String, Vec<Reason>> = default_targets(model)
         .map(|name| (name.to_string(), why.clone()))
         .collect();
-    if picked.is_empty() {
+    if picked.is_empty() && matches!(defaults, Defaults::Tests) {
         return Err(Box::new(Diagnostic::error(
             &codes::select::NO_DEFAULT_TARGETS,
             format!(
@@ -311,6 +337,7 @@ fn everything(
         outcome,
         run,
         covered,
+        fallback: why,
         paths,
         reached: BTreeMap::new(),
     })

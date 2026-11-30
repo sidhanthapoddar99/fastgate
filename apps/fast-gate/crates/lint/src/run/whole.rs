@@ -1,10 +1,11 @@
 //! Evidence from a check whose tool runs the entire unit once.
 
-use super::{Ctx, Watch, invoke};
-use crate::finding::Place;
+use super::{Ctx, Scope, Watch, by_file, invoke};
+use crate::finding::{Level, Place};
 use crate::inputs::{self, Paths};
-use crate::result::{Evidence, Invocation, UnitResult};
-use crate::tool::{Argv, Discovery, Tool};
+use crate::parse::{Report, Warnings};
+use crate::result::{Evidence, Invocation, InvocationExit, UnitResult, findings_fit};
+use crate::tool::{Argv, Discovery, Mode, Tool};
 use crate::unit::Unit;
 use fast_gate_diag::codes::lint as code;
 
@@ -14,42 +15,118 @@ pub(super) fn run(
     argv: &Argv,
     paths: &Paths,
     watch: &Watch,
-    result: UnitResult,
-) -> UnitResult {
-    match checked(unit, ctx, argv, paths, watch, &result) {
-        Ok(evidence) => evidence.finish(),
-        Err(d) => result.not_run(*d),
+    scope: Scope<'_>,
+    result: &UnitResult,
+) -> invoke::Result<Option<Evidence>> {
+    match unit.tool {
+        Tool::Mypy => return super::mypy::run(unit, ctx, argv, paths, watch, result).map(Some),
+        Tool::Tsc => return tsc(unit, ctx, argv, watch, result).map(Some),
+        _ => {}
     }
+    let mut files = checked_files(unit, ctx, argv, paths)?;
+    files.retain(|file| scope.allows(file));
+    if files.is_empty() {
+        return Ok(None);
+    }
+    watch.require(unit, ctx, &files)?;
+    let report = check_selected(unit, ctx, argv, &files)?;
+    verified(unit, result, files, report, &[]).map(Some)
 }
 
-fn checked(
+fn check_selected(
     unit: &Unit,
     ctx: &Ctx<'_>,
     argv: &Argv,
-    paths: &Paths,
-    watch: &Watch,
-    result: &UnitResult,
-) -> invoke::Result<Evidence> {
-    match unit.tool {
-        Tool::Mypy => return super::mypy::run(unit, ctx, argv, paths, watch, result),
-        Tool::Tsc => return tsc(unit, ctx, argv, watch, result),
-        _ => {}
+    files: &[String],
+) -> invoke::Result<invoke::Checked> {
+    let batches = by_file::chunks(files);
+    if ctx.mode != Mode::Check {
+        return check_native(unit, ctx, argv, files, Warnings::of(unit.tool, &unit.args));
     }
-    let files = checked_files(unit, ctx, argv, paths)?;
-    watch.require(unit, ctx, &files)?;
-    let given = match unit.tool.discovery() {
-        Discovery::Lists(_) => files
-            .iter()
-            .filter_map(|f| unit.from_root(f))
-            .map(inputs::word)
-            .collect::<Vec<_>>(),
-        _ => paths.given.clone(),
+    let warnings = warning_policy(unit, ctx, argv, &files[0])?;
+    if batches.len() == 1 {
+        return check_native(unit, ctx, argv, files, warnings);
+    }
+    let mut report = Report::default();
+    for batch in batches {
+        let checked = check_native(unit, ctx, argv, batch, warnings)?;
+        verify_count(unit, batch, &checked.report)?;
+        findings_fit(batch, batch.len(), &checked.report.findings)
+            .map_err(|why| invoke::unreadable(unit, why))?;
+        // A batch's warning-limit finding is derived from its own findings. Apply the limit
+        // once to the combined native findings after every batch has supplied evidence.
+        report
+            .findings
+            .extend(checked.report.findings.into_iter().filter(|finding| {
+                finding.file.is_some() || finding.rule.as_deref() != Some("max-warnings")
+            }));
+    }
+    let combined_limit = warnings.over(&report.findings);
+    if let Some(budget) = ctx.control.report_budget {
+        budget.charge(unit, usize::from(combined_limit.is_some()))?;
+    }
+    report.findings.extend(combined_limit);
+    let exit = if report
+        .findings
+        .iter()
+        .any(|finding| finding.level == Level::Error)
+    {
+        InvocationExit::Findings
+    } else {
+        InvocationExit::Clean
     };
-    let report = invoke::check(unit, ctx, argv, &given)?;
-    if unit.tool == Tool::Ruff {
-        verify_ruff(unit, ctx, &files, &report.report.sources)?;
+    Ok(invoke::Checked { report, exit })
+}
+
+fn warning_policy(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    first: &str,
+) -> invoke::Result<Warnings> {
+    if unit.tool != Tool::Oxlint {
+        return Ok(Warnings::default());
     }
-    verified(unit, result, files, report, &[])
+    let sample = unit
+        .from_root(first)
+        .ok_or_else(|| invoke::unreadable(unit, "cannot name a file for the warning policy"))?;
+    let args: Vec<_> = ["--print-config".to_owned()]
+        .into_iter()
+        .chain(unit.args.iter().cloned())
+        .chain(argv.threads.iter().cloned())
+        .chain([inputs::word(sample)])
+        .collect();
+    let out = invoke::call(unit, ctx, &args, &argv.env)?;
+    if out.code != Some(0) || !out.stderr.is_empty() {
+        return Err(invoke::unreadable(
+            unit,
+            "could not verify its effective warning policy",
+        ));
+    }
+    Warnings::printed_oxlint(&out.stdout)
+        .map_err(|_| invoke::unreadable(unit, "did not print a valid effective warning policy"))
+}
+
+fn words(unit: &Unit, files: &[String]) -> Vec<String> {
+    files
+        .iter()
+        .filter_map(|file| unit.from_root(file))
+        .map(inputs::word)
+        .collect()
+}
+
+fn check_native(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    files: &[String],
+    warnings: Warnings,
+) -> invoke::Result<invoke::Checked> {
+    let checked = invoke::check_with_warnings(unit, ctx, argv, &words(unit, files), warnings)?;
+    if unit.tool == Tool::Ruff {
+        verify_ruff(unit, ctx, files, &checked.report.sources)?;
+    }
+    Ok(checked)
 }
 
 fn verify_ruff(
@@ -137,12 +214,7 @@ pub(super) fn verified(
     dependencies: &[String],
 ) -> invoke::Result<Evidence> {
     let report = checked.report;
-    if let Some(counted) = report.checked.filter(|&count| count != files.len()) {
-        return Err(invoke::unreadable(
-            unit,
-            &format!("checked {counted} files of the {} it listed", files.len()),
-        ));
-    }
+    verify_count(unit, &files, &report)?;
     let mut evidence = Evidence::files(result.clone(), &files);
     evidence
         .record_invocation(Invocation {
@@ -156,6 +228,16 @@ pub(super) fn verified(
         })
         .map_err(|why| invoke::unreadable(unit, why))?;
     Ok(evidence)
+}
+
+fn verify_count(unit: &Unit, files: &[String], report: &Report) -> invoke::Result<()> {
+    if let Some(counted) = report.checked.filter(|&count| count != files.len()) {
+        return Err(invoke::unreadable(
+            unit,
+            &format!("checked {counted} files of the {} it listed", files.len()),
+        ));
+    }
+    Ok(())
 }
 
 fn checked_files(
@@ -208,14 +290,14 @@ fn listed_files(
         root: ctx.root,
         cwd: &cwd,
     };
+    if paths.walks_for_globs() {
+        return inputs::listed_matching(unit.tool, &out.stdout, place, |file| {
+            paths.includes(unit, file)
+        })
+        .map_err(|why| invoke::unreadable(unit, &why));
+    }
     let listed = inputs::listed(unit.tool, &out.stdout, place)
         .map_err(|why| invoke::unreadable(unit, &why))?;
-    if paths.walks_for_globs() {
-        return Ok(listed
-            .into_iter()
-            .filter(|file| paths.includes(unit, file))
-            .collect());
-    }
     if listed.iter().any(|file| !paths.includes(unit, file)) {
         return Err(invoke::unreadable(
             unit,
@@ -226,17 +308,11 @@ fn listed_files(
 }
 
 fn discovery_args(words: &[&str], unit: &Unit, grant: &Argv, paths: &Paths) -> Vec<String> {
-    let operands: &[String] = if paths.walks_for_globs() {
-        &[]
-    } else {
-        &paths.given
-    };
     words
         .iter()
         .map(|w| (*w).to_owned())
         .chain(unit.args.iter().cloned())
         .chain(grant.threads.iter().cloned())
-        .chain(operands.iter().cloned())
-        .chain(paths.walks_for_globs().then(|| ".".to_owned()))
+        .chain(paths.listing_operands())
         .collect()
 }

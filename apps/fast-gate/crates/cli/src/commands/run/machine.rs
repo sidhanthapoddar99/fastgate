@@ -26,10 +26,11 @@ pub(super) fn verify_scope(
     lease: &Lease,
     loaded: &Loaded,
     id: &ProjectId,
-) -> Result<(), Failure> {
+) -> Result<PathBuf, Failure> {
     let (cap, checkout_cap) = project::caps(queue, loaded, &mut Vec::new())?;
     let checkout = project::checkout_root(loaded)?;
-    Ok(lease.verify_share(id.as_str(), &checkout, cap, checkout_cap)?)
+    lease.verify_share(id.as_str(), &checkout, cap, checkout_cap)?;
+    Ok(checkout)
 }
 
 pub(super) fn unleased() -> Failure {
@@ -53,6 +54,27 @@ impl Reserved {
         Ok(Self { lease, slice })
     }
 
+    pub(super) fn build_cache(
+        &self,
+        home: &Path,
+    ) -> Result<fast_gate_queue::builds::Cache, String> {
+        let global = fast_gate_config::load_global(home).map_err(|faults| {
+            faults.first().map_or_else(
+                || "machine configuration is unreadable".into(),
+                |fault| fault.cause.clone(),
+            )
+        })?;
+        let config = global.global.builds;
+        if config.ram_budget.is_none() {
+            return Err("no machine RAM build budget is set".into());
+        }
+        let machine = fast_gate_queue::machine::probe().map_err(|d| d.cause)?;
+        let budget = config
+            .budget_bytes(machine.memory_total)
+            .ok_or("the machine RAM build budget is zero")?;
+        self.lease.ram_builds(budget)
+    }
+
     pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {
         Ok(self.lease.register_scratch(path)?)
     }
@@ -66,10 +88,14 @@ struct ShareOf {
 
 impl Machine for Reserved {
     fn reserve(&self, need: &Need) -> fast_gate_diag::Result<Box<dyn Share>> {
+        use fast_gate_process::process::owned::WorkPhase;
+        let check = self.lease.work_check();
         Ok(Box::new(ShareOf {
             width: self.lease.threads().min(need.threads),
             slice: self.slice.clone(),
-            work_check: std::rc::Rc::new(self.lease.work_check()),
+            work_check: std::rc::Rc::new(move |phase, deadline, allow| {
+                check(phase == WorkPhase::Preflight, deadline, allow)
+            }),
         }))
     }
 }
@@ -126,6 +152,12 @@ pub(super) fn launch(
     }
     let mut request = request(queue, &work, &mut warnings)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
+    if queue
+        .disk_policy(&request.worktree)?
+        .is_some_and(|policy| policy.needs_reclamation())
+    {
+        fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
+    }
     let (project, target, class) = (
         request.project.clone(),
         request.target.clone(),
@@ -228,12 +260,7 @@ fn supervised(
     work: &Work<'_>,
     peaks: &mut [Option<u64>],
 ) -> Result<(fast_gate_queue::Finished, bool), Failure> {
-    let exe = std::env::current_exe().map_err(output_fault)?;
-    let selected = serde_json::to_string(&work.picked.targets).map_err(output_fault)?;
-    let args: Vec<_> = std::iter::once(exe.into_os_string())
-        .chain(["__run".into(), selected.into()])
-        .chain(std::env::args_os().skip(1))
-        .collect();
+    let args = crate::frame::worker_args(&work.picked.targets).map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let timeout = work

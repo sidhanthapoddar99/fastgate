@@ -66,7 +66,20 @@ pub fn plan(
     tickets: Vec<Ticket>,
     served: &BTreeMap<String, u64>,
 ) -> fast_gate_diag::Result<Plan> {
-    plan_for(limits, machine, scan, tickets, served, None)
+    let disk =
+        crate::disk::ProbeSet::observe(tickets.iter().filter_map(|ticket| ticket.disk.as_ref()));
+    plan_observed(limits, machine, scan, tickets, served, &disk)
+}
+
+pub(crate) fn plan_observed(
+    limits: &Limits,
+    machine: &Machine,
+    scan: &Scan,
+    tickets: Vec<Ticket>,
+    served: &BTreeMap<String, u64>,
+    disk: &crate::disk::ProbeSet,
+) -> fast_gate_diag::Result<Plan> {
+    plan_for(limits, machine, scan, tickets, served, None, disk)
 }
 
 /// As above, but the caller must know its own bounds even if its ticket is held.
@@ -77,6 +90,7 @@ pub(super) fn plan_for(
     tickets: Vec<Ticket>,
     served: &BTreeMap<String, u64>,
     caller: Option<&RunId>,
+    disk: &crate::disk::ProbeSet,
 ) -> fast_gate_diag::Result<Plan> {
     let budget = budget(limits, machine, &scan.leases)?;
     let bounds = read_bounds(&tickets);
@@ -107,6 +121,17 @@ pub(super) fn plan_for(
         } else {
             None
         };
+        if (held.is_none() || own)
+            && let Some(reason) = ticket.disk.as_ref().and_then(|policy| disk.blocked(policy))
+        {
+            if own && let Some(error) = crate::disk::unusable(&reason) {
+                return Err(error);
+            }
+            if held.is_none() {
+                refused.push((run, super::Verdict::Waits { reason, place: 0 }));
+                continue;
+            }
+        }
         let bounds = ticket
             .bounds
             .iter()
@@ -197,6 +222,7 @@ mod tests {
             reserve_cpu: Amount::Count(reserve_cpu),
             reserve_memory: Amount::Count(0),
             memory_floor: Amount::Count(1),
+            disk_floor: Amount::Count(0),
             edit_lane: 0,
             starve_after: Duration::from_secs(600),
         };
@@ -249,6 +275,7 @@ mod tests {
                 tickets.clone(),
                 &Default::default(),
                 Some(&ticket.run),
+                &crate::disk::ProbeSet::default(),
             )
             .expect_err("waiting could never free a conflicting published cap");
             assert_eq!(refused.code.id, code::NEVER_FITS.id);
@@ -260,6 +287,7 @@ mod tests {
                 vec![ticket.clone()],
                 &Default::default(),
                 Some(&ticket.run),
+                &crate::disk::ProbeSet::default(),
             )
             .expect("a remaining ticket can start");
             assert!(matches!(
@@ -267,6 +295,298 @@ mod tests {
                 Some(super::super::Verdict::Granted { .. })
             ));
         }
+    }
+
+    #[test]
+    fn an_idle_build_cache_is_reclaimed_before_the_waiting_grant() {
+        let dir = crate::builds::fixture_tmpfs();
+        let checkout = dir.path().join("checkout");
+        std::fs::create_dir(&checkout).expect("checkout");
+        let mut queue = queue(dir.path(), 0);
+        let pinned_path = dir.path().join("live");
+        std::fs::create_dir(&pinned_path).expect("active checkout");
+        let cache = crate::builds::fixture_cache(&queue.store, &checkout);
+        let active = crate::builds::fixture_cache(&queue.store, &pinned_path);
+        let cold = cache.directory().join("idle");
+        let live = active.directory().join("keep");
+        std::fs::write(&cold, [1; 8192]).expect("retained RAM");
+        std::fs::write(&live, [1; 8192]).expect("active RAM");
+        drop(cache);
+        let ticket = queue
+            .ticket(request("waiting", 1, &checkout), None)
+            .expect("ticket");
+        let store = queue.store.clone();
+        let admission = store.admission().expect("admission");
+        let mut reads = 0;
+        let (_, plan) = super::super::replan_after_cache(&store, &admission, &ticket, || {
+            reads += 1;
+            let room = if cold.exists() {
+                GIB - 4095
+            } else {
+                GIB + 8192
+            };
+            queue.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, room));
+            queue.plan_with(&admission, &ticket, &crate::disk::ProbeSet::default())
+        })
+        .expect("re-read MemAvailable");
+        assert_eq!(reads, 2);
+        assert!(matches!(
+            plan.verdict(&ticket.run),
+            Some(super::schedule::Verdict::Granted { .. })
+        ));
+        assert!(live.is_file());
+        assert!(!cold.exists());
+    }
+
+    #[test]
+    fn an_impossible_disk_floor_fails_before_the_ordinary_wait() {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut queue = queue(dir.path(), 0);
+        queue.limits.disk_floor = Amount::Count(u64::MAX);
+        let request = request("disk-blocked", 1, Path::new("/"));
+        let blocked = queue
+            .admit(request, Wait::yes(), &mut |_| {
+                panic!("an impossible floor cannot become attainable");
+            })
+            .expect_err("impossible disk floor");
+        assert_eq!(blocked.code.id, code::NEVER_FITS.id);
+        assert!(blocked.cause.contains("disk floor") && blocked.cause.contains("capacity"));
+    }
+
+    #[test]
+    fn an_unprovable_disk_destination_returns_once_with_its_reason() {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut queue = queue(dir.path(), 0);
+        queue.limits.disk_floor = Amount::Count(1);
+        let output = dir.path().join("unavailable-output");
+        std::os::unix::fs::symlink(dir.path().join("missing"), &output)
+            .expect("missing mount path");
+        queue.disk_paths.push(output);
+        let error = queue
+            .admit(request("unknown", 1, dir.path()), Wait::yes(), &mut |_| {
+                panic!("unknown disk returns once");
+            })
+            .expect_err("unavailable disk");
+        assert_eq!(error.code.id, code::MACHINE_UNREADABLE.id);
+        assert!(error.cause.contains("unavailable-output"), "{error:?}");
+    }
+
+    #[test]
+    fn a_temporary_shortage_cannot_hide_a_later_permanent_disk_fault() {
+        use crate::disk::{Policy, ProbeSet, Space};
+        let dir = tempfile::tempdir().expect("queue");
+        let q = queue(dir.path(), 0);
+        let first = dir.path().join("a-temporary");
+        let second = dir.path().join("z-permanent");
+        let floor = Amount::Count(75);
+        let mut ticket = q
+            .ticket(request("two-volumes", 1, dir.path()), None)
+            .expect("ticket");
+        ticket.disk = Policy::new(floor, [first.clone(), second.clone()]).expect("policy");
+        let temporary = Space {
+            path: first.clone(),
+            filesystem_device: 1,
+            total: 100,
+            user_capacity_ceiling: 100,
+            available: 25,
+            floor: 0,
+        };
+        let reserved = Space {
+            path: second.clone(),
+            filesystem_device: 2,
+            total: 100,
+            user_capacity_ceiling: 60,
+            available: 25,
+            floor: 0,
+        };
+        let scan = super::Scan::default();
+        let machine = q.machine().expect("machine");
+        for (fault, expected) in [
+            (Ok(Some(reserved)), code::NEVER_FITS.id),
+            (
+                Err("this volume cannot be read".into()),
+                code::MACHINE_UNREADABLE.id,
+            ),
+        ] {
+            let evidence = ProbeSet::fixture([
+                (first.clone(), Ok(Some(temporary.clone()))),
+                (second.clone(), fault),
+            ]);
+            let error = super::plan_for(
+                &q.limits,
+                &machine,
+                &scan,
+                vec![ticket.clone()],
+                &Default::default(),
+                Some(&ticket.run),
+                &evidence,
+            )
+            .expect_err("ordinary admission must fail before waiting");
+            assert_eq!(error.code.id, expected);
+            assert!(
+                error.cause.contains("a-temporary") && error.cause.contains("z-permanent"),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_waiting_disk_ticket_is_rechecked_without_charging_a_lease() {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut q = queue(dir.path(), 0);
+        q.limits.disk_floor = Amount::Count(1);
+        let output = dir.path().join("output");
+        let missing = dir.path().join("missing");
+        std::os::unix::fs::symlink(&missing, &output).expect("output link");
+        q.disk_paths.push(output);
+        let ticket = q
+            .ticket(request("waiting", 1, dir.path()), None)
+            .expect("ticket");
+        let run = ticket.run.clone();
+        let scan = super::Scan::default();
+        let machine = q.machine().expect("machine");
+        let before = super::plan(
+            &q.limits,
+            &machine,
+            &scan,
+            vec![ticket.clone()],
+            &Default::default(),
+        )
+        .expect("queue plan");
+        assert!(matches!(
+            before.verdict(&run),
+            Some(super::schedule::Verdict::Waits {
+                reason: super::schedule::Reason::DiskUnknown { .. },
+                ..
+            })
+        ));
+        std::fs::create_dir(missing).expect("output filesystem became accessible");
+        let after = super::plan(
+            &q.limits,
+            &machine,
+            &scan,
+            vec![ticket],
+            &Default::default(),
+        )
+        .expect("queue plan");
+        assert!(matches!(
+            after.verdict(&run),
+            Some(super::schedule::Verdict::Granted { .. })
+        ));
+    }
+
+    #[test]
+    fn two_stalled_peer_paths_cannot_take_the_next_poll_from_a_healthy_waiter() {
+        use std::collections::BTreeSet;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Condvar, Mutex, mpsc};
+        use std::time::Instant;
+
+        let dir = tempfile::tempdir().expect("queue");
+        let mut healthy = queue(dir.path(), 0);
+        let cpu = healthy
+            .admit(request("cpu-holder", 8, dir.path()), Wait::No, &mut |_| {})
+            .expect("all CPU is leased");
+        healthy.limits.disk_floor = Amount::Count(1);
+        let local = dir.path().join("healthy-output");
+        healthy.disk_paths.push(local.clone());
+
+        // Publish a live peer ticket without starting its caller. The healthy caller supplies
+        // both speculative reads for that ticket on its first poll.
+        let mut peer = healthy.clone();
+        let mount = dir.path().join("stalled-mount");
+        let paths = [mount.join("one"), mount.join("two")];
+        peer.disk_paths = paths.to_vec();
+        let lock = peer.store.admission().expect("account lock");
+        let mut ticket = peer
+            .ticket(request("stalled-peer", 1, dir.path()), None)
+            .expect("peer ticket");
+        ticket.seq = peer.store.next_seq(&lock).expect("sequence");
+        ticket.registered_tick = Some(crate::model::boot_ms());
+        ticket.asked_at_ms = crate::model::now_ms();
+        let _ticket = peer.store.write_ticket(&lock, &ticket).expect("live peer");
+        drop(lock);
+
+        let ended = Arc::new((Mutex::new(false), Condvar::new()));
+        let stop = Arc::clone(&ended);
+        let reads = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&reads);
+        let (started, saw) = mpsc::sync_channel(2);
+        let _hook = crate::disk::test_probe::install(
+            [paths[0].clone(), paths[1].clone(), local.clone()].to_vec(),
+            move |path| {
+                if path == local {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    return;
+                }
+                let _ = started.try_send(path.to_path_buf());
+                let _ = stop
+                    .1
+                    .wait_timeout_while(
+                        stop.0.lock().expect("stop flag"),
+                        Duration::from_secs(4),
+                        |ended| !*ended,
+                    )
+                    .expect("finish peer probes");
+            },
+        );
+        std::thread::scope(|thread| {
+            let (notify, first_poll) = mpsc::sync_channel(1);
+            let admit = thread.spawn(|| {
+                let mut notify = Some(notify);
+                crate::bounded_io::within(
+                    Some(Instant::now() + Duration::from_millis(1500)),
+                    || {
+                        healthy.admit(
+                            request("healthy", 1, dir.path()),
+                            Wait::yes(),
+                            &mut |verdict| {
+                                if let Some(notify) = notify.take() {
+                                    notify.send(verdict.clone()).expect("first poll");
+                                }
+                            },
+                        )
+                    },
+                )
+            });
+            let stalled: BTreeSet<_> = (0..2)
+                .map(|_| {
+                    saw.recv_timeout(Duration::from_secs(2))
+                        .expect("peer probe started")
+                })
+                .collect();
+            assert_eq!(stalled, BTreeSet::from(paths));
+            let wait = first_poll
+                .recv_timeout(Duration::from_secs(2))
+                .expect("healthy first poll");
+            assert!(
+                matches!(
+                    wait,
+                    super::schedule::Verdict::Waits {
+                        reason: super::schedule::Reason::Threads { .. },
+                        ..
+                    }
+                ),
+                "{wait:?}"
+            );
+            let earlier = reads.load(Ordering::SeqCst);
+            cpu.release()
+                .expect("free CPU while both reads are stalled");
+            let result = admit.join().expect("healthy observer");
+            *ended.0.lock().expect("stop flag") = true;
+            ended.1.notify_all();
+            assert!(
+                reads.load(Ordering::SeqCst) > earlier,
+                "second poll must read fresh evidence"
+            );
+            assert_eq!(
+                result
+                    .expect("unrelated admission completed")
+                    .run()
+                    .as_str(),
+                "healthy"
+            );
+        });
     }
 
     #[test]
@@ -296,6 +616,7 @@ mod tests {
             vec![ticket],
             &Default::default(),
             Some(&run),
+            &crate::disk::ProbeSet::default(),
         )
         .expect_err("a failed observation cannot turn into a wait");
         assert_eq!(diagnostic.code.id, code::MACHINE_UNREADABLE.id);

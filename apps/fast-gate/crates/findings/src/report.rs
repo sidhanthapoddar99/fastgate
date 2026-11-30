@@ -72,18 +72,21 @@ pub fn problems(results: &[UnitResult]) -> Vec<Diagnostic> {
 /// The results for a person: the findings grouped by file, then one line per unit, then the
 /// verdict. `verb` names the command, such as `lint`.
 pub fn text(results: &[UnitResult], verb: &str) -> String {
-    let mut out = findings_text(results);
-    if !out.is_empty() {
-        out.push('\n');
-    }
-    for r in results {
-        let _ = writeln!(out, "{}", unit_line(r));
-    }
-    let _ = writeln!(out, "{}", verdict(&Summary::of(results), verb));
+    let mut out = String::new();
+    write_text(&mut out, results, verb).expect("writing to a string");
     out
 }
 
-fn findings_text(results: &[UnitResult]) -> String {
+/// Writes the text report, stopping immediately when its writer refuses more output.
+pub fn write_text(out: &mut impl Write, results: &[UnitResult], verb: &str) -> std::fmt::Result {
+    findings_text(out, results)?;
+    for r in results {
+        writeln!(out, "{}", unit_line(r))?;
+    }
+    writeln!(out, "{}", verdict(&Summary::of(results), verb))
+}
+
+fn findings_text(out: &mut impl Write, results: &[UnitResult]) -> std::fmt::Result {
     let mut by_file: BTreeMap<&str, Vec<(&Finding, &str)>> = BTreeMap::new();
     for r in results {
         for f in r.findings() {
@@ -91,10 +94,12 @@ fn findings_text(results: &[UnitResult]) -> String {
             by_file.entry(file).or_default().push((f, &r.name));
         }
     }
-    let mut out = String::new();
+    if by_file.is_empty() {
+        return Ok(());
+    }
     for (file, mut found) in by_file {
         found.sort_by_key(|(f, unit)| (f.line, f.column, f.level, *unit));
-        let _ = writeln!(out, "{file}");
+        writeln!(out, "{file}")?;
         for (f, unit) in found {
             let at = match (f.line, f.column) {
                 (Some(l), Some(c)) => format!("{l}:{c}"),
@@ -105,15 +110,15 @@ fn findings_text(results: &[UnitResult]) -> String {
                 .rule
                 .as_deref()
                 .map_or(String::new(), |r| format!("  {r}"));
-            let _ = writeln!(
+            writeln!(
                 out,
                 "  {at}  {}{rule}  {}  ({unit})",
                 f.level.word(),
                 f.message
-            );
+            )?;
         }
     }
-    out
+    writeln!(out)
 }
 
 fn unit_line(r: &UnitResult) -> String {

@@ -4,11 +4,15 @@
 # oxlint applies them to the whole run.
 printf 'argv: %s\n' "$*" >> calls.log
 if [ "$1" = "--version" ]; then echo "Version: 1.95.0"; exit 0; fi
-list=0 max="" paths="" next=""
+list=0 print=0 max="" paths="" next=""
+if [ -f .oxlintrc.json ]; then
+  max=$(sed -n 's/.*"maxWarnings":[[:space:]]*\([0-9][0-9]*\).*/\1/p' .oxlintrc.json)
+fi
 for a in "$@"; do
   case "$next" in skip) next=""; continue ;; esac
   case "$a" in
     --debug=files) list=1 ;;
+    --print-config) print=1 ;;
     --deny-warnings) max=0 ;;
     --max-warnings=*) max=${a#--max-warnings=} ;;
     -f|--threads) next=skip ;;
@@ -16,6 +20,10 @@ for a in "$@"; do
     *) paths="$paths $a" ;;
   esac
 done
+if [ "$print" = 1 ]; then
+  if [ -n "$max" ]; then printf '{"rules":{},"options":{"maxWarnings":%s}}\n' "$max"; else echo '{"rules":{}}'; fi
+  exit 0
+fi
 [ -z "$paths" ] && paths="."
 files=$(for p in $paths; do
   if [ -d "$p" ]; then find "$p" -type f -name '*.ts'; elif [ -e "$p" ]; then echo "$p"; fi

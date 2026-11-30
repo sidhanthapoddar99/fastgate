@@ -87,12 +87,13 @@ impl Outcome {
         }
     }
 
-    pub(super) fn into_output(
+    pub(super) fn into_output<T>(
         self,
-        render: impl FnOnce(&Self) -> super::emit::Printed,
-    ) -> super::emit::Printed {
+        render: impl FnOnce(&Self) -> T,
+        relay: impl FnOnce(super::emit::Printed) -> T,
+    ) -> T {
         match self.output {
-            Output::Supervised(printed) => printed,
+            Output::Supervised(printed) => relay(printed),
             Output::Text(_) => render(&self),
         }
     }

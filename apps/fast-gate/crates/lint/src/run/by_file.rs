@@ -1,6 +1,6 @@
 //! Run the formatter in chunks small enough for one command line.
 
-use super::{Ctx, invoke};
+use super::{Ctx, Scope, invoke};
 use crate::finding::Finding;
 use crate::inputs::Paths;
 use crate::result::{Evidence, Invocation, InvocationExit, UnitResult, findings_fit};
@@ -15,21 +15,18 @@ pub fn run(
     ctx: &Ctx<'_>,
     argv: &Argv,
     paths: &Paths,
-    result: UnitResult,
-) -> UnitResult {
-    match checked(unit, ctx, argv, paths, &result) {
-        Ok(evidence) => evidence.finish(),
-        Err(d) => result.not_run(*d),
-    }
-}
-
-fn checked(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    argv: &Argv,
-    paths: &Paths,
+    scope: Scope<'_>,
     result: &UnitResult,
-) -> invoke::Result<Evidence> {
+) -> invoke::Result<Option<Evidence>> {
+    let files: Vec<_> = paths
+        .tree
+        .iter()
+        .filter(|f| scope.allows(f))
+        .cloned()
+        .collect();
+    if files.is_empty() && scope.partial() {
+        return Ok(None);
+    }
     let check = Ctx {
         mode: Mode::Check,
         ..*ctx
@@ -37,39 +34,43 @@ fn checked(
     let check_argv = Argv::new(unit.tool, Mode::Check, ctx.threads)
         .ok_or_else(|| invoke::unreadable(unit, "formatter cannot check its inputs"))?;
     let mut observed = Observation::default();
-    for chunk in chunks(&paths.tree) {
+    for chunk in chunks(&files) {
         observed.append(observe(unit, &check, &check_argv, chunk)?);
     }
-    paths
-        .ensure_covered(unit, &observed.files)
-        .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
-    if custom_walk(unit) {
-        let native = invoke::check(unit, &check, &check_argv, &paths.formatter_paths())?;
-        consistent(unit, native.report, &observed)?;
+    if scope.partial() && observed.files.is_empty() {
+        return Ok(None);
+    }
+    if !scope.partial() {
+        paths
+            .ensure_covered(unit, &observed.files)
+            .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
+        if custom_walk(unit) {
+            let native = invoke::check(unit, &check, &check_argv, &paths.formatter_paths())?;
+            consistent(unit, native.report, &observed)?;
+        }
     }
     if ctx.mode != Mode::Check {
         observed = write(unit, ctx, argv, &observed.files)?;
     }
     let checked: std::collections::BTreeSet<_> = observed.files.iter().collect();
-    let excluded: Vec<_> = paths
-        .tree
+    let excluded: Vec<_> = files
         .iter()
         .filter(|path| !checked.contains(path))
         .cloned()
         .collect();
-    let mut evidence = Evidence::files(result.clone(), &paths.tree);
+    let mut evidence = Evidence::files(result.clone(), &files);
     evidence
         .record_invocation(Invocation {
             unit: (&unit.name, unit.tool.name()),
             exit: observed.exit,
-            supplied: &paths.tree,
+            supplied: &files,
             checked: &observed.files,
             excluded: &excluded,
             dependencies: &[],
             findings: observed.findings,
         })
         .map_err(|why| invoke::unreadable(unit, why))?;
-    Ok(evidence)
+    Ok(Some(evidence))
 }
 
 /// These options can include files which Git's standard ignore rules keep out of its inventory.
@@ -203,7 +204,7 @@ fn words(unit: &Unit, chunk: &[String]) -> Vec<String> {
 }
 
 /// The files in runs short enough for one command line.
-fn chunks(files: &[String]) -> Vec<&[String]> {
+pub(super) fn chunks(files: &[String]) -> Vec<&[String]> {
     let mut out = Vec::new();
     let (mut start, mut bytes) = (0, 0);
     for (i, f) in files.iter().enumerate() {

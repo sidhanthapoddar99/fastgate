@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fast-gate lint --json",
+  "description": "The native lint and format checks for the Git changes.",
+  "allOf": [
+    { "$ref": "envelope.json" },
+    {
+      "type": "object",
+      "required": ["base_ref", "base"],
+      "properties": {
+        "command": { "const": "lint" },
+        "base_ref": { "type": "string" },
+        "base": { "type": ["string", "null"] },
+        "root": { "type": "string" },
+        "outcome": { "enum": ["checked", "no-work"] },
+        "summary": { "$ref": "envelope.json#/$defs/check-summary" },
+        "units": { "type": "array", "items": { "$ref": "#/$defs/unit" } },
+        "skipped_units": { "type": "array", "items": { "type": "string" } },
+        "lease": { "type": "string" },
+        "threads": { "type": "integer", "minimum": 1 },
+        "memory_bytes": { "type": "integer", "minimum": 0 }
+      },
+      "if": { "properties": { "ok": { "const": true } } },
+      "then": { "required": ["root", "outcome", "summary", "units", "skipped_units"] }
+    }
+  ],
+  "$defs": {
+    "unit": {
+      "type": "object",
+      "required": ["name", "tool", "status", "version", "findings", "files", "checked", "millis"],
+      "properties": {
+        "name": { "type": "string" },
+        "tool": { "enum": ["ruff", "oxlint", "oxfmt"] },
+        "status": { "enum": ["passed", "failed", "not-run"] },
+        "version": { "type": ["string", "null"] },
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+        "files": { "$ref": "envelope.json#/$defs/check-count" },
+        "checked": { "$ref": "envelope.json#/$defs/check-count" },
+        "millis": { "$ref": "envelope.json#/$defs/check-count" }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["file", "line", "column", "rule", "level", "message", "fix"],
+      "properties": {
+        "file": { "type": ["string", "null"] },
+        "line": { "type": ["integer", "null"], "minimum": 1 },
+        "column": { "type": ["integer", "null"], "minimum": 1 },
+        "rule": { "type": ["string", "null"] },
+        "level": { "enum": ["error", "warning", "note"] },
+        "message": { "type": "string" },
+        "fix": { "enum": ["safe", "unsafe", "none", "unknown"] }
+      }
+    }
+  }
+}

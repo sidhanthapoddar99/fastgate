@@ -2,6 +2,7 @@
 //! outcome as text or one JSON document, maps it to the exit code, and catches panics.
 
 pub mod catalog;
+pub(crate) mod confirm;
 mod crash;
 pub mod emit;
 pub mod exits;
@@ -20,6 +21,16 @@ use emit::Printed;
 use fast_gate_diag::{Diagnostic, codes::cli as code};
 use spec::{Ctx, Failure};
 use std::ffi::OsString;
+
+/// Replay this invocation with the plan the queue admitted.
+pub fn worker_args(plan: &[String]) -> std::io::Result<Vec<OsString>> {
+    let exe = std::env::current_exe()?;
+    let selected = serde_json::to_string(plan)?;
+    Ok(std::iter::once(exe.into_os_string())
+        .chain(["__run".into(), selected.into()])
+        .chain(std::env::args_os().skip(1))
+        .collect())
+}
 
 /// Runs fast-gate with this process's arguments and returns its exit code.
 pub fn main() -> std::process::ExitCode {

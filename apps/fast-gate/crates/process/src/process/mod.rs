@@ -8,6 +8,7 @@ pub mod owned;
 pub mod retire;
 pub mod scope;
 pub mod tree;
+pub mod writes;
 
 use std::sync::Mutex;
 
