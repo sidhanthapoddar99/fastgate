@@ -993,6 +993,8 @@ fn an_uncapped_memory_wait_ends_when_its_starter_dies() {
             std::time::Instant::now() < end,
             "abandoned launcher kept its lease"
         );
+        // The launch was still unattached. Drive recovery before expecting its grant back.
+        queue.store.cleanup();
         std::thread::sleep(Duration::from_millis(10));
     }
 }
