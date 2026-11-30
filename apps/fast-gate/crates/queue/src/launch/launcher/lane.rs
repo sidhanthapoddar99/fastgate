@@ -26,7 +26,7 @@ impl Call {
         temp_root: Option<&Path>,
         cutoff: MonotonicDeadline,
     ) -> Result<Option<Resources>, String> {
-        let a = lane_start::admission(store, cutoff).map_err(|d| d.cause)?;
+        let a = store.lock_for_lane(cutoff).map_err(|d| d.cause)?;
         let (this, snapshot, signal) = (self.clone(), store.clone(), Arc::clone(asked));
         let inputs = lane_start::read(
             store.root(),
@@ -115,7 +115,7 @@ impl Call {
             cutoff,
             move || snapshot.disk_observation(&registration),
         )?);
-        let a = lane_start::admission(store, cutoff)?;
+        let a = store.lock_for_lane(cutoff)?;
         let (this, snapshot, asked, owner, sample) = (
             self.clone(),
             store.clone(),

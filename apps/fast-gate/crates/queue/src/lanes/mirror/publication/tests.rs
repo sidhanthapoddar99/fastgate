@@ -320,6 +320,7 @@ fn a_stalled_source_grant_start_spends_only_its_cutoff() {
         Point::CapProbe,
         Point::AckCreate,
         Point::AckOwnerWrite,
+        Point::AdmissionIdentity,
         Point::AdmissionCheck,
         Point::StageWrite,
         Point::SubmissionCheck,

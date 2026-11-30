@@ -1,4 +1,5 @@
 mod blocked_checkout;
+mod startup_ack;
 
 use super::*;
 use crate::machine::Machine;

@@ -353,7 +353,15 @@ pub(super) fn launcher_ready(path: &Path, seq: u64) -> Result<bool, String> {
 }
 
 fn read_receipt(path: &Path) -> Result<Option<String>, String> {
-    match crate::bounded_io::text(path) {
+    let owned = path.to_path_buf();
+    #[cfg(test)]
+    let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StartupAckRead);
+    let text = bounded_io::with_deadline(move || {
+        #[cfg(test)]
+        bounded_io::stalls::hold(stall);
+        bounded_io::text_now(&owned)
+    });
+    match text {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("{} cannot be read: {e}", path.display())),

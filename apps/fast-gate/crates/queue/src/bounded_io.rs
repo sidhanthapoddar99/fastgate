@@ -152,22 +152,6 @@ pub(crate) fn read_before<T: Send + 'static>(
     })
 }
 
-/// Contended admission locks cannot occupy the readers needed by their current holder.
-pub(crate) fn lock_before<T: Send + 'static>(
-    deadline: MonotonicDeadline,
-    lock: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> io::Result<T> {
-    static LOCKERS: OnceLock<io::Result<Workers>> = OnceLock::new();
-    static SPACE: Space = (Mutex::new(()), Condvar::new());
-    let workers = pool(&LOCKERS, "fast-gate-lane-lock", Some(&SPACE))?;
-    run(
-        workers,
-        &SPACE,
-        call_cutoff().map_or(deadline, |outer| deadline.min(outer)),
-        lock,
-    )
-}
-
 /// A wedged lane write cannot occupy the workers that keep queue reads healthy. Use the caller's
 /// shared startup cutoff all the way through completion, including a queued or in-flight append.
 pub(crate) fn write_before<T: Send + 'static>(

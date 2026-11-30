@@ -3,11 +3,13 @@
 //! and ends the tree on a cancel, so this side only reads what it wrote.
 
 use super::{Ack, Ended, Finished, GRACE, POLL, Start, Started, ack_name, read_ack};
+use crate::bounded_io::{self, MonotonicDeadline};
 use crate::history::Measured;
 use crate::machine;
 use crate::model::now_ms;
 use crate::store::{Presence, io};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use rustix::fd::OwnedFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -105,8 +107,8 @@ impl Started {
 
     /// Ask the supervisor to retire on deadline and keep the registration when retirement is not
     /// established. Only a settled, clean return can supply a completion receipt.
-    pub fn wait_until(self, deadline: Instant) -> fast_gate_diag::Result<Finished> {
-        self.wait_with(Some(deadline), || false, |_| {}, ReceiptOwner::Waiter)
+    pub fn wait_until(self, cutoff: MonotonicDeadline) -> fast_gate_diag::Result<Finished> {
+        self.wait_with(Some(cutoff), || false, |_| {}, ReceiptOwner::Waiter)
     }
 
     /// Waits through a caller's terminal interrupt, asking the launcher to retire its tree.
@@ -138,21 +140,20 @@ impl Started {
 
     fn wait_with(
         mut self,
-        deadline: Option<Instant>,
+        cutoff: Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         observe: impl FnMut(&std::path::Path),
         receipt: ReceiptOwner,
     ) -> fast_gate_diag::Result<Finished> {
-        let (status, peak, startup_end) = match self.poll(deadline, interrupted, observe) {
+        let (status, peak, startup_end) = match self.poll(cutoff, interrupted, observe) {
             Ok(ended) => ended,
             Err(d) => {
                 let _ = std::thread::Builder::new().spawn(move || self.child.wait());
                 return Err(d);
             }
         };
-        let ack =
-            crate::bounded_io::within(deadline, || read_ack(&self.ack, self.registration.seq))
-                .map_err(|why| self.unknown(&why))?;
+        let ack = bounded_io::within_cutoff(cutoff, || read_ack(&self.ack, self.registration.seq))
+            .map_err(|why| self.unknown(&why))?;
         let startup_deadline = match ack.as_ref().map(|ack| &ack.start) {
             Some(Start::Started(..)) => None,
             _ => Some(startup_end),
@@ -164,7 +165,10 @@ impl Started {
             // removal of the receipt to recovery, which has its own budget.
             return Ok(self.report(ack, outcome, wall_ms, None));
         }
-        let deadline = match (deadline, startup_deadline) {
+        let deadline = match (
+            cutoff.and_then(MonotonicDeadline::instant),
+            startup_deadline,
+        ) {
             (Some(caller), Some(startup)) => Some(caller.min(startup)),
             (caller, startup) => caller.or(startup),
         };
@@ -239,17 +243,38 @@ impl Started {
     /// acknowledged its command by the startup deadline cannot keep the caller waiting.
     fn poll(
         &mut self,
-        deadline: Option<Instant>,
+        cutoff: Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
-        mut observe: impl FnMut(&std::path::Path),
+        observe: impl FnMut(&Path),
     ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>, Instant)> {
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
+        let result = bounded_io::within_cutoff(cutoff, || {
+            self.poll_launcher(&pidfd, cutoff, interrupted, observe)
+        });
+        result.map_err(|fault| {
+            // A failed observation leaves the launch charged. Ask the exact supervisor
+            // to retire first, even when the caller's last read consumed the whole budget.
+            match self.signal_launcher(&pidfd) {
+                Ok(()) => fault,
+                Err(signal) => Box::new((*fault).note(signal.cause)),
+            }
+        })
+    }
+
+    fn poll_launcher(
+        &mut self,
+        pidfd: &OwnedFd,
+        cutoff: Option<MonotonicDeadline>,
+        interrupted: impl Fn() -> bool,
+        mut observe: impl FnMut(&Path),
+    ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>, Instant)> {
         let mut peak: Option<u64> = None;
         let opening = self.startup.opening_deadline()?;
         let mut startup = Startup::Opening(opening);
         let memory = self.startup.memory.deadline()?;
         let mut asked = false;
         loop {
+            self.check_poll_cutoff(cutoff)?;
             if let Some(foreground) = &self.foreground
                 && foreground
                     .answer(self.child.id())
@@ -259,14 +284,14 @@ impl Started {
             }
             if !asked && interrupted() {
                 if self.foreground.is_none() {
-                    self.request_interrupt(&pidfd)?;
+                    self.request_interrupt(pidfd)?;
                     asked = true;
                 } else if super::ack::launcher_ready(&self.ack, self.registration.seq)
                     .map_err(|why| self.unknown(&why))?
                 {
                     // The ready receipt proves the child has installed its signal handler.
                     // It may already hold admission while preparing its foreground request.
-                    self.signal_launcher(&pidfd)?;
+                    self.signal_launcher(pidfd)?;
                     asked = true;
                 }
             }
@@ -279,14 +304,13 @@ impl Started {
                     peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
                 }
             }
-            let wait = deadline.map_or(POLL, |end| {
-                end.saturating_duration_since(Instant::now()).min(POLL)
-            });
+            self.check_poll_cutoff(cutoff)?;
+            let wait = cutoff.map_or(POLL, |end| end.remaining().min(POLL));
             let exited = match &self.foreground {
                 Some(foreground) => foreground
-                    .exited_within(&pidfd, wait)
+                    .exited_within(pidfd, wait)
                     .map_err(|e| e.to_string()),
-                None => machine::procs::exited_within(&pidfd, wait),
+                None => machine::procs::exited_within(pidfd, wait),
             };
             if exited.map_err(|why| self.unknown(&why))? {
                 let status = self
@@ -300,24 +324,23 @@ impl Started {
                     memory.map_or(watchdog, |end| end.min(watchdog)),
                 ));
             }
-            if wait.is_zero() {
-                self.signal_launcher(&pidfd)?;
-                return Err(self.unknown("the protected run reached its caller's deadline"));
-            }
+            self.check_poll_cutoff(cutoff)?;
             if !matches!(startup, Startup::Executed) {
-                let ack =
-                    read_ack(&self.ack, self.registration.seq).map_err(|why| self.unknown(&why))?;
-                let now = Instant::now();
-                startup = startup.observe(ack.as_ref().map(|a| &a.start), memory, now);
-                if let Some(why) = startup.overdue(now) {
-                    self.cancel_stalled_start(&pidfd)?;
+                let watchdog = startup.deadline().and_then(MonotonicDeadline::from_instant);
+                let ack = bounded_io::within_cutoff(watchdog, || {
+                    read_ack(&self.ack, self.registration.seq)
+                })
+                .map_err(|why| self.unknown(&why))?;
+                self.check_poll_cutoff(cutoff)?;
+                startup = startup.observe(ack.as_ref().map(|a| &a.start), memory, Instant::now());
+                if let Some(why) = startup.overdue(Instant::now()) {
                     return Err(self.unknown(why));
                 }
             }
         }
     }
 
-    fn request_interrupt(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
+    fn request_interrupt(&self, pidfd: &OwnedFd) -> fast_gate_diag::Result<()> {
         if !self.owns {
             // An inherited command has its own launcher but shares the parent's registration.
             return self.signal_launcher(pidfd);
@@ -331,17 +354,14 @@ impl Started {
         Ok(())
     }
 
-    fn cancel_stalled_start(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
-        let _a = self.store.admission()?;
-        let registration = &self.registration;
-        if self.owns && self.store.registered_launch(registration).is_ok() {
-            self.store
-                .mark_cancel(&registration.run, Some(registration.seq))?;
+    fn check_poll_cutoff(&self, cutoff: Option<MonotonicDeadline>) -> fast_gate_diag::Result<()> {
+        if cutoff.is_some_and(MonotonicDeadline::expired) {
+            return Err(self.unknown("the protected run reached its caller's deadline"));
         }
-        self.signal_launcher(pidfd)
+        Ok(())
     }
 
-    fn signal_launcher(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
+    fn signal_launcher(&self, pidfd: &OwnedFd) -> fast_gate_diag::Result<()> {
         // Let an attached supervisor stop its tree. Killing it could abandon the command.
         match rustix::process::pidfd_send_signal(pidfd, rustix::process::Signal::TERM) {
             Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),

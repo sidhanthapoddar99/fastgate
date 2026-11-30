@@ -59,7 +59,7 @@ impl Update<'_> {
             ack,
             cutoff,
         } = self;
-        let a = admission(store, cutoff)?;
+        let a = store.lock_for_lane(cutoff)?;
         let (snapshot, reg, slice, ack) = (
             store.clone(),
             registration.clone(),
@@ -129,29 +129,7 @@ fn build_updates(
     Ok(Some([launch, Some(monitor)]))
 }
 
-pub(super) fn admission(store: &Store, cutoff: MonotonicDeadline) -> Result<HeldAdmission> {
-    let saved = store.clone();
-    bounded_io::lock_before(cutoff, move || {
-        Ok(saved.lock_for_lane(cutoff).map(|a| HeldAdmission(Some(a))))
-    })
-    .map_err(|e| store::io(store.root(), "locked for launch", &e))?
-}
-
-pub(super) struct HeldAdmission(Option<Admission>);
-
-impl HeldAdmission {
-    pub(super) fn release(mut self) -> io::Result<()> {
-        self.0.take().expect("held admission").release()
-    }
-}
-
-impl Drop for HeldAdmission {
-    fn drop(&mut self) {
-        if let Some(a) = self.0.take() {
-            let _ = a.release();
-        }
-    }
-}
+pub(super) use crate::store::HeldAdmission;
 
 pub(super) fn read<T: Send + 'static>(
     path: &Path,
@@ -196,7 +174,7 @@ pub(super) fn write_updates(
             file.persist(path).map_err(|e| e.error)?;
         }
         cutoff.time_left()?;
-        let result = finish(owned.0.as_ref().expect("held admission"));
+        let result = finish(owned.get());
         Ok(result.map(|()| owned))
     });
     let unused = admission

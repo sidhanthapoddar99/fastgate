@@ -215,7 +215,7 @@ impl PreparedCommand<'_> {
         let started = start(self.source.grant, lease, &mut launch)?;
         let authorized = self.source.grant.authorize_launch(launch);
         let finished = started
-            .wait_until(deadline)
+            .wait_until(cutoff)
             .map_err(|_| Unkeyable("the protected command could not retire".into()))?;
         let authorized = authorized.map_err(unavailable)?;
         if !authorized.matches_context(
