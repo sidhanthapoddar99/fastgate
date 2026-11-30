@@ -122,19 +122,8 @@ impl SliceClaim {
             ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
         )
         .map_err(|e| format!("could not pin claimed runner slice {}: {e}", dir.display()))?;
-        let stat = rustix::fs::fstat(&pinned).map_err(|e| e.to_string())?;
-        // ControlGroup is a reusable pathname. The manager's cgroup ID binds the
-        // invocation to the kernel inode even if the pathname changes after the read.
-        let group_id = property(fields, "ControlGroupId")
-            .and_then(|id| id.parse::<u64>().ok())
-            .filter(|id| *id != 0)
-            .ok_or_else(|| format!("systemd did not supply a cgroup ID for {}", self.name))?;
-        if group_id != stat.st_ino || stat.st_nlink == 0 {
-            return Err(format!(
-                "systemd's cgroup for {} changed before pinning",
-                self.name
-            ));
-        }
+        let stat = crate::cgroup::verify_id(&pinned, property(fields, "ControlGroupId"))
+            .map_err(|why| format!("{}: {why}", self.name))?;
         let identity = Identity {
             device: stat.st_dev,
             inode: stat.st_ino,

@@ -115,8 +115,17 @@ impl LaunchRecord {
                     Err(_) if missing(dir) => return Presence::Absent,
                     Err(why) => return Presence::Unknown(why),
                 }
-            } else {
+            } else if self.slice_ownership.unverified() {
+                // Old records have no ownership claim. Preserve their legacy liveness check.
                 populated(dir)
+            } else if missing(dir) {
+                // No launcher can admit work until it binds the newly created slice.
+                Ok(false)
+            } else {
+                Err(format!(
+                    "the cgroup at {} has no verified inode",
+                    dir.display()
+                ))
             };
             return match counted {
                 Ok(true) => Presence::Present,
@@ -236,6 +245,22 @@ impl Store {
             return Presence::Unknown(format!("{} names no run", lease.display()));
         };
         match self.launch_record(&run) {
+            // The caller has checked that the starter's lock is gone. The authorization gate
+            // requires that lock and publishes an owned tree before any payload can start.
+            // Reclaim an unattached launch from that proof, independently of its cgroup counter.
+            Ok(Some(r))
+                if matches!(r.stage, Stage::Launching | Stage::Ended)
+                    && r.supervisor.is_none()
+                    && r.group.is_none()
+                    && r.registered.is_some()
+                    && r.ack.is_some()
+                    && matches!(
+                        r.slice_ownership,
+                        crate::scope::SliceOwnership::Created { .. }
+                    ) =>
+            {
+                Presence::Absent
+            }
             Ok(Some(r)) => r.presence(),
             Ok(None) => Presence::Unknown(format!("run {run} has a lease but no launch record")),
             Err(d) => Presence::Unknown(d.cause.clone()),

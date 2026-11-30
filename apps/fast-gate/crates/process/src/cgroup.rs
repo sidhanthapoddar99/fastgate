@@ -5,6 +5,19 @@ use rustix::fs::{Mode, OFlags, fstat, openat};
 use rustix::io::Errno;
 use std::io::{self, Read};
 
+/// The manager's ID binds an activation to the linked inode, even when its pathname is reused.
+pub fn verify_id(group: &OwnedFd, manager_id: Option<&str>) -> Result<rustix::fs::Stat, String> {
+    let expected = manager_id
+        .and_then(|id| id.parse::<u64>().ok())
+        .filter(|id| *id != 0)
+        .ok_or("systemd did not supply a cgroup ID")?;
+    let stat = fstat(group).map_err(|e| e.to_string())?;
+    if stat.st_ino != expected || stat.st_nlink == 0 {
+        return Err("systemd's cgroup changed before pinning".into());
+    }
+    Ok(stat)
+}
+
 /// Open a direct cgroup child without resolving a replacement parent or following a link.
 pub(crate) fn child(parent: &OwnedFd, name: &str) -> rustix::io::Result<OwnedFd> {
     openat(

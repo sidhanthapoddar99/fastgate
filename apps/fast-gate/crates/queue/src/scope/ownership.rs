@@ -2,11 +2,19 @@
 //! still be the one it created before fast-gate reads it as evidence or acts on it.
 
 use super::{Slice, client, high_for, quiet, quiet_until, user_command};
+use fast_gate_process::cgroup;
 use fast_gate_process::client::{busctl_timeout, property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+const CREATED_PROPERTIES: &[&str] = &[
+    "Description",
+    "ControlGroup",
+    "ControlGroupId",
+    "InvocationID",
+];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -133,29 +141,34 @@ impl Slice {
     }
 
     fn created(&self, claim: &str) -> Result<Option<SliceOwnership>, String> {
-        let output =
-            super::oom::properties(&self.name, &["Description", "ControlGroup", "InvocationID"])?;
-        if property(&output, "Description") != Some(claim) {
+        let output = super::oom::properties(&self.name, CREATED_PROPERTIES)?;
+        self.created_from(claim, &output)
+    }
+
+    fn created_from(&self, claim: &str, output: &str) -> Result<Option<SliceOwnership>, String> {
+        if property(output, "Description") != Some(claim) {
             return Err(format!(
                 "systemd reported a different owner for {}",
                 self.name
             ));
         }
-        let Some(invocation) = property(&output, "InvocationID").filter(|id| valid_invocation(id))
+        let Some(invocation) = property(output, "InvocationID").filter(|id| valid_invocation(id))
         else {
             return Ok(None);
         };
-        if property(&output, "ControlGroup")
+        if property(output, "ControlGroup")
             .map(crate::machine::cgroup_dir)
             .as_deref()
             != Some(&self.dir)
         {
             return Ok(None);
         }
-        let (device, inode) = inode_of(&pin(&self.dir)?)?;
+        let pin = pin(&self.dir)?;
+        let stat = cgroup::verify_id(&pin, property(output, "ControlGroupId"))
+            .map_err(|why| format!("{}: {why}", self.name))?;
         Ok(Some(SliceOwnership::Owned {
-            device,
-            inode,
+            device: stat.st_dev,
+            inode: stat.st_ino,
             invocation: invocation.into(),
         }))
     }
@@ -238,6 +251,50 @@ fn inode_of(fd: &OwnedFd) -> Result<(u64, u64), String> {
 mod tests {
     use super::*;
 
+    fn bind_live(slice: &Slice, created: &SliceOwnership) -> SliceOwnership {
+        let end = client::deadline();
+        loop {
+            if let Ok(bound) = slice.bind_ownership(created) {
+                return bound;
+            }
+            assert!(
+                std::time::Instant::now() < end,
+                "the unit did not become active"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
+    #[test]
+    fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
+        use crate::store::{LaunchRecord, Presence};
+
+        if !super::super::available() {
+            return;
+        }
+        let slice = Slice::for_run(&crate::model::RunId::new("monitor-replaced").expect("run ID"));
+        let first = slice.create("first", 256 << 20, 100).expect("first unit");
+        let first_bound = bind_live(&slice, &first);
+        let _old = first_bound.pin(&slice.dir).expect("hold the first inode");
+        let stale = super::super::oom::properties(&slice.name, CREATED_PROPERTIES)
+            .expect("original manager fields");
+        assert!(slice.stop_owned(&first_bound, false), "retire first unit");
+        let second = slice.create("second", 256 << 20, 100).expect("replacement");
+        let second_bound = bind_live(&slice, &second);
+        let result = slice.created_from(&description("first"), &stale);
+        let mut record = LaunchRecord::admitted();
+        record.slice_dir = Some(slice.dir());
+        record.slice_ownership = first;
+        let before_first_bind = record.presence();
+        record.slice_ownership = first_bound;
+        let after_first_bind = record.presence();
+        assert!(slice.stop_owned(&second_bound, false), "retire replacement");
+
+        assert!(matches!(result, Err(why) if why.contains("changed before pinning")));
+        assert!(matches!(before_first_bind, Presence::Unknown(_)));
+        assert!(matches!(after_first_bind, Presence::Unknown(_)));
+    }
+
     #[test]
     fn a_collision_leaves_the_preexisting_slice_policy_and_identity_intact() {
         if !super::super::available() {
@@ -248,17 +305,7 @@ mod tests {
             .create("first-creation", 256 << 20, 100)
             .expect("first unit");
         let newer = slice.create("conflicting-creation", 64 << 20, 10);
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let initial = loop {
-            if let Ok(owned) = slice.bind_ownership(&first) {
-                break owned;
-            }
-            assert!(
-                std::time::Instant::now() < end,
-                "the first unit did not become active"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        };
+        let initial = bind_live(&slice, &first);
         let after = slice.bind_ownership(&first);
         let max = super::super::read_memory_limit(&slice.dir, "memory.max");
         let stopped = slice.stop_owned(&first, false);
