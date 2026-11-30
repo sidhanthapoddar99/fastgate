@@ -355,6 +355,7 @@ impl Launcher {
     }
 
     fn retire_tree(&self, reap: impl FnOnce()) -> Retire {
+        let began = Instant::now();
         let slice = lock(&self.slice);
         let (mut retired, fault) = if let Some(slice) = slice.as_ref() {
             reap();
@@ -378,17 +379,21 @@ impl Launcher {
         // A wrapper may leave a child outside its scope. The subreaper owns it even then.
         if slice.is_some() && retired != Retire::Unknown {
             retired = lock(&self.charges)
-                .if_exclusive(|| self.retire_adopted(retired))
+                .if_exclusive(|| {
+                    self.retire_adopted(retired, self.grace.saturating_sub(began.elapsed()))
+                })
                 .unwrap_or(retired);
         }
         confirm_reaped(retired, owned::children().is_empty())
     }
 
-    fn retire_adopted(&self, retired: Retire) -> Retire {
+    fn retire_adopted(&self, retired: Retire, remaining_grace: Duration) -> Retire {
         if tree::no_children() == Ok(true) {
             return retired;
         }
-        let (remaining, fault) = retire::tree(Duration::ZERO, || {});
+        // A scoped launcher can leave a helper briefly outside its scope. Give it the
+        // remaining retirement grace before treating it as a live leftover.
+        let (remaining, fault) = retire::tree(remaining_grace, || {});
         if let Some(why) = fault {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
         }
