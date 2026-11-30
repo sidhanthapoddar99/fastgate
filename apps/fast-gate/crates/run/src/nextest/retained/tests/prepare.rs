@@ -41,6 +41,10 @@ fn retained_metadata_refuses_missing_and_stale_lockfiles_without_restoring_them(
 }
 
 fn with_run(test: impl FnOnce(&RunCtx<'_>)) {
+    if cfg!(feature = "test-scratch") && std::env::var_os("FG_TEST_RUNTIME").is_none() {
+        with_fixture_runtime();
+        return;
+    }
     owned::install().unwrap();
     let dir = tempfile::Builder::new()
         .prefix("retained-prep-")
@@ -69,4 +73,20 @@ fn with_run(test: impl FnOnce(&RunCtx<'_>)) {
         launcher: &launcher,
         cargo_placement: None,
     });
+}
+
+fn with_fixture_runtime() {
+    let runtime = tempfile::tempdir().unwrap();
+    let test = std::thread::current();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test.name().unwrap(), "--nocapture"])
+        .env("FG_TEST_RUNTIME", runtime.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
