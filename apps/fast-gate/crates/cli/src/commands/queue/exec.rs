@@ -30,7 +30,7 @@ pub fn command() -> Command {
              other fast-gate run and the reserve, then run the command with the lease's width in \
              CARGO_BUILD_JOBS, NEXTEST_TEST_THREADS, CMAKE_BUILD_PARALLEL_LEVEL and \
              CTEST_PARALLEL_LEVEL. The lease lasts until every process the command started has \
-             exited. The command runs in a systemd user scope with swap off; processes it leaves \
+             exited. Admission waits up to one hour. The command runs in a systemd user scope with swap off; processes it leaves \
              behind are stopped a few seconds after it exits. A foreground interrupt requests \
              retirement and exits 130. Under --json its output goes to a log file the report names. The project is the one around the current folder.",
         )
@@ -96,7 +96,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let wait = if m.get_flag("no-wait") {
         Wait::No
     } else {
-        Wait::yes()
+        Wait::Until(StartWait::deadline_after(fast_gate_config::DEFAULT_TIMEOUT)?)
     };
     let (target, class, priority) = (request.target.clone(), request.class, request.priority);
     let run = request.run.clone();

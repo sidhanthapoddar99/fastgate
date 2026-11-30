@@ -11,21 +11,41 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub(crate) fn memory_kills(dir: &Path) -> Result<u64, String> {
-    let file = dir.join("memory.events");
-    let text = crate::bounded_io::text(&file)
-        .map_err(|e| format!("{} could not be read: {e}", file.display()))?;
-    let count = |key: &str| crate::machine::parse::keyed(&text, key);
-    let killed =
-        count("oom_kill").ok_or_else(|| format!("{} has no oom_kill counter", file.display()))?;
-    // Older kernels supplied only oom_kill. A fresh lease cgroup starts at zero.
-    let grouped = match count("oom_group_kill") {
+#[derive(Debug, Default)]
+pub(crate) struct MemoryEvents {
+    pub local_oom: u64,
+    pub kills: u64,
+}
+
+/// The owned cgroup was created for this attempt, so its counters started at zero.
+pub(crate) fn memory_events(dir: &Path, held: &OwnedFd) -> Result<MemoryEvents, String> {
+    let group = held.try_clone().map_err(|e| e.to_string())?;
+    crate::bounded_io::with_deadline(move || {
+        let read = |file| {
+            cgroup::retirement_file(&group, file)?
+                .ok_or_else(|| io::Error::other(format!("{file} disappeared")))
+        };
+        let local = read("memory.events.local")?;
+        let local_oom = count(&local, "oom")
+            .ok_or_else(|| io::Error::other("memory.events.local has no readable oom counter"))?;
+        let kills = memory_kills(&read("memory.events")?)?;
+        Ok(MemoryEvents { local_oom, kills })
+    })
+    .map_err(|e| format!("{} memory events could not be read: {e}", dir.display()))
+}
+
+fn count(text: &str, key: &str) -> Option<u64> {
+    crate::machine::parse::keyed(text, key)
+}
+
+fn memory_kills(text: &str) -> io::Result<u64> {
+    let killed = count(text, "oom_kill")
+        .ok_or_else(|| io::Error::other("memory.events has no readable oom_kill counter"))?;
+    // Older kernels supplied only oom_kill.
+    let grouped = match count(text, "oom_group_kill") {
         Some(n) => n,
         None if text.lines().any(|line| line.starts_with("oom_group_kill ")) => {
-            return Err(format!(
-                "{} has an unreadable oom_group_kill counter",
-                file.display()
-            ));
+            return Err(io::Error::other("unreadable oom_group_kill counter"));
         }
         None => 0,
     };
@@ -250,18 +270,14 @@ mod tests {
 
     #[test]
     fn hierarchical_kernel_kills_and_group_kills_are_both_evidence() {
-        let dir = tempfile::tempdir().expect("fixture");
-        let file = dir.path().join("memory.events");
         for (reading, expected) in [
-            ("oom_kill 0\noom_group_kill 1\n", Ok(1)),
-            ("oom_kill 2\n", Ok(2)),
-            ("oom_kill 0\noom_group_kill 0\n", Ok(0)),
+            ("oom_kill 0\noom_group_kill 1\n", 1),
+            ("oom_kill 2\n", 2),
+            ("oom_kill 0\noom_group_kill 0\n", 0),
         ] {
-            std::fs::write(&file, reading).expect("fixture counters");
-            assert_eq!(memory_kills(dir.path()), expected);
+            assert_eq!(memory_kills(reading).expect("read"), expected);
         }
-        std::fs::write(file, "oom_kill 0\noom_group_kill unknown\n").expect("invalid counter");
-        assert!(memory_kills(dir.path()).is_err());
+        assert!(memory_kills("oom_kill 0\noom_group_kill unknown\n").is_err());
     }
 
     #[test]

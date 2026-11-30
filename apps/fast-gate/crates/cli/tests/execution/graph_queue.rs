@@ -699,6 +699,87 @@ printf "reader-b finished\n"
     assert_eq!(doc["cases"]["passed"], 3, "{doc}");
 }
 
+#[test]
+#[ignore = "requires Linux Landlock, a guarded strace and local queue disk"]
+fn verified_shared_prepare_uses_serial_parts_under_an_eight_gib_cap() {
+    let sample = common::Sample::new();
+    let backing = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let config = r#"
+[target.bundle]
+runner = "parts"
+parts = ["first", "second"]
+prepare-output = { root = "studio", bytes = 4194304 }
+
+[step.prepare]
+command = ["sh", "-ec", '''
+mkdir -p "$FASTGATE_RUN_DIR/studio"
+printf ready > "$FASTGATE_RUN_DIR/studio/mark"
+''']
+
+[target.first]
+runner = "command"
+selection = "opt-in"
+needs = ["prepare"]
+command = ["sh", "-ec", '''
+test "$(cat "$FASTGATE_RUN_DIR/studio/mark")" = ready
+test -z "${FASTGATE_OUTPUT_GENERATION:-}"
+printf first > "$FASTGATE_RUN_DIR/studio/order"
+''']
+
+[target.second]
+runner = "command"
+selection = "opt-in"
+needs = ["prepare"]
+command = ["sh", "-ec", '''
+test "$(cat "$FASTGATE_RUN_DIR/studio/order")" = first
+test -z "${FASTGATE_OUTPUT_GENERATION:-}"
+''']
+"#;
+    std::fs::write(sample.dir.path().join("fast-gate.toml"), config).unwrap();
+    let (audited, exit) = run_stage(
+        sample.command().env("FG_TEST_COLD_MEMORY_MIB", "512"),
+        backing.path(),
+        &["audit", "bundle", "--prepare"],
+        false,
+    );
+    assert_eq!(exit, 0, "{audited}");
+
+    let command = sample.command();
+    let mut capped = Command::new("systemd-run");
+    capped
+        .args([
+            "--user",
+            "--scope",
+            "--quiet",
+            "--collect",
+            "--expand-environment=no",
+        ])
+        .args(["-p", "MemoryMax=8G", "-p", "MemorySwapMax=0", "--"])
+        .arg(command.get_program())
+        .env_clear()
+        .envs(
+            command
+                .get_envs()
+                .filter_map(|(key, value)| Some((key, value?))),
+        )
+        .env("FG_TEST_COLD_MEMORY_MIB", "4096")
+        .current_dir(sample.dir.path());
+    let (doc, exit) = run_stage(&mut capped, backing.path(), &["run", "bundle"], false);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    assert_eq!(doc["steps"].as_array().unwrap().len(), 1, "{doc}");
+    let diagnostics = doc["diagnostics"].to_string();
+    for text in [
+        "per-part route",
+        "4.0 GiB for the producer",
+        "4.0 GiB for the reader",
+        "4.0 MiB for the provider",
+    ] {
+        assert!(diagnostics.contains(text), "{doc}");
+    }
+    assert!(output_backing_empty(backing.path()));
+}
+
 fn clear_stage_markers(root: &Path) {
     for marker in ["private/prepare.live", "independent.live"] {
         std::fs::remove_file(root.join(marker)).unwrap();

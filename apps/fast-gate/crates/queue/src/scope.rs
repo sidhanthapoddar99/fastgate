@@ -35,7 +35,7 @@ mod client;
 mod oom;
 mod ownership;
 pub use oom::HeldUnit;
-pub(crate) use oom::{memory_kills, scope_killed_for_launch};
+pub(crate) use oom::{MemoryEvents, memory_events, scope_killed_for_launch};
 pub(crate) use ownership::{SliceOwnership, description};
 #[cfg(test)]
 pub(crate) use ownership::{

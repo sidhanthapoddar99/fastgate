@@ -1,6 +1,6 @@
 //! The identity and limits of a graph's shared output generation.
 
-use crate::model::{LockMode, Registration, RunId};
+use crate::model::{Ask, LockMode, Registration, RunId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
@@ -49,6 +49,43 @@ pub struct OutputManifest {
     pub cap: OutputCap,
     pub reader: ReaderRoom,
     pub provider_ram: u64,
+}
+
+impl OutputManifest {
+    /// Add the shared backing and the funded reader to the producer's own request.
+    /// Use this before publication to test the same charge the queue will apply.
+    pub fn fund_producer(&self, ask: &mut Ask) -> Result<(), &'static str> {
+        let out_memory = match self.cap {
+            OutputCap::Ram { bytes } => bytes.get(),
+            OutputCap::Disk { .. } => 0,
+        };
+        let overflow = "the funded producer request exceeds the queue's capacity format";
+        let memory = ask
+            .memory
+            .checked_add(out_memory)
+            .and_then(|value| value.checked_add(self.reader.memory.get()))
+            .and_then(|value| value.checked_add(self.provider_ram))
+            .ok_or(overflow)?;
+        let reader_threads = self.reader.threads.get();
+        let threads_min = ask
+            .threads_min
+            .checked_add(reader_threads)
+            .ok_or(overflow)?;
+        let threads_max = ask
+            .threads_max
+            .checked_add(reader_threads)
+            .ok_or(overflow)?;
+        ask.memory = memory;
+        ask.threads_min = threads_min;
+        ask.threads_max = threads_max;
+        for (name, mode) in &self.reader.locks {
+            let claim = ask.locks.entry(name.clone()).or_insert(*mode);
+            if *mode == LockMode::Exclusive {
+                *claim = *mode;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl OutputCap {

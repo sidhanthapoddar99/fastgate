@@ -181,7 +181,17 @@ pub(super) fn launch(
             )),
         }
     }
-    let (mut request, _) = request(queue, &work, None, None, &mut warnings)?;
+    serial(ctx, home, queue, warnings, &work)
+}
+
+fn serial(
+    ctx: &Ctx<'_>,
+    home: &Home,
+    queue: &Queue,
+    mut warnings: Vec<Diagnostic>,
+    work: &Work<'_>,
+) -> Result<Outcome, Failure> {
+    let (mut request, _) = request(queue, work, None, None, &mut warnings)?;
     warnings.extend(queue.fit_default_memory(&mut request).map_err(queue_fault)?);
     if queue
         .disk_policy(&request.worktree)?
@@ -190,8 +200,9 @@ pub(super) fn launch(
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
     let (run, target) = (request.run.clone(), request.target.clone());
+    let timeout = fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let mut lease = queue
-        .admit(request, Wait::yes(), &mut |verdict| {
+        .admit(request, Wait::Until(StartWait::deadline_after(timeout)?), &mut |verdict| {
             ctx.admission.observe(&run, &target, verdict);
         })
         .map_err(queue_fault)?;
@@ -199,7 +210,7 @@ pub(super) fn launch(
         .map(File::from)
         .map_err(output_fault)?;
     let mut peaks = vec![None; work.picked.targets.len()];
-    let finished = match supervised(ctx, &mut lease, &output, &work, &mut peaks)? {
+    let finished = match supervised(ctx, &mut lease, &output, work, &mut peaks)? {
         Supervised::Ended(finished, interrupted) => (finished, interrupted),
         Supervised::Interrupted(fault) => {
             warnings.push(*fault);

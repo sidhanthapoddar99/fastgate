@@ -38,6 +38,7 @@ fn two_runs_never_spend_the_same_room_in_one_cgroup() {
     assert_eq!(
         reason(&p, "b"),
         Reason::Cgroup {
+            dir: PathBuf::from(CG),
             need: 6 * GIB,
             room
         }
@@ -57,6 +58,7 @@ fn a_running_lease_under_a_cgroup_counts_against_its_limit() {
     assert_eq!(
         reason(&p, "a"),
         Reason::Cgroup {
+            dir: PathBuf::from(CG),
             need: 3 * GIB,
             room: GIB
         }
@@ -70,6 +72,7 @@ fn a_running_lease_under_a_cgroup_counts_against_its_limit() {
     assert_eq!(
         reason(&p, "a"),
         Reason::Cgroup {
+            dir: PathBuf::from(CG),
             need: 3 * GIB,
             room: 2 * GIB
         }
@@ -88,6 +91,7 @@ fn old_run_usage_cannot_credit_new_ancestor_room() {
     assert_eq!(
         reason(&p, "a"),
         Reason::Cgroup {
+            dir: PathBuf::from(CG),
             need: 6 * GIB,
             room: 2 * GIB
         }

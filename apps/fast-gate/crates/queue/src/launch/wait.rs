@@ -187,17 +187,11 @@ impl Started {
         receipt: ReceiptOwner,
     ) -> fast_gate_diag::Result<Finished> {
         let wall_ms = self.began.elapsed().as_millis() as u64;
-        let (used, kills, scope_oom) = self.settle(deadline)?;
+        let (used, events, scope_oom) = self.settle(deadline)?;
         let a = self.store.admission_for_start(deadline)?;
         let record = self.store.registered_launch(&self.registration)?;
         let result = ended(ack.as_ref(), status, |why| self.unknown(why));
-        let ended = if scope_oom {
-            Ended::Retired("systemd recorded an OOM kill in the launcher scope".into())
-        } else if kills != 0 && result.is_err() {
-            memory_outcome(Ended::Exited(status), kills)
-        } else {
-            memory_outcome(result?, kills)
-        };
+        let ended = judge_memory(result, &events, scope_oom)?;
         if self.owns {
             let ack = ack_name(&self.ack);
             if record.pending_creation() && matches!(ended, Ended::Cancelled(None)) {
@@ -380,7 +374,7 @@ impl Started {
     pub(super) fn settle(
         &self,
         deadline: Option<Instant>,
-    ) -> fast_gate_diag::Result<(Option<machine::Usage>, u64, bool)> {
+    ) -> fast_gate_diag::Result<(Option<machine::Usage>, crate::scope::MemoryEvents, bool)> {
         let Some(slice) = &self.slice else {
             if self.owns {
                 let a = self.store.admission_for_start(deadline)?;
@@ -395,7 +389,7 @@ impl Started {
                     Presence::Unknown(why) => return Err(self.unknown(&why)),
                 }
             }
-            return Ok((None, 0, false));
+            return Ok((None, Default::default(), false));
         };
         let dir = slice.dir();
         let record = self.store.registered_launch(&self.registration)?;
@@ -421,7 +415,7 @@ impl Started {
             std::thread::sleep(POLL.min(end.saturating_duration_since(Instant::now())));
         }
         let used = machine::usage(&dir);
-        let kills = crate::scope::memory_kills(&dir);
+        let events = crate::scope::memory_events(&dir, &held);
         let scope_oom = crate::scope::scope_killed_for_launch(&slice.scope, ack_name(&self.ack));
         if !slice.stop_owned(&owned, false) {
             return Err(self.unknown("retirement was not proved for this run's owned slice"));
@@ -432,7 +426,7 @@ impl Started {
         match crate::store::populated_owned(&dir, &held) {
             Ok(false) => Ok((
                 used,
-                kills.map_err(|why| self.unknown(&why))?,
+                events.map_err(|why| self.unknown(&why))?,
                 scope_oom.map_err(|why| self.unknown(&why))?,
             )),
             Ok(true) => Err(self.unknown("its slice still holds a process after it was stopped")),
@@ -481,13 +475,27 @@ fn ended(
     })
 }
 
-fn memory_outcome(ended: Ended, kills: u64) -> Ended {
-    if kills == 0 || matches!(ended, Ended::Retired(_)) {
-        return ended;
-    }
-    Ended::Retired(format!(
-        "the kernel recorded {kills} OOM kill(s) in the run; the run limit, an enclosing cap, or host memory may have caused it"
-    ))
+fn judge_memory(
+    result: fast_gate_diag::Result<Ended>,
+    events: &crate::scope::MemoryEvents,
+    scope_oom: bool,
+) -> fast_gate_diag::Result<Ended> {
+    let why = if events.local_oom > 0 {
+        format!(
+            "an allocation hit the run's hard memory cap ({} OOM events, {} OOM kills). Check the configured memory share or `fast-gate queue exec --memory`",
+            events.local_oom, events.kills
+        )
+    } else if scope_oom {
+        "systemd recorded an OOM kill in the launcher scope".into()
+    } else if events.kills > 0 && !matches!(result, Ok(Ended::Retired(_))) {
+        format!(
+            "the kernel recorded {} OOM kill(s) in the run; the run limit, an enclosing cap, or host memory may have caused it",
+            events.kills
+        )
+    } else {
+        return result;
+    };
+    Ok(Ended::Retired(why))
 }
 
 /// The run's peak from its samples: only ever the sampled use less the cache the kernel can drop,
@@ -501,6 +509,38 @@ fn peak_of(sampled: Option<u64>) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::launch::watch::OPENING_TIMEOUT;
+
+    #[test]
+    fn a_local_oom_without_a_kill_invalidates_both_worker_exit_codes() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let dir = tempfile::tempdir().expect("fixture");
+        let group = OwnedFd::from(std::fs::File::open(dir.path()).expect("pin"));
+        let local = dir.path().join("memory.events.local");
+        std::fs::write(
+            dir.path().join("memory.events"),
+            "oom_kill 0\noom_group_kill 0\n",
+        )
+        .expect("no hierarchical kills");
+        for oom in [0, 1] {
+            std::fs::write(&local, format!("max 7\noom {oom}\noom_kill 0\n"))
+                .expect("counters from the attempt");
+            let events =
+                crate::scope::memory_events(dir.path(), &group).expect("read pinned counters");
+            for code in [0, 1] {
+                let worker = std::process::ExitStatus::from_raw(code << 8);
+                let result =
+                    judge_memory(Ok(Ended::Exited(worker)), &events, false).expect("settled");
+                if oom == 0 {
+                    assert_eq!(result, Ended::Exited(worker), "max alone counts reclaim");
+                } else {
+                    assert!(
+                        matches!(result, Ended::Retired(why) if why.contains("--memory") && why.contains("0 OOM kills"))
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn memory_wait_has_its_own_limit_and_rearms_the_startup_watchdog() {
@@ -563,10 +603,16 @@ mod tests {
     #[test]
     fn a_successful_wrapper_does_not_hide_an_oom_kill() {
         let clean = Ended::Exited(std::os::unix::process::ExitStatusExt::from_raw(0));
-        assert_eq!(memory_outcome(clean.clone(), 0), clean);
-        assert!(
-            matches!(memory_outcome(clean, 1), Ended::Retired(why) if why.contains("OOM kill"))
+        let mut events = crate::scope::MemoryEvents::default();
+        assert_eq!(
+            judge_memory(Ok(clean.clone()), &events, false).unwrap(),
+            clean
         );
+        events.kills = 1;
+        assert!(matches!(
+            judge_memory(Ok(clean), &events, false).unwrap(),
+            Ended::Retired(why) if why.contains("OOM kill")
+        ));
     }
 
     #[test]
