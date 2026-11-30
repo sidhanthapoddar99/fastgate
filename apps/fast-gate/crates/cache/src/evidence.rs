@@ -83,7 +83,11 @@ fn observation(seen: &fast_gate_observe::Input) -> Result<Observation, Unkeyable
             ));
         }
         fast_gate_observe::InputKind::Metadata => InputKind::Metadata,
-        fast_gate_observe::InputKind::DirectoryListing => InputKind::Directory,
+        fast_gate_observe::InputKind::DirectoryListing => {
+            return Err(Unkeyable(
+                "the directory listing has no verified stable projection".into(),
+            ));
+        }
         fast_gate_observe::InputKind::WorkingDirectory => InputKind::WorkingDirectory,
     };
     Ok(Observation {
@@ -93,4 +97,25 @@ fn observation(seen: &fast_gate_observe::Input) -> Result<Observation, Unkeyable
         },
         presence,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_raw_directory_listing_cannot_use_the_portable_names_digest_as_authority() {
+        let seen = fast_gate_observe::Input {
+            kind: fast_gate_observe::InputKind::DirectoryListing,
+            path: "assets".into(),
+            source: InputSource::Project,
+            presence: fast_gate_observe::Presence::Present,
+        };
+        assert!(
+            observation(&seen)
+                .unwrap_err()
+                .0
+                .contains("stable projection")
+        );
+    }
 }
