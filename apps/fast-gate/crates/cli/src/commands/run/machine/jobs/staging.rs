@@ -136,7 +136,10 @@ impl<'a> Candidate<'a> {
             };
             let (target, run) = config.runs.get_key_value(name).expect("a selected target");
             let output = run.prepare_output.as_ref().ok_or_else(|| {
-                format!("serial execution preserves the shared preparation for `{target}`, which has no prepare-output contract")
+                format!(
+                    "serial execution preserves the shared preparation for {}; target `{target}` has no prepare-output contract",
+                    plan.steps.join(", ")
+                )
             })?;
             if let Some((first, expected)) = contract {
                 if output != expected {

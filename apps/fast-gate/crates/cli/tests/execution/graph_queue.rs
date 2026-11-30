@@ -337,14 +337,29 @@ fn the_real_prepare_job_unlocks_its_consumer_after_verified_output_and_retiremen
             Ok::<_, ()>(handle)
         })
         .unwrap();
-    let [(prepare_id, prepare), (independent, first)] =
-        ready.try_into().expect("step and first sibling");
-    assert_eq!(prepare_id, JobId::Step("prepare".into()));
+    let prepare_id = JobId::Step("prepare".into());
+    let independent = JobId::Part {
+        parent: "bundle".into(),
+        name: "first".into(),
+    };
+    assert_eq!(
+        ready.len(),
+        2,
+        "only the producer and independent part are ready"
+    );
     assert_eq!(graph.state(&dependent), Some(State::Waiting));
-    let prepare_registration = prepare.registration().clone();
-    let first_registration = first.registration().clone();
-    let prepare = fixture.start(granted(prepare), "prepare");
-    let first = fixture.start(granted(first), "first");
+    let mut grants: std::collections::BTreeMap<_, _> = ready
+        .into_iter()
+        .map(|(id, ticket)| (id, granted(ticket)))
+        .collect();
+    let prepare = grants.remove(&prepare_id).expect("the producer is ready");
+    let first = grants
+        .remove(&independent)
+        .expect("an independent part is ready");
+    let prepare_registration = prepare.grant().registration;
+    let first_registration = first.grant().registration;
+    let prepare = fixture.start(prepare, "prepare");
+    let first = fixture.start(first, "first");
     assert!(fixture.path().join("prepare.pending").is_file());
     assert!(!fixture.path().join("prepare.output").exists());
     graph
