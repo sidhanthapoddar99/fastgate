@@ -51,6 +51,15 @@ pub(crate) fn text(path: &Path) -> io::Result<String> {
     with_deadline(move || text_now(&path))
 }
 
+pub(crate) fn missing(path: &Path) -> io::Result<bool> {
+    let path = path.to_path_buf();
+    with_deadline(move || match path.symlink_metadata() {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e),
+    })
+}
+
 pub(crate) fn text_now(path: &Path) -> io::Result<String> {
     let flags = rustix::fs::OFlags::RDONLY
         | rustix::fs::OFlags::NOFOLLOW

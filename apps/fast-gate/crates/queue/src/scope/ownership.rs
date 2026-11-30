@@ -5,9 +5,13 @@ use super::{Slice, client, high_for, quiet, quiet_until, user_command};
 use fast_gate_process::cgroup;
 use fast_gate_process::client::{busctl_timeout, property, valid_invocation};
 use rustix::fd::OwnedFd;
-use rustix::fs::{Mode, OFlags};
 use serde::{Deserialize, Serialize};
+use std::io;
 use std::path::Path;
+
+mod pin;
+#[cfg(test)]
+pub(crate) use pin::with_stalled_pin;
 
 const CREATED_PROPERTIES: &[&str] = &[
     "Description",
@@ -47,14 +51,25 @@ impl SliceOwnership {
     }
 
     pub(crate) fn pin(&self, dir: &Path) -> Result<OwnedFd, String> {
+        self.pin_if_present(dir)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("{} disappeared before pinning", dir.display()))
+    }
+
+    pub(crate) fn pin_if_present(&self, dir: &Path) -> io::Result<Option<OwnedFd>> {
         let Self::Owned { device, inode, .. } = self else {
-            return Err("no verified creation record for the slice".into());
+            return Err(io::Error::other(
+                "no verified creation record for the slice",
+            ));
         };
-        let fd = pin(dir)?;
-        if inode_of(&fd)? != (*device, *inode) {
-            return Err(format!("{} no longer belongs to this run", dir.display()));
-        }
-        Ok(fd)
+        let expected = (*device, *inode);
+        pin::inspect(dir, move |fd| {
+            let stat = rustix::fs::fstat(&fd)?;
+            if (stat.st_dev, stat.st_ino) != expected {
+                return Err(io::Error::other("the cgroup no longer belongs to this run"));
+            }
+            Ok(fd)
+        })
     }
 }
 
@@ -163,14 +178,17 @@ impl Slice {
         {
             return Ok(None);
         }
-        let pin = pin(&self.dir)?;
-        let stat = cgroup::verify_id(&pin, property(output, "ControlGroupId"))
-            .map_err(|why| format!("{}: {why}", self.name))?;
-        Ok(Some(SliceOwnership::Owned {
-            device: stat.st_dev,
-            inode: stat.st_ino,
-            invocation: invocation.into(),
-        }))
+        let group_id = property(output, "ControlGroupId").map(str::to_owned);
+        let invocation = invocation.to_owned();
+        pin::inspect(&self.dir, move |fd| {
+            let stat = cgroup::verify_id(&fd, group_id.as_deref()).map_err(io::Error::other)?;
+            Ok(SliceOwnership::Owned {
+                device: stat.st_dev,
+                inode: stat.st_ino,
+                invocation,
+            })
+        })
+        .map_err(|e| e.to_string())
     }
 
     pub(crate) fn stop_owned(&self, owned: &SliceOwnership, now: bool) -> bool {
@@ -245,21 +263,6 @@ fn inactive_without_job(output: &str) -> bool {
 fn pressure_scale() -> u32 {
     // systemd stores ManagedOOMMemoryPressureLimit on the full uint32 scale.
     (u64::from(u32::MAX) * 40 / 100) as u32
-}
-
-fn pin(dir: &Path) -> Result<OwnedFd, String> {
-    rustix::fs::open(
-        dir,
-        OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|e| format!("could not pin {}: {e}", dir.display()))
-}
-
-fn inode_of(fd: &OwnedFd) -> Result<(u64, u64), String> {
-    let stat =
-        rustix::fs::fstat(fd).map_err(|e| format!("could not read the pinned slice: {e}"))?;
-    Ok((stat.st_dev, stat.st_ino))
 }
 
 #[cfg(test)]

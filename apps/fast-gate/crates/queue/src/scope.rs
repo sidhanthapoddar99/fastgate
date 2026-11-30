@@ -36,6 +36,8 @@ mod oom;
 mod ownership;
 pub use oom::HeldUnit;
 pub(crate) use oom::{memory_kills, scope_killed_for_launch};
+#[cfg(test)]
+pub(crate) use ownership::with_stalled_pin;
 pub(crate) use ownership::{SliceOwnership, description};
 
 /// A run's slice.
@@ -251,8 +253,7 @@ fn read_memory_limit(dir: &Path, field: &str) -> Result<u64, String> {
 }
 
 fn missing(path: &Path) -> bool {
-    path.symlink_metadata()
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    crate::bounded_io::missing(path).unwrap_or(false)
 }
 
 /// The cgroup of this user's systemd manager, under which every slice it makes lives.

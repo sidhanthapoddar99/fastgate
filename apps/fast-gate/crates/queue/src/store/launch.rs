@@ -110,15 +110,15 @@ impl LaunchRecord {
                 self.slice_ownership,
                 crate::scope::SliceOwnership::Owned { .. }
             ) {
-                match self.slice_ownership.pin(dir) {
-                    Ok(pin) => populated_owned(dir, &pin),
-                    Err(_) if missing(dir) => return Presence::Absent,
-                    Err(why) => return Presence::Unknown(why),
+                match self.slice_ownership.pin_if_present(dir) {
+                    Ok(Some(pin)) => populated_owned(dir, &pin),
+                    Ok(None) => return Presence::Absent,
+                    Err(why) => return Presence::Unknown(why.to_string()),
                 }
             } else if self.slice_ownership.unverified() {
                 // Old records have no ownership claim. Preserve their legacy liveness check.
                 populated(dir)
-            } else if missing(dir) {
+            } else if crate::bounded_io::missing(dir).unwrap_or(false) {
                 // No launcher can admit work until it binds the newly created slice.
                 Ok(false)
             } else {
@@ -166,10 +166,10 @@ pub fn populated(dir: &Path) -> Result<bool, String> {
     let text = match crate::bounded_io::text(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return match std::fs::symlink_metadata(dir) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            return match crate::bounded_io::missing(dir) {
+                Ok(true) => Ok(false),
                 Err(e) => Err(format!("{} cannot be read: {e}", dir.display())),
-                Ok(_) => Err(format!("{} has no cgroup.events", dir.display())),
+                Ok(false) => Err(format!("{} has no cgroup.events", dir.display())),
             };
         }
         Err(e) => return Err(format!("{} cannot be read: {e}", file.display())),
@@ -189,11 +189,6 @@ pub(crate) fn populated_owned(dir: &Path, pin: &OwnedFd) -> Result<bool, String>
         Some(text) => parse_population(&path, &text),
         None => Ok(false),
     }
-}
-
-fn missing(dir: &Path) -> bool {
-    dir.symlink_metadata()
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 fn parse_population(file: &Path, text: &str) -> Result<bool, String> {

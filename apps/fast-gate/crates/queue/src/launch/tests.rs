@@ -185,6 +185,56 @@ fn a_launcher_that_uses_its_start_budget_defers_monitor_stop() {
 }
 
 #[test]
+fn a_stalled_pin_leaves_queue_liveness_and_settlement_unproved() {
+    let root = tempfile::tempdir().expect("private store");
+    let (store, lease, slice) = planned(root.path());
+    let registration = lease.record().ticket.registration();
+    let monitor = Monitor::accepted(&slice, "stalled-pin", 256 << 20, 100);
+    let mut record = crate::store::LaunchRecord::admitted();
+    record.stage = Stage::Running;
+    record.registered = Some(registration.seq);
+    record.slice_dir = Some(slice.dir());
+    record.slice_ownership = slice.bind_ownership(&monitor.owner).expect("bound slice");
+    let lock = store.admission().expect("admission");
+    store
+        .write_launch(&lock, lease.run(), &record)
+        .expect("fixture record");
+    lock.release().expect("release admission");
+    lease.release().expect("release starter");
+
+    let live = with_blocked_pin(|_| store.lease_liveness(&store.lease_path(&registration.run)));
+    assert!(
+        matches!(live, crate::store::Liveness::Unknown(why) if why.contains("deadline elapsed"))
+    );
+
+    let mut child = Command::new("/bin/true").spawn().expect("fixture launcher");
+    child.wait().expect("launcher exited");
+    let started = Started {
+        child,
+        store,
+        registration,
+        owns: true,
+        slice: Some(slice.clone()),
+        ack: root.path().join("fixture.ack"),
+        began: Instant::now(),
+        start_window: StartWindow::No,
+        warnings: Vec::new(),
+    };
+    let settled = with_blocked_pin(|end| started.settle(Some(end)));
+    let fault = settled.expect_err("no retirement proof after a pin timeout");
+    assert!(fault.cause.contains("deadline elapsed"), "{fault:?}");
+}
+
+fn with_blocked_pin<T>(work: impl FnOnce(Instant) -> T) -> T {
+    let began = Instant::now();
+    let end = began + Duration::from_millis(350);
+    let result =
+        crate::scope::with_stalled_pin(|| crate::bounded_io::within(Some(end), || work(end)));
+    assert!(began.elapsed() < Duration::from_secs(2));
+    result
+}
+
+#[test]
 fn a_dead_starters_claim_waits_for_delayed_manager_creation() {
     let root = tempfile::tempdir().expect("private store");
     let (store, mut lease, slice) = planned(root.path());

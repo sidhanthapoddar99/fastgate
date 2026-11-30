@@ -250,7 +250,7 @@ impl Started {
 
     /// Confirms the run's slice empty, giving it [`GRACE`] and then systemd's stop, and reads its
     /// usage first. A slice that still holds a process, or cannot be read, is an error.
-    fn settle(
+    pub(super) fn settle(
         &self,
         deadline: Option<Instant>,
     ) -> fast_gate_diag::Result<(Option<machine::Usage>, u64, bool)> {
@@ -271,12 +271,9 @@ impl Started {
         let dir = slice.dir();
         let record = self.store.registered_launch(&self.registration)?;
         let planned = &record.slice_ownership;
-        let owned = slice.bind_ownership(planned).map_err(|why| {
-            // Nothing starts before the invocation is verified. Still reclaim a created
-            // monitor if the scope never attached to it.
-            slice.stop_owned(planned, true);
-            self.unknown(&why)
-        })?;
+        let owned = slice
+            .bind_ownership(planned)
+            .map_err(|why| self.unknown(&why))?;
         let held = owned.pin(&dir).map_err(|why| self.unknown(&why))?;
         let grace = Instant::now() + GRACE;
         let end = deadline.map_or(grace, |end| end.min(grace));
