@@ -274,17 +274,10 @@ fn a_child_that_prints_without_a_pause_is_still_stopped_at_its_cap() {
         "[target.e]\nrunner = \"command\"\ncommand = [\"timeout\", \"20\", \"sh\", \"-c\", \"while :; do echo x; done\"]\nbudget = \"1s\"\n",
     )
     .expect("write");
-    let (out, took) = s.timed_run(
-        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
-        &[],
-    );
-    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
-    assert!(
-        took < Duration::from_secs(15),
-        "took {took:?}\n{doc}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_ne!(code(&out), 0, "{doc}");
+    // The target receipt distinguishes the runner cap from the command's own 20-second exit.
+    let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 1, "{doc}");
+    assert_eq!(doc["failures"][0]["why"], "timed_out", "{doc}");
 }
 
 #[test]
