@@ -98,7 +98,7 @@ impl LaunchRecord {
                 .as_deref()
                 .and_then(crate::scope::Slice::from_dir)
                 .filter(|slice| self.slice.as_deref() == Some(slice.name.as_str()))
-                .is_some_and(|slice| slice.stop_owned(&self.slice_ownership, false))
+                .is_some_and(|slice| slice.stop_owned(&self.slice_ownership, false).is_ok())
     }
 
     pub(crate) fn pending_creation(&self) -> bool {

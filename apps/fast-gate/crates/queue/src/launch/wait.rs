@@ -9,6 +9,7 @@ use crate::machine;
 use crate::model::now_ms;
 use crate::store::{Presence, io};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_process::process::scope::{RetirementError, RetirementStage};
 use rustix::fd::OwnedFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -400,44 +401,31 @@ impl Started {
         let dir = slice.dir();
         let record = self.store.registered_launch(&self.registration)?;
         let planned = &record.slice_ownership;
-        let owned = slice
-            .bind_ownership(planned)
-            .map_err(|why| self.unknown(&why))?;
-        let held = owned.pin(&dir).map_err(|why| self.unknown(&why))?;
-        let grace = Instant::now() + GRACE;
-        let end = deadline.map_or(grace, |end| end.min(grace));
-        let mut observation_error = None;
-        loop {
-            match crate::store::populated_owned(&dir, &held) {
-                Ok(false) => break,
-                Ok(true) => {}
-                Err(why) => {
-                    observation_error.get_or_insert(why);
-                }
-            }
-            if Instant::now() >= end {
-                break;
-            }
-            std::thread::sleep(POLL.min(end.saturating_duration_since(Instant::now())));
-        }
+        let (owned, held) = slice.bind_pinned(planned).map_err(|why| {
+            self.unproved_retirement(RetirementError::new(RetirementStage::Pin, why))
+        })?;
+        let observation_error = wait_for_empty(&dir, &held, deadline);
         let used = machine::usage(&dir);
         let kills = crate::scope::memory_kills(&dir);
         let scope_oom = crate::scope::scope_killed_for_launch(&slice.scope, ack_name(&self.ack));
-        if !slice.stop_owned(&owned, false) {
-            return Err(self.unknown("retirement was not proved for this run's owned slice"));
-        }
-        if let Some(why) = observation_error {
-            return Err(self.unknown(&why));
-        }
-        match crate::store::populated_owned(&dir, &held) {
-            Ok(false) => Ok((
-                used,
-                kills.map_err(|why| self.unknown(&why))?,
-                scope_oom.map_err(|why| self.unknown(&why))?,
-            )),
-            Ok(true) => Err(self.unknown("its slice still holds a process after it was stopped")),
-            Err(why) => Err(self.unknown(&why)),
-        }
+        owned.stop_pinned(held).map_err(|mut error| {
+            if let Some(observation_error) = observation_error {
+                error.detail = format!("{}. Earlier {observation_error}", error.detail);
+            }
+            self.unproved_retirement(error)
+        })?;
+        // The original cgroup has been unlinked. A further population read adds no proof.
+        Ok((
+            used,
+            kills.map_err(|why| self.unknown(&why))?,
+            scope_oom.map_err(|why| self.unknown(&why))?,
+        ))
+    }
+
+    fn unproved_retirement(&self, error: RetirementError) -> Box<Diagnostic> {
+        self.unknown(&format!(
+            "retirement was not proved for this run's owned slice at {error}"
+        ))
     }
 
     /// The run's end cannot be told.
@@ -450,6 +438,32 @@ impl Started {
             ),
         ))
     }
+}
+
+fn wait_for_empty(
+    dir: &Path,
+    held: &OwnedFd,
+    deadline: Option<Instant>,
+) -> Option<RetirementError> {
+    let grace = Instant::now() + GRACE;
+    let end = deadline.map_or(grace, |end| end.min(grace));
+    let mut observation_error = None;
+    loop {
+        match crate::store::populated_owned(dir, held) {
+            Ok(false) => break,
+            Ok(true) => {}
+            Err(why) => {
+                observation_error.get_or_insert_with(|| {
+                    RetirementError::new(RetirementStage::PopulationRead, why)
+                });
+            }
+        }
+        if Instant::now() >= end {
+            break;
+        }
+        std::thread::sleep(POLL.min(end.saturating_duration_since(Instant::now())));
+    }
+    observation_error
 }
 
 /// How the run ended, after validating the launcher's record and exit together.

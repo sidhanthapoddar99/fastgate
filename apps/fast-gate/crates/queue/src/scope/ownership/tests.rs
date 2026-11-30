@@ -36,6 +36,26 @@ fn a_legacy_claim_without_the_submission_boundary_remains_uncertain() {
     );
 }
 
+#[test]
+fn an_absent_unit_cannot_settle_an_unproved_submission() {
+    let id = crate::model::RunId::new("unproved-create").expect("run ID");
+    let slice = Slice::for_run(&id);
+    let mut record = crate::store::LaunchRecord::admitted();
+    record.slice_dir = Some(slice.dir());
+    record.slice_ownership = SliceOwnership::submitting("lost-reply");
+    let error = slice
+        .stop_from(
+            &record.slice_ownership,
+            "LoadState=not-found\nJob=\n",
+            client::deadline(),
+            true,
+            |_, _, _, _| panic!("no verified invocation to signal"),
+        )
+        .expect_err("the absent unit does not prove the create never took effect");
+    assert_eq!(error.stage, RetirementStage::Submission);
+    assert_eq!(record.presence(), crate::store::Presence::Retiring);
+}
+
 fn bind_live(slice: &Slice, created: &SliceOwnership) -> SliceOwnership {
     let end = client::deadline();
     loop {
@@ -63,7 +83,9 @@ fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
     let _old = first_bound.pin(&slice.dir).expect("hold the first inode");
     let stale = super::super::oom::properties(&slice.name, CREATED_PROPERTIES)
         .expect("original manager fields");
-    assert!(slice.stop_owned(&first_bound, false), "retire first unit");
+    slice
+        .stop_owned(&first_bound, false)
+        .expect("retire first unit");
     let second = slice.create("second", 256 << 20, 100).expect("replacement");
     let second_bound = bind_live(&slice, &second);
     let result = slice.created_from(&description("first"), &stale);
@@ -73,7 +95,9 @@ fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
     let before_first_bind = record.presence();
     record.slice_ownership = first_bound;
     let after_first_bind = record.presence();
-    assert!(slice.stop_owned(&second_bound, false), "retire replacement");
+    slice
+        .stop_owned(&second_bound, false)
+        .expect("retire replacement");
 
     assert!(matches!(result, Err(why) if why.contains("changed before pinning")));
     assert_eq!(before_first_bind, Presence::Retiring);
@@ -90,8 +114,8 @@ fn a_replacement_after_the_stop_pin_keeps_its_payload() {
         .create("before-stop", 256 << 20, 100)
         .expect("first unit");
     let old = bind_live(&slice, &old);
-    assert!(
-        slice.stop_with(&old, false, |pin, invocation, deadline, wait| {
+    slice
+        .stop_with(&old, false, |pin, invocation, deadline, wait| {
             // Simulate an independent stop and name reuse after production has pinned the old tree.
             let (active, mut payload) = replace_for_stop_test(&slice);
             let old_invocation_absent =
@@ -99,7 +123,7 @@ fn a_replacement_after_the_stop_pin_keeps_its_payload() {
             let retired = retire::pinned(pin, invocation, deadline, wait);
             let alive = payload.try_wait().expect("payload status").is_none();
             let stopped = slice.stop_owned(&active, false);
-            if !stopped {
+            if stopped.is_err() {
                 let _ = payload.kill();
             }
             let _ = payload.wait();
@@ -108,10 +132,10 @@ fn a_replacement_after_the_stop_pin_keeps_its_payload() {
                 "the old invocation must not address the replacement"
             );
             assert!(alive, "the stale stop left the replacement running");
-            assert!(stopped, "the verified replacement can retire normally");
+            stopped.expect("the verified replacement can retire normally");
             retired
         })
-    );
+        .expect("the stale invocation's original cgroup retired");
 }
 
 #[test]
@@ -161,7 +185,7 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
         let alive = payload.try_wait().expect("payload status").is_none();
         drop(keeper);
         let stopped = slice.stop_owned(&new, false);
-        if !stopped {
+        if stopped.is_err() {
             let _ = payload.kill();
         }
         let _ = payload.wait();
@@ -173,11 +197,11 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
             alive,
             "stale stop and orphan recovery must leave the new payload running"
         );
-        assert!(stopped, "the verified replacement can retire normally");
+        stopped.expect("the verified replacement can retire normally");
         retired
     });
     assert!(
-        !retired,
+        retired.is_err(),
         "the original pin is still linked at the stale stop"
     );
 }
@@ -264,5 +288,5 @@ fn a_collision_leaves_the_preexisting_slice_policy_and_identity_intact() {
     assert!(newer.is_err(), "duplicate creation succeeded");
     assert_eq!(after.expect("original owner"), initial);
     assert_eq!(max, Ok(256 << 20));
-    assert!(stopped, "the original unit could not be stopped");
+    stopped.expect("the original unit can be stopped");
 }

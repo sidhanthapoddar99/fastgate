@@ -352,16 +352,21 @@ fn reach(m: Marked) -> fast_gate_diag::Result<Cancelled> {
             };
             if starting {
                 Reached::BeforeLaunch
-            } else if let Some((pid, started)) = supervisor
-                && procs::signal_pinned(pid, started).map_err(|why| unknown(&why))?
-            {
-                Reached::Scope { name }
-            } else if slice.stop_owned(&ownership, true) {
-                Reached::Scope { name }
             } else {
-                return Err(unknown(
-                    "the recorded slice invocation could not be retired",
-                ));
+                let signalled = match supervisor {
+                    Some((pid, started)) => {
+                        procs::signal_pinned(pid, started).map_err(|why| unknown(&why))?
+                    }
+                    None => false,
+                };
+                if !signalled {
+                    slice.stop_owned(&ownership, true).map_err(|error| {
+                        unknown(&format!(
+                            "the recorded slice invocation could not be retired at {error}"
+                        ))
+                    })?;
+                }
+                Reached::Scope { name }
             }
         }
 

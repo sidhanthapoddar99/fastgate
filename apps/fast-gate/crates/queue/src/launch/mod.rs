@@ -617,10 +617,10 @@ impl Lease {
             record.slice_ownership = bound.clone();
             self.store.write_launch(&a, &registration.run, &record)?;
         }
-        if !slice.stop_owned(&bound, false) {
+        if let Err(error) = slice.stop_owned(&bound, false) {
             return Err(Diagnostic::error(
                 &code::COMMAND_NOT_RUN,
-                "retirement was not proved for the unstarted run's slice",
+                format!("retirement was not proved for the unstarted run's slice at {error}"),
             )
             .into());
         }

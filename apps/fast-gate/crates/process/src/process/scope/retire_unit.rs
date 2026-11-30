@@ -4,13 +4,72 @@ use super::manager_command;
 use crate::client::{self, Capture, valid_invocation};
 use rustix::fd::OwnedFd;
 use serde::Deserialize;
-use std::process::Command;
+use std::fmt;
+use std::process::{Command, ExitStatus};
 use std::time::Instant;
 
 const SERVICE: &str = "org.freedesktop.systemd1";
 const ROOT: &str = "/org/freedesktop/systemd1";
 const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const UNIT: &str = "org.freedesktop.systemd1.Unit";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetirementStage {
+    ManagerQuery,
+    InvocationLookup,
+    Pin,
+    Kill,
+    Stop,
+    PopulationRead,
+    UnlinkRead,
+    UnlinkWait,
+    Submission,
+}
+
+impl fmt::Display for RetirementStage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::ManagerQuery => "manager query",
+            Self::InvocationLookup => "invocation lookup",
+            Self::Pin => "ownership pin",
+            Self::Kill => "manager Kill",
+            Self::Stop => "manager Stop",
+            Self::PopulationRead => "cgroup population read",
+            Self::UnlinkRead => "pinned cgroup unlink read",
+            Self::UnlinkWait => "wait for the pinned cgroup to unlink",
+            Self::Submission => "manager submission",
+        })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct RetirementError {
+    pub stage: RetirementStage,
+    pub detail: String,
+}
+
+impl RetirementError {
+    pub fn new(stage: RetirementStage, detail: impl Into<String>) -> Self {
+        Self {
+            stage,
+            detail: detail.into(),
+        }
+    }
+}
+
+impl fmt::Display for RetirementError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.stage, self.detail)
+    }
+}
+
+impl std::error::Error for RetirementError {}
+
+/// The manager accepted Stop. Only a cgroup observation can prove it finished.
+#[derive(Debug)]
+pub struct StopSubmitted {
+    pub kill_error: Option<RetirementError>,
+}
 
 /// GetUnitByInvocationID returns an object that stops resolving when the activation changes.
 pub(super) fn object(invocation: &str, deadline: Instant) -> Result<String, String> {
@@ -87,17 +146,24 @@ pub(super) fn stop_object(object: &str, group: &OwnedFd, deadline: Instant) -> R
         return Ok(());
     }
     retire_object_with(object, deadline, request_kill, request_stop)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 /// Kill and stop one invocation. The caller must still verify retirement through its original pin.
-pub fn retire_invocation(invocation: &str, deadline: Instant) -> Result<(), String> {
-    let object = object(invocation, deadline)?;
+pub fn retire_invocation(
+    invocation: &str,
+    deadline: Instant,
+) -> Result<StopSubmitted, RetirementError> {
+    let object = object(invocation, deadline)
+        .map_err(|why| RetirementError::new(RetirementStage::InvocationLookup, why))?;
     retire_object_with(&object, deadline, request_kill, request_stop)
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum KillAttempt {
     Addressed,
+    Failed(String),
     Unavailable,
 }
 
@@ -106,14 +172,28 @@ pub(super) fn retire_object_with(
     deadline: Instant,
     kill: impl FnOnce(&str, Instant) -> KillAttempt,
     stop: impl FnOnce(&str, Instant) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<StopSubmitted, RetirementError> {
     // Keep time in this same budget for Stop even if the kill helper stalls.
     let now = Instant::now();
     let kill_end = now + deadline.saturating_duration_since(now) / 2;
-    if kill(object, kill_end) == KillAttempt::Unavailable {
-        return Err("systemd does not support invocation-addressed Kill".into());
+    let kill_error = match kill(object, kill_end) {
+        KillAttempt::Addressed => None,
+        KillAttempt::Failed(why) => Some(RetirementError::new(RetirementStage::Kill, why)),
+        KillAttempt::Unavailable => {
+            return Err(RetirementError::new(
+                RetirementStage::Kill,
+                "systemd does not support invocation-addressed Kill",
+            ));
+        }
+    };
+    if let Err(why) = stop(object, deadline) {
+        let detail = match kill_error {
+            Some(error) => format!("{why}. Earlier {error}"),
+            None => why,
+        };
+        return Err(RetirementError::new(RetirementStage::Stop, detail));
     }
-    stop(object, deadline)
+    Ok(StopSubmitted { kill_error })
 }
 
 fn request_kill(object: &str, deadline: Instant) -> KillAttempt {
@@ -123,7 +203,9 @@ fn request_kill(object: &str, deadline: Instant) -> KillAttempt {
         Ok((status, stderr)) if !status.success() && unknown_kill_method(&stderr) => {
             KillAttempt::Unavailable
         }
-        _ => KillAttempt::Addressed,
+        Ok((status, _)) if status.success() => KillAttempt::Addressed,
+        Ok((status, stderr)) => KillAttempt::Failed(method_failure("Kill", status, &stderr)),
+        Err(error) => KillAttempt::Failed(format!("busctl Kill: {error}")),
     }
 }
 
@@ -135,7 +217,24 @@ fn unknown_kill_method(stderr: &[u8]) -> bool {
 }
 
 pub(super) fn request_stop(object: &str, deadline: Instant) -> Result<(), String> {
-    call(object, UNIT, "Stop", &["s", "fail"], deadline).map(|_| ())
+    let mut command = command(object, UNIT, "Stop", &["s", "fail"], deadline);
+    let (status, stderr) = client::run_until(&mut command, Capture::Stderr, deadline)
+        .map_err(|error| format!("busctl Stop: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(method_failure("Stop", status, &stderr))
+    }
+}
+
+fn method_failure(method: &str, status: ExitStatus, stderr: &[u8]) -> String {
+    let stderr = String::from_utf8_lossy(stderr);
+    let detail = stderr.trim();
+    if detail.is_empty() {
+        format!("busctl {method}: {status}")
+    } else {
+        format!("busctl {method}: {status}: {detail}")
+    }
 }
 
 #[cfg(test)]
@@ -154,11 +253,9 @@ mod tests {
             },
             |_, _| panic!("a refused Kill cannot request collection"),
         );
-        assert!(
-            result
-                .expect_err("retirement must remain unproved")
-                .contains("Kill")
-        );
+        let error = result.expect_err("retirement must remain unproved");
+        assert_eq!(error.stage, RetirementStage::Kill);
+        assert!(error.detail.contains("invocation-addressed Kill"));
     }
 
     #[test]
@@ -176,11 +273,9 @@ mod tests {
                 Err("invocation-addressed Stop is unavailable".into())
             },
         );
-        assert!(
-            result
-                .expect_err("retirement must remain unproved")
-                .contains("Stop")
-        );
+        let error = result.expect_err("retirement must remain unproved");
+        assert_eq!(error.stage, RetirementStage::Stop);
+        assert!(error.detail.contains("invocation-addressed Stop"));
     }
 
     #[test]

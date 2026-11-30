@@ -110,7 +110,7 @@ impl<'a> Monitor<'a> {
 
 impl Drop for Monitor<'_> {
     fn drop(&mut self) {
-        self.slice.stop_owned(&self.owner, false);
+        let _ = self.slice.stop_owned(&self.owner, false);
     }
 }
 
