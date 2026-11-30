@@ -26,7 +26,7 @@ pub const STALL_MS: u64 = 5_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Liveness {
     Alive,
-    /// The starter has unlocked, and its empty, verified slice still holds its grant.
+    /// The starter has unlocked, and creation or removal of its slice remains unproved.
     Retiring,
     Dead,
     /// The file is gone.

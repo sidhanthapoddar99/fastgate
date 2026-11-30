@@ -1,0 +1,134 @@
+//! Fixtures that interrupt only a child this integration test spawned.
+
+use super::Sample;
+use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+pub fn interrupt_when_ready(command: &mut Command, ready: &Path) -> Output {
+    interrupt_at_barrier(command, ready, || {})
+}
+
+pub fn interrupt_at_barrier(command: &mut Command, ready: &Path, release: impl FnOnce()) -> Output {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start fast-gate");
+    let pin = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).expect("pin fixture");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !ready.exists() {
+        assert!(
+            child.try_wait().expect("status").is_none(),
+            "fast-gate exited before the producer started"
+        );
+        if Instant::now() >= deadline {
+            let _ = pidfd_send_signal(&pin, Signal::KILL);
+            let _ = child.wait();
+            panic!("producer did not start");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    pidfd_send_signal(&pin, Signal::INT).expect("interrupt fixture");
+    release();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while child.try_wait().expect("status").is_none() {
+        if Instant::now() >= deadline {
+            let _ = pidfd_send_signal(&pin, Signal::KILL);
+            let _ = child.wait();
+            panic!("fast-gate did not finish after interrupt");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.wait_with_output().expect("interrupted result")
+}
+
+pub fn active_store(path: &Path) -> fast_gate_queue::Store {
+    let legacy = fast_gate_queue::Store::at(path).expect("fixture queue");
+    if path.join("jobs.activation").is_file() {
+        return legacy
+            .activate_jobs()
+            .expect("activate job layout")
+            .store()
+            .expect("job store");
+    }
+    legacy
+}
+
+pub struct RefusedStop {
+    pub sample: Sample,
+    path: String,
+    real_path: String,
+}
+
+impl RefusedStop {
+    pub fn new(sample: Sample) -> Self {
+        let shim = sample.dir.path().join("busctl");
+        std::fs::write(
+            &shim,
+            r#"#!/bin/sh
+case " $* " in
+  *' org.freedesktop.systemd1.Unit Stop '*) exit 42 ;;
+esac
+PATH="$FG_REAL_PATH" exec busctl "$@"
+"#,
+        )
+        .expect("write Stop refusal shim");
+        std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o700))
+            .expect("executable shim");
+        let real_path = std::env::var("PATH").expect("PATH");
+        let path = format!("{}:{real_path}", sample.dir.path().display());
+        Self {
+            sample,
+            path,
+            real_path,
+        }
+    }
+
+    pub fn env(&self) -> [(&str, &str); 2] {
+        [("PATH", &self.path), ("FG_REAL_PATH", &self.real_path)]
+    }
+
+    pub fn store(&self) -> fast_gate_queue::Store {
+        active_store(&self.sample.runtime().join("fastgate/queue"))
+    }
+
+    pub fn assert_retirement_pending(&self, run: &fast_gate_queue::RunId) -> u32 {
+        use fast_gate_queue::TreeState;
+
+        let store = self.store();
+        let record = store
+            .launch_record(run)
+            .expect("launch lookup")
+            .expect("active launch");
+        let dir = record.slice_dir.as_ref().expect("verified slice");
+        let pin = std::fs::File::open(dir).expect("refused slice remains linked");
+        assert!(rustix::fs::fstat(&pin).expect("cgroup stat").st_nlink > 0);
+        assert_eq!(fast_gate_queue::store::populated(dir), Ok(false));
+        assert_eq!(store.tree(run).expect("tree verdict"), TreeState::Unknown);
+        store
+            .scan()
+            .expect("queue scan")
+            .leases
+            .iter()
+            .find(|entry| entry.lease.run() == run)
+            .expect("the original lease still charges admission")
+            .lease
+            .grant
+            .threads
+    }
+}
+
+impl Drop for RefusedStop {
+    fn drop(&mut self) {
+        let store = self.store();
+        if let Ok(scan) = store.scan() {
+            for live in scan.leases {
+                if let Ok(Some(record)) = store.launch_record(live.lease.run()) {
+                    record.stop_verified_slice();
+                }
+            }
+        }
+    }
+}

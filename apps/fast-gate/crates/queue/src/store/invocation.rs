@@ -2,7 +2,7 @@
 
 use super::activation::{durable, encode, publish_new};
 use super::job_record::refused;
-use super::{Admission, JobLedger, boot_id, check_dir, identity, io, read_small};
+use super::{Admission, JobLedger, boot_id, check_dir, identity, identity_now, io, read_small};
 use crate::jobs::invocation::{Close, Invocation, Move, Phase};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
@@ -80,17 +80,24 @@ impl JobLedger {
     /// Return whether the invocation still permits this already authorized registration to run.
     pub(crate) fn stops_job(&self, invocation: &Registration) -> Result<bool> {
         let invocation = self.invocation(invocation)?;
-        if !self.coordinator_live(&invocation)? || !self.checkout_same(&invocation)? {
+        if invocation.phase() != &Phase::Open || !self.coordinator_live(&invocation)? {
             return Ok(true);
         }
-        Ok(invocation.phase() != &Phase::Open)
+        match Self::checkout_same(&invocation) {
+            Ok(same) => Ok(!same),
+            // An unreadable-at-deadline checkout cannot authorize another startup attempt.
+            // This is a stop decision only. The launcher still needs verified retirement.
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(true),
+            Err(e) => Err(io(&invocation.checkout, "read", &e)),
+        }
     }
 
     pub(super) fn open_job_ticket(&self, registration: &Registration) -> Result<bool> {
         let invocation = self.invocation(registration)?;
         Ok(invocation.phase() == &Phase::Open
             && self.coordinator_live(&invocation)?
-            && self.checkout_same(&invocation)?)
+            && Self::checkout_same(&invocation)
+                .map_err(|e| io(&invocation.checkout, "read", &e))?)
     }
 
     fn coordinator_live(&self, invocation: &Invocation) -> Result<bool> {
@@ -104,8 +111,18 @@ impl JobLedger {
         procs::running(pid, start).map_err(|why| refused(&invocation.registration.run, &why))
     }
 
-    fn checkout_same(&self, invocation: &Invocation) -> Result<bool> {
-        Ok(identity(&invocation.checkout)? == invocation.checkout_identity)
+    fn checkout_same(invocation: &Invocation) -> std::io::Result<bool> {
+        let path = invocation.checkout.clone();
+        let expected = invocation.checkout_identity;
+        #[cfg(test)]
+        let before_read = checkout_test::current();
+        crate::bounded_io::with_deadline(move || {
+            #[cfg(test)]
+            if let Some(before_read) = before_read {
+                return Ok(before_read(&path)? == expected);
+            }
+            Ok(identity_now(&path)? == expected)
+        })
     }
 
     fn check_coordinator(&self, mut invocation: Invocation) -> Result<Invocation> {
@@ -116,7 +133,7 @@ impl JobLedger {
                 "its coordinator is gone",
             ));
         }
-        if !self.checkout_same(&invocation)? {
+        if !Self::checkout_same(&invocation).map_err(|e| io(&invocation.checkout, "read", &e))? {
             self.close_record(
                 &mut invocation,
                 Close::Stop("its checkout changed identity".into()),
@@ -176,3 +193,24 @@ impl JobLedger {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) mod checkout_test {
+    use std::cell::RefCell;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    type Hook = Arc<dyn Fn(&Path) -> std::io::Result<(u64, u64)> + Send + Sync>;
+
+    thread_local! {
+        static BEFORE_READ: RefCell<Option<Hook>> = RefCell::new(None);
+    }
+
+    pub(crate) fn set(hook: impl Fn(&Path) -> std::io::Result<(u64, u64)> + Send + Sync + 'static) {
+        BEFORE_READ.set(Some(Arc::new(hook)));
+    }
+
+    pub(super) fn current() -> Option<Hook> {
+        BEFORE_READ.with(|hook| hook.borrow().clone())
+    }
+}

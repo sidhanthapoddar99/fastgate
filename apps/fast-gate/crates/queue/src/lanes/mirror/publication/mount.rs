@@ -15,6 +15,9 @@ mod startup;
 #[cfg(test)]
 mod tests;
 use removal::Removal;
+pub(super) use startup::Bind;
+#[cfg(test)]
+pub(super) use startup::after_mount;
 pub use startup::{MountIntent, PublicationStartupError};
 
 pub(super) struct Mount {
@@ -39,9 +42,9 @@ impl Mount {
     pub fn publish_claimed(
         source: ReadOnlySource,
         intent: &MountIntent,
-        bind_base: impl FnOnce(RootIdentity) -> io::Result<()>,
+        bind: impl FnMut(Bind) -> io::Result<()>,
     ) -> io::Result<Self> {
-        startup::publish_claimed(source, intent, bind_base, |_| Ok(()))
+        startup::publish_claimed(source, intent, bind, |_| Ok(()))
     }
 
     pub fn identity(&self) -> RootIdentity {
@@ -71,6 +74,17 @@ impl Mount {
 
     pub fn retire(&mut self) -> io::Result<()> {
         self.retire_with(Mountpoint::observe, helper::unmount)
+    }
+
+    #[cfg(test)]
+    pub(super) fn retire_after_observation(&mut self, check: impl FnOnce()) -> io::Result<()> {
+        let mut check = Some(check);
+        self.retire_with(Mountpoint::observe, |path| {
+            if let Some(check) = check.take() {
+                check();
+            }
+            helper::unmount(path)
+        })
     }
 
     fn retire_with(
@@ -120,6 +134,15 @@ impl Mountpoint {
         projection::publication_mount(&self.path, &self.base.parent, &self.label)
     }
 
+    fn observe_before(&self, end: std::time::Instant) -> io::Result<Option<u64>> {
+        let path = self.path.clone();
+        let label = self.label.clone();
+        let parent = self.base.parent.try_clone()?;
+        crate::bounded_io::read_before(crate::bounded_io::Deadline::Local(end), move || {
+            projection::publication_mount(&path, &parent, &label)
+        })
+    }
+
     fn open_bound(&self) -> io::Result<OwnedFd> {
         let relative = fs::openat2(
             &self.base.parent,
@@ -146,16 +169,24 @@ fn open_mount(path: &Path) -> io::Result<OwnedFd> {
 }
 
 pub(in crate::lanes) fn recover_mount(
+    _controller: &crate::lanes::journal::LockedRoot,
     intent: &crate::lanes::journal::Object,
-    label: &str,
 ) -> io::Result<()> {
+    use crate::lanes::journal::Kind;
+    let (label, pending) = match &intent.kind {
+        Kind::Mount { label } => (label, false),
+        Kind::MountPending { label } => (label, true),
+        Kind::Stage => return Err(Errno::STALE.into()),
+    };
     let path = intent.parent.join(&intent.name);
     let parent = intent.open_parent()?;
     let observed = projection::publication_mount(&path, &parent, label)?;
     let Some(active) = observed else {
         return Ok(());
     };
-    verify_detach_identity(intent.provider, active)?;
+    if !pending {
+        verify_detach_identity(intent.provider, active)?;
+    }
     let result = helper::unmount(&path);
     if projection::publication_mount(&path, &parent, label)?.is_some() {
         return Err(result.err().unwrap_or_else(|| Errno::BUSY.into()));
