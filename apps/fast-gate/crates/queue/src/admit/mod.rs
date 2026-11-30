@@ -253,6 +253,7 @@ impl Queue {
         // The run arrives now, under the lock, in the order every run arrives in.
         own.seq = self.store.next_seq(&admission)?;
         own.registered_tick = Some(model::boot_ms());
+        own.deadline_tick = waiting_for.job().map(Job::deadline_tick);
         own.asked_at_ms = now_ms();
         let (mut ticket, mut admission) = (Some(own), Some(admission));
         loop {
@@ -396,6 +397,7 @@ impl Queue {
             asked_at_ms: now_ms(),
             seq: 0,
             registered_tick: None,
+            deadline_tick: None,
             policy: Some(model::WaitingPolicy {
                 kept: budget.kept(),
                 edit_lane: self.limits.edit_lane,

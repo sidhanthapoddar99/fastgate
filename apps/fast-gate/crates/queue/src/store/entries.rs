@@ -143,9 +143,15 @@ impl Store {
                 lease,
             });
         }
+        let tick = crate::model::boot_ms();
         for (_, ticket, touched) in self.entries::<Ticket>("tickets", &mut scan)? {
+            // The owner can still hold its descriptor. An expired ticket has no claim on a
+            // future grant. Do not reclaim the file until its owner releases it.
+            if ticket.deadline_tick.is_some_and(|end| tick >= end) {
+                continue;
+            }
             let clock = if ticket.registered_tick.is_some() {
-                SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(crate::model::boot_ms())
+                SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(tick)
             } else {
                 SystemTime::now()
             };
@@ -405,6 +411,7 @@ mod tests {
                 asked_at_ms: 0,
                 seq: 0,
                 registered_tick: None,
+                deadline_tick: None,
                 policy: None,
                 parent: None,
                 needs: Vec::new(),

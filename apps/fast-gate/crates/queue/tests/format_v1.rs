@@ -63,6 +63,7 @@ fn lease() -> Lease {
             asked_at_ms: 1_000,
             seq: 0,
             registered_tick: None,
+            deadline_tick: None,
             policy: None,
             parent: None,
             needs: Vec::new(),

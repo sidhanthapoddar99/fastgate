@@ -113,6 +113,10 @@ impl Job {
         &self.phase
     }
 
+    pub(crate) fn deadline_tick(&self) -> u64 {
+        self.deadline_ms
+    }
+
     pub(crate) fn live(&self) -> bool {
         self.in_time(boot_ms())
     }

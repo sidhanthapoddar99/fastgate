@@ -93,3 +93,73 @@ fn only_the_waiting_job_gets_its_exact_physical_grant() {
     );
     assert!(queue.admit_job(request, &waiting, &mut |_| {}).is_err());
 }
+
+#[test]
+fn an_expired_job_cannot_reserve_a_lock_while_its_waiter_is_stalled() {
+    use fast_gate_queue::model::{LockMode, Registration};
+    use std::sync::mpsc::channel;
+
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("private queue");
+    let mut queue = helper::queue(dir.path());
+    queue.scopes = false;
+    let ledger = queue.store.activate_jobs().expect("activate job ledger");
+    queue.store = ledger.store().expect("verified v2 store");
+    let request = |id| {
+        let mut request = helper::request(id, "p", Class::Suite, 1);
+        request
+            .ask
+            .locks
+            .insert("output".into(), LockMode::Exclusive);
+        request
+    };
+    let held = queue
+        .admit(request("holder"), Wait::No, &mut |_| {})
+        .expect("hold the output lock");
+    let older = request("older");
+    let old_id = older.run.clone();
+    let invocation = Registration {
+        run: fast_gate_queue::RunId::new("invocation").expect("invocation ID"),
+        seq: 17,
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    ledger
+        .register_job(
+            old_id.clone(),
+            invocation.clone(),
+            "sealed-input".into(),
+            deadline,
+        )
+        .expect("register older job");
+    let ready = ledger.ready_job(&old_id, &invocation).expect("ready job");
+
+    let (waiting, observed_wait) = channel();
+    let (resume, stalled) = channel();
+    let other = queue.clone();
+    let peer = std::thread::spawn(move || {
+        other.admit_job(older, &ready, &mut |_| {
+            waiting.send(()).expect("waiting job published");
+            let _ = stalled.recv();
+        })
+    });
+    observed_wait
+        .recv_timeout(Duration::from_secs(5))
+        .expect("older waits");
+    assert_eq!(queue.store.state(&old_id).unwrap(), Some(RunState::Waiting));
+
+    while Instant::now() < deadline {
+        std::thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
+    }
+    held.release().expect("release the output lock");
+    assert_eq!(queue.store.state(&old_id).unwrap(), Some(RunState::Waiting));
+    let newcomer = queue
+        .admit(request("newer"), Wait::No, &mut |_| {})
+        .expect("a still-locked but expired ticket cannot reserve the output");
+    newcomer.release().expect("release the new grant");
+    resume.send(()).expect("resume the older waiter");
+    let fault = peer
+        .join()
+        .expect("older waiter")
+        .expect_err("deadline expired");
+    assert!(fault.cause.contains("deadline expired"), "{fault}");
+}
