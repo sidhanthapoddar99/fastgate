@@ -169,7 +169,7 @@ fn a_run_inside_a_lease_takes_no_second_share() {
         "queue", "exec", "--edit", "--run", "outer", "--memory", "8MiB", "--", bin, "queue",
         "exec", "--json", "--run", "inner", "--memory", "8MiB", "--", "true",
     ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(code(&out), 0, "{}\n{}", stderr(&out), stdout(&out));
     let inner: Value = serde_json::Deserializer::from_slice(&out.stdout)
         .into_iter()
         .next()
