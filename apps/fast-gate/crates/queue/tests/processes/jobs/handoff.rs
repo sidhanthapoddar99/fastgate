@@ -59,17 +59,30 @@ fn the_live_launcher_checks_the_input_and_consumes_one_handoff() {
         job.launch("view", &argv, |_| panic!("replayed handoff"))
             .is_err()
     );
+    let launch = queue.store.launch_record(&run).unwrap().unwrap();
+    let ack = queue.store.root().join("launch").join(launch.ack.unwrap());
     let retired = job.retire(*started).expect("exact worker retirement");
     assert!(matches!(retired.finished().ended, Ended::Exited(exit) if exit.success()));
     assert!(dir.path().join("ran").is_file());
-    assert_eq!(queue.store.state(&run).unwrap(), Some(RunState::Running));
-    assert!(ledger.job(&run, &invocation).unwrap().result().is_none());
-    assert!(ledger.drain_invocation(&invocation).is_err());
+    assert_eq!(
+        (
+            ack.is_file(),
+            queue.store.state(&run).unwrap(),
+            ledger.job(&run, &invocation).unwrap().result().cloned(),
+            ledger.drain_invocation(&invocation).is_err(),
+        ),
+        (true, Some(RunState::Running), None, true),
+        "the receipt and lease stay with the unsettled job",
+    );
 
     let completed = retired
         .finish(Verdict::Pass)
         .expect("publish judged result");
     assert_eq!(completed.result(), Some(&Verdict::Pass));
+    assert!(
+        !ack.exists(),
+        "a durable verdict releases the launch evidence"
+    );
     assert_eq!(ledger.job(&run, &invocation).unwrap(), completed);
     assert!(queue.store.state(&run).unwrap().is_none());
     ledger.drain_invocation(&invocation).unwrap();

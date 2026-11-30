@@ -10,6 +10,8 @@ use fast_gate_diag::Result;
 use fast_gate_home::atomic;
 use std::path::{Path, PathBuf};
 
+mod recovery;
+
 impl JobLedger {
     /// Register the current coordinator and pin its checkout before creating jobs.
     pub fn register_invocation(&self, run: RunId, checkout: &Path) -> Result<Registration> {
@@ -59,20 +61,7 @@ impl JobLedger {
     pub fn drain_invocation(&self, registration: &Registration) -> Result<()> {
         let a = self.admission()?;
         let mut invocation = self.invocation(registration)?;
-        let store = self.store()?;
-        for id in invocation.jobs() {
-            let job = self.read_job(&a, id, registration)?;
-            if job.result().is_none() || store.state(id)?.is_some() {
-                return Err(refused(
-                    id,
-                    "its invocation still owns live or unsettled work",
-                ));
-            }
-        }
-        if invocation.advance(Move::Drained) {
-            self.write_invocation(&invocation)?;
-        }
-        Ok(())
+        self.drain_record(&a, &mut invocation)
     }
 
     pub(super) fn require_open(
@@ -153,6 +142,14 @@ impl JobLedger {
     }
 
     fn invocation(&self, registration: &Registration) -> Result<Invocation> {
+        let record = self.stored_invocation(registration)?;
+        if record.boot != boot_id()? {
+            return Err(refused(&registration.run, "its invocation boot changed"));
+        }
+        Ok(record)
+    }
+
+    fn stored_invocation(&self, registration: &Registration) -> Result<Invocation> {
         let path = self.invocation_path(&registration.run);
         let Some(bytes) = read_small(&path)? else {
             return Err(refused(
@@ -162,10 +159,10 @@ impl JobLedger {
         };
         let record: Invocation =
             serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
-        if record.registration != *registration || record.boot != boot_id()? {
+        if record.registration != *registration {
             return Err(refused(
                 &registration.run,
-                "its invocation registration or boot changed",
+                "its invocation registration changed",
             ));
         }
         Ok(record)

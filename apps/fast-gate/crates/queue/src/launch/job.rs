@@ -7,7 +7,7 @@ use crate::model::Registration;
 use crate::scope::Slice;
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 impl AdmittedJob {
@@ -48,7 +48,7 @@ impl AdmittedJob {
     }
 
     pub fn retire(self, launcher: Started) -> Result<RetiredJob> {
-        self.retire_with(launcher, Started::wait)
+        self.retire_with(launcher, |launcher| launcher.wait_job(None, |_| {}))
     }
 
     pub fn retire_observed(
@@ -58,7 +58,7 @@ impl AdmittedJob {
         observe: impl FnMut(&Path),
     ) -> Result<RetiredJob> {
         self.retire_with(launcher, |launcher| {
-            launcher.wait_observed(interrupt, observe)
+            launcher.wait_job(Some(interrupt), observe)
         })
     }
 
@@ -81,11 +81,13 @@ impl AdmittedJob {
             )
             .into());
         }
-        let receipt = ack_name(&launcher.ack).to_owned();
+        let receipt = launcher.ack.clone();
+        let group = launcher.slice.is_none();
         let finished = wait(launcher)?;
         Ok(RetiredJob {
             job: self,
             receipt,
+            group,
             finished,
         })
     }
@@ -96,7 +98,8 @@ impl AdmittedJob {
 #[must_use = "the job still needs a recorded outcome"]
 pub struct RetiredJob {
     job: AdmittedJob,
-    receipt: String,
+    receipt: PathBuf,
+    group: bool,
     finished: Finished,
 }
 
@@ -110,10 +113,11 @@ impl RetiredJob {
         let registration = self.job.grant().registration;
         let result = self.job.0.store.record_job_retirement(
             &registration,
-            &self.receipt,
+            ack_name(&self.receipt),
             &self.finished,
             verdict,
         )?;
+        super::wait::remove_receipt(&self.receipt, self.group);
         self.job.release_after(result)
     }
 }

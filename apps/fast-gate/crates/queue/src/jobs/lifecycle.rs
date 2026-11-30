@@ -22,9 +22,9 @@ pub struct Job {
 pub enum Phase {
     Blocked,
     Waiting,
+    Publishing(OwnedGrant),
     Admitted { lease: OwnedGrant, handoff: Handoff },
     Running(OwnedGrant),
-    Ending { lease: OwnedGrant, report: Verdict },
     Done(Verdict),
 }
 
@@ -70,15 +70,21 @@ impl AdmittedJob {
 /// verifying the result and that the whole owned tree is gone.
 pub enum Move<'a> {
     Ready,
-    Grant(OwnedGrant),
+    PrepareGrant(OwnedGrant),
+    Grant(&'a OwnedGrant),
     Reserve(&'a Registration, &'a str, &'a str),
     Authorize(&'a Registration, &'a str),
     Started(&'a Registration, &'a str),
-    Report(&'a Registration, Verdict),
     Close(String),
-    Retired(&'a Registration, &'a Finished),
+    Recover(&'a Registration, Recovery),
     Complete(&'a Registration, Verdict, &'a Finished),
     NoLaunch(&'a Registration, String),
+}
+
+/// Recovery never judges a lost worker report. Its caller proves the exact lease and tree.
+pub enum Recovery {
+    NeverLaunched,
+    Retired,
 }
 
 impl Job {
@@ -121,10 +127,15 @@ impl Job {
 
     pub(crate) fn owned_grant(&self) -> Option<&OwnedGrant> {
         match &self.phase {
-            Phase::Admitted { lease, .. } | Phase::Running(lease) | Phase::Ending { lease, .. } => {
-                Some(lease)
-            }
-            Phase::Blocked | Phase::Waiting | Phase::Done(_) => None,
+            Phase::Admitted { lease, .. } | Phase::Running(lease) => Some(lease),
+            Phase::Blocked | Phase::Waiting | Phase::Publishing(_) | Phase::Done(_) => None,
+        }
+    }
+
+    pub(crate) fn publishing_or_granted(&self) -> Option<&OwnedGrant> {
+        match &self.phase {
+            Phase::Publishing(lease) => Some(lease),
+            _ => self.owned_grant(),
         }
     }
 
@@ -154,15 +165,15 @@ impl Job {
             Move::Ready if self.in_time(now_ms) && self.phase == Phase::Blocked => {
                 Some(Phase::Waiting)
             }
+            Move::PrepareGrant(lease) => self.prepare_grant(lease, now_ms),
             Move::Grant(lease) => self.accept_grant(lease, now_ms),
             Move::Reserve(registration, input, receipt) => {
                 self.reserve(registration, input, receipt, now_ms)
             }
             Move::Authorize(registration, receipt) => self.authorize(registration, receipt, now_ms),
             Move::Started(registration, receipt) => self.started(registration, receipt),
-            Move::Report(registration, report) => self.report(registration, report),
             Move::Close(reason) => self.close(reason),
-            Move::Retired(registration, proof) => self.retired(registration, proof),
+            Move::Recover(registration, proof) => self.recover(registration, proof),
             Move::Complete(registration, report, proof) => {
                 self.complete(registration, &report, proof)
             }
@@ -180,15 +191,22 @@ impl Job {
         now_ms < self.deadline_ms
     }
 
-    fn accept_grant(&self, lease: OwnedGrant, now_ms: u64) -> Option<Phase> {
+    fn prepare_grant(&self, lease: OwnedGrant, now_ms: u64) -> Option<Phase> {
         (self.phase == Phase::Waiting
             && self.in_time(now_ms)
             && lease.registration.run == self.id
             && lease.registration.seq != 0)
-            .then_some(Phase::Admitted {
-                lease,
-                handoff: Handoff::Pending,
-            })
+            .then_some(Phase::Publishing(lease))
+    }
+
+    fn accept_grant(&self, lease: &OwnedGrant, now_ms: u64) -> Option<Phase> {
+        let Phase::Publishing(prepared) = &self.phase else {
+            return None;
+        };
+        (prepared == lease && self.in_time(now_ms)).then(|| Phase::Admitted {
+            lease: lease.clone(),
+            handoff: Handoff::Pending,
+        })
     }
 
     fn reserve(
@@ -241,34 +259,36 @@ impl Job {
             .then(|| Phase::Running(lease.clone()))
     }
 
-    fn report(&self, registration: &Registration, report: Verdict) -> Option<Phase> {
-        let Phase::Running(lease) = &self.phase else {
-            return None;
-        };
-        (lease.registration == *registration).then(|| Phase::Ending {
-            lease: lease.clone(),
-            report,
-        })
-    }
-
     fn close(&self, reason: String) -> Option<Phase> {
-        match &self.phase {
-            Phase::Blocked | Phase::Waiting => Some(Phase::Done(Verdict::NotRun(reason))),
-            Phase::Admitted { lease, .. } | Phase::Running(lease) | Phase::Ending { lease, .. } => {
-                Some(Phase::Ending {
-                    lease: lease.clone(),
-                    report: Verdict::Unjudged(reason),
-                })
-            }
-            Phase::Done(_) => None,
-        }
+        matches!(self.phase, Phase::Blocked | Phase::Waiting)
+            .then_some(Phase::Done(Verdict::NotRun(reason)))
     }
 
-    fn retired(&self, registration: &Registration, proof: &Finished) -> Option<Phase> {
-        let Phase::Ending { lease, report } = &self.phase else {
+    fn recover(&self, registration: &Registration, proof: Recovery) -> Option<Phase> {
+        let lease = self.publishing_or_granted()?;
+        if lease.registration != *registration {
             return None;
-        };
-        (lease.registration == *registration).then(|| Phase::Done(judge(report, proof)))
+        }
+        match proof {
+            Recovery::NeverLaunched
+                if matches!(
+                    self.phase,
+                    Phase::Publishing(_)
+                        | Phase::Admitted {
+                            handoff: Handoff::Pending,
+                            ..
+                        }
+                ) =>
+            {
+                Some(Phase::Done(Verdict::NotRun(
+                    "the grant never launched".into(),
+                )))
+            }
+            Recovery::NeverLaunched => None,
+            Recovery::Retired => Some(Phase::Done(Verdict::Unjudged(
+                "the tree retired before its coordinator recorded a verdict".into(),
+            ))),
+        }
     }
 
     fn no_launch(&self, registration: &Registration, why: String) -> Option<Phase> {
@@ -293,7 +313,6 @@ impl Job {
             return None;
         }
         Some(match &self.phase {
-            Phase::Ending { report, .. } => Phase::Done(judge(report, proof)),
             Phase::Running(_) => Phase::Done(judge(report, proof)),
             _ => Phase::Done(judge(
                 &Verdict::Unjudged("the job has no verified exec receipt".into()),

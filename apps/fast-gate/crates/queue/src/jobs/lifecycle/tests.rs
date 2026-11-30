@@ -45,7 +45,8 @@ fn running() -> (Job, Registration) {
     let (mut job, lease) = fixture();
     let registration = lease.registration.clone();
     assert!(job.advance(Move::Ready, 1));
-    assert!(job.advance(Move::Grant(lease), 2));
+    assert!(job.advance(Move::PrepareGrant(lease.clone()), 2));
+    assert!(job.advance(Move::Grant(&lease), 2));
     assert!(job.advance(Move::Reserve(&registration, "view", "receipt"), 3));
     assert!(job.advance(Move::Authorize(&registration, "receipt"), 4));
     assert!(job.advance(Move::Started(&registration, "receipt"), 5));
@@ -59,35 +60,50 @@ fn grant_requires_the_ready_job_and_its_live_deadline() {
         registration: registration("other", 3),
         ..lease.clone()
     };
-    assert!(!job.advance(Move::Grant(lease.clone()), 2));
+    assert!(!job.advance(Move::PrepareGrant(lease.clone()), 2));
     assert!(!job.advance(Move::Ready, 20));
     assert!(job.advance(Move::Ready, 3));
-    assert!(!job.advance(Move::Grant(other_name), 4));
-    assert!(!job.advance(Move::Grant(lease.clone()), 20));
-    assert!(job.advance(Move::Grant(lease), 5));
+    assert!(!job.advance(Move::PrepareGrant(other_name.clone()), 4));
+    assert!(!job.advance(Move::PrepareGrant(lease.clone()), 20));
+    assert!(!job.advance(Move::Grant(&lease), 4));
+    assert!(job.advance(Move::PrepareGrant(lease.clone()), 5));
+    assert!(!job.advance(Move::Grant(&other_name), 6));
+    assert!(!job.advance(Move::Grant(&lease), 20));
+    assert!(job.advance(Move::Grant(&lease), 6));
+}
+
+fn granted() -> (Job, Registration) {
+    let (mut job, lease) = fixture();
+    assert!(job.advance(Move::Ready, 3));
+    assert!(job.advance(Move::PrepareGrant(lease.clone()), 4));
+    assert!(job.advance(Move::Grant(&lease), 5));
+    (job, lease.registration)
+}
+
+#[test]
+fn a_grant_reserves_the_exact_input_and_receipt_once() {
+    let (mut job, grant) = granted();
+    assert!(!job.advance(Move::Started(&grant, "receipt"), 6));
+    assert!(!job.advance(
+        Move::Reserve(&registration("leaf", 4), "view", "receipt"),
+        7
+    ));
+    assert!(!job.advance(Move::Reserve(&grant, "other-view", "receipt"), 7));
+    assert!(!job.advance(Move::Reserve(&grant, "view", "receipt"), 20));
+    assert!(job.advance(Move::Reserve(&grant, "view", "receipt"), 8));
+    assert!(!job.advance(Move::Reserve(&grant, "view", "other"), 9));
 }
 
 #[test]
 fn the_reserved_grant_opens_only_its_matching_gate_once() {
-    let (mut job, lease) = fixture();
-    let other_lease = registration("leaf", 4);
-    assert!(job.advance(Move::Ready, 3));
-    assert!(job.advance(Move::Grant(lease.clone()), 5));
-    assert!(!job.advance(Move::Started(&lease.registration, "receipt"), 6));
-    assert!(!job.advance(Move::Reserve(&other_lease, "view", "receipt"), 7));
-    assert!(!job.advance(
-        Move::Reserve(&lease.registration, "other-view", "receipt"),
-        7
-    ));
-    assert!(!job.advance(Move::Reserve(&lease.registration, "view", "receipt"), 20));
-    assert!(job.advance(Move::Reserve(&lease.registration, "view", "receipt"), 8));
-    assert!(!job.advance(Move::Reserve(&lease.registration, "view", "other"), 9));
-    assert!(!job.advance(Move::Authorize(&lease.registration, "other"), 9));
-    assert!(!job.advance(Move::Authorize(&lease.registration, "receipt"), 20));
-    assert!(job.advance(Move::Authorize(&lease.registration, "receipt"), 10));
-    assert!(!job.advance(Move::Authorize(&lease.registration, "receipt"), 11));
-    assert!(!job.advance(Move::Started(&lease.registration, "other"), 12));
-    assert!(job.advance(Move::Started(&lease.registration, "receipt"), 12));
+    let (mut job, grant) = granted();
+    assert!(job.advance(Move::Reserve(&grant, "view", "receipt"), 8));
+    assert!(!job.advance(Move::Authorize(&grant, "other"), 9));
+    assert!(!job.advance(Move::Authorize(&grant, "receipt"), 20));
+    assert!(job.advance(Move::Authorize(&grant, "receipt"), 10));
+    assert!(!job.advance(Move::Authorize(&grant, "receipt"), 11));
+    assert!(!job.advance(Move::Started(&grant, "other"), 12));
+    assert!(job.advance(Move::Started(&grant, "receipt"), 12));
 }
 
 #[test]
@@ -98,29 +114,30 @@ fn a_report_pass_is_provisional_until_its_exact_lease_retires() {
         seq: registration.seq + 1,
         ..registration.clone()
     };
-    assert!(!job.advance(Move::Retired(&registration, &success), 18));
-    assert!(!job.advance(Move::Report(&replacement, Verdict::Pass), 18));
-    assert!(job.advance(Move::Report(&registration, Verdict::Pass), 18));
     assert!(job.result().is_none());
-    assert!(!job.advance(Move::Retired(&replacement, &success), 20));
-    assert!(job.advance(Move::Retired(&registration, &success), 21));
+    assert!(!job.advance(Move::Complete(&replacement, Verdict::Pass, &success), 20));
+    assert!(job.advance(Move::Complete(&registration, Verdict::Pass, &success), 21));
     assert_eq!(job.result(), Some(&Verdict::Pass));
-    assert!(!job.advance(Move::Retired(&registration, &success), 22));
+    assert!(!job.advance(Move::Complete(&registration, Verdict::Pass, &success), 22));
 }
 
 #[test]
-fn closing_an_admitted_job_fences_the_gate_and_keeps_the_grant_until_retired() {
+fn recovery_of_a_lost_grant_requires_the_exact_registration() {
     let (mut job, lease) = fixture();
     let registration = lease.registration.clone();
     assert!(job.advance(Move::Ready, 1));
-    assert!(job.advance(Move::Grant(lease.clone()), 2));
-    assert!(job.advance(Move::Close("cancelled".into()), 3));
-    assert!(matches!(job.phase(), Phase::Ending { lease: held, .. } if held == &lease));
-    assert!(!job.advance(Move::Authorize(&registration, "receipt"), 4));
-    assert!(!job.advance(Move::Started(&registration, "receipt"), 4));
-    let proof = finished(Ended::Cancelled(None), 0);
-    assert!(job.advance(Move::Retired(&registration, &proof), 5));
-    assert_eq!(job.result(), Some(&Verdict::NotRun("cancelled".into())));
+    assert!(job.advance(Move::PrepareGrant(lease), 2));
+    assert!(!job.advance(Move::Close("cancelled".into()), 3));
+    assert!(job.result().is_none());
+    assert!(!job.advance(
+        Move::Recover(&self::registration("leaf", 4), Recovery::NeverLaunched),
+        3
+    ));
+    assert!(job.advance(Move::Recover(&registration, Recovery::NeverLaunched), 4));
+    assert_eq!(
+        job.result(),
+        Some(&Verdict::NotRun("the grant never launched".into()))
+    );
 }
 
 #[test]
@@ -132,7 +149,7 @@ fn closing_before_the_grant_is_terminal_without_a_worker() {
         }
         assert!(job.advance(Move::Close("deadline elapsed".into()), 20));
         assert!(matches!(job.result(), Some(Verdict::NotRun(_))));
-        assert!(!job.advance(Move::Grant(lease), 21));
+        assert!(!job.advance(Move::PrepareGrant(lease), 21));
     }
 }
 
@@ -145,8 +162,7 @@ fn a_stopped_or_unclean_worker_never_certifies_a_pass() {
     ];
     for ended in cases {
         let (mut job, registration) = running();
-        assert!(job.advance(Move::Report(&registration, Verdict::Pass), 18));
-        assert!(job.advance(Move::Retired(&registration, &ended), 22));
+        assert!(job.advance(Move::Complete(&registration, Verdict::Pass, &ended), 22));
         assert!(matches!(job.result(), Some(Verdict::Unjudged(_))));
     }
 }
@@ -155,20 +171,14 @@ fn a_stopped_or_unclean_worker_never_certifies_a_pass() {
 fn a_failed_verdict_survives_a_verified_nonzero_exit() {
     let (mut job, registration) = running();
     let failure = finished(Ended::Exited(std::process::ExitStatus::from_raw(1 << 8)), 0);
-    assert!(job.advance(Move::Report(&registration, Verdict::Fail), 18));
-    assert!(job.advance(Move::Retired(&registration, &failure), 21));
+    assert!(job.advance(Move::Complete(&registration, Verdict::Fail, &failure), 21));
     assert_eq!(job.result(), Some(&Verdict::Fail));
 }
 
 #[test]
-fn close_supersedes_a_passing_report_before_retirement() {
+fn lost_retirement_cannot_reconstruct_a_pass_or_a_non_start() {
     let (mut job, registration) = running();
-    assert!(job.advance(Move::Report(&registration, Verdict::Pass), 5));
-    assert!(job.advance(Move::Close("invocation closed".into()), 6));
-    let success = finished(Ended::Exited(std::process::ExitStatus::from_raw(0)), 0);
-    assert!(job.advance(Move::Retired(&registration, &success), 7));
-    assert_eq!(
-        job.result(),
-        Some(&Verdict::Unjudged("invocation closed".into()))
-    );
+    assert!(!job.advance(Move::Recover(&registration, Recovery::NeverLaunched), 6));
+    assert!(job.advance(Move::Recover(&registration, Recovery::Retired), 7));
+    assert!(matches!(job.result(), Some(Verdict::Unjudged(_))));
 }

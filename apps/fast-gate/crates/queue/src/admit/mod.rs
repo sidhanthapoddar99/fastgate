@@ -571,6 +571,9 @@ impl Queue {
             },
             kept: ticket_kept,
         };
+        let pending = job
+            .map(|job| self.store.prepare_job_grant(admission, job, &record))
+            .transpose()?;
         let held = if let Some(parent) = &record.ticket.parent {
             let mut launch = self.store.registered_launch(parent)?;
             launch.registered = Some(record.ticket.seq);
@@ -583,8 +586,8 @@ impl Queue {
         if !record.ticket.ask.claims_only() {
             self.store.serve(admission, &record.ticket.who.project)?;
         }
-        if let Some(job) = job
-            && let Err(d) = self.store.record_job_grant(admission, job, &record)
+        if let Some((job, pending)) = job.zip(pending.as_ref())
+            && let Err(d) = self.store.publish_job_grant(admission, job, pending)
         {
             let _ = held.release();
             return Err(d);

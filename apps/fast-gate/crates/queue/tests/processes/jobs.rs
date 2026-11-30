@@ -167,6 +167,18 @@ fn an_expired_job_cannot_reserve_a_lock_while_its_waiter_is_stalled() {
         .expect("older waiter")
         .expect_err("deadline expired");
     assert!(fault.cause.contains("deadline expired"), "{fault}");
+    ledger
+        .close_invocation(
+            &invocation,
+            fast_gate_queue::jobs::invocation::Close::Stop(fault.cause),
+        )
+        .unwrap();
+    let fresh = queue.store.activate_jobs().unwrap();
+    fresh.drain_invocation(&invocation).unwrap();
+    assert!(matches!(
+        fresh.job(&old_id, &invocation).unwrap().result(),
+        Some(fast_gate_queue::jobs::lifecycle::Verdict::NotRun(_))
+    ));
 }
 
 #[test]

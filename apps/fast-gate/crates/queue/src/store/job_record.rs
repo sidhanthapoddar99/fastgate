@@ -1,9 +1,9 @@
 //! Every job transition reads and writes its record under the verified v2 admission lock.
 
 use super::activation::{durable, encode, publish_new};
-use super::{Admission, JobLedger, LaunchRecord, Stage, Store, StoreKind};
+use super::{Admission, JobLedger, LaunchRecord, Liveness, Stage, Store, StoreKind};
 use super::{boot_id, io, read_small};
-use crate::jobs::lifecycle::{Handoff, Job, Move, OwnedGrant, Phase, Verdict};
+use crate::jobs::lifecycle::{Handoff, Job, Move, OwnedGrant, Phase, Recovery, Verdict};
 use crate::model::{self, Registration, RunId, boot_ms};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use fast_gate_home::atomic;
@@ -65,14 +65,19 @@ impl JobLedger {
         invocation: &Registration,
         event: Move<'_>,
     ) -> Result<Job> {
-        let mut job = self.read_job(a, id, invocation)?;
+        let job = self.read_job(a, id, invocation)?;
+        self.move_record(a, job, event)
+    }
+
+    pub(super) fn move_record(&self, _: &Admission, mut job: Job, event: Move<'_>) -> Result<Job> {
+        let id = job.id().clone();
         if !job.advance(event, boot_ms()) {
             return Err(refused(
-                id,
+                &id,
                 "the phase, registration or deadline refused the transition",
             ));
         }
-        let path = self.job_path(id);
+        let path = self.job_path(&id);
         let bytes = encode(&path, &job)?;
         durable(&path, atomic::write(&path, &bytes)?)?;
         Ok(job)
@@ -99,22 +104,28 @@ impl JobLedger {
         Ok(job)
     }
 
-    fn read_job_record(&self, id: &RunId) -> Result<Option<Job>> {
+    pub(super) fn read_job_record(&self, id: &RunId) -> Result<Option<Job>> {
+        let job = self.stored_job(id)?;
+        let boot = boot_id()?;
+        if job.as_ref().is_some_and(|job| !job.on_boot(boot)) {
+            return Err(refused(id, "its job record belongs to a previous boot"));
+        }
+        Ok(job)
+    }
+
+    pub(super) fn stored_job(&self, id: &RunId) -> Result<Option<Job>> {
         let path = self.job_path(id);
         let Some(bytes) = read_small(&path)? else {
             return Ok(None);
         };
         let job: Job = serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
-        if job.id() != id || !job.on_boot(boot_id()?) {
-            return Err(refused(
-                id,
-                "its job ID changed or it belongs to a previous boot",
-            ));
+        if job.id() != id {
+            return Err(refused(id, "its job ID changed"));
         }
         Ok(Some(job))
     }
 
-    fn job_path(&self, id: &RunId) -> PathBuf {
+    pub(super) fn job_path(&self, id: &RunId) -> PathBuf {
         self.root().join(format!("job-{id}.json"))
     }
 }
@@ -360,10 +371,7 @@ impl Store {
             return Err(refused(&registration.run, "its job record disappeared"));
         };
         let record = self.registered_launch(registration)?;
-        let mut empty = LaunchRecord::admitted();
-        empty.boot_id = Some(boot_id()?.into());
-        empty.registered = Some(registration.seq);
-        if record != empty {
+        if !pristine_launch(&record, registration) {
             return Err(refused(job.id(), "a launch may already own this grant"));
         }
         ledger.advance_job(
@@ -402,27 +410,103 @@ impl Store {
     }
 
     /// Bind the exact registration and resolved grant while admission still owns the lease.
-    pub(crate) fn record_job_grant(
+    pub(crate) fn prepare_job_grant(
         &self,
         a: &Admission,
         job: &Job,
         lease: &model::Lease,
-    ) -> Result<()> {
+    ) -> Result<OwnedGrant> {
         let ledger = self
             .jobs()
             .ok_or_else(|| refused(lease.run(), "the job ledger is not active"))?;
         ledger.require_open(a, job.invocation())?;
+        let grant = OwnedGrant {
+            registration: lease.ticket.registration(),
+            grant: lease.grant,
+        };
         ledger.advance_job(
             a,
-            lease.run(),
+            job.id(),
             job.invocation(),
-            Move::Grant(OwnedGrant {
-                registration: lease.ticket.registration(),
-                grant: lease.grant,
-            }),
+            Move::PrepareGrant(grant.clone()),
         )?;
+        Ok(grant)
+    }
+
+    /// Authorize only the exact grant whose physical lease is now under lock.
+    pub(crate) fn publish_job_grant(
+        &self,
+        a: &Admission,
+        job: &Job,
+        grant: &OwnedGrant,
+    ) -> Result<()> {
+        let ledger = self
+            .jobs()
+            .ok_or_else(|| refused(job.id(), "the job ledger is not active"))?;
+        ledger.require_open(a, job.invocation())?;
+        self.registered_launch(&grant.registration)?;
+        ledger.advance_job(a, job.id(), job.invocation(), Move::Grant(grant))?;
         Ok(())
     }
+
+    /// Settle the exact lost job before removing any of its physical ownership evidence.
+    pub(super) fn recover_dead_job_lease(
+        &self,
+        a: &Admission,
+        path: &Path,
+        run: &RunId,
+    ) -> Result<()> {
+        let Some(ledger) = self.jobs() else {
+            return Ok(());
+        };
+        let Some(job) = ledger.stored_job(run)? else {
+            return Ok(());
+        };
+        if job.result().is_some() {
+            return Ok(());
+        }
+        let matching = self
+            .read_lease(path)?
+            .zip(job.publishing_or_granted())
+            .filter(|(actual, expected)| {
+                actual.ticket.registration() == expected.registration
+                    && actual.grant == expected.grant
+            });
+        let Some((_, grant)) = matching else {
+            return Err(refused(
+                run,
+                "its dead lease does not match the recorded grant",
+            ));
+        };
+        let registration = grant.registration.clone();
+        let record = self
+            .launch_record(run)?
+            .filter(|record| {
+                record.registered == Some(registration.seq)
+                    && record
+                        .boot_id
+                        .as_deref()
+                        .is_some_and(|boot| job.on_boot(boot))
+            })
+            .ok_or_else(|| refused(run, "its launch record does not match the recorded grant"))?;
+        if !matches!(self.lease_liveness(path), Liveness::Dead) {
+            return Err(refused(run, "its tree has no verified retirement"));
+        }
+        let proof = if pristine_launch(&record, &registration) {
+            Recovery::NeverLaunched
+        } else {
+            Recovery::Retired
+        };
+        ledger.move_record(a, job, Move::Recover(&registration, proof))?;
+        Ok(())
+    }
+}
+
+pub(super) fn pristine_launch(record: &LaunchRecord, registration: &Registration) -> bool {
+    let mut empty = LaunchRecord::admitted();
+    empty.boot_id.clone_from(&record.boot_id);
+    empty.registered = Some(registration.seq);
+    record.boot_id.is_some() && *record == empty
 }
 
 pub(super) fn refused(id: &RunId, why: &str) -> Box<Diagnostic> {
