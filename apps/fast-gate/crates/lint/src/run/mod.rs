@@ -2,8 +2,10 @@
 
 mod by_file;
 mod invoke;
+mod launch;
 mod mypy;
 mod report_budget;
+mod tsc;
 mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
@@ -45,10 +47,12 @@ pub struct Control<'a> {
     pub report_budget: Option<&'a ReportBudget>,
     /// The invoking command's pre-launch evidence, held through publication.
     pub publication_baseline: Option<&'a CommandBaseline>,
+    /// Native-only files discovered after the command baseline, held through publication.
+    pub receipts: Option<&'a inputs::receipt::FileReceipts>,
 }
 
 /// Both identities and per-unit membership must agree through command publication.
-#[derive(serde::Serialize)]
+#[derive(PartialEq, Eq, serde::Serialize)]
 pub struct CommandBaseline {
     pub identities: Snapshot,
     pub units: BTreeMap<String, BTreeSet<String>>,
@@ -143,17 +147,29 @@ fn checked(
     let watched = Watch::start(unit, ctx, &paths)?;
     let scope = watched.scope(unit.tool, scope);
     let mut result = result.clone();
-    let measured = match invoke::version(unit, ctx) {
-        Err(d) => Err(d),
-        Ok(version) => {
-            result.version = Some(version);
-            if unit.tool.formats() {
-                by_file::run(unit, ctx, &argv, &paths, scope, &result)
-            } else {
-                whole::run(unit, ctx, &argv, &paths, &watched, scope, &result)
+    let launch = launch::Inputs::take(unit, ctx)?;
+    let measured = {
+        let check = launch::guard(&launch, unit, ctx, &watched);
+        let guarded = Ctx {
+            control: Control {
+                before_child: Some(&check),
+                ..ctx.control
+            },
+            ..*ctx
+        };
+        match invoke::version(unit, &guarded) {
+            Err(d) => Err(d),
+            Ok(version) => {
+                result.version = Some(version);
+                if unit.tool.formats() {
+                    by_file::run(unit, &guarded, &argv, &paths, scope, &result)
+                } else {
+                    whole::run(unit, &guarded, &argv, &paths, &watched, scope, &result)
+                }
             }
         }
     };
+    let measured = launch.finish(unit, ctx).and(measured);
     let checked = match measured {
         Ok(evidence) => evidence.map(crate::result::Evidence::finish),
         Err(d) => Some(result.clone().not_run(*d)),
@@ -195,6 +211,7 @@ struct Watch {
     namespaces: mypy::Namespaces,
     candidates: BTreeMap<String, Candidate>,
     configs: BTreeSet<String>,
+    typescript_project: BTreeSet<String>,
 }
 
 enum Candidate {
@@ -245,33 +262,76 @@ impl Watch {
                 ),
             ));
         }
-        if unit.tool == Tool::Mypy {
-            inputs::writes::check_mypy(ctx.root, &configs)
-                .map_err(|why| invoke::error(&code::BAD_UNIT, format!("{}: {why}", unit.name)))?;
-        }
+        let mypy_paths = if unit.tool == Tool::Mypy {
+            use inputs::writes::MypyFault;
+            inputs::writes::check_mypy(ctx.root, &unit.cwd(ctx.root), &configs).map_err(
+                |fault| match fault {
+                    MypyFault::Report(why) => {
+                        invoke::error(&code::BAD_UNIT, format!("{}: {why}", unit.name))
+                    }
+                    MypyFault::Unverified(why) => invoke::unreadable(unit, &why),
+                },
+            )?
+        } else {
+            BTreeSet::new()
+        };
         if candidates.iter().any(|path| !before.has_file(path)) {
             return Err(invoke::unreadable(
                 unit,
                 "a native candidate went missing before launch",
             ));
         }
+        let namespaces = if unit.tool == Tool::Mypy {
+            mypy::Namespaces::take(ctx.root, ctx.project_files.iter().chain(&candidates)).map_err(
+                |_| invoke::unreadable(unit, "a namespace directory could not be inspected"),
+            )?
+        } else {
+            mypy::Namespaces::default()
+        };
         let candidates = candidates
             .into_iter()
             .map(|name| (name, Candidate::Before))
             .collect();
-        let namespaces = if unit.tool == Tool::Mypy {
-            mypy::Namespaces::take(ctx.root, ctx.project_files).map_err(|_| {
-                invoke::unreadable(unit, "a namespace directory could not be inspected")
-            })?
+        let typescript_project = if unit.tool == Tool::Tsc {
+            inputs::configs::typescript_project(unit, ctx.root, &before)
+                .map_err(|why| invoke::unreadable(unit, &why))?
         } else {
-            mypy::Namespaces::default()
+            BTreeSet::new()
         };
+        if let Some(receipts) = ctx.control.receipts {
+            let mut roots = inputs::Roots::default();
+            for path in mypy_paths {
+                roots.import_path(path).map_err(|_| {
+                    invoke::unreadable(unit, "a mypy import root could not be bound")
+                })?;
+            }
+            for name in &configs {
+                let path = ctx.root.join(name);
+                if !path.starts_with(ctx.root) && before.has_file(name) {
+                    roots.entry(path);
+                }
+            }
+            for candidate in
+                inputs::configs::external_typescript_candidates(unit, ctx.root, &typescript_project)
+                    .map_err(|why| invoke::unreadable(unit, &why))?
+            {
+                roots.candidate(candidate);
+            }
+            receipts
+                .observe_roots(roots)
+                .map_err(|_| invoke::unreadable(unit, "could not record native config roots"))?;
+        }
         Ok(Self {
             before,
             namespaces,
             candidates,
             configs,
+            typescript_project,
         })
+    }
+
+    fn native_source(&self, file: &str) -> bool {
+        self.candidates.contains_key(file) && self.before.has_file(file)
     }
 
     fn require(&self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {

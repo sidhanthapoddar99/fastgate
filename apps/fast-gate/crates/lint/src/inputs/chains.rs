@@ -1,7 +1,7 @@
-//! Ruff and Oxlint config inheritance, followed for input-change checks.
+//! Native config inheritance, followed for input-change checks.
 
 use crate::tool::Tool;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The longest config file read; a longer one is not a config.
 const MAX_CONFIG: usize = 4 * 1024 * 1024;
@@ -9,12 +9,18 @@ const MAX_CONFIG: usize = 4 * 1024 * 1024;
 /// How many configs one chain may hold before it is taken for a loop.
 const MAX_CHAIN: usize = 32;
 
-/// Collects every named config in a chain, including the path at which reading fails.
+#[derive(Default)]
+pub(super) struct Chain {
+    pub(super) used: Vec<PathBuf>,
+    pub(super) missing: Vec<PathBuf>,
+}
+
+/// Collects the inherited configs and absent preferred spellings that affect resolution.
 pub fn extended(
     tool: Tool,
     config: &Path,
     explicit: bool,
-    chain: &mut Vec<PathBuf>,
+    chain: &mut Chain,
 ) -> Result<(), String> {
     if !((tool == Tool::Ruff && config.extension().is_some_and(|e| e == "toml"))
         || (matches!(tool, Tool::Oxlint | Tool::Tsc) && is_json(config))
@@ -24,7 +30,7 @@ pub fn extended(
     }
     let mut queue = vec![config.to_path_buf()];
     while let Some(path) = queue.pop() {
-        if chain.len() > MAX_CHAIN {
+        if chain.used.len() + chain.missing.len() > MAX_CHAIN {
             return Err(format!("more than {MAX_CHAIN} configs extend each other"));
         }
         let Some(text) = read(&path)? else {
@@ -36,12 +42,12 @@ pub fn extended(
         let next = match tool {
             Tool::Ruff => ruff(&path, &text)?,
             Tool::Oxlint if is_json(&path) => oxlint(&path, &text)?,
-            Tool::Tsc => tsc(&path, &text)?,
+            Tool::Tsc => tsc(&path, &text, &mut chain.missing)?,
             _ => Vec::new(),
         };
         for p in next {
-            if !chain.contains(&p) {
-                chain.push(p.clone());
+            if !chain.used.contains(&p) {
+                chain.used.push(p.clone());
                 queue.push(p);
             }
         }
@@ -100,7 +106,7 @@ fn oxlint(path: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
         .collect())
 }
 
-fn tsc(path: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
+fn tsc(path: &Path, text: &str, missing: &mut Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
     use jsonc_parser::JsonValue;
     let doc = jsonc_parser::parse_to_value(text, &Default::default())
         .map_err(|_| "invalid TypeScript config")?;
@@ -113,23 +119,51 @@ fn tsc(path: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
         Some(_) => return Err("invalid TypeScript extends".into()),
         None => Vec::new(),
     };
+    let out: Vec<_> = out
+        .into_iter()
+        .map(|name| name.replace('\\', "/"))
+        .collect();
     if out
         .iter()
         .any(|name| !(name.starts_with("./") || name.starts_with("../") || name.starts_with('/')))
     {
         return Err("a package-form TypeScript extends could not be verified".into());
     }
-    Ok(out
-        .iter()
-        .map(|name| beside(path, name))
-        .map(|p| {
-            if p.extension().is_none() {
-                p.with_extension("json")
-            } else {
-                p
+    out.iter()
+        .map(|name| typescript_path(path, name, missing))
+        .collect()
+}
+
+fn typescript_path(
+    config: &Path,
+    name: &str,
+    missing: &mut Vec<PathBuf>,
+) -> Result<PathBuf, String> {
+    // A leading run of parent steps walks out of the known config folder. A parent step after
+    // another name would erase an unverified hop, so refuse that spelling.
+    let components = Path::new(name).components();
+    let mut within =
+        components.skip_while(|part| matches!(part, Component::CurDir | Component::ParentDir));
+    if within.any(|part| part == Component::ParentDir) {
+        return Err("TypeScript extends has a parent step after a named component".into());
+    }
+    let path = beside(config, name);
+    let absolute = path
+        .strip_prefix("/")
+        .map_err(|_| "TypeScript config path is not absolute")?;
+    match fast_gate_findings::input::metadata(Path::new("/"), absolute) {
+        Ok(Some(meta)) if meta.is_file() => Ok(path),
+        Ok(None) if !path.as_os_str().as_encoded_bytes().ends_with(b".json") => {
+            if !missing.contains(&path) {
+                missing.push(path.clone());
             }
-        })
-        .collect())
+            let mut suffix = path.into_os_string();
+            suffix.push(".json");
+            Ok(PathBuf::from(suffix))
+        }
+        Ok(None) => Ok(path),
+        _ => Err("a TypeScript extends candidate is not verifiably regular or absent".into()),
+    }
 }
 
 fn strings(a: &jsonc_parser::JsonArray<'_>) -> Vec<String> {
@@ -161,9 +195,9 @@ mod tests {
     use super::*;
 
     fn paths(tool: Tool, config: &Path) -> Result<Vec<PathBuf>, String> {
-        let mut chain = Vec::new();
+        let mut chain = Chain::default();
         extended(tool, config, false, &mut chain)?;
-        Ok(chain)
+        Ok(chain.used)
     }
 
     #[test]
@@ -201,6 +235,29 @@ mod tests {
         );
         std::fs::write(dir.path().join("bad.toml"), "extend = [").expect("bad");
         assert!(paths(Tool::Ruff, &dir.path().join("bad.toml")).is_err());
+    }
+
+    #[test]
+    fn typescript_uses_the_literal_then_the_full_stem_with_json_appended() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let project = root.join("tsconfig.json");
+        for stem in ["base", "base.shared"] {
+            let preferred = root.join(stem);
+            let fallback = root.join(format!("{stem}.json"));
+            std::fs::write(&project, format!(r#"{{"extends":"./{stem}"}}"#)).unwrap();
+            std::fs::write(&preferred, "{}").unwrap();
+            std::fs::write(&fallback, "{}").unwrap();
+            let mut chain = Chain::default();
+            extended(Tool::Tsc, &project, true, &mut chain).unwrap();
+            assert_eq!(chain.used, std::slice::from_ref(&preferred));
+            assert!(chain.missing.is_empty());
+            std::fs::remove_file(&preferred).unwrap();
+            let mut chain = Chain::default();
+            extended(Tool::Tsc, &project, true, &mut chain).unwrap();
+            assert_eq!(chain.used, [fallback]);
+            assert_eq!(chain.missing, [preferred]);
+        }
     }
 
     #[test]

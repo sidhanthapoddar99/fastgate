@@ -1,6 +1,8 @@
 //! What the planted-fault checks share: a case, Studio's verdict on a scratch copy, and fast-gate's
 //! findings on it, against findings written out by hand.
 
+mod typecheck;
+
 use fast_gate_lint::{Ctx, Finding, Fix, Level, Mode, Status, Tool, Unit, run_all};
 use fast_gate_parity::reference;
 use fast_gate_parity::scratch::Scratch;
@@ -184,9 +186,17 @@ fn fast_gate_agrees(case: &Case, scratch: &Scratch, want: &[Key]) {
 pub fn check(case: &Case) {
     let studio = Studio::locate();
     let mut scratch = Scratch::copy(&studio, case.folders, case.links);
+    let typecheck = if matches!(case.unit.tool, Tool::Mypy | Tool::Tsc) {
+        typecheck::Check::prepare(case, &scratch)
+    } else {
+        None
+    };
     let cwd = unit(&case.unit).cwd(scratch.root());
     studio_agrees(case, &cwd, false, &[]);
     fast_gate_agrees(case, &scratch, &[]);
+    if let Some(cli) = &typecheck {
+        cli.agrees(case, scratch.root(), &[]);
+    }
     for (path, text) in case.faults {
         scratch.plant(path, text);
     }
@@ -199,4 +209,7 @@ pub fn check(case: &Case) {
     let shown: Vec<&str> = case.found.iter().map(|l| l.7).collect();
     studio_agrees(case, &cwd, true, &shown);
     fast_gate_agrees(case, &scratch, &want);
+    if let Some(cli) = &typecheck {
+        cli.agrees(case, scratch.root(), &want);
+    }
 }

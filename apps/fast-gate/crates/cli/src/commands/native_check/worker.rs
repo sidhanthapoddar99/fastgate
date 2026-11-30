@@ -3,12 +3,13 @@
 pub(super) mod report;
 
 use super::super::queue;
-use super::pick::Pick;
 use super::probe::Observation;
+use super::{Kind, header, pick::Pick};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_git::Repo;
 use fast_gate_lint::{Control, Mode, ReportBudget, run_jobs};
 use fast_gate_process::process::capture::Session;
 use fast_gate_process::process::owned::WorkPhase;
@@ -18,7 +19,6 @@ use fast_gate_queue::{
 };
 pub(super) use report::publish;
 
-const FIRST_MEMORY: u64 = 1 << 30;
 const NATIVE_BYTES: usize = 8 * 1024 * 1024;
 const NATIVE_FINDINGS: usize = 20_000;
 
@@ -26,31 +26,35 @@ pub(super) fn run(
     ctx: &Ctx<'_>,
     reference: &str,
     loaded: &Loaded,
+    repo: &Repo,
     pick: &Pick,
     observed: &Observation,
     seal: &str,
 ) -> Result<Outcome, Failure> {
-    let (home, project) = crate::runview::home_and_project(loaded)?;
+    let home = fast_gate_home::Home::open(&fast_gate_home::locate()?)?;
+    let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
     let (queue, mut warnings) = queue::open_for(&home)?;
     warnings.extend(home.warnings().iter().cloned());
     let (cap, checkout_cap) = queue::project::caps(&queue, loaded, &mut warnings)?;
-    let checkout = queue::project::checkout_root(loaded)?;
     match queue.enclosing()? {
         Some(lease) => {
-            lease.verify_share(project.as_str(), &checkout, cap, checkout_cap)?;
+            lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
             Ok(check(ctx.json, reference, loaded, pick, observed, &lease)?
                 .diagnostics(loaded.warnings.iter().cloned())
                 .diagnostics(warnings))
         }
-        None if ctx.run_worker.is_some() => Err(fault("the lint worker has no verified lease")),
+        None if ctx.run_worker.is_some() => Err(fault(format!(
+            "the {} worker has no verified lease",
+            pick.kind.name()
+        ))),
         None => {
             let budget = queue.limits.budget(&queue.machine()?)?;
             let limit = cap.strictest(checkout_cap).resolved(&budget);
             let request = Request {
                 run: RunId::generate(),
                 project: project.as_str().to_owned(),
-                worktree: checkout,
-                target: "lint".to_owned(),
+                worktree: repo.top.clone(),
+                target: pick.kind.name().to_owned(),
                 class: Class::Edit,
                 priority: Priority::Normal,
                 cap,
@@ -58,13 +62,27 @@ pub(super) fn run(
                 ask: Ask {
                     threads_min: 1,
                     threads_max: u32::MAX,
-                    memory: FIRST_MEMORY.min(limit.memory.unwrap_or(u64::MAX)),
+                    memory: pick
+                        .kind
+                        .initial_memory()
+                        .min(limit.memory.unwrap_or(u64::MAX)),
                     slots: Default::default(),
                     locks: Default::default(),
                     alone: false,
                 },
             };
-            start(ctx, reference, loaded, pick, &queue, request, seal)
+            let wait = pick
+                .jobs(loaded)
+                .iter()
+                .map(|job| job.limit)
+                .min()
+                .unwrap_or(fast_gate_config::DEFAULT_TIMEOUT);
+            let (report, receipt) = start(ctx, reference, pick, &queue, request, wait, seal)?;
+            observed
+                .receipts
+                .add(receipt)
+                .map_err(|_| super::probe::drift("native check receipts could not be combined"))?;
+            Ok(report)
         }
     }
 }
@@ -77,12 +95,22 @@ fn check(
     observed: &Observation,
     lease: &Lease,
 ) -> Result<Outcome, Failure> {
-    let slice = lease.enclosing_slice()?;
-    let session = Session::under(slice.as_deref(), |path| {
-        lease.register_scratch(path).map_err(|d| d.cause)
-    })
-    .map_err(|error| fault(format!("the lint supervisor could not start: {error:?}")))?;
-    let check = lease.work_check();
+    let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);
+    let serial = pick.short_capture_batch();
+    let session = if serial {
+        lease.verify_capture_scope()?;
+        Session::in_lease_tree(register)
+    } else {
+        let slice = lease.enclosing_slice()?;
+        Session::under(slice.as_deref(), register)
+    }
+    .map_err(|error| {
+        fault(format!(
+            "the {} supervisor could not start: {error:?}",
+            pick.kind.name()
+        ))
+    })?;
+    let check = lease.capture_check(serial);
     let work_check = |phase, deadline, allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
         check(phase == WorkPhase::Preflight, deadline, allow)
     };
@@ -100,8 +128,13 @@ fn check(
             before_child: Some(&work_check),
             report_budget: Some(&report_budget),
             publication_baseline: Some(observed.baseline()),
+            receipts: Some(&observed.receipts),
         },
     };
+    observed
+        .receipts
+        .start_scan(&loaded.root, threads)
+        .map_err(|_| super::probe::drift("the native input scan could not be started"))?;
     let mut results = Vec::new();
     let mut skipped = Vec::new();
     for (picked, result) in pick
@@ -125,12 +158,12 @@ fn check(
 fn start(
     ctx: &Ctx<'_>,
     reference: &str,
-    loaded: &Loaded,
     pick: &Pick,
     queue: &Queue,
     mut request: Request,
+    wait: std::time::Duration,
     seal: &str,
-) -> Result<Outcome, Failure> {
+) -> Result<(Outcome, fast_gate_lint::inputs::receipt::FileReceipt), Failure> {
     let warnings = queue.fit_estimate(&mut request).map_err(queue_fault)?;
     let mut lease = queue
         .admit(request, Wait::yes(), &mut |_| {})
@@ -140,12 +173,6 @@ fn start(
     let out = stdout.writer()?;
     let err = stderr.writer()?;
     let args = crate::frame::worker_args(&[seal.to_owned()]).map_err(report_fault)?;
-    let wait = pick
-        .jobs(loaded)
-        .iter()
-        .map(|job| job.limit)
-        .min()
-        .unwrap_or(fast_gate_config::DEFAULT_TIMEOUT);
     let interrupt = Interrupt::catch().map_err(report_fault)?;
     let finished = lease
         .launch_observed(&args, StartWait::For(wait), &interrupt, |cmd| {
@@ -155,62 +182,69 @@ fn start(
             Launch::Started(started) => started.wait_observed(&interrupt, |_| {}).map(Some),
             Launch::Cancelled => Ok(None),
         });
+    let kind = pick.kind;
     if interrupt.requested() {
-        let message = match &finished {
+        let when = match &finished {
             Ok(None)
             | Ok(Some(Finished {
                 ended: Ended::Cancelled(None),
                 ..
-            })) => "lint was interrupted before the check started",
-            _ => "lint was interrupted",
+            })) => " before the check started",
+            _ => "",
         };
-        let mut outcome = super::comparison(reference, Some(&pick.base), "")
+        let mut outcome = super::comparison(kind, reference, Some(&pick.base), "")
             .exit(Exit::Interrupted)
             .diagnostics(warnings)
-            .diagnostic(Diagnostic::error(&code::CANCELLED, message));
+            .diagnostic(Diagnostic::error(
+                &code::CANCELLED,
+                format!("{} was interrupted{when}", kind.name()),
+            ));
         if let Err(fault) = finished {
             outcome = outcome.diagnostic((*fault).note("retirement was not proved"));
         }
-        return Ok(outcome);
+        return Ok((outcome, Default::default()));
     }
     let finished = finished?.ok_or_else(|| {
-        Diagnostic::error(&code::CANCELLED, "lint was cancelled before it started")
+        Diagnostic::error(
+            &code::CANCELLED,
+            format!("{} was cancelled before it started", kind.name()),
+        )
     })?;
-    let exit = worker_exit(finished)?;
-    let printed = Printed {
-        exit,
-        stdout: stdout.read()?,
-        stderr: stderr.read()?,
-    };
+    let exit = worker_exit(kind, finished)?;
+    let (printed, receipt) = report::open_provisional(exit, stdout.read()?, stderr.read()?)?;
     relay(
+        pick.kind,
         ctx.json,
         reference,
         &pick.base,
         printed,
         warnings.as_slice(),
     )
-    .map(Outcome::supervised)
+    .map(|printed| (Outcome::supervised(printed), receipt))
 }
 
-fn worker_exit(finished: Finished) -> Result<u8, Failure> {
+fn worker_exit(kind: Kind, finished: Finished) -> Result<u8, Failure> {
     match finished.ended {
         Ended::Exited(status) if finished.left == 0 => status
             .code()
             .and_then(|n| u8::try_from(n).ok())
-            .filter(|n| *n <= 3)
-            .ok_or_else(|| fault(format!("the lint worker ended with {status}"))),
-        Ended::Exited(_) => Err(fault(
-            "the lint worker left processes that had to be stopped",
-        )),
-        Ended::Cancelled(_) => {
-            Err(Diagnostic::error(&code::CANCELLED, "lint was cancelled").into())
-        }
+            .ok_or_else(|| fault(format!("the {} worker ended with {status}", kind.name()))),
+        Ended::Exited(_) => Err(fault(format!(
+            "the {} worker left processes that had to be stopped",
+            kind.name()
+        ))),
+        Ended::Cancelled(_) => Err(Diagnostic::error(
+            &code::CANCELLED,
+            format!("{} was cancelled", kind.name()),
+        )
+        .into()),
         Ended::NotRun(why) => Err(fault(why)),
         Ended::Retired(why) => Err(Diagnostic::error(&code::FLOOR_BROKEN, why).into()),
     }
 }
 
 fn relay(
+    kind: Kind,
     json: bool,
     reference: &str,
     base: &str,
@@ -218,11 +252,12 @@ fn relay(
     warnings: &[Diagnostic],
 ) -> Result<Printed, Failure> {
     if !json {
-        let header = format!("lint changes from {reference} ({base})\n");
+        let header = header(kind, reference, base);
         if !printed.stdout.starts_with(&header) {
-            return Err(fault(
-                "the lint worker supplied no report for the admitted base",
-            ));
+            return Err(fault(format!(
+                "the {} worker supplied no report for the admitted base",
+                kind.name()
+            )));
         }
         for warning in warnings {
             let text = fast_gate_diag::render::text(warning);
@@ -234,21 +269,25 @@ fn relay(
         return Ok(printed);
     }
     let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(report_fault)?;
-    if doc["command"] != "lint"
+    if doc["command"] != kind.name()
         || doc["base_ref"] != reference
         || doc["base"] != base
         || doc["exit_code"] != printed.exit
         || doc["ok"] != (printed.exit == 0)
         || !printed.stderr.is_empty()
     {
-        return Err(fault(
-            "the lint worker's report contradicts the admitted base or the exit",
-        ));
+        return Err(fault(format!(
+            "the {} worker's report contradicts the admitted base or the exit",
+            kind.name()
+        )));
     }
     if !warnings.is_empty() {
-        let diagnostics = doc["diagnostics"]
-            .as_array_mut()
-            .ok_or_else(|| fault("the lint worker's report has no diagnostics"))?;
+        let diagnostics = doc["diagnostics"].as_array_mut().ok_or_else(|| {
+            fault(format!(
+                "the {} worker's report has no diagnostics",
+                kind.name()
+            ))
+        })?;
         for warning in warnings {
             diagnostics.push(
                 serde_json::to_value(fast_gate_diag::render::json(warning))
@@ -270,7 +309,9 @@ fn queue_fault(d: Box<Diagnostic>) -> Failure {
 }
 
 fn report_fault(error: impl std::fmt::Display) -> Failure {
-    fault(format!("could not relay the lint worker's report: {error}"))
+    fault(format!(
+        "could not relay the native check worker's report: {error}"
+    ))
 }
 
 fn fault(why: impl Into<String>) -> Failure {

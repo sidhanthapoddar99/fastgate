@@ -3,6 +3,7 @@
 mod classify;
 mod dep_info;
 mod executable;
+pub use executable::interpreter as executable_interpreter;
 pub mod probe;
 mod readonly;
 mod record;
