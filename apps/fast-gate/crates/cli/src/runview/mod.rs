@@ -97,12 +97,19 @@ pub fn from_plan(loaded: &Loaded, plan: &Plan, header: String, base: Option<Stri
 /// The project's ID: `project.id`, or else the repository's shared git folder, so every worktree
 /// of a repository shares one history.
 pub fn project_id(loaded: &Loaded) -> Result<ProjectId, Failure> {
+    project_id_with(loaded, || {
+        let repo = fast_gate_git::Repo::open(&loaded.root)?;
+        Ok(repo.common_dir()?)
+    })
+}
+
+pub(crate) fn project_id_with(
+    loaded: &Loaded,
+    common_dir: impl FnOnce() -> Result<std::path::PathBuf, Failure>,
+) -> Result<ProjectId, Failure> {
     Ok(match &loaded.config.project_id {
         Some(id) => ProjectId::explicit(id)?,
-        None => {
-            let repo = fast_gate_git::Repo::open(&loaded.root)?;
-            ProjectId::from_git_common_dir(&repo.common_dir()?)
-        }
+        None => ProjectId::from_git_common_dir(&common_dir()?),
     })
 }
 

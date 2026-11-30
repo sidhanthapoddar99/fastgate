@@ -43,6 +43,28 @@ pub struct Changed {
     pub skipped_untracked: usize,
 }
 
+/// File names from the same verified index and untracked scan as the changed paths.
+pub struct Inventory {
+    pub tracked: Vec<String>,
+    untracked: Vec<String>,
+}
+
+impl Inventory {
+    pub fn present(&self, repo: &Repo) -> fast_gate_diag::Result<Vec<String>> {
+        let mut paths = self.tracked.clone();
+        paths.extend(self.untracked.iter().cloned());
+        paths.sort();
+        paths.dedup();
+        repo.on_disk(paths)
+    }
+}
+
+struct Compared {
+    changed: Changed,
+    tracked_records: Vec<u8>,
+    untracked: Vec<String>,
+}
+
 impl Repo {
     /// The git work tree that holds `root`, with this process's inherited git variables checked
     /// against it. A folder outside git, or inside a git directory with no work tree, is FG3001; a
@@ -131,8 +153,46 @@ impl Repo {
         reference: &str,
         skip_untracked: impl Fn(&str) -> bool,
     ) -> fast_gate_diag::Result<Changed> {
+        Ok(self.compare(reference, skip_untracked)?.changed)
+    }
+
+    /// Select changes and capture the native checker inventory in the same Git comparison.
+    pub fn changed_inventory(
+        &self,
+        reference: &str,
+        skip_untracked: impl Fn(&str) -> bool,
+    ) -> fast_gate_diag::Result<(Changed, Inventory)> {
+        let Compared {
+            changed,
+            tracked_records,
+            untracked,
+        } = self.compare(reference, skip_untracked)?;
+        let tracked = diff::tracked_paths(&tracked_records)?;
+        let relative = |names: Vec<String>| {
+            let mut paths: Vec<_> = names
+                .into_iter()
+                .filter_map(|name| self.relative(&name).map(str::to_owned))
+                .collect();
+            paths.sort();
+            paths.dedup();
+            paths
+        };
+        Ok((
+            changed,
+            Inventory {
+                tracked: relative(tracked),
+                untracked: relative(untracked),
+            },
+        ))
+    }
+
+    fn compare(
+        &self,
+        reference: &str,
+        skip_untracked: impl Fn(&str) -> bool,
+    ) -> fast_gate_diag::Result<Compared> {
         let base = self.merge_base(reference)?;
-        let (tracked, untracked) = self.changed_paths(&base)?;
+        let (tracked, untracked, tracked_records) = self.changed_paths(&base)?;
         let tracked_link = tracked
             .iter()
             .filter(|change| change.symlink)
@@ -148,23 +208,27 @@ impl Repo {
                 None => outside.insert(path),
             };
         }
-        for path in untracked {
-            match self.relative(&path) {
+        for path in &untracked {
+            match self.relative(path) {
                 Some(rel) if skip_untracked(rel) => skipped_untracked += 1,
                 Some(rel) => {
                     inside.insert(rel.to_string());
                 }
                 None => {
-                    outside.insert(path);
+                    outside.insert(path.clone());
                 }
             }
         }
-        Ok(Changed {
-            base,
-            paths: inside.into_iter().collect(),
-            outside: outside.into_iter().collect(),
-            tracked_link,
-            skipped_untracked,
+        Ok(Compared {
+            changed: Changed {
+                base,
+                paths: inside.into_iter().collect(),
+                outside: outside.into_iter().collect(),
+                tracked_link,
+                skipped_untracked,
+            },
+            tracked_records,
+            untracked,
         })
     }
 
@@ -173,20 +237,15 @@ impl Repo {
     fn changed_paths(
         &self,
         base: &str,
-    ) -> fast_gate_diag::Result<(Vec<diff::Change>, Vec<String>)> {
+    ) -> fast_gate_diag::Result<(Vec<diff::Change>, Vec<String>, Vec<u8>)> {
         let scratch = self.scratch_index()?;
         let index = scratch.path().join("index");
         let read =
             |args: &[&str]| git_with(&self.top, args, &[], Some(&index)).map(|ran| ran.stdout);
         // A sparse checkout can clear the bit when an entry happens to be present on disk.
         // Inspect the copied index with that adjustment disabled, before running either diff.
-        diff::require_complete_index(&read(&[
-            "-c",
-            "core.sparseCheckout=false",
-            "ls-files",
-            "-v",
-            "-z",
-        ])?)?;
+        let tracked_records = read(&["-c", "core.sparseCheckout=false", "ls-files", "-v", "-z"])?;
+        diff::require_complete_index(&tracked_records)?;
         let diff = |cached: &[&str]| {
             // `--ignore-submodules=none`: a moved submodule is a change, whatever the config says.
             // Compare the actual file type, even if Git is configured to stand in for symlinks.
@@ -211,7 +270,7 @@ impl Repo {
             "--exclude-standard",
             "-z",
         ])?)?;
-        Ok((tracked, untracked))
+        Ok((tracked, untracked, tracked_records))
     }
 
     /// Every file git tracks under the project root, relative to it, sorted.

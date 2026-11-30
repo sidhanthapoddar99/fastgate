@@ -14,7 +14,7 @@ use std::{
 
 const UNSUPPORTED: &str = "executable-interpreter";
 
-pub(crate) fn interpreter(path: &Path) -> Result<Option<PathBuf>, Unkeyable> {
+pub fn interpreter(path: &Path) -> Result<Option<PathBuf>, Unkeyable> {
     let file = open_regular(path)?;
     let metadata = file.metadata().map_err(|_| Unkeyable::IncompleteTrace)?;
     if metadata.mode() & 0o6000 != 0 {
