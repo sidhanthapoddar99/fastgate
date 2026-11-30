@@ -176,3 +176,53 @@ fn fallback_refuses_to_sweep_an_uncoordinated_child() {
         );
     });
 }
+
+#[test]
+fn a_second_capture_can_lose_admission_after_preflight() {
+    use fast_gate_diag::{Diagnostic, codes};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    in_fallback(
+        "a_second_capture_can_lose_admission_after_preflight",
+        |folder| {
+            let session = Session::new().expect("session");
+            let first = folder.join("first");
+            let later = folder.join("later");
+            capture(&session, r#": > "$1""#, &[&first]).expect("first payload");
+            let checks = Mutex::new(Vec::new());
+            let check =
+                |deadline: Option<Instant>,
+                 allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
+                    assert!(first.is_file() && !later.exists());
+                    let mut seen = checks.lock().unwrap();
+                    seen.push(deadline.expect("one producer deadline"));
+                    if seen.len() == 1 {
+                        allow()
+                    } else {
+                        Err(Box::new(Diagnostic::error(
+                            &codes::queue::FLOOR_BROKEN,
+                            "fixture reserve fell",
+                        )))
+                    }
+                };
+            let result = session.run_checked(
+                Command::new("sh")
+                    .args(["-c", r#": > "$1""#, "fixture"])
+                    .arg(&later),
+                false,
+                Vec::new(),
+                DEADLINE,
+                1024,
+                Some(&check),
+            );
+            assert!(
+                matches!(result, Err(Failed::Refused(d)) if d.code.id == codes::queue::FLOOR_BROKEN.id)
+            );
+            let seen = checks.into_inner().unwrap();
+            assert_eq!(seen.len(), 2);
+            assert_eq!(seen[0], seen[1]);
+            assert!(!later.exists(), "a refused producer reached its payload");
+        },
+    );
+}

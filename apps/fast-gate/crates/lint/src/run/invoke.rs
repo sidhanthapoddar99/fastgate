@@ -52,17 +52,13 @@ pub fn call(
             .into(),
     );
     argv.extend(words.iter().cloned());
-    if let Some(check) = ctx.control.before_child {
-        let deadline = std::time::Instant::now().checked_add(ctx.limit);
-        check(deadline)?;
-    }
     process::run(
         &argv,
         env,
         &unit.cwd(ctx.root),
         ctx.threads,
         ctx.limit,
-        ctx.control.session,
+        ctx.control,
     )
     .map_err(|f| failed(unit, f))
 }
@@ -106,6 +102,10 @@ pub fn error(c: &'static fast_gate_diag::Code, cause: String) -> Box<Diagnostic>
 fn failed(unit: &Unit, f: Failed) -> Box<Diagnostic> {
     let tool = unit.tool.name();
     match f {
+        Failed::Refused(mut d) => {
+            d.cause = format!("{}: {}", unit.name, d.cause);
+            d
+        }
         Failed::Start(why) => error(&code::TOOL_MISSING, format!("{}: {why}", unit.name)),
         Failed::Timeout(limit) => error(
             &code::TOOL_TIMEOUT,

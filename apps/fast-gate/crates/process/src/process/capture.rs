@@ -2,6 +2,7 @@
 
 use super::{Retire, drain, guard, lock, manager, owned, retire, scope, tree};
 use crate::scratch::Scratch;
+use fast_gate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
@@ -18,6 +19,7 @@ const GRACE: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub enum Failed {
     Start(String),
+    Refused(Box<Diagnostic>),
     Timeout(Duration),
     Incomplete(String),
 }
@@ -40,6 +42,15 @@ enum Placement<'a> {
     Independent,
     Leased(Option<&'a Path>),
 }
+
+/// The enclosing lease authorizes each producer, including at the payload gate.
+pub type WorkCheck<'a> = &'a (
+        dyn Fn(
+    Option<Instant>,
+    &mut dyn FnMut() -> fast_gate_diag::Result<()>,
+) -> fast_gate_diag::Result<()>
+            + Sync
+    );
 
 type InputWriter = JoinHandle<io::Result<()>>;
 
@@ -104,7 +115,19 @@ impl Session {
         limit: Duration,
         bytes: usize,
     ) -> Result<Output, Failed> {
-        let run = || self.run_owned(command, isolated, input, limit, bytes);
+        self.run_checked(command, isolated, input, limit, bytes, None)
+    }
+
+    pub fn run_checked(
+        &self,
+        command: &Command,
+        isolated: bool,
+        input: Vec<u8>,
+        limit: Duration,
+        bytes: usize,
+        check: Option<WorkCheck<'_>>,
+    ) -> Result<Output, Failed> {
+        let run = || self.run_owned(command, isolated, input, limit, bytes, check);
         if self.slice.is_some() {
             tree::with_parallel_children(run).map_err(Failed::Start)?
         } else {
@@ -119,6 +142,7 @@ impl Session {
         input: Vec<u8>,
         limit: Duration,
         bytes: usize,
+        check: Option<WorkCheck<'_>>,
     ) -> Result<Output, Failed> {
         let limits = drain::Limits {
             cap: Some(limit),
@@ -131,22 +155,7 @@ impl Session {
         let mut command = wrapped(command, slice.as_ref(), &marker, isolated)?;
         let started = Instant::now();
         let deadline = started + limit;
-        let spawn = || {
-            if Instant::now() >= deadline {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            command.spawn()
-        };
-        let mut child = owned::launch_in(spawn, Some(self.scratch.path())).map_err(|error| {
-            if owned::launches_blocked() {
-                self.scratch.retain_for_recovery();
-                start(error)
-            } else if Instant::now() >= deadline {
-                Failed::Timeout(limit)
-            } else {
-                start(error)
-            }
-        })?;
+        let mut child = self.start(&mut command, check, deadline, limit)?;
         let pid = child.id() as i32;
         let writer = match write_input(&mut child, input, deadline) {
             Ok(writer) => writer,
@@ -165,6 +174,55 @@ impl Session {
             observed
         });
         self.finish(captured, slice, &marker, writer, limit)
+    }
+
+    fn start(
+        &self,
+        command: &mut Command,
+        check: Option<WorkCheck<'_>>,
+        deadline: Instant,
+        limit: Duration,
+    ) -> Result<Child, Failed> {
+        let fault = |error: &io::Error| {
+            Box::new(Diagnostic::error(
+                &codes::run::CANNOT_START,
+                format!("could not start the launcher: {error}"),
+            ))
+        };
+        let authorize = |allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
+            if let Some(check) = check {
+                check(Some(deadline), allow)
+            } else {
+                allow()
+            }
+        };
+        authorize(&mut || Ok(()))
+            .and_then(|()| {
+                owned::launch_in(
+                    || {
+                        if Instant::now() >= deadline {
+                            return Err(io::ErrorKind::TimedOut.into());
+                        }
+                        command.spawn()
+                    },
+                    Some(self.scratch.path()),
+                    Some(deadline),
+                    |_, allow| authorize(allow),
+                    fault,
+                )
+            })
+            .map_err(|error| {
+                if owned::launches_blocked() {
+                    self.scratch.retain_for_recovery();
+                    Failed::Start(error.cause)
+                } else if Instant::now() >= deadline {
+                    Failed::Timeout(limit)
+                } else if error.code.id == codes::run::CANNOT_START.id {
+                    Failed::Start(error.cause)
+                } else {
+                    Failed::Refused(error)
+                }
+            })
     }
 
     fn finish(

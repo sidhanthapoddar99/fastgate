@@ -130,12 +130,32 @@ pub fn launch(
     fault: impl Fn(&io::Error) -> Box<fast_gate_diag::Diagnostic>,
 ) -> fast_gate_diag::Result<Child> {
     let scratch = super::lock(&SCRATCH).clone();
-    let mut child = launching(|| stage(start, scratch.as_deref())).map_err(|e| fault(&e))?;
+    let mut child = launch_in(start, scratch.as_deref(), None, before_work, fault)?;
+    child.stdin.take();
+    Ok(child)
+}
+
+/// Stage a producer, then open its payload gate through the caller's final authorization.
+/// Captures retain the pipe, since some producers also receive framed input after the gate.
+pub(super) fn launch_in(
+    start: impl FnOnce() -> io::Result<Child>,
+    scratch: Option<&std::path::Path>,
+    deadline: Option<std::time::Instant>,
+    before_work: impl FnOnce(
+        u32,
+        &mut dyn FnMut() -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<()>,
+    fault: impl Fn(&io::Error) -> Box<fast_gate_diag::Diagnostic>,
+) -> fast_gate_diag::Result<Child> {
+    let mut child = launching(|| stage(start, scratch)).map_err(|e| fault(&e))?;
     let pid = child.id();
     let result = before_work(pid, &mut || {
         let _held = super::lock(&LAUNCH);
         if STOPPING.load(Ordering::SeqCst) || launches_blocked() {
             return Err(fault(&io::ErrorKind::Interrupted.into()));
+        }
+        if deadline.is_some_and(|at| std::time::Instant::now() >= at) {
+            return Err(fault(&io::ErrorKind::TimedOut.into()));
         }
         child
             .stdin
@@ -144,8 +164,8 @@ pub fn launch(
             .write_all(b"start\n")
             .map_err(|e| fault(&e))
     });
-    child.stdin.take();
     if let Err(why) = result {
+        child.stdin.take();
         if let Err(cleanup) = reap(child) {
             block_launches();
             return Err(fault(&io::Error::other(format!(
@@ -165,21 +185,6 @@ fn refuse(mut child: Child, why: io::Error) -> io::Error {
         return io::Error::other(format!("{why}; {cleanup}"));
     }
     why
-}
-
-pub(super) fn launch_in(
-    start: impl FnOnce() -> io::Result<Child>,
-    scratch: Option<&std::path::Path>,
-) -> io::Result<Child> {
-    launching(|| {
-        let mut child = stage(start, scratch)?;
-        if let Some(pipe) = child.stdin.as_mut()
-            && let Err(why) = pipe.write_all(b"start\n")
-        {
-            return Err(refuse(child, why));
-        }
-        Ok(child)
-    })
 }
 
 fn stage(

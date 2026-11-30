@@ -2,7 +2,8 @@
 
 mod affinity;
 
-use fast_gate_process::process::capture::{MAX_OUTPUT, Output, Session};
+use crate::run::Control;
+use fast_gate_process::process::capture::{MAX_OUTPUT, Output, Session, WorkCheck};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -16,11 +17,19 @@ pub fn run(
     cwd: &Path,
     cores: usize,
     limit: Duration,
-    session: Option<&Session>,
+    control: Control<'_>,
 ) -> Result<Output, Failed> {
-    match session {
-        Some(session) => capture(argv, env, cwd, cores, limit, session),
-        None => capture(argv, env, cwd, cores, limit, &Session::new()?),
+    match control.session {
+        Some(session) => capture(argv, env, cwd, cores, limit, session, control.before_child),
+        None => capture(
+            argv,
+            env,
+            cwd,
+            cores,
+            limit,
+            &Session::new()?,
+            control.before_child,
+        ),
     }
 }
 
@@ -31,6 +40,7 @@ fn capture(
     cores: usize,
     limit: Duration,
     session: &Session,
+    check: Option<WorkCheck<'_>>,
 ) -> Result<Output, Failed> {
     let (program, args) = argv
         .split_first()
@@ -44,7 +54,7 @@ fn capture(
         .env("NO_COLOR", "1")
         .env("FORCE_COLOR", "0");
     affinity::within(cores.max(1), || {
-        session.run(&command, false, Vec::new(), limit, MAX_OUTPUT)
+        session.run_checked(&command, false, Vec::new(), limit, MAX_OUTPUT, check)
     })
 }
 
@@ -55,7 +65,7 @@ mod tests {
 
     fn sh(script: &str, limit: Duration) -> Result<Output, Failed> {
         let argv = ["sh", "-c", script].map(str::to_owned);
-        run(&argv, &[], Path::new("."), 1, limit, None)
+        run(&argv, &[], Path::new("."), 1, limit, Control::default())
     }
 
     #[test]
@@ -68,7 +78,7 @@ mod tests {
             Path::new("."),
             1,
             Duration::from_secs(10),
-            None,
+            Control::default(),
         )
         .expect("ran");
         assert_eq!(
@@ -80,7 +90,14 @@ mod tests {
     #[test]
     fn a_missing_program_and_a_hung_one_are_failures() {
         let argv = ["fast-gate-no-such-tool".to_owned()];
-        let missing = run(&argv, &[], Path::new("."), 1, Duration::from_secs(5), None);
+        let missing = run(
+            &argv,
+            &[],
+            Path::new("."),
+            1,
+            Duration::from_secs(5),
+            Control::default(),
+        );
         assert!(matches!(missing, Err(Failed::Start(_))));
         // The deadline includes startup, and the stop must reach the pipe-holding grandchild
         // if the launcher got as far as exec.

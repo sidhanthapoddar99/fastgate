@@ -33,7 +33,7 @@ pub struct Ctx<'a> {
     pub control: Control<'a>,
 }
 
-pub type WorkCheck<'a> = &'a (dyn Fn(Option<Instant>) -> fast_gate_diag::Result<()> + Sync);
+pub use fast_gate_process::process::capture::WorkCheck;
 
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]

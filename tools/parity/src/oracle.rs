@@ -65,7 +65,7 @@ impl Oracle {
             .run(&self.command(args), true, case_input(paths), limit, LIMIT)
             .map_err(|error| {
                 let reason = match error {
-                    Failed::Start(_) => "could not start",
+                    Failed::Start(_) | Failed::Refused(_) => "could not start",
                     Failed::Timeout(_) => "passed its deadline",
                     Failed::Incomplete(_) => "did not return bounded, complete output",
                 };
