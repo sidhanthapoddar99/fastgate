@@ -886,7 +886,7 @@ fn assert_changed_recipe_report(report: &Value) {
     assert_eq!(report["ok"], false);
     assert_eq!(report["targets"].as_array().unwrap().len(), 2, "{report}");
     assert_eq!(report["targets"][0]["name"], "first");
-    assert_eq!(report["targets"][0]["status"], "passed");
+    assert_eq!(report["targets"][0]["status"], "passed", "{report}");
     assert_eq!(report["targets"][1]["name"], "second");
     assert_eq!(report["targets"][1]["state"], "unjudged");
     assert!(report["targets"][1]["cases"].is_null());
