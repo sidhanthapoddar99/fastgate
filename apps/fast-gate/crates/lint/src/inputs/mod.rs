@@ -18,7 +18,8 @@ use crate::unit::Unit;
 use fast_gate_findings::input;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 pub use listed::listed;
-pub(crate) use listed::{diagnostic_paths, listed_records, tsc_inventory};
+pub(crate) use listed::{diagnostic_paths, listed_matching, listed_records, tsc_inventory};
+use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
 /// A unit's paths, resolved against the project's files.
@@ -77,6 +78,30 @@ impl Paths {
     /// A native lister must walk before a glob can select from its eligible files.
     pub(crate) fn walks_for_globs(&self) -> bool {
         self.entries.iter().any(|entry| entry.glob.is_some())
+    }
+
+    /// Native discovery receives explicit operands and the fixed directory before each glob.
+    pub(crate) fn listing_operands(&self) -> Vec<String> {
+        let mut seen = BTreeSet::new();
+        self.given
+            .iter()
+            .cloned()
+            .chain(
+                self.entries
+                    .iter()
+                    .filter(|entry| entry.glob.is_some())
+                    .map(|entry| {
+                        let prefix = entry
+                            .normalized
+                            .split('/')
+                            .take_while(|part| !is_glob(part))
+                            .collect::<Vec<_>>()
+                            .join("/");
+                        word(if prefix.is_empty() { "." } else { &prefix })
+                    }),
+            )
+            .filter(|operand| seen.insert(operand.clone()))
+            .collect()
     }
 
     /// The original path declarations in the formatter's own path syntax.

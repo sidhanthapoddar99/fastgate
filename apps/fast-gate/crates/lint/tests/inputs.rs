@@ -493,3 +493,61 @@ fn a_typescript_manifest_in_extends_must_have_a_complete_chain() {
     );
     assert!(p.calls().is_empty());
 }
+
+#[test]
+fn explicit_files_and_glob_prefixes_keep_unrelated_folders_out_of_discovery() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
+    let unrelated = p.root().join("app/unrelated");
+    fs::create_dir(&unrelated).expect("unrelated fixture");
+    fs::set_permissions(&unrelated, fs::Permissions::from_mode(0o000)).expect("hide folder");
+    let measured: Vec<_> = ["pkg/a.py", "pkg/*.py"]
+        .into_iter()
+        .map(|path| {
+            p.clear_calls();
+            let result = p.run(&p.unit(Tool::Ruff, &[path], &[]));
+            (result, p.calls())
+        })
+        .collect();
+    fs::set_permissions(unrelated, fs::Permissions::from_mode(0o700)).expect("restore folder");
+    for ((result, calls), operand) in measured.into_iter().zip(["pkg/a.py", "pkg"]) {
+        assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
+        assert!(
+            calls
+                .lines()
+                .any(|line| line.contains("--show-files") && line.ends_with(operand)),
+            "{calls}"
+        );
+    }
+}
+
+#[test]
+fn a_large_oxlint_glob_keeps_one_warning_budget_across_batches() {
+    let mut p = Project::new(Tool::Oxlint, &[]);
+    for index in 0..480 {
+        let path = format!("app/src/{index:03}{}.ts", "a".repeat(210));
+        let input = if index == 0 || index == 479 {
+            "warn"
+        } else {
+            "let x = 1;"
+        };
+        p.put(&path, input);
+    }
+    let r = p.run(&p.unit(Tool::Oxlint, &["src/*.ts"], &["--max-warnings=1"]));
+    assert_eq!(r.status(), Status::Failed, "{:?}", r.problems());
+    assert_eq!(r.checked(), 480);
+    let calls = p.calls();
+    let reports = calls
+        .lines()
+        .filter(|line| line.contains("-f json"))
+        .count();
+    assert_eq!(reports, 2);
+    let warnings = r
+        .findings()
+        .iter()
+        .filter(|f| f.rule.as_deref() == Some("max-warnings"))
+        .count();
+    assert_eq!(warnings, 1);
+}
