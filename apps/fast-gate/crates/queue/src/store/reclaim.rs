@@ -49,30 +49,7 @@ impl Store {
                 remove(path)?;
                 continue;
             };
-            let run = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .and_then(|s| RunId::new(s).ok());
-            let run = run.ok_or_else(|| {
-                io(
-                    path,
-                    "retired",
-                    &std::io::Error::other("a lease has no valid run ID"),
-                )
-            })?;
-            let record = self.launch_record(&run)?.ok_or_else(|| {
-                super::unknown(&run, "the launch record disappeared before cleanup")
-            })?;
-            if record.on_this_boot()?
-                && let (Some(slice), Some(dir)) = (record.slice, record.slice_dir)
-            {
-                self.pend(&Pending {
-                    slice,
-                    dir,
-                    boot_id: super::boot_id()?.to_owned(),
-                    ownership: record.slice_ownership,
-                })?;
-            }
+            self.pend_launch(path)?;
             let to = self.dir("retired").join(name);
             std::fs::rename(path, &to).map_err(|e| io(path, "retired", &e))?;
             let launch = path.with_extension("run");
@@ -87,12 +64,60 @@ impl Store {
         Ok(())
     }
 
+    /// Give the cleaner verified empty slices while retaining their active lease files.
+    pub(crate) fn schedule_retirement(
+        &self,
+        _: &Admission,
+        paths: &[PathBuf],
+    ) -> fast_gate_diag::Result<()> {
+        for path in paths {
+            if let Some(lease) = self.read_lease(path)? {
+                let record = self.registered_launch(&lease.ticket.registration())?;
+                self.pend_record(record)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn pend_launch(&self, path: &Path) -> fast_gate_diag::Result<()> {
+        let run = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| RunId::new(s).ok())
+            .ok_or_else(|| {
+                io(
+                    path,
+                    "retired",
+                    &std::io::Error::other("a lease has no valid run ID"),
+                )
+            })?;
+        let record = self
+            .launch_record(&run)?
+            .ok_or_else(|| super::unknown(&run, "the launch record disappeared before cleanup"))?;
+        self.pend_record(record)
+    }
+
+    fn pend_record(&self, record: super::LaunchRecord) -> fast_gate_diag::Result<()> {
+        if record.on_this_boot()?
+            && let (Some(slice), Some(dir)) = (record.slice, record.slice_dir)
+        {
+            self.pend(&Pending {
+                slice,
+                dir,
+                boot_id: super::boot_id()?.to_owned(),
+                ownership: record.slice_ownership,
+            })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn claim_monitor(
         &self,
         _: &Admission,
         registration: &crate::model::Registration,
         ack: &str,
         slice: &Slice,
+        ownership: crate::scope::SliceOwnership,
     ) -> fast_gate_diag::Result<()> {
         self.write_cleanup(
             &self.monitor_claim_path(ack),
@@ -102,7 +127,7 @@ impl Store {
                     slice: slice.name.clone(),
                     dir: slice.dir(),
                     boot_id: super::boot_id()?.to_owned(),
-                    ownership: crate::scope::SliceOwnership::claim(ack),
+                    ownership,
                 },
             },
         )
@@ -177,27 +202,47 @@ impl Store {
             return;
         };
         if is_monitor(path) {
-            if let Ok(claim) = serde_json::from_slice::<MonitorClaim>(&bytes)
-                && !self.monitor_live(&claim)
-            {
-                self.retire_pending(path, &claim.pending);
+            if let Ok(claim) = serde_json::from_slice::<MonitorClaim>(&bytes) {
+                self.cleanup_monitor(path, &claim);
             }
         } else if let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) {
             self.retire_pending(path, &pending);
         }
     }
 
-    fn monitor_live(&self, claim: &MonitorClaim) -> bool {
-        let path = self.lease_path(&claim.registration.run);
-        match self.read_lease(&path) {
-            Ok(None) => false,
-            Ok(Some(lease)) if lease.ticket.registration() != claim.registration => false,
-            Ok(Some(_)) => !matches!(
-                self.lease_liveness(&path),
-                super::Liveness::Dead | super::Liveness::Gone
-            ),
-            Err(_) => true,
+    fn cleanup_monitor(&self, path: &Path, claim: &MonitorClaim) {
+        let lease_path = self.lease_path(&claim.registration.run);
+        match self.read_lease(&lease_path) {
+            Ok(None) => {}
+            Ok(Some(lease)) if lease.ticket.registration() != claim.registration => {}
+            Ok(Some(_)) => {
+                // The launcher cannot attach without the starter's lock. A pending, unbound
+                // monitor does not prove tree liveness and cannot hold its own cleanup back.
+                if !matches!(
+                    super::liveness(&lease_path),
+                    super::Liveness::Dead | super::Liveness::Gone
+                ) {
+                    return;
+                }
+                match self.launch_record(&claim.registration.run) {
+                    Ok(Some(record))
+                        if record.registered == Some(claim.registration.seq)
+                            && matches!(
+                                record.slice_ownership,
+                                crate::scope::SliceOwnership::Owned { .. }
+                            ) =>
+                    {
+                        // Attachment published the verified tree but did not unlink the claim.
+                        let _ = std::fs::remove_file(path);
+                        return;
+                    }
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+            Err(_) => return,
         }
+        self.retire_pending(path, &claim.pending);
     }
 
     fn retire_pending(&self, path: &Path, pending: &Pending) {

@@ -4,7 +4,7 @@
 use super::open::read_small;
 use super::{LaunchRecord, Presence, Stage, Store, io};
 use crate::launch::Watch;
-use crate::machine::{group, members, procs};
+use crate::machine::{group, procs};
 use crate::model::{Lease, Registration};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use rustix::process::Signal;
@@ -279,6 +279,30 @@ impl Store {
         victim: &Registration,
         record: &LaunchRecord,
     ) -> std::result::Result<Orphan, String> {
+        self.retire_orphan_with(victim, record, |slice, owner| slice.stop_owned(owner, true))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn orphan_retirement_pending(
+        &self,
+        victim: &Registration,
+        record: &LaunchRecord,
+        after_pin: impl FnOnce(),
+    ) -> bool {
+        matches!(
+            self.retire_orphan_with(victim, record, |slice, owner| {
+                slice.stop_owned_after_pin(owner, after_pin)
+            }),
+            Ok(Orphan::Retiring)
+        )
+    }
+
+    fn retire_orphan_with(
+        &self,
+        victim: &Registration,
+        record: &LaunchRecord,
+        stop_slice: impl FnOnce(&crate::scope::Slice, &crate::scope::SliceOwnership) -> bool,
+    ) -> std::result::Result<Orphan, String> {
         if record.slice_dir.is_some() && record.slice_ownership.unverified() {
             return Ok(Orphan::UnverifiedTree);
         }
@@ -286,22 +310,16 @@ impl Store {
             (Some(dir), Some(name), _)
                 if crate::scope::Slice::from_dir(dir).is_some_and(|s| s.name == *name) =>
             {
-                let _held = record.slice_ownership.pin(dir)?;
-                members::signal(dir, Signal::KILL, None)?;
-                Ok(match record.presence() {
-                    Presence::Absent => Orphan::Gone,
-                    Presence::Present | Presence::Unknown(_) => Orphan::Retiring,
+                let slice = crate::scope::Slice::from_dir(dir).expect("validated slice");
+                Ok(if stop_slice(&slice, &record.slice_ownership) {
+                    Orphan::Gone
+                } else {
+                    Orphan::Retiring
                 })
             }
             (None, _, Some((leader, _))) => {
                 let known = self.recorded_members(victim, record)?;
                 let mut reached = false;
-                for (&pid, &born) in &known {
-                    if group::stop_anchored(leader, (pid, born))? {
-                        reached = true;
-                        break;
-                    }
-                }
                 // A fallback descendant may have left the group before its subreaper died.
                 for (pid, born) in known {
                     reached |= procs::signal_identity(pid, born, Signal::KILL)?;

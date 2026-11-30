@@ -1,12 +1,26 @@
 //! A planned name carries no authority. The manager must create the unit and the cgroup must
 //! still be the one it created before fast-gate reads it as evidence or acts on it.
 
-use super::{Slice, high_for, quiet, user_command};
-use fast_gate_process::client::{property, valid_invocation};
+use super::{Slice, client, high_for, quiet_until, user_command};
+use fast_gate_process::cgroup;
+use fast_gate_process::client::{busctl_timeout, property, valid_invocation};
 use rustix::fd::OwnedFd;
-use rustix::fs::{Mode, OFlags};
 use serde::{Deserialize, Serialize};
+use std::io;
 use std::path::Path;
+use std::time::Instant;
+
+mod pin;
+mod retire;
+#[cfg(test)]
+pub(crate) use pin::with_stalled_pin;
+
+const CREATED_PROPERTIES: &[&str] = &[
+    "Description",
+    "ControlGroup",
+    "ControlGroupId",
+    "InvocationID",
+];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -39,14 +53,25 @@ impl SliceOwnership {
     }
 
     pub(crate) fn pin(&self, dir: &Path) -> Result<OwnedFd, String> {
+        self.pin_if_present(dir)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("{} disappeared before pinning", dir.display()))
+    }
+
+    pub(crate) fn pin_if_present(&self, dir: &Path) -> io::Result<Option<OwnedFd>> {
         let Self::Owned { device, inode, .. } = self else {
-            return Err("no verified creation record for the slice".into());
+            return Err(io::Error::other(
+                "no verified creation record for the slice",
+            ));
         };
-        let fd = pin(dir)?;
-        if inode_of(&fd)? != (*device, *inode) {
-            return Err(format!("{} no longer belongs to this run", dir.display()));
-        }
-        Ok(fd)
+        let expected = (*device, *inode);
+        pin::inspect(dir, move |fd| {
+            let stat = rustix::fs::fstat(&fd)?;
+            if (stat.st_dev, stat.st_ino) != expected {
+                return Err(io::Error::other("the cgroup no longer belongs to this run"));
+            }
+            Ok(fd)
+        })
     }
 }
 
@@ -62,11 +87,12 @@ impl Slice {
         weight: u32,
     ) -> Result<SliceOwnership, String> {
         let mut cmd = user_command("busctl");
+        let deadline = client::deadline();
         // Use the same manager runtime as systemd-run. A caller's bus setting belongs to its
         // payload and cannot redirect the authority creating or probing our units.
         cmd.env_remove("DBUS_SESSION_BUS_ADDRESS").args([
             "--user",
-            "--timeout=5s",
+            &busctl_timeout(deadline),
             "call",
             "org.freedesktop.systemd1",
             "/org/freedesktop/systemd1",
@@ -105,7 +131,7 @@ impl Slice {
             &pressure_scale().to_string(),
             "0",
         ]);
-        if !quiet(&mut cmd) {
+        if !quiet_until(&mut cmd, deadline) {
             return Err(format!(
                 "systemd could not create a new owned slice {}",
                 self.name
@@ -126,87 +152,124 @@ impl Slice {
             }
             SliceOwnership::Claimed { claim } | SliceOwnership::Created { claim } => self
                 .created(claim)?
+                .map(|(owned, _pin)| owned)
                 .ok_or_else(|| format!("systemd did not realize the owned slice {}", self.name)),
             SliceOwnership::Unverified => Err("the slice has no creation receipt".into()),
         }
     }
 
-    fn created(&self, claim: &str) -> Result<Option<SliceOwnership>, String> {
-        let output =
-            super::oom::properties(&self.name, &["Description", "ControlGroup", "InvocationID"])?;
-        if property(&output, "Description") != Some(claim) {
+    fn created(&self, claim: &str) -> Result<Option<(SliceOwnership, OwnedFd)>, String> {
+        let output = super::oom::properties(&self.name, CREATED_PROPERTIES)?;
+        self.created_from(claim, &output)
+    }
+
+    fn created_from(
+        &self,
+        claim: &str,
+        output: &str,
+    ) -> Result<Option<(SliceOwnership, OwnedFd)>, String> {
+        if property(output, "Description") != Some(claim) {
             return Err(format!(
                 "systemd reported a different owner for {}",
                 self.name
             ));
         }
-        let Some(invocation) = property(&output, "InvocationID").filter(|id| valid_invocation(id))
+        let Some(invocation) = property(output, "InvocationID").filter(|id| valid_invocation(id))
         else {
             return Ok(None);
         };
-        if property(&output, "ControlGroup")
+        if property(output, "ControlGroup")
             .map(crate::machine::cgroup_dir)
             .as_deref()
             != Some(&self.dir)
         {
             return Ok(None);
         }
-        let (device, inode) = inode_of(&pin(&self.dir)?)?;
-        Ok(Some(SliceOwnership::Owned {
-            device,
-            inode,
-            invocation: invocation.into(),
-        }))
+        let group_id = property(output, "ControlGroupId").map(str::to_owned);
+        let invocation = invocation.to_owned();
+        pin::inspect(&self.dir, move |fd| {
+            let stat = cgroup::verify_id(&fd, group_id.as_deref()).map_err(io::Error::other)?;
+            Ok((
+                SliceOwnership::Owned {
+                    device: stat.st_dev,
+                    inode: stat.st_ino,
+                    invocation,
+                },
+                fd,
+            ))
+        })
+        .map_err(|e| e.to_string())
     }
 
     pub(crate) fn stop_owned(&self, owned: &SliceOwnership, now: bool) -> bool {
-        let Ok(output) = super::oom::properties(
-            &self.name,
-            &["LoadState", "ActiveState", "InvocationID", "Description"],
-        ) else {
-            return false;
-        };
-        if property(&output, "LoadState") == Some("not-found") {
-            return !matches!(owned, SliceOwnership::Claimed { .. }) && super::missing(&self.dir);
-        }
-        let _held = match owned {
-            SliceOwnership::Unverified => return super::missing(&self.dir),
+        self.stop_with(owned, now, retire::pinned)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stop_owned_after_pin(
+        &self,
+        owned: &SliceOwnership,
+        after_pin: impl FnOnce(),
+    ) -> bool {
+        self.stop_with(owned, true, |group, invocation, deadline, wait| {
+            after_pin();
+            retire::pinned(group, invocation, deadline, wait)
+        })
+    }
+
+    fn stop_with(
+        &self,
+        owned: &SliceOwnership,
+        now: bool,
+        retire: impl FnOnce(OwnedFd, &str, Instant, bool) -> bool,
+    ) -> bool {
+        let deadline = client::deadline();
+        crate::bounded_io::within(Some(deadline), || {
+            let mut fields = CREATED_PROPERTIES.to_vec();
+            fields.extend(["LoadState", "ActiveState", "Job"]);
+            let Ok(output) = super::oom::properties(&self.name, &fields) else {
+                return false;
+            };
+            let unsettled = matches!(owned, SliceOwnership::Claimed { .. });
+            if inactive_without_job(&output) {
+                return !unsettled && super::missing(&self.dir);
+            }
+            let Some((SliceOwnership::Owned { invocation, .. }, group)) =
+                self.pin_for_stop(owned, &output)
+            else {
+                return false;
+            };
+            // A lost create reply needs positive evidence of retirement before dropping the claim.
+            retire(group, &invocation, deadline, !now || unsettled)
+        })
+    }
+
+    fn pin_for_stop(
+        &self,
+        owned: &SliceOwnership,
+        output: &str,
+    ) -> Option<(SliceOwnership, OwnedFd)> {
+        match owned {
+            SliceOwnership::Unverified => None,
             SliceOwnership::Claimed { claim } | SliceOwnership::Created { claim } => {
-                if property(&output, "Description") != Some(claim) {
-                    return false;
-                }
-                // If activation was never completed, there is no cgroup to pin.
-                if super::missing(&self.dir) {
-                    None
-                } else {
-                    let Ok(bound) = self.bind_ownership(owned) else {
-                        return false;
-                    };
-                    let Ok(fd) = bound.pin(&self.dir) else {
-                        return false;
-                    };
-                    Some(fd)
-                }
+                self.created_from(claim, output).ok().flatten()
             }
             SliceOwnership::Owned { invocation, .. } => {
-                if property(&output, "InvocationID") != Some(invocation) {
-                    return false;
+                if property(output, "InvocationID") != Some(invocation) {
+                    return None;
                 }
-                let Ok(fd) = owned.pin(&self.dir) else {
-                    return false;
-                };
-                Some(fd)
+                owned.pin(&self.dir).ok().map(|fd| (owned.clone(), fd))
             }
-        };
-        let mut cmd = user_command("systemctl");
-        cmd.args(["--user", "stop"]);
-        // For a claim with a lost reply, wait for positive stop evidence. A later
-        // absence alone cannot distinguish a completed stop from a late create.
-        if now && !matches!(owned, SliceOwnership::Claimed { .. }) {
-            cmd.arg("--no-block");
         }
-        quiet(cmd.args(["--", &self.name])) && (!now || super::missing(&self.dir))
     }
+}
+
+fn inactive_without_job(output: &str) -> bool {
+    property(output, "LoadState") == Some("not-found")
+        || (property(output, "ActiveState") == Some("inactive")
+            && property(output, "Job") == Some("")
+            && property(output, "InvocationID") == Some("")
+            && property(output, "ControlGroupId") == Some("0"))
 }
 
 fn pressure_scale() -> u32 {
@@ -214,52 +277,5 @@ fn pressure_scale() -> u32 {
     (u64::from(u32::MAX) * 40 / 100) as u32
 }
 
-fn pin(dir: &Path) -> Result<OwnedFd, String> {
-    rustix::fs::open(
-        dir,
-        OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|e| format!("could not pin {}: {e}", dir.display()))
-}
-
-fn inode_of(fd: &OwnedFd) -> Result<(u64, u64), String> {
-    let stat =
-        rustix::fs::fstat(fd).map_err(|e| format!("could not read the pinned slice: {e}"))?;
-    Ok((stat.st_dev, stat.st_ino))
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_collision_leaves_the_preexisting_slice_policy_and_identity_intact() {
-        if !super::super::available() {
-            return;
-        }
-        let slice = Slice::for_run(&crate::model::RunId::new("monitor-collision").expect("run ID"));
-        let first = slice
-            .create("first-creation", 256 << 20, 100)
-            .expect("first unit");
-        let newer = slice.create("conflicting-creation", 64 << 20, 10);
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let initial = loop {
-            if let Ok(owned) = slice.bind_ownership(&first) {
-                break owned;
-            }
-            assert!(
-                std::time::Instant::now() < end,
-                "the first unit did not become active"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        };
-        let after = slice.bind_ownership(&first);
-        let max = super::super::read_memory_limit(&slice.dir, "memory.max");
-        let stopped = slice.stop_owned(&first, false);
-        assert!(newer.is_err(), "duplicate creation succeeded");
-        assert_eq!(after.expect("original owner"), initial);
-        assert_eq!(max, Ok(256 << 20));
-        assert!(stopped, "the original unit could not be stopped");
-    }
-}
+mod tests;

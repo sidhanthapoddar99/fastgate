@@ -56,8 +56,8 @@ pub const CANCELLED: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "the run was cancelled",
     explain: "`fast-gate queue cancel` named this run, or its project. A waiting run left the queue \
-without running anything; a running run's whole tree was sent SIGTERM, and SIGKILL a few seconds \
-later, or its command never started when the cancel came first. Nothing it would have checked is known.",
+without running anything. A live launcher retires its processes, and an orphaned slice is retired \
+through its systemd invocation. A cancel that arrives before launch prevents the command from starting.",
     next: Some("fast-gate queue"),
 };
 
@@ -158,12 +158,10 @@ pub const SIGNAL_FAILED: Code = Code {
     id: "FG8015",
     exit: ExitClass::CouldNotRun,
     title: "a cancelled run's processes could not be stopped",
-    explain: "`fast-gate queue cancel` marks the run cancelled, then sends SIGTERM to every process \
-in the run's slice, or without systemd to the run's launcher, which ends its process group. Where \
-the run is, or one of its processes, could not be reached: its launch record could not be read, a \
-process could not be signalled, or its launcher is gone while its group is not. The message says \
-which. The run's launcher still ends the run when it reads the mark, and the lease stays held for \
-as long as anything of the run is left.",
+    explain: "`fast-gate queue cancel` marks the run cancelled, then wakes its launcher or retires its \
+verified systemd invocation. This failed because the launcher, its recorded processes, or the \
+invocation could not be reached. A live launcher still ends its run when it reads the mark. \
+The lease remains held until retirement can be verified.",
     next: Some("fast-gate queue"),
 };
 
