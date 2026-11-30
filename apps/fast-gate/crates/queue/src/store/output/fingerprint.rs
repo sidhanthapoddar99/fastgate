@@ -33,17 +33,6 @@ pub(super) fn matched_digest(
     })
 }
 
-pub(super) fn published_digest(
-    path: PathBuf,
-    logical: PathBuf,
-    bytes: u64,
-) -> io::Result<[u8; 32]> {
-    let deadline = Instant::now() + bounded_io::remaining(Duration::from_secs(2));
-    bounded_io::within(Some(deadline), || {
-        bounded_io::with_deadline(move || hash_root(&path, &logical, bytes, deadline))
-    })
-}
-
 fn hash_root(root: &Path, logical: &Path, bytes: u64, end: Instant) -> io::Result<[u8; 32]> {
     let root = fs::openat2(
         fs::CWD,
@@ -52,7 +41,16 @@ fn hash_root(root: &Path, logical: &Path, bytes: u64, end: Instant) -> io::Resul
         Mode::empty(),
         ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
     )?;
-    let path = fs::openat2(&root, logical, READ_DIR, Mode::empty(), WITHIN)?;
+    hash_entered(&root, logical, bytes, end)
+}
+
+pub(super) fn hash_entered(
+    root: impl AsFd,
+    logical: &Path,
+    bytes: u64,
+    end: Instant,
+) -> io::Result<[u8; 32]> {
+    let path = fs::openat2(root, logical, READ_DIR, Mode::empty(), WITHIN)?;
     let mut cursor = HashTree {
         remaining: bytes,
         entries: 1_000_000,

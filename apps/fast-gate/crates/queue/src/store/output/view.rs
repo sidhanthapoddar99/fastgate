@@ -1,10 +1,14 @@
 use super::{GenerationId, Phase, PublishedView, RootIdentity, Store, backing, boot_id, refused};
+use crate::bounded_io::{self, Deadline};
 use crate::jobs::lifecycle::{Handoff, Phase as JobPhase};
 use crate::jobs::output::{OutputRole, OutputView};
 use crate::model::Registration;
 use fast_gate_diag::Result;
+use rustix::fd::OwnedFd;
 use rustix::fs::{self, StatVfsMountFlags};
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::time::Instant;
 
 impl Store {
     pub(crate) fn verify_output_view(
@@ -51,6 +55,7 @@ impl Store {
             .ok_or_else(|| refused(run, "the requested generation could not be verified"))?;
         a.release()
             .map_err(|error| crate::store::io(self.root(), "unlocked", &error))?;
+        let deadline = output_deadline(&job)?;
         match (&record.phase, role) {
             (Phase::Filling { allocation, root }, OutputRole::Producer)
                 if allocation.producer == *registration =>
@@ -64,7 +69,12 @@ impl Store {
             (Phase::Published { view, .. }, OutputRole::Reader)
                 if record.manifest.consumers.contains(run) =>
             {
-                verify_published(view, run)?;
+                inspect_published(view, deadline, None).map_err(|error| {
+                    refused(
+                        run,
+                        &format!("its protected output view could not be verified: {error}"),
+                    )
+                })?;
                 self.record_output_read(registration, OutputRead::new(generation.clone(), view))?;
                 Ok(OutputView::Reader {
                     generation: record.id,
@@ -140,6 +150,7 @@ impl Store {
         let (_, job) = self
             .granted_job(registration)?
             .ok_or_else(|| refused(run, "its output reader has no exact job grant"))?;
+        let deadline = output_deadline(&job)?;
         let launch = self.registered_launch(registration)?;
         for id in inputs.reads {
             let output = self
@@ -153,50 +164,66 @@ impl Store {
             let Phase::Published { view, .. } = output.phase else {
                 return Err(refused(job.id(), "a shared output is no longer published"));
             };
-            verify_published(&view, job.id())?;
-            if matches!(check, InputCheck::Retirement) {
-                if !launch.output_reads.contains(&OutputRead::new(id, &view)) {
-                    return Err(refused(run, "its exact shared output view was not entered"));
+            let content = match check {
+                InputCheck::Handoff => None,
+                InputCheck::Retirement => {
+                    if !launch.output_reads.contains(&OutputRead::new(id, &view)) {
+                        return Err(refused(run, "its exact shared output view was not entered"));
+                    }
+                    Some((output.manifest.logical_root, output.manifest.cap.bytes()))
                 }
-                let actual = super::fingerprint::published_digest(
-                    view.path,
-                    output.manifest.logical_root,
-                    output.manifest.cap.bytes(),
+            };
+            inspect_published(&view, deadline, content).map_err(|error| {
+                refused(
+                    run,
+                    &format!("its shared output could not be verified: {error}"),
                 )
-                .map_err(|error| {
-                    refused(
-                        job.id(),
-                        &format!(
-                            "the retired reader's shared output could not be verified: {error}"
-                        ),
-                    )
-                })?;
-                if actual != view.content {
-                    return Err(refused(
-                        job.id(),
-                        "the retired reader's shared output digest changed",
-                    ));
-                }
-            }
+            })?;
         }
         Ok(())
     }
 }
 
-pub(super) fn verify_published(view: &PublishedView, run: &crate::RunId) -> Result<()> {
-    let fd = backing::open(&view.path)?;
-    let failure =
-        |error: rustix::io::Errno| crate::store::io(&view.path, "verified", &error.into());
-    let actual = RootIdentity::read(&fd).map_err(failure)?;
-    let flags = fs::fstatvfs(&fd).map_err(failure)?.f_flag;
+fn output_deadline(job: &crate::jobs::lifecycle::Job) -> Result<Instant> {
+    job.deadline()
+        .map(|deadline| bounded_io::call_deadline().map_or(deadline, |bound| deadline.min(bound)))
+        .ok_or_else(|| refused(job.id(), "its shared output verification deadline expired"))
+}
+
+fn inspect_published(
+    view: &PublishedView,
+    deadline: Instant,
+    content: Option<(PathBuf, u64)>,
+) -> std::io::Result<()> {
+    let view = view.clone();
+    #[cfg(test)]
+    let stall = bounded_io::stalls::take(bounded_io::stalls::Point::OutputProbe);
+    bounded_io::read_before(Deadline::Local(deadline), move || {
+        #[cfg(test)]
+        bounded_io::stalls::hold(stall);
+        let fd = pinned_view(&view)?;
+        if let Some((logical, bytes)) = content
+            && super::fingerprint::hash_entered(&fd, &logical, bytes, deadline)? != view.content
+        {
+            return Err(std::io::Error::other(
+                "the retired reader's shared output digest changed",
+            ));
+        }
+        Ok(())
+    })
+}
+
+fn pinned_view(view: &PublishedView) -> std::io::Result<OwnedFd> {
+    let fd = backing::open(&view.path).map_err(std::io::Error::other)?;
+    let actual = RootIdentity::read(&fd)?;
+    let flags = fs::fstatvfs(&fd)?.f_flag;
     let required = StatVfsMountFlags::RDONLY | StatVfsMountFlags::NODEV | StatVfsMountFlags::NOSUID;
     if actual != view.identity || !flags.contains(required) {
-        return Err(refused(
-            run,
+        return Err(std::io::Error::other(
             "the published output provider changed identity or became writable",
         ));
     }
-    Ok(())
+    Ok(fd)
 }
 
 pub(crate) struct PreparedOutput {
@@ -292,7 +319,15 @@ impl Store {
             digest: source.manifest_digest(),
             content,
         };
-        verify_published(&view, run)?;
+        let (_, job) = self
+            .granted_job(registration)?
+            .ok_or_else(|| refused(run, "its producer grant is missing"))?;
+        inspect_published(&view, output_deadline(&job)?, None).map_err(|error| {
+            refused(
+                run,
+                &format!("its output provider could not be verified: {error}"),
+            )
+        })?;
         let combined = super::measure::allocated_with_provider(
             &writer.path,
             root,
@@ -343,5 +378,34 @@ impl Store {
             &prepared.id,
             super::Move::Publish(registration.clone(), prepared.view),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bounded_io::stalls::{self, Point};
+    use std::time::Duration;
+
+    #[test]
+    fn a_stalled_provider_identity_stops_the_retirement_check_at_its_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = RootIdentity::read(backing::open(dir.path()).unwrap()).unwrap();
+        let view = PublishedView {
+            path: dir.path().to_owned(),
+            identity: root,
+            digest: [0; 32],
+            content: [0; 32],
+        };
+        let (result, held) = stalls::with(Point::OutputProbe, || {
+            inspect_published(
+                &view,
+                Instant::now() + Duration::from_millis(300),
+                Some(("output".into(), 100)),
+            )
+        });
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        assert!(view.path.is_dir());
+        held.release();
     }
 }

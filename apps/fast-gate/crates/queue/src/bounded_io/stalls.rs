@@ -7,6 +7,7 @@ use std::time::Duration;
 pub(crate) enum Point {
     ScopeFlush,
     StartupAck,
+    OutputProbe,
 }
 
 pub(crate) struct Stall {

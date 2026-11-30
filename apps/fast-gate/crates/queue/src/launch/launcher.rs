@@ -513,7 +513,9 @@ impl Call {
         // while keeping the same bounded disk evidence under this authorization lock.
         let disk = store.disk_observation(&self.registration)?;
         if self.tree != Tree::Child {
-            store.verify_output_inputs(&self.registration, crate::store::InputCheck::Handoff)?;
+            crate::bounded_io::within(deadline, || {
+                store.verify_output_inputs(&self.registration, crate::store::InputCheck::Handoff)
+            })?;
         }
         let a = store.admission_for_start(deadline)?;
         let Some(record) = self.start_registration(store, asked)? else {
