@@ -132,14 +132,14 @@ fn runner(
     }
     let rust = match &run.kind {
         RunKind::Nextest(settings) => Some((
-            &settings.manifest,
-            &settings.manifest_declared,
-            &settings.target_dir,
+            &settings.build.manifest,
+            &settings.build.manifest_declared,
+            &settings.build.target_dir,
         )),
         RunKind::CargoTest(settings) => Some((
-            &settings.manifest,
-            &settings.manifest_declared,
-            &settings.target_dir,
+            &settings.build.manifest,
+            &settings.build.manifest_declared,
+            &settings.build.target_dir,
         )),
         RunKind::Command { .. } | RunKind::Parts(_) => None,
     };

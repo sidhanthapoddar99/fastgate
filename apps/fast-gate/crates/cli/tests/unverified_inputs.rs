@@ -169,7 +169,7 @@ command = ["touch", "proof"]
 selection = "affected"
 needs = ["prepare"]
 [target.rust]
-runner = "nextest"
+runner = "rust"
 manifest = "linked.toml"
 selection = "affected"
 [step.prepare]

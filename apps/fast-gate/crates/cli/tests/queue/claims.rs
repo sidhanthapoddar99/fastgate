@@ -196,8 +196,10 @@ fn an_inherited_run_checks_a_cargo_destination_missing_from_its_parent() {
         root.join("fast-gate.toml"),
         format!(
             r#"
+[defaults]
+rust-runner = "cargo-test"
 [target.rust-fixture]
-runner = "cargo-test"
+runner = "rust"
 manifest = "Cargo.toml"
 env = {{ PATH = {:?} }}
 "#,
@@ -267,8 +269,10 @@ fn a_native_build_checks_cargos_forced_tmpdir_before_starting_cargo() {
         root.join("fast-gate.toml"),
         format!(
             r#"
+[defaults]
+rust-runner = "cargo-test"
 [target.rust-fixture]
-runner = "cargo-test"
+runner = "rust"
 manifest = "Cargo.toml"
 env = {{ PATH = {:?}, TMPDIR = "/tmp" }}
 "#,

@@ -7,6 +7,7 @@ use super::paths::Paths;
 use super::resolve::location;
 use super::values::command_fault;
 use crate::de::Sourced;
+use crate::keys::project::RustRunner;
 use crate::keys::target::{self, Runner, StepDef, TargetDef};
 use fast_gate_diag::{Diagnostic, codes};
 use fast_gate_select::Pattern;
@@ -51,45 +52,56 @@ pub enum RunKind {
     Parts(Vec<String>),
 }
 
-/// A nextest target's settings.
+/// Cargo inputs shared by nextest, libtest and rustdoc.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Nextest {
-    /// The `Cargo.toml` to test, relative to the project root.
+pub struct RustBuild {
     pub manifest: String,
     pub manifest_declared: PathBuf,
     pub packages: Vec<String>,
     pub features: Vec<String>,
-    /// A nextest filterset.
+    pub target_dir: Option<String>,
+    pub profile: Option<String>,
+    pub targets: RustTargets,
+}
+
+/// An empty set takes Cargo's default selection, which includes documentation tests.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RustTargets {
+    pub lib: bool,
+    pub bins: bool,
+    pub tests: bool,
+    pub named: Vec<String>,
+}
+
+impl RustTargets {
+    pub fn is_default(&self) -> bool {
+        !self.lib && !self.bins && !self.tests && self.named.is_empty()
+    }
+}
+
+/// A nextest target's settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nextest {
+    pub build: RustBuild,
     pub filter: Option<String>,
     pub run_ignored: target::RunIgnored,
-    /// Cargo's build folder, relative to the project root.
-    pub target_dir: Option<String>,
+    pub threads: Option<NonZeroU32>,
 }
 
 /// A plain Cargo test target's settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CargoTest {
-    pub manifest: String,
-    pub manifest_declared: PathBuf,
-    pub packages: Vec<String>,
-    pub features: Vec<String>,
+    pub build: RustBuild,
     pub run_ignored: target::RunIgnored,
-    pub target_dir: Option<String>,
-    pub profile: Option<String>,
     pub threads: Option<NonZeroU32>,
-    pub selection: CargoTestSelection,
+    pub scope: CargoTestScope,
 }
 
-/// Cargo admits documentation tests alone or binary targets in any combination.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CargoTestSelection {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CargoTestScope {
+    /// Cargo's default selection or the configured native target selectors.
+    Default,
     Doc,
-    Binaries {
-        lib: bool,
-        bins: bool,
-        tests: bool,
-        named: Vec<String>,
-    },
 }
 
 /// A step several targets share.
@@ -117,6 +129,7 @@ pub struct StepPath {
 /// it sets no budget of its own.
 pub(super) fn run_of(
     target: &Sourced<TargetDef>,
+    rust_runner: RustRunner,
     heavy: bool,
     fast_budget: Duration,
     paths: &Paths<'_>,
@@ -131,8 +144,7 @@ pub(super) fn run_of(
         .and_then(|path| resolved(path, paths.literal(path), faults));
     let kind = match def.runner {
         Runner::Command => command_kind(target, faults),
-        Runner::Nextest => nextest_kind(target, cwd.is_some(), paths, faults),
-        Runner::CargoTest => cargo_test_kind(target, cwd.is_some(), paths, faults),
+        Runner::Rust => rust_kind(target, rust_runner, cwd.is_some(), paths, faults),
         Runner::Parts => parts_kind(target, faults),
         _ => unreachable!("tool runners resolve as checks"),
     };
@@ -300,26 +312,6 @@ pub(super) fn check_parts(
     }
 }
 
-fn nextest_kind(
-    target: &Sourced<TargetDef>,
-    different_cwd: bool,
-    paths: &Paths<'_>,
-    faults: &mut Vec<Diagnostic>,
-) -> Option<RunKind> {
-    let def = &target.value;
-    let (manifest, manifest_declared, target_dir) =
-        cargo_paths(target, different_cwd, paths, faults)?;
-    Some(RunKind::Nextest(Nextest {
-        manifest,
-        manifest_declared,
-        packages: strings(&def.packages),
-        features: strings(&def.features),
-        filter: def.filter.as_ref().map(|f| f.value.clone()),
-        run_ignored: def.run_ignored.unwrap_or_default(),
-        target_dir,
-    }))
-}
-
 fn resolved<T>(
     key: &Sourced<String>,
     result: Result<T, String>,
@@ -362,6 +354,72 @@ fn strings(list: &[Sourced<String>]) -> Vec<String> {
     list.iter().map(|s| s.value.clone()).collect()
 }
 
+fn rust_kind(
+    target: &Sourced<TargetDef>,
+    runner: RustRunner,
+    different_cwd: bool,
+    paths: &Paths<'_>,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<RunKind> {
+    let def = &target.value;
+    let (manifest, manifest_declared, target_dir) =
+        cargo_paths(target, different_cwd, paths, faults)?;
+    let build = RustBuild {
+        manifest,
+        manifest_declared,
+        packages: strings(&def.packages),
+        features: strings(&def.features),
+        target_dir,
+        profile: def.profile.as_ref().map(|v| v.value.clone()),
+        targets: RustTargets {
+            lib: def.lib.as_ref().is_some_and(|v| v.value),
+            bins: def.bins.as_ref().is_some_and(|v| v.value),
+            tests: def.tests.as_ref().is_some_and(|v| v.value),
+            named: strings(&def.test),
+        },
+    };
+    let scope = rust_scope(def, &build.targets, faults);
+    let run_ignored = def.run_ignored.unwrap_or_default();
+    let threads = def.threads.as_ref().map(|v| v.value);
+    if let Some(filter) = &def.filter
+        && (scope == CargoTestScope::Doc || runner == RustRunner::CargoTest)
+    {
+        faults.push(filter.diagnostic(&codes::run::FOREIGN_KEY,
+            "`filter` is a nextest filterset for native tests; remove it or use `defaults.rust-runner = \"nextest\"` with a native selection"));
+    }
+    Some(match (runner, scope) {
+        (RustRunner::Nextest, CargoTestScope::Default) => RunKind::Nextest(Nextest {
+            build,
+            filter: def.filter.as_ref().map(|f| f.value.clone()),
+            run_ignored,
+            threads,
+        }),
+        _ => RunKind::CargoTest(CargoTest {
+            build,
+            run_ignored,
+            threads,
+            scope,
+        }),
+    })
+}
+
+fn rust_scope(
+    def: &TargetDef,
+    targets: &RustTargets,
+    faults: &mut Vec<Diagnostic>,
+) -> CargoTestScope {
+    let Some(doc) = def.doc.as_ref().filter(|doc| doc.value) else {
+        return CargoTestScope::Default;
+    };
+    if !targets.is_default() {
+        faults.push(doc.diagnostic(
+            &codes::config::BAD_VALUE,
+            "`doc` selects documentation tests alone; remove `lib`, `bins`, `tests` and `test`",
+        ));
+    }
+    CargoTestScope::Doc
+}
+
 fn cargo_paths(
     target: &Sourced<TargetDef>,
     different_cwd: bool,
@@ -382,47 +440,6 @@ fn cargo_paths(
         .as_ref()
         .and_then(|key| resolved(key, paths.runner_path(key, different_cwd), faults));
     Some((manifest, manifest_declared, target_dir))
-}
-
-fn cargo_test_kind(
-    target: &Sourced<TargetDef>,
-    different_cwd: bool,
-    paths: &Paths<'_>,
-    faults: &mut Vec<Diagnostic>,
-) -> Option<RunKind> {
-    let def = &target.value;
-    let (manifest, manifest_declared, target_dir) =
-        cargo_paths(target, different_cwd, paths, faults)?;
-    let lib = def.lib.as_ref().is_some_and(|v| v.value);
-    let bins = def.bins.as_ref().is_some_and(|v| v.value);
-    let tests = def.tests.as_ref().is_some_and(|v| v.value);
-    let selection = if let Some(doc) = def.doc.as_ref().filter(|doc| doc.value) {
-        if lib || bins || tests || !def.test.is_empty() {
-            faults.push(doc.diagnostic(
-                &codes::config::BAD_VALUE,
-                "`doc` selects documentation tests alone; remove `lib`, `bins`, `tests` and `test`",
-            ));
-        }
-        CargoTestSelection::Doc
-    } else {
-        CargoTestSelection::Binaries {
-            lib,
-            bins,
-            tests,
-            named: strings(&def.test),
-        }
-    };
-    Some(RunKind::CargoTest(CargoTest {
-        manifest,
-        manifest_declared,
-        packages: strings(&def.packages),
-        features: strings(&def.features),
-        run_ignored: def.run_ignored.unwrap_or_default(),
-        target_dir,
-        profile: def.profile.as_ref().map(|v| v.value.clone()),
-        threads: def.threads.as_ref().map(|v| v.value),
-        selection,
-    }))
 }
 
 /// The case budget: the target's own, else `defaults.budget` for a fast-tier target whose runner
@@ -487,19 +504,11 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
                 ("target-dir", def.target_dir.is_some()),
             ],
         ),
-        Runner::Nextest => (
-            "nextest",
+        Runner::Rust => (
+            "rust",
             vec![
                 ("command", def.command.is_some()),
                 ("junit", def.junit.is_some()),
-            ],
-        ),
-        Runner::CargoTest => (
-            "cargo-test",
-            vec![
-                ("command", def.command.is_some()),
-                ("junit", def.junit.is_some()),
-                ("filter", def.filter.is_some()),
             ],
         ),
         Runner::Parts => (
@@ -522,7 +531,7 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
         ),
         _ => unreachable!("tool runners resolve as checks"),
     };
-    let plain_cargo = [
+    let rust_only = [
         ("lib", def.lib.is_some()),
         ("bins", def.bins.is_some()),
         ("tests", def.tests.is_some()),
@@ -535,11 +544,7 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
         .into_iter()
         .chain(super::checks::keys(def))
         .chain([("parts", def.runner != Runner::Parts && def.parts.is_some())])
-        .chain(
-            plain_cargo
-                .into_iter()
-                .filter(|_| def.runner != Runner::CargoTest),
-        );
+        .chain(rust_only.into_iter().filter(|_| def.runner != Runner::Rust));
     for (key, _) in foreign.filter(|(_, is_set)| *is_set) {
         let mut d = target.diagnostic(
             &codes::run::FOREIGN_KEY,

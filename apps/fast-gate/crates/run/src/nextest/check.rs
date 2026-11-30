@@ -36,7 +36,7 @@ pub fn targets(root: &Path, runs: &BTreeMap<String, Run>) -> Vec<Diagnostic> {
         let RunKind::Nextest(n) = &run.kind else {
             continue;
         };
-        match workspace::config_for(root, &n.manifest) {
+        match workspace::config_for(root, &n.build.manifest) {
             Ok(Some(path)) => {
                 let least = configs.entry(path).or_insert(case_cap(run));
                 *least = match (*least, case_cap(run)) {
@@ -45,7 +45,7 @@ pub fn targets(root: &Path, runs: &BTreeMap<String, Run>) -> Vec<Diagnostic> {
                 };
             }
             Ok(None) => {}
-            Err(why) => out.push(discovery_fault(&root.join(&n.manifest), why)),
+            Err(why) => out.push(discovery_fault(&root.join(&n.build.manifest), why)),
         }
     }
     out.extend(configs.iter().flat_map(|(path, cap)| check(path, *cap)));
@@ -275,13 +275,18 @@ slow-timeout = "10m"
         Run {
             cwd: None,
             kind: RunKind::Nextest(fast_gate_config::Nextest {
-                manifest: manifest.into(),
-                manifest_declared: manifest.into(),
-                packages: Vec::new(),
-                features: Vec::new(),
+                build: fast_gate_config::RustBuild {
+                    manifest: manifest.into(),
+                    manifest_declared: manifest.into(),
+                    packages: Vec::new(),
+                    features: Vec::new(),
+                    target_dir: None,
+                    profile: None,
+                    targets: Default::default(),
+                },
                 filter: None,
                 run_ignored: fast_gate_config::project::RunIgnored::Default,
-                target_dir: None,
+                threads: None,
             }),
             wrap: Vec::new(),
             env: BTreeMap::new(),
