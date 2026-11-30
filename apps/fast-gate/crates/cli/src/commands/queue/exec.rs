@@ -99,7 +99,10 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         Wait::yes()
     };
     let (target, class, priority) = (request.target.clone(), request.class, request.priority);
-    let mut lease = queue.admit(request, wait, &mut |_| {})?;
+    let run = request.run.clone();
+    let mut lease = queue.admit(request, wait, &mut |verdict| {
+        ctx.admission.observe(&run, &target, verdict);
+    })?;
     let argv: Vec<OsString> = m
         .get_many::<OsString>("command")
         .into_iter()
@@ -484,7 +487,7 @@ mod tests {
             Store::at(&dir.path().join("queue")).expect("queue"),
             Limits {
                 reserve_cpu: Amount::Count(0),
-                reserve_memory: Amount::Count(0),
+                reserve_memory: Some(Amount::Count(0)),
                 memory_floor: Amount::Count(1),
                 disk_floor: Amount::Count(0),
                 edit_lane: 0,

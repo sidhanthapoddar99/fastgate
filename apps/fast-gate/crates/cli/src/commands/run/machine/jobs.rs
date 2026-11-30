@@ -365,7 +365,9 @@ impl Driver<'_, '_> {
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
         let job = self
             .queue
-            .admit_job_observed(request, &ready, self.interrupt, &mut |_| {})
+            .admit_job_observed(request, &ready, self.interrupt, &mut |verdict| {
+                self.ctx.admission.observe(&prepared.run, target, verdict);
+            })
             .map_err(queue_fault)?;
         let picked = Picked {
             targets: vec![target.into()],

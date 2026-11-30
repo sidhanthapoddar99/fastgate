@@ -1,6 +1,7 @@
 //! The frame every command runs in: it parses the command line, runs the command, prints its
 //! outcome as text or one JSON document, maps it to the exit code, and catches panics.
 
+pub(crate) mod admission;
 pub mod catalog;
 pub(crate) mod confirm;
 mod crash;
@@ -127,6 +128,7 @@ fn dispatch(
         run_worker,
         path: leaf_path(name, sub),
         root,
+        admission: &admission::Waits::default(),
     };
     let command = ctx.path.join(" ");
     let result = (spec.run)(&ctx, sub);
@@ -138,7 +140,9 @@ fn dispatch(
     {
         emit::job_result(&command, result)
     } else {
-        emit::result(json, &command, result)
+        let mut printed = emit::result(json, &command, result);
+        ctx.admission.attach(json, &mut printed);
+        printed
     }
 }
 

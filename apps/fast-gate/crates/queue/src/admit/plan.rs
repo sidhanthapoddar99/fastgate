@@ -229,7 +229,7 @@ mod tests {
     fn queue(dir: &Path, reserve_cpu: u64) -> Queue {
         let limits = super::Limits {
             reserve_cpu: Amount::Count(reserve_cpu),
-            reserve_memory: Amount::Count(0),
+            reserve_memory: Some(Amount::Count(0)),
             memory_floor: Amount::Count(1),
             disk_floor: Amount::Count(0),
             edit_lane: 0,
