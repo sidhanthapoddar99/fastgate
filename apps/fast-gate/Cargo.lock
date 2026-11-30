@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-cache"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "fast-gate-config",
  "fast-gate-git",
