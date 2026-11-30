@@ -2,15 +2,16 @@
 
 use super::environment;
 use crate::sandbox::{self, AccessMode, Grant, SharedMemoryBaseline};
+use rustix::fs::{self, Dir, FileType, OFlags};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{self, BufRead, BufReader, IoSlice, Read},
     num::NonZeroU64,
     os::{
-        fd::AsFd,
+        fd::{AsFd, AsRawFd},
         unix::{net::UnixStream, process::CommandExt},
     },
     path::PathBuf,
@@ -46,7 +47,8 @@ pub fn dispatch() -> Option<ExitCode> {
 }
 
 fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io::Result<()> {
-    clean_descriptors()?;
+    clean_descriptors(Dir::new(File::open("/proc/self/fd")?)?)?;
+    verify_outputs()?;
     let scope = program
         .strip_prefix(&setup.root)
         .map_err(io::Error::other)?;
@@ -62,6 +64,7 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
     let root = File::open(&setup.root)?;
     let shm = setup.shm.verify_private(setup.shm_limit)?;
     let null = File::open("/dev/null")?;
+    let descriptors = Dir::new(File::open("/proc/self/fd")?)?;
     let digest = current_image()?;
     sandbox::enforce(&[
         Grant {
@@ -86,6 +89,9 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
     let environment = environment::read(&mut controller)?;
     sandbox::replace_stdin(null.as_fd())?;
     drop((controller, root, shm, null));
+    verify_null(std::io::stdin(), OFlags::RDONLY)?;
+    verify_outputs()?;
+    clean_descriptors(descriptors)?;
     Err(Command::new(program)
         .args(argv)
         .env_clear()
@@ -128,25 +134,36 @@ fn report_root(controller: &UnixStream, root: &File, helper: [u8; 32]) -> io::Re
     Ok(())
 }
 
-fn clean_descriptors() -> io::Result<()> {
-    let directory = std::path::Path::new("/proc/self/fd");
-    let inherited = fs::read_dir(directory)?
-        .map(|entry| entry.map(|entry| entry.file_name()))
-        .collect::<io::Result<Vec<_>>>()?;
-    for fd in inherited {
-        if ["0", "1", "2"].iter().any(|stdio| fd == *stdio) {
-            continue;
+fn clean_descriptors(directory: Dir) -> io::Result<()> {
+    let scanning = directory.fd()?.as_raw_fd().to_string();
+    for entry in directory {
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if !matches!(name, b"." | b".." | b"0" | b"1" | b"2") && name != scanning.as_bytes() {
+            return Err(io::Error::other(
+                "an unexpected descriptor reached the launcher",
+            ));
         }
-        // The glob can include its own descriptor, which is already closed after collection.
-        match fs::symlink_metadata(directory.join(&fd)) {
-            Err(why) if why.kind() == io::ErrorKind::NotFound => {}
-            Err(why) => return Err(why),
-            Ok(_) => {
-                return Err(io::Error::other(
-                    "an unexpected descriptor reached the launcher",
-                ));
-            }
-        }
+    }
+    Ok(())
+}
+
+fn verify_outputs() -> io::Result<()> {
+    verify_null(std::io::stdout(), OFlags::WRONLY)?;
+    verify_null(std::io::stderr(), OFlags::WRONLY)
+}
+
+fn verify_null(fd: impl AsFd, access: OFlags) -> io::Result<()> {
+    let stat = fs::fstat(&fd)?;
+    let flags = fs::fcntl_getfl(&fd)?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::CharacterDevice
+        || stat.st_rdev != fs::makedev(1, 3)
+        || flags & OFlags::ACCMODE != access
+        || flags.contains(OFlags::PATH)
+    {
+        return Err(io::Error::other(
+            "a standard descriptor is not its verified null sink",
+        ));
     }
     Ok(())
 }

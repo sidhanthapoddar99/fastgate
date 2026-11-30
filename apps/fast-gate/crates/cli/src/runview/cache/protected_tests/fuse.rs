@@ -1,6 +1,7 @@
 use super::*;
 use fast_gate_cache::{CommandRecipe, LaneSource};
 use fast_gate_home::{Area, Reader, store::MIGRATIONS};
+use fast_gate_process::sandbox::launch::{Command, Pending};
 use fast_gate_queue::{
     Lease,
     lanes::{BuildKey, LanePins, LanePool, LaneStatus, Mirror, Snapshot, Source, SourceGrant},
@@ -9,6 +10,7 @@ use std::{
     ffi::OsStr,
     fs::File,
     num::{NonZeroU16, NonZeroU64},
+    os::{fd::OwnedFd, unix::net::UnixStream},
     time::Instant,
 };
 
@@ -24,6 +26,7 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
     let queue = f.queue();
     let first = identity("fuse-first");
     let second = identity("fuse-hit");
+    let duplex = identity("fuse-duplex");
     let mut writer = reserve(&queue, &f, &first);
     let second_id = RunId::new(&second.run_id).unwrap();
     let lane = LanePool::new(f.project.clone(), NonZeroU16::new(1).unwrap())
@@ -66,7 +69,8 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
         &keyed_inputs,
         &recipe(&context, &helper, &argv()),
     );
-    pins.publish(&generation, &registration, [second_id])
+    let duplex_id = RunId::new(&duplex.run_id).unwrap();
+    pins.publish(&generation, &registration, [second_id, duplex_id])
         .unwrap();
     let mut reader = reserve(&queue, &f, &second);
     let reader_id = reader.registration();
@@ -99,6 +103,16 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
             &helper,
             &["input".into(), "statx".into(), "mount-id".into()],
         ),
+    );
+    drop(reader);
+    pins.reader_retired(&generation, &reader_id).unwrap();
+    let mut reader = reserve(&queue, &f, &duplex);
+    let reader_id = reader.registration();
+    pins.start_reader(&generation, reader_id.clone()).unwrap();
+    deny_duplex(
+        &mut reader,
+        &publication.claim(&pins, &reader_id).unwrap(),
+        &recipe(&context, &helper, &argv()),
     );
     drop(reader);
     pins.reader_retired(&generation, &reader_id).unwrap();
@@ -359,4 +373,40 @@ fn probe_mount_id(provider: &Path) -> Vec<u8> {
     );
     assert_eq!(output.stdout.len(), 8);
     output.stdout
+}
+
+fn deny_duplex(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) {
+    let mount = grant.mount_request(CAP).unwrap();
+    let mut launch = Pending::new(
+        &Command {
+            helper: recipe.helper,
+            helper_digest: recipe.context.fast_gate_binary,
+            provider: mount.provider(),
+            logical_root: mount.logical_root(),
+            private_shm_bytes: mount.private_shm_bytes(),
+            program: &mount.logical_root().join(recipe.program),
+            args: recipe.args,
+            environment: recipe.context.environment,
+            trace_pipe: None,
+        },
+        &[],
+    )
+    .unwrap();
+    let stdin = launch.take_stdin().unwrap();
+    let (_other, duplex) = UnixStream::pair().unwrap();
+    let Launch::Started(started) = lease
+        .launch(launch.argv(), |cmd| {
+            cmd.env_clear()
+                .stdin(stdin)
+                .stdout(Stdio::from(OwnedFd::from(duplex)))
+                .stderr(Stdio::null());
+        })
+        .unwrap()
+    else {
+        panic!("the fixture never launched")
+    };
+    let proof = grant.authorize_launch(launch, Instant::now() + Duration::from_secs(15));
+    let finished = started.wait().unwrap();
+    assert!(proof.is_err(), "a duplex descriptor must fail before READY");
+    assert!(matches!(finished.ended, Ended::Exited(status) if !status.success()));
 }
