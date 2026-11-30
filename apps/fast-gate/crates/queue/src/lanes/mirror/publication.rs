@@ -134,6 +134,7 @@ impl PublishedSource {
             policy,
             |event| match event {
                 Bind::Base(root) => claims.change(|journal, owner| journal.bind(owner, key, root)),
+                Bind::Pending => claims.change(|journal, owner| journal.mount_pending(owner, key)),
                 Bind::Provider(provider) => {
                     claims.publish(key, provider)?;
                     pins.bind_publication(generation, registration, &intent, mount_intent, provider)

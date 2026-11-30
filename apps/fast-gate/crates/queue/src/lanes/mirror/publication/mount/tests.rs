@@ -37,7 +37,7 @@ fn retirement_reconciles_a_detached_mount_and_retries_a_transient_observation() 
     let mut replacement = Mount::publish(ReadOnlySource::new(tree.clone()), &plan).unwrap();
     assert_ne!(retired.provider, Some(replacement.identity().mount));
     assert_eq!(
-        recover_mount(controller.locked_root(), &retired, plan.label())
+        recover_mount(controller.locked_root(), &retired)
             .unwrap_err()
             .raw_os_error(),
         Some(Errno::STALE.raw_os_error())

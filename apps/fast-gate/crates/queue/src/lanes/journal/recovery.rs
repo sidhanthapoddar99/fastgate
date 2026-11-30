@@ -17,8 +17,8 @@ pub(super) fn object(
 ) -> io::Result<()> {
     intent.validate()?;
     let parent = intent.open_parent()?;
-    if let Kind::Mount { label } = &intent.kind {
-        crate::lanes::mirror::recover_mount(controller, intent, label)?;
+    if matches!(&intent.kind, Kind::Mount { .. } | Kind::MountPending { .. }) {
+        crate::lanes::mirror::recover_mount(controller, intent)?;
     }
     remove_root(&parent, intent, inventory)?;
     fs::fsync(&parent)?;
