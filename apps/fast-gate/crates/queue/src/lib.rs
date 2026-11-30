@@ -26,7 +26,7 @@ pub mod store;
 pub mod tree;
 pub mod view;
 
-pub use admit::{Probe, Queue, Request, Wait};
+pub use admit::{JobAdmission, Probe, Queue, QueuedJob, Request, Wait};
 pub use launch::{Ended, Finished, LAUNCHER, Launch, Started};
 pub use lease::{LEASE_ENV, Lease, MEMORY_ENV, SLOTS_ENV, THREADS_ENV};
 pub use model::{Ask, Cap, Class, Limits, POOL_PREFIX, Priority, RunId, Slot, connection_pool};

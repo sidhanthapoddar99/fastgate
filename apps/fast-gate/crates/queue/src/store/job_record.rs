@@ -202,7 +202,10 @@ impl Store {
         ledger.stops_job(job.invocation(), registration)
     }
 
-    fn granted_job(&self, registration: &Registration) -> Result<Option<(&JobLedger, Job)>> {
+    pub(super) fn granted_job(
+        &self,
+        registration: &Registration,
+    ) -> Result<Option<(&JobLedger, Job)>> {
         let Some(ledger) = self.jobs() else {
             return Ok(None);
         };

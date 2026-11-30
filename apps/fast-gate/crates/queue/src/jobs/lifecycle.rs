@@ -54,7 +54,7 @@ pub enum Verdict {
 
 /// A durable job's owned queue lease. Payload authorization belongs to its job handoff.
 #[derive(Debug)]
-pub struct AdmittedJob(pub(crate) Lease);
+pub struct AdmittedJob(pub(crate) Box<Lease>);
 
 impl AdmittedJob {
     pub fn grant(&self) -> OwnedGrant {

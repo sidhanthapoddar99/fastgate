@@ -105,12 +105,11 @@ impl Store {
 
     /// The lease at `path`, read through one descriptor, or `None` when it is gone.
     pub(crate) fn read_lease(&self, path: &Path) -> fast_gate_diag::Result<Option<Lease>> {
-        match open(path)? {
-            Some(opened) => read_entry(&opened, path)
-                .map(Some)
-                .map_err(EntryError::diagnostic),
-            None => Ok(None),
-        }
+        read_named(path)
+    }
+
+    pub(crate) fn read_ticket(&self, run: &RunId) -> fast_gate_diag::Result<Option<Ticket>> {
+        read_named(&self.ticket_path(run))
     }
 
     /// Reads every ticket, lease, hold and cancel.
@@ -293,6 +292,14 @@ impl EntryError {
             Self::Invalid(d) | Self::Need(d) => d,
         }
     }
+}
+
+fn read_named<T: DeserializeOwned + Format + Named>(
+    path: &Path,
+) -> fast_gate_diag::Result<Option<T>> {
+    open(path)?
+        .map(|opened| read_entry(&opened, path).map_err(EntryError::diagnostic))
+        .transpose()
 }
 
 /// One live record, read through the descriptor its liveness was probed on. A record in another

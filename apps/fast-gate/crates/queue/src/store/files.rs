@@ -32,16 +32,28 @@ impl TicketFile {
             .set_modified(time)
             .map_err(|e| io(&self.path, "touched", &e))
     }
-}
 
-impl Drop for TicketFile {
-    fn drop(&mut self) {
+    /// Keep the ticket and its name durable before giving a coordinator its registration.
+    pub(crate) fn sync(&self) -> fast_gate_diag::Result<()> {
+        self.file
+            .sync_all()
+            .and_then(|()| self.dir.sync_all())
+            .map_err(|e| io(&self.path, "synced", &e))
+    }
+
+    pub(crate) fn remove(&self) {
         if let Some(name) = self.path.file_name()
             && statat(&self.dir, name, AtFlags::SYMLINK_NOFOLLOW)
                 .is_ok_and(|stat| (stat.st_dev, stat.st_ino) == self.identity)
         {
             let _ = unlinkat(&self.dir, name, AtFlags::empty());
         }
+    }
+}
+
+impl Drop for TicketFile {
+    fn drop(&mut self) {
+        self.remove();
     }
 }
 

@@ -11,7 +11,7 @@
 
 use crate::admit::Queue;
 use crate::machine::procs;
-use crate::model::RunId;
+use crate::model::{Registration, RunId};
 use crate::scope::Slice;
 use crate::store::{Admission, Liveness, Mark, Presence, RunState, Stage};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -103,6 +103,23 @@ impl Queue {
             }),
             None => Err(no_such_run(run)),
         }
+    }
+
+    /// Cancel the exact registration returned at submission, even if it has since granted.
+    /// Success for a waiting job means it can no longer acquire a grant.
+    pub fn cancel_job(&self, registration: &Registration) -> fast_gate_diag::Result<Cancelled> {
+        let a = self.store.admission()?;
+        let run = &registration.run;
+        if self.store.has_exact_job_grant(&a, registration)? {
+            return reach(self.mark(&a, run, RunState::Running)?);
+        }
+        self.store
+            .finish_waiting_job(&a, registration, "cancelled while waiting")?;
+        Ok(Cancelled {
+            run: run.clone(),
+            state: RunState::Waiting,
+            reached: Reached::Waiter,
+        })
     }
 
     /// Cancels every run of `project` that waits or runs: chosen and marked in one transaction,
