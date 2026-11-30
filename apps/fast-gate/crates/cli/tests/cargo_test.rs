@@ -1,8 +1,7 @@
 //! Real Cargo, libtest and rustdoc through the guarded runner.
 
-mod common;
-
-use common::{Sample, code, fixture, stdout};
+use crate::common;
+use crate::common::{Sample, code, fixture, stdout};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

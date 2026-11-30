@@ -2,11 +2,9 @@
 //! breaks one producer at a time, and the run must never read the break as a pass, nor let a
 //! later step's error stand in place of an earlier fault.
 
-mod common;
-
-use common::fixture;
-use common::fixture::cargo_shim as stand_in;
-use common::{code, stdout};
+use crate::common::fixture;
+use crate::common::fixture::cargo_shim as stand_in;
+use crate::common::{code, stdout};
 use serde_json::Value;
 use std::path::Path;
 

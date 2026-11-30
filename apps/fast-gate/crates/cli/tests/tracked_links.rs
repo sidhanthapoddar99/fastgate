@@ -1,8 +1,7 @@
 //! Changed-only selection widens on tracked symlinks and refuses hidden index changes.
 
-mod common;
-
-use common::{Sample, code, git, git_command, stdout};
+use crate::common;
+use crate::common::{Sample, code, git, git_command, stdout};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::symlink;

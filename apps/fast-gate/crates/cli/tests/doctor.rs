@@ -1,6 +1,4 @@
-mod common;
-
-use common::{Sample, code, stdout};
+use crate::common::{Sample, code, stdout};
 
 #[test]
 fn doctor_shows_an_accounting_source_without_writing() {

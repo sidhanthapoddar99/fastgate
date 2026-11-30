@@ -1,8 +1,7 @@
 //! The test fixtures never touch the repository the tests run from, even when the caller's
 //! environment points git at it, as a git hook's does.
 
-mod common;
-
+use crate::common;
 use std::path::Path;
 use std::process::Command;
 
@@ -24,8 +23,9 @@ fn snapshot(dir: &Path) -> (String, Vec<u8>, Vec<String>) {
 #[test]
 #[ignore = "run only as a child of a_sample_never_writes_to_the_callers_repository"]
 fn sample_child() {
-    assert!(std::env::var_os(CHILD).is_some(), "run only as a child");
+    let witness = std::env::var_os(CHILD).expect("run only as a child");
     let _sample = common::Sample::new();
+    std::fs::write(witness, "ran").expect("report the child fixture ran");
 }
 
 #[test]
@@ -37,10 +37,16 @@ fn a_sample_never_writes_to_the_callers_repository() {
     common::git(caller.path(), &["commit", "-q", "-m", "caller"]);
     let before = snapshot(caller.path());
 
+    let witness = tempfile::NamedTempFile::new().expect("child witness");
     let git_dir = caller.path().join(".git");
     let ok = Command::new(std::env::current_exe().expect("this test binary"))
-        .args(["--exact", "sample_child", "--ignored", "--test-threads=1"])
-        .env(CHILD, "1")
+        .args([
+            "--exact",
+            "fixtures::sample_child",
+            "--ignored",
+            "--test-threads=1",
+        ])
+        .env(CHILD, witness.path())
         .env("GIT_DIR", &git_dir)
         .env("GIT_WORK_TREE", caller.path())
         .env("GIT_INDEX_FILE", git_dir.join("index"))
@@ -48,6 +54,10 @@ fn a_sample_never_writes_to_the_callers_repository() {
         .expect("spawn")
         .success();
     assert!(ok, "the child failed to build a sample");
+    assert_eq!(
+        std::fs::read_to_string(witness.path()).expect("child witness"),
+        "ran"
+    );
     assert_eq!(
         snapshot(caller.path()),
         before,

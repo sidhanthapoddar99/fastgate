@@ -1,9 +1,7 @@
 //! A command target that writes a JUnit report: fast-gate names the report's path for each run,
 //! reads only that file, and takes nothing that is not a whole JUnit document as a report.
 
-mod common;
-
-use common::{Sample, code, stdout};
+use crate::common::{Sample, code, stdout};
 use serde_json::Value;
 use std::time::Duration;
 

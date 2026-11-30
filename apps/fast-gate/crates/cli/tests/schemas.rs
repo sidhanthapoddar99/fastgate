@@ -5,9 +5,8 @@
 //! run. The frame's own documents (a parser error, a bare `fast-gate`, a crash, `--version`) are
 //! checked against the envelope and the version schema.
 
-mod common;
-
-use common::{Sample, code, split};
+use crate::common;
+use crate::common::{Sample, code, split};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

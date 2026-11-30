@@ -4,15 +4,13 @@
 
 mod cgroups;
 mod claims;
-#[path = "../common/mod.rs"]
-mod common;
 mod exec;
 #[path = "../../../queue/tests/common/held.rs"]
 mod held;
 mod homes;
 mod steer;
 
-use common::{Sample, code, stderr};
+use crate::common::{Sample, code, stderr};
 use serde_json::Value;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};

@@ -1,11 +1,11 @@
 //! `run` judges, records and reports; `times` and `plan` read what it recorded and never create a
 //! home of their own.
 
-mod common;
 #[path = "run/manager_deadline.rs"]
 mod manager_deadline;
 
-use common::{Sample, code, stdout};
+use crate::common;
+use crate::common::{Sample, code, stdout};
 use serde_json::Value;
 
 /// A project file beside the sample's own, with a passing and a failing command target.

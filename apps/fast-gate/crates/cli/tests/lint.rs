@@ -1,8 +1,7 @@
 //! The public changed-only check through Git, the queue and the native report parser.
 
-mod common;
-
-use common::{Sample, code, git};
+use crate::common;
+use crate::common::{Sample, code, git};
 use std::fs;
 
 const RUFF: &str = r#"

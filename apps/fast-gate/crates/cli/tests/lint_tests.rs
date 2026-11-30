@@ -1,8 +1,7 @@
 //! `fast-gate lint-tests` on a sample project: what it reads, the exit it claims, and its SARIF.
 
-mod common;
-
-use common::{Sample, code, git};
+use crate::common;
+use crate::common::{Sample, code, git};
 use std::fs;
 
 const LONG_TEST: &str = "def test_a():\n    x = 1\n";

@@ -1,8 +1,6 @@
 //! Inputs without a Git comparison still reach their consumers in changed plans and runs.
 
-mod common;
-
-use common::{Sample, code, git};
+use crate::common::{Sample, code, git};
 
 fn names(doc: &serde_json::Value) -> Vec<&str> {
     doc["targets"]

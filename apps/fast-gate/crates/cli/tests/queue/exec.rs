@@ -1,7 +1,7 @@
 //! `queue exec`: the width it passes down, what it reports, and the run's slice.
 
+use super::*;
 use crate::common::{code, stderr, stdout};
-use crate::*;
 use serde_json::Value;
 use std::time::Duration;
 

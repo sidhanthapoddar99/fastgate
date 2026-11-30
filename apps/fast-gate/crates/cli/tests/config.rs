@@ -1,7 +1,6 @@
 //! `fast-gate config` and `fast-gate check`, run as the built binary against projects on disk.
 
-mod common;
-
+use crate::common;
 use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output};

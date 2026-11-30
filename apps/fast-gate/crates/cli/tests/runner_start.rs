@@ -1,8 +1,7 @@
 //! The launcher separates a producer's startup from its workload result.
 
-mod common;
-
-use common::{Sample, code, stdout};
+use crate::common;
+use crate::common::{Sample, code, stdout};
 
 #[test]
 fn an_invalid_utf8_guard_value_is_a_usage_error() {

@@ -2,10 +2,9 @@
 //! own identity, a second run with slow-first priorities still runs, a failure lands on the case
 //! that failed, and budgets fail a slow case.
 
-mod common;
-
-use common::fixture::{self, CASES};
-use common::{code, stdout};
+use crate::common;
+use crate::common::fixture::{self, CASES};
+use crate::common::{code, stdout};
 use serde_json::Value;
 use std::path::Path;
 

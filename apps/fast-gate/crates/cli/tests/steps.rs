@@ -2,9 +2,8 @@
 //! however many targets need it, a failed step keeps its targets from running, and a run over a
 //! change set runs exactly the targets `plan` names for it.
 
-mod common;
-
-use common::{Sample, code, git};
+use crate::common;
+use crate::common::{Sample, code, git};
 use serde_json::Value;
 use std::path::Path;
 

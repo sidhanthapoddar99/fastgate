@@ -5,9 +5,8 @@
 //! Each case runs with the guard on, when this machine has one, and off, because each mode finds
 //! and kills a tree its own way.
 
-mod common;
-
-use common::{Sample, alive, code, tidy};
+use crate::common;
+use crate::common::{Sample, alive, code, tidy};
 use serde_json::Value;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};

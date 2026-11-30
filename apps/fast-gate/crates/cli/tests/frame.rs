@@ -1,8 +1,7 @@
 //! The frame as a user meets it: help, typos, errors as text and as JSON, exit codes and panics.
 
-mod common;
-
-use common::{Sample, code, stderr, stdout};
+use crate::common;
+use crate::common::{Sample, code, stderr, stdout};
 
 #[test]
 fn bare_fast_gate_prints_the_short_help_and_exits_2() {

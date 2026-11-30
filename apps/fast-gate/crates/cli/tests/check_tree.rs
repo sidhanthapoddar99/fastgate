@@ -1,8 +1,7 @@
 //! The selection half of `fast-gate check`: names, globs and the rules against the tracked files.
 
-mod common;
-
-use common::{Sample, code};
+use crate::common;
+use crate::common::{Sample, code};
 use std::fs;
 
 fn with_config(config: &str) -> Sample {

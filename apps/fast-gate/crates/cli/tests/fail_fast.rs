@@ -1,8 +1,6 @@
 //! Stopping a run, draining work already admitted, and testing the failing module.
 
-mod common;
-
-use common::{Sample, code, fixture, stdout};
+use crate::common::{Sample, code, fixture, stdout};
 use fast_gate_home::{Home, Located, Source, Store};
 use fast_gate_timings::{KEEP_RUNS, case_stats, open_reader, open_reader_at, target_stats};
 use serde_json::Value;

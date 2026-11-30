@@ -1,8 +1,7 @@
 //! Exercise the real descendant recorder and the selection check across separate invocations.
 
-mod common;
-
-use common::Sample;
+use crate::common;
+use crate::common::Sample;
 use serde_json::Value;
 
 #[test]

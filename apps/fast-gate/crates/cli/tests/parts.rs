@@ -1,8 +1,7 @@
 //! Ordered targets use independent runners, steps and logs under one admission decision.
 
-mod common;
-
-use common::{Sample, code};
+use crate::common;
+use crate::common::{Sample, code};
 use serde_json::Value;
 use std::fs;
 

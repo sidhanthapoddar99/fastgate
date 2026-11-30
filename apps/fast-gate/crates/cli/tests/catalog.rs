@@ -2,9 +2,8 @@
 //! command has two or three examples that together use each of its flags, and every next command an
 //! error code names is a real command.
 
-mod common;
-
-use common::Sample;
+use crate::common;
+use crate::common::Sample;
 use serde_json::Value;
 
 fn commands(catalog: &Value) -> &Vec<Value> {

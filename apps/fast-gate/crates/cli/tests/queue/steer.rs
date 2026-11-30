@@ -1,7 +1,7 @@
 //! Hold, release and cancel, and the list and `why` that show them.
 
+use super::*;
 use crate::common::{code, stderr, stdout};
-use crate::*;
 use std::time::Duration;
 
 #[test]
@@ -93,7 +93,7 @@ fn a_run_id_already_in_the_queue_is_refused() {
 
 #[test]
 fn listing_the_queue_creates_nothing() {
-    let s = common::Sample::new();
+    let s = Sample::new();
     let home = s.home.path().join("fastgate");
     let queue = s.runtime().join("fastgate/queue");
     for args in [&["queue", "--json"][..], &["queue", "why", "--json"]] {

@@ -1,8 +1,7 @@
 //! Private outputs and owned producers are recovered after the CLI dies.
 
-mod common;
-
-use common::{Sample, alive, code, tidy};
+use crate::common;
+use crate::common::{Sample, alive, code, tidy};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

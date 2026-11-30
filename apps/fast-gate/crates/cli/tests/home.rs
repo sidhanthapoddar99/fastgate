@@ -1,8 +1,6 @@
 //! `fast-gate home status` on a missing, a relative and a newer home.
 
-mod common;
-
-use common::{Sample, code, stderr};
+use crate::common::{Sample, code, stderr};
 
 #[test]
 fn a_missing_home_is_reported_and_not_created() {

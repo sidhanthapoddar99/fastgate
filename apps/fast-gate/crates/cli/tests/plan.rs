@@ -1,8 +1,7 @@
 //! `fast-gate plan` on a small project in a real git repo.
 
-mod common;
-
-use common::{Sample, code, git, stdout};
+use crate::common;
+use crate::common::{Sample, code, git, stdout};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
