@@ -84,10 +84,11 @@ impl Pending {
         trace: &[String],
         cutoff: MonotonicDeadline,
         bytes: usize,
+        argv0: OsString,
     ) -> io::Result<(Self, OutputPipe)> {
         let (capture, output) = OutputPipe::open(bytes)?;
         Ok((
-            Self::prepare(command, trace, cutoff, Some(output))?,
+            Self::prepare(command, trace, cutoff, Some((output, argv0)))?,
             capture,
         ))
     }
@@ -96,7 +97,7 @@ impl Pending {
         command: &Command<'_>,
         trace: &[String],
         cutoff: MonotonicDeadline,
-        output: Option<OwnedFd>,
+        payload: Option<(OwnedFd, OsString)>,
     ) -> io::Result<Self> {
         cutoff.time_left()?;
         if let Some(machine) = command.machine {
@@ -107,6 +108,7 @@ impl Pending {
             .trace_output
             .map(|fd| rustix::io::fcntl_dupfd_cloexec(fd, 0))
             .transpose()?;
+        let (output, argv0) = payload.unzip();
         let config = serde_json::to_string(&Setup {
             root: command.logical_root.to_owned(),
             cutoff,
@@ -114,6 +116,7 @@ impl Pending {
             shm_limit: command.private_shm_bytes,
             declare_machine: command.machine.is_some(),
             trace: trace_output.as_ref().map(TraceSink::identify).transpose()?,
+            argv0,
             output: output
                 .as_ref()
                 .map(|pipe| TraceSink::identify(pipe.as_fd()))

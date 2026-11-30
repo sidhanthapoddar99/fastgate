@@ -75,6 +75,12 @@ fn a_real_run_reuses_a_pass_that_observed_cpu_affinity() {
     verify_live_reuse(", \"affinity\"");
 }
 
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_the_same_relative_command_name_seen_by_the_ordinary_runner() {
+    verify_live_reuse(", \"name\"");
+}
+
 fn verify_live_reuse(extra_arg: &str) {
     let fixture = LiveCommand::new(extra_arg, "15s");
     fixture.wait_for_source();

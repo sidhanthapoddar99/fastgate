@@ -23,6 +23,8 @@ _start:
         je error
         cmpb $111, (%rsi)              /* write one line on each output stream */
         je output_failure
+        cmpb $110, (%rsi)              /* check the exact ordinary argv[0] */
+        je name_probe
         movq 40(%rsp), %rsi             /* first environment entry */
         testq %rsi, %rsi
         jz error
@@ -98,6 +100,13 @@ visible_probe:
         testq %rax, %rax
         setns %dil
         jmp done
+name_probe:
+        movq 8(%rsp), %rsi
+        leaq expected_name(%rip), %rdi
+        movl $expected_name_end-expected_name, %ecx
+        repe cmpsb
+        jne error
+        jmp open
 affinity_probe:
         subq $128, %rsp
         movl $204, %eax                 /* sched_getaffinity */
@@ -176,3 +185,6 @@ stdout_end:
 stderr_msg:
         .ascii "protected stderr sample: synthetic-output-credential\n"
 stderr_end:
+expected_name:
+        .asciz "./command"
+expected_name_end:

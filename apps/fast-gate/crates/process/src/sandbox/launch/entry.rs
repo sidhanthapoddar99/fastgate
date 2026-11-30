@@ -32,6 +32,7 @@ pub(super) struct Setup {
     pub declare_machine: bool,
     pub trace: Option<TraceSink>,
     pub output: Option<TraceSink>,
+    pub argv0: Option<std::ffi::OsString>,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -135,6 +136,9 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
     clean_descriptors(descriptors)?;
     let mut command = Command::new(program);
     command.args(argv).env_clear().envs(environment);
+    if let Some(argv0) = &setup.argv0 {
+        command.arg0(argv0);
+    }
     exec_before(&mut command, setup.cutoff)
 }
 

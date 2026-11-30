@@ -104,7 +104,11 @@ impl<'a> Eligible<'a> {
         if !audit.strict {
             return None;
         }
-        let env = fast_gate_run::session::scrubbed_environment(run, audit.environment.as_deref()?)?
+        let env = fast_gate_run::session::scrubbed_environment(run, audit.environment.as_deref()?)?;
+        if env.contains_key("TMPDIR") || env.contains_key("FG_TEMP_CONTROL") {
+            return None;
+        }
+        let env = env
             .into_iter()
             .map(|(name, value)| (name.into(), value.into()))
             .collect();

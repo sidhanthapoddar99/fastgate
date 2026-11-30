@@ -443,8 +443,12 @@ impl PreparedCommand<'_> {
             trace_output: Some(writer),
         };
         match output_limit {
-            Some(bytes) => Pending::with_output(&command, &tracer, cutoff, bytes)
-                .map(|(pending, capture)| (pending, Some(capture))),
+            Some(bytes) => {
+                let mut argv0 = OsString::from("./");
+                argv0.push(self.recipe.program);
+                Pending::with_output(&command, &tracer, cutoff, bytes, argv0)
+                    .map(|(pending, capture)| (pending, Some(capture)))
+            }
             None => Pending::new(&command, &tracer, cutoff).map(|pending| (pending, None)),
         }
         .map_err(unavailable)
