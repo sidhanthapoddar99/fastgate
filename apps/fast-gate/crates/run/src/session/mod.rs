@@ -12,6 +12,8 @@ pub mod graph;
 mod observation;
 pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
 mod parts;
+mod staging;
+pub use staging::Staging;
 mod steps;
 mod target;
 mod watchers;
@@ -43,6 +45,7 @@ pub struct Request<'a> {
     pub targets: &'a [String],
     /// A supervised worker can execute a single part of its assigned parent.
     pub part: Option<&'a String>,
+    pub staging: Option<Staging<'a>>,
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
     pub run_id: &'a str,
@@ -153,6 +156,13 @@ impl Report {
         if self.targets.is_empty() && self.steps.is_empty() && self.no_work.is_some() {
             return diagnostics;
         }
+        if self.targets.is_empty() && !self.steps.is_empty() {
+            return if self.steps.iter().all(|step| step.passed) {
+                diagnostics
+            } else {
+                diagnostics.max(3)
+            };
+        }
         exit_of(&self.targets)
             .max(diagnostics)
             .max(u8::from(self.stopped.is_some()))
@@ -165,7 +175,7 @@ pub fn run(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fast_gate_diag::Result<Report> {
     verify_assignment(req)?;
-    let _shared_outputs = if uses_shared_paths(req) {
+    let _shared_outputs = if req.staging.is_none() && uses_shared_paths(req) {
         if matches!(req.guard, Guard::Off) {
             return Err(guard::unavailable(
                 "shared step paths need a recoverable run slice",
@@ -191,14 +201,20 @@ pub fn run(
         }
     };
     let mut done = steps::Done::default();
-    let (mut targets, stopped) = each_target(
-        req,
-        share.as_ref(),
-        slice.as_ref(),
-        &watch,
-        &mut done,
-        progress,
-    );
+    let (mut targets, stopped) = match req.staging {
+        Some(Staging::Produce { steps, .. }) => {
+            done.reports = staging::produce(req, steps, slice.as_ref(), share.as_ref());
+            (Vec::new(), None)
+        }
+        _ => each_target(
+            req,
+            share.as_ref(),
+            slice.as_ref(),
+            &watch,
+            &mut done,
+            progress,
+        ),
+    };
     owned::hold_if_stopping();
     if req.filter.is_some() {
         spare_filter_misses(&mut targets);
@@ -230,6 +246,9 @@ pub fn run(
 }
 
 fn verify_assignment(req: &Request<'_>) -> fast_gate_diag::Result<()> {
+    if let Some(staging) = req.staging {
+        return staging.verify(req);
+    }
     let Some(part) = req.part else {
         return Ok(());
     };
@@ -323,7 +342,13 @@ fn run_env(req: &Request<'_>, env: &BTreeMap<String, String>) -> BTreeMap<String
     let mut env = env.clone();
     env.insert(
         "FASTGATE_RUN_DIR".to_owned(),
-        req.scratch.staging().to_string_lossy().into_owned(),
+        req.staging
+            .map_or_else(
+                || req.scratch.staging(),
+                |staging| staging.path().to_path_buf(),
+            )
+            .to_string_lossy()
+            .into_owned(),
     );
     env
 }

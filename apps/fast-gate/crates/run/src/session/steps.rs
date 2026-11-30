@@ -37,6 +37,9 @@ pub fn run_needed(
     slice: Option<&OwnedSlice>,
     share: &dyn crate::machine::Share,
 ) -> Option<(String, Option<String>)> {
+    if matches!(req.staging, Some(super::Staging::Read { .. })) {
+        return verify_needed(req, run).map(|(name, why)| (name, Some(why)));
+    }
     for name in &run.needs {
         if let Some(prev) = done.reports.iter().find(|s| &s.name == name) {
             if !prev.passed {
@@ -44,15 +47,35 @@ pub fn run_needed(
             }
             continue;
         }
-        let index = FIRST_STEP_SLICE + done.reports.len();
-        let report = one(req, name, slice.map(|s| s.target(index)), share);
-        let failed = (!report.passed).then(|| (name.clone(), report.why.clone()));
-        done.reports.push(report);
-        if failed.is_some() {
-            return failed;
+        if !run_one(req, name, done, slice, share) {
+            let why = done.reports.last().and_then(|report| report.why.clone());
+            return Some((name.clone(), why));
         }
     }
     verify_needed(req, run).map(|(name, why)| (name, Some(why)))
+}
+
+/// A producer uses the same step runner and post-execution path check as a serial run.
+pub(super) fn run_one(
+    req: &Request<'_>,
+    name: &str,
+    done: &mut Done,
+    slice: Option<&OwnedSlice>,
+    share: &dyn crate::machine::Share,
+) -> bool {
+    let index = FIRST_STEP_SLICE + done.reports.len();
+    let mut report = one(req, name, slice.map(|s| s.target(index)), share);
+    if matches!(req.staging, Some(super::Staging::Produce { .. }))
+        && report.passed
+        && let Some(step) = req.config.steps.get(name)
+        && let Err(why) = req.config.verify_step_paths(req.root, step)
+    {
+        report.passed = false;
+        report.why = Some(why.to_string());
+    }
+    let passed = report.passed;
+    done.reports.push(report);
+    passed
 }
 
 /// Check the prepared paths again before a consumer uses them.

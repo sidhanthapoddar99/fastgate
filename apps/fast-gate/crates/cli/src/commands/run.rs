@@ -436,6 +436,7 @@ fn targets(
         config: &run.loaded.config,
         targets: &picked.targets,
         part,
+        staging: None,
         dir: run.run_dir,
         run_id: run.run_id,
         observation: observations.as_ref(),
