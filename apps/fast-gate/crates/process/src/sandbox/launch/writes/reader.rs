@@ -31,6 +31,7 @@ struct Setup {
     temporary: Temporary,
     devices: Vec<Device>,
     output: Grant,
+    broker: Grant,
 }
 
 pub(super) fn launch(args: &mut impl Iterator<Item = OsString>) -> io::Result<ExitCode> {
@@ -49,6 +50,10 @@ pub(super) fn launch(args: &mut impl Iterator<Item = OsString>) -> io::Result<Ex
     view_identity.verify_read_only()?;
     let output_root = binding.root().to_owned();
     let server = query::Server::bind(&directory, identity, QueryRole::Reader, binding)?;
+    let broker = Grant::identity(
+        directory.join(QueryRole::Reader.socket_name()),
+        fs::fstat(server.socket())?,
+    );
     let (view, temp) = Temporary::claim(&temporary, &mut roots)?;
     let (mut argv, mut pins) = temporary::mounts(temp, &roots, &original)?;
     let (devices, device_pins) = Device::mount_all(&mut argv)?;
@@ -71,6 +76,7 @@ pub(super) fn launch(args: &mut impl Iterator<Item = OsString>) -> io::Result<Ex
             temporary: view,
             devices,
             output: view_identity,
+            broker,
         })?
         .into(),
     );
@@ -142,7 +148,11 @@ pub(super) fn execute(args: &mut impl Iterator<Item = OsString>) -> io::Result<E
     }
     let status = status_stream()?;
     use_null_input().map_err(|why| io::Error::other(format!("verify reader stdin: {why}")))?;
-    enforce_writes(roots)?;
+    let handles = roots
+        .iter()
+        .map(Root::open)
+        .collect::<io::Result<Vec<_>>>()?;
+    enforce_writes(handles, Some(setup.broker.socket_handle()?))?;
     setup.cutoff.time_left()?;
     let ended = command.env("TMPDIR", "/tmp").status()?;
     Control {

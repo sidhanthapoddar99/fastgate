@@ -80,7 +80,13 @@ pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a
     if has_external(config, selected, &graph) {
         return Err("serial execution preserves the shared external resources".into());
     }
-    let prepare = staging::Candidate::select(config, &graph)?
+    let candidates = staging::Candidate::select(config, &graph)?;
+    if !candidates.is_empty() && !fast_gate_process::sandbox::pathname_socket_rules() {
+        return Err(
+            "Landlock RESOLVE_UNIX is unavailable, so the parts will prepare separately".into(),
+        );
+    }
+    let prepare = candidates
         .into_iter()
         .map(|candidate| {
             if let Some(reason) = shared_step_write(config, &candidate.plan) {

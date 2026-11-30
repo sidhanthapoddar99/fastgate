@@ -1,8 +1,8 @@
 //! The kernel resolves writes against this mount tree for every prepare.
 
 use super::{
-    PREPARE_EXEC, QueryBinding, QueryRole, Root, entry, notice_folder, payload_exit, query,
-    shell_code, take_text, verify_pipe_or_null,
+    AccessMode, PREPARE_EXEC, QueryBinding, QueryRole, Root, enforce_writes, entry, notice_folder,
+    payload_exit, query, shell_code, take_text, verify_pipe_or_null,
 };
 use crate::deadline::MonotonicDeadline;
 use crate::sandbox::launch::{Control, EXECUTE, namespace_prefix, receive_descriptors};
@@ -44,6 +44,7 @@ struct Setup {
     host_pid_namespace: u64,
     writable: Vec<Grant>,
     devices: Vec<Device>,
+    broker: Option<Grant>,
     excluded: ExcludedViews,
     env: Vec<OsString>,
     started: std::time::Duration,
@@ -147,7 +148,35 @@ impl Grant {
         self.device == stat.st_dev && self.inode == stat.st_ino
     }
 
+    fn write_handle(&self) -> io::Result<(OwnedFd, AccessMode)> {
+        let fd = pinned(&self.path)?;
+        let stat = fs::fstat(&fd)?;
+        if !self.matches(stat) {
+            return Err(io::Error::other("a pinned writable mount changed"));
+        }
+        let access = match FileType::from_raw_mode(stat.st_mode) {
+            FileType::Directory => AccessMode::Scratch,
+            FileType::RegularFile => AccessMode::WriteFile,
+            _ => return Err(io::Error::other("a writable mount has an unexpected type")),
+        };
+        Ok((fd, access))
+    }
+
+    pub(super) fn socket_handle(&self) -> io::Result<OwnedFd> {
+        let fd = self.read_only_handle()?;
+        if FileType::from_raw_mode(fs::fstat(&fd)?.st_mode) != FileType::Socket {
+            return Err(io::Error::other(
+                "the pinned output broker is no longer a socket",
+            ));
+        }
+        Ok(fd)
+    }
+
     pub(super) fn verify_read_only(&self) -> io::Result<()> {
+        self.read_only_handle().map(drop)
+    }
+
+    fn read_only_handle(&self) -> io::Result<OwnedFd> {
         let backing = pinned(&self.path)?;
         if !self.matches(fs::fstat(&backing)?)
             || !fs::fstatvfs(&backing)?
@@ -158,7 +187,7 @@ impl Grant {
                 "the reader's published output view changed",
             ));
         }
-        Ok(())
+        Ok(backing)
     }
 }
 
@@ -186,6 +215,7 @@ pub(super) fn launch(
             .map_err(|e| at("read host PID namespace", e))?,
         writable: Vec::new(),
         devices: Vec::new(),
+        broker: None,
         excluded: ExcludedViews::identify()?,
         env: env.keys().cloned().collect(),
         started,
@@ -222,7 +252,9 @@ pub(super) fn launch(
         .transpose()?;
     if let Some(producer) = &producer {
         let socket = rxio::fcntl_dupfd_cloexec(producer.socket(), 0)?;
-        bind(&mut argv, &socket, Path::new(query::PATH), "--ro-bind-fd")?;
+        let path = Path::new(query::PATH);
+        setup.broker = Some(Grant::identity(path.to_owned(), fs::fstat(&socket)?));
+        bind(&mut argv, &socket, path, "--ro-bind-fd")?;
         descriptors.push(socket);
     }
     let helper = fs::open(
@@ -417,7 +449,17 @@ pub(super) fn execute(args: &mut impl Iterator<Item = OsString>) -> io::Result<E
         .map_err(|e| at("check prepare stderr", e))?;
     let socket = authorize(&setup)?;
     crate::process::tree::become_subreaper().map_err(io::Error::other)?;
-    super::super::super::enforce_namespace().map_err(|e| at("restrict prepare syscalls", e))?;
+    let handles = setup
+        .writable
+        .iter()
+        .map(Grant::write_handle)
+        .collect::<io::Result<Vec<_>>>()?;
+    let broker = setup
+        .broker
+        .as_ref()
+        .map(Grant::socket_handle)
+        .transpose()?;
+    enforce_writes(handles, broker).map_err(|e| at("restrict prepare writes and IPC", e))?;
     eprintln!(
         "fast-gate prepare namespace setup: {} us",
         now()?.saturating_sub(setup.started).as_micros()

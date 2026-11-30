@@ -47,7 +47,7 @@ impl QueryRole {
         }
     }
 
-    fn socket_name(self) -> &'static str {
+    pub(super) fn socket_name(self) -> &'static str {
         match self {
             Self::Producer => "prepare-output-view.sock",
             Self::Reader => "reader-output-view.sock",

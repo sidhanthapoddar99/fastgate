@@ -732,12 +732,28 @@ fn run_stage(
         .output()
         .unwrap();
     let shown = String::from_utf8_lossy(&out.stdout);
-    let doc = serde_json::from_slice(&out.stdout).unwrap_or_else(|why| {
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|why| {
         panic!(
             "{why}: {shown}, stderr: {}",
             String::from_utf8_lossy(&out.stderr)
         )
     });
+    if !out.status.success() {
+        for note in doc["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|diag| diag["notes"].as_array().into_iter().flatten())
+            .filter_map(|note| {
+                note.as_str()
+                    .and_then(|note| note.strip_prefix("See the step log at "))
+            })
+        {
+            if let Ok(log) = std::fs::read_to_string(note) {
+                eprintln!("{note}:\n{log}");
+            }
+        }
+    }
     (doc, common::code(&out))
 }
 

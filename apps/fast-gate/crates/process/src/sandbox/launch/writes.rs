@@ -277,24 +277,32 @@ fn use_null_input() -> io::Result<()> {
     verify_pipe_or_null(std::io::stdin(), OFlags::RDONLY)
 }
 
-fn enforce_writes(roots: Vec<Root>) -> io::Result<()> {
-    let handles = roots
-        .iter()
-        .map(Root::open)
-        .collect::<io::Result<Vec<_>>>()?;
-    let null = fs::open(c"/dev/null", OFlags::PATH | OFlags::CLOEXEC, Mode::empty())?;
+fn enforce_writes(
+    mut handles: Vec<(OwnedFd, AccessMode)>,
+    broker: Option<OwnedFd>,
+) -> io::Result<()> {
+    for name in ["/dev/null", "/dev/zero", "/dev/full"] {
+        let fd = fs::openat2(
+            fs::CWD,
+            name,
+            OFlags::PATH | OFlags::CLOEXEC,
+            Mode::empty(),
+            NO_LINKS,
+        )?;
+        handles.push((fd, AccessMode::SinkDevice));
+    }
+    let needs_broker = broker.is_some();
+    if let Some(fd) = broker {
+        handles.push((fd, AccessMode::QuerySocket));
+    }
     let grants = handles
         .iter()
         .map(|(fd, access)| Grant {
             fd: fd.as_fd(),
             access: *access,
         })
-        .chain([Grant {
-            fd: null.as_fd(),
-            access: AccessMode::Null,
-        }])
         .collect::<Vec<_>>();
-    sandbox::enforce_writes(&grants)
+    sandbox::enforce_writes(&grants, needs_broker)
 }
 
 fn notice_folder(path: &Path, identity: (u64, u64), name: &str) -> io::Result<OwnedFd> {

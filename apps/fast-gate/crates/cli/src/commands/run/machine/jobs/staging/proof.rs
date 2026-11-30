@@ -8,7 +8,7 @@ use rustix::fs::{self, AtFlags, FileType, FlockOperation, Mode, OFlags, ResolveF
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
-const CERTIFICATE: &[u8] = b"prepare mount boundary verified v4\n";
+const CERTIFICATE: &[u8] = b"prepare mount and Landlock boundary verified v5\n";
 
 pub(in super::super) struct Verified {
     _lock: OwnedFd,

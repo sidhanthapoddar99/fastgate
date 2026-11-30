@@ -4,7 +4,13 @@ use seccompiler::{
 };
 use std::{collections::BTreeMap, io};
 
-pub(super) fn filter() -> io::Result<BpfProgram> {
+#[derive(Clone, Copy)]
+pub(super) enum Sockets {
+    Unix,
+    Paired,
+}
+
+pub(super) fn filter(sockets: Sockets) -> io::Result<BpfProgram> {
     let mut deny: BTreeMap<_, Vec<_>> = BLOCKED.iter().map(|&call| (call, Vec::new())).collect();
     for socket in [libc::SYS_socket, libc::SYS_socketpair] {
         let other_domain = SeccompCondition::new(
@@ -18,6 +24,11 @@ pub(super) fn filter() -> io::Result<BpfProgram> {
             socket,
             vec![SeccompRule::new(vec![other_domain]).map_err(io::Error::other)?],
         );
+    }
+    if matches!(sockets, Sockets::Paired) {
+        // Anonymous socketpair stays available. There is no descriptor path
+        // to a pathname socket, including datagram sends without connect().
+        deny.insert(libc::SYS_socket, Vec::new());
     }
     let arch = std::env::consts::ARCH
         .try_into()
