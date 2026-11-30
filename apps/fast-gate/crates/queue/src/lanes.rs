@@ -1,7 +1,11 @@
 //! Build lane primitives for the machine coordinator.
 
+mod fs;
+mod mirror;
 mod pins;
 
+pub use fs::RootIdentity;
+pub use mirror::{Mirror, MirrorManifest, Snapshot, Source};
 pub use pins::{Generation, LanePins, PinError};
 
 use fast_gate_home::ProjectId;

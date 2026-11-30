@@ -16,6 +16,12 @@ impl Generation {
     pub fn lane(&self) -> &LaneId {
         &self.lane
     }
+
+    pub(super) fn follows(&self, previous: &Self) -> bool {
+        self.lane == previous.lane
+            && self.epoch == previous.epoch
+            && self.sequence > previous.sequence
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
