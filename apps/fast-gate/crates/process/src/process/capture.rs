@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
@@ -15,6 +16,30 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 const GRACE: Duration = Duration::from_secs(2);
+
+/// A cumulative allowance charged before any reader retains a chunk.
+#[derive(Clone)]
+pub struct ByteBudget(Arc<AtomicUsize>);
+
+impl ByteBudget {
+    pub fn new(bytes: usize) -> Self {
+        Self(Arc::new(AtomicUsize::new(bytes.min(MAX_OUTPUT))))
+    }
+
+    pub(super) fn charge(&self, bytes: usize) -> bool {
+        self.0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(bytes)
+            })
+            .is_ok()
+    }
+}
+
+impl From<usize> for ByteBudget {
+    fn from(bytes: usize) -> Self {
+        Self::new(bytes)
+    }
+}
 
 #[derive(Debug)]
 pub enum Failed {
@@ -125,10 +150,10 @@ impl Session {
         isolated: bool,
         input: Vec<u8>,
         limit: Duration,
-        bytes: usize,
+        bytes: impl Into<ByteBudget>,
         check: Option<WorkCheck<'_>>,
     ) -> Result<Output, Failed> {
-        let run = || self.run_owned(command, isolated, input, limit, bytes, check);
+        let run = || self.run_owned(command, isolated, input, limit, bytes.into(), check);
         if self.slice.is_some() {
             tree::with_parallel_children(run).map_err(Failed::Start)?
         } else {
@@ -142,7 +167,7 @@ impl Session {
         isolated: bool,
         input: Vec<u8>,
         limit: Duration,
-        bytes: usize,
+        bytes: ByteBudget,
         check: Option<WorkCheck<'_>>,
     ) -> Result<Output, Failed> {
         let limits = drain::Limits {
@@ -165,7 +190,7 @@ impl Session {
                 return Err(incomplete(why));
             }
         };
-        let captured = drain::capture(child, &limits, started, bytes.min(MAX_OUTPUT), &mut || {
+        let captured = drain::capture(child, &limits, started, bytes, &mut || {
             let observed = scope::workload_observed(pid as u32, &marker);
             if let Some(slice) = &slice {
                 retire::kill_capture(pid, slice);

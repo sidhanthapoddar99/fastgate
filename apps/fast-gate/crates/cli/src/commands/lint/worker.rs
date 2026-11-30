@@ -1,6 +1,6 @@
 //! Run the selected checks inside the queue's owned process tree.
 
-mod report;
+pub(super) mod report;
 
 use super::super::queue;
 use super::pick::Pick;
@@ -38,7 +38,7 @@ pub(super) fn run(
     match queue.enclosing()? {
         Some(lease) => {
             lease.verify_share(project.as_str(), &checkout, cap, checkout_cap)?;
-            Ok(check(reference, loaded, pick, observed, &lease)?
+            Ok(check(ctx.json, reference, loaded, pick, observed, &lease)?
                 .diagnostics(loaded.warnings.iter().cloned())
                 .diagnostics(warnings))
         }
@@ -70,6 +70,7 @@ pub(super) fn run(
 }
 
 fn check(
+    json: bool,
     reference: &str,
     loaded: &Loaded,
     pick: &Pick,
@@ -113,7 +114,7 @@ fn check(
             None => skipped.push(picked.name.clone()),
         }
     }
-    let mut report = super::outcome(reference, loaded, pick, &results, &skipped);
+    let mut report = super::outcome(json, reference, loaded, pick, &results, &skipped);
     report = report
         .field("lease", lease.run().to_string())
         .field("threads", lease.threads())
@@ -204,9 +205,13 @@ fn relay(
                 "the lint worker supplied no report for the admitted base",
             ));
         }
-        printed
-            .stderr
-            .extend(warnings.iter().map(fast_gate_diag::render::text));
+        for warning in warnings {
+            let text = fast_gate_diag::render::text(warning);
+            if printed.stderr.len().saturating_add(text.len()) >= report::LIMIT {
+                return Err(report::too_large().into());
+            }
+            printed.stderr.push_str(&text);
+        }
         return Ok(printed);
     }
     let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(report_fault)?;
@@ -231,7 +236,8 @@ fn relay(
                     .map_err(report_fault)?,
             );
         }
-        printed.stdout = serde_json::to_string_pretty(&doc).map_err(report_fault)? + "\n";
+        printed.stdout = crate::frame::emit::bounded_json(&doc, report::LIMIT)
+            .map_err(|_| report::too_large())?;
     }
     Ok(printed)
 }

@@ -3,7 +3,7 @@
 mod affinity;
 
 use crate::run::Control;
-use fast_gate_process::process::capture::{MAX_OUTPUT, Output, Session};
+use fast_gate_process::process::capture::{ByteBudget, MAX_OUTPUT, Output, Session};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -45,9 +45,10 @@ fn capture(
         .env_remove("RUFF_OUTPUT_FILE")
         .env("NO_COLOR", "1")
         .env("FORCE_COLOR", "0");
-    let bytes = control
-        .report_budget
-        .map_or(MAX_OUTPUT, |budget| budget.capture_bytes());
+    let bytes = control.report_budget.map_or_else(
+        || ByteBudget::new(MAX_OUTPUT),
+        |budget| budget.capture_budget(),
+    );
     affinity::within(cores.max(1), || {
         session.run_checked(
             &command,

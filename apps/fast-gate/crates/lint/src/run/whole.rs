@@ -63,7 +63,7 @@ fn check_selected(
     }
     let combined_limit = warnings.over(&report.findings);
     if let Some(budget) = ctx.control.report_budget {
-        budget.charge(unit, 0, usize::from(combined_limit.is_some()))?;
+        budget.charge(unit, usize::from(combined_limit.is_some()))?;
     }
     report.findings.extend(combined_limit);
     let exit = if report

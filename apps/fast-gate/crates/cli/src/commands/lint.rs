@@ -74,11 +74,12 @@ fn run(ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
         Ok(report) => report,
         Err(failure) => comparison(reference, base.as_deref(), "").diagnostics(failure.0),
     };
-    Ok(if ctx.run_worker.is_some() {
-        worker::publish(ctx.json, reference, base.as_deref(), outcome)
-    } else {
-        outcome
-    })
+    Ok(worker::publish(
+        ctx.json,
+        reference,
+        base.as_deref(),
+        outcome,
+    ))
 }
 
 fn execute(
@@ -104,7 +105,8 @@ fn execute(
         ));
     }
     let report = if no_work {
-        outcome(reference, &loaded, &pick, &[], &[]).diagnostics(loaded.warnings.iter().cloned())
+        outcome(ctx.json, reference, &loaded, &pick, &[], &[])
+            .diagnostics(loaded.warnings.iter().cloned())
     } else {
         worker::run(ctx, reference, &loaded, &pick, &observed, &seal)?
     };
@@ -137,6 +139,7 @@ pub(super) fn comparison(reference: &str, base: Option<&str>, text: &str) -> Out
 }
 
 fn outcome(
+    json: bool,
     reference: &str,
     loaded: &Loaded,
     pick: &pick::Pick,
@@ -149,10 +152,15 @@ fn outcome(
         Some(ExitClass::Failed) => Exit::Failed,
         Some(_) => Exit::CouldNotRun,
     };
-    let text = if results.is_empty() {
+    let text = if json {
+        String::new()
+    } else if results.is_empty() {
         "no changed file required lint or format checks\n".to_owned()
     } else {
-        report::text(results, "lint")
+        match worker::report::text(results) {
+            Ok(text) => text,
+            Err(why) => return comparison(reference, Some(&pick.base), "").diagnostic(*why),
+        }
     };
     let report = comparison(reference, Some(&pick.base), &text)
         .field("root", &loaded.root)

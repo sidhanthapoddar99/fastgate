@@ -14,19 +14,35 @@ use std::io::{Read, Seek};
 
 pub(super) const LIMIT: usize = MAX_OUTPUT;
 
+pub(in super::super) fn text(
+    results: &[fast_gate_lint::UnitResult],
+) -> fast_gate_diag::Result<String> {
+    let mut writer = emit::Bounded::new(LIMIT);
+    fast_gate_lint::report::write_text(&mut writer, results, "lint")
+        .map_err(|_| Box::new(too_large()))?;
+    writer.finish().map_err(|_| Box::new(too_large()))
+}
+
 pub(in super::super) fn publish(
     json: bool,
     reference: &str,
     base: Option<&str>,
     outcome: Outcome,
 ) -> Outcome {
-    let printed = emit::result(json, "lint", Ok(outcome));
-    let printed = if printed.stdout.len() >= LIMIT || printed.stderr.len() >= LIMIT {
+    publish_with_limit(json, reference, base, outcome, LIMIT)
+}
+
+fn publish_with_limit(
+    json: bool,
+    reference: &str,
+    base: Option<&str>,
+    outcome: Outcome,
+    limit: usize,
+) -> Outcome {
+    let printed = emit::bounded_result(json, "lint", outcome, limit).unwrap_or_else(|_| {
         let overflow = comparison(reference, base, "").diagnostic(too_large());
         emit::result(json, "lint", Ok(overflow))
-    } else {
-        printed
-    };
+    });
     Outcome::supervised(printed)
 }
 
@@ -74,7 +90,7 @@ impl Capture {
     }
 }
 
-fn too_large() -> Diagnostic {
+pub(super) fn too_large() -> Diagnostic {
     Diagnostic::error(
         &code::REPORT_LIMIT,
         "the lint worker's report exceeds the output limit",
@@ -106,5 +122,30 @@ mod tests {
         let mut capture = Capture::new(8).expect("sealed capture");
         capture.writer().unwrap().write_all(b"ok").unwrap();
         assert_eq!(capture.read().unwrap(), "ok");
+    }
+
+    #[test]
+    fn an_oversized_render_returns_only_an_explicit_overflow_receipt() {
+        let report = Outcome::new().field("finding", "\0".repeat(100));
+        let out = emit::result(
+            true,
+            "lint",
+            Ok(publish_with_limit(true, "HEAD", Some("base"), report, 256)),
+        );
+        assert_eq!(out.exit, 3);
+        let doc: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(doc["base"], "base");
+        assert_eq!(doc["diagnostics"][0]["code"], "FG9015");
+        assert!(doc.get("finding").is_none());
+
+        let report = Outcome::new().text("a".repeat(257));
+        let out = emit::result(
+            false,
+            "lint",
+            Ok(publish_with_limit(false, "HEAD", Some("base"), report, 256)),
+        );
+        assert_eq!(out.exit, 3);
+        assert!(out.stderr.contains("FG9015"));
+        assert_eq!(out.stdout, "lint changes from HEAD (base)\n");
     }
 }

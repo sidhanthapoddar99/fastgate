@@ -52,7 +52,7 @@ pub fn call(
             .into(),
     );
     argv.extend(words.iter().cloned());
-    let output = process::run(
+    process::run(
         &argv,
         env,
         &unit.cwd(ctx.root),
@@ -60,11 +60,7 @@ pub fn call(
         ctx.limit,
         ctx.control,
     )
-    .map_err(|f| failed(unit, f))?;
-    if let Some(budget) = ctx.control.report_budget {
-        budget.charge(unit, output.stdout.len() + output.stderr.len(), 0)?;
-    }
-    Ok(output)
+    .map_err(|f| failed(unit, f))
 }
 
 pub(super) struct Checked {
@@ -93,7 +89,7 @@ pub(super) fn check_with_warnings(
     let report = parse::read_with(unit.tool, ctx.mode, &out, place, warnings)
         .map_err(|why| unreadable(unit, &why))?;
     if let Some(budget) = ctx.control.report_budget {
-        budget.charge(unit, 0, report.findings.len())?;
+        budget.charge(unit, report.findings.len())?;
     }
     let exit = match out.code.map(|code| meaning(unit.tool, ctx.mode, code)) {
         Some(Exit::Clean) => InvocationExit::Clean,
