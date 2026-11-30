@@ -1,7 +1,7 @@
 use super::{GenerationId, Phase, PublishedView, RootIdentity, Store, backing, boot_id, refused};
 use crate::bounded_io::{self, Deadline};
 use crate::jobs::lifecycle::{Handoff, Phase as JobPhase};
-use crate::jobs::output::{OutputRole, OutputView};
+use crate::jobs::output::{OutputCommit, OutputRole, OutputView};
 use crate::model::Registration;
 use fast_gate_diag::Result;
 use rustix::fd::OwnedFd;
@@ -124,7 +124,7 @@ impl OutputRead {
         Self {
             generation,
             identity: view.identity,
-            digest: view.content,
+            digest: view.digest,
         }
     }
 }
@@ -228,8 +228,7 @@ fn pinned_view(view: &PublishedView) -> std::io::Result<OwnedFd> {
 
 pub(crate) struct PreparedOutput {
     pub(crate) peak: u64,
-    id: GenerationId,
-    view: PublishedView,
+    pub(crate) commit: OutputCommit,
 }
 
 impl Store {
@@ -249,6 +248,7 @@ impl Store {
             root,
             control,
             peak,
+            seal,
             ..
         } = record.phase
         else {
@@ -294,11 +294,18 @@ impl Store {
             )
         })?;
         backing::verify_bound(run, &record.boot, &allocation, root)?;
-        let content = super::fingerprint::matched_digest(
+        let (_, job) = self
+            .granted_job(registration)?
+            .ok_or_else(|| refused(run, "its producer grant is missing"))?;
+        let deadline = output_deadline(&job)?;
+        let logical = record.manifest.logical_root;
+        let cap = record.manifest.cap.bytes();
+        let content = super::fingerprint::staged_digest(
             writer.path.clone(),
-            path.clone(),
-            record.manifest.logical_root,
-            record.manifest.cap.bytes(),
+            root,
+            logical.clone(),
+            cap,
+            deadline,
         )
         .map_err(|error| {
             refused(
@@ -306,26 +313,22 @@ impl Store {
                 &format!("its staged output could not be verified: {error}"),
             )
         })?;
-        backing::verify_bound(run, &record.boot, &allocation, root)?;
-        let content = content.ok_or_else(|| {
-            refused(
+        if content != seal {
+            return Err(refused(
                 run,
-                "the protected view differs from the retired writer's output",
-            )
-        })?;
+                "the writer's shared output changed after retirement",
+            ));
+        }
         let view = PublishedView {
             path,
             identity: source.provider_root(),
             digest: source.manifest_digest(),
-            content,
+            content: seal,
         };
-        let (_, job) = self
-            .granted_job(registration)?
-            .ok_or_else(|| refused(run, "its producer grant is missing"))?;
-        inspect_published(&view, output_deadline(&job)?, None).map_err(|error| {
+        inspect_published(&view, deadline, Some((logical, cap))).map_err(|error| {
             refused(
                 run,
-                &format!("its output provider could not be verified: {error}"),
+                &format!("its output provider differs from the retired writer: {error}"),
             )
         })?;
         let combined = super::measure::allocated_with_provider(
@@ -348,36 +351,12 @@ impl Store {
         }
         Ok(PreparedOutput {
             peak: peak.max(combined),
-            id: record.id,
-            view,
+            commit: OutputCommit {
+                id: record.id,
+                producer: registration.clone(),
+                view,
+            },
         })
-    }
-
-    pub(crate) fn publish_prepared_output(
-        &self,
-        registration: &Registration,
-        prepared: PreparedOutput,
-    ) -> Result<()> {
-        let a = self.admission()?;
-        let run = &registration.run;
-        let ledger = self
-            .jobs()
-            .ok_or_else(|| refused(run, "the output ledger is not active"))?;
-        let job = ledger.read_job(&a, run, prepared.id.invocation())?;
-        let exact = self
-            .read_lease(&self.lease_path(run))?
-            .is_some_and(|lease| lease.ticket.registration() == *registration);
-        if !exact || job.result() != Some(&crate::jobs::lifecycle::Verdict::Pass) {
-            return Err(refused(
-                run,
-                "its output has no exact verified producer pass",
-            ));
-        }
-        self.change_output(
-            &a,
-            &prepared.id,
-            super::Move::Publish(registration.clone(), prepared.view),
-        )
     }
 }
 

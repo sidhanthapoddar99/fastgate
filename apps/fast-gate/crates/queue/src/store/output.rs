@@ -4,7 +4,9 @@ use super::activation::{durable, encode, identity::Filesystem, publish_new};
 use super::job_record::refused;
 use super::{Admission, JobLedger, Store, boot_id, io, read_small};
 use crate::jobs::lifecycle::Phase as JobPhase;
-use crate::jobs::output::{GenerationId, OutputCap, OutputManifest};
+use crate::jobs::output::{
+    GenerationId, OutputCap, OutputCommit, OutputManifest, SealedOutput as PublishedView,
+};
 use crate::lanes::RootIdentity;
 use crate::model::{Registration, RunId};
 use fast_gate_diag::Result;
@@ -63,12 +65,14 @@ enum Phase {
         root: RootIdentity,
         peak: u64,
         bytes: u64,
+        seal: [u8; 32],
     },
     Protecting {
         allocation: Allocation,
         root: RootIdentity,
         peak: u64,
         bytes: u64,
+        seal: [u8; 32],
         control: RootIdentity,
     },
     Published {
@@ -83,15 +87,6 @@ enum Phase {
         backing: Removal,
     },
     Released,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PublishedView {
-    path: PathBuf,
-    identity: RootIdentity,
-    digest: [u8; 32],
-    content: [u8; 32],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,9 +125,9 @@ impl Allocation {
 enum Move {
     Reserve(Allocation),
     Bind(Registration, RootIdentity),
-    Measure(Registration, u64, u64),
+    Measure(Registration, u64, u64, [u8; 32]),
     Protect(Registration, RootIdentity),
-    Publish(Registration, PublishedView),
+    Publish(OutputCommit),
     BeginRemove(Removal),
     ProviderRemoved(RootIdentity),
     Removed,
@@ -158,7 +153,7 @@ impl Generation {
                     root,
                 }
             }
-            (Phase::Filling { allocation, root }, Move::Measure(producer, peak, bytes))
+            (Phase::Filling { allocation, root }, Move::Measure(producer, peak, bytes, seal))
                 if producer == allocation.producer
                     && bytes <= peak
                     && peak <= self.manifest.cap.bytes() =>
@@ -168,6 +163,7 @@ impl Generation {
                     root: *root,
                     peak,
                     bytes,
+                    seal,
                 }
             }
             (
@@ -176,6 +172,7 @@ impl Generation {
                     root,
                     peak,
                     bytes,
+                    seal,
                 },
                 Move::Protect(producer, control),
             ) if producer == allocation.producer => Phase::Protecting {
@@ -183,6 +180,7 @@ impl Generation {
                 root: *root,
                 peak: *peak,
                 bytes: *bytes,
+                seal: *seal,
                 control,
             },
             (
@@ -191,16 +189,22 @@ impl Generation {
                     root,
                     bytes,
                     control,
+                    seal,
                     ..
                 },
-                Move::Publish(producer, view),
-            ) if producer == allocation.producer => Phase::Published {
-                allocation: allocation.clone(),
-                root: *root,
-                bytes: *bytes,
-                control: *control,
-                view,
-            },
+                Move::Publish(commit),
+            ) if commit.producer == allocation.producer
+                && commit.id == self.id
+                && commit.view.content == *seal =>
+            {
+                Phase::Published {
+                    allocation: allocation.clone(),
+                    root: *root,
+                    bytes: *bytes,
+                    control: *control,
+                    view: commit.view,
+                }
+            }
             (Phase::Declared, Move::Removed) | (Phase::Removing { .. }, Move::Removed) => {
                 Phase::Released
             }
@@ -338,10 +342,26 @@ impl JobLedger {
         let Some(bytes) = read_small(&path)? else {
             return Ok(None);
         };
-        let record: Generation =
+        let mut record: Generation =
             serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
         if record.id.producer() != run || &record.manifest.producer != run {
             return Err(refused(run, "the output record changed identity"));
+        }
+        if matches!(record.phase, Phase::Published { .. }) {
+            return Err(refused(
+                run,
+                "its output has no matching atomic producer commit",
+            ));
+        }
+        if matches!(record.phase, Phase::Protecting { .. })
+            && let Some(job) = self.stored_job(run)?
+            && let JobPhase::Published(commit) = job.phase()
+            && !record.advance(Move::Publish((**commit).clone()))
+        {
+            return Err(refused(
+                run,
+                "its producer outcome disagrees with the measured generation",
+            ));
         }
         Ok(Some(record))
     }
@@ -490,6 +510,7 @@ impl Store {
                     id: claim.id,
                     path: allocation.path(run),
                     root,
+                    logical: claim.manifest.logical_root,
                     cap: claim.manifest.cap.bytes(),
                     floor: match claim.manifest.cap {
                         OutputCap::Ram { .. } => None,
@@ -514,9 +535,14 @@ impl Store {
         registration: &Registration,
         peak: u64,
         bytes: u64,
+        seal: [u8; 32],
     ) -> Result<()> {
         let a = self.admission()?;
-        self.change_output(&a, id, Move::Measure(registration.clone(), peak, bytes))
+        self.change_output(
+            &a,
+            id,
+            Move::Measure(registration.clone(), peak, bytes, seal),
+        )
     }
 
     fn output_claim(&self, run: &RunId) -> Result<Option<Generation>> {

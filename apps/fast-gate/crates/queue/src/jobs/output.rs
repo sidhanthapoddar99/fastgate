@@ -67,6 +67,24 @@ pub struct ReaderRoom {
     pub memory: NonZeroU64,
 }
 
+/// The one durable publication and pass written into the producer's settled job.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputCommit {
+    pub(crate) id: GenerationId,
+    pub(crate) producer: Registration,
+    pub(crate) view: SealedOutput,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SealedOutput {
+    pub(crate) path: PathBuf,
+    pub(crate) identity: crate::lanes::RootIdentity,
+    pub(crate) digest: [u8; 32],
+    pub(crate) content: [u8; 32],
+}
+
 /// The generation ownership the coordinator bound into its exact worker input.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct JobOutputs<'a> {

@@ -202,6 +202,14 @@ fn prepare(fixture: &Shared) -> (Publication, PathBuf) {
 }
 
 fn seal(backing: &OutputProviderRoot, registration: &Registration) -> Publication {
+    seal_bytes(backing, registration, DATA)
+}
+
+fn seal_bytes(
+    backing: &OutputProviderRoot,
+    registration: &Registration,
+    bytes: &[u8],
+) -> Publication {
     let lane = LanePool::new(ProjectId::explicit("proof").unwrap(), NonZeroU16::MIN)
         .choose(BuildKey([1; 32]), &[LaneStatus::Empty])
         .unwrap()
@@ -221,7 +229,7 @@ fn seal(backing: &OutputProviderRoot, registration: &Registration) -> Publicatio
     let snapshot = Snapshot::new([(
         "studio/witness".into(),
         Source::File {
-            bytes: DATA,
+            bytes,
             executable: false,
         },
     )])
@@ -544,18 +552,15 @@ fn a_successful_reader_is_unjudged_when_its_published_digest_disagrees() {
     let dir = disk_fixture();
     let f = Shared::new(dir.path());
     let (mut publication, stage) = prepare(&f);
-    let path = f
-        .ledger
-        .root()
-        .join(format!("output-{}.json", f.generation.producer()));
-    let mut evidence: serde_json::Value =
-        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    let first = &mut evidence["phase"]["view"]["content"][0];
-    *first = (first.as_u64().unwrap() ^ 1).into();
-    assert!(matches!(
-        fast_gate_home::atomic::write(&path, &serde_json::to_vec(&evidence).unwrap()).unwrap(),
-        fast_gate_home::atomic::Written::Durable
-    ));
+    let claim = f.ledger.root().join("output-prepare.json");
+    let producer = f.ledger.root().join("job-prepare.json");
+    let mut output = evidence(&claim);
+    let mut result = evidence(&producer);
+    let old = output["phase"]["seal"][0].as_u64().unwrap();
+    output["phase"]["seal"][0] = (old ^ 1).into();
+    result["phase"]["detail"]["view"]["content"][0] = (old ^ 1).into();
+    save_evidence(&claim, &output);
+    save_evidence(&producer, &result);
 
     let (ended, done) = run_reader(
         &f,
@@ -637,5 +642,71 @@ fn a_reader_cannot_pass_after_its_expected_output_claim_disappears() {
     );
     assert!(matches!(done.result(), Some(Verdict::Unjudged(_))));
     fs::rename(path.with_extension("hidden"), &path).unwrap();
+    retire_with_unused_reader(&f, publication, &stage);
+}
+
+fn evidence(path: &Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+fn save_evidence(path: &Path, evidence: &serde_json::Value) {
+    assert!(matches!(
+        fast_gate_home::atomic::write(path, &serde_json::to_vec(evidence).unwrap()).unwrap(),
+        fast_gate_home::atomic::Written::Durable
+    ));
+}
+
+#[test]
+#[ignore = "requires a locally approved unprivileged FUSE mount"]
+fn equal_sized_edits_to_both_views_cannot_change_the_retired_writers_seal() {
+    let _one = serial();
+    let dir = disk_fixture();
+    let f = Shared::new(dir.path());
+    let (retired, writer, registration) = produce(&f);
+    let stage = writer.path().to_owned();
+    let changed = vec![b'X'; DATA.len()];
+    fs::write(stage.join("studio/witness"), &changed).unwrap();
+    let backing = retired.output_provider_root(&writer).unwrap();
+    let publication = seal_bytes(&backing, &registration, &changed);
+    let source = publication
+        .source
+        .claim(&publication.pins, &registration)
+        .unwrap();
+    let fault = retired.finish_output(writer, &source).unwrap_err();
+    assert!(fault.cause.contains("changed after retirement"), "{fault}");
+    let settled = f
+        .ledger
+        .job(f.generation.producer(), &f.invocation)
+        .unwrap();
+    assert!(matches!(settled.result(), Some(Verdict::Unjudged(_))));
+    drop(publication);
+    f.ledger
+        .close_invocation(
+            &f.invocation,
+            fast_gate_queue::jobs::invocation::Close::Stop,
+        )
+        .unwrap();
+    let _ = f.ledger.drain_invocation(&f.invocation);
+    f.ledger.retire_output(&f.generation).unwrap();
+    assert!(!stage.exists());
+}
+
+#[test]
+#[ignore = "requires a locally approved unprivileged FUSE mount"]
+fn the_only_durable_pass_also_contains_the_published_view() {
+    let _one = serial();
+    let dir = disk_fixture();
+    let f = Shared::new(dir.path());
+    let (publication, stage) = prepare(&f);
+    let output = evidence(&f.ledger.root().join("output-prepare.json"));
+    let producer = evidence(&f.ledger.root().join("job-prepare.json"));
+    assert_eq!(output["phase"]["phase"], "protecting");
+    assert_eq!(producer["phase"]["phase"], "published");
+    assert_eq!(
+        producer["phase"]["detail"]["view"]["content"],
+        output["phase"]["seal"]
+    );
+    let first = grant(f.reader(0));
+    first.finish_unstarted("fixture done".into()).unwrap();
     retire_with_unused_reader(&f, publication, &stage);
 }

@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const READ_DIR: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
@@ -17,31 +17,22 @@ const WITHIN: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_SYMLINKS)
     .union(ResolveFlags::NO_MAGICLINKS);
 
-pub(super) fn matched_digest(
-    staging: PathBuf,
-    protected: PathBuf,
+pub(super) fn staged_digest(
+    path: PathBuf,
+    expected: crate::lanes::RootIdentity,
     logical: PathBuf,
     bytes: u64,
-) -> io::Result<Option<[u8; 32]>> {
-    let deadline = Instant::now() + bounded_io::remaining(Duration::from_secs(2));
-    bounded_io::within(Some(deadline), || {
-        bounded_io::with_deadline(move || {
-            let staged = hash_root(&staging, &logical, bytes, deadline)?;
-            let sealed = hash_root(&protected, &logical, bytes, deadline)?;
-            Ok((staged == sealed).then_some(sealed))
-        })
+    deadline: Instant,
+) -> io::Result<[u8; 32]> {
+    bounded_io::read_before(bounded_io::Deadline::Local(deadline), move || {
+        let root = super::backing::open(&path).map_err(io::Error::other)?;
+        if crate::lanes::RootIdentity::durable(&root)? != expected {
+            return Err(io::Error::other(
+                "the shared output backing changed identity",
+            ));
+        }
+        hash_entered(&root, &logical, bytes, deadline)
     })
-}
-
-fn hash_root(root: &Path, logical: &Path, bytes: u64, end: Instant) -> io::Result<[u8; 32]> {
-    let root = fs::openat2(
-        fs::CWD,
-        root,
-        READ_DIR,
-        Mode::empty(),
-        ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-    )?;
-    hash_entered(&root, logical, bytes, end)
 }
 
 pub(super) fn hash_entered(

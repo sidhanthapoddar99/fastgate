@@ -8,6 +8,7 @@ pub(crate) struct OutputWatch {
     pub(super) id: GenerationId,
     pub(super) path: PathBuf,
     pub(super) root: RootIdentity,
+    pub(super) logical: PathBuf,
     pub(super) cap: u64,
     pub(super) floor: Option<crate::model::Amount>,
     pub(super) peak: u64,
@@ -28,8 +29,19 @@ impl OutputWatch {
         registration: &Registration,
     ) -> Result<(), String> {
         let bytes = self.measure()?;
+        let deadline = store
+            .job_deadline(registration)
+            .map_err(|error| error.cause)?;
+        let content = super::fingerprint::staged_digest(
+            self.path,
+            self.root,
+            self.logical,
+            self.cap,
+            deadline,
+        )
+        .map_err(|error| format!("retired output could not be sealed: {error}"))?;
         store
-            .record_output_measure(&self.id, registration, self.peak, bytes)
+            .record_output_measure(&self.id, registration, self.peak, bytes, content)
             .map_err(|error| error.cause)
     }
 

@@ -161,9 +161,13 @@ impl RetiredJob {
                 return Err(fault);
             }
         };
-        let result = self.record(Verdict::Pass)?;
+        let result = store.record_output_publication(
+            &registration,
+            ack_name(&self.receipt),
+            &self.finished,
+            prepared.commit,
+        )?;
         let peak = prepared.peak;
-        store.publish_prepared_output(&registration, prepared)?;
         let who = &self.job.0.record().ticket.who;
         let _ = store.remember_output_peak(&who.project, &who.target, peak);
         super::wait::remove_receipt(&self.receipt, self.group);
