@@ -62,8 +62,9 @@ fn command() -> Command {
         .arg(
             Arg::new("targets")
                 .value_name("TARGET")
+                .num_args(1..)
                 .required(true)
-                .help("Record this named target, including opt-in targets and child processes"),
+                .help("Record one named target, or a selection of targets with --prepare"),
         )
         .arg(
             Arg::new("prepare")

@@ -337,14 +337,29 @@ fn the_real_prepare_job_unlocks_its_consumer_after_verified_output_and_retiremen
             Ok::<_, ()>(handle)
         })
         .unwrap();
-    let [(prepare_id, prepare), (independent, first)] =
-        ready.try_into().expect("step and first sibling");
-    assert_eq!(prepare_id, JobId::Step("prepare".into()));
+    let prepare_id = JobId::Step("prepare".into());
+    let independent = JobId::Part {
+        parent: "bundle".into(),
+        name: "first".into(),
+    };
+    assert_eq!(
+        ready.len(),
+        2,
+        "only the producer and independent part are ready"
+    );
     assert_eq!(graph.state(&dependent), Some(State::Waiting));
-    let prepare_registration = prepare.registration().clone();
-    let first_registration = first.registration().clone();
-    let prepare = fixture.start(granted(prepare), "prepare");
-    let first = fixture.start(granted(first), "first");
+    let mut grants: std::collections::BTreeMap<_, _> = ready
+        .into_iter()
+        .map(|(id, ticket)| (id, granted(ticket)))
+        .collect();
+    let prepare = grants.remove(&prepare_id).expect("the producer is ready");
+    let first = grants
+        .remove(&independent)
+        .expect("an independent part is ready");
+    let prepare_registration = prepare.grant().registration;
+    let first_registration = first.grant().registration;
+    let prepare = fixture.start(prepare, "prepare");
+    let first = fixture.start(first, "first");
     assert!(fixture.path().join("prepare.pending").is_file());
     assert!(!fixture.path().join("prepare.output").exists());
     graph
@@ -1123,4 +1138,188 @@ test "$(wc -c < "$FASTGATE_RUN_DIR/studio/large")" = "$bytes"
     let (retried, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
     assert_eq!(code, 0, "{retried}");
     assert_eq!(retried["cases"]["passed"], 2, "{retried}");
+}
+
+#[test]
+#[ignore = "requires guarded strace, unprivileged FUSE and local queue disk"]
+fn the_cli_shares_one_prepare_across_top_level_targets() {
+    let parent = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let mut sample = common::Sample::new();
+    sample.dir = parent;
+    let root = sample.dir.path();
+    common::git(root, &["init", "-q", "-b", "main"]);
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        r#"
+[share]
+cpu = "3"
+
+[step.shared]
+command = ["sh", "-ec", '''
+printf 'shared\n' >> private/calls
+mkdir -p "$FASTGATE_RUN_DIR/studio"
+printf ready > "$FASTGATE_RUN_DIR/studio/shared"
+''']
+
+[step.extra]
+command = ["sh", "-ec", 'test -f "$FASTGATE_RUN_DIR/studio/shared"; touch "$FASTGATE_RUN_DIR/studio/extra"']
+
+[target.first]
+runner = "command"
+needs = ["shared"]
+prepare-output = { root = "studio", bytes = 4194304, producer-private = ["private"] }
+command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test "$(cat "$FASTGATE_RUN_DIR/studio/shared")" = ready']
+
+[target.second]
+runner = "command"
+needs = ["shared", "extra"]
+prepare-output = { root = "studio", bytes = 4194304, producer-private = ["private"] }
+command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test -e "$FASTGATE_RUN_DIR/studio/extra"']
+"#,
+    )
+    .unwrap();
+    let (proof, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "first", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 0, "{proof}");
+    let (serial, code) = stage_command(&sample, disk.path(), &["run", "first", "second"], false);
+    assert_eq!(code, 1, "{serial}");
+    assert!(
+        serial["diagnostics"]
+            .to_string()
+            .contains("audit first second --prepare"),
+        "{serial}"
+    );
+    let (proof, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "first", "second", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 0, "{proof}");
+    std::fs::remove_file(root.join("private/calls")).unwrap();
+    let (doc, code) = stage_command(&sample, disk.path(), &["run", "first", "second"], false);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    assert_eq!(doc["steps"].as_array().unwrap().len(), 2, "{doc}");
+    assert_eq!(doc["steps"][0]["name"], "shared", "{doc}");
+    assert_eq!(doc["steps"][1]["name"], "extra", "{doc}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("private/calls")).unwrap(),
+        "shared\n"
+    );
+    assert!(output_backing_empty(disk.path()));
+}
+
+#[test]
+#[ignore = "requires guarded strace, unprivileged FUSE and local queue disk"]
+fn failed_prepare_reports_every_blocked_part_with_its_dependency() {
+    let (sample, disk) = coverage_fixture(
+        r#"
+[step.prepare]
+command = ["sh", "-ec", 'test ! -e refuse-prepare; mkdir -p "$FASTGATE_RUN_DIR/studio"; touch "$FASTGATE_RUN_DIR/studio/witness"']
+
+[target.bundle]
+runner = "parts"
+parts = ["first", "second"]
+needs = ["prepare"]
+prepare-output = { root = "studio", bytes = 4194304 }
+
+[target.first]
+runner = "command"
+selection = "opt-in"
+command = ["false"]
+
+[target.second]
+runner = "command"
+selection = "opt-in"
+command = ["false"]
+"#,
+    );
+    coverage_audit(&sample, disk.path(), "bundle");
+    std::fs::write(sample.dir.path().join("refuse-prepare"), []).unwrap();
+    let (doc, code) = stage_command(&sample, disk.path(), &["run", "peer", "bundle"], false);
+    assert_eq!(code, 3, "{doc}");
+    let row = &doc["targets"][1];
+    assert_eq!(row["name"], "bundle", "{doc}");
+    assert_eq!(row["state"], "blocked", "{doc}");
+    assert!(row["cases"].is_null(), "{doc}");
+    for (part, name) in row["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["first", "second"])
+    {
+        assert_eq!(part["name"], name, "{doc}");
+        assert_eq!(part["state"], "blocked", "{doc}");
+        assert_eq!(part["blocked_by"], "prepare", "{doc}");
+        assert!(part["cases"].is_null(), "{doc}");
+    }
+    assert_eq!(row["parts"].as_array().unwrap().len(), 2, "{doc}");
+}
+
+#[test]
+#[ignore = "requires guarded strace, unprivileged FUSE and local queue disk"]
+fn a_dependent_expired_before_publication_keeps_the_completed_peer_receipt() {
+    let (sample, disk) = coverage_fixture(
+        r#"
+[step.prepare]
+timeout = "12s"
+command = ["sh", "-ec", '''
+if test -e slow-prepare; then sleep 3; fi
+mkdir -p "$FASTGATE_RUN_DIR/studio"
+touch "$FASTGATE_RUN_DIR/studio/witness"
+''']
+
+[target.dependent]
+runner = "command"
+needs = ["prepare"]
+prepare-output = { root = "studio", bytes = 4194304 }
+timeout = "2s"
+command = ["touch", "dependent-ran"]
+"#,
+    );
+    coverage_audit(&sample, disk.path(), "dependent");
+    std::fs::write(sample.dir.path().join("slow-prepare"), []).unwrap();
+    let (doc, code) = stage_command(&sample, disk.path(), &["run", "peer", "dependent"], false);
+    assert_eq!(code, 3, "{doc}");
+    assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
+    assert_eq!(doc["targets"][0]["name"], "peer", "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
+    assert_eq!(doc["targets"][1]["name"], "dependent", "{doc}");
+    assert_eq!(doc["targets"][1]["state"], "expired_before_exec", "{doc}");
+    assert!(doc["targets"][1]["cases"].is_null());
+    assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+    assert_eq!(
+        doc["publication"],
+        serde_json::json!({"status": "incomplete", "target": "dependent", "part": null}),
+        "{doc}"
+    );
+    assert!(!sample.dir.path().join("dependent-ran").exists());
+    assert!(output_backing_empty(disk.path()));
+}
+
+fn coverage_fixture(config: &str) -> (common::Sample, tempfile::TempDir) {
+    let mut sample = common::Sample::new();
+    sample.dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let root = sample.dir.path();
+    common::git(root, &["init", "-q", "-b", "main"]);
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        format!(
+            "[share]\ncpu = '3'\n[target.peer]\nrunner = 'command'\ncommand = ['true']\n{config}"
+        ),
+    )
+    .unwrap();
+    (sample, disk)
+}
+
+fn coverage_audit(sample: &common::Sample, disk: &Path, target: &str) {
+    let (proof, code) = stage_command(sample, disk, &["audit", "peer", target, "--prepare"], false);
+    assert_eq!(code, 0, "{proof}");
 }

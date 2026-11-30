@@ -64,6 +64,8 @@ pub struct Request<'a> {
     pub fail_fast: bool,
     /// Fence other jobs when this worker verifies the first failed case.
     pub close_on_failure: Option<&'a dyn Fn() -> fast_gate_diag::Result<()>>,
+    /// Build children must respect the grant of this individual queue job.
+    pub queue_job: bool,
     /// The most test processes the run asks for.
     pub threads: u32,
 }

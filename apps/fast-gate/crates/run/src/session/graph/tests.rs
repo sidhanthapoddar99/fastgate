@@ -110,7 +110,7 @@ fn independent_jobs_publish_before_any_grant_and_a_shared_step_unlocks_each_cons
     assert_eq!(graph.state(&part("second")), Some(State::Ready));
     assert_eq!(graph.state(&part("first")), Some(State::Waiting));
     queue.publish(&mut graph);
-    assert_eq!(&queue.submitted[3..], &[target("consumer"), part("second")]);
+    assert_eq!(&queue.submitted[3..], &[part("second"), target("consumer")]);
     assert_eq!(
         queue.retired(&mut graph, &step("local"), Completion::Passed),
         None
@@ -192,7 +192,7 @@ fn opting_out_keeps_independent_work_eligible_but_a_failed_need_stays_blocked() 
         None
     );
     queue.publish(&mut graph);
-    assert_eq!(&queue.submitted[3..], &[target("consumer"), part("second")]);
+    assert_eq!(&queue.submitted[3..], &[part("second"), target("consumer")]);
     assert_eq!(graph.state(&part("first")), Some(State::Blocked(&failed)));
 }
 
@@ -280,7 +280,13 @@ fn a_submit_error_preserves_outstanding_work_and_closes_the_graph() {
                 Err("store failed")
             }
         }),
-        Err("store failed")
+        Err((step("prepare"), "store failed"))
+    );
+    assert_eq!(graph.state(&step("prepare")), Some(State::Ready));
+    graph.reject_submission(&step("prepare")).unwrap();
+    assert_eq!(
+        graph.reject_submission(&step("prepare")),
+        Err(EventError::UnexpectedEvent)
     );
     assert_eq!(attempts, [step("local"), step("prepare")]);
     assert_eq!(graph.state(&step("local")), Some(State::Submitted));
@@ -295,5 +301,36 @@ fn a_submit_error_preserves_outstanding_work_and_closes_the_graph() {
     assert_eq!(
         graph.observe(&step("local"), 1, Observation::Finished(Completion::NotRun)),
         Ok(None)
+    );
+}
+
+#[test]
+fn a_fence_observed_during_publication_keeps_the_exact_failure_trigger() {
+    let mut graph = graph(None, true);
+    let mut queue = Queue::default();
+    queue.publish(&mut graph);
+    let producer = step("prepare");
+    queue.retired(&mut graph, &producer, Completion::Passed);
+    let (refused, ()) = graph
+        .submit_ready(|_| -> Result<u32, ()> { Err(()) })
+        .unwrap_err();
+    let trigger = target("peer");
+    assert_eq!(
+        graph.observe(&trigger, queue.handle(&trigger), Observation::CaseFailed),
+        Ok(Some(StopReason::CaseFailure))
+    );
+    graph.reject_submission(&refused).unwrap();
+    assert_eq!(graph.stopped(), Some((&trigger, StopReason::CaseFailure)));
+    assert_eq!(
+        graph.state(&producer),
+        Some(State::Finished(Completion::Passed))
+    );
+    assert_eq!(
+        graph.state(&refused),
+        Some(State::Finished(Completion::Unjudged))
+    );
+    assert_eq!(
+        graph.state(&target("consumer")),
+        Some(State::NotRun(StopReason::CaseFailure))
     );
 }

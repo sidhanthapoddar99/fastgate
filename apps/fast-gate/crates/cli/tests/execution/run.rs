@@ -657,7 +657,7 @@ command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > first-lease']
 
 [target.second]
 runner = "command"
-command = ["sh", "-c", 'test -s first-lease && printf "%s" "$FASTGATE_LEASE" > second-lease']
+command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > second-lease']
 "#,
     )
     .unwrap();
@@ -737,6 +737,9 @@ fn changed_recipe(replacement: &str) {
     let root = s.dir.path();
     let config = root.join("fast-gate.toml");
     let first = r#"
+[share]
+cpu = "1"
+
 [target.first]
 runner = "command"
 timeout = "30s"
@@ -781,10 +784,17 @@ command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(!root.join("ran-changed").exists());
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_changed_recipe_report(&report);
+}
+
+fn assert_changed_recipe_report(report: &Value) {
     assert_eq!(report["ok"], false);
-    assert_eq!(report["targets"].as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(report["targets"].as_array().unwrap().len(), 2, "{report}");
     assert_eq!(report["targets"][0]["name"], "first");
     assert_eq!(report["targets"][0]["status"], "passed");
+    assert_eq!(report["targets"][1]["name"], "second");
+    assert_eq!(report["targets"][1]["state"], "unjudged");
+    assert!(report["targets"][1]["cases"].is_null());
     assert_eq!(report["next"][0], "fast-gate run second");
 }
 
@@ -852,18 +862,20 @@ timeout = "30s"
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
+    let suffix = format!("-{}", queued.id());
     let run = loop {
         assert!(
             queued.try_wait().unwrap().is_none(),
             "the leaf never queued"
         );
-        if let Some(entry) = s.queue_entries("tickets").next()
-            && let Some(id) = entry
+        if let Some(id) = s.queue_entries("tickets").find_map(|entry| {
+            entry
                 .path()
                 .file_stem()
                 .and_then(|stem| stem.to_str())
+                .filter(|stem| stem.ends_with(&suffix))
                 .map(str::to_owned)
-        {
+        }) {
             break id;
         }
         std::thread::sleep(Duration::from_millis(10));

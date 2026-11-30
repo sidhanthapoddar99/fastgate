@@ -253,8 +253,8 @@ pub const AUDIT_INCOMPLETE: Code = Code {
 pub const SERIAL_PARTS: Code = Code {
     id: "FG6015",
     exit: ExitClass::CouldNotRun,
-    title: "parts use the serial run",
-    explain: "Parts share one run when their preparation, resources or case selection require it.",
+    title: "the selection uses the serial run",
+    explain: "Targets and parts share one run when preparation or shared resources require it.",
     next: Some("fast-gate config show"),
 };
 
