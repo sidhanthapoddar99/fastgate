@@ -104,6 +104,8 @@ selection = "opt-in"
 [target.mixed]
 runner = "parts"
 parts = ["cargo", "gateway-crates"]
+needs = ["stage-registry"]
+prepare-output = { root = "registry", bytes = 268435456 }
 selection = "opt-in"
 
 [share]
