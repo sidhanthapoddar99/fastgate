@@ -2,6 +2,7 @@
 
 use crate::run::{fail, path_string};
 use fast_gate_diag::{Diagnostic, Result, codes::git};
+use std::collections::BTreeSet;
 
 pub struct Change {
     pub path: String,
@@ -41,7 +42,7 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Change>> {
             || new.len() != 6
             || !matches!(
                 status.first(),
-                Some(b'A' | b'D' | b'M' | b'T' | b'U' | b'X' | b'B')
+                Some(b'A' | b'D' | b'M' | b'T' | b'X' | b'B')
             )
         {
             return Err(malformed(command));
@@ -58,9 +59,12 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Change>> {
     Ok(out)
 }
 
-/// `ls-files -v` uses S for skip-worktree and lowercase for assume-unchanged.
-pub fn require_visible(bytes: &[u8]) -> Result<()> {
+/// `ls-files -v` marks each nonzero stage M, each skip-worktree entry S and assume-unchanged
+/// entries with lowercase tags.
+pub fn require_complete_index(bytes: &[u8]) -> Result<()> {
     let command = "git ls-files -v -z";
+    let mut conflicts = BTreeSet::new();
+    let mut masked = None;
     for record in records(bytes, command)? {
         let [tag, b' ', path @ ..] = record else {
             return Err(malformed(command));
@@ -68,11 +72,40 @@ pub fn require_visible(bytes: &[u8]) -> Result<()> {
         if path.is_empty() || !tag.is_ascii_alphabetic() {
             return Err(malformed(command));
         }
-        if tag.eq_ignore_ascii_case(&b'S') || tag.is_ascii_lowercase() {
-            return Err(hidden(*tag, path_string(path)?));
+        match tag {
+            b'M' | b'm' => {
+                conflicts.insert(path);
+            }
+            _ if *tag == b'S' || tag.is_ascii_lowercase() => {
+                masked.get_or_insert((*tag, path));
+            }
+            _ => {}
         }
     }
+    if !conflicts.is_empty() {
+        return Err(unmerged(conflicts));
+    }
+    if let Some((tag, path)) = masked {
+        return Err(hidden(tag, path_string(path)?));
+    }
     Ok(())
+}
+
+fn unmerged(paths: BTreeSet<&[u8]>) -> Box<Diagnostic> {
+    let names = paths
+        .into_iter()
+        .map(|path| match std::str::from_utf8(path) {
+            Ok(path) => format!("{path:?}"),
+            Err(_) => format!("\"{}\"", path.escape_ascii()),
+        })
+        .collect::<Vec<_>>();
+    fail(
+        &git::UNMERGED_PATHS,
+        format!(
+            "resolve the merge or rebase conflicts before a changed-only run: {}",
+            names.join(", ")
+        ),
+    )
 }
 
 fn hidden(tag: u8, path: String) -> Box<Diagnostic> {

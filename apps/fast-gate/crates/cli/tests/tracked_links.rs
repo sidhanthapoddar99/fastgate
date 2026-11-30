@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Sample, code, git, stdout};
+use common::{Sample, code, git, git_command, stdout};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -217,4 +217,57 @@ fn changed_plan_and_run_refuse_hidden_index_flags_with_a_clear_command() {
         assert_eq!(code(&out), 0, "{doc}");
         assert_eq!(doc["paths"][0]["path"], path, "{doc}");
     }
+}
+
+#[test]
+fn changed_plan_and_run_refuse_unmerged_paths_even_when_the_link_is_absent() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let config = root.join("fast-gate.toml");
+    fs::write(
+        &config,
+        format!("{TARGETS}\n[[rule]]\npaths = [\"pivot\", \"other.txt\"]\nignore = true\n"),
+    )
+    .unwrap();
+    git(root, &["add", "fast-gate.toml"]);
+    git(
+        root,
+        &["commit", "-qm", "ignore both conflict paths for selection"],
+    );
+    git(root, &["branch", "other"]);
+    for branch in ["main", "other"] {
+        git(root, &["switch", "--quiet", branch]);
+        symlink(branch, root.join("pivot")).unwrap();
+        fs::write(root.join("other.txt"), branch).unwrap();
+        git(root, &["add", "pivot", "other.txt"]);
+        git(root, &["commit", "-qm", "add different targets and text"]);
+    }
+    git(root, &["switch", "--quiet", "main"]);
+    let merged = git_command(root, &["merge", "--no-edit", "other"])
+        .output()
+        .unwrap();
+    assert_eq!(code(&merged), 1, "{}", common::stderr(&merged));
+    fs::remove_file(root.join("pivot")).unwrap();
+    let stages = git_command(root, &["ls-files", "--unmerged", "--", "pivot"])
+        .output()
+        .unwrap();
+    assert!(
+        stdout(&stages)
+            .lines()
+            .any(|line| line.starts_with("120000 "))
+    );
+
+    for command in ["plan", "run"] {
+        let (doc, out) = sample.json(&[command, "--changed", "HEAD~1"]);
+        assert_eq!(code(&out), 3, "{doc}");
+        let diag = &doc["diagnostics"][0];
+        assert_eq!(diag["code"], "FG3008", "{doc}");
+        let cause = diag["cause"].as_str().unwrap();
+        for word in ["resolve", "pivot", "other.txt"] {
+            assert!(cause.contains(word), "{doc}");
+        }
+    }
+    git(root, &["add", "-A", "--", "pivot", "other.txt"]);
+    let (doc, out) = sample.json(&["plan", "--changed", "HEAD~1"]);
+    assert_eq!(code(&out), 0, "{doc}");
 }

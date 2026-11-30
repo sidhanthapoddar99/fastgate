@@ -168,7 +168,7 @@ impl Repo {
             |args: &[&str]| git_with(&self.top, args, &[], Some(&index)).map(|ran| ran.stdout);
         // A sparse checkout can clear the bit when an entry happens to be present on disk.
         // Inspect the copied index with that adjustment disabled, before running either diff.
-        diff::require_visible(&read(&[
+        diff::require_complete_index(&read(&[
             "-c",
             "core.sparseCheckout=false",
             "ls-files",

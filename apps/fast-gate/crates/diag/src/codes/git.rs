@@ -71,6 +71,15 @@ flags can hide a working-tree edit from the diff. Clear the reported flag before
     next: Some("git ls-files -v"),
 };
 
+pub const UNMERGED_PATHS: Code = Code {
+    id: "FG3008",
+    exit: ExitClass::CouldNotRun,
+    title: "the git index has unresolved conflicts",
+    explain: "A changed-only run requires a resolved index. The listed paths still have unmerged \
+entries. Stage their resolutions before retrying.",
+    next: Some("git ls-files --unmerged"),
+};
+
 pub const ALL: &[&Code] = &[
     &NOT_A_REPO,
     &UNKNOWN_REF,
@@ -79,4 +88,5 @@ pub const ALL: &[&Code] = &[
     &PATH_NOT_UTF8,
     &FOREIGN_CHECKOUT,
     &HIDDEN_PATH,
+    &UNMERGED_PATHS,
 ];
