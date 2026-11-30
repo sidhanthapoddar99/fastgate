@@ -1,21 +1,24 @@
 //! Run the selected checks inside the queue's owned process tree.
 
+mod report;
+
 use super::super::queue;
 use super::pick::Pick;
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
-use fast_gate_lint::{Control, Mode, run_jobs};
-use fast_gate_process::process::capture::{MAX_OUTPUT, Session};
+use fast_gate_lint::{Control, Mode, ReportBudget, run_jobs};
+use fast_gate_process::process::capture::Session;
 use fast_gate_queue::launch::{Interrupt, StartWait};
 use fast_gate_queue::{
     Ask, Class, Ended, Finished, Launch, Lease, Priority, Queue, Request, RunId, Wait,
 };
-use std::fs::File;
-use std::io::{Read, Seek};
+pub(super) use report::publish;
 
 const FIRST_MEMORY: u64 = 1 << 30;
+const NATIVE_BYTES: usize = 8 * 1024 * 1024;
+const NATIVE_FINDINGS: usize = 20_000;
 
 pub(super) fn run(
     ctx: &Ctx<'_>,
@@ -75,6 +78,7 @@ fn check(reference: &str, loaded: &Loaded, pick: &Pick, lease: &Lease) -> Result
     })
     .map_err(|error| fault(format!("the lint supervisor could not start: {error:?}")))?;
     let work_check = lease.work_check();
+    let report_budget = ReportBudget::new(NATIVE_BYTES, NATIVE_FINDINGS);
     let threads = lease.threads() as usize;
     let ctx = fast_gate_lint::Ctx {
         root: &loaded.root,
@@ -86,6 +90,7 @@ fn check(reference: &str, loaded: &Loaded, pick: &Pick, lease: &Lease) -> Result
         control: Control {
             session: Some(&session),
             before_child: Some(&work_check),
+            report_budget: Some(&report_budget),
         },
     };
     let mut results = Vec::new();
@@ -120,10 +125,10 @@ fn start(
     let mut lease = queue
         .admit(request, Wait::yes(), &mut |_| {})
         .map_err(queue_fault)?;
-    let mut stdout = report_file()?;
-    let mut stderr = report_file()?;
-    let out = stdout.try_clone().map_err(report_fault)?;
-    let err = stderr.try_clone().map_err(report_fault)?;
+    let mut stdout = report::Capture::new(report::LIMIT)?;
+    let mut stderr = report::Capture::new(report::LIMIT)?;
+    let out = stdout.writer()?;
+    let err = stderr.writer()?;
     let args = crate::frame::worker_args(&[pick.seal(loaded)?]).map_err(report_fault)?;
     let wait = pick
         .jobs(loaded)
@@ -145,8 +150,8 @@ fn start(
     let exit = worker_exit(finished, interrupt.requested())?;
     let printed = Printed {
         exit,
-        stdout: read(&mut stdout)?,
-        stderr: read(&mut stderr)?,
+        stdout: stdout.read()?,
+        stderr: stderr.read()?,
     };
     relay(
         ctx.json,
@@ -220,24 +225,6 @@ fn relay(
         printed.stdout = serde_json::to_string_pretty(&doc).map_err(report_fault)? + "\n";
     }
     Ok(printed)
-}
-
-fn report_file() -> Result<File, Failure> {
-    rustix::fs::memfd_create(c"fast-gate-lint-report", rustix::fs::MemfdFlags::CLOEXEC)
-        .map(File::from)
-        .map_err(report_fault)
-}
-
-fn read(file: &mut File) -> Result<String, Failure> {
-    file.rewind().map_err(report_fault)?;
-    let mut contents = String::new();
-    file.take((MAX_OUTPUT + 1) as u64)
-        .read_to_string(&mut contents)
-        .map_err(report_fault)?;
-    if contents.len() > MAX_OUTPUT {
-        return Err(fault("the lint worker's report exceeds the output limit"));
-    }
-    Ok(contents)
 }
 
 fn queue_fault(d: Box<Diagnostic>) -> Failure {

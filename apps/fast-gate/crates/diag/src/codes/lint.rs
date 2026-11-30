@@ -147,6 +147,15 @@ targets or groups whose changes they check.",
     next: Some("fast-gate config show"),
 };
 
+pub const REPORT_LIMIT: Code = Code {
+    id: "FG9015",
+    exit: ExitClass::CouldNotRun,
+    title: "lint reports exceeded their combined limit",
+    explain: "Lint uses an allowance for the bytes native tools report and the findings it collects. \
+The reports did not fit, so fast-gate cannot give a complete verdict. Run smaller groups of checks.",
+    next: Some("fast-gate lint --help"),
+};
+
 pub const ALL: &[&Code] = &[
     &FINDINGS,
     &TOOL_MISSING,
@@ -161,4 +170,5 @@ pub const ALL: &[&Code] = &[
     &TEST_FINDINGS,
     &INPUT_CHANGED,
     &NO_CHECK_CONFIG,
+    &REPORT_LIMIT,
 ];

@@ -17,6 +17,6 @@ pub mod unit;
 pub use engine::{Job, run_all, run_jobs};
 pub use fast_gate_findings::{Finding, Fix, Level, Status, Summary, UnitResult};
 pub use fast_gate_findings::{finding, report, result, sarif};
-pub use run::{Control, Ctx, Scope};
+pub use run::{Control, Ctx, ReportBudget, Scope};
 pub use tool::{Mode, Tool};
 pub use unit::Unit;

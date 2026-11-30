@@ -70,9 +70,14 @@ fn run(ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     let reference = m.get_one::<String>("changed").expect("a default base");
     let mut base = None;
     let result = execute(ctx, m, reference, &mut base);
-    Ok(match result {
+    let outcome = match result {
         Ok(report) => report,
         Err(failure) => comparison(reference, base.as_deref(), "").diagnostics(failure.0),
+    };
+    Ok(if ctx.run_worker.is_some() {
+        worker::publish(ctx.json, reference, base.as_deref(), outcome)
+    } else {
+        outcome
     })
 }
 

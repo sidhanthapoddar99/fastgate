@@ -3,6 +3,7 @@
 mod by_file;
 mod invoke;
 mod mypy;
+mod report_budget;
 mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
@@ -34,12 +35,14 @@ pub struct Ctx<'a> {
 }
 
 pub use fast_gate_process::process::capture::WorkCheck;
+pub use report_budget::ReportBudget;
 
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]
 pub struct Control<'a> {
     pub session: Option<&'a Session>,
     pub before_child: Option<WorkCheck<'a>>,
+    pub report_budget: Option<&'a ReportBudget>,
 }
 
 /// A full unit or the Git paths eligible for a partial check.

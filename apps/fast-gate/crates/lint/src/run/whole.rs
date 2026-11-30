@@ -58,7 +58,11 @@ fn check_selected(
                 finding.file.is_some() || finding.rule.as_deref() != Some("max-warnings")
             }));
     }
-    report.findings.extend(warnings.over(&report.findings));
+    let combined_limit = warnings.over(&report.findings);
+    if let Some(budget) = ctx.control.report_budget {
+        budget.charge(unit, 0, usize::from(combined_limit.is_some()))?;
+    }
+    report.findings.extend(combined_limit);
     let exit = if report
         .findings
         .iter()

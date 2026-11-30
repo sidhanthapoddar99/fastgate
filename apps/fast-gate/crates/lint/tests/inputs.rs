@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Project, codes};
-use fast_gate_lint::{Status, Tool};
+use fast_gate_lint::{Control, Ctx, Mode, ReportBudget, Status, Tool};
 
 #[test]
 fn the_formatter_checks_every_kind_it_formats_not_a_fixed_list() {
@@ -583,4 +583,44 @@ fn oxlint_batches_keep_the_warning_limit_from_native_config() {
             .count(),
         2
     );
+}
+
+#[test]
+fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
+    let mut p = Project::new(Tool::Oxlint, &[]);
+    for index in 0..1_440 {
+        let path = format!("app/src/{index:04}{}.ts", "a".repeat(210));
+        let text = if index % 460 == 0 {
+            "warn"
+        } else {
+            "let x = 1;"
+        };
+        p.put(&path, text);
+    }
+    let budget = ReportBudget::new(1 << 20, 2);
+    let result = fast_gate_lint::run::run(
+        &p.unit(Tool::Oxlint, &["src/*.ts"], &[]),
+        Ctx {
+            root: p.root(),
+            project_files: &p.files,
+            tracked_files: &p.files,
+            mode: Mode::Check,
+            threads: 1,
+            limit: std::time::Duration::from_secs(30),
+            control: Control {
+                report_budget: Some(&budget),
+                ..Control::default()
+            },
+        },
+    );
+    assert_eq!(result.status(), Status::NotRun, "{:?}", result.problems());
+    assert_eq!(codes(&result), ["FG9015"]);
+    assert_eq!(
+        p.calls()
+            .lines()
+            .filter(|line| line.contains("-f json"))
+            .count(),
+        3
+    );
+    assert!(result.findings().is_empty());
 }

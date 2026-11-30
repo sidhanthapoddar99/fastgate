@@ -3,7 +3,7 @@
 mod affinity;
 
 use crate::run::Control;
-use fast_gate_process::process::capture::{MAX_OUTPUT, Output, Session, WorkCheck};
+use fast_gate_process::process::capture::{MAX_OUTPUT, Output, Session};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -20,16 +20,8 @@ pub fn run(
     control: Control<'_>,
 ) -> Result<Output, Failed> {
     match control.session {
-        Some(session) => capture(argv, env, cwd, cores, limit, session, control.before_child),
-        None => capture(
-            argv,
-            env,
-            cwd,
-            cores,
-            limit,
-            &Session::new()?,
-            control.before_child,
-        ),
+        Some(session) => capture(argv, env, cwd, cores, limit, session, control),
+        None => capture(argv, env, cwd, cores, limit, &Session::new()?, control),
     }
 }
 
@@ -40,7 +32,7 @@ fn capture(
     cores: usize,
     limit: Duration,
     session: &Session,
-    check: Option<WorkCheck<'_>>,
+    control: Control<'_>,
 ) -> Result<Output, Failed> {
     let (program, args) = argv
         .split_first()
@@ -53,8 +45,18 @@ fn capture(
         .env_remove("RUFF_OUTPUT_FILE")
         .env("NO_COLOR", "1")
         .env("FORCE_COLOR", "0");
+    let bytes = control
+        .report_budget
+        .map_or(MAX_OUTPUT, |budget| budget.capture_bytes());
     affinity::within(cores.max(1), || {
-        session.run_checked(&command, false, Vec::new(), limit, MAX_OUTPUT, check)
+        session.run_checked(
+            &command,
+            false,
+            Vec::new(),
+            limit,
+            bytes,
+            control.before_child,
+        )
     })
 }
 
