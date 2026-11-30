@@ -64,6 +64,7 @@ fn the_live_launcher_checks_the_input_and_consumes_one_handoff() {
     assert!(dir.path().join("ran").is_file());
     assert_eq!(queue.store.state(&run).unwrap(), Some(RunState::Running));
     assert!(ledger.job(&run, &invocation).unwrap().result().is_none());
+    assert!(ledger.drain_invocation(&invocation).is_err());
 
     let completed = retired
         .finish(Verdict::Pass)
@@ -71,6 +72,7 @@ fn the_live_launcher_checks_the_input_and_consumes_one_handoff() {
     assert_eq!(completed.result(), Some(&Verdict::Pass));
     assert_eq!(ledger.job(&run, &invocation).unwrap(), completed);
     assert!(queue.store.state(&run).unwrap().is_none());
+    ledger.drain_invocation(&invocation).unwrap();
 }
 
 #[test]

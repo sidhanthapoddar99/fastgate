@@ -30,7 +30,7 @@ impl JobLedger {
             )
             .ok_or_else(|| refused(&id, "its deadline cannot be represented"))?;
         let a = self.admission_until(deadline)?;
-        self.require_open(&a, &invocation)?;
+        let mut owner = self.require_open(&a, &invocation)?;
         if invocation.seq == 0 || input.is_empty() || deadline_ms <= boot_ms() {
             return Err(refused(
                 &id,
@@ -41,6 +41,10 @@ impl JobLedger {
             return Err(refused(&id, "a queue registration already uses this ID"));
         }
         let path = self.job_path(&id);
+        if read_small(&path)?.is_some() {
+            return Err(refused(&id, "this job ID is already reserved"));
+        }
+        self.register_member(&a, &mut owner, &id)?;
         let job = Job::new(id, invocation, input, boot_id()?.into(), deadline_ms);
         let bytes = encode(&path, &job)?;
         publish_new(&path, &bytes)?;

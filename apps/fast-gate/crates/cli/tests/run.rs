@@ -608,3 +608,36 @@ fn a_leaf_worker_requires_its_own_verified_job_grant() {
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["ok"], false);
 }
+
+#[test]
+fn a_direct_target_holds_one_registered_job_through_its_result() {
+    let s = Sample::new();
+    let root = s.runtime().join("fastgate/queue");
+    let live = root.join("v2/leases");
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[target.t]
+runner = "command"
+command = ["sh", "-c", 'test -f "$LEDGER/$FASTGATE_LEASE.json"']
+"#,
+    )
+    .unwrap();
+    let out = s.run_env(
+        &["run", "t", "--json"],
+        &[("LEDGER", live.to_str().unwrap())],
+    );
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let run = report["run_id"].as_str().unwrap();
+    let job: Value =
+        serde_json::from_slice(&std::fs::read(root.join(format!("v2/job-{run}.json"))).unwrap())
+            .unwrap();
+    let parent: Value = serde_json::from_slice(
+        &std::fs::read(root.join(format!("v2/invocation-{run}.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(job["phase"]["phase"], "done");
+    assert_eq!(job["phase"]["detail"]["verdict"], "pass");
+    assert_eq!(parent["phase"]["phase"], "drained");
+}

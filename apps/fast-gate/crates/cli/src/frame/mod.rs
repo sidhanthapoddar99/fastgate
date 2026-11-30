@@ -20,13 +20,13 @@ use clap::ArgMatches;
 use clap::error::ErrorKind;
 use emit::Printed;
 use fast_gate_diag::{Diagnostic, codes::cli as code};
-pub use worker::WorkerPlan;
+pub use worker::{TargetJob, WorkerPlan};
 
 use spec::{Ctx, Failure};
 use std::ffi::OsString;
 
 /// Replay this invocation with the plan the queue admitted.
-pub fn worker_args(plan: &[String]) -> std::io::Result<Vec<OsString>> {
+pub fn worker_args(plan: &(impl serde::Serialize + ?Sized)) -> std::io::Result<Vec<OsString>> {
     let exe = std::env::current_exe()?;
     let selected = serde_json::to_string(plan)?;
     Ok(std::iter::once(exe.into_os_string())

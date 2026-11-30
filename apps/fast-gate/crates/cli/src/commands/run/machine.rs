@@ -5,6 +5,8 @@ use super::super::queue::project;
 use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
+mod jobs;
+
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_home::{Home, ProjectId};
@@ -155,6 +157,9 @@ pub(super) fn launch(
     {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
+    if let Some(target) = jobs::independent_leaf(ctx, &work) {
+        return jobs::single(ctx, home, queue, warnings, &work, request, target);
+    }
     let (project, target, class) = (
         request.project.clone(),
         request.target.clone(),
@@ -183,7 +188,7 @@ pub(super) fn launch(
     finish(
         ctx,
         output,
-        finished,
+        (&finished.0, finished.1),
         warnings,
         work.picked.targets.iter().zip(peaks),
     )
@@ -289,11 +294,11 @@ fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
 fn finish<'a>(
     ctx: &Ctx<'_>,
     mut file: File,
-    (finished, interrupted): (fast_gate_queue::Finished, bool),
+    (finished, interrupted): (&fast_gate_queue::Finished, bool),
     warnings: Vec<Diagnostic>,
     peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
 ) -> Result<Outcome, Failure> {
-    let exit = match finished.ended {
+    let exit = match &finished.ended {
         Ended::Retired(why) => {
             let mut d = Diagnostic::error(&code::FLOOR_BROKEN, why);
             for (target, peak) in peaks {
@@ -308,7 +313,7 @@ fn finish<'a>(
                 .diagnostics(warnings)
                 .diagnostic(d));
         }
-        Ended::NotRun(why) => return Err(fault(why)),
+        Ended::NotRun(why) => return Err(fault(why.as_str())),
         Ended::Cancelled(_) if interrupted => 130,
         Ended::Cancelled(_) => {
             return Err(Diagnostic::error(&code::CANCELLED, "the run was cancelled").into());

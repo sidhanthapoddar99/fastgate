@@ -3,7 +3,7 @@
 use super::activation::{durable, encode, publish_new};
 use super::job_record::refused;
 use super::{Admission, JobLedger, boot_id, check_dir, identity, io, read_small};
-use crate::jobs::invocation::{Close, Invocation, Phase};
+use crate::jobs::invocation::{Close, Invocation, Move, Phase};
 use crate::jobs::lifecycle::Phase as JobPhase;
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
@@ -47,6 +47,39 @@ impl JobLedger {
         self.close_record(&mut invocation, cause)
     }
 
+    pub(super) fn register_member(
+        &self,
+        _: &Admission,
+        invocation: &mut Invocation,
+        id: &RunId,
+    ) -> Result<()> {
+        if !invocation.advance(Move::Register(id.clone())) {
+            return Err(refused(id, "its invocation already reserved this job ID"));
+        }
+        self.write_invocation(invocation)
+    }
+
+    /// Record retirement of a checkout invocation after all its recorded jobs released their
+    /// physical leases. Resource-generating dispatch must first retire its retained claims.
+    pub fn drain_invocation(&self, registration: &Registration) -> Result<()> {
+        let a = self.admission()?;
+        let mut invocation = self.invocation(registration)?;
+        let store = self.store()?;
+        for id in invocation.jobs() {
+            let job = self.read_job(&a, id, registration)?;
+            if job.result().is_none() || store.state(id)?.is_some() {
+                return Err(refused(
+                    id,
+                    "its invocation still owns live or unsettled work",
+                ));
+            }
+        }
+        if invocation.advance(Move::Drained) {
+            self.write_invocation(&invocation)?;
+        }
+        Ok(())
+    }
+
     fn check_trigger(&self, a: &Admission, invocation: &Registration, cause: &Close) -> Result<()> {
         if let Close::FailFast(trigger) = cause {
             let job = self.read_job(a, &trigger.run, invocation)?;
@@ -81,6 +114,7 @@ impl JobLedger {
         Ok(match invocation.phase() {
             Phase::Open => false,
             Phase::Closing(cause) => cause.stops(job),
+            Phase::Drained => true,
         })
     }
 
@@ -128,9 +162,13 @@ impl JobLedger {
     }
 
     fn close_record(&self, invocation: &mut Invocation, cause: Close) -> Result<()> {
-        if !invocation.close(cause) {
-            return Ok(());
+        if invocation.advance(Move::Close(cause)) {
+            self.write_invocation(invocation)?;
         }
+        Ok(())
+    }
+
+    fn write_invocation(&self, invocation: &Invocation) -> Result<()> {
         let path = self.invocation_path(&invocation.registration.run);
         let bytes = encode(&path, invocation)?;
         durable(&path, atomic::write(&path, &bytes)?)
