@@ -11,7 +11,7 @@ use crate::lanes::{Generation, LanePins};
 use crate::model::Registration;
 use freeze::FrozenTree;
 use mount::{Mount, read_only_identity};
-use rustix::fd::{AsFd, OwnedFd};
+use rustix::fd::AsFd;
 use rustix::io::Errno;
 use std::io;
 use std::num::NonZeroU64;
@@ -160,13 +160,13 @@ impl SourceGrant<'_> {
         deadline: Instant,
     ) -> io::Result<SourceExecution<'_>> {
         let mut entered = None;
-        let root = launch.authorize(deadline, |root| {
+        let launch = launch.authorize(deadline, |root| {
             entered = Some(self.verify_entered(root)?);
             Ok(())
         })?;
         Ok(SourceExecution {
             entered: entered.ok_or(Errno::STALE)?,
-            _root: root,
+            launch,
         })
     }
 }
@@ -174,12 +174,20 @@ impl SourceGrant<'_> {
 /// Live source proof from the protected launcher. Hold it until verified retirement.
 pub struct SourceExecution<'a> {
     entered: EnteredSource<'a>,
-    _root: OwnedFd,
+    launch: fast_gate_process::sandbox::launch::Authorized,
 }
 
 impl SourceExecution<'_> {
     pub fn entered(&self) -> &EnteredSource<'_> {
         &self.entered
+    }
+
+    pub fn matches_context(
+        &self,
+        helper: &[u8; 32],
+        environment: &std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+    ) -> bool {
+        self.launch.matches(helper, environment)
     }
 }
 

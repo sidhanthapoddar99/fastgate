@@ -1,7 +1,5 @@
 //! Explain reuse decisions without printing input values.
 
-pub(crate) mod publication;
-
 #[cfg(test)]
 mod protected_tests;
 

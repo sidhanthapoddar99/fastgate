@@ -1,5 +1,5 @@
 use crate::key::{Key, Snapshot};
-use crate::{Observation, Unkeyable, ViewBinding, evidence};
+use crate::{Observation, Unkeyable, evidence};
 use fast_gate_home::{CacheShare, Home, ProjectId, Store, atomic, regular};
 use fast_gate_observe::{Evidence, RunIdentity};
 use serde::{Deserialize, Serialize};
@@ -37,22 +37,21 @@ struct Receipt {
     pass: Pass,
 }
 
-/// A candidate to publish in the supervising process once the complete run has ended cleanly.
-/// The worker carries this in its private report. Only the opaque digest and run identity cross.
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+/// The supervisor can publish this only after the exact sealed command and its trace retire.
+///
+/// ```compile_fail
+/// let _ = serde_json::from_str::<fast_gate_cache::Candidate>("{}");
+/// ```
+#[derive(Debug)]
 pub struct Candidate {
     key: Key,
     run_id: String,
-    unit: String,
-    lane: String,
     wall_ms: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    binding: Option<ViewBinding>,
 }
 
 impl Candidate {
     /// The caller obtains the expected identity from its full passing verdict.
+    #[cfg(test)]
     pub fn stage(
         before: Snapshot,
         after: Snapshot,
@@ -107,23 +106,12 @@ impl Candidate {
         Ok(Self {
             key,
             run_id: run.run_id.clone(),
-            unit: run.target.clone(),
-            lane: run.lane.clone(),
             wall_ms,
-            binding: before.binding.clone(),
         })
     }
 
-    pub fn unit(&self) -> &str {
-        &self.unit
-    }
-
-    pub fn binds(&self, view: &ViewBinding) -> bool {
-        self.binding.as_ref() == Some(view)
-    }
-
-    pub fn belongs_to(&self, run: &str, units: &[String], lane: &str) -> bool {
-        self.run_id == run && units.contains(&self.unit) && self.lane == lane
+    pub fn wall_ms(&self) -> u64 {
+        self.wall_ms
     }
 }
 

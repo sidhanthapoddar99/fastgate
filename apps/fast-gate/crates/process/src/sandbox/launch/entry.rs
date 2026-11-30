@@ -1,11 +1,13 @@
 //! The trusted child entered by the namespace launcher before it authorizes the payload.
 
+use super::environment;
 use crate::sandbox::{self, AccessMode, Grant, SharedMemoryBaseline};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{self, IoSlice, Read},
+    io::{self, BufRead, BufReader, IoSlice, Read},
     num::NonZeroU64,
     os::{
         fd::AsFd,
@@ -60,6 +62,7 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
     let root = File::open(&setup.root)?;
     let shm = setup.shm.verify_private(setup.shm_limit)?;
     let null = File::open("/dev/null")?;
+    let digest = current_image()?;
     sandbox::enforce(&[
         Grant {
             fd: root.as_fd(),
@@ -74,28 +77,49 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
             access: AccessMode::Null,
         },
     ])?;
-    report_root(&controller, &root)?;
+    report_root(&controller, &root, digest)?;
     let mut reply = [0];
     controller.read_exact(&mut reply)?;
     if reply != [EXECUTE] {
         return Err(io::Error::other("the supervisor did not authorize exec"));
     }
+    let environment = environment::read(&mut controller)?;
     sandbox::replace_stdin(null.as_fd())?;
     drop((controller, root, shm, null));
-    Err(Command::new(program).args(argv).exec())
+    Err(Command::new(program)
+        .args(argv)
+        .env_clear()
+        .envs(environment)
+        .exec())
 }
 
-fn report_root(controller: &UnixStream, root: &File) -> io::Result<()> {
+fn current_image() -> io::Result<[u8; 32]> {
+    let mut reader = BufReader::new(File::open("/proc/self/exe")?);
+    let mut digest = Sha256::new();
+    loop {
+        let bytes = reader.fill_buf()?;
+        if bytes.is_empty() {
+            return Ok(digest.finalize().into());
+        }
+        digest.update(bytes);
+        let count = bytes.len();
+        reader.consume(count);
+    }
+}
+
+fn report_root(controller: &UnixStream, root: &File, helper: [u8; 32]) -> io::Result<()> {
     let mut bytes = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut message = SendAncillaryBuffer::new(&mut bytes);
     let fds = [root.as_fd()];
+    let mut ready = [READY; 33];
+    ready[1..].copy_from_slice(&helper);
     if !message.push(SendAncillaryMessage::ScmRights(&fds))
         || sendmsg(
             controller,
-            &[IoSlice::new(&[READY])],
+            &[IoSlice::new(&ready)],
             &mut message,
             SendFlags::empty(),
-        )? != 1
+        )? != ready.len()
     {
         return Err(io::Error::other(
             "could not report the entered mount descriptor",

@@ -1,10 +1,12 @@
 //! Enter a provider's source mount and authorize one payload through a private socket.
 
 mod entry;
+mod environment;
 
 pub use entry::dispatch;
 
 use entry::{DISPATCH, EXECUTE, READY, Setup};
+use environment::{Environment, Variables};
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
 use std::{
     ffi::OsString,
@@ -22,11 +24,13 @@ pub const MOUNTED_HELPER: &str = "/fast-gate-cache-exec";
 
 pub struct Command<'a> {
     pub helper: &'a Path,
+    pub helper_digest: [u8; 32],
     pub provider: &'a Path,
     pub logical_root: &'a Path,
     pub private_shm_bytes: NonZeroU64,
     pub program: &'a Path,
     pub args: &'a [OsString],
+    pub environment: &'a Variables,
     pub trace_pipe: Option<(&'a Path, &'a Path)>,
 }
 
@@ -34,11 +38,28 @@ pub struct Pending {
     argv: Vec<OsString>,
     child: Option<UnixStream>,
     supervisor: UnixStream,
+    environment: Environment,
+    helper_digest: [u8; 32],
+}
+
+/// In-memory proof from the helper executing inside the verified source view.
+pub struct Authorized {
+    _root: OwnedFd,
+    helper: [u8; 32],
+    environment: [u8; 32],
+}
+
+impl Authorized {
+    pub fn matches(&self, helper: &[u8; 32], environment: &Variables) -> bool {
+        self.helper == *helper
+            && Environment::encode(environment).is_ok_and(|env| env.digest() == self.environment)
+    }
 }
 
 impl Pending {
     /// The tracer, if requested, runs inside the namespace and outside the restricted payload.
     pub fn new(command: &Command<'_>, trace: &[String]) -> io::Result<Self> {
+        let environment = Environment::encode(command.environment)?;
         let config = serde_json::to_string(&Setup {
             root: command.logical_root.to_owned(),
             shm: SharedMemoryBaseline::capture()?,
@@ -119,6 +140,8 @@ impl Pending {
             argv,
             child: Some(child),
             supervisor,
+            environment,
+            helper_digest: command.helper_digest,
         })
     }
 
@@ -140,35 +163,47 @@ impl Pending {
         mut self,
         deadline: Instant,
         check: impl FnOnce(&OwnedFd) -> io::Result<()>,
-    ) -> io::Result<OwnedFd> {
+    ) -> io::Result<Authorized> {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() || self.child.is_some() {
             return Err(io::ErrorKind::TimedOut.into());
         }
         self.supervisor.set_read_timeout(Some(left))?;
-        let root = receive_root(&self.supervisor)?;
+        let (root, helper) = receive_root(&self.supervisor)?;
+        if helper != self.helper_digest {
+            return Err(io::Error::other("the protected helper image changed"));
+        }
         check(&root)?;
-        if Instant::now() >= deadline {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
+        self.supervisor.set_write_timeout(Some(left))?;
         self.supervisor.write_all(&[EXECUTE])?;
-        Ok(root)
+        self.environment.write(&mut self.supervisor)?;
+        Ok(Authorized {
+            _root: root,
+            helper,
+            environment: self.environment.digest(),
+        })
     }
 }
 
-fn receive_root(controller: &UnixStream) -> io::Result<OwnedFd> {
+fn receive_root(controller: &UnixStream) -> io::Result<(OwnedFd, [u8; 32])> {
     let mut capacity = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut control = RecvAncillaryBuffer::new(&mut capacity);
-    let mut bytes = [0; 1];
+    let mut bytes = [0; 33];
     let message = recvmsg(
         controller,
         &mut [IoSliceMut::new(&mut bytes)],
         &mut control,
         RecvFlags::CMSG_CLOEXEC,
     )?;
-    if message.bytes != 1 || bytes != [READY] || message.flags.contains(ReturnFlags::CTRUNC) {
-        return Err(io::Error::other("the sandbox did not report a ready view"));
-    }
+    let ready = message.bytes == bytes.len()
+        && bytes[0] == READY
+        && !message
+            .flags
+            .intersects(ReturnFlags::CTRUNC | ReturnFlags::TRUNC);
     let files: Vec<_> = control
         .drain()
         .flat_map(|message| match message {
@@ -176,7 +211,10 @@ fn receive_root(controller: &UnixStream) -> io::Result<OwnedFd> {
             _ => Vec::new(),
         })
         .collect();
+    if !ready {
+        return Err(io::Error::other("the sandbox did not report a ready view"));
+    }
     let [root] = <[OwnedFd; 1]>::try_from(files)
         .map_err(|_| io::Error::other("expected one mounted root descriptor"))?;
-    Ok(root)
+    Ok((root, bytes[1..].try_into().expect("32-byte digest")))
 }

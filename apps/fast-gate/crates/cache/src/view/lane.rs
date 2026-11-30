@@ -1,14 +1,15 @@
 //! Bridge the queue's real source grant to cache lookup and live certification.
 
-use super::{Prepared, ProtectedView, Provider, ViewPin, ViewStamp};
-use crate::{Candidate, Unkeyable};
-use fast_gate_observe::{Evidence, Policy, RunIdentity};
-use fast_gate_queue::{
-    Ended, Finished,
-    lanes::{SourceExecution, SourceGrant},
-};
+mod command;
+
+pub use command::{CommandRecipe, PreparedCommand};
+
+use super::{ProtectedView, Provider, ViewPin, ViewStamp};
+use crate::Unkeyable;
+use fast_gate_observe::{Policy, RunIdentity};
+use fast_gate_queue::lanes::SourceGrant;
 use sha2::{Digest, Sha256};
-use std::{num::NonZeroU64, path::PathBuf, time::SystemTime};
+use std::{num::NonZeroU64, path::PathBuf};
 
 pub struct LaneSource<'a> {
     grant: &'a SourceGrant<'a>,
@@ -66,32 +67,8 @@ impl<'a> LaneSource<'a> {
         })
     }
 
-    pub fn observation_policy(&self) -> Policy {
+    fn observation_policy(&self) -> Policy {
         self.view.observation_projection(&self.logical)
-    }
-
-    pub fn certify(
-        &self,
-        prepared: &Prepared<'_>,
-        execution: &SourceExecution<'_>,
-        finished: &Finished,
-        full_verdict: bool,
-        evidence: Option<&Evidence>,
-        now: SystemTime,
-    ) -> Result<Candidate, Unkeyable> {
-        let retired =
-            matches!(finished.ended, Ended::Exited(exit) if exit.success()) && finished.left == 0;
-        let verified = execution.entered().grant();
-        if verified.generation() != self.grant.generation()
-            || verified.registration() != self.grant.registration()
-            || verified.provider_root() != self.grant.provider_root()
-            || prepared.view().binding() != self.view.binding()
-        {
-            return Err(Unkeyable(
-                "the passing execution belongs to another source grant".into(),
-            ));
-        }
-        prepared.stage(full_verdict && retired, evidence, finished.wall_ms, now)
     }
 }
 

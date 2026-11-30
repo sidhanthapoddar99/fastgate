@@ -1,7 +1,6 @@
 use super::*;
-use fast_gate_cache::LaneSource;
+use fast_gate_cache::{CommandRecipe, LaneSource};
 use fast_gate_home::{Area, Reader, store::MIGRATIONS};
-use fast_gate_process::sandbox::launch::{Command, MOUNTED_HELPER, Pending};
 use fast_gate_queue::{
     Lease,
     lanes::{BuildKey, LanePins, LanePool, LaneStatus, Mirror, Snapshot, Source, SourceGrant},
@@ -55,7 +54,9 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
         path: ".".into(),
         kind: InputKind::WorkingDirectory,
     });
+    let environment = BTreeMap::from([("FAST_GATE_TEST_VALUE".into(), "bound".into())]);
     let mut context = context("input");
+    context.environment = &environment;
     context.fast_gate_binary = Sha256::digest(fs::read(&helper).unwrap()).into();
     let wall_ms = certify(
         &f,
@@ -63,8 +64,7 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
         &publication.claim(&pins, &registration).unwrap(),
         &first,
         &keyed_inputs,
-        &context,
-        &helper,
+        &recipe(&context, &helper, &argv()),
     );
     pins.publish(&generation, &registration, [second_id])
         .unwrap();
@@ -77,7 +77,7 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
         &first,
         &second,
         &keyed_inputs,
-        &context,
+        &recipe(&context, &helper, &argv()),
     );
     check_accounting(&f, &second, wall_ms);
     drop(reader);
@@ -121,85 +121,92 @@ fn source(command: &[u8]) -> Snapshot<'_> {
     .expect("source manifest")
 }
 
+fn recipe<'a>(
+    context: &'a Context<'a>,
+    helper: &'a Path,
+    args: &'a [OsString],
+) -> CommandRecipe<'a> {
+    CommandRecipe {
+        context,
+        helper,
+        program: Path::new("command"),
+        args,
+    }
+}
+
+fn argv() -> [OsString; 2] {
+    ["input".into(), "check-environment".into()]
+}
+
 fn certify(
     f: &Fixture,
     lease: &mut Lease,
     grant: &SourceGrant<'_>,
     run: &RunIdentity,
     inputs: &BTreeSet<Input>,
-    context: &Context<'_>,
-    helper: &Path,
+    recipe: &CommandRecipe<'_>,
 ) -> u64 {
     let source = LaneSource::from_grant(grant, CAP).expect("registered read-only source");
     let keys = f.home.case_keys().expect("pass keys");
     let now = SystemTime::now() + Duration::from_secs(3);
-    let ready = Prepared::start(&source, run, context, inputs, &keys, now).expect("prepare key");
+    let prepare = || {
+        source
+            .prepare_command(run, recipe, inputs, &keys, now)
+            .expect("prepare key")
+    };
     let cache = f.cache();
     assert!(matches!(
-        ready.lookup(&cache, now, true).unwrap(),
+        prepare().lookup(&cache, now, true).unwrap(),
         Lookup::Miss(_)
     ));
-    let program = Path::new(LOGICAL).join("command");
-    let mut recorder = Recorder::new(source.observation_policy(), run.clone());
-    recorder.protected_payload(MOUNTED_HELPER.into(), program.clone());
-    let tracer = recorder
-        .begin_mounted(None, &f.dir.path().join("trace-pipe"))
-        .unwrap()
-        .expect("host strace");
-    let requested = grant.mount_request(CAP).unwrap();
-    let mut launch = Pending::new(
-        &Command {
-            helper,
-            provider: requested.provider(),
-            logical_root: requested.logical_root(),
-            private_shm_bytes: requested.private_shm_bytes(),
-            program: &program,
-            args: &["input".into()],
-            trace_pipe: tracer
-                .mount_from()
-                .map(|from| (from, Path::new(fast_gate_observe::MOUNTED_TRACE))),
-        },
-        &tracer.prefix(),
-    )
-    .expect("the one namespace entry");
-    let stdin = launch.take_stdin().expect("private ready/exec handshake");
-    let Launch::Started(started) = lease
-        .launch(launch.argv(), |cmd| {
-            cmd.stdin(stdin).stdout(Stdio::null());
-        })
-        .expect("supervise the producer")
-    else {
-        panic!("the producer was cancelled")
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let fifo = f.dir.path().join("trace-pipe");
+    let mut unrelated = reserve(&f.queue(), f, &identity("another-queue-launch"));
+    let why = prepare()
+        .execute(&mut unrelated, &fifo, deadline)
+        .unwrap_err();
+    assert!(why.0.contains("another queue lease"), "{why:?}");
+    reject_wrong_target(&source, lease, run, recipe, inputs, &keys, &fifo);
+    let candidate = prepare()
+        .execute(lease, &fifo, deadline)
+        .expect("retired sealed command");
+    let wall_ms = candidate.wall_ms();
+    let published = cache.publish(candidate, SystemTime::now()).unwrap();
+    assert_eq!(published.wall_ms, Some(wall_ms));
+    wall_ms
+}
+
+fn reject_wrong_target(
+    source: &LaneSource<'_>,
+    lease: &mut Lease,
+    run: &RunIdentity,
+    command: &CommandRecipe<'_>,
+    inputs: &BTreeSet<Input>,
+    keys: &fast_gate_home::CaseKeys,
+    fifo: &Path,
+) {
+    let wrong = RunIdentity {
+        target: "other-target".into(),
+        ..run.clone()
     };
-    let proof = grant.authorize_launch(launch, Instant::now() + Duration::from_secs(5));
-    let finished = started.wait().expect("verify retirement");
-    let proof = proof.unwrap_or_else(|why| panic!("protected setup: {why}: {finished:?}"));
-    let Ended::Exited(exit) = finished.ended else {
-        panic!("the command failed to start: {finished:?}")
+    let context = Context {
+        unit: &wrong.target,
+        ..*command.context
     };
-    recorder.ended(tracer, exit.code(), finished.left != 0);
-    let observed = recorder.finish();
-    let candidate = source
-        .certify(
-            &ready,
-            &proof,
-            &finished,
-            exit.success(),
-            Some(&observed),
-            now,
+    let command = recipe(&context, command.helper, command.args);
+    let prepared = source
+        .prepare_command(
+            &wrong,
+            &command,
+            inputs,
+            keys,
+            SystemTime::now() + Duration::from_secs(3),
         )
-        .unwrap_or_else(|why| panic!("{why:?}: {observed:?}"));
-    f.publish(
-        &ready,
-        run,
-        &finished,
-        Staged::from_run(&f.project, vec![candidate]).unwrap(),
-    );
-    assert!(matches!(
-        ready.lookup(&cache, now, true).unwrap(),
-        Lookup::Hit(pass) if pass.wall_ms == Some(finished.wall_ms)
-    ));
-    finished.wall_ms
+        .unwrap();
+    let why = prepared
+        .execute(lease, fifo, Instant::now() + Duration::from_secs(5))
+        .unwrap_err();
+    assert!(why.0.contains("another queue target"), "{why:?}");
 }
 
 fn check_hit(
@@ -208,12 +215,40 @@ fn check_hit(
     owner: &RunIdentity,
     run: &RunIdentity,
     inputs: &BTreeSet<Input>,
-    context: &Context<'_>,
+    command: &CommandRecipe<'_>,
 ) {
     let source = LaneSource::from_grant(grant, CAP).unwrap();
     let keys = f.home.case_keys().unwrap();
     let now = SystemTime::now();
-    let ready = Prepared::start(&source, run, context, inputs, &keys, now).unwrap();
+    let ready = source
+        .prepare_command(run, command, inputs, &keys, now)
+        .unwrap();
+    for args in [
+        ["other".into(), "check-environment".into()],
+        ["input".into(), "different-argument".into()],
+    ] {
+        let altered = recipe(command.context, command.helper, &args);
+        let other = source
+            .prepare_command(run, &altered, inputs, &keys, now)
+            .unwrap();
+        assert!(matches!(
+            other.lookup(&f.cache(), now, true).unwrap(),
+            Lookup::Miss(_)
+        ));
+    }
+    let wrong_environment = BTreeMap::new();
+    let altered = Context {
+        environment: &wrong_environment,
+        ..*command.context
+    };
+    let altered = recipe(&altered, command.helper, command.args);
+    let other = source
+        .prepare_command(run, &altered, inputs, &keys, now)
+        .unwrap();
+    assert!(matches!(
+        other.lookup(&f.cache(), now, true).unwrap(),
+        Lookup::Miss(_)
+    ));
     let cache = f.cache();
     assert!(matches!(
         ready.credit_hit(&cache, now, false).unwrap(),

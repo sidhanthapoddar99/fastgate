@@ -122,22 +122,7 @@ fn dispatch(
         root,
     };
     let command = ctx.path.join(" ");
-    let mut outcome = (spec.run)(&ctx, sub);
-    let staged = if ctx.run_worker.is_some() {
-        outcome
-            .as_mut()
-            .ok()
-            .and_then(spec::Outcome::take_staged_cache)
-    } else {
-        None
-    };
-    let mut printed = emit::result(json, &command, outcome);
-    if printed.exit == 0
-        && let Some(staged) = staged
-    {
-        staged.pack(&mut printed.stdout);
-    }
-    printed
+    emit::result(json, &command, (spec.run)(&ctx, sub))
 }
 
 /// The matches of the deepest subcommand.

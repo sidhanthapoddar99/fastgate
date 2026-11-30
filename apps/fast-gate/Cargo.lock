@@ -351,6 +351,7 @@ dependencies = [
  "fast-gate-git",
  "fast-gate-home",
  "fast-gate-observe",
+ "fast-gate-process",
  "fast-gate-queue",
  "fast-gate-select",
  "rustix",
@@ -454,6 +455,7 @@ dependencies = [
  "seccompiler",
  "serde",
  "serde_json",
+ "sha2",
  "signal-hook",
  "tempfile",
 ]

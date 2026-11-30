@@ -10,6 +10,7 @@ publish.workspace = true
 fast-gate-git.workspace = true
 fast-gate-home.workspace = true
 fast-gate-observe.workspace = true
+fast-gate-process.workspace = true
 fast-gate-queue.workspace = true
 fast-gate-select.workspace = true
 rustix.workspace = true

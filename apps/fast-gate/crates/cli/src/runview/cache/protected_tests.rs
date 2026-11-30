@@ -2,7 +2,6 @@
 
 mod fuse;
 
-use super::publication::{Owner, Staged};
 use fast_gate_cache::{
     Cache, Context, Input, InputKind, Lookup, Prepared, ProtectedView, Provider, Unkeyable,
     ViewPin, ViewStamp,
@@ -116,28 +115,6 @@ impl Fixture {
         queue.scopes = false;
         queue.launcher = Some(helper_argv());
         queue
-    }
-
-    fn publish(
-        &self,
-        ready: &Prepared<'_>,
-        run: &RunIdentity,
-        finished: &Finished,
-        staged: Staged,
-    ) {
-        let mut report = "worker report\n".to_owned();
-        staged.pack(&mut report);
-        let staged = Staged::unpack(&mut report);
-        assert_eq!(report, "worker report\n");
-        let owner = Owner {
-            home: &self.home,
-            project: &self.project,
-            run_id: &run.run_id,
-            units: &[UNIT.into()],
-            full: true,
-            protected: Some(ready.pin()),
-        };
-        assert!(owner.publish(finished, false, staged).is_empty());
     }
 }
 
@@ -263,82 +240,14 @@ fn a_protected_command_passes_only_on_matching_live_evidence() {
     let run = identity("first");
     let config = context("input");
     let ready = Prepared::start(&stable, &run, &config, &f.inputs, &keys, f.now).expect("view");
-    assert!(matches!(
-        ready.lookup(&f.cache(), f.now, true).unwrap(),
-        Lookup::Miss(_)
-    ));
     let (record, finished) = trace(&f, &stable, &ready, &run, "input");
     assert!(matches!(finished.ended, Ended::Exited(exit) if exit.success()));
-    assert!(
-        ready
-            .stage(false, Some(&record), finished.wall_ms, f.now)
-            .is_err()
-    );
-    assert!(ready.stage(true, None, finished.wall_ms, f.now).is_err());
-    let candidate = ready
-        .stage(true, Some(&record), finished.wall_ms, f.now)
-        .unwrap_or_else(|why| panic!("{why:?}: {record:?}"));
+    assert!(record.producers_passed(), "{record:?}");
+    assert!(record.unkeyable().is_empty(), "{record:?}");
+    let later = identity("later");
+    let lookup = Prepared::start(&stable, &later, &config, &f.inputs, &keys, f.now).unwrap();
     assert!(matches!(
-        ready.lookup(&f.cache(), f.now, true).unwrap(),
+        lookup.lookup(&f.cache(), f.now, true).unwrap(),
         Lookup::Miss(_)
     ));
-    let staged = Staged::from_run(&f.project, vec![candidate]).expect("candidate");
-    f.publish(&ready, &run, &finished, staged);
-    prove_reuse(&f, &stable, &keys, &record);
-    prove_changed(&f, &Mount(mounts.join("changed")), &keys);
-    prove_hidden(&f, &stable, &keys);
-}
-
-fn prove_reuse(f: &Fixture, mount: &Mount, keys: &fast_gate_home::CaseKeys, record: &Evidence) {
-    let next = identity("later");
-    let config = context("input");
-    let ready = Prepared::start(mount, &next, &config, &f.inputs, keys, f.now).unwrap();
-    let lookup = |now, reuse| ready.lookup(&f.cache(), now, reuse).unwrap();
-    assert!(matches!(lookup(f.now, true), Lookup::Hit(pass) if pass.run_id == "first"));
-    assert_eq!(
-        lookup(f.now, false),
-        Lookup::Miss("reuse was bypassed by request")
-    );
-    assert_eq!(
-        lookup(f.now + Duration::from_secs(31 * 86400), true),
-        Lookup::Miss("the passing result expired"),
-    );
-    assert!(
-        ready
-            .stage(true, Some(record), 0, f.now)
-            .unwrap_err()
-            .0
-            .contains("another run")
-    );
-}
-
-fn prove_changed(f: &Fixture, mount: &Mount, keys: &fast_gate_home::CaseKeys) {
-    let run = identity("changed");
-    let config = context("input");
-    let changed_view = Prepared::start(mount, &run, &config, &f.inputs, keys, f.now).unwrap();
-    assert!(matches!(
-        changed_view.lookup(&f.cache(), f.now, true).unwrap(),
-        Lookup::Miss(_)
-    ));
-    let (failed, finished) = trace(f, mount, &changed_view, &run, "input");
-    assert!(matches!(finished.ended, Ended::Exited(exit) if !exit.success()));
-    let why = changed_view
-        .stage(true, Some(&failed), finished.wall_ms, f.now)
-        .unwrap_err();
-    assert!(
-        why.0.contains("producer did not pass"),
-        "{why:?}: {failed:?}"
-    );
-}
-
-fn prove_hidden(f: &Fixture, mount: &Mount, keys: &fast_gate_home::CaseKeys) {
-    let hidden = identity("hidden");
-    let hidden_config = context("hidden");
-    let ready = Prepared::start(mount, &hidden, &hidden_config, &f.inputs, keys, f.now).unwrap();
-    let (record, finished) = trace(f, mount, &ready, &hidden, "hidden");
-    assert!(matches!(finished.ended, Ended::Exited(exit) if exit.success()));
-    let why = ready
-        .stage(true, Some(&record), finished.wall_ms, f.now)
-        .unwrap_err();
-    assert!(why.0.contains("absent from its key"), "{why:?}: {record:?}");
 }

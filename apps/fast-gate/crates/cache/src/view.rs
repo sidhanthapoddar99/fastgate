@@ -2,7 +2,7 @@
 
 mod lane;
 
-pub use lane::LaneSource;
+pub use lane::{CommandRecipe, LaneSource, PreparedCommand};
 
 use crate::{Cache, Candidate, Context, Input, Lookup, Snapshot, Unkeyable};
 use fast_gate_home::CaseKeys;
@@ -95,6 +95,7 @@ pub struct Prepared<'a> {
     inputs: &'a BTreeSet<Input>,
     keys: &'a CaseKeys,
     before: Snapshot,
+    recipe: Option<[u8; 32]>,
 }
 
 impl<'a> Prepared<'a> {
@@ -106,6 +107,18 @@ impl<'a> Prepared<'a> {
         keys: &'a CaseKeys,
         now: SystemTime,
     ) -> Result<Self, Unkeyable> {
+        Self::prepare(provider, run, context, inputs, keys, now, None)
+    }
+
+    fn prepare(
+        provider: &'a dyn Provider,
+        run: &'a RunIdentity,
+        context: &'a Context<'a>,
+        inputs: &'a BTreeSet<Input>,
+        keys: &'a CaseKeys,
+        now: SystemTime,
+        recipe: Option<[u8; 32]>,
+    ) -> Result<Self, Unkeyable> {
         if run.target != context.unit || run.lane != context.lane {
             return Err(Unkeyable(
                 "the prepared key belongs to another unit or lane".into(),
@@ -113,7 +126,7 @@ impl<'a> Prepared<'a> {
         }
         let pin = provider.pin(run)?;
         pin.recheck_grant()?;
-        let before = Snapshot::take_in(pin.entered(), context, inputs, keys, now)?;
+        let before = Snapshot::take_in(pin.entered(), context, inputs, keys, now, recipe.as_ref())?;
         Ok(Self {
             pin,
             run,
@@ -121,6 +134,7 @@ impl<'a> Prepared<'a> {
             inputs,
             keys,
             before,
+            recipe,
         })
     }
 
@@ -140,12 +154,7 @@ impl<'a> Prepared<'a> {
     }
 
     /// Commit accounting when the caller has decided to skip on this protected result.
-    pub fn credit_hit(
-        &self,
-        cache: &Cache,
-        now: SystemTime,
-        reuse: bool,
-    ) -> Result<Lookup, Unkeyable> {
+    fn credit_hit(&self, cache: &Cache, now: SystemTime, reuse: bool) -> Result<Lookup, Unkeyable> {
         let decision = self.lookup(cache, now, reuse)?;
         if let Lookup::Hit(pass) = &decision {
             cache.record_hit(self.run, pass)?;
@@ -162,20 +171,14 @@ impl<'a> Prepared<'a> {
     }
 
     /// A real runner decides the complete verdict after draining this execution.
-    pub fn stage(
+    fn stage(
         &self,
-        complete_pass: bool,
-        evidence: Option<&Evidence>,
+        evidence: &Evidence,
         wall_ms: u64,
         now: SystemTime,
     ) -> Result<Candidate, Unkeyable> {
-        if !complete_pass {
-            return Err(Unkeyable("the unit did not pass in full".into()));
-        }
-        let recording =
-            evidence.ok_or_else(|| Unkeyable("the live recording is missing".into()))?;
         let after = self.again(now)?;
-        Candidate::stage_in(&self.before, &after, self.run, recording, wall_ms)
+        Candidate::stage_in(&self.before, &after, self.run, evidence, wall_ms)
     }
 
     fn again(&self, now: SystemTime) -> Result<Snapshot, Unkeyable> {
@@ -186,6 +189,7 @@ impl<'a> Prepared<'a> {
             self.inputs,
             self.keys,
             now,
+            self.recipe.as_ref(),
         )
     }
 }

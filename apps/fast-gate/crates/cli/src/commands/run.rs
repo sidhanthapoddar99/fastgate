@@ -315,7 +315,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         rerun: &rerun_of(m),
     };
     Ok(output::outcome(&shown)
-        .stage_cache(cache::publication::Staged::from_run(&project, Vec::new()))
         .field("root", &loaded.root)
         .diagnostics(diags)
         .exit(worst(&report)))

@@ -58,7 +58,7 @@ impl Snapshot {
         now: SystemTime,
     ) -> Result<Self, Unkeyable> {
         let root = files::Root::open(root)?;
-        Self::capture(root, context, paths, keys, now, None)
+        Self::capture(root, context, paths, keys, now, None, None)
     }
 
     pub(crate) fn take_in(
@@ -67,10 +67,11 @@ impl Snapshot {
         paths: &BTreeSet<Input>,
         keys: &CaseKeys,
         now: SystemTime,
+        recipe: Option<&Hash>,
     ) -> Result<Self, Unkeyable> {
         view.recheck()?;
         let root = files::Root::open(view.root.path())?;
-        let snapshot = Self::capture(root, context, paths, keys, now, Some(view))?;
+        let snapshot = Self::capture(root, context, paths, keys, now, Some(view), recipe)?;
         view.recheck()?;
         Ok(snapshot)
     }
@@ -82,8 +83,12 @@ impl Snapshot {
         keys: &CaseKeys,
         now: SystemTime,
         view: Option<&ProtectedView>,
+        recipe: Option<&Hash>,
     ) -> Result<Self, Unkeyable> {
         let mut sink = context.hash();
+        if let Some(recipe) = recipe {
+            feed(&mut sink, b"sealed command recipe", recipe);
+        }
         if let Some(view) = view {
             feed(&mut sink, b"view manifest", &view.stamp.manifest);
             feed(&mut sink, b"view policy", &view.stamp.policy);
@@ -220,7 +225,7 @@ impl crate::InputKind {
     }
 }
 
-fn feed(sink: &mut Sha256, tag: &[u8], value: &[u8]) {
+pub(crate) fn feed(sink: &mut Sha256, tag: &[u8], value: &[u8]) {
     for bytes in [tag, value] {
         sink.update((bytes.len() as u64).to_le_bytes());
         sink.update(bytes);

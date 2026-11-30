@@ -3,7 +3,19 @@
         .globl _start
 _start:
         cmpq $2, (%rsp)
+        je open
+        cmpq $3, (%rsp)
         jne error
+        movq 40(%rsp), %rsi             /* first environment entry */
+        testq %rsi, %rsi
+        jz error
+        cmpq $0, 48(%rsp)               /* exact scrubbed environment */
+        jne error
+        leaq test_env(%rip), %rdi
+        movl $test_env_end-test_env, %ecx
+        repe cmpsb
+        jne error
+open:
         movq 16(%rsp), %rsi
         movl $257, %eax                 /* openat */
         movl $-100, %edi                /* AT_FDCWD */
@@ -27,3 +39,7 @@ error:
 done:
         movl $60, %eax                  /* exit */
         syscall
+        .section .rodata
+test_env:
+        .asciz "FAST_GATE_TEST_VALUE=bound"
+test_env_end:

@@ -4,10 +4,7 @@
 use super::super::queue::project;
 use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
-use crate::runview::{
-    Picked,
-    cache::publication::{Owner, Staged},
-};
+use crate::runview::Picked;
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_home::{Home, ProjectId};
@@ -189,15 +186,6 @@ pub(super) fn launch(
         finished,
         warnings,
         work.picked.targets.iter().zip(peaks),
-        Owner {
-            home,
-            project: work.project,
-            run_id: work.run_id,
-            units: &work.picked.targets,
-            full: work.filter.is_none(),
-            // The production provider has not supplied a protected execution grant.
-            protected: None,
-        },
     )
 }
 
@@ -304,7 +292,6 @@ fn finish<'a>(
     (finished, interrupted): (fast_gate_queue::Finished, bool),
     warnings: Vec<Diagnostic>,
     peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
-    cache: Owner<'_>,
 ) -> Result<Outcome, Failure> {
     let exit = match finished.ended {
         Ended::Retired(why) => {
@@ -344,7 +331,6 @@ fn finish<'a>(
     file.rewind()
         .and_then(|()| file.read_to_string(&mut stdout))
         .map_err(output_fault)?;
-    let staged = Staged::unpack(&mut stdout);
     if stdout.is_empty() && (ctx.json || exit == 0) {
         return Err(fault("the runner supplied no final report"));
     }
@@ -353,27 +339,17 @@ fn finish<'a>(
         stderr: String::new(),
         exit,
     };
-    relay(
-        ctx.json,
-        &ctx.path[0],
-        printed,
-        warnings,
-        finished.temp,
-        || cache.publish(&finished, interrupted, staged),
-    )
-    .map(Outcome::supervised)
+    relay(ctx.json, &ctx.path[0], printed, warnings, finished.temp).map(Outcome::supervised)
 }
 
 fn relay(
     json: bool,
     command: &str,
     mut printed: Printed,
-    mut warnings: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
     temp: Option<fast_gate_queue::launch::TempUsage>,
-    publish: impl FnOnce() -> Vec<Diagnostic>,
 ) -> Result<Printed, Failure> {
     if !json {
-        warnings.extend(publish());
         if let Some(usage) = temp {
             printed.stdout.push_str(&usage.summary());
             printed.stdout.push('\n');
@@ -388,7 +364,6 @@ fn relay(
     {
         return Err(fault("the runner's final report contradicts its exit"));
     }
-    warnings.extend(publish());
     if !warnings.is_empty() {
         let entries = doc["diagnostics"]
             .as_array_mut()

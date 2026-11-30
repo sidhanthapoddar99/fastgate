@@ -1,0 +1,206 @@
+//! Keep the recorded payload and the retirement receipt in one supervisor.
+
+use super::{LaneSource, unavailable};
+use crate::{Cache, Candidate, Context, Input, Lookup, Prepared, Unkeyable, key::feed};
+use fast_gate_home::CaseKeys;
+use fast_gate_observe::{MOUNTED_TRACE, Recorder, RunIdentity};
+use fast_gate_process::sandbox::launch::{Command, MOUNTED_HELPER, Pending};
+use fast_gate_queue::{Ended, Launch, Lease};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    path::{Component, Path},
+    process::Stdio,
+    time::{Instant, SystemTime},
+};
+
+pub struct CommandRecipe<'a> {
+    pub context: &'a Context<'a>,
+    pub helper: &'a Path,
+    pub program: &'a Path,
+    pub args: &'a [OsString],
+}
+
+impl CommandRecipe<'_> {
+    fn identity(&self) -> Result<[u8; 32], Unkeyable> {
+        if self.program.as_os_str().is_empty()
+            || fast_gate_observe::forbidden(self.program)
+            || self
+                .program
+                .components()
+                .any(|c| !matches!(c, Component::Normal(_)))
+            || !self.context.environment.keys().all(|key| {
+                key.to_str()
+                    .is_some_and(fast_gate_observe::valid_environment_name)
+            })
+        {
+            return Err(Unkeyable(
+                "the protected command recipe is unsupported".into(),
+            ));
+        }
+        let mut hash = Sha256::new();
+        feed(
+            &mut hash,
+            b"program",
+            self.program.as_os_str().as_encoded_bytes(),
+        );
+        for arg in self.args {
+            feed(&mut hash, b"argument", arg.as_encoded_bytes());
+        }
+        Ok(hash.finalize().into())
+    }
+}
+
+pub struct PreparedCommand<'a> {
+    source: &'a LaneSource<'a>,
+    checked: Prepared<'a>,
+    recipe: &'a CommandRecipe<'a>,
+}
+
+impl LaneSource<'_> {
+    pub fn prepare_command<'a>(
+        &'a self,
+        run: &'a RunIdentity,
+        recipe: &'a CommandRecipe<'a>,
+        inputs: &'a BTreeSet<Input>,
+        keys: &'a CaseKeys,
+        now: SystemTime,
+    ) -> Result<PreparedCommand<'a>, Unkeyable> {
+        let digest = recipe.identity()?;
+        let checked =
+            Prepared::prepare(self, run, recipe.context, inputs, keys, now, Some(digest))?;
+        Ok(PreparedCommand {
+            source: self,
+            checked,
+            recipe,
+        })
+    }
+}
+
+impl PreparedCommand<'_> {
+    pub fn lookup(&self, cache: &Cache, now: SystemTime, reuse: bool) -> Result<Lookup, Unkeyable> {
+        self.checked.lookup(cache, now, reuse)
+    }
+
+    pub fn credit_hit(
+        &self,
+        cache: &Cache,
+        now: SystemTime,
+        reuse: bool,
+    ) -> Result<Lookup, Unkeyable> {
+        self.checked.credit_hit(cache, now, reuse)
+    }
+
+    /// A whole command without a report passes on a clean exit and a complete live trace.
+    /// The caller cannot attach a trace, verdict or completion from another execution.
+    pub fn execute(
+        self,
+        lease: &mut Lease,
+        fifo: &Path,
+        deadline: Instant,
+    ) -> Result<Candidate, Unkeyable> {
+        if lease.registration() != *self.source.grant.registration() {
+            return Err(Unkeyable(
+                "the prepared command belongs to another queue lease".into(),
+            ));
+        }
+        let target = &lease.record().ticket.who.target;
+        let target = target.strip_prefix("run:target:").unwrap_or(target);
+        if target != self.checked.run.target {
+            return Err(Unkeyable(
+                "the prepared command names another queue target".into(),
+            ));
+        }
+        let program = self.source.logical.join(self.recipe.program);
+        let mut recorder =
+            Recorder::new(self.source.observation_policy(), self.checked.run.clone());
+        recorder.protected_payload(MOUNTED_HELPER.into(), program.clone());
+        recorder.environment(
+            self.recipe
+                .context
+                .environment
+                .keys()
+                .filter_map(|key| key.to_str().map(str::to_owned)),
+        );
+        let trace = recorder
+            .begin_mounted(Some(deadline), fifo)
+            .map_err(unavailable)?
+            .ok_or_else(|| Unkeyable("a live tracer could not start".into()))?;
+        let mut launch = self.launch(&program, &trace)?;
+        let started = start(lease, &mut launch)?;
+        let authorized = self.source.grant.authorize_launch(launch, deadline);
+        let finished = started
+            .wait()
+            .map_err(|_| Unkeyable("the protected command could not retire".into()))?;
+        let authorized = authorized.map_err(unavailable)?;
+        if !authorized.matches_context(
+            &self.recipe.context.fast_gate_binary,
+            self.recipe.context.environment,
+        ) {
+            return Err(Unkeyable(
+                "the protected command used a different recipe".into(),
+            ));
+        }
+        let Ended::Exited(status) = finished.ended else {
+            return Err(Unkeyable(
+                "the protected command did not exit normally".into(),
+            ));
+        };
+        recorder.ended(trace, status.code(), finished.left != 0);
+        if !status.success() || finished.left != 0 {
+            return Err(Unkeyable(
+                "the protected command did not pass in full".into(),
+            ));
+        }
+        self.checked
+            .stage(&recorder.finish(), finished.wall_ms, SystemTime::now())
+    }
+
+    fn launch(
+        &self,
+        program: &Path,
+        trace: &fast_gate_observe::Trace,
+    ) -> Result<Pending, Unkeyable> {
+        let mount = self
+            .source
+            .grant
+            .mount_request(self.source.shm)
+            .map_err(unavailable)?;
+        Pending::new(
+            &Command {
+                helper: self.recipe.helper,
+                helper_digest: self.recipe.context.fast_gate_binary,
+                provider: mount.provider(),
+                logical_root: mount.logical_root(),
+                private_shm_bytes: mount.private_shm_bytes(),
+                program,
+                args: self.recipe.args,
+                environment: self.recipe.context.environment,
+                trace_pipe: trace
+                    .mount_from()
+                    .map(|from| (from, Path::new(MOUNTED_TRACE))),
+            },
+            &trace.prefix(),
+        )
+        .map_err(unavailable)
+    }
+}
+
+fn start(
+    lease: &mut Lease,
+    launch: &mut Pending,
+) -> Result<Box<fast_gate_queue::launch::Started>, Unkeyable> {
+    let stdin = launch.take_stdin().map_err(unavailable)?;
+    match lease.launch(launch.argv(), |cmd| {
+        cmd.env_clear()
+            .stdin(stdin)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    }) {
+        Ok(Launch::Started(started)) => Ok(started),
+        _ => Err(Unkeyable(
+            "the queue did not start the protected command".into(),
+        )),
+    }
+}
