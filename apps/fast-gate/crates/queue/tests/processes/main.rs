@@ -4,6 +4,8 @@
 //! The tests run one at a time, so each test's children see only its own queue's load.
 
 mod floor;
+#[path = "../common/held.rs"]
+mod held;
 mod helper;
 mod nested;
 mod supervise;
@@ -54,18 +56,19 @@ fn a_lease_lasts_until_its_last_descendant_exits() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
     let q = queue(dir.path());
-    let mut holder = spawn(dir.path(), Mode::HoldChild, "h", "p", Class::Suite, 6);
-    let pid = await_file(dir.path(), "child-h");
-    assert_eq!(holder.code(), Some(0));
+    let mut holder = helper::descendant(dir.path(), 6, false);
+    let proof = holder.gate.ready();
+    assert_eq!(
+        holder.starter.code(),
+        Some(0),
+        "the starter confirmed the child"
+    );
     assert_eq!(q.store.tree(&id("h")).expect("tree"), TreeState::Running);
     let d = q
         .admit(request("a", "q", Class::Suite, 1), Wait::No, &mut |_| {})
         .expect_err("its child still holds the lease");
     assert_eq!(d.code.id, code::WOULD_WAIT.id);
-    let killed = std::process::Command::new("kill")
-        .args(["-9", &pid])
-        .status();
-    assert!(killed.expect("kill runs").success());
+    proof.kill_payload();
     let end = std::time::Instant::now() + Duration::from_secs(10);
     while q.store.tree(&id("h")).expect("tree") == TreeState::Running {
         assert!(

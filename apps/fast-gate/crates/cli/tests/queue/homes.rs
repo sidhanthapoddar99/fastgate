@@ -20,6 +20,7 @@ fn two_homes_share_one_queue_and_one_grant() {
         "[defaults]\nbudget = \"20s\"\n[reserve]\ncpu = \"0%\"\n",
     )
     .expect("settings file");
+    let width = waiter_width();
     let args = [
         "queue",
         "exec",
@@ -28,7 +29,7 @@ fn two_homes_share_one_queue_and_one_grant() {
         "--edit",
         "--no-wait",
         "--threads",
-        "2",
+        &width,
         "--memory",
         "8MiB",
         "--",
