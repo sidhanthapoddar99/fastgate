@@ -182,6 +182,7 @@ pub fn run(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fast_gate_diag::Result<Report> {
     verify_assignment(req)?;
+    staging::verify_local_outputs(req)?;
     let _shared_outputs = if req.staging.is_none() && uses_shared_paths(req) {
         if matches!(req.guard, Guard::Off) {
             return Err(guard::unavailable(

@@ -182,6 +182,46 @@ fn writable(
     })
 }
 
+/// Local prepare commands run with the same read-only checkout as shared producers.
+pub(super) fn verify_local_outputs(req: &Request<'_>) -> fast_gate_diag::Result<()> {
+    if req.staging.is_some() {
+        return Ok(());
+    }
+    use super::parts::Selection;
+    let leaves = req
+        .targets
+        .iter()
+        .flat_map(|name| req.config.graph.leaves(name).into_iter().flatten());
+    for leaf in leaves {
+        let parent = match &leaf.id {
+            JobId::Part { parent, .. } | JobId::Target(parent) => parent,
+            _ => unreachable!("a configured leaf"),
+        };
+        if req.config.runs[parent].prepare_output.is_none() {
+            // Legacy step outputs are read-only path checks on ordinary preparations.
+            continue;
+        }
+        if let JobId::Part { name, .. } = &leaf.id
+            && (req.part.is_some_and(|part| part != name)
+                || matches!(Selection::for_part(name, req.filter), Selection::Excluded))
+        {
+            continue;
+        }
+        for name in &leaf.prepares {
+            if let Some(output) = req.config.steps[name].outputs.first() {
+                return Err(Diagnostic::error(
+                    &code::CANNOT_START,
+                    format!(
+                        "prepare step `{name}` declares checkout or external output `{}` outside the writable prepare roots",
+                        output.glob,
+                    ),
+                ).into());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn verify_reader(
     config: &Config,
     targets: &[String],

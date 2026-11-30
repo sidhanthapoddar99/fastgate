@@ -123,6 +123,10 @@ fn only_the_assigned_pathname_socket_and_write_grants_are_usable() {
                 .write(true)
                 .open(root.join("host-fifo")),
         );
+        for device in ["/dev/random", "/dev/urandom"] {
+            fs::File::open(device).expect("random device read open");
+            denied(fs::OpenOptions::new().write(true).open(device));
+        }
         fs::write(root.join("scratch/output"), b"inside").unwrap();
         return;
     }

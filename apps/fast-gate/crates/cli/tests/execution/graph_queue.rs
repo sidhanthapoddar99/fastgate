@@ -1235,6 +1235,91 @@ PYTHON
 }
 
 #[test]
+#[ignore = "requires bubblewrap and a systemd guard"]
+fn a_prepare_cache_waiter_runs_after_the_interrupted_writer_retires() {
+    use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+    use std::process::Stdio;
+
+    let sample = common::Sample::on_disk();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let config = sample.dir.path().join("fast-gate.toml");
+    single_prepare(
+        &sample,
+        r#"
+if test "${HOLD_CACHE:-}" = yes; then
+    printf 'old writer
+' > builder/retained
+    echo cache-writer-ready
+    exec sleep 40
+fi
+if test "${HOLD_CACHE:-}" = no; then
+    test "$(cat builder/retained)" = "old writer"
+    echo cache-waiter-entered
+fi
+"#,
+    );
+    let source = std::fs::read_to_string(&config).unwrap().replace(
+        "bytes = 4194304",
+        r#"bytes = 4194304, producer-private = ["builder"]"#,
+    );
+    std::fs::write(config, format!("[share]\ncpu = '4'\n{source}")).unwrap();
+    let (proof, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "bundle", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 0, "{proof}");
+    let start = |hold| {
+        sample
+            .command()
+            .args(["run", "bundle", "--json"])
+            .env("FASTGATE_PRIVATE_QUEUE", disk.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOLD_CACHE", hold)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let runs = sample.home.path().join("fastgate/runs");
+    let mut writer = start("yes");
+    let pin = pidfd_open(Pid::from_child(&writer), PidfdFlags::empty()).unwrap();
+    let ready = await_prepare_log(&mut writer, &runs, "prepare", "cache-writer-ready");
+    if ready.is_none() {
+        let _ = pidfd_send_signal(&pin, Signal::INT);
+        let out = writer.wait_with_output().unwrap();
+        panic!(
+            "the writer did not acquire the cache: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+    let waiter = start("no");
+    let store = common::interrupt::active_store(&disk.path().join("fastgate/queue"));
+    let lock = fast_gate_run::session::prepare_cache_key(sample.dir.path()).unwrap();
+    let cutoff = Instant::now() + Duration::from_secs(5);
+    let mut queued = false;
+    while Instant::now() < cutoff {
+        if store.scan().unwrap().tickets.iter().any(|ticket| {
+            ticket.ask.locks.get(&lock) == Some(&fast_gate_queue::model::LockMode::Exclusive)
+        }) {
+            queued = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(prepare_log_at_barrier(&runs, "prepare", "cache-waiter-entered").is_none());
+    pidfd_send_signal(&pin, Signal::INT).unwrap();
+    let interrupted = writer.wait_with_output().unwrap();
+    let completed = waiter.wait_with_output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&completed.stdout).unwrap();
+    assert!(queued, "{report}");
+    assert_eq!(common::code(&interrupted), 130, "{:?}", interrupted.stdout);
+    assert_eq!(common::code(&completed), 0, "{report}");
+    assert!(prepare_log_at_barrier(&runs, "prepare", "cache-waiter-entered").is_some());
+    assert!(!sample.dir.path().join("builder").exists());
+}
+
+#[test]
 #[ignore = "requires bubblewrap, unprivileged FUSE and a systemd guard"]
 fn a_propagated_mount_discards_the_shared_prepare_and_runs_local_prepares() {
     use std::os::unix::fs::PermissionsExt;
@@ -1656,6 +1741,92 @@ printf 'private-tmp %s\n' "$(stat -c %d:%i /tmp)"
     );
 }
 
+#[test]
+#[ignore = "requires bubblewrap, unprivileged FUSE and a systemd guard"]
+fn an_unlinked_reader_tmp_file_stays_charged_to_its_job() {
+    let sample = common::Sample::on_disk();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let path = sample.dir.path().join("fast-gate.toml");
+    let body = r#"
+/usr/bin/python3 -I -B - <<'PYTHON'
+import os
+from pathlib import Path
+import tempfile
+import time
+
+relative = Path("/proc/self/cgroup").read_text().split("0::", 1)[1].strip()
+group = Path("/sys/fs/cgroup" + relative)
+parents = [group, *group.parents]
+def count(directory):
+    return int(dict(line.split() for line in (directory / "memory.stat").read_text().splitlines())["shmem"])
+
+# There must be a cap within this runner's tree of systemd units.
+limited = next(path for path in parents if (path / "memory.max").is_file()
+               and (path / "memory.max").read_text().strip().isdigit())
+assert (limited / "memory.swap.max").read_text().strip() == "0", limited
+before = count(limited)
+size = 24 * 1024 * 1024
+before_names = set(Path("/tmp").iterdir())
+with tempfile.TemporaryFile(dir="/tmp") as held:
+    assert os.fstat(held.fileno()).st_nlink == 0
+    os.posix_fallocate(held.fileno(), 0, size)
+    assert set(Path("/tmp").iterdir()) == before_names
+    through = count(limited)
+    # The memcg statistics may lag the exact page charge by a per-CPU batch.
+    assert through >= before + size - 1024 * 1024, (before, through, size)
+    assert int((limited / "memory.current").read_text()) >= size
+    assert int((limited / "memory.max").read_text()) >= size
+    print(f"unlinked-tmp-charge={through - before}", flush=True)
+    print(f"unlinked-tmp-group={limited}", flush=True)
+    time.sleep(0.4)
+PYTHON
+"#;
+    let reader = serde_json::json!(["sh", "-ec", body]);
+    std::fs::write(path, format!(r#"
+[step.prepare]
+command = ["sh", "-ec", 'mkdir -p "$FASTGATE_RUN_DIR/studio"; touch "$FASTGATE_RUN_DIR/studio/witness"']
+[target.reader]
+runner = "command"
+needs = ["prepare"]
+prepare-output = {{ root = "studio", bytes = 4194304 }}
+command = {reader}
+"#)).unwrap();
+    let (proof, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "reader", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 0, "{proof}");
+    let (doc, code) = stage_command(&sample, disk.path(), &["run", "reader"], false);
+    let log = doc["targets"][0]["log"]
+        .as_str()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default();
+    assert_eq!(code, 0, "{doc}\n{log}");
+    assert!(log.contains("unlinked-tmp-charge="), "{log}");
+    let group = log
+        .lines()
+        .find_map(|line| line.strip_prefix("unlinked-tmp-group="))
+        .unwrap();
+    assert!(
+        fast_gate_queue::scope::Slice::from_dir(Path::new(group)).is_some(),
+        "{group}"
+    );
+    assert!(
+        doc["tmpfs"]["shmem_peak_bytes"]
+            .as_u64()
+            .is_some_and(|peak| peak >= 23 * MIB),
+        "{doc}"
+    );
+    assert!(
+        doc["tmpfs"]["tmpdir_peak_bytes"]
+            .as_u64()
+            .is_some_and(|peak| peak < 24 * MIB),
+        "{doc}"
+    );
+}
+
 fn reader_logs(report: &serde_json::Value) -> String {
     report["targets"][0]["parts"]
         .as_array()
@@ -1791,7 +1962,7 @@ fn assert_prepare_failure(doc: &serde_json::Value, cause: &str) {
 }
 
 #[test]
-fn a_declared_checkout_write_stays_serial_and_is_denied_by_the_prepare_mount() {
+fn a_declared_checkout_write_is_refused_before_the_local_prepare_starts() {
     let sample = common::Sample::new();
     let root = sample.dir.path();
     std::fs::write(root.join("checkout-output"), "original").unwrap();
@@ -1824,7 +1995,13 @@ command = ["touch", "reader-started"]
         "{report}"
     );
     assert!(
-        step_log_contents(&report).contains("Read-only file system"),
+        report["diagnostics"]
+            .to_string()
+            .contains("checkout-output"),
+        "{report}"
+    );
+    assert!(
+        report["steps"].as_array().is_none_or(Vec::is_empty),
         "{report}"
     );
     assert_eq!(
@@ -2191,19 +2368,19 @@ command = ["sh", "-ec", 'mkdir -p "$FASTGATE_RUN_DIR/studio"; printf second > "$
 runner = "command"
 needs = ["first", "second"]
 prepare-output = { root = "studio", bytes = 4194304 }
-command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test "$(cat "$FASTGATE_RUN_DIR/studio/value")" = second']
+command = ["sh", "-ec", 'test -n "${FASTGATE_OUTPUT_GENERATION:-}" || test -f allow-local; test "$(cat "$FASTGATE_RUN_DIR/studio/value")" = second']
 
 [target.same]
 runner = "command"
 needs = ["first", "second"]
 prepare-output = { root = "studio", bytes = 4194304 }
-command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test "$(cat "$FASTGATE_RUN_DIR/studio/value")" = second']
+command = ["sh", "-ec", 'test -n "${FASTGATE_OUTPUT_GENERATION:-}" || test -f allow-local; test "$(cat "$FASTGATE_RUN_DIR/studio/value")" = second']
 
 [target.reverse]
 runner = "command"
 needs = ["second", "first"]
 prepare-output = { root = "studio", bytes = 4194304 }
-command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test "$(cat "$FASTGATE_RUN_DIR/studio/value")" = first']
+command = ["sh", "-ec", 'test -n "${FASTGATE_OUTPUT_GENERATION:-}" || test -f allow-local; test "$(cat "$FASTGATE_RUN_DIR/studio/value")" = first']
 "#,
     )
     .unwrap();
@@ -2246,6 +2423,29 @@ command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test "$(cat "$FA
     logs.sort_unstable();
     logs.dedup();
     assert_eq!(logs.len(), 4, "{doc}");
+    assert!(output_backing_empty(disk.path()));
+
+    // Two funded reader lanes cannot coexist with the second writer at width two.
+    let config = root.join("fast-gate.toml");
+    let narrow = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace("cpu = \"3\"", "cpu = \"2\"");
+    std::fs::write(&config, narrow).unwrap();
+    std::fs::write(root.join("allow-local"), []).unwrap();
+    let (local, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["run", "forward", "same", "reverse"],
+        false,
+    );
+    assert_eq!(code, 0, "{local}");
+    assert_eq!(local["cases"]["passed"], 3, "{local}");
+    assert!(
+        local["diagnostics"]
+            .to_string()
+            .contains("publication barrier"),
+        "{local}"
+    );
     assert!(output_backing_empty(disk.path()));
 }
 

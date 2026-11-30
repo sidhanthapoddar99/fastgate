@@ -387,7 +387,10 @@ impl Driver<'_, '_> {
                     (JobId::Prepare(_), LogDirectory::Invocation(identity)) if multiple => {
                         LogDirectory::GraphJob(identity)
                     }
-                    (JobId::Target(_), LogDirectory::Invocation(identity)) if stage.is_some() => {
+                    (JobId::Target(_), LogDirectory::Invocation(identity))
+                        if stage.is_some()
+                            || !self.work.loaded.config.runs[target].needs.is_empty() =>
+                    {
                         LogDirectory::GraphJob(identity)
                     }
                     _ => logs,
