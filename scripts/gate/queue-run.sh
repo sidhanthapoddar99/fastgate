@@ -6,6 +6,7 @@ source "$CTL_ROOT/scripts/common/_test-settings.sh"
 source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
 source "$CTL_ROOT/scripts/gate/_lock.sh"
+source "$CTL_ROOT/scripts/gate/_queue-legacy.sh"
 
 run_wrapper="$CTL_ROOT/scripts/gate/queue-run.sh"
 fg_queue_open_state
@@ -23,7 +24,11 @@ fg_queue_relay_log() {
 fg_queue_receipt() {
   local session=$1 id=${1##*/} rc=$2 receipt="$1/exec.json" ended
   ended=$(jq -er --arg id "$id" 'select(.exec.run == $id) | .exec.ended' "$receipt") ||
-    fg_queue_unavailable "run $id has no terminal evidence. Keep its registration until retirement is proved"
+    {
+      printf '✗ gate queue: run %s has no terminal evidence. Keep its registration until retirement is proved\n' "$id" >&2
+      (( rc == 130 )) && exit 130
+      exit 3
+    }
   case "$ended" in
     exited)
       if [[ -f $session/payload-start || -f $session/scope-refused ]]; then
@@ -35,6 +40,9 @@ fg_queue_receipt() {
     not-run)
       [[ ! -e $session/payload-start ]] ||
         fg_queue_unavailable "run $id supplied contradictory start evidence" ;;
+    cancelled)
+      (( rc == 130 )) || fg_queue_unavailable "run $id supplied contradictory cancellation evidence" ;;
+
     *)
       fg_queue_unavailable "run $id ended as $ended. Confirm retirement before using legacy" ;;
   esac
@@ -88,10 +96,6 @@ fg_queue_run() {
     --threads "1-$width" --memory "${memory}MiB" "${priority[@]}" -- \
     bash "$CTL_ROOT/scripts/gate/queue-enter.sh" "$session" "$worktree" \
       "$(( memory * 1048576 ))" "$width" "$build" "$tests" -- "$@" > "$session/exec.json" || rc=$?
-  if (( rc == 130 )); then
-    printf '· interrupted queue run %s. Confirm retirement before legacy can run\n' "$id" >&2
-    exit 130
-  fi
   fg_queue_receipt "$session" "$rc"
 }
 
@@ -101,5 +105,16 @@ case "${1:-}" in
   covered)
     shift
     fg_queue_run "$@" ;;
+  legacy)
+    shift
+    exec flock -x -o "$FG_QUEUE_STATE/mode.lock" bash "$run_wrapper" legacy-drained "$@" ;;
+  legacy-drained)
+    shift
+    fg_queue_require_drained
+    lock=$(fg_queue_legacy_lock) || exit 3
+    exec flock -x -o "$lock" bash "$run_wrapper" legacy-body "$@" ;;
+  legacy-body)
+    shift
+    fg_queue_legacy_body "$@" ;;
   *) fg_queue_unavailable "invalid wrapper invocation" ;;
 esac
