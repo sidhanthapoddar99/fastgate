@@ -4,7 +4,7 @@ mod reports;
 
 use super::{Ctx, Ended, Failure, Home, Launch, Outcome, Picked, Queue, RunId, Work};
 use super::{fault, finish, output_fault, queue_fault, request, sample_peaks};
-use crate::frame::{TargetJob, WorkerPlan};
+use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::jobs::invocation::Close;
 use fast_gate_queue::jobs::lifecycle::Verdict;
@@ -87,13 +87,23 @@ impl Driver<'_, '_> {
         let targets = &self.work.picked.targets;
         if let [target] = targets.as_slice() {
             return self
-                .leaf(target, self.invocation.run.clone(), warnings)?
+                .leaf(
+                    target,
+                    self.invocation.run.clone(),
+                    LogDirectory::Private,
+                    warnings,
+                )?
                 .render(self.ctx, target);
         }
         let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
         let mut reports = reports::Reports::new(self.work);
         for (index, target) in targets.iter().enumerate() {
-            let output = self.leaf(target, RunId::generate(), Vec::new())?;
+            let output = self.leaf(
+                target,
+                RunId::generate(),
+                LogDirectory::Invocation(root.identity()),
+                Vec::new(),
+            )?;
             let leaf = match output.packet(self.ctx, target)? {
                 LeafOutcome::Report(leaf) => leaf,
                 LeafOutcome::Abort(outcome) => return Ok(outcome),
@@ -109,6 +119,7 @@ impl Driver<'_, '_> {
         &self,
         target: &str,
         run: RunId,
+        logs: LogDirectory,
         mut warnings: Vec<Diagnostic>,
     ) -> Result<Leaf, Failure> {
         let picked = Picked {
@@ -144,6 +155,7 @@ impl Driver<'_, '_> {
             target: target.into(),
             registration: self.invocation.clone(),
             invocation: self.invocation.clone(),
+            logs,
         };
         let input = plan.input().map_err(output_fault)?;
         let report =

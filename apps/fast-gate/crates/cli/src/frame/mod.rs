@@ -20,7 +20,7 @@ use clap::ArgMatches;
 use clap::error::ErrorKind;
 use emit::Printed;
 use fast_gate_diag::{Diagnostic, codes::cli as code};
-pub use worker::{TargetJob, WorkerPlan};
+pub use worker::{LogDirectory, TargetJob, WorkerPlan};
 
 use spec::{Ctx, Failure};
 use std::ffi::OsString;

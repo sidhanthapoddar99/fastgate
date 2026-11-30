@@ -17,6 +17,14 @@ pub struct TargetJob {
     pub target: String,
     pub registration: Registration,
     pub invocation: Registration,
+    pub logs: LogDirectory,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogDirectory {
+    Private,
+    Invocation((u64, u64)),
 }
 
 impl WorkerPlan {
@@ -44,7 +52,7 @@ impl TargetJob {
 
     /// The ordinary checkout's existing selection seal, restricted to this job.
     pub fn input(&self) -> serde_json::Result<String> {
-        serde_json::to_string(&(&self.selection, &self.target))
+        serde_json::to_string(&(&self.selection, &self.target, &self.logs))
     }
 }
 
@@ -65,6 +73,7 @@ mod tests {
                 run: fast_gate_queue::RunId::new("test").unwrap(),
                 seq: 2,
             },
+            logs: LogDirectory::Invocation((5, 8)),
         };
         let current = job.selection.clone();
         assert!(WorkerPlan::Target(job).matches(&current));
@@ -79,6 +88,7 @@ mod tests {
                 run: fast_gate_queue::RunId::new("test").unwrap(),
                 seq: 2,
             },
+            logs: LogDirectory::Invocation((5, 8)),
         };
         assert!(!WorkerPlan::Target(job).matches(&current));
         let legacy: WorkerPlan = serde_json::from_str(r#"["first","second"]"#).unwrap();

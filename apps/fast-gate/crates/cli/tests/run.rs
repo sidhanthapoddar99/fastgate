@@ -601,7 +601,8 @@ fn a_leaf_worker_requires_its_own_verified_job_grant() {
         "selection": ["t"],
         "target": "t",
         "registration": {"run": "not-a-grant", "seq": 1},
-        "invocation": {"run": "not-a-grant", "seq": 2}
+        "invocation": {"run": "not-a-grant", "seq": 2},
+        "logs": "private"
     })
     .to_string();
     let out = s.run_env(&["__run", &plan, "run", "t", "--json"], &[]);

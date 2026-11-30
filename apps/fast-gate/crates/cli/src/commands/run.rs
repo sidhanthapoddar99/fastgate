@@ -230,11 +230,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     } else {
         None
     };
-    let directory = target_job.filter(|job| job.needs_packet()).map_or_else(
-        || run_id.clone(),
-        |job| format!("{}/{}", job.invocation.run, run_id),
-    );
-    let run_dir = run_dir(&home, &project, &directory)?;
+    let run_dir = report_directory(&home, &project, &run_id, target_job)?;
     let (commit, clean_at_start) = if audit {
         super::audit::source_at_start(&loaded.root)?
     } else {
@@ -512,6 +508,22 @@ fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<Folder, Fai
     let (runs, _) = home.project_dir(Area::Runs, project)?;
     Folder::claim(&runs.join(run_id))
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())
+}
+
+fn report_directory(
+    home: &Home,
+    project: &ProjectId,
+    run_id: &str,
+    worker: Option<&crate::frame::TargetJob>,
+) -> Result<Folder, Failure> {
+    if let Some(worker) = worker
+        && let crate::frame::LogDirectory::Invocation(identity) = worker.logs
+    {
+        let (runs, _) = home.project_dir(Area::Runs, project)?;
+        return Folder::reopen_claim(&runs.join(worker.invocation.run.as_str()), identity)
+            .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into());
+    }
+    run_dir(home, project, run_id)
 }
 
 /// A run ID no other run takes: the start time in milliseconds and this process's ID.
