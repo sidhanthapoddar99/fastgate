@@ -818,6 +818,7 @@ command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
             .contains(&outside.display().to_string()),
         "{denied}"
     );
+    assert_retained_write_trace(&denied);
     let (clean, code) = stage_command(
         &sample,
         disk.path(),
@@ -825,6 +826,8 @@ command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
         false,
     );
     assert_eq!(code, 0, "{clean}");
+    let run_dir = Path::new(clean["log"].as_str().unwrap());
+    assert!(!run_dir.join("step.prepare.strace").exists());
     let (denied, code) = stage_command(&sample, disk.path(), &["run", "bundle"], true);
     assert_eq!(code, 3, "{denied}");
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "old");
@@ -845,6 +848,32 @@ command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
     assert!(
         changed["diagnostics"].to_string().contains("--prepare"),
         "{changed}"
+    );
+}
+
+fn assert_retained_write_trace(report: &serde_json::Value) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let step_log = report["diagnostics"][0]["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find_map(|note| note.strip_prefix("See the step log at "))
+        .unwrap();
+    let raw = Path::new(step_log).with_extension("strace");
+    assert!(
+        std::fs::read_to_string(step_log)
+            .unwrap()
+            .contains("Raw write trace:")
+    );
+    assert_eq!(raw.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    let events = std::fs::read_to_string(raw).unwrap();
+    assert!(
+        events
+            .lines()
+            .any(|line| { line.contains("\"outside\"") && line.contains("= -1 EACCES") }),
+        "{events}"
     );
 }
 
@@ -1322,4 +1351,28 @@ fn coverage_fixture(config: &str) -> (common::Sample, tempfile::TempDir) {
 fn coverage_audit(sample: &common::Sample, disk: &Path, target: &str) {
     let (proof, code) = stage_command(sample, disk, &["audit", "peer", target, "--prepare"], false);
     assert_eq!(code, 0, "{proof}");
+}
+
+#[test]
+#[ignore = "requires guarded strace and local queue disk"]
+fn a_prepare_audit_tracks_a_bash_subshells_working_directory() {
+    let (sample, disk) = coverage_fixture(
+        r#"
+[step.prepare]
+command = ["/bin/bash", "-ec", '''
+before="$PWD"
+subshell=$(cd "$FASTGATE_RUN_DIR/studio" && pwd)
+test "$PWD" = "$before"
+test "$subshell" = "$FASTGATE_RUN_DIR/studio"
+(cd "$subshell" && printf witness > generated)
+''']
+
+[target.dependent]
+runner = "command"
+needs = ["prepare"]
+prepare-output = { root = "studio", bytes = 4194304 }
+command = ["true"]
+"#,
+    );
+    coverage_audit(&sample, disk.path(), "dependent");
 }

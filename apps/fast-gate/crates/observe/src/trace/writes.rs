@@ -100,11 +100,20 @@ impl Mutation<'_> {
         flags: usize,
         result: &str,
     ) -> Option<()> {
+        let flags = *self.args.get(flags)?;
         if ["O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_TMPFILE"]
             .iter()
-            .any(|flag| self.args.get(flags).is_some_and(|args| args.contains(flag)))
+            .any(|flag| flags.contains(flag))
         {
             let path = self.resolve(trace, dir, index)?;
+            // Bash probes for a controlling terminal. A denied, non-creating
+            // probe changes no file and no terminal.
+            if path == Path::new("/dev/tty")
+                && matches!(flags, "O_RDWR|O_NONBLOCK" | "O_RDWR|O_NONBLOCK|O_CLOEXEC")
+                && (result.starts_with("-1 EACCES ") || result.starts_with("-1 ENXIO "))
+            {
+                return Some(());
+            }
             // Ordinary output redirection to the null sink does not mutate the device.
             if path != Path::new("/dev/null") {
                 record_path(trace, path)?;
@@ -152,11 +161,10 @@ impl Mutation<'_> {
         if path.is_absolute() {
             return Some(path);
         }
-        let base = match dir {
-            Some(fd) => descriptor_path(self.args.get(fd)?)?,
-            None => trace.cwd.get(&self.pid)?.clone(),
-        };
-        Some(base.join(path))
+        match dir {
+            Some(fd) => Some(descriptor_path(self.args.get(fd)?)?.join(path)),
+            None => Some(trace.write_cwd(self.pid)?.join(path)),
+        }
     }
 
     fn data_descriptor(&self, trace: &mut Parsed, fd: &str, result: &str) -> Option<()> {
@@ -165,6 +173,7 @@ impl Mutation<'_> {
                 return record_path(trace, path);
             }
         } else if succeeded(result)
+            && !eventfd(fd)
             && !fd.contains("<pipe:[")
             && !fd.contains("<UNIX")
             && !fd.contains("<TCP")
@@ -178,6 +187,18 @@ impl Mutation<'_> {
     fn descriptor(&self, trace: &mut Parsed, fd: &str) -> Option<()> {
         record_path(trace, descriptor_path(fd)?)
     }
+}
+
+// strace -yy describes eventfd counters with fdinfo fields on newer builds.
+// An eventfd is a kernel counter and has no pathname to mutate.
+fn eventfd(fd: &str) -> bool {
+    fd.split_once('<').is_some_and(|(number, annotation)| {
+        number.parse::<u32>().is_ok()
+            && (annotation == "anon_inode:[eventfd]>"
+                || (annotation.starts_with("{eventfd-count=")
+                    && annotation.contains(", eventfd-id=")
+                    && annotation.ends_with("}>")))
+    })
 }
 
 fn succeeded(result: &str) -> bool {

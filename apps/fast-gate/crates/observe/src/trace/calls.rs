@@ -12,6 +12,16 @@ pub(super) fn record(
     result: &str,
 ) -> Option<()> {
     let call = Call { pid, args, result };
+    // A write-only audit still needs task lineage and working directories. Read
+    // proofs such as pipe endpoints can be abbreviated by strace without losing a write.
+    if trace.writes.is_some() {
+        return match name {
+            "chdir" => call.chdir(trace, None, 0),
+            "fchdir" => call.chdir(trace, Some(0), 0),
+            "clone" | "clone3" | "fork" | "vfork" => call.spawn(trace),
+            _ => Some(()),
+        };
+    }
     match name {
         "open" => call.open(trace, None, 0, 1),
         "openat" | "openat2" => call.open(trace, Some(0), 1, 2),
@@ -268,14 +278,18 @@ impl Call<'_> {
             self.path(trace, dir, idx)?
         };
         let kind = if self.success() {
-            // A relative argument on another thread could race a shared cwd.
-            if trace.live.len() > 1 {
-                trace.incomplete();
-            }
-            if dir.is_some() {
-                trace.cwd.insert(self.pid, path.clone());
+            if trace.writes.is_some() {
+                trace.change_write_cwd(self.pid, &path)?;
             } else {
-                trace.cwd.remove(&self.pid);
+                // Input evidence cannot bind a relative read to a changed name.
+                if trace.live.len() > 1 {
+                    trace.incomplete();
+                }
+                if dir.is_some() {
+                    trace.cwd.insert(self.pid, path.clone());
+                } else {
+                    trace.cwd.remove(&self.pid);
+                }
             }
             Kind::WorkingDirectory
         } else {
@@ -303,9 +317,11 @@ impl Call<'_> {
             if !trace.exited.contains(&child) {
                 trace.live.insert(child);
                 // A vfork child can report its exec before strace resumes the parent.
-                if let Some(cwd) = trace.cwd.get(&self.pid).cloned() {
-                    trace.cwd.entry(child).or_insert(cwd);
-                }
+                trace.inherit_cwd(
+                    self.pid,
+                    child,
+                    self.args.iter().any(|arg| arg.contains("CLONE_FS")),
+                );
             }
         }
         Some(())

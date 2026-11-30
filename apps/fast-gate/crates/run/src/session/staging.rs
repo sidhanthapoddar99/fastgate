@@ -134,7 +134,7 @@ pub(super) fn constrain(
     for relative in files {
         roots.push(Root::File(writable(req.root, relative, writes::file)?));
     }
-    Ok(launcher.with_write_boundary(roots, temporary, audit))
+    Ok(launcher.with_write_boundary(roots, temporary, audit.then_some(req.dir)))
 }
 
 fn writable(

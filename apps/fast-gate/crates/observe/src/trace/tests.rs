@@ -310,3 +310,111 @@ fn a_transient_link_leaves_a_named_metadata_write_unbound() {
         Some(Path::new("/p/private/alias"))
     );
 }
+
+#[test]
+fn a_write_audit_preserves_parent_cwd_across_a_childs_chdir() {
+    let parsed = decode(
+        Cursor::new(concat!(
+            "1 execve(\"/bin/bash\", [], 0x0) = 0\n",
+            "1 pipe2([...], 0) = 0\n",
+            "1 clone(child_stack=NULL, flags=SIGCHLD) = 2\n",
+            "2 chdir(\"nested\") = 0\n",
+            "2 chmod(\"child\", 0600) = 0\n",
+            "2 +++ exited with 0 +++\n",
+            "1 chmod(\"parent\", 0600) = 0\n",
+            "1 +++ exited with 0 +++\n",
+        )),
+        Path::new("/p"),
+        None,
+        None,
+        true,
+    );
+    assert!(parsed.matches_exit(Some(0)));
+    assert!(!parsed.faults.contains(&Unkeyable::IncompleteTrace));
+    assert_eq!(
+        parsed.writes.unwrap().paths,
+        ["/p/nested/child".into(), "/p/parent".into()].into()
+    );
+}
+
+#[test]
+fn a_cwd_change_without_a_traced_child_still_prevents_write_certification() {
+    let parsed = decode(
+        Cursor::new(concat!(
+            "1 execve(\"/bin/bash\", [], 0x0) = 0\n",
+            "2 chdir(\"/p/nested\") = 0\n",
+            "2 +++ exited with 0 +++\n",
+            "1 +++ exited with 0 +++\n",
+        )),
+        Path::new("/p"),
+        None,
+        None,
+        true,
+    );
+    assert!(parsed.faults.contains(&Unkeyable::IncompleteTrace));
+}
+
+#[test]
+fn writes_after_a_shared_cwd_change_need_kernel_path_evidence() {
+    let start = concat!(
+        "1 execve(\"/bin/bash\", [], 0x0) = 0\n",
+        "1 clone(child_stack=NULL, flags=CLONE_FS|SIGCHLD) = 2\n",
+        "2 chdir(\"/p/nested\") = 0\n",
+    );
+    let finish = "2 +++ exited with 0 +++\n1 +++ exited with 0 +++\n";
+    let passed = "1 fchmodat(AT_FDCWD</p/nested>, \"one\", 0600) = 0\n";
+    let bare = "1 chmod(\"two\", 0600) = 0\n";
+    let parse = |writes: &str| {
+        decode(
+            Cursor::new(format!("{start}{writes}{finish}")),
+            Path::new("/p"),
+            None,
+            None,
+            true,
+        )
+    };
+    let exact = parse(passed);
+    assert!(!exact.faults.contains(&Unkeyable::IncompleteTrace));
+    assert_eq!(
+        exact.writes.unwrap().paths,
+        [PathBuf::from("/p/nested/one")].into()
+    );
+    assert!(parse(bare).faults.contains(&Unkeyable::IncompleteTrace));
+}
+
+#[test]
+fn tty_probes_and_eventfd_notifications_leave_no_filesystem_mutation() {
+    let prefix = "1 execve(\"/bin/bash\", [], 0x0) = 0\n";
+    let suffix = "1 +++ exited with 0 +++\n";
+    let parse = |line: &str| {
+        decode(
+            Cursor::new(format!("{prefix}{line}\n{suffix}")),
+            Path::new("/p"),
+            None,
+            None,
+            true,
+        )
+    };
+    for event in [
+        "1 openat(AT_FDCWD</p>, \"/dev/tty\", O_RDWR|O_NONBLOCK) = -1 EACCES (Permission denied)",
+        "1 write(4<{eventfd-count=0, eventfd-id=1123, eventfd-semaphore=0}>, \"\"..., 8) = 8",
+        "1 write(4<anon_inode:[eventfd]>, \"\"..., 8) = 8",
+    ] {
+        let proof = parse(event);
+        assert!(
+            !proof.faults.contains(&Unkeyable::IncompleteTrace),
+            "{event}"
+        );
+        assert!(proof.writes.unwrap().paths.is_empty(), "{event}");
+    }
+    let truncate = parse(
+        "1 openat(AT_FDCWD</p>, \"/dev/tty\", O_RDWR|O_NONBLOCK|O_TRUNC) = -1 EACCES (Permission denied)",
+    );
+    assert!(
+        truncate
+            .writes
+            .unwrap()
+            .paths
+            .contains(Path::new("/dev/tty"))
+    );
+}

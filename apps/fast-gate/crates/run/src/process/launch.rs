@@ -1,6 +1,7 @@
 //! Composes and starts one workload under the launcher, with the recorder inside its guard.
 
 use super::{Ended, Launcher, lock, owned, scope};
+use crate::folder::Folder;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_observe::{Evidence, Recorder, Trace, Unkeyable};
 use fast_gate_process::sandbox::launch::writes::{self, Root};
@@ -17,7 +18,12 @@ type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
 pub(super) struct WriteBoundary {
     roots: Vec<Root>,
     temporary: PathBuf,
-    audit: bool,
+    audit: Option<WriteAudit>,
+}
+
+struct WriteAudit {
+    folder: Folder,
+    name: String,
 }
 
 impl Launcher {
@@ -25,11 +31,20 @@ impl Launcher {
         mut self,
         roots: Vec<Root>,
         temporary: PathBuf,
-        audit: bool,
+        audit: Option<&Folder>,
     ) -> Self {
-        if audit {
+        let audit = audit.map(|folder| {
             lock(&self.charges).require_cgroup();
-        }
+            let path = self.log_path.with_extension("strace");
+            WriteAudit {
+                folder: folder.clone(),
+                name: path
+                    .file_name()
+                    .expect("the step has a log name")
+                    .to_string_lossy()
+                    .into(),
+            }
+        });
         self.writes = Some(WriteBoundary {
             roots,
             temporary,
@@ -56,10 +71,19 @@ impl Launcher {
         env: &[(String, String)],
         deadline: Option<Instant>,
     ) -> fast_gate_diag::Result<Option<Trace>> {
-        if self.writes.as_ref().is_some_and(|boundary| boundary.audit) {
-            return Trace::writes(self.root.clone(), deadline)
+        if let Some(audit) = self
+            .writes
+            .as_ref()
+            .and_then(|boundary| boundary.audit.as_ref())
+        {
+            let raw = audit
+                .folder
+                .new_file(&audit.name)
+                .map_err(|why| Diagnostic::error(&code::AUDIT_INCOMPLETE, why))?;
+            return Trace::writes(self.root.clone(), deadline, raw)
                 .map(Some)
                 .map_err(|why| {
+                    let _ = audit.folder.remove(&audit.name);
                     Box::new(Diagnostic::error(&code::AUDIT_INCOMPLETE, why.to_string()))
                 });
         }
@@ -77,7 +101,10 @@ impl Launcher {
     }
 
     pub(super) fn stop_trace(&self, trace: Option<Trace>, ended: Option<&Ended>) {
-        if let Some(boundary) = self.writes.as_ref().filter(|boundary| boundary.audit) {
+        if let Some(boundary) = &self.writes
+            && let Some(audit) = &boundary.audit
+        {
+            let started = trace.is_some();
             let why = match (trace, ended) {
                 (Some(trace), Some(ended)) if !ended.killed => {
                     match trace.finish_writes(ended.exit) {
@@ -104,6 +131,12 @@ impl Launcher {
                 _ => Some("the prepare write trace did not finish".into()),
             };
             if let Some(why) = why {
+                if started {
+                    let path = audit.folder.path().join(&audit.name);
+                    self.note(&format!("Raw write trace: {}", path.display()));
+                }
+                self.fault(Diagnostic::error(&code::AUDIT_INCOMPLETE, why));
+            } else if let Err(why) = audit.folder.remove(&audit.name) {
                 self.fault(Diagnostic::error(&code::AUDIT_INCOMPLETE, why));
             }
             return;

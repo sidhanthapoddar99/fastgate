@@ -8,6 +8,7 @@ use crate::{Evidence, Policy, Presence, RunIdentity, Unkeyable, probe, trace};
 use classification::Classifier;
 use std::{
     collections::BTreeMap,
+    fs::File,
     io,
     os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
     path::PathBuf,
@@ -102,7 +103,7 @@ impl Recorder {
             cwd.clone(),
             self.scratch.clone(),
             self.payload.clone(),
-            false,
+            None,
         ) {
             Ok(trace) => {
                 self.started += 1;
@@ -223,9 +224,10 @@ impl Trace {
         root: PathBuf,
         scratch: Option<PathBuf>,
         payload: Option<(PathBuf, PathBuf)>,
-        record_writes: bool,
+        raw: Option<File>,
     ) -> io::Result<Self> {
-        let (writer, reader) = bounded::TraceReader::start(root, scratch, payload, record_writes)?;
+        let record_writes = raw.is_some();
+        let (writer, reader) = bounded::TraceReader::start(root, scratch, payload, raw)?;
         Ok(Self {
             writer,
             reader,
@@ -233,13 +235,13 @@ impl Trace {
         })
     }
 
-    pub fn writes(cwd: PathBuf, deadline: Option<Instant>) -> io::Result<Self> {
+    pub fn writes(cwd: PathBuf, deadline: Option<Instant>, raw: File) -> io::Result<Self> {
         if !version::supported(STRACE, probe::deadline(deadline))? {
             return Err(io::Error::other(
                 "the prepare audit requires the supported strace recorder",
             ));
         }
-        Self::start(cwd, None, None, true)
+        Self::start(cwd, None, None, Some(raw))
     }
 
     pub fn finish_writes(self, exit: Option<i32>) -> io::Result<trace::WriteEvidence> {

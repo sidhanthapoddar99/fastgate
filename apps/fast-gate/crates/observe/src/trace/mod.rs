@@ -13,7 +13,7 @@ use std::{
 };
 
 const LINE_LIMIT: usize = 64 * 1024;
-const TRACE_LIMIT: usize = 128 * 1024 * 1024;
+pub(crate) const TRACE_LIMIT: usize = 128 * 1024 * 1024;
 const PATH_LIMIT: usize = 100_000;
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -35,6 +35,7 @@ pub(crate) struct Parsed {
     spawned: BTreeSet<u32>,
     pending: BTreeMap<u32, String>,
     cwd: BTreeMap<u32, PathBuf>,
+    shared_cwd: BTreeMap<u32, u32>,
     primary_exit: Option<Option<i32>>,
     scratch: Option<PathBuf>,
     generated: BTreeSet<PathBuf>,
@@ -106,6 +107,7 @@ impl Parsed {
         self.live.remove(&pid);
         self.exited.insert(pid);
         self.cwd.remove(&pid);
+        self.shared_cwd.remove(&pid);
         if self.pending.remove(&pid).is_some() {
             self.incomplete();
         }
@@ -113,6 +115,48 @@ impl Parsed {
             self.primary_exit = Some(status);
         }
         Some(())
+    }
+
+    fn known_pid(&self, pid: u32) -> bool {
+        self.primary == Some(pid) || self.spawned.contains(&pid)
+    }
+
+    fn change_write_cwd(&mut self, pid: u32, path: &Path) -> Option<()> {
+        if !self.known_pid(pid) {
+            return None;
+        }
+        if let Some(group) = self.shared_cwd.get(&pid) {
+            for (&member, _) in self.shared_cwd.iter().filter(|(_, owner)| *owner == group) {
+                self.cwd.insert(member, path.to_owned());
+            }
+        } else {
+            self.cwd.insert(pid, path.to_owned());
+        }
+        Some(())
+    }
+
+    fn inherit_cwd(&mut self, parent: u32, child: u32, shared: bool) {
+        if let Some(path) = self.cwd.get(&parent).cloned() {
+            self.cwd.entry(child).or_insert(path);
+        }
+        if shared && self.writes.is_some() {
+            let group = *self.shared_cwd.entry(parent).or_insert(parent);
+            self.shared_cwd.insert(child, group);
+        }
+    }
+
+    // A bare relative mutation on a shared cwd needs kernel path evidence. That call
+    // can race another thread changing the directory while strace prints its result.
+    fn write_cwd(&self, pid: u32) -> Option<&Path> {
+        if let Some(group) = self.shared_cwd.get(&pid)
+            && self
+                .shared_cwd
+                .iter()
+                .any(|(&member, owner)| member != pid && owner == group)
+        {
+            return None;
+        }
+        self.cwd.get(&pid).map(PathBuf::as_path)
     }
 
     fn call(&mut self, pid: u32, text: &str) -> Option<()> {
@@ -198,6 +242,7 @@ pub(crate) fn decode(
         || !parsed.live.is_empty()
         || !parsed.pending.is_empty()
         || !parsed.spawned.is_subset(&parsed.exited)
+        || (record_writes && parsed.exited.iter().any(|&pid| !parsed.known_pid(pid)))
     {
         parsed.incomplete();
     }
