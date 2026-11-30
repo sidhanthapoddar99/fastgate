@@ -1,6 +1,6 @@
-use super::{Entry, Identity, NAME, Store};
-use rustix::fs::{self as rx, Mode, OFlags};
-use std::collections::BTreeSet;
+use super::{Entry, Identity, NAME, Store, tree};
+use rustix::fs::{self as rx, AtFlags, OFlags};
+use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -39,8 +39,7 @@ pub(super) fn root(store: &Store) -> io::Result<PathBuf> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e),
     }
-    private(&root)?;
-    let fd = rx::open(&root, OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())?;
+    let fd = tree::catalog_dir(&root)?;
     if rx::fstatfs(&fd)?.f_type != 0x0102_1994 {
         return Err(io::Error::other("the RAM build root is not on tmpfs"));
     }
@@ -63,7 +62,7 @@ fn private(path: &Path) -> io::Result<fs::Metadata> {
 }
 
 pub(super) fn exists(path: &Path) -> io::Result<bool> {
-    match private(path) {
+    match tree::catalog_dir(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
@@ -88,39 +87,49 @@ pub(super) fn free(path: &Path) -> io::Result<u64> {
 }
 
 pub(super) fn pin(bucket: &Path) -> io::Result<File> {
-    private(bucket)?;
-    let lock = OpenOptions::new()
-        .write(true)
-        .create(false)
-        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
-        .open(bucket.join("pin"))?;
-    if !lock.metadata()?.is_file() {
-        return Err(io::Error::other("RAM build pin is not a regular file"));
-    }
+    let bucket = tree::Bucket::open(bucket)?;
+    let lock = marker(&bucket, "pin", OFlags::WRONLY)?;
     rx::flock(&lock, super::FlockOperation::NonBlockingLockExclusive)?;
     Ok(lock)
 }
 
-pub(super) fn entry(bucket: &Path, boot: &str) -> io::Result<Entry> {
-    private(bucket)?;
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
-        .open(bucket.join(MARK))?;
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("RAM build claim is not a regular file"));
+pub(super) fn verify_pin(bucket: &tree::Bucket, pin: &File) -> io::Result<()> {
+    let named = marker(bucket, "pin", OFlags::RDONLY)?;
+    if tree::identity(&rx::fstat(&named)?) != tree::identity(&rx::fstat(pin)?) {
+        return Err(rustix::io::Errno::STALE.into());
     }
+    Ok(())
+}
+
+fn marker(bucket: &tree::Bucket, name: &str, mode: OFlags) -> io::Result<File> {
+    let flags = mode | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = File::from(tree::open_at(&bucket.dir, Path::new(name), flags)?);
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other(
+            "a RAM build ownership file is not regular",
+        ));
+    }
+    Ok(file)
+}
+
+pub(super) fn entry(path: &Path, boot: &str) -> io::Result<Entry> {
+    let bucket = tree::Bucket::open(path)?;
+    entry_at(&bucket, path, boot)
+}
+
+pub(super) fn entry_at(bucket: &tree::Bucket, path: &Path, boot: &str) -> io::Result<Entry> {
+    let file = marker(bucket, MARK, OFlags::RDONLY)?;
     let record: Entry = serde_json::from_reader(file.take(64 * 1024))?;
     let key = fast_gate_home::ProjectId::from_git_common_dir(&record.checkout).folder_name();
     if record.boot != boot
         || !record.checkout.is_absolute()
-        || bucket.file_name().is_none_or(|name| name != key.as_str())
-        || Identity::of(&private(&bucket.join(PAYLOAD))?) != record.payload
+        || path.file_name().is_none_or(|name| name != key.as_str())
     {
         return Err(io::Error::other(
             "RAM build ownership could not be verified",
         ));
     }
+    tree::Target::open(bucket, record.payload)?;
     Ok(record)
 }
 
@@ -162,47 +171,39 @@ pub(super) fn create(
     Ok((entry, 0, pin))
 }
 
-pub(super) fn evict(bucket: &Path, chosen: &Entry, _pin: File) -> io::Result<()> {
-    let read = entry(bucket, &chosen.boot)?;
+pub(super) fn evict(path: &Path, chosen: &Entry, pin: File) -> io::Result<()> {
+    let bucket = tree::Bucket::open(path)?;
+    verify_pin(&bucket, &pin)?;
+    let read = entry_at(&bucket, path, &chosen.boot)?;
     if read.payload != chosen.payload || read.owner != chosen.owner {
         return Err(io::Error::other("RAM build claim changed before eviction"));
     }
-    fs::remove_dir_all(bucket.join(PAYLOAD))?;
-    fs::remove_file(bucket.join(MARK))?;
-    fs::remove_file(bucket.join("pin"))?;
-    match fs::remove_file(bucket.join("test-binaries.json")) {
+    let target = tree::Target::open(&bucket, read.payload)?;
+    // Inspect the whole tree first. Repeat the mount-boundary checks at deletion.
+    target.allocated()?;
+    target.remove(&bucket)?;
+    remove_marker(&bucket, MARK)?;
+    match remove_marker(&bucket, "test-binaries.json") {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    fs::remove_dir(bucket)
+    let expected = tree::identity(&rx::fstat(&pin)?);
+    tree::unlink(&bucket.dir, OsStr::new("pin"), expected, AtFlags::empty())?;
+    bucket.remove()
+}
+
+fn remove_marker(bucket: &tree::Bucket, name: &str) -> io::Result<()> {
+    let held = marker(bucket, name, OFlags::RDONLY)?;
+    let expected = tree::identity(&rx::fstat(&held)?);
+    tree::unlink(&bucket.dir, OsStr::new(name), expected, AtFlags::empty())
 }
 
 pub(super) fn allocated(dir: &Path, expected: Identity) -> io::Result<u64> {
-    if Identity::of(&private(dir)?) != expected {
-        return Err(io::Error::other(
-            "RAM build directory changed before measurement",
-        ));
-    }
-    let mut seen = BTreeSet::new();
-    let mut stack = vec![dir.to_path_buf()];
-    let mut bytes = 0_u64;
-    while let Some(path) = stack.pop() {
-        let meta = path.symlink_metadata()?;
-        if meta.dev() != expected.dev {
-            return Err(io::Error::other(
-                "RAM build directory contains another filesystem",
-            ));
-        }
-        if !seen.insert(meta.ino()) {
-            continue;
-        }
-        bytes = super::sum(bytes, meta.blocks().saturating_mul(512))?;
-        if meta.is_dir() {
-            for child in path.read_dir()? {
-                stack.push(child?.path());
-            }
-        }
-    }
-    Ok(bytes)
+    let path = dir
+        .parent()
+        .filter(|_| dir.file_name() == Some(OsStr::new(PAYLOAD)))
+        .ok_or_else(|| io::Error::other("the RAM target has no bucket"))?;
+    let bucket = tree::Bucket::open(path)?;
+    tree::Target::open(&bucket, expected)?.allocated()
 }

@@ -2,6 +2,7 @@
 
 mod disk;
 pub mod prune;
+mod tree;
 
 use crate::Lease;
 use crate::model::{Registration, now_ms};
@@ -383,12 +384,21 @@ fn writer_retired(store: &Store, entry: &Entry) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_tmpfs() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/dev/shm")
+        .expect("private tmpfs")
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn unconfigured_or_overbooked_caches_do_not_displace_pinned_targets() {
-        let temp = tempfile::tempdir_in("/dev/shm").expect("private tmpfs");
+        let temp = fixture_tmpfs();
         let store = Store::at(&temp.path().join("queue")).expect("store");
         let a = temp.path().join("a");
         let b = temp.path().join("b");
@@ -413,8 +423,49 @@ mod tests {
     }
 
     #[test]
+    fn eviction_and_prune_refuse_a_nested_mount_before_removing_artifacts() {
+        let temp = fixture_tmpfs();
+        let store = Store::at(&temp.path().join("queue")).expect("queue");
+        let cache = claim(&store, 1 << 20, 1 << 19, temp.path(), None).expect("cache");
+        let payload = cache.dir.clone();
+        let bucket = payload.parent().expect("bucket");
+        let profile = payload.join("namespace/debug");
+        let previous = profile.join("incremental/sample/s-a-1-c");
+        let latest = profile.join("incremental/sample/s-b-2-d");
+        let mount = latest.join("mounted");
+        for dir in [&previous, &latest, &mount] {
+            fs::create_dir_all(dir).expect("build directory");
+            fs::write(dir.join("dep-graph.bin"), [1; 4096]).expect("artifact");
+            fs::write(dir.join("work-products.bin"), []).expect("work products");
+        }
+        let sessions = previous.parent().expect("sessions");
+        fs::write(sessions.join("s-a-1.lock"), []).expect("previous lock");
+        fs::write(sessions.join("s-b-2.lock"), []).expect("current lock");
+        drop(cache);
+        let boot = crate::store::boot_id().expect("boot");
+        let entry = disk::entry(bucket, boot).expect("owned cache");
+        // Simulate the kernel's same-device bind-mount rejection without making a mount.
+        tree::with_mount_boundary(Path::new("mounted"), || {
+            let pin = disk::pin(bucket).expect("pin");
+            let error = disk::evict(bucket, &entry, pin).expect_err("refuse mounted target");
+            assert_eq!(
+                error.raw_os_error(),
+                Some(rustix::io::Errno::XDEV.raw_os_error())
+            );
+            let result = prune::run(Some(&store)).expect("report the kept cache");
+            assert_eq!(result.removed_sessions, 0);
+            assert_eq!(result.kept.len(), 1);
+        });
+        assert!(previous.join("dep-graph.bin").is_file());
+        assert!(mount.join("dep-graph.bin").is_file());
+        let result = prune::run(Some(&store)).expect("prune when the boundary is gone");
+        assert_eq!(result.removed_sessions, 1);
+        assert!(!previous.exists());
+    }
+
+    #[test]
     fn a_replaced_payload_or_a_bad_boot_claim_is_never_evicted() {
-        let temp = tempfile::tempdir_in("/dev/shm").expect("private tmpfs");
+        let temp = fixture_tmpfs();
         let store = Store::at(&temp.path().join("queue")).expect("store");
         let cache = claim(&store, 16384, 4096, temp.path(), None).expect("cache");
         let payload = cache.dir.clone();

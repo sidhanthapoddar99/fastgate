@@ -1,6 +1,6 @@
 //! Reclaim retired artifacts while holding the same cache pin as their writers.
 
-use super::{Entry, Identity, Store, disk, sum};
+use super::{Identity, Store, disk, sum, tree};
 use rustix::fs::{self as rx, OFlags};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
@@ -84,40 +84,39 @@ pub fn run(store: Option<&Store>) -> io::Result<Report> {
 }
 
 fn prune_one(store: &Store, bucket: &Path, boot: &str, report: &mut Report) -> io::Result<()> {
-    let entry = disk::entry(bucket, boot)?;
-    let _pin = disk::pin(bucket).map_err(|error| {
+    let pin = disk::pin(bucket).map_err(|error| {
         if error.kind() == io::ErrorKind::WouldBlock {
             io::Error::other("the cache is still pinned by its writer")
         } else {
             error
         }
     })?;
+    let pinned = tree::Bucket::open(bucket)?;
+    disk::verify_pin(&pinned, &pin)?;
+    let entry = disk::entry_at(&pinned, bucket, boot)?;
     if !super::writer_retired(store, &entry) {
         return Err(io::Error::other(
             "the cache writer has not proved retirement",
         ));
     }
     let payload = bucket.join(disk::PAYLOAD);
-    let before = disk::allocated(&payload, entry.payload)?;
-    let removed = prune_artifacts(bucket, &payload, &entry, report);
-    let after = disk::allocated(&payload, entry.payload)?;
+    let target = tree::Target::open(&pinned, entry.payload)?;
+    let before = target.allocated()?;
+    let removed = prune_artifacts(bucket, &payload, &target, report);
+    let after = target.allocated()?;
     report.reclaimed_bytes = sum(report.reclaimed_bytes, before.saturating_sub(after))?;
     removed
 }
 
 fn prune_artifacts(
     bucket: &Path,
-    target: &Path,
-    entry: &Entry,
+    payload: &Path,
+    target: &tree::Target,
     report: &mut Report,
 ) -> io::Result<()> {
-    let root = target.symlink_metadata()?;
-    if Identity::of(&root) != entry.payload {
-        return Err(io::Error::other("the cache target was replaced"));
-    }
-    for dir in find_incremental(target)? {
+    for dir in find_incremental(payload)? {
         for krate in dirs(&dir)? {
-            report.removed_sessions += prune_sessions(&krate)?;
+            report.removed_sessions += prune_sessions(payload, &krate, target)?;
         }
     }
     for item in read_receipt(bucket)? {
@@ -180,24 +179,18 @@ fn unit_binaries(target: &Path, unit: &Path, hash: &str) -> io::Result<Vec<Binar
     Ok(result)
 }
 
-fn remove_binary(target: &Path, item: &Binary) -> io::Result<bool> {
-    let path = verified_path(target, &item.path)?;
-    let fingerprint = verified_path(target, &item.marker)?;
-    let fingerprints = fingerprint
+fn remove_binary(target: &tree::Target, item: &Binary) -> io::Result<bool> {
+    let fingerprints = item
+        .marker
         .parent()
         .ok_or_else(|| io::Error::other("no fingerprint parent"))?;
     // A live fingerprint or an unknown entry can still make Cargo reuse this unit.
-    if !entries(fingerprints)?.is_empty() {
+    if target.has_entries(fingerprints)? {
         return Ok(false);
     }
-    match path.symlink_metadata() {
-        Ok(meta) if meta.is_file() && meta.nlink() == 1 && Identity::of(&meta) == item.identity => {
-            fs::remove_file(path)?;
-            Ok(true)
-        }
-        Ok(_) => Ok(false),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
+    match target.remove_unlinked_file(&item.path, item.identity) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        result => result,
     }
 }
 
@@ -231,7 +224,7 @@ fn units(profile: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(all)
 }
 
-fn prune_sessions(krate: &Path) -> io::Result<u64> {
+fn prune_sessions(payload: &Path, krate: &Path, target: &tree::Target) -> io::Result<u64> {
     let mut finished: Vec<_> = dirs(krate)?
         .into_iter()
         .filter_map(|path| session(&path).map(|(when, lock)| (when, path, lock)))
@@ -257,7 +250,7 @@ fn prune_sessions(krate: &Path) -> io::Result<u64> {
                 .symlink_metadata()
                 .is_ok_and(|m| m.is_dir() && Identity::of(&m) == before)
         {
-            fs::remove_dir_all(path)?;
+            target.remove_dir(&relative(payload, &path)?, before)?;
             removed += 1;
         }
     }
@@ -374,7 +367,7 @@ mod tests {
 
     #[test]
     fn prune_waits_for_retirement_and_keeps_current_and_linked_artifacts() {
-        let f = tempfile::tempdir_in("/dev/shm").expect("private tmpfs");
+        let f = crate::builds::fixture_tmpfs();
         let store = Store::at(&f.path().join("queue")).expect("queue");
         let cache = super::super::claim(&store, 1 << 20, 1 << 19, f.path(), None).expect("cache");
         let target = cache.directory();
