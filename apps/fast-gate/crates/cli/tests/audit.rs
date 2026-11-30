@@ -29,7 +29,8 @@ environment = ["PATH", "MISSING_FIXTURE_SETTING"]
     .unwrap();
 
     let (audit, out) = sample.json(&["audit", "t"]);
-    assert_eq!(out.status.code(), Some(1), "{audit:#}");
+    assert!(!out.status.success(), "{audit:#}");
+    assert_eq!(audit["audit"]["passed"], false, "{audit:#}");
     let record = &audit["audit"]["runs"][0];
     let inputs = record["inputs"]
         .as_array()
@@ -49,7 +50,7 @@ environment = ["PATH", "MISSING_FIXTURE_SETTING"]
     assert!(!String::from_utf8_lossy(&out.stdout).contains("fixture input"));
 
     let (check, out) = sample.json(&["check"]);
-    assert_eq!(out.status.code(), Some(1), "{check:#}");
+    assert!(!out.status.success(), "{check:#}");
     assert!(
         check["diagnostics"].as_array().unwrap().iter().any(|d| {
             d["code"] == "FG6014" && d["cause"].as_str().unwrap_or_default().contains("planted")
@@ -99,7 +100,7 @@ environment = []
 }
 
 #[test]
-fn a_failing_target_can_still_have_a_complete_inventory() {
+fn a_pathname_only_exec_in_a_mutable_view_keeps_the_audit_incomplete() {
     let sample = Sample::new();
     let config = format!(
         r#"{}
@@ -115,8 +116,55 @@ environment = []
     std::fs::write(sample.dir.path().join("fast-gate.toml"), config).unwrap();
 
     let (audit, out) = sample.json(&["audit", "t"]);
-    assert_eq!(out.status.code(), Some(1), "{audit:#}");
-    assert_eq!(audit["audit"]["passed"], true);
+    assert!(!out.status.success(), "{audit:#}");
+    assert_eq!(audit["audit"]["passed"], false);
+    assert!(
+        audit["audit"]["runs"][0]["unkeyable"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::from("unbound-path")),
+        "{audit:#}"
+    );
     let (check, out) = sample.json(&["check"]);
-    assert_eq!(out.status.code(), Some(0), "{check:#}");
+    assert_eq!(out.status.code(), Some(3), "{check:#}");
+}
+
+#[test]
+fn a_retargeted_symlink_does_not_supply_the_object_a_metadata_probe_saw() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    std::fs::write(root.join("before"), "").unwrap();
+    std::fs::write(root.join("after"), "").unwrap();
+    std::os::unix::fs::symlink("before", root.join("alias")).unwrap();
+    let config = format!(
+        r#"{}
+[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", "test -f alias && /usr/bin/ln -sfn after alias"]
+[target.t.audit]
+environment = []
+"#,
+        common::audit_system_roots()
+    );
+    std::fs::write(root.join("fast-gate.toml"), config).unwrap();
+
+    let (audit, _) = sample.json(&["audit", "t"]);
+    assert_eq!(
+        std::fs::read_link(root.join("alias")).unwrap(),
+        std::path::Path::new("after")
+    );
+    let record = &audit["audit"]["runs"][0];
+    let inputs = record["inputs"].as_array().expect("advisory inputs");
+    assert!(
+        inputs
+            .iter()
+            .any(|entry| entry["path"] == "alias" && entry["kind"] == "metadata")
+    );
+    assert!(!inputs.iter().any(|entry| entry["path"] == "after"));
+    assert!(
+        record["unkeyable"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::from("unbound-path"))
+    );
 }

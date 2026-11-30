@@ -142,8 +142,8 @@ impl Call<'_> {
         if let Some(path) = fd_path(fd) {
             trace.access(Access {
                 kind,
-                path,
-                resolved: None,
+                path: path.clone(),
+                resolved: Some(path),
             });
         } else if fd.contains("<TCP") || fd.contains("<UDP") || fd.contains("<UNIX") {
             trace.faults.insert(Unkeyable::Network);
@@ -220,10 +220,19 @@ impl Call<'_> {
         } else {
             Kind::Metadata
         };
+        let resolved = dir
+            .filter(|_| {
+                self.success()
+                    && self.arg(idx) == Some("\"\"")
+                    && self
+                        .arg(4)
+                        .is_some_and(|flags| flags.split('|').any(|flag| flag == "AT_EMPTY_PATH"))
+            })
+            .and_then(|fd| fd_path(self.arg(fd)?));
         trace.access(Access {
             kind,
             path,
-            resolved: None,
+            resolved,
         });
         Some(())
     }
@@ -239,15 +248,20 @@ impl Call<'_> {
             if trace.live.len() > 1 {
                 trace.incomplete();
             }
-            trace.cwd.insert(self.pid, path.clone());
+            if dir.is_some() {
+                trace.cwd.insert(self.pid, path.clone());
+            } else {
+                trace.cwd.remove(&self.pid);
+            }
             Kind::WorkingDirectory
         } else {
             Kind::Metadata
         };
+        let resolved = (self.success() && dir.is_some()).then(|| path.clone());
         trace.access(Access {
             kind,
             path,
-            resolved: None,
+            resolved,
         });
         Some(())
     }
@@ -261,7 +275,8 @@ impl Call<'_> {
             if !trace.spawned.insert(child) {
                 trace.incomplete();
             }
-            if !trace.cwd.contains_key(&child)
+            if !trace.exited.contains(&child)
+                && trace.live.insert(child)
                 && let Some(cwd) = trace.cwd.get(&self.pid)
             {
                 trace.cwd.insert(child, cwd.clone());

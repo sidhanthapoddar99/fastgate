@@ -28,9 +28,13 @@ fn children_and_resumed_syscalls_keep_each_kind() {
         })
     };
     assert!(observed(InputKind::Content, "/p/link", Some("/p/content")));
-    assert!(observed(InputKind::Content, "/p/mapped", None));
+    assert!(observed(InputKind::Content, "/p/mapped", Some("/p/mapped")));
     assert!(observed(InputKind::Metadata, "/p/missing", None));
-    assert!(observed(InputKind::DirectoryListing, "/p/a,b", None));
+    assert!(observed(
+        InputKind::DirectoryListing,
+        "/p/a,b",
+        Some("/p/a,b")
+    ));
     assert!(observed(InputKind::WorkingDirectory, "/p/nested", None));
     assert!(observed(InputKind::Executable, "/usr/bin/example", None));
 }
@@ -88,6 +92,25 @@ fn a_successful_read_requires_proven_pipe_or_file_provenance() {
             BTreeSet::from([Unkeyable::UnverifiedDescriptor])
         );
     }
+}
+
+#[test]
+fn a_spawned_child_is_live_before_its_first_syscall_line() {
+    let start = concat!(
+        "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n",
+        "1 clone(child_stack=NULL, flags=CLONE_FS|SIGCHLD) = 2\n",
+        "1 chdir(\"/p/alias\") = 0\n",
+    );
+    let end = "2 +++ exited with 0 +++\n1 +++ exited with 0 +++\n";
+    let observed = parse(&format!("{start}{end}"));
+    assert!(observed.faults.contains(&Unkeyable::IncompleteTrace));
+    let observed = parse(&format!("{start}1 stat(\"relative\", 0x0) = 0\n{end}"));
+    assert!(
+        !observed
+            .accesses
+            .iter()
+            .any(|entry| entry.path.ends_with("relative"))
+    );
 }
 
 #[test]

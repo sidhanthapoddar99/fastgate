@@ -12,7 +12,7 @@ pub use record::{Recorder, Trace};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf};
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunIdentity {
@@ -51,6 +51,7 @@ pub struct Input {
 pub enum Unkeyable {
     TracerUnavailable,
     IncompleteTrace,
+    UnboundPath,
     UnsupportedOperation(String),
     UnknownRoot(PathBuf),
     ForbiddenPath,

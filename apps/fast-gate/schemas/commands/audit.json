@@ -13,7 +13,7 @@
       "type": "object",
       "required": ["version", "commit", "rules", "recorded_at", "passed", "runs"],
       "properties": {
-        "version": { "const": 1 },
+        "version": { "const": 2 },
         "commit": { "type": "string" },
         "rules": { "type": "string" },
         "recorded_at": { "type": "integer", "minimum": 0 },

@@ -3,7 +3,6 @@
 use crate::{Evidence, Input, InputKind, InputSource, Unkeyable, executable, trace::Access};
 use std::{
     collections::BTreeMap,
-    fs,
     path::{Component, Path, PathBuf},
 };
 
@@ -38,23 +37,16 @@ impl Policy {
     }
 
     fn record_access(&self, evidence: &mut Evidence, access: Access, depth: u32) {
-        let mut hops = Vec::new();
-        let path = match resolve(&access.path, true, &mut hops) {
-            Ok(path) => path,
-            Err(reason) => {
-                evidence.unkeyable.insert(reason);
-                return;
-            }
+        let Some(path) = access.resolved else {
+            evidence.unkeyable.insert(Unkeyable::UnboundPath);
+            self.add(evidence, access.path, access.kind);
+            return;
         };
-        for hop in hops {
-            self.add(evidence, hop, InputKind::Metadata);
-        }
-        if let Some(resolved) = access.resolved {
-            let direct = resolve(&resolved, false, &mut Vec::new());
-            if direct.as_ref() != Ok(&path) {
-                evidence.unkeyable.insert(Unkeyable::IncompleteTrace);
-            }
-            self.add(evidence, resolved, access.kind);
+        if access.path != path {
+            // The descriptor shows the object path at the syscall. The original spelling
+            // can suggest a link input, but does not identify the links it traversed.
+            evidence.unkeyable.insert(Unkeyable::UnboundPath);
+            self.add(evidence, access.path, InputKind::Metadata);
         }
         if access.kind == InputKind::Executable {
             if path.file_name().is_some_and(|name| name == "docker") {
@@ -90,6 +82,10 @@ impl Policy {
     fn add(&self, evidence: &mut Evidence, path: PathBuf, kind: InputKind) {
         if forbidden(&path) {
             evidence.unkeyable.insert(Unkeyable::ForbiddenPath);
+            return;
+        }
+        if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+            evidence.unkeyable.insert(Unkeyable::UnboundPath);
             return;
         }
         if self.git_dirs.iter().any(|dir| path.starts_with(dir)) {
@@ -162,56 +158,4 @@ fn key_path(path: &Path) -> PathBuf {
     } else {
         path.to_owned()
     }
-}
-
-fn resolve(path: &Path, follow_last: bool, hops: &mut Vec<PathBuf>) -> Result<PathBuf, Unkeyable> {
-    if !path.is_absolute() {
-        return Err(Unkeyable::IncompleteTrace);
-    }
-    let mut rest = path.to_owned();
-    for _ in 0..=40 {
-        match walk(&rest, follow_last, hops)? {
-            Walk::Done(path) => return Ok(path),
-            Walk::Link(path) => rest = path,
-        }
-    }
-    Err(Unkeyable::IncompleteTrace)
-}
-
-enum Walk {
-    Done(PathBuf),
-    Link(PathBuf),
-}
-
-fn walk(path: &Path, follow_last: bool, hops: &mut Vec<PathBuf>) -> Result<Walk, Unkeyable> {
-    let mut walked = PathBuf::from("/");
-    let mut parts = path.components().peekable();
-    while let Some(part) = parts.next() {
-        match part {
-            Component::Normal(name) => walked.push(name),
-            Component::ParentDir => {
-                walked.pop();
-                continue;
-            }
-            _ => continue,
-        }
-        if forbidden(&walked) {
-            return Err(Unkeyable::ForbiddenPath);
-        }
-        if parts.peek().is_none() && !follow_last {
-            continue;
-        }
-        match fs::read_link(&walked) {
-            Ok(link) => {
-                hops.push(walked.clone());
-                walked.pop();
-                return Ok(Walk::Link(
-                    walked.join(link).join(parts.collect::<PathBuf>()),
-                ));
-            }
-            Err(e) if matches!(e.raw_os_error(), Some(2 | 20 | 22)) => {}
-            Err(_) => return Err(Unkeyable::IncompleteTrace),
-        }
-    }
-    Ok(Walk::Done(walked))
 }

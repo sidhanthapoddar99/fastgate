@@ -126,16 +126,24 @@ fn undeclared(target: &str, path: &str, fix: &str) -> Diagnostic {
     .note(fix)
 }
 
-pub(super) fn unkeyable(target: &str, reasons: &BTreeSet<Unkeyable>) -> Vec<Diagnostic> {
+pub(super) fn unkeyable(
+    target: &str,
+    reasons: &BTreeSet<Unkeyable>,
+    strict: bool,
+) -> Vec<Diagnostic> {
     reasons
         .iter()
         .filter(|reason| **reason != Unkeyable::InheritedEnvironment)
         .map(|reason| {
-            Diagnostic::error(
+            let mut diagnostic = Diagnostic::error(
                 &code::AUDIT_INCOMPLETE,
                 format!("target `{target}` has incomplete input evidence ({reason:?})"),
             )
-            .next(format!("fast-gate audit {target}"))
+            .next(format!("fast-gate audit {target}"));
+            if !strict && *reason == Unkeyable::UnboundPath {
+                diagnostic.severity = fast_gate_diag::Severity::Warning;
+            }
+            diagnostic
         })
         .collect()
 }

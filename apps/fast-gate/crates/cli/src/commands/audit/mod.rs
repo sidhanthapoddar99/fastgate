@@ -148,7 +148,8 @@ fn findings(
         let lane = &evidence.identity().lane;
         let name = if lane == "whole" { &target.name } else { lane };
         inputs.extend(inventory.issues(loaded, name, evidence.inputs()));
-        incomplete.extend(coverage::unkeyable(name, evidence.unkeyable()));
+        let strict = loaded.project.target[&target.name].value.audit.strict;
+        incomplete.extend(coverage::unkeyable(name, evidence.unkeyable(), strict));
     }
     (inputs, incomplete)
 }
@@ -198,7 +199,7 @@ fn check_target(
             continue;
         }
         findings.extend(inventory.issues(loaded, target, &run.inputs));
-        findings.extend(coverage::unkeyable(target, &run.unkeyable));
+        findings.extend(coverage::unkeyable(target, &run.unkeyable, strict));
     }
     if !audit.passed && findings.is_empty() {
         findings.push(need_audit(name, "the recorded inventory did not pass"));
