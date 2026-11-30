@@ -7,6 +7,7 @@ mod reclaim;
 mod tree;
 
 pub(crate) use reclaim::idle_for_admission;
+pub(crate) use tree::clear as clear_owned_output;
 
 use crate::Lease;
 use crate::model::{Registration, now_ms};

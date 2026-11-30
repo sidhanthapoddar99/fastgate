@@ -318,6 +318,7 @@ struct Attached {
 pub(super) struct Resources {
     pub(super) temp: Option<TempRun>,
     pub(super) units: Option<[HeldUnit; 2]>,
+    pub(super) output: Option<crate::store::OutputWatch>,
     scope_owner: crate::scope::SliceOwnership,
 }
 
@@ -365,7 +366,22 @@ impl Call {
             return Ok(None);
         };
         let owner = self.prepare_owned(store)?;
+        let mut output = if self.tree == Tree::Child {
+            None
+        } else {
+            store
+                .watch_output(&self.registration)
+                .map_err(|fault| fault.cause)?
+        };
         a.release().map_err(|e| e.to_string())?;
+        if self.tree != Tree::Child {
+            store
+                .verify_output_inputs(&self.registration)
+                .map_err(|error| error.cause)?;
+        }
+        if let Some(watcher) = &mut output {
+            watcher.sample()?;
+        }
         let temp = match (owner, temp_root) {
             (None, None) => None,
             (Some((owner, budget)), Some(root)) => Some(
@@ -387,6 +403,7 @@ impl Call {
         Ok(Some(Resources {
             temp,
             units,
+            output,
             scope_owner,
         }))
     }

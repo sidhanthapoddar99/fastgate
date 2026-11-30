@@ -509,3 +509,5 @@ fn percentages_use_the_effective_budget_after_a_live_reserve_tightens_it() {
         }
     );
 }
+
+mod outputs;

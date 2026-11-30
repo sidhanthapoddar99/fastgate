@@ -199,6 +199,7 @@ impl Store {
         drop(stamp);
         if let Some(ledger) = self.jobs() {
             ledger.recover_closed();
+            ledger.recover_outputs(None);
         }
     }
 

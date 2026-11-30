@@ -91,6 +91,10 @@ impl SourceTree {
         Ok(tree)
     }
 
+    pub(super) fn retained_bytes(&self) -> u64 {
+        self.retained
+    }
+
     pub fn node(&self, id: u64) -> Option<&Node> {
         self.nodes.get(&id)
     }

@@ -1,0 +1,124 @@
+//! The identity and limits of a graph's shared output generation.
+
+use crate::model::{Registration, RunId};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::num::NonZeroU64;
+use std::path::PathBuf;
+
+/// A logical generation name. Use of this name still requires the queue's published proof.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenerationId {
+    invocation: Registration,
+    producer: RunId,
+}
+
+impl GenerationId {
+    pub fn planned(invocation: Registration, producer: RunId) -> Self {
+        Self {
+            invocation,
+            producer,
+        }
+    }
+
+    pub fn invocation(&self) -> &Registration {
+        &self.invocation
+    }
+
+    pub fn producer(&self) -> &RunId {
+        &self.producer
+    }
+}
+
+/// The measured allowance and backing for the produced bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum OutputCap {
+    Ram { bytes: NonZeroU64 },
+    Disk { bytes: NonZeroU64, backing: PathBuf },
+}
+
+/// All readers are declared at graph freeze, including ones still blocked by dependencies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputManifest {
+    pub producer: RunId,
+    pub consumers: BTreeSet<RunId>,
+    pub logical_root: PathBuf,
+    pub cap: OutputCap,
+    pub reader: ReaderRoom,
+    pub provider_ram: u64,
+}
+
+impl OutputCap {
+    pub(crate) fn bytes(&self) -> u64 {
+        match self {
+            Self::Ram { bytes } | Self::Disk { bytes, .. } => bytes.get(),
+        }
+    }
+}
+
+/// The least working grant reserved for a reader while the generation remains charged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReaderRoom {
+    pub threads: std::num::NonZeroU32,
+    pub memory: NonZeroU64,
+}
+
+/// The generation ownership the coordinator bound into its exact worker input.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct JobOutputs<'a> {
+    pub produces: Option<&'a GenerationId>,
+    pub reads: &'a [GenerationId],
+}
+
+/// Which access to a generation the enclosing job must prove.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputRole {
+    Producer,
+    Reader,
+}
+
+/// Role-specific evidence for the running job's view.
+#[derive(Debug)]
+pub enum OutputView {
+    Producer {
+        generation: GenerationId,
+        root: PathBuf,
+    },
+    Reader {
+        generation: GenerationId,
+        root: PathBuf,
+        digest: [u8; 32],
+    },
+}
+
+impl OutputView {
+    pub fn root(&self) -> &std::path::Path {
+        match self {
+            Self::Producer { root, .. } | Self::Reader { root, .. } => root,
+        }
+    }
+}
+
+impl crate::Lease {
+    /// The supplied generation is a lookup key. The enclosing lease proves the actual job.
+    pub fn verify_output_view(
+        &self,
+        generation: &GenerationId,
+        role: OutputRole,
+    ) -> fast_gate_diag::Result<OutputView> {
+        if !self.is_inherited() {
+            use fast_gate_diag::{Diagnostic, codes::queue as code};
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "a shared output view requires a verified enclosing job",
+            )
+            .into());
+        }
+        self.store
+            .verify_output_view(&self.record().ticket.registration(), generation, role)
+    }
+}

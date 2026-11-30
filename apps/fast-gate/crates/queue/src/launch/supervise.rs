@@ -180,6 +180,12 @@ impl Supervisor<'_> {
                 return Ok(Some(Signal::KILL));
             }
         }
+        if let Some(output) = &mut self.resources.output
+            && let Err(why) = output.sample()
+        {
+            self.note(&format!("retired {why}"));
+            return Ok(Some(Signal::KILL));
+        }
         if self.asked.load(Ordering::Relaxed)
             || self
                 .store
@@ -236,6 +242,11 @@ impl Supervisor<'_> {
                     "private RAM temporary space could not be cleaned: {e}"
                 )),
             }
+        }
+        if let Some(output) = self.resources.output.take()
+            && let Err(why) = output.finish(self.store, &self.call.registration)
+        {
+            self.note(&format!("retired {why}"));
         }
         if let Some(units) = self.resources.units.take() {
             for unit in units {

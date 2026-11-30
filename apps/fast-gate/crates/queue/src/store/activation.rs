@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 mod fence;
-mod identity;
+pub(super) mod identity;
 use fence::Fence;
 use identity::{Live, Stable};
 
@@ -79,6 +79,21 @@ impl JobLedger {
             pinned: self.live.job_pins.clone(),
             kept_pin: self.legacy.kept_pin,
         })
+    }
+
+    pub(super) fn outputs_enabled(&self) -> bool {
+        matches!(&self.active, Activation::Outputs(_))
+    }
+
+    pub(super) fn require_outputs(&self, producer: &crate::model::RunId) -> Result<()> {
+        if self.outputs_enabled() {
+            Ok(())
+        } else {
+            Err(super::job_record::refused(
+                producer,
+                "the output ledger is not active",
+            ))
+        }
     }
 
     /// Drain the old planner before enabling durable output accounting.
