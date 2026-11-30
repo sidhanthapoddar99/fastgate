@@ -53,7 +53,9 @@ mod unrelated {
     #[test]
     fn b_selected_peer() {
         std::fs::write("peer-started", "").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        if std::env::var_os("FIXTURE_WAIT_FOR_PEER").is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
         std::fs::write("peer-finished", "").unwrap();
     }
 

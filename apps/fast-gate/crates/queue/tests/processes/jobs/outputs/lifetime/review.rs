@@ -111,7 +111,7 @@ fn an_expired_generation_frees_its_room_even_if_the_coordinator_is_live() {
 fn an_unpublished_output_is_removed_when_its_reader_cannot_start() {
     let _one = serial();
     let dir = disk_fixture();
-    let f = Shared::with_deadline(dir.path(), Instant::now() + Duration::from_secs(4));
+    let f = Shared::with_deadline(dir.path(), Instant::now() + Duration::from_secs(2));
     let producer = grant(f.submit(
         f.generation.producer(),
         1 << 30,

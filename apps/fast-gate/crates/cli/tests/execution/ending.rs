@@ -11,6 +11,8 @@ use serde_json::Value;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+const SHORT_RETIREMENT: (&str, &str) = ("FG_TEST_SHORT_RETIREMENT", "1");
+
 /// The guard settings to try on this machine.
 fn guards() -> Vec<&'static str> {
     if common::guard_off() {
@@ -22,16 +24,18 @@ fn guards() -> Vec<&'static str> {
 
 /// Runs one command target whose shell script is `script`, and returns its document, exit code and
 /// time.
-fn run(s: &Sample, script: &str, guard: &str) -> (Value, i32, Duration) {
+fn run(s: &Sample, script: &str, guard: &str, settings: &[(&str, &str)]) -> (Value, i32, Duration) {
     let path = s.dir.path().join("end.toml");
+    let script = serde_json::to_string(script).expect("quote the fixture command");
     let text = format!(
-        "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{}\"]\nbudget = \"1m\"\n",
-        script.replace('\\', "\\\\").replace('"', "\\\"")
+        "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {script}]\nbudget = \"1m\"\n"
     );
     std::fs::write(&path, text).expect("write");
+    let mut env = vec![("FASTGATE_GUARD", guard)];
+    env.extend_from_slice(settings);
     let (out, took) = s.timed_run(
         &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
-        &[("FASTGATE_GUARD", guard)],
+        &env,
     );
     let doc = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     (doc, code(&out), took)
@@ -50,7 +54,7 @@ fn output_that_is_not_utf8_is_shown_and_never_cuts_the_child_off() {
     let s = Sample::new();
     for guard in guards() {
         let script = "printf 'ok\\n\\377\\376 bad\\n'; i=0; while [ $i -lt 2000 ]; do echo after; i=$((i+1)); done";
-        let (doc, exit, _) = run(&s, script, guard);
+        let (doc, exit, _) = run(&s, script, guard, &[]);
         assert_eq!(exit, 0, "guard {guard}: {doc}");
         let log = std::fs::read_to_string(doc["targets"][0]["log"].as_str().expect("a log"))
             .expect("the log");
@@ -72,7 +76,7 @@ fn a_process_left_running_after_the_command_is_killed_and_never_green() {
             "sleep 300 </dev/null >/dev/null 2>&1 & echo $! > {}; echo done",
             pid_file.display()
         );
-        let (doc, exit, took) = run(&s, &script, guard);
+        let (doc, exit, took) = run(&s, &script, guard, &[SHORT_RETIREMENT]);
         assert_eq!(exit, 3, "guard {guard}: {doc}");
         assert!(doc.to_string().contains("FG6027"), "guard {guard}: {doc}");
         assert!(
@@ -89,14 +93,16 @@ fn a_process_left_running_after_the_command_is_killed_and_never_green() {
 #[test]
 fn a_process_holding_the_output_open_is_killed_after_the_grace() {
     let s = Sample::new();
-    for guard in guards() {
+    for (arm, guard) in guards().into_iter().enumerate() {
         let pid_file = s.dir.path().join(format!("held-{guard}"));
         // The background process keeps stderr, the pipe fast-gate reads, open.
         let script = format!(
             "sleep 300 </dev/null >/dev/null & echo $! > {}; echo done",
             pid_file.display()
         );
-        let (doc, exit, took) = run(&s, &script, guard);
+        // Keep a real production-grace run even on hosts without a user manager.
+        let settings: &[(&str, &str)] = if arm == 0 { &[] } else { &[SHORT_RETIREMENT] };
+        let (doc, exit, took) = run(&s, &script, guard, settings);
         assert_eq!(exit, 3, "guard {guard}: {doc}");
         assert!(
             took < Duration::from_secs(40),
@@ -161,7 +167,7 @@ fn a_wrappers_own_scope_in_the_targets_slice_has_swap_off() {
     let s = Sample::new();
     // The scope's grandparent is the run's slice, which holds the limit for everything below it.
     let script = "systemd-run --user --scope --quiet --collect --slice=$FASTGATE_SLICE -- sh -c 'p=$(cut -d: -f3 /proc/self/cgroup); test \"$(cat /sys/fs/cgroup$(dirname $(dirname $p))/memory.swap.max)\" = 0'";
-    let (doc, exit, _) = run(&s, script, "required");
+    let (doc, exit, _) = run(&s, script, "required", &[]);
     assert_eq!(exit, 0, "{doc}");
 }
 
@@ -170,8 +176,17 @@ fn a_wrappers_own_scope_in_the_targets_slice_has_swap_off() {
 /// its ID to `pid_file`.
 fn joins_fast_gates_group(pid_file: &std::path::Path) -> String {
     format!(
-        "pg=$(ps -o pgid= -p $PPID | tr -d ' '); /usr/bin/perl -e 'setpgrp(0, $ARGV[0]) or die qq(setpgrp: $!); exec qq(sleep), 300' \"$pg\" </dev/null >/dev/null 2>&1 & echo $! > {}; echo done",
-        pid_file.display()
+        r#"pg=$(ps -o pgid= -p $PPID | tr -d ' ')
+/usr/bin/perl -e '
+    setpgrp(0, $ARGV[0]) or die qq(setpgrp: $!);
+    open(my $ready, ">", $ARGV[1]) or die qq(ready: $!);
+    print $ready $$;
+    close($ready) or die qq(close ready: $!);
+    exec qq(sleep), 300;
+' "$pg" {pid_file} </dev/null >/dev/null 2>&1 &
+while [ ! -s {pid_file} ]; do sleep 0.02; done
+echo done"#,
+        pid_file = pid_file.display()
     )
 }
 
@@ -180,15 +195,14 @@ fn a_leftover_in_fast_gates_own_group_is_never_clean_for_a_target_or_a_step() {
     let s = Sample::new();
     for which in ["target", "step"] {
         let pid_file = s.dir.path().join(format!("joined-{which}"));
-        let script = joins_fast_gates_group(&pid_file)
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"");
+        let script =
+            serde_json::to_string(&joins_fast_gates_group(&pid_file)).expect("quote the command");
         let text = match which {
             "target" => format!(
-                "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"1m\"\n"
+                "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {script}]\nbudget = \"1m\"\n"
             ),
             _ => format!(
-                "[step.s]\ncommand = [\"sh\", \"-c\", \"{script}\"]\n\n\
+                "[step.s]\ncommand = [\"sh\", \"-c\", {script}]\n\n\
                  [target.e]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"s\"]\n"
             ),
         };
@@ -196,7 +210,7 @@ fn a_leftover_in_fast_gates_own_group_is_never_clean_for_a_target_or_a_step() {
         std::fs::write(&path, text).expect("write");
         let out = s.run_env(
             &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
-            &[("FASTGATE_GUARD", "off")],
+            &[("FASTGATE_GUARD", "off"), SHORT_RETIREMENT],
         );
         let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
         let pid = read_pid(&pid_file);
@@ -316,11 +330,19 @@ fn a_leftover_whose_first_thread_ended_while_another_works_is_still_found() {
     .expect("write");
     // Its leader shows as ended in its own stat while its second thread still runs.
     let script = format!(
-        "/usr/bin/python3 {} </dev/null >/dev/null 2>&1 & while [ ! -s {} ]; do sleep 0.05; done; sleep 0.2; echo done",
-        work.display(),
-        pid_file.display()
+        r#"/usr/bin/python3 {work} </dev/null >/dev/null 2>&1 &
+while [ ! -s {pid_file} ]; do sleep 0.02; done
+pid=$(cat {pid_file})
+while ! grep -q ') Z ' /proc/$pid/task/$pid/stat; do sleep 0.02; done
+[ "$(ls /proc/$pid/task | wc -l)" -gt 1 ] || exit 7
+echo leader-ended-with-live-thread"#,
+        work = work.display(),
+        pid_file = pid_file.display(),
     );
-    let (doc, exit, _) = run(&s, &script, "off");
+    let (doc, exit, _) = run(&s, &script, "off", &[SHORT_RETIREMENT]);
+    let log = std::fs::read_to_string(doc["targets"][0]["log"].as_str().expect("target log"))
+        .expect("read target log");
+    assert!(log.contains("leader-ended-with-live-thread"), "{log}");
     let pid = read_pid(&pid_file);
     let threads_left = std::fs::read_dir(format!("/proc/{pid}/task")).map_or(0, |t| t.count());
     if threads_left > 0 {
@@ -376,8 +398,11 @@ fn git_that_reads_the_commit_never_runs_beside_a_target_with_the_guard_off() {
     )
     .expect("UTF-8");
     let stand_in = bin.join("git");
+    let entered = bin.join("commit-probe-entered");
+    // The probe must outlive tree retirement if the target and Git run together.
+    // Three seconds leaves 2.5 s beyond the fixture grace for the target to start.
     std::fs::write(&stand_in, format!(
-            "#!/bin/sh\ncase \"$*\" in *\"rev-parse --verify --quiet HEAD\"*) sleep 12;; esac\nexec {} \"$@\"\n",
+            "#!/bin/sh\ncase \"$*\" in *\"rev-parse --verify --quiet HEAD\"*) : > \"$FIXTURE_GIT_ENTERED\"; sleep 3;; esac\nexec {} \"$@\"\n",
             real.trim()
         ))
         .expect("write");
@@ -392,8 +417,14 @@ fn git_that_reads_the_commit_never_runs_beside_a_target_with_the_guard_off() {
     .expect("write");
     let out = s.run_env(
         &["run", "--config", config.to_str().expect("UTF-8"), "--json"],
-        &[("FASTGATE_GUARD", "off"), ("PATH", &path)],
+        &[
+            ("FASTGATE_GUARD", "off"),
+            ("PATH", &path),
+            ("FIXTURE_GIT_ENTERED", entered.to_str().unwrap()),
+            SHORT_RETIREMENT,
+        ],
     );
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    assert!(entered.is_file(), "the commit probe must run: {doc}");
     assert_eq!(code(&out), 0, "fast-gate's own git is no leftover: {doc}");
 }
