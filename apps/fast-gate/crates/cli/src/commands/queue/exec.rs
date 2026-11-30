@@ -100,9 +100,18 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     };
     let (target, class, priority) = (request.target.clone(), request.class, request.priority);
     let run = request.run.clone();
-    let mut lease = queue.admit(request, wait, &mut |verdict| {
-        ctx.admission.observe(&run, &target, verdict);
-    })?;
+    let mut lease = queue
+        .admit(request, wait, &mut |verdict| {
+            ctx.admission.observe(&run, &target, verdict);
+        })
+        .map_err(|mut diagnostic| {
+            if diagnostic.code.id == code::NEVER_FITS.id {
+                diagnostic
+                    .notes
+                    .push("Reduce `--memory` or the requested minimum `--threads` to fit.".into());
+            }
+            diagnostic
+        })?;
     let argv: Vec<OsString> = m
         .get_many::<OsString>("command")
         .into_iter()

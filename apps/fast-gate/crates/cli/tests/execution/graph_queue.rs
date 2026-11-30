@@ -1030,8 +1030,10 @@ command = ["touch", "read"]
 "#,
     )
     .unwrap();
-    let (proof, code) = stage_command(
-        &sample,
+    let (proof, code) = run_stage(
+        sample
+            .command()
+            .env(common::LIGHT_JOBS.0, common::LIGHT_JOBS.1),
         disk.path(),
         &["audit", "bundle", "--prepare"],
         false,
@@ -1072,6 +1074,7 @@ fn stage_under_flock(sample: &common::Sample, queue: &Path) -> (serde_json::Valu
         .current_dir(sample.dir.path())
         .arg(sample.home.path().join("held-prepare.lock"))
         .arg(cli.get_program());
+    command.env(common::LIGHT_JOBS.0, common::LIGHT_JOBS.1);
     run_stage(&mut command, queue, &["run", "bundle"], false)
 }
 
