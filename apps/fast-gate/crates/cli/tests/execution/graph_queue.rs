@@ -671,7 +671,7 @@ printf "reader-b finished\n"
     // than three copies of the payload, so it cannot also fund the provider.
     for _ in 0..2 {
         let (doc, code) = stage_command(&sample, queue_disk.path(), &["run", "bundle"], false);
-        assert_eq!(code, 0, "{doc}");
+        assert_eq!(code, 0, "{doc}\n{}", reader_logs(&doc));
         assert_eq!(doc["cases"]["passed"], 2, "{doc}");
         assert_eq!(doc["steps"][0]["name"], "prepare", "{doc}");
         assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
@@ -1556,6 +1556,110 @@ printf 'reader-query-directory %s\n' "$FASTGATE_READER_VIEW_SOCKET_DIR"
         assert_eq!(denied.kind(), std::io::ErrorKind::NotFound);
         std::fs::write(sample.dir.path().join("other-generation"), generation).unwrap();
     }
+}
+
+#[test]
+#[ignore = "requires bubblewrap, unprivileged FUSE and a systemd guard"]
+fn sandboxed_readers_have_distinct_charged_tmp_directories() {
+    let sample = common::Sample::new();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let fixed = tempfile::NamedTempFile::new_in("/tmp").unwrap();
+    std::fs::write(fixed.path(), "host witness").unwrap();
+    single_prepare(&sample, "");
+    let config = sample.dir.path().join("fast-gate.toml");
+    let mut source = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace("parts = [\"reader\"]", "parts = [\"reader\", \"peer\"]");
+    source.truncate(source.find("[target.reader]").unwrap());
+    for reader in ["reader", "peer"] {
+        use std::fmt::Write;
+        let script = format!(
+            r#"
+test "$TMPDIR" = /tmp
+test ! -e '{path}'
+printf '%s' '{reader}' > '{path}'
+dd if=/dev/zero of=/tmp/charged bs=1M count=4 status=none
+sleep .15
+test "$(cat '{path}')" = '{reader}'
+printf 'private-tmp %s\n' "$(stat -c %d:%i /tmp)"
+"#,
+            path = fixed.path().display()
+        );
+        let command = serde_json::json!(["sh", "-ec", script]);
+        writeln!(
+            source,
+            "[target.{reader}]\nrunner = 'command'\nselection = 'opt-in'\nneeds = ['prepare']\ncommand = {command}"
+        ).unwrap();
+    }
+    std::fs::write(config, source).unwrap();
+    let (proof, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "bundle", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 0, "{proof}");
+    let (doc, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    let mut identities = Vec::new();
+    for part in doc["targets"][0]["parts"].as_array().unwrap() {
+        let log = std::fs::read_to_string(part["log"].as_str().unwrap()).unwrap();
+        let identity = log
+            .lines()
+            .find_map(|line| line.strip_prefix("private-tmp "))
+            .unwrap();
+        identities.push(identity.to_owned());
+    }
+    assert_ne!(identities[0], identities[1]);
+    let peaks = recorded_reader_tmp_peaks(&sample);
+    assert_eq!(peaks.len(), 2, "{peaks:?}");
+    assert!(peaks.into_iter().all(|bytes| bytes >= 4 * MIB));
+    assert_eq!(
+        std::fs::read_to_string(fixed.path()).unwrap(),
+        "host witness"
+    );
+}
+
+fn reader_logs(report: &serde_json::Value) -> String {
+    report["targets"][0]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part["log"].as_str())
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn recorded_reader_tmp_peaks(sample: &common::Sample) -> Vec<u64> {
+    let queue = sample.home.path().join("fastgate/queue");
+    std::fs::read_dir(queue)
+        .unwrap()
+        .flatten()
+        .flat_map(|version| {
+            std::fs::read_dir(version.path().join("peaks"))
+                .into_iter()
+                .flatten()
+                .flatten()
+        })
+        .flat_map(|project| {
+            std::fs::read_dir(project.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+        })
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("run_published-part_bundle_") && name.ends_with(".json")
+        })
+        .map(|entry| {
+            let record: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(entry.path()).unwrap()).unwrap();
+            record["runs"][0]["temp_peaks"]["tmpdir"].as_u64().unwrap()
+        })
+        .collect()
 }
 
 pub(super) fn await_prepare_log(

@@ -49,10 +49,11 @@ impl Assignment {
                 "the output job registration cannot be serialised",
             )
         })?;
+        let binding = QueryBinding::new(registration, lookup.clone(), view.root().to_owned());
         Ok(Entered {
             assignment: self,
             view,
-            binding: QueryBinding::new(registration, lookup.clone()),
+            binding,
             lookup,
         })
     }

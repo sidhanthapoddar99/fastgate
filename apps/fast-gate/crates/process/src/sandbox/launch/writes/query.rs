@@ -59,14 +59,20 @@ impl QueryRole {
 pub struct QueryBinding {
     registration: String,
     generation: String,
+    root: PathBuf,
 }
 
 impl QueryBinding {
-    pub fn new(registration: String, generation: String) -> Self {
+    pub fn new(registration: String, generation: String, root: PathBuf) -> Self {
         Self {
             registration,
             generation,
+            root,
         }
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        &self.root
     }
 }
 
@@ -118,6 +124,10 @@ impl Server {
 
     pub(super) fn socket(&self) -> &OwnedFd {
         &self.socket
+    }
+
+    pub(super) fn directory(&self) -> &OwnedFd {
+        &self.directory
     }
 
     pub(super) fn serve(&self, supervisor: &OwnedFd, cutoff: MonotonicDeadline) -> io::Result<()> {
@@ -185,7 +195,10 @@ impl Server {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let root = host_view(self.role, &self.assigned, io.cutoff)?;
-        if ready(supervisor, Duration::ZERO)? || !self.group.contains(creds.pid(), &task)? {
+        if Path::new(root.trim_end_matches('\n')) != self.assigned.root()
+            || ready(supervisor, Duration::ZERO)?
+            || !self.group.contains(creds.pid(), &task)?
+        {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Ok(root)
@@ -271,15 +284,21 @@ fn open_socket() -> io::Result<Option<OwnedFd>> {
     let Some(directory) = std::env::var_os(READER_LOCATION) else {
         return Ok(None);
     };
-    // The reader's Landlock profile gives no write access to the retained directory.
     let directory = super::open_dir(Path::new(&directory))?;
-    Ok(Some(fs::openat2(
+    let socket = fs::openat2(
         directory,
         QueryRole::Reader.socket_name(),
         PIN,
         Mode::empty(),
         WITHIN,
-    )?))
+    )?;
+    if !fs::fstatvfs(&socket)?
+        .f_flag
+        .contains(StatVfsMountFlags::RDONLY)
+    {
+        return Err(io::Error::other("the reader query socket is writable"));
+    }
+    Ok(Some(socket))
 }
 
 fn accepted(io: &mut Control<'_>) -> io::Result<()> {

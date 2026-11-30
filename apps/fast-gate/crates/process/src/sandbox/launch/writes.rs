@@ -16,7 +16,7 @@ use std::{
     io,
     os::{
         fd::{AsFd, OwnedFd},
-        unix::process::{CommandExt, ExitStatusExt},
+        unix::{net::UnixStream, process::ExitStatusExt},
     },
     path::{Component, Path, PathBuf},
     process::{Command, ExitCode, ExitStatus},
@@ -80,6 +80,7 @@ pub fn reader_prefix(
     cutoff: MonotonicDeadline,
     folder: (PathBuf, (u64, u64)),
     reader: &QueryBinding,
+    temporary: &Path,
 ) -> io::Result<Vec<String>> {
     let mut prefix = protected_prefix(READER, roots, env)?;
     prefix.splice(
@@ -88,6 +89,7 @@ pub fn reader_prefix(
             serde_json::to_string(&cutoff)?,
             serde_json::to_string(&folder)?,
             serde_json::to_string(reader)?,
+            serde_json::to_string(temporary)?,
         ],
     );
     Ok(prefix)
@@ -195,8 +197,10 @@ pub(super) fn enter(role: &OsStr, mut args: impl Iterator<Item = std::ffi::OsStr
         mounts::execute(&mut args)
     } else if role == READER {
         reader::launch(&mut args)
+    } else if role == DISPATCH {
+        reader::execute(&mut args)
     } else {
-        execute(&mut args, role == PREPARE)
+        execute_prepare(&mut args)
     };
     match result {
         Ok(code) => code,
@@ -207,25 +211,30 @@ pub(super) fn enter(role: &OsStr, mut args: impl Iterator<Item = std::ffi::OsStr
     }
 }
 
-fn execute(
-    args: &mut impl Iterator<Item = std::ffi::OsString>,
-    prepare: bool,
-) -> io::Result<ExitCode> {
+fn execute_prepare(args: &mut impl Iterator<Item = std::ffi::OsString>) -> io::Result<ExitCode> {
     let roots: Vec<Root> = serde_json::from_str(&take_text(args)?)?;
     let keys: Vec<String> = serde_json::from_str(&take_text(args)?)?;
-    let cutoff = if prepare {
-        Some((
-            serde_json::from_str(&take_text(args)?)?,
-            serde_json::from_str(&take_text(args)?)?,
-            serde_json::from_str::<Vec<PathBuf>>(&take_text(args)?)?,
-            serde_json::from_str::<Option<QueryBinding>>(&take_text(args)?)?,
-        ))
-    } else {
-        None
-    };
-    if roots.is_empty() || args.next().as_deref() != Some(OsStr::new("--")) {
+    let cutoff = serde_json::from_str(&take_text(args)?)?;
+    let receipt = serde_json::from_str(&take_text(args)?)?;
+    let declared: Vec<PathBuf> = serde_json::from_str(&take_text(args)?)?;
+    let producer = serde_json::from_str(&take_text(args)?)?;
+    if roots.is_empty() {
         return Err(io::Error::other(
-            "the sealed write launcher needs roots and a command",
+            "the sealed write launcher needs writable roots",
+        ));
+    }
+    let command = payload(args, &keys)?;
+    verify_launcher_io()?;
+    mounts::launch(roots, command, cutoff, receipt, &declared, producer)
+}
+
+fn payload(
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+    keys: &[String],
+) -> io::Result<Command> {
+    if args.next().as_deref() != Some(OsStr::new("--")) {
+        return Err(io::Error::other(
+            "the sealed write launcher needs a command",
         ));
     }
     let program = args
@@ -233,20 +242,20 @@ fn execute(
         .ok_or_else(|| io::Error::other("no protected command"))?;
     let mut command = Command::new(program);
     command.args(args);
-    super::environment::restore(&mut command, &keys)?;
-    verify_launcher_io()?;
-    if let Some((cutoff, receipt, declared, producer)) = cutoff {
-        return mounts::launch(roots, command, cutoff, receipt, &declared, producer);
-    }
-    enforce_writes(roots)?;
-    Err(command.exec())
+    super::environment::restore(&mut command, keys)?;
+    Ok(command)
 }
 
 fn verify_launcher_io() -> io::Result<()> {
+    verify_output_io()?;
+    verify_pipe_or_null(std::io::stdin().as_fd(), OFlags::RDONLY)
+        .map_err(|why| io::Error::other(format!("verify launcher stdin: {why}")))
+}
+
+fn verify_output_io() -> io::Result<()> {
     entry::clean_descriptors(Dir::new(std::fs::File::open("/proc/self/fd")?)?)
         .map_err(|why| io::Error::other(format!("verify launcher descriptors: {why}")))?;
     for (fd, access, name) in [
-        (std::io::stdin().as_fd(), OFlags::RDONLY, "stdin"),
         (std::io::stdout().as_fd(), OFlags::WRONLY, "stdout"),
         (std::io::stderr().as_fd(), OFlags::WRONLY, "stderr"),
     ] {
@@ -254,6 +263,18 @@ fn verify_launcher_io() -> io::Result<()> {
             .map_err(|why| io::Error::other(format!("verify launcher {name}: {why}")))?;
     }
     Ok(())
+}
+
+fn status_stream() -> io::Result<UnixStream> {
+    rustix::io::fcntl_dupfd_cloexec(std::io::stdin(), 3)
+        .map(UnixStream::from)
+        .map_err(Into::into)
+}
+
+fn use_null_input() -> io::Result<()> {
+    let input = std::fs::File::open("/dev/null")?;
+    super::super::replace_stdin(input.as_fd())?;
+    verify_pipe_or_null(std::io::stdin(), OFlags::RDONLY)
 }
 
 fn enforce_writes(roots: Vec<Root>) -> io::Result<()> {

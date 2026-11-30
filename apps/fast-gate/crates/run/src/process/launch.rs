@@ -127,9 +127,14 @@ impl Launcher {
                 declared,
                 producer.as_ref().filter(|_| scoped),
             ),
-            WriteProfile::Reader(binding) if scoped => {
-                writes::reader_prefix(&boundary.roots, env, cutoff, (path, identity), binding)
-            }
+            WriteProfile::Reader(binding) if scoped => writes::reader_prefix(
+                &boundary.roots,
+                env,
+                cutoff,
+                (path, identity),
+                binding,
+                &boundary.temporary,
+            ),
             WriteProfile::Reader(_) => Err(std::io::Error::other(
                 "the output reader requires a verified cgroup scope",
             )),

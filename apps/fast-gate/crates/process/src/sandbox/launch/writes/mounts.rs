@@ -51,19 +51,35 @@ struct Setup {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Grant {
+pub(super) struct Grant {
     path: PathBuf,
     device: u64,
     inode: u64,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Device {
+pub(super) struct Device {
     backing: Grant,
     number: u64,
 }
 
 impl Device {
+    pub(super) fn mount_all(argv: &mut Vec<OsString>) -> io::Result<(Vec<Self>, Vec<OwnedFd>)> {
+        let mut devices = Vec::new();
+        let mut pins = Vec::new();
+        for &(name, minor) in DEVICES {
+            let (device, fd) = Self::open(name, minor)?;
+            argv.extend([
+                "--dev-bind".into(),
+                device.backing.path.as_os_str().into(),
+                device.backing.path.as_os_str().into(),
+            ]);
+            devices.push(device);
+            pins.push(fd);
+        }
+        Ok((devices, pins))
+    }
+
     fn open(name: &str, minor: u32) -> io::Result<(Self, OwnedFd)> {
         let path = PathBuf::from("/dev").join(name);
         let fd = pinned(&path)?;
@@ -71,7 +87,7 @@ impl Device {
         let number = fs::makedev(1, minor);
         if stat.st_uid != 0 || !Self::matches(stat, number) {
             return Err(io::Error::other(format!(
-                "prepare device `{}` has an unexpected type, number or owner",
+                "protected device `{}` has an unexpected type, number or owner",
                 path.display()
             )));
         }
@@ -87,10 +103,20 @@ impl Device {
     fn matches(stat: Stat, number: u64) -> bool {
         FileType::from_raw_mode(stat.st_mode) == FileType::CharacterDevice && stat.st_rdev == number
     }
+
+    pub(super) fn verify(&self) -> io::Result<()> {
+        let stat = fs::fstat(pinned(&self.backing.path)?)?;
+        if !self.backing.matches(stat) || !Self::matches(stat, self.number) {
+            return Err(io::Error::other(
+                "a protected device did not bind its pinned backing",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Grant {
-    fn identity(path: PathBuf, stat: Stat) -> Self {
+    pub(super) fn identity(path: PathBuf, stat: Stat) -> Self {
         Self {
             path,
             device: stat.st_dev,
@@ -119,6 +145,20 @@ impl Grant {
 
     fn matches(&self, stat: Stat) -> bool {
         self.device == stat.st_dev && self.inode == stat.st_ino
+    }
+
+    pub(super) fn verify_read_only(&self) -> io::Result<()> {
+        let backing = pinned(&self.path)?;
+        if !self.matches(fs::fstat(&backing)?)
+            || !fs::fstatvfs(&backing)?
+                .f_flag
+                .contains(fs::StatVfsMountFlags::RDONLY)
+        {
+            return Err(io::Error::other(
+                "the reader's published output view changed",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -174,16 +214,9 @@ pub(super) fn launch(
         ]
         .map(OsString::from),
     );
-    for &(name, minor) in DEVICES {
-        let (device, fd) = Device::open(name, minor)?;
-        argv.extend([
-            "--dev-bind".into(),
-            device.backing.path.as_os_str().into(),
-            device.backing.path.as_os_str().into(),
-        ]);
-        setup.devices.push(device);
-        descriptors.push(fd);
-    }
+    let (devices, pins) = Device::mount_all(&mut argv)?;
+    setup.devices = devices;
+    descriptors.extend(pins);
     let producer = producer
         .map(|binding| query::Server::bind(&receipt.0, receipt.1, QueryRole::Producer, binding))
         .transpose()?;
@@ -359,7 +392,12 @@ fn clean_path(path: &Path) -> bool {
             .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
 }
 
-fn bind(argv: &mut Vec<OsString>, fd: &OwnedFd, path: &Path, flag: &str) -> io::Result<()> {
+pub(super) fn bind(
+    argv: &mut Vec<OsString>,
+    fd: &OwnedFd,
+    path: &Path,
+    flag: &str,
+) -> io::Result<()> {
     rxio::fcntl_setfd(fd, FdFlags::empty())?;
     argv.extend([
         flag.into(),
@@ -431,10 +469,7 @@ fn at(operation: &str, error: io::Error) -> io::Error {
 }
 
 fn authorize(setup: &Setup) -> io::Result<UnixStream> {
-    let socket = UnixStream::from(
-        rxio::fcntl_dupfd_cloexec(std::io::stdin(), 3)
-            .map_err(|e| at("retain prepare control", e.into()))?,
-    );
+    let socket = super::status_stream().map_err(|e| at("retain prepare control", e))?;
     let mut control = Control {
         stream: &socket,
         cutoff: setup.cutoff,
@@ -452,11 +487,7 @@ fn authorize(setup: &Setup) -> io::Result<UnixStream> {
         .write_all(&[CHECK])
         .map_err(|e| at("return mount check", e))?;
     expect(&mut control, EXECUTE).map_err(|e| at("wait for prepare authorization", e))?;
-    let input = File::open("/dev/null").map_err(|e| at("open prepare stdin", e))?;
-    super::super::super::replace_stdin(input.as_fd())
-        .map_err(|e| at("replace prepare stdin", e))?;
-    verify_pipe_or_null(std::io::stdin(), OFlags::RDONLY)
-        .map_err(|e| at("verify prepare stdin", e))?;
+    super::use_null_input().map_err(|e| at("verify prepare stdin", e))?;
     Ok(socket)
 }
 
@@ -511,12 +542,7 @@ impl Setup {
             }
         }
         for device in &self.devices {
-            let stat = fs::fstat(pinned(&device.backing.path)?)?;
-            if !device.backing.matches(stat) || !Device::matches(stat, device.number) {
-                return Err(io::Error::other(
-                    "a prepare device did not bind its pinned backing",
-                ));
-            }
+            device.verify()?;
         }
         Ok(())
     }

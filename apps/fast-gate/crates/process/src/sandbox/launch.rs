@@ -42,11 +42,15 @@ pub const MOUNTED_HELPER: &str = "/fast-gate-cache-exec";
 /// The user namespace ends at the sandbox boundary. The payload has no
 /// capability to remount its inputs or create a new user namespace.
 fn namespace_prefix() -> Vec<OsString> {
+    let mut argv = mount_namespace_prefix();
+    argv.extend(["--unshare-ipc", "--unshare-net"].map(OsString::from));
+    argv
+}
+
+fn mount_namespace_prefix() -> Vec<OsString> {
     [
         "/usr/bin/bwrap",
         "--unshare-user",
-        "--unshare-ipc",
-        "--unshare-net",
         "--disable-userns",
         "--cap-drop",
         "ALL",
