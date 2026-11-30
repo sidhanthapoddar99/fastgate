@@ -150,9 +150,18 @@ fn equal_inputs_cannot_cross_a_project_or_home_boundary() {
             .unwrap();
         dir.join(key.hex())
     };
-    let original = entry(&f.home, &f.project);
-    fs::copy(&original, entry(&f.home, &other_project)).unwrap();
-    fs::copy(&original, entry(&another_home, &f.project)).unwrap();
+    let original = fs::read_dir(entry(&f.home, &f.project))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    for folder in [
+        entry(&f.home, &other_project),
+        entry(&another_home, &f.project),
+    ] {
+        fs::create_dir(&folder).unwrap();
+        fs::copy(original.path(), folder.join(original.file_name())).unwrap();
+    }
     assert!(matches!(correct.find(&key, later()), Lookup::Hit(_)));
     for wrong in [&other_cache, &other_home_cache] {
         assert_eq!(
@@ -160,6 +169,58 @@ fn equal_inputs_cannot_cross_a_project_or_home_boundary() {
             Lookup::Miss("the passing result has the wrong identity")
         );
     }
+}
+
+#[test]
+fn publication_preserves_a_foreign_entry_and_refreshes_atomically() {
+    let f = Fixture::new();
+    let slot = f.slot("slot", "A");
+    let ctx = context();
+    let snapshot = || f.snap(&slot, &ctx);
+    let cache = f.cache();
+    let (dir, _) = f
+        .home
+        .cache_dir(fast_gate_home::CacheShare::Results, &f.project)
+        .unwrap();
+    let foreign = dir.join(snapshot().key().hex());
+    fs::write(&foreign, b"foreign data").unwrap();
+    assert!(
+        cache
+            .publish(stage(snapshot(), snapshot()).unwrap(), later())
+            .is_err()
+    );
+    assert_eq!(fs::read(foreign).unwrap(), b"foreign data");
+
+    fs::write(slot.join("suite"), "B").unwrap();
+    let key = snapshot().key().clone();
+    let now = later();
+    cache
+        .publish(stage(snapshot(), snapshot()).unwrap(), now)
+        .unwrap();
+    let start = std::sync::Barrier::new(3);
+    let first = now + Duration::from_secs(1);
+    let last = now + Duration::from_secs(2);
+    std::thread::scope(|scope| {
+        for (index, at) in [first, last].into_iter().enumerate() {
+            let run = RunIdentity {
+                run_id: format!("refresh-{index}"),
+                ..identity()
+            };
+            let candidate =
+                Candidate::stage_checked(snapshot(), snapshot(), &run, &[seen_suite()]).unwrap();
+            let start = &start;
+            let cache = &cache;
+            scope.spawn(move || {
+                start.wait();
+                cache.publish(candidate, at).unwrap();
+            });
+        }
+        start.wait();
+        for _ in 0..16 {
+            assert!(matches!(cache.find(&key, last), Lookup::Hit(_)));
+        }
+    });
+    assert!(matches!(cache.find(&key, last), Lookup::Hit(pass) if pass.run_id == "refresh-1"));
 }
 
 #[test]

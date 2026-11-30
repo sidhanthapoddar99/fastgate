@@ -1,18 +1,18 @@
+mod disk;
+
 use crate::key::{Key, Snapshot, feed};
 use crate::{Observation, Unkeyable, evidence};
-use fast_gate_home::{CacheShare, CaseKeys, Home, ProjectId, Store, atomic, regular};
+use fast_gate_home::{CacheShare, CaseKeys, Home, ProjectId, Store};
 use fast_gate_observe::{Evidence, RunIdentity};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-const MAX_RECEIPT: usize = 4096;
 
 pub struct Cache {
-    directory: PathBuf,
+    directory: disk::Results,
     home: Home,
     project: ProjectId,
     home_identity: HomeIdentity,
@@ -160,16 +160,19 @@ impl Cache {
             .case_keys()
             .map_err(|_| Unkeyable("the cache home's key could not be opened".into()))?;
         let domain = home_identity.domain(project, &keys);
-        home.cache_dir(CacheShare::Results, project)
-            .map(|(directory, _)| Self {
-                directory,
-                home: home.clone(),
-                project: project.clone(),
-                home_identity,
-                domain,
-                keys,
-            })
-            .map_err(|_| Unkeyable("the project results store could not be opened".into()))
+        let (path, _) = home
+            .cache_dir(CacheShare::Results, project)
+            .map_err(|_| Unkeyable("the project results store could not be opened".into()))?;
+        let directory = disk::Results::pin(&path)
+            .map_err(|_| Unkeyable("the project results store could not be pinned".into()))?;
+        Ok(Self {
+            directory,
+            home: home.clone(),
+            project: project.clone(),
+            home_identity,
+            domain,
+            keys,
+        })
     }
 
     pub(crate) fn project(&self) -> &ProjectId {
@@ -196,8 +199,8 @@ impl Cache {
             return Lookup::Miss("the cache home changed");
         }
         let key = key.hex();
-        let bytes = match regular::read(&self.directory.join(&key), MAX_RECEIPT) {
-            Ok(Some(bytes)) => bytes,
+        let (file, bytes) = match self.directory.read(&key) {
+            Ok(Some(receipt)) => receipt,
             Ok(None) => return Lookup::Miss("no passing result for these inputs"),
             Err(_) => return Lookup::Miss("the passing result could not be read"),
         };
@@ -207,6 +210,7 @@ impl Cache {
         if receipt.key != key
             || receipt.domain != self.domain
             || !valid_run_id(&receipt.pass.run_id)
+            || disk::name(receipt.pass.passed_at_unix, &bytes) != file
         {
             return Lookup::Miss("the passing result has the wrong identity");
         }
@@ -249,7 +253,8 @@ impl Cache {
         };
         let bytes = serde_json::to_vec(&receipt)
             .map_err(|_| Unkeyable("the passing result could not be encoded".into()))?;
-        let _ = atomic::write(&self.directory.join(&receipt.key), &bytes)
+        self.directory
+            .publish(&receipt.key, passed_at_unix, &bytes)
             .map_err(|_| Unkeyable("the passing result could not be saved".into()))?;
         Ok(receipt.pass)
     }
