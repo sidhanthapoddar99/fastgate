@@ -15,7 +15,7 @@ use std::time::{Instant, SystemTime};
 type Hash = [u8; 32];
 
 /// Bump when the strong key changes meaning or representation.
-pub const KEY_VERSION: u32 = 8;
+pub const KEY_VERSION: u32 = 9;
 
 /// Everything about the effective unit besides the project files. Tool and derived identities
 /// must name verified inputs. An unknown identity makes the caller decline to construct a key.
@@ -314,7 +314,8 @@ impl Context<'_> {
             b"observation-format",
             &fast_gate_observe::VERSION.to_le_bytes(),
         );
-        feed(&mut sink, b"version", env!("CARGO_PKG_VERSION").as_bytes());
+        // The engine digest binds the exact fast-gate binary, whose bytes carry its version, so the
+        // key needs no version of its own; this library crate's version is fixed and says nothing.
         feed(&mut sink, b"engine", &self.fast_gate_binary);
         feed(
             &mut sink,

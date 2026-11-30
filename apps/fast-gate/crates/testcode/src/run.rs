@@ -77,7 +77,6 @@ pub fn check(ctx: &Ctx<'_>) -> UnitResult {
     }
     check_stability(ctx.root, &files, &identities, dirs, &mut evidence);
     let mut result = evidence.finish();
-    result.version = Some(env!("CARGO_PKG_VERSION").to_owned());
     result.millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     result
 }
