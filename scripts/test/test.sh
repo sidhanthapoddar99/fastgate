@@ -114,7 +114,7 @@ for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
     python) step "$dir (pytest)";      has_tests "$dir" || { no_tests_yet "$dir"; continue; }; need_database "$name"
             set_pytest_args "$name"
             ( require_tools uv && cd "$dir" && with_suite_env uv run pytest ${pytest_args[@]+"${pytest_args[@]}"} ) || rc=1 ;;
-    rust)   step "$dir (cargo test)";  need_database "$name"; ( require_tools cargo && cd "$dir" && with_suite_env cargo test ) || rc=1 ;;
+    rust)   step "$dir (cargo test)";  need_database "$name"; ( require_tools cargo && cd "$dir" && with_suite_env fg_gate_rust_test "$name" ) || rc=1 ;;
     bun)    step "$dir (bun run test)"; has_tests "$dir" || { no_tests_yet "$dir"; continue; }; need_database "$name"
             ( require_tools bun && cd "$dir" && with_suite_env bun run test ) || rc=1 ;;
     # -race always: a data race is cheapest to find here. It needs cgo, so a machine without a

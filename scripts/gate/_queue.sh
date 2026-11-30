@@ -79,3 +79,14 @@ fg_gate_worker() {
   fg_gate_admit "$name" "$script" "$@"
   test_settings_line
 }
+
+# The product's test binaries create private ledgers. They inherit the kernel envelope and worker
+# caps, while CTL siblings keep the explicit borrowed context for the rest of the ladder.
+fg_gate_rust_test() {
+  if [[ $1 == fast-gate && $FG_GATE_ROUTE == queued ]]; then
+    env -u FASTGATE_LEASE -u FASTGATE_LEASE_THREADS -u FASTGATE_LEASE_MEMORY -u FASTGATE_LEASE_SLOTS \
+      -u FG_CTL_QUEUE_SESSION cargo test
+  else
+    cargo test
+  fi
+}
