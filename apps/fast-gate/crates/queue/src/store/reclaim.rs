@@ -7,7 +7,7 @@
 use super::entries::{is_json, remove};
 use super::{Admission, Store, io};
 use crate::model::{Registration, RunId, now_ms};
-use crate::scope::Slice;
+use crate::scope::{Slice, SliceOwnership};
 use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use std::os::unix::ffi::OsStrExt;
@@ -149,7 +149,36 @@ impl Store {
         registration: &Registration,
         ack: &str,
         slice: &Slice,
-        ownership: crate::scope::SliceOwnership,
+        ownership: SliceOwnership,
+    ) -> fast_gate_diag::Result<()> {
+        self.write_monitor(registration, ack, slice, ownership)
+    }
+
+    /// Save a definitive spawn failure while the same starter still holds its lease flock.
+    /// There can be no launcher yet and the cleaner cannot act on this claim until release.
+    pub(crate) fn record_unsubmitted(
+        &self,
+        lease: &super::LeaseFile,
+        registration: &Registration,
+        ack: &str,
+        slice: &Slice,
+    ) -> fast_gate_diag::Result<()> {
+        if lease.path() != self.lease_path(&registration.run) {
+            return Err(super::unknown(
+                &registration.run,
+                "its starter owns a different lease",
+            ));
+        }
+        self.launch_for_ack(registration, ack)?;
+        self.write_monitor(registration, ack, slice, SliceOwnership::claim(ack))
+    }
+
+    fn write_monitor(
+        &self,
+        registration: &Registration,
+        ack: &str,
+        slice: &Slice,
+        ownership: SliceOwnership,
     ) -> fast_gate_diag::Result<()> {
         self.write_cleanup(
             &self.monitor_claim_path(ack),
@@ -184,18 +213,19 @@ impl Store {
             ));
         }
         let path = self.monitor_claim_path(ack);
-        let Some(bytes) = super::open::read_small(&path)? else {
+        let Some(claim) = read_monitor(&path)? else {
             return Ok(false);
         };
-        let claim: MonitorClaim =
-            serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
         if claim.registration.run != *run || claim.registration.seq != seq {
             return Err(super::unknown(
                 run,
                 "its monitor claim belongs to another registration",
             ));
         }
-        Ok(true)
+        Ok(!matches!(
+            claim.pending.ownership,
+            SliceOwnership::Claimed { .. }
+        ))
     }
 
     fn monitor_claim_path(&self, ack: &str) -> PathBuf {
@@ -259,29 +289,36 @@ impl Store {
     }
 
     fn cleanup_one(&self, path: &Path) {
-        let Ok(Some(bytes)) = super::open::read_small(path) else {
-            return;
-        };
         if is_monitor(path) {
-            if let Ok(claim) = serde_json::from_slice::<MonitorClaim>(&bytes) {
-                self.cleanup_monitor(path, &claim);
+            if let Ok(Some(claim)) = read_monitor(path) {
+                self.cleanup_monitor(path, &claim.registration);
             }
-        } else if let Ok(pending) = serde_json::from_slice::<Pending>(&bytes) {
+        } else if let Ok(Some(bytes)) = super::open::read_small(path)
+            && let Ok(pending) = serde_json::from_slice::<Pending>(&bytes)
+        {
             self.retire_pending(path, &pending);
         }
     }
 
-    fn cleanup_monitor(&self, path: &Path, claim: &MonitorClaim) {
+    fn cleanup_monitor(&self, path: &Path, registration: &Registration) {
         let Some(ack) = path
             .file_stem()
             .and_then(|name| name.to_str())
-            .filter(|ack| valid_monitor_ack(&claim.registration.run, ack))
+            .filter(|ack| valid_monitor_ack(&registration.run, ack))
         else {
             return;
         };
-        let Ok(record) = self.unlocked_monitor(&claim.registration, ack) else {
+        let Ok(record) = self.unlocked_monitor(registration, ack) else {
             return;
         };
+        // Re-read the phase after confirming the starter's flock is gone. The first read
+        // may have preceded promotion to Submitting.
+        let Ok(Some(claim)) = read_monitor(path) else {
+            return;
+        };
+        if claim.registration != *registration {
+            return;
+        }
         let mut pending = &claim.pending;
         let confirmed;
         if let Some(record) = record {
@@ -308,14 +345,15 @@ impl Store {
                 pending = &confirmed;
             }
         }
-        if self.monitor_retired(path, &claim.registration, pending) {
-            self.finish_monitor_cleanup(path, &claim.registration, ack);
+        if self.monitor_retired(path, registration, pending) {
+            self.finish_monitor_cleanup(path, registration, ack);
         }
     }
 
     fn monitor_retired(&self, path: &Path, registration: &Registration, pending: &Pending) -> bool {
-        use crate::scope::SliceOwnership;
-
+        if matches!(pending.ownership, SliceOwnership::Claimed { .. }) {
+            return true;
+        }
         let Ok(boot) = super::boot_id() else {
             return false;
         };
@@ -326,7 +364,7 @@ impl Store {
         else {
             return false;
         };
-        if !matches!(pending.ownership, SliceOwnership::Claimed { .. }) {
+        if !matches!(pending.ownership, SliceOwnership::Submitting { .. }) {
             return slice.stop_owned(&pending.ownership, true);
         }
         // An uncertain submission with no unit can still arrive. Once bound, save that proof
@@ -471,6 +509,12 @@ impl Store {
             let _ = prune_folders(&fd);
         }
     }
+}
+
+fn read_monitor(path: &Path) -> fast_gate_diag::Result<Option<MonitorClaim>> {
+    super::open::read_small(path)?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(|e| io(path, "read", &e.into())))
+        .transpose()
 }
 
 fn valid_monitor_ack(run: &RunId, ack: &str) -> bool {
@@ -710,6 +754,30 @@ mod tests {
         std::fs::rename(store.dir("leases"), dir.path().join("moved")).expect("lost leases");
         store.prune();
         assert!(ack.exists() && log.exists());
+    }
+
+    #[test]
+    fn the_cleaner_reads_submission_after_the_starters_flock_is_gone() {
+        let root = tempfile::tempdir().expect("private store");
+        let store = Store::at(&root.path().join("queue")).expect("store");
+        let run = RunId::new("monitor-phase").expect("run");
+        let slice = Slice::for_run(&run);
+        let registration = Registration { run, seq: 1 };
+        let ack = "monitor-phase+1.ack";
+        let path = store.monitor_claim_path(ack);
+        store
+            .write_monitor(&registration, ack, &slice, SliceOwnership::claim(ack))
+            .expect("claim");
+        let discovered = read_monitor(&path).expect("read").expect("claim");
+        store
+            .write_monitor(&registration, ack, &slice, SliceOwnership::submitting(ack))
+            .expect("promote");
+
+        store.cleanup_monitor(&path, &discovered.registration);
+        let state = read_monitor(&path)
+            .expect("read")
+            .expect("keep the uncertain submission");
+        assert_eq!(state.pending.ownership, SliceOwnership::submitting(ack));
     }
 
     #[test]

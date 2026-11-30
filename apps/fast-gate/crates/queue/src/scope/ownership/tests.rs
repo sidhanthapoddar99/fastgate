@@ -21,6 +21,21 @@ Job=813
     ));
 }
 
+#[test]
+fn a_legacy_claim_without_the_submission_boundary_remains_uncertain() {
+    let legacy = serde_json::json!({"kind": "claimed", "claim": description("old")});
+    assert_eq!(
+        serde_json::from_value::<SliceOwnership>(legacy).expect("legacy claim"),
+        SliceOwnership::submitting("old")
+    );
+    let claim = SliceOwnership::claim("new");
+    assert_eq!(
+        serde_json::from_value::<SliceOwnership>(serde_json::to_value(&claim).expect("write"))
+            .expect("current claim"),
+        claim
+    );
+}
+
 fn bind_live(slice: &Slice, created: &SliceOwnership) -> SliceOwnership {
     let end = client::deadline();
     loop {

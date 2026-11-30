@@ -35,6 +35,7 @@ use crate::model::{Registration, RunId};
 use crate::scope::{self, Slice, SliceOwnership};
 use crate::store::{Stage, Store};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_process::client::RunError;
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -182,7 +183,7 @@ impl Lease {
         argv: &[OsString],
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
-        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
+        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, RunError>,
     ) -> fast_gate_diag::Result<Launch> {
         self.launch_configured(argv, wait, setup, create, None)
     }
@@ -192,7 +193,7 @@ impl Lease {
         argv: &[OsString],
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
-        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
+        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, RunError>,
         interrupt: Option<&Interrupt>,
     ) -> fast_gate_diag::Result<Launch> {
         let interrupted = || interrupt.is_some_and(Interrupt::requested);
@@ -234,27 +235,18 @@ impl Lease {
             )?;
             return Ok(Launch::Cancelled);
         }
-        // The claim is recoverable even if the manager commits the create without replying.
-        let created = crate::bounded_io::within(deadline, || {
-            slice
-                .as_ref()
-                .zip(cap)
-                .map_or(Ok(SliceOwnership::Unverified), |(slice, cap)| {
+        let slice_ownership = match slice.as_ref().zip(cap) {
+            Some((slice, cap)) => {
+                self.submit_slice(slice, &registration, ack_name, deadline, || {
                     create(
                         slice,
                         ack_name,
                         cap,
                         scope::weight(self.record().ticket.who.class),
                     )
-                    .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why).into())
-                })
-        });
-        let slice_ownership = match created {
-            Ok(owned) => owned,
-            Err(d) => {
-                check_time(deadline, None)?;
-                return Err(d);
+                })?
             }
+            None => SliceOwnership::Unverified,
         };
         if let Some(slice) = &slice
             && !crate::bounded_io::within(deadline, || {
@@ -291,6 +283,54 @@ impl Lease {
             foreground,
             warnings: Vec::new(),
         })))
+    }
+
+    fn submit_slice(
+        &self,
+        slice: &Slice,
+        registration: &Registration,
+        ack: &str,
+        deadline: Option<Instant>,
+        create: impl FnOnce() -> Result<SliceOwnership, RunError>,
+    ) -> fast_gate_diag::Result<SliceOwnership> {
+        let held = self.file.as_ref().ok_or_else(|| {
+            Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "only a lease owner can create its slice",
+            )
+        })?;
+        let created = crate::bounded_io::within(deadline, || {
+            let a = self.store.admission_for_start(deadline)?;
+            check_time(deadline, None)?;
+            self.store.claim_monitor(
+                &a,
+                registration,
+                ack,
+                slice,
+                SliceOwnership::submitting(ack),
+            )?;
+            drop(a);
+            Ok::<_, Box<Diagnostic>>(create())
+        })?;
+        match created {
+            Ok(owned) => Ok(owned),
+            Err(fault) => {
+                if matches!(fault, RunError::NotSpawned(_)) {
+                    self.store
+                        .record_unsubmitted(held, registration, ack, slice)?;
+                }
+                check_time(deadline, None)?;
+                Err(Diagnostic::error(
+                    &code::COMMAND_NOT_RUN,
+                    format!(
+                        "systemd could not create a new owned slice {}: {}",
+                        slice.name,
+                        fault.into_io()
+                    ),
+                )
+                .into())
+            }
+        }
     }
 
     fn start_launcher(

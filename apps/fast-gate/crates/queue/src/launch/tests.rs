@@ -89,7 +89,17 @@ impl Drop for Monitor<'_> {
     }
 }
 
-fn check_claim(store: &Store, id: &RunId, slice: &Slice, ack: &str) -> PathBuf {
+fn check_submission(store: &Store, id: &RunId, slice: &Slice, ack: &str) -> PathBuf {
+    check_monitor(store, id, slice, ack, SliceOwnership::submitting(ack))
+}
+
+fn check_monitor(
+    store: &Store,
+    id: &RunId,
+    slice: &Slice,
+    ack: &str,
+    expected: SliceOwnership,
+) -> PathBuf {
     let record = store.launch_record(id).expect("read").expect("record");
     assert_eq!(record.stage, Stage::Launching);
     assert!(record.slice.is_none() && record.slice_dir.is_none());
@@ -99,13 +109,13 @@ fn check_claim(store: &Store, id: &RunId, slice: &Slice, ack: &str) -> PathBuf {
     );
     assert_eq!(record.ack.as_deref(), Some(ack));
     let path = store.dir("cleanup").join(format!("{ack}.monitor"));
-    let bytes = std::fs::read(&path).expect("the claim precedes the manager request");
+    let bytes = std::fs::read(&path).expect("the marker precedes the manager request");
     let claim: serde_json::Value = serde_json::from_slice(&bytes).expect("claim");
     assert_eq!(claim["pending"]["slice"], slice.name);
     assert_eq!(claim["pending"]["dir"], slice.dir().to_str().expect("path"));
     assert_eq!(
         claim["pending"]["ownership"],
-        serde_json::to_value(SliceOwnership::claim(ack)).expect("owner")
+        serde_json::to_value(expected).expect("owner")
     );
     path
 }
@@ -141,6 +151,82 @@ fn removed(store: &Store, slice: &Slice, pending: &Path) {
     assert!(!slice.dir().exists(), "the owned monitor was removed");
 }
 
+fn assert_released_without_create(store: &Store, lease: Lease, pending: &Path, root: &Path) {
+    let path = store.lease_path(lease.run());
+    lease.release().expect("release the starter");
+    assert_eq!(store.lease_liveness(&path), Liveness::Dead);
+    assert_eq!(
+        full_width(store, root)
+            .expect("no create holds the grant")
+            .threads(),
+        2
+    );
+    let end = Instant::now() + Duration::from_secs(5);
+    while pending.exists() {
+        assert!(
+            Instant::now() < end,
+            "the never-submitted claim remained after cleanup"
+        );
+        store.cleanup();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_deadline_after_claim_frees_the_grant_without_submitting() {
+    let root = tempfile::tempdir().expect("private store");
+    let (store, lease, slice) = planned(root.path());
+    let registration = lease.record().ticket.registration();
+    let ack_path = reserve_ack(&store, &registration).expect("reserve the receipt");
+    let ack = ack_name(&ack_path);
+    assert!(
+        lease
+            .mark_launching(Some(&slice), &registration, ack, None)
+            .expect("claim before submit")
+    );
+    let pending = check_monitor(&store, lease.run(), &slice, ack, SliceOwnership::claim(ack));
+
+    let fault = lease
+        .submit_slice(&slice, &registration, ack, Some(Instant::now()), || {
+            panic!("the expired starter must not call the manager");
+        })
+        .expect_err("startup expired");
+    assert!(fault.cause.contains("deadline"), "{fault:?}");
+    check_monitor(&store, lease.run(), &slice, ack, SliceOwnership::claim(ack));
+    assert_released_without_create(&store, lease, &pending, root.path());
+    assert!(!slice.dir().exists());
+}
+
+#[test]
+fn a_manager_client_spawn_failure_frees_the_grant() {
+    let root = tempfile::tempdir().expect("private store");
+    let (store, mut lease, slice) = planned(root.path());
+    let id = lease.run().clone();
+    let mut submitted = None;
+    let fault = lease
+        .launch_with_creator(
+            &["true".into()],
+            StartWait::No,
+            |_| panic!("the launcher must not run after spawn failure"),
+            |slice, ack, cap, weight| {
+                let pending = check_submission(&store, &id, slice, ack);
+                submitted = Some((ack.to_owned(), pending));
+                slice.create_with_client(
+                    Command::new(root.path().join("missing-busctl")),
+                    ack,
+                    cap,
+                    weight,
+                )
+            },
+        )
+        .expect_err("the manager executable is missing");
+    assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
+    let (ack, pending) = submitted.expect("submission was marked before spawning");
+    check_monitor(&store, &id, &slice, &ack, SliceOwnership::claim(&ack));
+    assert_released_without_create(&store, lease, &pending, root.path());
+    assert!(!slice.dir().exists());
+}
+
 #[test]
 fn a_lost_create_reply_leaves_a_recoverable_monitor_claim() {
     let root = tempfile::tempdir().expect("private store");
@@ -153,9 +239,11 @@ fn a_lost_create_reply_leaves_a_recoverable_monitor_claim() {
         StartWait::No,
         |_| panic!("the launcher must not spawn after a lost reply"),
         |planned, ack, cap, weight| {
-            pending = Some(check_claim(&store, &id, planned, ack));
+            pending = Some(check_submission(&store, &id, planned, ack));
             monitor = Some(Monitor::accepted(&slice, ack, cap, weight));
-            Err("the manager's reply was lost".into())
+            Err(RunError::Unconfirmed(std::io::Error::other(
+                "the manager's reply was lost",
+            )))
         },
     );
     let fault = result.expect_err("the unconfirmed create cannot start work");
@@ -290,12 +378,14 @@ fn check_held_create(replied: bool) {
                     .store(true, std::sync::atomic::Ordering::Relaxed)
             },
             |planned, ack, _, _| {
-                pending = Some(check_claim(&store, &id, planned, ack));
+                pending = Some(check_submission(&store, &id, planned, ack));
                 let owner = held.submit(planned, ack);
                 if replied {
                     Ok(owner)
                 } else {
-                    Err("systemd's reply was lost".into())
+                    Err(RunError::Unconfirmed(std::io::Error::other(
+                        "systemd's reply was lost",
+                    )))
                 }
             },
             Some(&interrupt),
@@ -346,7 +436,7 @@ fn a_launcher_that_uses_its_start_budget_defers_monitor_stop() {
             StartWait::For(timeout),
             |_| std::thread::sleep(timeout),
             |planned, ack, cap, weight| {
-                pending = Some(check_claim(&store, &id, planned, ack));
+                pending = Some(check_submission(&store, &id, planned, ack));
                 planned.create(ack, cap, weight)
             },
         )
@@ -432,7 +522,7 @@ fn a_dead_starters_claim_waits_for_delayed_manager_creation() {
             StartWait::No,
             |_| panic!("the launcher must not be spawned"),
             |planned, ack, cap, weight| {
-                let pending = check_claim(&store, &id, planned, ack);
+                let pending = check_submission(&store, &id, planned, ack);
                 submitted = Some((ack.to_owned(), cap, weight, pending));
                 panic!("starter lost after sending before the reply");
             },
@@ -477,10 +567,10 @@ fn the_old_planner_admits_across_an_uncertain_monitor_creation() {
             StartWait::No,
             |_| panic!("the unconfirmed launcher cannot start"),
             |planned, ack, cap, weight| {
-                let pending = check_claim(&store, &id, planned, ack);
+                let pending = check_submission(&store, &id, planned, ack);
                 assert_old_admits(&old, root.path(), "old-while-live");
                 accepted = Some((Monitor::accepted(&slice, ack, cap, weight), pending));
-                Err("lost reply".into())
+                Err(RunError::Unconfirmed(std::io::Error::other("lost reply")))
             },
         )
         .expect_err("submission was not acknowledged");

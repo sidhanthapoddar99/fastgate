@@ -1,9 +1,11 @@
 //! A planned name carries no authority. The manager must create the unit and the cgroup must
 //! still be the one it created before fast-gate reads it as evidence or acts on it.
 
-use super::{Slice, client, high_for, quiet_until, user_command};
+use super::{Slice, client, high_for, user_command};
 use fast_gate_process::cgroup;
-use fast_gate_process::client::{busctl_timeout, property, valid_invocation};
+use fast_gate_process::client::{
+    Capture, RunError, busctl_timeout, property, run_tracked_until, valid_invocation,
+};
 use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -27,8 +29,14 @@ const CREATED_PROPERTIES: &[&str] = &[
 pub enum SliceOwnership {
     #[default]
     Unverified,
-    /// Published before submission. A missing unit may still appear on this boot.
+    /// Published before the manager client has permission to spawn.
+    #[serde(rename = "claimed-before-submit")]
     Claimed {
+        claim: String,
+    },
+    /// Published before invoking the manager. Old claimed records were already ambiguous.
+    #[serde(alias = "claimed")]
+    Submitting {
         claim: String,
     },
     Created {
@@ -44,6 +52,12 @@ pub enum SliceOwnership {
 impl SliceOwnership {
     pub(crate) fn claim(ack: &str) -> Self {
         Self::Claimed {
+            claim: description(ack),
+        }
+    }
+
+    pub(crate) fn submitting(ack: &str) -> Self {
+        Self::Submitting {
             claim: description(ack),
         }
     }
@@ -85,8 +99,17 @@ impl Slice {
         ack: &str,
         bytes: u64,
         weight: u32,
-    ) -> Result<SliceOwnership, String> {
-        let mut cmd = user_command("busctl");
+    ) -> Result<SliceOwnership, RunError> {
+        self.create_with_client(user_command("busctl"), ack, bytes, weight)
+    }
+
+    pub(crate) fn create_with_client(
+        &self,
+        mut cmd: std::process::Command,
+        ack: &str,
+        bytes: u64,
+        weight: u32,
+    ) -> Result<SliceOwnership, RunError> {
         let deadline = client::deadline();
         // Use the same manager runtime as systemd-run. A caller's bus setting belongs to its
         // payload and cannot redirect the authority creating or probing our units.
@@ -131,11 +154,11 @@ impl Slice {
             &pressure_scale().to_string(),
             "0",
         ]);
-        if !quiet_until(&mut cmd, deadline) {
-            return Err(format!(
-                "systemd could not create a new owned slice {}",
-                self.name
-            ));
+        let (status, _) = run_tracked_until(&mut cmd, Capture::None, deadline)?;
+        if !status.success() {
+            return Err(RunError::Unconfirmed(io::Error::other(format!(
+                "StartTransientUnit exited with {status}"
+            ))));
         }
         Ok(SliceOwnership::Created {
             claim: description(ack),
@@ -150,11 +173,13 @@ impl Slice {
                 let _held = owned.pin(&self.dir)?;
                 Ok(owned.clone())
             }
-            SliceOwnership::Claimed { claim } | SliceOwnership::Created { claim } => self
+            SliceOwnership::Submitting { claim } | SliceOwnership::Created { claim } => self
                 .created(claim)?
                 .map(|(owned, _pin)| owned)
                 .ok_or_else(|| format!("systemd did not realize the owned slice {}", self.name)),
-            SliceOwnership::Unverified => Err("the slice has no creation receipt".into()),
+            SliceOwnership::Claimed { .. } | SliceOwnership::Unverified => {
+                Err("the slice has no creation receipt".into())
+            }
         }
     }
 
@@ -267,6 +292,9 @@ impl Slice {
         now: bool,
         retire: impl FnOnce(OwnedFd, &str, Instant, bool) -> bool,
     ) -> bool {
+        if matches!(owned, SliceOwnership::Claimed { .. }) {
+            return true;
+        }
         let deadline = client::deadline();
         crate::bounded_io::within(Some(deadline), || {
             let mut fields = CREATED_PROPERTIES.to_vec();
@@ -274,7 +302,7 @@ impl Slice {
             let Ok(output) = super::oom::properties(&self.name, &fields) else {
                 return false;
             };
-            let unsettled = matches!(owned, SliceOwnership::Claimed { .. });
+            let unsettled = matches!(owned, SliceOwnership::Submitting { .. });
             if inactive_without_job(&output) {
                 return !unsettled && super::missing(&self.dir);
             }
@@ -294,8 +322,8 @@ impl Slice {
         output: &str,
     ) -> Option<(SliceOwnership, OwnedFd)> {
         match owned {
-            SliceOwnership::Unverified => None,
-            SliceOwnership::Claimed { claim } | SliceOwnership::Created { claim } => {
+            SliceOwnership::Claimed { .. } | SliceOwnership::Unverified => None,
+            SliceOwnership::Submitting { claim } | SliceOwnership::Created { claim } => {
                 self.created_from(claim, output).ok().flatten()
             }
             SliceOwnership::Owned { invocation, .. } => {

@@ -101,7 +101,7 @@ impl LaunchRecord {
         matches!(
             self.slice_ownership,
             crate::scope::SliceOwnership::Created { .. }
-                | crate::scope::SliceOwnership::Claimed { .. }
+                | crate::scope::SliceOwnership::Submitting { .. }
         )
     }
 
@@ -115,6 +115,12 @@ impl LaunchRecord {
         }
         if self.pending_creation() {
             return Presence::Retiring;
+        }
+        if matches!(
+            self.slice_ownership,
+            crate::scope::SliceOwnership::Claimed { .. }
+        ) {
+            return Presence::Absent;
         }
         if let Some(dir) = &self.slice_dir {
             if matches!(
