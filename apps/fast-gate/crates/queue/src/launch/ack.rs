@@ -2,6 +2,7 @@
 //! invocation and its enclosing lease registration.
 
 use super::ack_name;
+use crate::bounded_io::{self, Deadline, MonotonicDeadline};
 use crate::model::Registration;
 use crate::store::Store;
 use std::io::Write;
@@ -99,21 +100,70 @@ impl AckFile {
     }
 
     /// Publish startup permission only after the starter has a child handle.
-    pub(super) fn authorize(path: &Path, seq: u64) -> std::io::Result<()> {
-        let mut file = Self::wait_reserved(path, seq, StartupPhase::Reserved)?;
-        file.line("authorized")
+    pub(super) fn authorize(
+        path: &Path,
+        seq: u64,
+        lane: Option<MonotonicDeadline>,
+    ) -> std::io::Result<()> {
+        let deadline = Self::startup_deadline(lane);
+        let mut file = Self::wait_reserved(path, seq, StartupPhase::Reserved, deadline)?;
+        let Some(cutoff) = lane else {
+            return file.line("authorized");
+        };
+        #[cfg(test)]
+        let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StartupAck);
+        bounded_io::write_before(cutoff, move || {
+            #[cfg(test)]
+            bounded_io::stalls::hold(stall);
+            if cutoff.expired() {
+                return Err(rustix::io::Errno::TIMEDOUT.into());
+            }
+            file.line("authorized")
+        })
     }
 
-    pub(super) fn claim(path: &Path, seq: u64) -> std::io::Result<Self> {
-        let mut file = Self::wait_reserved(path, seq, StartupPhase::Authorized)?;
-        file.line("ready")?;
-        Ok(file)
+    pub(super) fn claim(
+        path: &Path,
+        seq: u64,
+        lane: Option<MonotonicDeadline>,
+    ) -> std::io::Result<Self> {
+        let deadline = Self::startup_deadline(lane);
+        let mut file = Self::wait_reserved(path, seq, StartupPhase::Authorized, deadline)?;
+        let Some(cutoff) = lane else {
+            file.line("ready")?;
+            return Ok(file);
+        };
+        bounded_io::write_before(cutoff, move || {
+            file.line("ready")?;
+            Ok(file)
+        })
     }
 
-    fn wait_reserved(path: &Path, seq: u64, phase: StartupPhase) -> std::io::Result<Self> {
-        poll_receipt(Instant::now() + AUTHORIZATION_TIMEOUT, || {
+    fn startup_deadline(lane: Option<MonotonicDeadline>) -> Deadline {
+        match lane {
+            Some(cutoff) => Deadline::Monotonic(cutoff),
+            None => Deadline::Local(
+                bounded_io::call_deadline()
+                    .unwrap_or_else(|| Instant::now() + AUTHORIZATION_TIMEOUT),
+            ),
+        }
+    }
+
+    fn wait_reserved(
+        path: &Path,
+        seq: u64,
+        phase: StartupPhase,
+        deadline: Deadline,
+    ) -> std::io::Result<Self> {
+        poll_receipt(deadline, || {
             let owned = path.to_path_buf();
-            crate::bounded_io::with_deadline(move || Self::open_reserved(&owned, seq, phase))
+            let open = move || Self::open_reserved(&owned, seq, phase);
+            match deadline {
+                Deadline::Local(end) => {
+                    bounded_io::within(Some(end), || bounded_io::with_deadline(open))
+                }
+                Deadline::Monotonic(_) => bounded_io::read_before(deadline, open),
+            }
         })
     }
 
@@ -200,16 +250,16 @@ impl<'a> StartNotes<'a> {
 }
 
 fn poll_receipt(
-    deadline: Instant,
+    deadline: Deadline,
     mut open: impl FnMut() -> std::io::Result<Option<AckFile>>,
 ) -> std::io::Result<AckFile> {
-    while Instant::now() < deadline {
+    while !deadline.remaining().is_zero() {
         if let Some(file) = open()?
-            && Instant::now() < deadline
+            && !deadline.remaining().is_zero()
         {
             return Ok(file);
         }
-        std::thread::sleep(RECEIPT_POLL.min(deadline.saturating_duration_since(Instant::now())));
+        std::thread::sleep(RECEIPT_POLL.min(deadline.remaining()));
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::TimedOut,
@@ -294,6 +344,9 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
 }
 
 #[cfg(test)]
+mod deadline_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -306,8 +359,8 @@ mod tests {
             seq: 1,
         };
         let path = reserve_ack(&store, &reg).expect("reserve");
-        AckFile::authorize(&path, reg.seq).expect("authorize owner");
-        let mut ack = AckFile::claim(&path, reg.seq).expect("claim");
+        AckFile::authorize(&path, reg.seq, None).expect("authorize owner");
+        let mut ack = AckFile::claim(&path, reg.seq, None).expect("claim");
         let mut notes = StartNotes::new(&mut ack, &path);
         for (note, expected) in [
             (StartNote::Waiting, Start::WaitingForMemory),
@@ -336,16 +389,16 @@ mod tests {
         let b = reserve_ack(&store, &reg).expect("second");
         assert_ne!(a, b);
         assert_eq!(read_ack(&a, reg.seq), Ok(None));
-        AckFile::authorize(&a, reg.seq).expect("authorize");
+        AckFile::authorize(&a, reg.seq, None).expect("authorize");
         assert_eq!(read_ack(&a, reg.seq), Ok(None));
-        assert!(AckFile::authorize(&a, reg.seq).is_err());
-        let mut claimed = AckFile::claim(&a, reg.seq).expect("first claim");
+        assert!(AckFile::authorize(&a, reg.seq, None).is_err());
+        let mut claimed = AckFile::claim(&a, reg.seq, None).expect("first claim");
         claimed.line("started 7 12").expect("started");
         claimed.line("end 0").expect("end");
         claimed.0.unlock().expect("release the claimed receipt");
         drop(claimed);
-        assert!(AckFile::claim(&a, reg.seq).is_err());
-        assert!(AckFile::claim(&b, reg.seq + 1).is_err());
+        assert!(AckFile::claim(&a, reg.seq, None).is_err());
+        assert!(AckFile::claim(&b, reg.seq + 1, None).is_err());
         assert_eq!(read_ack(&b, reg.seq), Ok(None));
         assert_ne!(read_ack(&a, reg.seq), Ok(None));
     }
@@ -362,22 +415,25 @@ mod tests {
         let held = std::fs::File::open(&path).expect("open receipt");
         held.lock().expect("hold receipt");
         let mut held = Some(held);
-        let mut author = poll_receipt(Instant::now() + AUTHORIZATION_TIMEOUT, || {
-            let read = AckFile::open_reserved(&path, reg.seq, StartupPhase::Reserved);
-            if let Some(held) = held.take() {
-                assert!(
-                    matches!(read, Ok(None)),
-                    "the first poll must see contention"
-                );
-                held.unlock().expect("release the held receipt");
-            }
-            read
-        })
+        let mut author = poll_receipt(
+            Deadline::Local(Instant::now() + AUTHORIZATION_TIMEOUT),
+            || {
+                let read = AckFile::open_reserved(&path, reg.seq, StartupPhase::Reserved);
+                if let Some(held) = held.take() {
+                    assert!(
+                        matches!(read, Ok(None)),
+                        "the first poll must see contention"
+                    );
+                    held.unlock().expect("release the held receipt");
+                }
+                read
+            },
+        )
         .expect("authorize before the deadline");
         author.line("authorized").expect("authorizes");
         author.0.unlock().expect("release the authorized receipt");
         drop(author);
-        assert!(AckFile::claim(&path, reg.seq).is_ok());
+        assert!(AckFile::claim(&path, reg.seq, None).is_ok());
     }
 
     #[test]

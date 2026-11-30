@@ -24,9 +24,11 @@ fast-gate-config.workspace = true
 fast-gate-diag.workspace = true
 fast-gate-home.workspace = true
 fast-gate-process.workspace = true
+fuser.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 signal-hook.workspace = true
 tempfile.workspace = true
 

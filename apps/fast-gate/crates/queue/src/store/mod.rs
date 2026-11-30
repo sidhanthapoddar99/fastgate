@@ -52,6 +52,7 @@ pub use files::{LeaseFile, TicketFile};
 pub(crate) use identity::boot_id;
 pub use identity::{Admission, PRIVATE_QUEUE_ENV};
 use identity::{private_runtime, queue_path};
+pub(crate) use launch::owned_presence;
 pub(crate) use launch::populated_owned;
 pub use launch::{LaunchRecord, Presence, Stage, populated};
 pub use marks::{Holds, Mark};
