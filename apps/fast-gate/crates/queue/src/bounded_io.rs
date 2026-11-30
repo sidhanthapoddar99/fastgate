@@ -226,6 +226,9 @@ pub(crate) fn bytes(mut source: impl Read, limit: usize, timeout: Duration) -> i
 }
 
 #[cfg(test)]
+pub(crate) mod stalls;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

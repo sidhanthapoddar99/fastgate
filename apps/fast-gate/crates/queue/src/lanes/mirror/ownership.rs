@@ -156,7 +156,7 @@ impl Mirror {
         update: impl FnOnce(&mut LaneJournal, &crate::lanes::journal::Owner) -> std::io::Result<()>,
     ) -> Result<()> {
         if let Some(journal) = &self.journal {
-            let mut journal = journal.lock().map_err(|_| Errno::IO)?;
+            let mut journal = crate::lanes::journal::try_lock(journal).map_err(errno)?;
             let owner = journal
                 .active()
                 .filter(|owner| generation.matches_journal(owner))

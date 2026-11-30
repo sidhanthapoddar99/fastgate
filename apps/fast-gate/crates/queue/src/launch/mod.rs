@@ -221,6 +221,10 @@ impl Lease {
         setup: impl FnOnce(&mut Command),
         gate: &mut LaneGate<'_>,
     ) -> fast_gate_diag::Result<Launch> {
+        let wait = match wait {
+            StartWait::For(_) => wait,
+            StartWait::No | StartWait::Unlimited => StartWait::For(handoff::SPAWN_TIMEOUT),
+        };
         self.launch_with_gate(argv, wait, setup, Slice::create, Some(gate))
     }
 
@@ -326,17 +330,16 @@ impl Lease {
         let program = cmd.get_program().to_owned();
         let child = handoff::spawn(cmd, deadline).map_err(|e| not_started(&program, &e))?;
         if let Some(gate) = gate
-            && let Err(error) = bind_lane_scope(
-                slice,
-                owned,
-                deadline.unwrap_or_else(|| Instant::now() + handoff::SPAWN_TIMEOUT),
-                gate,
-            )
+            && let Err(error) = deadline
+                .ok_or_else(|| std::io::Error::other("lane startup has no deadline"))
+                .and_then(|deadline| bind_lane_scope(slice, owned, deadline, gate))
         {
             fast_gate_process::client::stop(child);
             return Err(not_started(&program, &error));
         }
-        if let Err(e) = AckFile::authorize(ack, self.record().ticket.seq) {
+        if let Err(e) = crate::bounded_io::within(deadline, || {
+            AckFile::authorize(ack, self.record().ticket.seq)
+        }) {
             fast_gate_process::client::stop(child);
             return Err(crate::store::io(ack, "authorized", &e));
         }
