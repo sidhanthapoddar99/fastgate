@@ -61,7 +61,7 @@ impl Queue {
             return Err(asks_more(&req, &outer, "the machine to itself"));
         }
         let parent = outer.record().ticket.registration();
-        let seen = self.held_claims(&parent)?;
+        let seen = self.held_claims(&parent, &req.run, wait)?;
         let held: Vec<_> = std::iter::once(&outer.record().ticket.ask)
             .chain(&seen)
             .collect();
@@ -82,16 +82,24 @@ impl Queue {
         let (_, file) = lease
             .into_parts()
             .ok_or_else(|| super::internal("a claim's lease came back without its file"))?;
-        outer.set_covered_claims(self.held_claims(&parent)?);
+        outer.set_covered_claims(self.held_claims(&parent, &parent.run, wait)?);
         outer.hold_claim(file);
         Ok(outer)
     }
 
-    fn held_claims(&self, parent: &Registration) -> fast_gate_diag::Result<Vec<Ask>> {
-        let _a = self.store.admission()?;
-        let scan = self.store.scan()?;
-        enclosing(&scan, parent)?;
-        Ok(parent_claims(&scan, parent).cloned().collect())
+    fn held_claims(
+        &self,
+        parent: &Registration,
+        run: &RunId,
+        wait: Wait,
+    ) -> fast_gate_diag::Result<Vec<Ask>> {
+        crate::bounded_io::within(wait.deadline(), || {
+            let _a = WaitFor::Run(wait).admission(&self.store, run)?;
+            let scan = self.store.scan()?;
+            enclosing(&scan, parent)?;
+            self.store.verify_inherited(&scan, parent)?;
+            Ok(parent_claims(&scan, parent).cloned().collect())
+        })
     }
 }
 

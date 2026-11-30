@@ -3,9 +3,9 @@
 use crate::machine::cgroup;
 use crate::model::{Registration, Ticket};
 use crate::store::{LaunchRecord, Scan, Store};
-use fast_gate_diag::Result;
+use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use rustix::fd::OwnedFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 impl Store {
     pub(super) fn child_request_limit(&self, parent: &Registration) -> Result<u64> {
@@ -15,17 +15,34 @@ impl Store {
     }
 
     pub(super) fn permanent_child_limit(&self, scan: &Scan, parent: &Registration) -> Result<u64> {
+        self.permanent_child_limit_from(scan, parent, Some(&cgroup::own()?))
+    }
+
+    fn permanent_child_limit_from(
+        &self,
+        scan: &Scan,
+        parent: &Registration,
+        caller: Option<&Path>,
+    ) -> Result<u64> {
         let (grant, launch, pin) = self.enclosing_memory(scan, parent)?;
         let dir = launch.slice_dir.as_deref().expect("pinned enclosing slice");
-        let own = cgroup::own()?;
-        let relative = own
-            .strip_prefix(dir)
-            .map_err(|_| super::refused(parent, "the caller is outside the enclosing cgroup"))?;
+        let relative = caller
+            .map(|path| {
+                path.strip_prefix(dir).map_err(|_| {
+                    super::refused(parent, "the caller is outside the enclosing cgroup")
+                })
+            })
+            .transpose()?;
         let scope = launch.scope.filter(|name| {
             crate::scope::Slice::from_dir(dir).is_some_and(|slice| slice.scope == *name)
         });
-        cgroup::child_upper_bound(pin, grant, relative.to_path_buf(), scope.map(PathBuf::from))
-            .map_err(|why| super::refused(parent, &why.to_string()))
+        cgroup::child_upper_bound(
+            pin,
+            grant,
+            relative.map(Path::to_path_buf),
+            scope.map(PathBuf::from),
+        )
+        .map_err(|why| super::refused(parent, &why.to_string()))
     }
 
     fn enclosing_memory(
@@ -71,6 +88,7 @@ impl Store {
             return Ok(());
         }
         scan.require_complete()?;
+        let mut waiting = None;
         while let Some(parent) = lease.ticket.allocation_parent() {
             if parent.seq >= lease.ticket.seq {
                 return Err(super::refused(
@@ -80,11 +98,24 @@ impl Store {
             }
             let room = self.child_room(scan, parent)?;
             let claims = claims_for(scan, parent);
-            check_room(parent, claims, room)?;
+            if claims > room {
+                // This process may already be in the child being started. The starter's
+                // original scope is part of its parent; the child's own charge is not.
+                let caller = lease.ticket.bounds.first().map(PathBuf::as_path);
+                let upper = self.permanent_child_limit_from(scan, parent, caller)?;
+                check_request(parent, lease.run(), lease.grant.memory, upper)?;
+                waiting.get_or_insert_with(|| Diagnostic::error(
+                    &code::WOULD_WAIT,
+                    format!(
+                        "run {}: enclosing run {} has room for {} of its {} in live child allocations",
+                        registration.run, parent.run, crate::bytes(room), crate::bytes(claims)
+                    ),
+                ));
+            }
             lease = live(scan, parent)
                 .ok_or_else(|| super::refused(parent, "the enclosing grant is no longer live"))?;
         }
-        Ok(())
+        waiting.map_or(Ok(()), |d| Err(d.into()))
     }
 
     pub(in crate::admit) fn check_child_waiter(&self, scan: &Scan, ticket: &Ticket) -> Result<()> {
@@ -129,8 +160,8 @@ pub(super) fn check_request(
     room: u64,
 ) -> Result<()> {
     if need > room {
-        return Err(fast_gate_diag::Diagnostic::error(
-            &fast_gate_diag::codes::queue::NEVER_FITS,
+        return Err(Diagnostic::error(
+            &code::NEVER_FITS,
             format!(
                 "run {run} needs {} from enclosing run {}, and that run's own memory use leaves {}",
                 crate::bytes(need),
@@ -167,20 +198,6 @@ fn claims_for(scan: &Scan, parent: &Registration) -> u64 {
     children.chain(outputs).fold(0, u64::saturating_add)
 }
 
-fn check_room(parent: &Registration, claims: u64, room: u64) -> Result<()> {
-    if claims > room {
-        return Err(super::refused(
-            parent,
-            &format!(
-                "its live child allocations need {} and now have room for {}",
-                crate::bytes(claims),
-                crate::bytes(room)
-            ),
-        ));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,17 +222,71 @@ mod tests {
     }
 
     #[test]
-    fn a_lowered_limit_blocks_handoff_even_when_each_child_fits_by_itself() {
+    fn a_damaged_nearer_grant_never_falls_back_to_an_explicit_grandparent() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(&dir.path().join("queue")).unwrap();
+        let grand_slice = dir.path().join("grand.slice");
+        let near_slice = grand_slice.join("grand-near.slice");
+        let caller = near_slice.join("payload.scope");
+        let mut grand = grant("grand", 1, 400, None);
+        grand
+            .ticket
+            .needs
+            .push(crate::model::EXPLICIT_SHARE.to_owned());
+        assert!(grand.ticket.explicit_share());
+        let registration = grand.ticket.registration();
+        let near = grant("near", 2, 200, Some(&registration));
+        let a = store.admission().unwrap();
+        let hold = |lease: &crate::model::Lease, slice: PathBuf| {
+            let mut launch = LaunchRecord::admitted();
+            launch.registered = Some(lease.ticket.seq);
+            launch.stage = crate::store::Stage::Running;
+            launch.slice_dir = Some(slice);
+            store.write_lease_with_launch(&a, lease, &launch).unwrap()
+        };
+        let _grand = hold(&grand, grand_slice);
+        let _near = hold(&near, near_slice);
+        a.release().unwrap();
+        let scan = store.scan().unwrap();
+        assert!(
+            super::super::verify_nearest(&scan, &caller, &near.ticket.registration(), true).is_ok()
+        );
+        assert!(
+            super::super::verify_nearest(&scan, &caller, &registration, true)
+                .unwrap_err()
+                .cause
+                .contains("nearest verified grant")
+        );
+        for path in [store.launch_path(near.run()), store.lease_path(near.run())] {
+            let original = std::fs::read(&path).unwrap();
+            std::fs::write(&path, "unreadable nearer claim").unwrap();
+            let scan = store.scan().unwrap();
+            let recheck =
+                super::super::verify_nearest(&scan, &caller, &registration, true).unwrap_err();
+            let discovery = super::super::discover(&store, &caller).unwrap_err();
+            for error in [discovery, recheck] {
+                assert_eq!(error.code.id, code::UNREADABLE_ENTRY.id);
+                assert!(error.cause.contains("near"), "{}", error.cause);
+            }
+            std::fs::write(path, original).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_sibling_pressure_spike_retries_handoff_with_the_original_deadline() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(&dir.path().join("queue")).unwrap();
         let group = dir.path().join("parent.slice");
         std::fs::create_dir(&group).unwrap();
         let cap =
             |memory: u64| std::fs::write(group.join("memory.max"), memory.to_string()).unwrap();
-        cap(8 << 30);
-        std::fs::write(group.join("memory.current"), "0").unwrap();
+        const MIB: u64 = 1 << 20;
+        cap(400 * MIB);
+        let current =
+            |used: u64| std::fs::write(group.join("memory.current"), used.to_string()).unwrap();
+        current(100 * MIB);
         let (device, inode) = crate::store::identity(&group).unwrap();
-        let parent = grant("parent", 1, 8 << 30, None);
+        let parent = grant("parent", 1, 400 * MIB, None);
         let registration = parent.ticket.registration();
         let mut launch = crate::store::LaunchRecord::admitted();
         launch.registered = Some(registration.seq);
@@ -226,18 +297,57 @@ mod tests {
             inode,
             invocation: "a".repeat(32),
         };
-        let first = grant("first", 2, 4 << 30, Some(&registration));
-        let second = grant("second", 3, 4 << 30, Some(&registration));
+        let first = grant("first", 2, 140 * MIB, Some(&registration));
+        let second = grant("second", 3, 140 * MIB, Some(&registration));
         let a = store.admission().unwrap();
         let _parent = store.write_lease_with_launch(&a, &parent, &launch).unwrap();
         let _first = store.write_lease(&a, &first).unwrap();
         let _second = store.write_lease(&a, &second).unwrap();
-        let scan = store.scan().unwrap();
+        a.release().unwrap();
         let starter = second.ticket.registration();
-        assert!(store.check_child_capacity(&scan, &starter).is_ok());
-        cap(6 << 30);
-        let error = store.check_child_capacity(&scan, &starter).unwrap_err();
-        assert!(error.cause.contains("8.0 GiB") && error.cause.contains("6.0 GiB"));
+        let check = || {
+            let _a = store.admission().unwrap();
+            store.check_child_capacity(&store.scan().unwrap(), &starter)
+        };
+        assert!(check().is_ok());
+        current(180 * MIB);
+        let block = check().unwrap_err();
+        assert_eq!(block.code.id, code::WOULD_WAIT.id);
+        assert!(
+            block.cause.contains(&crate::bytes(220 * MIB))
+                && block.cause.contains(&crate::bytes(280 * MIB)),
+            "{}",
+            block.cause
+        );
+        let deadline =
+            crate::launch::StartWait::deadline_after(std::time::Duration::from_secs(5)).unwrap();
+        let no_wait = crate::launch::check_start(
+            Some(deadline),
+            false,
+            |_| check(),
+            || panic!("no-wait must not retry"),
+        )
+        .unwrap_err();
+        assert_eq!(no_wait.code.id, code::WOULD_WAIT.id);
+        crate::launch::check_start(
+            Some(deadline),
+            true,
+            |end| {
+                assert_eq!(end, Some(deadline));
+                check()
+            },
+            || {
+                let a = store.admission().unwrap();
+                current(100 * MIB);
+                a.release().unwrap();
+                Ok(())
+            },
+        )
+        .unwrap();
+        cap(139 * MIB);
+        let error = check().unwrap_err();
+        assert_eq!(error.code.id, code::NEVER_FITS.id);
+        assert!(error.cause.contains("second") && error.cause.contains(&crate::bytes(139 * MIB)));
     }
 
     #[test]

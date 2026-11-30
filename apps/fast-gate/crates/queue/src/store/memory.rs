@@ -358,6 +358,7 @@ impl Store {
         registration: &Registration,
         watch: &Watch,
         disk: &crate::disk::ProbeSet,
+        inherited: bool,
     ) -> Result<()> {
         if let Some(why) = self.retirement_for(registration)? {
             return Err(Box::new(Diagnostic::error(&code::FLOOR_BROKEN, why)));
@@ -369,6 +370,9 @@ impl Store {
             )));
         }
         let scan = self.scan()?;
+        if inherited {
+            self.verify_inherited(&scan, registration)?;
+        }
         self.check_child_capacity(&scan, registration)?;
         disk.check_with(
             crate::disk::registered_policies(&scan.leases, registration),

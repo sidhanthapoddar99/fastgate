@@ -567,7 +567,12 @@ impl Call {
         let inherited_watch = self.inherited_watch(store, &record).map_err(start_fault)?;
         let read = || {
             if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref()) {
-                store.resources_allow_start(&self.registration, watch, &disk)?;
+                store.resources_allow_start(
+                    &self.registration,
+                    watch,
+                    &disk,
+                    self.tree == Tree::Child,
+                )?;
             }
             Ok(())
         };

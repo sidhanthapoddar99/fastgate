@@ -133,7 +133,7 @@ impl Call {
                 };
                 snapshot.check_lane_registration(&this.registration)?;
                 if let Some(watch) = &this.watch {
-                    snapshot.resources_allow_start(&this.registration, watch, &sample)?;
+                    snapshot.resources_allow_start(&this.registration, watch, &sample, false)?;
                 }
                 let attachment = if record.stage == Stage::Launching {
                     let running = this.attach_record(&snapshot, record, &owner)?;
@@ -162,7 +162,7 @@ impl Call {
                 store.root(),
                 "sampled after lane attachment",
                 cutoff,
-                move || snapshot.resources_allow_start(&registration, &watch, &disk),
+                move || snapshot.resources_allow_start(&registration, &watch, &disk, false),
             )?;
         }
         Ok(Some(a))

@@ -55,11 +55,16 @@ pub(crate) fn child_capacity(
 pub(crate) fn child_upper_bound(
     parent: rustix::fd::OwnedFd,
     grant: u64,
-    caller: PathBuf,
+    caller: Option<PathBuf>,
     supervisor_scope: Option<PathBuf>,
 ) -> std::io::Result<u64> {
     crate::bounded_io::with_deadline(move || {
-        memory_sample::upper_bound(&parent, grant, &caller, supervisor_scope.as_deref())
+        memory_sample::upper_bound(
+            &parent,
+            grant,
+            caller.as_deref(),
+            supervisor_scope.as_deref(),
+        )
     })
 }
 

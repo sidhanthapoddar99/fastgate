@@ -99,14 +99,15 @@ fn room_for_allocations(cap: u64, total: u64, excess_over_grants: u64) -> u64 {
 pub(super) fn upper_bound(
     parent: &OwnedFd,
     grant: u64,
-    caller: &Path,
+    caller: Option<&Path>,
     supervisor_scope: Option<&Path>,
 ) -> io::Result<u64> {
     let limit = maximum(parent)?
         .ok_or_else(|| io::Error::other("the enclosing memory limit is missing"))?;
     // Both are parts of the enclosing workload. Either may be the caller's own scope.
     // Take the larger attribution to avoid counting the same scope twice.
-    let own = owned_charge(parent, caller)
+    let own = caller
+        .map_or(0, |scope| owned_charge(parent, scope))
         .max(supervisor_scope.map_or(0, |scope| owned_charge(parent, scope)));
     if maximum(parent)? != Some(limit) || fs::fstat(parent)?.st_nlink == 0 {
         return Err(io::Error::other(
@@ -215,7 +216,10 @@ mod tests {
         for used in [200, 10] {
             std::fs::write(group.join("memory.current"), (used + 60).to_string()).unwrap();
             std::fs::write(sibling.join("memory.current"), used.to_string()).unwrap();
-            assert_eq!(upper_bound(&pin, 400, caller, Some(caller)).unwrap(), 340);
+            assert_eq!(
+                upper_bound(&pin, 400, Some(caller), Some(caller)).unwrap(),
+                340
+            );
         }
     }
 }

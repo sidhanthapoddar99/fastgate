@@ -148,6 +148,7 @@ impl Lease {
         let registration = self.record.ticket.registration();
         let watch = crate::launch::Watch::for_lease(&self.record);
         let memory = self.memory();
+        let inherited = self.is_inherited();
         move |wait_for_memory, deadline, authorize| {
             let admission = crate::launch::check_start(
                 deadline,
@@ -156,7 +157,7 @@ impl Lease {
                     let disk = store.disk_observation(&registration)?;
                     let admission = store.admission_for_start(deadline)?;
                     let record = store.registered_launch(&registration)?;
-                    store.resources_allow_start(&registration, &watch, &disk)?;
+                    store.resources_allow_start(&registration, &watch, &disk, inherited)?;
                     if direct && !wait_for_memory {
                         verify_capture_scope(record, memory)?;
                     }

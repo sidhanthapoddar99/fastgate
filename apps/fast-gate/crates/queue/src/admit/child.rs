@@ -3,11 +3,14 @@
 mod claims;
 pub(super) mod memory;
 
-use super::{Queue, Request};
+use super::{Queue, Request, Wait};
+use crate::launch::StartWait;
 use crate::model::{Grant, Registration, Ticket};
-use crate::store::{Liveness, Stage, Store};
+use crate::schedule::Live;
+use crate::store::{Liveness, Scan, Stage, Store};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub(super) struct Parent {
@@ -30,9 +33,24 @@ impl Queue {
         self.route_nested(worker, true)
     }
 
-    /// Route an explicit queue command through the same enclosing-grant discovery.
-    pub fn prepare_exec(&mut self) -> Result<()> {
-        self.route_nested(false, false).map(drop)
+    /// Resolve the enclosing grant and share one cutoff between admission and startup.
+    pub fn prepare_exec(&mut self, no_wait: bool, budget: Duration) -> Result<(Wait, StartWait)> {
+        let inherited = self.route_nested(false, false)?.is_some();
+        if no_wait {
+            return Ok((Wait::No, StartWait::No));
+        }
+        if !inherited && self.parent.is_none() {
+            return Ok((Wait::yes(), StartWait::Unlimited));
+        }
+        let (cutoff, deadline) = fast_gate_process::deadline::MonotonicDeadline::after(budget)
+            .and_then(|cutoff| cutoff.instant().map(|deadline| (cutoff, deadline)))
+            .ok_or_else(|| {
+                Diagnostic::error(
+                    &code::COMMAND_NOT_RUN,
+                    "the child admission deadline overflowed",
+                )
+            })?;
+        Ok((Wait::Until(deadline), StartWait::Until(cutoff)))
     }
 
     fn route_nested(
@@ -175,14 +193,19 @@ impl Queue {
     }
 }
 
-fn discover(store: &Store, own: &Path) -> Result<Option<Parent>> {
-    let scan = store.scan()?;
-    let Some(live) = scan
+fn nearest<'a>(scan: &'a Scan, own: &Path) -> Result<Option<&'a Live>> {
+    scan.require_complete()?;
+    Ok(scan
         .leases
         .iter()
         .filter(|live| live.slice.as_ref().is_some_and(|dir| own.starts_with(dir)))
-        .max_by_key(|live| live.slice.as_ref().map(|dir| dir.components().count()))
-    else {
+        .max_by_key(|live| live.slice.as_ref().map(|dir| dir.components().count())))
+}
+
+fn discover(store: &Store, own: &Path) -> Result<Option<Parent>> {
+    let _admission = store.admission()?;
+    let scan = store.scan()?;
+    let Some(live) = nearest(&scan, own)? else {
         return Ok(None);
     };
     let dir = live.slice.as_ref().expect("a matched slice");
@@ -257,6 +280,42 @@ fn placement(parent: &Registration, dir: &Path, slice: Option<&crate::scope::Sli
         ));
     }
     Ok(())
+}
+
+impl Store {
+    /// Recheck the nearest live grant under the lock covering authorization.
+    pub(crate) fn verify_inherited(&self, scan: &Scan, registration: &Registration) -> Result<()> {
+        let record = self.registered_launch(registration)?;
+        let own = crate::machine::cgroup::own()?;
+        verify_nearest(scan, &own, registration, record.slice_dir.is_some())?;
+        if let Some(dir) = &record.slice_dir {
+            verify(self, registration, dir)?;
+        } else if !crate::machine::group::within(&record)
+            .map_err(|why| refused(registration, &why))?
+        {
+            return Err(refused(
+                registration,
+                "the process is outside the enclosing group",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn verify_nearest(
+    scan: &Scan,
+    own: &Path,
+    registration: &Registration,
+    scoped: bool,
+) -> Result<()> {
+    match nearest(scan, own)? {
+        Some(live) if live.lease.ticket.registration() == *registration => Ok(()),
+        None if !scoped => Ok(()),
+        _ => Err(refused(
+            registration,
+            "it is no longer the nearest verified grant",
+        )),
+    }
 }
 
 impl Store {
