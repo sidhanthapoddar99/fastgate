@@ -130,15 +130,25 @@ impl Session {
         let marker = self.scratch.path().join(format!("ready-{index}"));
         let mut command = wrapped(command, slice.as_ref(), &marker, isolated)?;
         let started = Instant::now();
-        let mut child =
-            owned::launch_in(|| command.spawn(), Some(self.scratch.path())).map_err(|error| {
-                if owned::launches_blocked() {
-                    self.scratch.retain_for_recovery();
-                }
+        let deadline = started + limit;
+        let spawn = || {
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            command.spawn()
+        };
+        let mut child = owned::launch_in(spawn, Some(self.scratch.path())).map_err(|error| {
+            if owned::launches_blocked() {
+                self.scratch.retain_for_recovery();
                 start(error)
-            })?;
+            } else if Instant::now() >= deadline {
+                Failed::Timeout(limit)
+            } else {
+                start(error)
+            }
+        })?;
         let pid = child.id() as i32;
-        let writer = match write_input(&mut child, input, started + limit) {
+        let writer = match write_input(&mut child, input, deadline) {
             Ok(writer) => writer,
             Err(why) => {
                 self.retire(child, slice, true)?;
@@ -192,16 +202,7 @@ impl Session {
         if let Some(why) = seen.unread.or(seen.unseen) {
             return Err(Failed::Incomplete(why));
         }
-        match seen.termination {
-            drain::Termination::WorkloadCap => return Err(Failed::Timeout(limit)),
-            drain::Termination::StartupCap => {
-                return Err(Failed::Start(
-                    "workload exec was not observed before the deadline".into(),
-                ));
-            }
-            drain::Termination::PipeGrace => return Err(leftovers()),
-            drain::Termination::Natural => {}
-        }
+        complete_within_limit(seen.termination, limit)?;
         if seen.abandoned || retire != Retire::Clean {
             return Err(leftovers());
         }
@@ -397,6 +398,16 @@ fn text(bytes: Option<Vec<u8>>) -> Result<String, Failed> {
     .map_err(|_| Failed::Incomplete("tool output was not UTF-8".into()))
 }
 
+fn complete_within_limit(termination: drain::Termination, limit: Duration) -> Result<(), Failed> {
+    match termination {
+        drain::Termination::StartupCap | drain::Termination::WorkloadCap => {
+            Err(Failed::Timeout(limit))
+        }
+        drain::Termination::PipeGrace => Err(leftovers()),
+        drain::Termination::Natural => Ok(()),
+    }
+}
+
 fn leftovers() -> Failed {
     Failed::Incomplete("a process or its output survived the launcher".into())
 }
@@ -407,4 +418,24 @@ fn start(error: impl std::fmt::Display) -> Failed {
 
 fn incomplete(error: io::Error) -> Failed {
     Failed::Incomplete(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_capture_cap_before_or_after_exec_is_a_timeout() {
+        let limit = Duration::from_millis(100);
+        for termination in [
+            drain::Termination::StartupCap,
+            drain::Termination::WorkloadCap,
+        ] {
+            let result = complete_within_limit(termination, limit);
+            assert!(
+                matches!(result, Err(Failed::Timeout(actual)) if actual == limit),
+                "{result:?}"
+            );
+        }
+    }
 }

@@ -82,9 +82,14 @@ mod tests {
         let argv = ["fast-gate-no-such-tool".to_owned()];
         let missing = run(&argv, &[], Path::new("."), 1, Duration::from_secs(5), None);
         assert!(matches!(missing, Err(Failed::Start(_))));
-        // Give startup time under load. The grandchild holds the pipes open.
-        let hung = sh("sleep 30 & sleep 30", Duration::from_secs(2));
-        assert!(matches!(hung, Err(Failed::Timeout(_))));
+        // The deadline includes startup, and the stop must reach the pipe-holding grandchild
+        // if the launcher got as far as exec.
+        let limit = Duration::from_millis(100);
+        let hung = sh("sleep 30 & sleep 30", limit);
+        assert!(
+            matches!(hung, Err(Failed::Timeout(actual)) if actual == limit),
+            "{hung:?}"
+        );
     }
 
     #[test]

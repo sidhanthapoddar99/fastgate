@@ -91,16 +91,11 @@ impl Bg {
 pub(crate) fn stop_slices(leases: &std::path::Path) {
     let records = std::fs::read_dir(leases).into_iter().flatten().flatten();
     for entry in records.filter(|e| e.path().extension().is_some_and(|x| x == "run")) {
-        let record: Value = std::fs::read(entry.path())
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
-        if let Some(slice) = record["slice_dir"]
-            .as_str()
-            .and_then(|dir| fast_gate_queue::scope::Slice::from_dir(std::path::Path::new(dir)))
-            .filter(|slice| record["slice"].as_str() == Some(slice.name.as_str()))
+        if let Ok(bytes) = std::fs::read(entry.path())
+            && let Ok(record) =
+                serde_json::from_slice::<fast_gate_queue::store::LaunchRecord>(&bytes)
         {
-            slice.stop();
+            record.stop_verified_slice();
         }
     }
 }
