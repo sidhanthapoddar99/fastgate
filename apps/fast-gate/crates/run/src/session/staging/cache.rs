@@ -21,6 +21,13 @@ pub(super) fn mounts(req: &Request<'_>, step: &str) -> fast_gate_diag::Result<Ve
     if dirs.is_empty() && files.is_empty() {
         return Ok(Vec::new());
     }
+    if !req.prepare_cache_leased {
+        return Err(Diagnostic::error(
+            &code::CANNOT_START,
+            "the prepare has no exclusive cache lease",
+        )
+        .into());
+    }
     let backing = owned(req.prepare_cache, req.root).map_err(|e| {
         Diagnostic::error(
             &code::CANNOT_START,
@@ -79,17 +86,7 @@ fn declared<'a>(req: &'a Request<'_>, step: &str) -> (BTreeSet<&'a Path>, BTreeS
 
 fn owned(cache: &Path, checkout: &Path) -> io::Result<PathBuf> {
     let dir = fs::openat2(fs::CWD, cache, DIR, Mode::empty(), NO_LINKS)?;
-    let stat = std::fs::metadata(checkout)?;
-    let mut hash = Sha256::new();
-    hash.update(checkout.as_os_str().as_encoded_bytes());
-    hash.update(stat.dev().to_le_bytes());
-    hash.update(stat.ino().to_le_bytes());
-    let key: String = hash
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let name = format!("{STAMP}-{key}");
+    let name = prepare_cache_key(checkout)?;
     let path = cache.join(&name);
     match verify(&dir, &name) {
         Ok(()) => return Ok(path),
@@ -113,6 +110,21 @@ fn owned(cache: &Path, checkout: &Path) -> io::Result<PathBuf> {
     }
     verify(dir, &name)?;
     Ok(path)
+}
+
+/// The queue lock and the backing must have the same checkout identity.
+pub fn prepare_cache_key(checkout: &Path) -> io::Result<String> {
+    let stat = std::fs::metadata(checkout)?;
+    let mut hash = Sha256::new();
+    hash.update(checkout.as_os_str().as_encoded_bytes());
+    hash.update(stat.dev().to_le_bytes());
+    hash.update(stat.ino().to_le_bytes());
+    let key: String = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(format!("{STAMP}-{key}"))
 }
 
 fn verify(parent: impl rustix::fd::AsFd, name: &str) -> io::Result<()> {

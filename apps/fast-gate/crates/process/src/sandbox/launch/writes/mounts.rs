@@ -268,9 +268,11 @@ pub(super) fn launch(
     if let Some(path) = env.get(OsStr::new("PATH")) {
         local_paths.extend(std::env::split_paths(path));
     }
-    let mut descriptors = setup
-        .excluded
-        .tools(&mut argv, declared, local_paths, temp.is_some())?;
+    let scaffold = cache_mount_parents(&roots)?;
+    let mut descriptors =
+        setup
+            .excluded
+            .tools(&mut argv, declared, local_paths, temp.is_some(), scaffold)?;
     argv.extend(
         [
             "--unshare-pid",
@@ -332,22 +334,6 @@ pub(super) fn launch(
                 )));
             }
         }
-        if matches!(root, Root::CacheDirectory { .. } | Root::CacheFile { .. }) {
-            let dest = pinned(path).map_err(|why| {
-                io::Error::other(format!(
-                    "the declared prepare cache mount point `{}` is unavailable: {why}",
-                    path.display()
-                ))
-            })?;
-            if FileType::from_raw_mode(fs::fstat(&dest)?.st_mode)
-                != FileType::from_raw_mode(fs::fstat(&fd)?.st_mode)
-            {
-                return Err(io::Error::other(format!(
-                    "the declared prepare cache mount point `{}` has the wrong type",
-                    path.display()
-                )));
-            }
-        }
         let grant = Grant::pin(path, &fd, root.is_directory())?;
         bind(&mut argv, &fd, path, "--bind-fd")?;
         setup.writable.push(grant);
@@ -381,6 +367,57 @@ pub(super) fn launch(
         record_change(receipt, detail)?;
     }
     payload_exit(status?)
+}
+
+fn cache_mount_parents(roots: &[Root]) -> io::Result<BTreeSet<PathBuf>> {
+    let mut parents = BTreeSet::new();
+    for root in roots {
+        if !matches!(root, Root::CacheDirectory { .. } | Root::CacheFile { .. }) {
+            continue;
+        }
+        let path = root.path();
+        let checked = match pinned(path) {
+            Ok(fd) => check_kind(fd, root.is_directory()).map(|()| None),
+            Err(why) if why.kind() == io::ErrorKind::NotFound => nearest_directory(path).map(Some),
+            Err(why) => Err(why),
+        };
+        if let Some(parent) = checked.map_err(|why| {
+            io::Error::other(format!(
+                "the declared prepare cache mount point `{}` is unavailable: {why}",
+                path.display(),
+            ))
+        })? {
+            parents.insert(parent.to_owned());
+        }
+    }
+    Ok(parents)
+}
+
+fn check_kind(fd: OwnedFd, directory: bool) -> io::Result<()> {
+    let kind = if directory {
+        FileType::Directory
+    } else {
+        FileType::RegularFile
+    };
+    if FileType::from_raw_mode(fs::fstat(fd)?.st_mode) == kind {
+        Ok(())
+    } else {
+        Err(io::Error::other("the mount point has the wrong type"))
+    }
+}
+
+fn nearest_directory(path: &Path) -> io::Result<&Path> {
+    for parent in path.ancestors().skip(1) {
+        match pinned(parent) {
+            Ok(fd) => {
+                check_kind(fd, true)?;
+                return Ok(parent);
+            }
+            Err(why) if why.kind() == io::ErrorKind::NotFound => {}
+            Err(why) => return Err(why),
+        }
+    }
+    Err(io::Error::other("no verified cache mount ancestor exists"))
 }
 
 fn record_change(

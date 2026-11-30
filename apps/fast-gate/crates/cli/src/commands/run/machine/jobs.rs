@@ -6,7 +6,9 @@ mod reports;
 mod staging;
 
 use super::{Ctx, Ended, Failure, Home, Launch, Outcome, Picked, Queue, RunId, Work};
-use super::{fault, finish, output_fault, queue_fault, request, sample_peaks};
+use super::{
+    fault, finish, output_fault, queue_fault, request, reserve_prepare_cache, sample_peaks,
+};
 use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use crate::frame::{emit, worker::Recipe};
 use fast_gate_config::{JobId, RunKind};
@@ -520,6 +522,12 @@ impl Driver<'_, '_> {
             workload(&work, name, &plan)
         };
         let (mut request, history) = request(self.queue, &work, timing_key, key, &mut warnings)?;
+        if !matches!(
+            plan.staging.as_deref(),
+            Some(crate::frame::worker::StagingJob::Read { .. })
+        ) {
+            reserve_prepare_cache(&mut request, &work, std::slice::from_ref(&plan.target))?;
+        }
         request.ask.threads_max = threads_max;
         warnings.extend(self.queue.fit_estimate(&mut request).map_err(queue_fault)?);
         if self

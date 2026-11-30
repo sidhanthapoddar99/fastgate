@@ -205,6 +205,11 @@ impl Lease {
         std::iter::once(&self.record.ticket.ask).chain(&self.covered_claims)
     }
 
+    pub fn holds_exclusive_lock(&self, name: &str) -> bool {
+        self.held_asks()
+            .any(|ask| ask.locks.get(name) == Some(&model::LockMode::Exclusive))
+    }
+
     /// The variables a run's tools read their width from, and the lease's own name.
     pub fn env(&self) -> Vec<(String, String)> {
         let n = self.threads().to_string();

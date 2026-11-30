@@ -1,6 +1,7 @@
 //! A worker's assignment to prepare or consume a separate, queue-owned output generation.
 
 mod cache;
+pub use cache::prepare_cache_key;
 
 use super::{OwnedSlice, Request, steps};
 use crate::machine::Share;

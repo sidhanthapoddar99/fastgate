@@ -549,6 +549,7 @@ fn targets(
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
         prepare_cache: &prepare_cache,
+        prepare_cache_leased: run.machine.prepare_cache_leased(&run.loaded.root),
         build_cache: cache
             .as_ref()
             .map(fast_gate_queue::builds::Cache::directory)

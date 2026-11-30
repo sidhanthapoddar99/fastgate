@@ -1170,9 +1170,6 @@ fn a_prepare_cache_is_warm_at_its_recipe_path_without_adopting_host_files() {
     let sample = common::Sample::on_disk();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let root = sample.dir.path();
-    std::fs::create_dir(root.join("builder")).unwrap();
-    std::fs::write(root.join("builder/host"), "ctl-owned").unwrap();
-    std::fs::write(root.join("builder.lock"), "ctl-lock").unwrap();
     std::fs::write(root.join("outside"), "outside").unwrap();
     single_prepare(
         &sample,
@@ -1217,6 +1214,13 @@ PYTHON
             log.contains(&format!("prepare-cache-count={count}")),
             "{log}"
         );
+        if count == 1 {
+            assert!(!root.join("builder").exists());
+            assert!(!root.join("builder.lock").exists());
+            std::fs::create_dir(root.join("builder")).unwrap();
+            std::fs::write(root.join("builder/host"), "ctl-owned").unwrap();
+            std::fs::write(root.join("builder.lock"), "ctl-lock").unwrap();
+        }
         assert_eq!(
             std::fs::read_to_string(root.join("builder/host")).unwrap(),
             "ctl-owned"

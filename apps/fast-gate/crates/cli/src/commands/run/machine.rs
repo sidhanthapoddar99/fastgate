@@ -84,6 +84,11 @@ impl Reserved {
         Ok(self.lease.register_scratch(path)?)
     }
 
+    pub(super) fn prepare_cache_leased(&self, root: &Path) -> bool {
+        fast_gate_run::session::prepare_cache_key(root)
+            .is_ok_and(|key| self.lease.holds_exclusive_lock(&key))
+    }
+
     pub(super) fn close_after_case_failure(
         &self,
         invocation: &fast_gate_queue::model::Registration,
@@ -182,7 +187,7 @@ pub(super) fn launch(
                 &work,
                 selection,
             )? {
-                    jobs::Dispatch::Finished(outcome) => return Ok(*outcome),
+                jobs::Dispatch::Finished(outcome) => return Ok(*outcome),
                 jobs::Dispatch::RetryPrepare(reasons) => {
                     retry = Some(RunId::generate());
                     warnings = reasons;
@@ -209,6 +214,7 @@ pub(super) fn launch(
         };
     }
     let (mut request, _) = request(queue, &work, None, None, &mut warnings)?;
+    reserve_prepare_cache(&mut request, &work, &work.picked.targets)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
     if queue
         .disk_policy(&request.worktree)?
@@ -217,7 +223,8 @@ pub(super) fn launch(
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
     let wait = queue.child_memory_budget().map_or_else(Wait::yes, |_| {
-        let timeout = fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
+        let timeout =
+            fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
         Wait::Until(std::time::Instant::now() + timeout)
     });
     let (run, target) = (request.run.clone(), request.target.clone());
@@ -252,12 +259,46 @@ pub(super) fn launch(
         warnings,
         work.picked.targets.iter().zip(peaks),
     )?;
-    let waits = finished.0.handoff_wait.into_iter().map(|mut wait| {
-        let redactor = fast_gate_run::session::run_redactor(&work.loaded.config, work.filter);
-        wait.reason = redactor.apply(&wait.reason);
-        (lease.run().clone(), wait)
-    }).collect();
+    let waits = finished
+        .0
+        .handoff_wait
+        .into_iter()
+        .map(|mut wait| {
+            let redactor = fast_gate_run::session::run_redactor(&work.loaded.config, work.filter);
+            wait.reason = redactor.apply(&wait.reason);
+            (lease.run().clone(), wait)
+        })
+        .collect();
     with_handoff_waits(ctx, outcome, waits)
+}
+
+fn reserve_prepare_cache(
+    request: &mut Request,
+    work: &Work<'_>,
+    targets: &[String],
+) -> Result<(), Failure> {
+    let config = &work.loaded.config;
+    let has_cache = targets.iter().any(|target| {
+        config.runs[target]
+            .prepare_output
+            .as_ref()
+            .is_some_and(|output| {
+                !output.producer_private.is_empty() || !output.producer_private_files.is_empty()
+            })
+            && config
+                .graph
+                .leaves(target)
+                .is_some_and(|leaves| leaves.iter().any(|leaf| !leaf.prepares.is_empty()))
+    });
+    if has_cache {
+        let key =
+            fast_gate_run::session::prepare_cache_key(&work.loaded.root).map_err(output_fault)?;
+        request
+            .ask
+            .locks
+            .insert(key, fast_gate_queue::model::LockMode::Exclusive);
+    }
+    Ok(())
 }
 
 fn request(
@@ -528,7 +569,8 @@ fn with_handoff_waits(
     }
     let mut printed = emit::result(ctx.json, &ctx.path[0], Ok(outcome));
     if ctx.json {
-        let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(output_fault)?;
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&printed.stdout).map_err(output_fault)?;
         doc["handoff_waits"] = serde_json::to_value(&waits).map_err(output_fault)?;
         printed.stdout = emit::bounded_json(&doc, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
     } else {

@@ -6,6 +6,7 @@ use rustix::fd::{AsFd, AsRawFd, OwnedFd};
 use rustix::fs::{self, AtFlags, StatxFlags};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     ffi::OsString,
     io,
     path::{Path, PathBuf},
@@ -122,10 +123,12 @@ impl ExcludedViews {
         declared: &[PathBuf],
         local_paths: Vec<PathBuf>,
         hide_tmp: bool,
+        scaffold: BTreeSet<PathBuf>,
     ) -> io::Result<Vec<OwnedFd>> {
         let mut view = ToolView {
             local_paths,
             hide_tmp,
+            scaffold,
             ..ToolView::default()
         };
         self.add_siblings(Path::new("/"), argv, &mut view)?;
@@ -152,7 +155,18 @@ impl ExcludedViews {
             {
                 continue;
             }
-            if self.path.starts_with(&path) {
+            if self.path.starts_with(&path)
+                || view.scaffold.iter().any(|dir| dir.starts_with(&path))
+            {
+                let ancestor = pinned(&path)?;
+                if fs::FileType::from_raw_mode(fs::fstat(&ancestor)?.st_mode)
+                    != fs::FileType::Directory
+                {
+                    return Err(io::Error::other(format!(
+                        "the projected directory ancestor `{}` changed type",
+                        path.display()
+                    )));
+                }
                 argv.extend(["--dir".into(), path.as_os_str().into()]);
                 self.add_siblings(&path, argv, view)?;
                 continue;
@@ -236,6 +250,7 @@ struct ToolView {
     bound: Vec<PathBuf>,
     local_paths: Vec<PathBuf>,
     hide_tmp: bool,
+    scaffold: BTreeSet<PathBuf>,
 }
 
 impl ToolView {

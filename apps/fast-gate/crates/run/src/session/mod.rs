@@ -15,7 +15,7 @@ mod observation;
 pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
 mod parts;
 mod staging;
-pub use staging::{PrepareMode, Staging};
+pub use staging::{PrepareMode, Staging, prepare_cache_key};
 mod steps;
 mod target;
 mod watchers;
@@ -61,6 +61,7 @@ pub struct Request<'a> {
     pub scratch: &'a crate::folder::Scratch,
     pub build_cache: Result<&'a Path, &'a str>,
     pub prepare_cache: &'a Path,
+    pub prepare_cache_leased: bool,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,
     /// Stop admitting work after the first failure the runner can verify.
