@@ -99,6 +99,19 @@ fg_queue_run() {
   fg_queue_receipt "$session" "$rc"
 }
 
+fg_queue_activate() {
+  [[ $# == 3 ]] || fg_queue_unavailable "activate needs a pin, thread ceiling and memory in MiB"
+  fg_queue_require_drained
+  fg_queue_profile "$@" || fg_queue_unavailable "the proposed pin and resource profile are invalid"
+  local record
+  record=$(mktemp "$FG_QUEUE_STATE/.active-XXXXXXXX")
+  trap 'rm -f -- "$record"' RETURN
+  printf '%s %s %s\n' "$1" "$2" "$3" > "$record"
+  mv -T -- "$record" "$FG_QUEUE_STATE/active"
+  trap - RETURN
+  say "activated $1 at up to $2 threads and $3 MiB"
+}
+
 case "${1:-}" in
   active|trial)
     exec flock -s -o "$FG_QUEUE_STATE/mode.lock" bash "$run_wrapper" covered "$@" ;;
@@ -116,5 +129,15 @@ case "${1:-}" in
   legacy-body)
     shift
     fg_queue_legacy_body "$@" ;;
+  activate)
+    shift
+    exec flock -x -o "$FG_QUEUE_STATE/mode.lock" bash "$run_wrapper" activate-drained "$@" ;;
+  activate-drained)
+    shift
+    lock=$(fg_queue_legacy_lock) || exit 3
+    exec flock -x -o "$lock" bash "$run_wrapper" activate-locked "$@" ;;
+  activate-locked)
+    shift
+    fg_queue_activate "$@" ;;
   *) fg_queue_unavailable "invalid wrapper invocation" ;;
 esac

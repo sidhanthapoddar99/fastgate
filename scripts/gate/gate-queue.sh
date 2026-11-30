@@ -9,10 +9,14 @@ source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
 usage() { print_help "gate-queue" "run heavy work under the local pin or the legacy lid" \
   'gate-queue run|legacy [--in CHECKOUT] -- COMMAND [ARG…]
   gate-queue trial PIN THREADS MEMORY_MIB [--in CHECKOUT] -- COMMAND [ARG…]
+  gate-queue pin LANDED_COMMIT
+  gate-queue activate PIN THREADS MEMORY_MIB
   gate-queue status' \
   "run     use the active installed pin. With no activation, use the legacy lock and lid.
 legacy  explicitly run once under the old lock and lid after checking other heavy work is retired.
 trial   use an explicit staged pin and resource profile for a proof. Leaves activation unchanged.
+pin     build and stage the tracked tree of an exact landed main commit.
+activate  the lead selects a verified staged pin and resource profile after the rollout proofs.
 status  print the active pin, when set, and any unresolved run IDs." \
   "Workers in a verified enclosing scope reuse it. A red run, interrupt, or unresolved launch never replays automatically."; }
 
@@ -34,6 +38,16 @@ case "$command" in
       if [[ -e $pending || -L $pending ]]; then say "unsettled run: ${pending##*/}"; fi
     done
     exit 0 ;;
+  pin|activate)
+    [[ -z ${FG_CTL_QUEUE_SESSION:-} && -z ${GATE_LID:-} ]] ||
+      fg_queue_unavailable "pin maintenance must run outside enclosing jobs"
+    wrapper="$CTL_ROOT/scripts/gate/queue-run.sh"
+    if [[ $command == pin ]]; then
+      [[ $# == 1 ]] || die "pin needs a landed main commit"
+      exec bash "$wrapper" legacy "$CTL_ROOT" -- bash "$CTL_ROOT/scripts/gate/queue-pin-stage.sh" "$1"
+    fi
+    [[ $# == 3 ]] || die "activate needs a staged pin, threads and memory in MiB"
+    exec bash "$wrapper" activate "$@" ;;
   trial)
     (( $# >= 4 )) || die "trial needs a pin, thread ceiling, memory in MiB and a command"
     pin_args=("$1" "$2" "$3"); shift 3 ;;
