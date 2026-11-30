@@ -47,6 +47,7 @@ impl JobLedger {
             return Err(refused(run, "its output retirement is not committed"));
         };
         let binding = self.remove_provider(id, &record.boot, &allocation, binding)?;
+        let binding = self.begin_output_clear(id, &record.boot, &allocation, binding)?;
         backing::remove(run, &record.boot, &allocation, binding)?;
         let a = self.admission()?;
         let record = self
@@ -78,7 +79,7 @@ impl JobLedger {
                 match current.phase {
                     Phase::Released => return Ok(Removal::Bound(root)),
                     Phase::Removing {
-                        backing: Removal::Bound(_),
+                        backing: Removal::Bound(_) | Removal::Clearing(_),
                         ..
                     } => {}
                     _ => self.move_output(&a, current, Move::ProviderRemoved(control))?,
@@ -87,6 +88,34 @@ impl JobLedger {
             }
             binding => Ok(binding),
         }
+    }
+
+    fn begin_output_clear(
+        &self,
+        id: &GenerationId,
+        boot: &str,
+        allocation: &super::Allocation,
+        binding: Removal,
+    ) -> Result<Removal> {
+        let Removal::Bound(root) = binding else {
+            return Ok(binding);
+        };
+        let run = id.producer();
+        backing::quarantine(run, boot, allocation, root)?;
+        let a = self.admission()?;
+        let current = self
+            .read_output(run)?
+            .filter(|current| current.id == *id)
+            .ok_or_else(|| refused(run, "its retirement claim changed"))?;
+        match current.phase {
+            Phase::Released
+            | Phase::Removing {
+                backing: Removal::Clearing(_),
+                ..
+            } => {}
+            _ => self.move_output(&a, current, Move::BeginClear(root))?,
+        }
+        Ok(Removal::Clearing(root))
     }
 
     fn verify_participants(&self, a: &Admission, store: &Store, record: &Generation) -> Result<()> {

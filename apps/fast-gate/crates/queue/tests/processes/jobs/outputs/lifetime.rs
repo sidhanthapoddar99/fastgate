@@ -409,9 +409,9 @@ fn assert_abandoned_output_recovered(cut: &str) {
         .status()
         .unwrap();
     assert!(status.success());
-    let generation: GenerationId =
+    let (generation, stage): (GenerationId, PathBuf) =
         serde_json::from_slice(&fs::read(dir.path().join("generation.json")).unwrap()).unwrap();
-    let stage = dir.path().join(".fastgate-outputs/generation-prepare");
+    assert!(stage.starts_with(dir.path().join(".fastgate-outputs")));
     assert!(stage.join("studio/witness").exists());
     assert_eq!(
         fs::read_dir(stage.join(".fastgate-provider/payload"))
@@ -446,20 +446,20 @@ pub(crate) fn abandon_output_fixture(cut: &OsStr, root: &Path) -> ! {
                 .source
                 .claim(&publication.pins, &registration)
                 .unwrap();
-            write_generation_and_exit(&fixture);
+            write_generation_and_exit(&fixture, writer.path());
         }
         "published" => {
-            let _publication = prepare(&fixture);
-            write_generation_and_exit(&fixture);
+            let (_publication, stage) = prepare(&fixture);
+            write_generation_and_exit(&fixture, &stage);
         }
         _ => panic!("unknown abandonment cut"),
     }
 }
 
-fn write_generation_and_exit(fixture: &Shared) -> ! {
+fn write_generation_and_exit(fixture: &Shared, stage: &Path) -> ! {
     fs::write(
         fixture.fixture.join("generation.json"),
-        serde_json::to_vec(&fixture.generation).unwrap(),
+        serde_json::to_vec(&(&fixture.generation, stage)).unwrap(),
     )
     .unwrap();
     std::process::exit(0);
@@ -683,7 +683,7 @@ fn equal_sized_edits_to_both_views_cannot_change_the_retired_writers_seal() {
     f.ledger
         .close_invocation(
             &f.invocation,
-            fast_gate_queue::jobs::invocation::Close::Stop,
+            fast_gate_queue::jobs::invocation::Close::Stop("fixture stop".into()),
         )
         .unwrap();
     let _ = f.ledger.drain_invocation(&f.invocation);

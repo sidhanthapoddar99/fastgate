@@ -108,8 +108,11 @@ fn an_exported_v2_token_cannot_close_or_cancel_its_v3_namesake() {
     assert_eq!(old_registration.run, new.registration().run);
     assert_ne!(old_registration.ledger_root, new.registration().ledger_root);
     assert!(
-        v3.close_invocation(&old_invocation, crate::jobs::invocation::Close::Stop)
-            .is_err()
+        v3.close_invocation(
+            &old_invocation,
+            crate::jobs::invocation::Close::Stop("fixture stop".into())
+        )
+        .is_err()
     );
     assert!(new_queue.cancel_job(&old_registration).is_err());
 

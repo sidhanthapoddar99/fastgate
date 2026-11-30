@@ -63,7 +63,7 @@ impl Store {
                 backing::verify_bound(run, &record.boot, allocation, *root)?;
                 Ok(OutputView::Producer {
                     generation: record.id,
-                    root: allocation.path(run),
+                    root: allocation.path(),
                 })
             }
             (Phase::Published { view, .. }, OutputRole::Reader)
@@ -257,7 +257,7 @@ impl Store {
         if allocation.producer != *registration
             || source.registration() != registration
             || !source.owns_output_journal(control, registration)
-            || allocation.path(run) != writer.path
+            || allocation.path() != writer.path
             || source
                 .retained_bytes()
                 .is_none_or(|bytes| bytes > record.manifest.provider_ram)

@@ -99,6 +99,7 @@ enum Phase {
 enum Removal {
     Unbound,
     Bound(RootIdentity),
+    Clearing(RootIdentity),
     Protected {
         root: RootIdentity,
         control: RootIdentity,
@@ -112,24 +113,31 @@ struct Allocation {
     project: String,
     checkout: PathBuf,
     parent: PathBuf,
+    nonce: RunId,
     parent_id: RootIdentity,
     filesystem: Filesystem,
 }
 
 impl Allocation {
-    fn path(&self, run: &RunId) -> PathBuf {
-        self.parent.join(format!("generation-{run}"))
+    fn path(&self) -> PathBuf {
+        self.parent.join(format!("generation-{}", self.nonce))
+    }
+
+    fn clearing(&self) -> PathBuf {
+        self.parent.join(format!(".retiring-{}", self.nonce))
     }
 }
 
 enum Move {
     Reserve(Allocation),
     Bind(Registration, RootIdentity),
+    Collision(Registration),
     Measure(Registration, u64, u64, [u8; 32]),
     Protect(Registration, RootIdentity),
     Publish(OutputCommit),
     BeginRemove(Removal),
     ProviderRemoved(RootIdentity),
+    BeginClear(RootIdentity),
     Removed,
 }
 
@@ -144,6 +152,11 @@ impl Generation {
                 if id_matches(&allocation.producer, &self.id) =>
             {
                 Phase::Reserved(allocation)
+            }
+            (Phase::Reserved(allocation), Move::Collision(producer))
+                if producer == allocation.producer =>
+            {
+                Phase::Released
             }
             (Phase::Reserved(allocation), Move::Bind(producer, root))
                 if producer == allocation.producer =>
@@ -255,6 +268,16 @@ impl Generation {
             ) if *control == retired => Phase::Removing {
                 allocation: allocation.clone(),
                 backing: Removal::Bound(*root),
+            },
+            (
+                Phase::Removing {
+                    allocation,
+                    backing: Removal::Bound(root),
+                },
+                Move::BeginClear(found),
+            ) if *root == found => Phase::Removing {
+                allocation: allocation.clone(),
+                backing: Removal::Clearing(found),
             },
             _ => return false,
         };
@@ -419,8 +442,15 @@ impl Store {
         self.change_output(&a, id, Move::Reserve(allocation.clone()))?;
         a.release()
             .map_err(|error| io(&allocation.parent, "unlocked", &error))?;
-        let (path, root) = backing::create(self, id, &allocation)?;
+        let created = backing::create(&allocation)?;
         let a = self.admission()?;
+        let backing::Created::Bound(path, root) = created else {
+            self.change_output(&a, id, Move::Collision(registration.clone()))?;
+            return Err(refused(
+                run,
+                "its output generation name already belongs to another directory",
+            ));
+        };
         self.change_output(&a, id, Move::Bind(registration.clone(), root))?;
         Ok(OutputWriter {
             id: id.clone(),
@@ -508,7 +538,7 @@ impl Store {
             {
                 Ok(Some(OutputWatch {
                     id: claim.id,
-                    path: allocation.path(run),
+                    path: allocation.path(),
                     root,
                     logical: claim.manifest.logical_root,
                     cap: claim.manifest.cap.bytes(),
