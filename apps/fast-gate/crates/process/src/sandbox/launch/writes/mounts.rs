@@ -251,10 +251,7 @@ pub(super) fn launch(
         devices: Vec::new(),
         broker: None,
         excluded: ExcludedViews::identify()?,
-        hidden_tmp: temp
-            .as_ref()
-            .map(|fd| HostTemporary::identify(fd))
-            .transpose()?,
+        hidden_tmp: temp.as_ref().map(HostTemporary::identify).transpose()?,
         output: None,
         env: env.keys().cloned().collect(),
         started,
