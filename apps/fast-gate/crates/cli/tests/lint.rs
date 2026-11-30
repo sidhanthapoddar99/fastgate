@@ -312,3 +312,58 @@ fn removing_an_oxlint_ignore_or_suppression_checks_unchanged_sources() {
         );
     }
 }
+
+#[test]
+fn an_edit_between_worker_selection_and_capture_setup_refuses_the_report() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if common::guard_off() || fast_gate_process::process::manager::available().is_err() {
+        return; // This fixture intercepts the user manager's capture-slice setup.
+    }
+    for raced in ["a.py", "b.py"] {
+        let sample = fixture();
+        let root = sample.dir.path();
+        let helpers = root.join(".git-fixture-home/bin");
+        let busctl = helpers.join("busctl");
+        fs::create_dir_all(&helpers).unwrap();
+        fs::write(
+            &busctl,
+            r#"#!/bin/sh
+set -eu
+case "$*" in
+  *StartTransientUnit*fastgate_tool_*)
+    printf 'changed during capture setup\n' > "$FG_LINT_RACE_FILE"
+    ;;
+esac
+exec /usr/bin/busctl "$@"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(busctl, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(root.join("app/a.py"), "edited\n").unwrap();
+        let path = format!("{}:{}", helpers.display(), std::env::var("PATH").unwrap());
+        let source = root.join("app").join(raced);
+        let output = sample.run_env(
+            &["lint", "--json"],
+            &[
+                ("PATH", &path),
+                ("FG_LINT_RACE_FILE", source.to_str().unwrap()),
+            ],
+        );
+        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            fs::read_to_string(source).unwrap(),
+            "changed during capture setup\n",
+            "the fixture reached capture setup"
+        );
+        assert_eq!(code(&output), 3, "{raced}: {doc}");
+        assert!(
+            doc["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "FG9013"),
+            "{doc}"
+        );
+    }
+}

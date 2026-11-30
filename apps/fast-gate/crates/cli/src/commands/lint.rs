@@ -1,6 +1,7 @@
 //! Read-only lint and format checks over the selected Git changes.
 
 mod pick;
+mod probe;
 mod worker;
 
 use super::load_args::{CONFIG_VARS, load_args};
@@ -81,31 +82,43 @@ fn execute(
     reference: &str,
     base: &mut Option<String>,
 ) -> Result<Outcome, Failure> {
+    let (loaded, repo, pick) = load_pick(m, reference, base)?;
+    let seal = pick.seal(&loaded)?;
+    if let Some(expected) = &ctx.run_worker
+        && expected.as_slice() != [seal.as_str()]
+    {
+        return Err(probe::drift(
+            "the lint plan changed while it waited for a lease",
+        ));
+    }
+    let no_work = pick.units.is_empty()
+        || (pick.paths.is_empty()
+            && pick
+                .jobs(&loaded)
+                .iter()
+                .all(|job| matches!(job.scope, fast_gate_lint::Scope::Changed(_))));
+    let observed = probe::Observation::take(&loaded, &repo, &pick, !no_work)?;
+    let report = if no_work {
+        outcome(reference, &loaded, &pick, &[], &[]).diagnostics(loaded.warnings.iter().cloned())
+    } else {
+        worker::run(ctx, reference, &loaded, &pick)?
+    };
+    observed.confirm(m, reference, &seal)?;
+    Ok(report)
+}
+
+fn load_pick(
+    m: &ArgMatches,
+    reference: &str,
+    base: &mut Option<String>,
+) -> Result<(Loaded, Repo, pick::Pick), Failure> {
     let loaded = selection::load(m)?;
     let repo = Repo::open(&loaded.root)?;
     let changed = repo.changed(reference, |path| loaded.compiled.ignores_untracked(path))?;
     *base = Some(changed.base.clone());
     let target = m.get_one::<String>("target").map(String::as_str);
     let pick = pick::pick(&loaded, &repo, changed, target)?;
-    if let Some(expected) = &ctx.run_worker
-        && expected.as_slice() != [pick.seal(&loaded)?]
-    {
-        return Err(Diagnostic::error(
-            &code::INPUT_CHANGED,
-            "the lint plan changed while it waited for a lease",
-        )
-        .into());
-    }
-    if pick.units.is_empty()
-        || (pick.paths.is_empty()
-            && pick
-                .jobs(&loaded)
-                .iter()
-                .all(|job| matches!(job.scope, fast_gate_lint::Scope::Changed(_))))
-    {
-        return Ok(outcome(reference, &loaded, &pick, &[], &[]).diagnostics(loaded.warnings));
-    }
-    worker::run(ctx, reference, &loaded, &pick)
+    Ok((loaded, repo, pick))
 }
 
 pub(super) fn comparison(reference: &str, base: Option<&str>, text: &str) -> Outcome {

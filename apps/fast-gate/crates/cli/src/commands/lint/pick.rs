@@ -19,6 +19,8 @@ pub(super) struct Pick {
     pub paths: BTreeSet<String>,
     pub files: Vec<String>,
     pub tracked: Vec<String>,
+    pub configuration: BTreeSet<String>,
+    outside: Vec<String>,
     pub units: Vec<UnitPick>,
 }
 
@@ -45,15 +47,15 @@ pub(super) fn pick(
     } else {
         repo.files()?
     };
-    let whole = changed_configs(loaded, repo, &changed, &project_files)?;
+    let configs = changed_configs(loaded, repo, &changed, &project_files)?;
     let units = match target {
         Some(target) => named(loaded, target)?,
-        None => selected(loaded, &changed, &whole)?,
+        None => selected(loaded, &changed, &configs.changed)?,
     };
     let units: Vec<_> = units
         .into_iter()
         .map(|name| {
-            let scope = if !changed.outside.is_empty() || whole.contains_key(&name) {
+            let scope = if !changed.outside.is_empty() || configs.changed.contains_key(&name) {
                 UnitScope::Full
             } else {
                 UnitScope::Changed
@@ -71,6 +73,8 @@ pub(super) fn pick(
         paths: changed.paths.into_iter().collect(),
         files: project_files,
         tracked,
+        configuration: configs.watched,
+        outside: changed.outside,
         units,
     })
 }
@@ -91,6 +95,12 @@ impl Pick {
                 }
             })
             .collect()
+    }
+
+    pub(super) fn outside_paths(&self, repo: &Repo) -> impl Iterator<Item = String> {
+        self.outside
+            .iter()
+            .map(move |name| repo.top.join(name).display().to_string())
     }
 
     /// A queue handoff checks its original plan. This value is never kept or used to reuse results.
@@ -168,12 +178,18 @@ fn is_lint(loaded: &Loaded, name: &str) -> bool {
         .is_some_and(|target| RUNGS.contains(&target.rung))
 }
 
+#[derive(Default)]
+struct ConfigInputs {
+    changed: BTreeMap<String, BTreeSet<String>>,
+    watched: BTreeSet<String>,
+}
+
 fn changed_configs(
     loaded: &Loaded,
     repo: &Repo,
     changed: &Changed,
     files: &[String],
-) -> Result<BTreeMap<String, BTreeSet<String>>, Failure> {
+) -> Result<ConfigInputs, Failure> {
     let paths: BTreeSet<_> = changed
         .paths
         .iter()
@@ -185,43 +201,61 @@ fn changed_configs(
                 .map(|path| repo.top.join(path).display().to_string()),
         )
         .collect();
-    if paths.is_empty() {
-        return Ok(BTreeMap::new());
-    }
     let extra = loaded.file.with_file_name(EXTRA_FILE);
-    let mut all: BTreeSet<_> = [&loaded.file, &extra]
-        .into_iter()
-        .chain(loaded.layers.iter().filter_map(|layer| layer.file.as_ref()))
-        .map(|file| fast_gate_lint::inputs::configs::shown(&loaded.root, file))
-        .filter(|file| paths.contains(file))
-        .collect();
+    let mut inputs = ConfigInputs {
+        watched: [&loaded.file, &extra]
+            .into_iter()
+            .chain(loaded.layers.iter().filter_map(|layer| layer.file.as_ref()))
+            .map(|file| fast_gate_lint::inputs::configs::shown(&loaded.root, file))
+            .collect(),
+        ..ConfigInputs::default()
+    };
+    if paths.is_empty() {
+        return Ok(inputs);
+    }
+    let mut all: BTreeSet<_> = inputs.watched.intersection(&paths).cloned().collect();
     for path in &changed.paths {
         if loaded.declares_include(Path::new(path))? {
             all.insert(path.clone());
+            inputs.watched.insert(path.clone());
         }
     }
-    Ok(loaded
+    for (name, check) in loaded
         .config
         .checks
         .iter()
         .filter(|(name, _)| is_lint(loaded, name))
-        .filter_map(|(name, check)| {
-            let mut unit = check.unit.clone();
-            unit.root = fast_gate_lint::inputs::normalize(&unit.root).unwrap_or_default();
-            let covered: Vec<_> = files
-                .iter()
-                .chain(&changed.paths)
-                .filter(|file| unit.from_root(file).is_some())
-                .cloned()
-                .collect();
-            let mut affected = all.clone();
-            match fast_gate_lint::inputs::configs::resolve(&unit, &loaded.root, &covered) {
-                Ok(configs) => affected.extend(configs.intersection(&paths).cloned()),
-                Err(_) => affected.extend(paths.iter().cloned()),
+    {
+        let mut affected = all.clone();
+        match native_configs(loaded, &check.unit, files, &changed.paths) {
+            Ok(configs) => {
+                affected.extend(configs.intersection(&paths).cloned());
+                inputs.watched.extend(configs);
             }
-            (!affected.is_empty()).then(|| (name.clone(), affected))
-        })
-        .collect())
+            Err(_) => affected.extend(paths.iter().cloned()),
+        }
+        if !affected.is_empty() {
+            inputs.changed.insert(name.clone(), affected);
+        }
+    }
+    Ok(inputs)
+}
+
+fn native_configs(
+    loaded: &Loaded,
+    unit: &fast_gate_lint::Unit,
+    files: &[String],
+    changes: &[String],
+) -> Result<BTreeSet<String>, String> {
+    let mut unit = unit.clone();
+    unit.root = fast_gate_lint::inputs::normalize(&unit.root)?;
+    let covered: Vec<_> = files
+        .iter()
+        .chain(changes)
+        .filter(|file| unit.from_root(file).is_some())
+        .cloned()
+        .collect();
+    fast_gate_lint::inputs::configs::resolve(&unit, &loaded.root, &covered)
 }
 
 fn failure(why: impl Into<String>) -> Failure {
