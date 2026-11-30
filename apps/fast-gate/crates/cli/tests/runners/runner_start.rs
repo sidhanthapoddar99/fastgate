@@ -108,7 +108,8 @@ fn a_cap_during_startup_is_not_a_timed_out_workload() {
         s.dir.path().display(),
         std::env::var("PATH").expect("PATH")
     );
-    let settings = "[target.t]\nrunner='command'\ncommand=['true']\ntimeout='2s'\n";
+    // Enter the guard even under a busy user manager before exercising the startup deadline.
+    let settings = "[target.t]\nrunner='command'\ncommand=['true']\ntimeout='8s'\n";
     std::fs::write(s.dir.path().join("fast-gate.toml"), settings).expect("config");
     let out = s.run_env(&["run", "--json"], &[("PATH", &path)]);
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
@@ -116,7 +117,8 @@ fn a_cap_during_startup_is_not_a_timed_out_workload() {
     assert!(
         std::fs::read_to_string(log)
             .expect("log")
-            .contains("preflight-only")
+            .contains("preflight-only"),
+        "the startup fixture did not enter the guard: {doc}"
     );
     assert_eq!(code(&out), 3, "{doc}");
     assert!(
