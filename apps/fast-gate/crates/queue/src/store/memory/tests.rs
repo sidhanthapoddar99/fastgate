@@ -349,3 +349,52 @@ fn lose_legacy_supervisor(store: &Store, reg: &Registration) {
         .expect("legacy orphan");
     lock.release().expect("release admission");
 }
+
+#[test]
+fn a_legacy_election_without_a_supervisor_releases_only_the_election() {
+    let dir = tempfile::tempdir().expect("fixture");
+    let (queue, watch) = queue(dir.path());
+    let (_next_lease, next, _) = running(&queue, dir.path(), "eligible");
+    let (lease, old, events) = running(&queue, dir.path(), "legacy");
+    let store = &queue.store;
+
+    let lock = store.admission().expect("admission");
+    let mut record = store.registered_launch(&old).expect("record");
+    record.supervisor = None;
+    store
+        .write_launch(&lock, &old.run, &record)
+        .expect("legacy launch");
+    store
+        .write_memory_state(&Retirement::Stopping {
+            boot: super::super::boot_id().expect("boot").to_owned(),
+            victim: old.clone(),
+            why: LOW.to_owned(),
+        })
+        .expect("legacy election");
+    lock.release().expect("release admission");
+    lease.release().expect("starter gone");
+
+    memory(&watch, 512 << 10);
+    assert_eq!(
+        store.memory_stop(&next, &watch).expect("clear election"),
+        None
+    );
+    assert!(matches!(
+        store.memory_state().expect("state"),
+        Retirement::Watching
+    ));
+    assert!(
+        store
+            .memory_stop(&next, &watch)
+            .expect("new election")
+            .is_some()
+    );
+    assert_eq!(
+        store.state(&old.run).expect("charge"),
+        Some(crate::RunState::Running)
+    );
+    assert_eq!(
+        std::fs::read_to_string(events).expect("legacy tree"),
+        "populated 1\n"
+    );
+}

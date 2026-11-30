@@ -200,12 +200,18 @@ impl Store {
         Ok(())
     }
 
-    /// Only a dead, positively identified supervisor permits takeover. An unreadable observation
-    /// holds the existing decision until it can be resolved.
+    /// Only a dead, positively identified supervisor permits signalling an orphan. A legacy
+    /// slice without a supervisor or ownership proof can relinquish the election without a signal.
     fn takeover(&self, victim: &Registration) -> std::result::Result<Option<LaunchRecord>, ()> {
         let Some(record) = self.retirement_record(victim).map_err(|_| ())? else {
             return Ok(None);
         };
+        if record.supervisor.is_none()
+            && record.slice_dir.is_some()
+            && record.slice_ownership.unverified()
+        {
+            return Ok(Some(record));
+        }
         match supervisor_running(&record) {
             Ok(false) => Ok(Some(record)),
             Ok(true) | Err(_) => Err(()),
