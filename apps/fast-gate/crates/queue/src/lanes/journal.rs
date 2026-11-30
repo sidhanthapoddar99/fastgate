@@ -160,6 +160,48 @@ impl LaneJournal {
         })
     }
 
+    pub(crate) fn recover_shared_output(
+        path: &Path,
+        payload: &Path,
+        expected: RootIdentity,
+        writer: &Registration,
+    ) -> io::Result<()> {
+        let root = open_parent(path)?;
+        if RootIdentity::durable(&root)? != expected {
+            return Err(Errno::STALE.into());
+        }
+        let root = LockedRoot::take(root)?;
+        let Some(record) = read::<Record>(&root.0, RECORD)? else {
+            return Ok(());
+        };
+        let boot = crate::store::boot_id().map_err(io::Error::other)?;
+        if record.version != 3
+            || record.boot != boot
+            || record.control != expected
+            || record
+                .owner
+                .as_ref()
+                .is_some_and(|owner| &owner.writer != writer)
+            || record.claims.values().any(|claim| claim.parent != payload)
+        {
+            return Err(Errno::STALE.into());
+        }
+        Self {
+            root,
+            record,
+            fenced: false,
+        }
+        .recover()
+    }
+
+    pub(in crate::lanes) fn owns_output(
+        &self,
+        control: RootIdentity,
+        writer: &Registration,
+    ) -> bool {
+        self.record.control == control && self.active().is_some_and(|owner| &owner.writer == writer)
+    }
+
     pub(super) fn active(&self) -> Option<&Owner> {
         self.record.owner.as_ref()
     }

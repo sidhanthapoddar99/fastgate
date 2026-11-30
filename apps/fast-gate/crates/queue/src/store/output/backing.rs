@@ -105,6 +105,29 @@ pub(super) fn verify_bound(
     Ok(())
 }
 
+pub(super) fn recover_provider(
+    run: &crate::RunId,
+    boot: &str,
+    allocation: &Allocation,
+    root: RootIdentity,
+    control: RootIdentity,
+) -> Result<()> {
+    // Mounts from a previous boot are gone. The backing still needs normal removal proof.
+    if boot == crate::store::boot_id()? {
+        verify_bound(run, boot, allocation, root)?;
+        let parent = allocation.path(run).join(super::provider::NAME);
+        let path = parent.join("control");
+        crate::lanes::LaneJournal::recover_shared_output(
+            &path,
+            &parent.join(super::provider::PAYLOAD),
+            control,
+            &allocation.producer,
+        )
+        .map_err(|error| io(&path, "recovered", &error))?;
+    }
+    Ok(())
+}
+
 pub(super) fn remove(
     run: &crate::RunId,
     boot: &str,

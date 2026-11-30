@@ -35,6 +35,7 @@ fn debit(record: Generation, leases: &[Live]) -> Option<OutputDebit> {
         Phase::Reserved(allocation)
         | Phase::Filling { allocation, .. }
         | Phase::Measured { allocation, .. }
+        | Phase::Protecting { allocation, .. }
         | Phase::Published { allocation, .. }
         | Phase::Removing { allocation, .. } => allocation,
     };

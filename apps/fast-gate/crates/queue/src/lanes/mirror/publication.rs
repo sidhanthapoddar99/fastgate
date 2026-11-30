@@ -265,6 +265,13 @@ impl SourceGrant<'_> {
         self.source.intent.policy
     }
 
+    pub(crate) fn owns_output_journal(&self, control: RootIdentity, writer: &Registration) -> bool {
+        self._pins.journal().is_some_and(|journal| {
+            crate::lanes::journal::try_lock(&journal)
+                .is_ok_and(|journal| journal.owns_output(control, writer))
+        })
+    }
+
     pub(crate) fn retained_bytes(&self) -> Option<u64> {
         self.source.tree.as_ref().map(|tree| tree.retained_bytes())
     }

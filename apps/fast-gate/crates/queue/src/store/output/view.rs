@@ -152,9 +152,10 @@ impl Store {
             .output_claim(run)?
             .filter(|record| record.id == writer.id && boot_id().ok() == Some(record.boot.as_str()))
             .ok_or_else(|| refused(run, "the shared output's measured record is missing"))?;
-        let Phase::Measured {
+        let Phase::Protecting {
             allocation,
             root,
+            control,
             peak,
             ..
         } = record.phase
@@ -163,6 +164,7 @@ impl Store {
         };
         if allocation.producer != *registration
             || source.registration() != registration
+            || !source.owns_output_journal(control, registration)
             || allocation.path(run) != writer.path
             || source
                 .retained_bytes()
