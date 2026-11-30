@@ -189,6 +189,12 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let rerun = rerun_of(m);
     let filter = if audit { None } else { filter_of(m) };
     let quiet = audit || m.get_flag("quiet");
+    let fail_fast = !audit && !m.get_flag("no-fail-fast") && loaded.config.fail_fast;
+    let max_output = if audit {
+        30
+    } else {
+        m.get_one::<usize>("max-output").copied().unwrap_or(30)
+    };
     let (home, project) = runview::home_and_project(&loaded)?;
     let nothing = runview::nothing_to_run(&picked);
     let mut run_id = new_run_id();
@@ -233,6 +239,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         filter: filter.as_ref(),
                         run_id: &run_id,
                         rerun: &rerun,
+                        fail_fast,
+                        quiet,
+                        max_output,
                     },
                 );
             }
@@ -267,7 +276,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 scratch: &scratch,
                 machine,
                 job: target_job,
-                fail_fast: !audit && !m.get_flag("no-fail-fast") && loaded.config.fail_fast,
+                fail_fast,
                 audit,
                 commit: commit.as_deref(),
             };
@@ -312,14 +321,28 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         report: &report,
         run_id: &run_id,
         run_dir: run_dir.path(),
-        max_output: m.get_one::<usize>("max-output").copied().unwrap_or(30),
+        max_output,
         quiet,
         rerun: &rerun,
     };
-    Ok(output::outcome(&shown)
+    let mut outcome = output::outcome(&shown)
         .field("root", &loaded.root)
         .diagnostics(diags)
-        .exit(worst(&report)))
+        .exit(worst(&report));
+    if target_job.is_some_and(|job| job.part.is_some())
+        && let [target] = report.targets.as_slice()
+    {
+        let reason = match target.parts.as_slice() {
+            [session::PartReport::Result { reason, .. }] => *reason,
+            _ => None,
+        };
+        outcome = outcome.part_evidence(crate::frame::worker::PartEvidence {
+            reason,
+            filter_missed: target.filter_missed,
+            cases: record::case_rows(&report),
+        });
+    }
+    Ok(outcome)
 }
 
 fn mask_scratch_warnings(diags: &mut [Diagnostic], loaded: &Loaded, filter: Option<&Filter>) {
@@ -542,8 +565,14 @@ fn report_directory(
         && let crate::frame::LogDirectory::Invocation(identity) = worker.logs
     {
         let (runs, _) = home.project_dir(Area::Runs, project)?;
-        return Folder::reopen_claim(&runs.join(worker.invocation.run.as_str()), identity)
-            .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into());
+        let open = || {
+            let root = Folder::reopen_claim(&runs.join(worker.invocation.run.as_str()), identity)?;
+            match &worker.part {
+                Some(part) => root.claim_child(&format!("part-{run_id}-{part}")),
+                None => Ok(root),
+            }
+        };
+        return open().map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into());
     }
     run_dir(home, project, run_id)
 }

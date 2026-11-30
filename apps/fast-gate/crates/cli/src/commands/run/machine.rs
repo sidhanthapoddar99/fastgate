@@ -145,6 +145,9 @@ pub(super) struct Work<'a> {
     pub filter: Option<&'a Filter>,
     pub run_id: &'a str,
     pub rerun: &'a str,
+    pub fail_fast: bool,
+    pub quiet: bool,
+    pub max_output: usize,
 }
 
 pub(super) fn launch(
@@ -160,7 +163,13 @@ pub(super) fn launch(
     if jobs::independent(ctx, &work) {
         return jobs::dispatch(ctx, home, queue, warnings, &work);
     }
-    let mut request = request(queue, &work, &mut warnings)?;
+    if let Some(why) = jobs::serial_reason(&work) {
+        warnings.push(Diagnostic::warning(
+            &fast_gate_diag::codes::run::SERIAL_PARTS,
+            why,
+        ));
+    }
+    let mut request = request(queue, &work, None, &mut warnings)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
     if queue
         .disk_policy(&request.worktree)?
@@ -216,6 +225,7 @@ pub(super) fn launch(
 fn request(
     queue: &Queue,
     work: &Work<'_>,
+    timing_key: Option<String>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Request, Failure> {
     let project = work.project.as_str().to_owned();
@@ -231,10 +241,10 @@ fn request(
     } else {
         Class::Suite
     };
-    let target = match work.picked.targets.as_slice() {
+    let target = timing_key.unwrap_or_else(|| match work.picked.targets.as_slice() {
         [one] => format!("run:target:{one}"),
         _ => "run:targets".to_owned(),
-    };
+    });
     let budget = queue
         .limits
         .budget(&queue.machine()?)

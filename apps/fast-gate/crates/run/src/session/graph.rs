@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Completion {
     /// A verified pass, retired tree and verified publication of any required outputs.
     Passed,
+    Filtered,
     Failed(StopReason),
     NotRun,
     Stopped,
@@ -69,7 +70,10 @@ impl<H: Eq> Phase<H> {
             }
             (Self::CaseFailed(owned), Move::Observe(handle, Finished(result)))
                 if *owned == handle
-                    && !matches!(result, Completion::Passed | Completion::NotRun) =>
+                    && !matches!(
+                        result,
+                        Completion::Passed | Completion::Filtered | Completion::NotRun
+                    ) =>
             {
                 Self::Finished(result)
             }
@@ -87,7 +91,7 @@ struct Node<H> {
 
 enum Admission {
     Open,
-    Closed(StopReason),
+    Closed { trigger: JobId, reason: StopReason },
 }
 
 /// Owns the selected dependency graph and fail-fast policy. The queue owns resource admission.
@@ -137,6 +141,10 @@ impl<H: Eq> Graph<H> {
         })
     }
 
+    pub fn nodes(&self) -> impl Iterator<Item = &JobId> {
+        self.jobs.keys()
+    }
+
     pub fn state(&self, id: &JobId) -> Option<State<'_>> {
         let node = self.jobs.get(id)?;
         Some(match node.phase {
@@ -156,7 +164,7 @@ impl<H: Eq> Graph<H> {
             }
         }
         match self.admission {
-            Admission::Closed(reason) => State::NotRun(reason),
+            Admission::Closed { reason, .. } => State::NotRun(reason),
             Admission::Open if ready => State::Ready,
             Admission::Open => State::Waiting,
         }
@@ -183,7 +191,7 @@ impl<H: Eq> Graph<H> {
                     phase
                         .advance(Move::SubmitFailed)
                         .expect("a ready job is pending");
-                    self.stop(StopReason::CouldNotRun);
+                    self.stop(&id, StopReason::CouldNotRun);
                     return Err(error);
                 }
             };
@@ -208,16 +216,26 @@ impl<H: Eq> Graph<H> {
             Observation::Finished(
                 Completion::Stopped | Completion::NotRun | Completion::Unjudged,
             ) => Some(StopReason::CouldNotRun),
-            Observation::Finished(Completion::Passed) => None,
+            Observation::Finished(Completion::Passed | Completion::Filtered) => None,
         };
-        Ok(failure.and_then(|reason| self.stop(reason)))
+        Ok(failure.and_then(|reason| self.stop(id, reason)))
     }
 
-    fn stop(&mut self, reason: StopReason) -> Option<StopReason> {
+    pub fn stopped(&self) -> Option<(&JobId, StopReason)> {
+        match &self.admission {
+            Admission::Open => None,
+            Admission::Closed { trigger, reason } => Some((trigger, *reason)),
+        }
+    }
+
+    fn stop(&mut self, id: &JobId, reason: StopReason) -> Option<StopReason> {
         if matches!(self.admission, Admission::Open)
             && (self.fail_fast || reason != StopReason::CaseFailure)
         {
-            self.admission = Admission::Closed(reason);
+            self.admission = Admission::Closed {
+                trigger: id.clone(),
+                reason,
+            };
             Some(reason)
         } else {
             None

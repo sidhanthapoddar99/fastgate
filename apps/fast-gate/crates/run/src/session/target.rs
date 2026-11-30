@@ -291,6 +291,23 @@ fn launcher(
         .and_then(|w| w.environment.clone())
         .unwrap_or_else(|| super::run_env(req, &t.run.env));
     env.extend(route.environment());
+    if req.part.is_some()
+        && matches!(
+            t.run.kind,
+            fast_gate_config::RunKind::Nextest(_) | fast_gate_config::RunKind::CargoTest(_)
+        )
+    {
+        let width = t.share.width();
+        // Stay within this job's grant even if a checkout or its environment asks for more.
+        let jobs = env.get("CARGO_BUILD_JOBS").map_or(width, |configured| {
+            configured
+                .parse::<u32>()
+                .ok()
+                .filter(|jobs| *jobs > 0)
+                .map_or(width, |jobs| jobs.min(width))
+        });
+        env.insert("CARGO_BUILD_JOBS".into(), jobs.to_string());
+    }
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check())

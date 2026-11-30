@@ -13,35 +13,74 @@ pub fn record(
     run_id: &str,
     report: &Report,
 ) -> fast_gate_diag::Result<()> {
-    let started_ms = run_id
-        .split('-')
-        .next()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    let run = RunRow {
-        id: run_id.to_owned(),
-        project: project.as_str().to_owned(),
-        started_ms,
-        commit,
-        worktree: path_text(root),
-        width: report.width,
-        load_max: report.seen.load_max,
-        over_full: report.seen.over_full,
-        fast_gate: env!("CARGO_PKG_VERSION").to_owned(),
-        filter: report.filter.clone(),
-    };
     let targets: Vec<_> = report
         .targets
         .iter()
         .map(|t| target_row(t, report.stopped.as_ref()))
         .collect();
-    let cases: Vec<CaseRow> = report
+    let cases = case_rows(report);
+    save(
+        home,
+        project,
+        Details {
+            root,
+            commit,
+            id: run_id,
+            width: report.width,
+            load_max: report.seen.load_max,
+            over_full: report.seen.over_full,
+            filter: report.filter.clone(),
+        },
+        &targets,
+        &cases,
+    )
+}
+
+pub struct Details<'a> {
+    pub root: &'a Path,
+    pub commit: Option<String>,
+    pub id: &'a str,
+    pub width: u32,
+    pub load_max: Option<f64>,
+    pub over_full: bool,
+    pub filter: Option<String>,
+}
+
+pub fn save(
+    home: &Home,
+    project: &ProjectId,
+    run: Details<'_>,
+    targets: &[TargetRow],
+    cases: &[CaseRow],
+) -> fast_gate_diag::Result<()> {
+    let started_ms = run
+        .id
+        .split('-')
+        .next()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let run = RunRow {
+        id: run.id.to_owned(),
+        project: project.as_str().to_owned(),
+        started_ms,
+        commit: run.commit,
+        worktree: path_text(run.root),
+        width: run.width,
+        load_max: run.load_max,
+        over_full: run.over_full,
+        fast_gate: env!("CARGO_PKG_VERSION").to_owned(),
+        filter: run.filter,
+    };
+    let mut store = fast_gate_home::Store::open(home)?;
+    fast_gate_timings::record(&mut store, &run, targets, cases, KEEP_RUNS)
+}
+
+pub fn case_rows(report: &Report) -> Vec<CaseRow> {
+    report
         .targets
         .iter()
         .flat_map(|t| t.cases.iter().flat_map(|c| attempts(&t.name, c)))
-        .collect();
-    let mut store = fast_gate_home::Store::open(home)?;
-    fast_gate_timings::record(&mut store, &run, &targets, &cases, KEEP_RUNS)
+        .collect()
 }
 
 fn target_row(t: &TargetReport, stopped: Option<&Stopped>) -> TargetRow {

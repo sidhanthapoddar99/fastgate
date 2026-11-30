@@ -22,6 +22,7 @@ pub enum PartReport {
         wall: Duration,
         filterable: bool,
         skipped: usize,
+        reason: Option<StopReason>,
     },
     Filtered {
         name: String,
@@ -106,12 +107,12 @@ impl Selection {
 }
 
 enum Part {
-    Observed(Box<TargetReport>),
+    Observed(Box<TargetReport>, Option<StopReason>),
     Filtered(String),
     Halted { name: String, reason: StopReason },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
     CaseFailure,
@@ -183,8 +184,12 @@ fn collect(
             }
             None => target::Leaf::blocked(target::unknown(req, name)),
         };
+        let reason = match &leaf.outcome {
+            target::Outcome::Failed(reason) => Some(*reason),
+            _ => None,
+        };
         admission.advance(name, leaf.outcome, req.fail_fast);
-        parts.push(Part::Observed(Box::new(leaf.report)));
+        parts.push(Part::Observed(Box::new(leaf.report), reason));
     }
     if let (Admission::Halted { part, .. }, Phase::Around(_)) = (admission, &*phase) {
         phase.advance(Move::Part {
@@ -225,7 +230,7 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
     let target = parent.name;
     let filter_missed = !records
         .iter()
-        .any(|record| matches!(record, Part::Observed(leaf) if !leaf.filter_missed));
+        .any(|record| matches!(record, Part::Observed(leaf, _) if !leaf.filter_missed));
     let mut combined = TargetReport {
         name: target.to_owned(),
         status: TargetStatus::NoTests,
@@ -265,7 +270,7 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
     let mut exit = None::<u8>;
     for record in records {
         let part = match record {
-            Part::Observed(mut leaf) => {
+            Part::Observed(mut leaf, reason) => {
                 combined.observations.append(&mut leaf.observations);
                 if !combined.filter_missed {
                     spare_filter_miss(&mut leaf);
@@ -285,7 +290,7 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
                     })
                 };
                 exit = Some(exit.unwrap_or(0).max(leaf.exit()));
-                merge(combined, *leaf)
+                merge(combined, *leaf, reason)
             }
             Part::Halted { name, reason } => PartReport::NotRun { name, reason },
             Part::Filtered(name) => PartReport::Filtered { name },
@@ -295,7 +300,11 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
     exit
 }
 
-fn merge(combined: &mut TargetReport, leaf: TargetReport) -> PartReport {
+fn merge(
+    combined: &mut TargetReport,
+    leaf: TargetReport,
+    reason: Option<StopReason>,
+) -> PartReport {
     combined.peak_bytes = combined.peak_bytes.max(leaf.peak_bytes);
     if combined.peak_bytes.is_some() {
         combined.peak_scope = "cgroup slice";
@@ -319,6 +328,7 @@ fn merge(combined: &mut TargetReport, leaf: TargetReport) -> PartReport {
             wall: leaf.wall,
             filterable: leaf.filterable,
             skipped: leaf.skipped,
+            reason,
         }
     }
 }

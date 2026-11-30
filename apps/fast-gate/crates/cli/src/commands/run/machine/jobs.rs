@@ -1,41 +1,58 @@
 //! Dispatch independent targets through their own leases in the original selection order.
 
+mod parallel;
 mod reports;
+mod staging;
 
 use super::{Ctx, Ended, Failure, Home, Launch, Outcome, Picked, Queue, RunId, Work};
 use super::{fault, finish, output_fault, queue_fault, request, sample_peaks};
 use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use crate::frame::{emit, worker::Recipe};
+use fast_gate_config::{JobId, RunKind};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::jobs::invocation::Close;
 use fast_gate_queue::jobs::lifecycle::Verdict;
 use fast_gate_queue::launch::{Interrupt, RetiredJob, StartWait};
 use fast_gate_queue::model::Registration;
 use fast_gate_queue::store::JobLedger;
+use fast_gate_run::session::graph::Graph;
 use std::fs::File;
 
 pub(super) fn independent(ctx: &Ctx<'_>, work: &Work<'_>) -> bool {
+    ctx.path.as_slice() == ["run"]
+        && !work.picked.targets.is_empty()
+        && serial_reason(work).is_none()
+}
+
+pub(super) fn serial_reason(work: &Work<'_>) -> Option<String> {
     let selected = &work.picked.targets;
-    if ctx.path.as_slice() != ["run"]
-        || selected.is_empty()
-        || (selected.len() > 1 && work.filter.is_some())
-    {
-        return false;
-    }
     let config = &work.loaded.config;
-    selected
-        .iter()
-        .flat_map(|target| config.execution_names(target))
-        .all(|name| {
-            config
-                .runs
-                .get(name)
-                .is_some_and(|run| run.needs.is_empty())
-                && !config
-                    .external
-                    .iter()
-                    .any(|external| external.targets.contains(name))
-        })
+    let graph =
+        Graph::<Registration>::select(&config.graph, selected, work.filter, work.fail_fast).ok()?;
+    if let Some(plan) = staging::Plan::select(work, &graph) {
+        return Some(format!(
+            "serial execution preserves the shared preparation for {}",
+            plan.steps.join(", ")
+        ));
+    }
+    if graph.nodes().any(|id| {
+        let name = match id {
+            JobId::Part { name, .. } | JobId::Target(name) => name,
+            JobId::Step(_) => return false,
+        };
+        config
+            .external
+            .iter()
+            .any(|external| external.targets.contains(name))
+    }) {
+        return Some("serial execution preserves the shared external resources".into());
+    }
+    if selected.len() > 1 && work.filter.is_some() {
+        return Some(
+            "serial execution reconciles the case filter across the selected targets".into(),
+        );
+    }
+    None
 }
 
 pub(super) fn dispatch(
@@ -119,6 +136,13 @@ impl Driver<'_, '_> {
     fn run(&self, warnings: Vec<Diagnostic>) -> Result<Delivery, Failure> {
         let targets = &self.work.picked.targets;
         if let [target] = targets.as_slice() {
+            if let Some(parts) = self.parts(target) {
+                let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
+                return self
+                    .parallel(target, parts, &root, warnings)
+                    .and_then(|packet| packet.render(self.ctx.json))
+                    .map(Delivery::Complete);
+            }
             let leaf = self.leaf(
                 target,
                 self.invocation.run.clone(),
@@ -138,6 +162,10 @@ impl Driver<'_, '_> {
             warnings,
             || self.interrupt.requested(),
             |target| {
+                if let Some(parts) = self.parts(target) {
+                    let packet = self.parallel(target, parts, &root, Vec::new())?;
+                    return Ok(LeafOutcome::Report(packet));
+                }
                 self.leaf(
                     target,
                     RunId::generate(),
@@ -147,6 +175,13 @@ impl Driver<'_, '_> {
                 .packet(self.ctx, target)
             },
         )
+    }
+
+    fn parts(&self, target: &str) -> Option<&[String]> {
+        match &self.work.loaded.config.runs.get(target)?.kind {
+            RunKind::Parts(parts) => Some(parts),
+            _ => None,
+        }
     }
 
     fn close(&self, reason: &str) {
@@ -214,7 +249,14 @@ impl Driver<'_, '_> {
         };
         let timeout = work.loaded.config.runs[name].timeout;
         let deadline = StartWait::deadline_after(timeout)?;
-        let mut request = request(self.queue, &work, &mut warnings)?;
+        let timing_key = plan
+            .part
+            .as_ref()
+            .map(|part| format!("run:part:{}::{part}", plan.target));
+        let mut request = request(self.queue, &work, timing_key, &mut warnings)?;
+        if plan.part.is_some() {
+            request.ask.threads_max = part_width(&work.loaded.config.runs[name]);
+        }
         warnings.extend(self.queue.fit_estimate(&mut request).map_err(queue_fault)?);
         if self
             .queue
@@ -321,6 +363,8 @@ impl Driver<'_, '_> {
         }
         Ok(Leaf {
             run: prepared.run,
+            target: prepared.plan.target,
+            part: prepared.plan.part,
             report: prepared.report,
             retired,
             interrupted: self.interrupt.requested(),
@@ -328,6 +372,16 @@ impl Driver<'_, '_> {
             peak: peaks[0],
         })
     }
+}
+
+fn part_width(run: &fast_gate_config::Run) -> u32 {
+    let max = match &run.kind {
+        RunKind::Command { .. } => return 1,
+        RunKind::CargoTest(test) => test.threads,
+        RunKind::Nextest(test) => test.threads,
+        RunKind::Parts(_) => unreachable!("a part is a leaf"),
+    };
+    max.map_or(u32::MAX, std::num::NonZeroU32::get)
 }
 
 struct Prepared {
@@ -359,6 +413,8 @@ enum LeafOutcome {
 
 struct Leaf {
     run: RunId,
+    target: String,
+    part: Option<String>,
     report: File,
     retired: RetiredJob,
     interrupted: bool,

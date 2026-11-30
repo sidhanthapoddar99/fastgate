@@ -287,3 +287,101 @@ command = ["sh", "-c", "cat prepared > consumed"]
     );
     assert!(!root.join("consumed").exists());
 }
+
+const INDEPENDENT: &str = r#"
+[share]
+cpu = "2"
+[target.mix]
+runner = "parts"
+parts = ["first", "second"]
+[target.first]
+runner = "command"
+selection = "opt-in"
+timeout = "8s"
+command = ["sh", "-c", 'touch first.ready; until test -f second.ready; do sleep .02; done; exit FIRST_EXIT']
+[target.second]
+runner = "command"
+selection = "opt-in"
+timeout = "8s"
+command = ["sh", "-c", 'touch second.ready; until test -f first.ready; do sleep .02; done; SECOND_END']
+"#;
+
+#[test]
+fn independent_parts_overlap_and_keep_a_single_parent_history() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        &INDEPENDENT
+            .replace("FIRST_EXIT", "0")
+            .replace("SECOND_END", "true"),
+    );
+    let (doc, out) = sample.json(&["run", "mix"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][0]["name"], "first", "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][1]["name"], "second", "{doc}");
+    assert_ne!(
+        doc["targets"][0]["parts"][0]["log"],
+        doc["targets"][0]["parts"][1]["log"]
+    );
+    let (times, _) = sample.json(&["times", "mix"]);
+    let rows = times["cases"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{times}");
+    assert!(rows.iter().any(|row| row["case_id"] == "first::first"));
+    assert!(rows.iter().any(|row| row["case_id"] == "second::second"));
+}
+
+#[test]
+fn fail_fast_stops_a_started_sibling_and_opt_outs_keep_it_running() {
+    for mode in ["default", "--no-fail-fast", "config"] {
+        let sample = Sample::new();
+        let peer = if mode == "default" {
+            "sleep 6; touch completed"
+        } else {
+            "sleep .2; touch completed"
+        };
+        let mut source = INDEPENDENT
+            .replace("FIRST_EXIT", "1")
+            .replace("SECOND_END", peer);
+        if mode == "config" {
+            source = format!("[defaults]\nfail_fast = false\n{source}");
+        }
+        config(&sample, &source);
+        let mut args = vec!["run", "mix"];
+        if mode.starts_with("--") {
+            args.push(mode);
+        }
+        let (doc, out) = sample.json(&args);
+        assert_eq!(code(&out), 1, "{doc}");
+        let second = &doc["targets"][0]["parts"][1];
+        if mode == "default" {
+            assert_eq!(second["status"], "stopped", "{doc}");
+            assert!(second["cases"].is_null(), "{doc}");
+            assert_eq!(doc["stopped"]["first_case"], "first::first", "{doc}");
+            assert!(!sample.dir.path().join("completed").exists());
+        } else {
+            assert_eq!(second["status"], "passed", "{doc}");
+            assert!(doc["stopped"].is_null(), "{doc}");
+            assert!(sample.dir.path().join("completed").exists());
+        }
+    }
+}
+
+#[test]
+fn a_shared_prepare_uses_the_serial_route_and_reports_why() {
+    let sample = Sample::new();
+    config(&sample, PARTS);
+    let (doc, out) = sample.json(&["run", "mix", "--no-fail-fast"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    let diagnostics = doc["diagnostics"].as_array().unwrap();
+    assert!(
+        diagnostics.iter().any(|row| {
+            row["code"] == "FG6015"
+                && row["cause"]
+                    .as_str()
+                    .is_some_and(|cause| cause.contains("shared preparation for prepare"))
+        }),
+        "{doc}"
+    );
+    assert_eq!(order(&sample), "firststepsecondthird");
+}

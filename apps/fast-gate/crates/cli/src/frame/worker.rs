@@ -59,6 +59,14 @@ impl TargetJob {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartEvidence {
+    pub reason: Option<fast_gate_run::session::StopReason>,
+    pub filter_missed: bool,
+    pub cases: Vec<fast_gate_timings::CaseRow>,
+}
+
 /// The effective recipe used for admission. It travels only in the worker's anonymous
 /// report file, before the worker clears that file to write the result. Nothing derived
 /// from credentials goes to argv, the environment or the durable job record.

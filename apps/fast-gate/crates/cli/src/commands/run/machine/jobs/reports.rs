@@ -13,10 +13,10 @@ use std::io::{Read, Seek};
 use std::path::Path;
 
 pub(super) struct Packet {
-    worker: JobPacket,
-    exit: u8,
-    bytes: usize,
-    temp: Option<TempUsage>,
+    pub(super) worker: JobPacket,
+    pub(super) exit: u8,
+    pub(super) bytes: usize,
+    pub(super) temp: Option<TempUsage>,
 }
 
 impl Packet {
@@ -231,7 +231,7 @@ impl<'a> Reports<'a> {
         doc["targets"] = json!(collect(&self.packets, "targets")?);
         doc["failures"] = json!(collect(&self.packets, "failures")?);
         doc["diagnostics"] = json!(collect(&self.packets, "diagnostics")?);
-        doc["cases"] = self.counts()?;
+        doc["cases"] = counts(&self.packets)?;
         merge_measurements(&mut doc, &self.packets)?;
         if let Some(last) = self.packets.last() {
             doc["stopped"] = last.worker.document["stopped"].clone();
@@ -298,25 +298,6 @@ impl<'a> Reports<'a> {
             diagnostics.push_str(&stopped.stderr);
         }
         Ok(unsettled)
-    }
-
-    fn counts(&self) -> Result<Value, Failure> {
-        let mut totals = serde_json::Map::new();
-        for name in [
-            "selected", "passed", "failed", "not_run", "unjudged", "skipped",
-        ] {
-            let mut total = 0_u64;
-            for packet in &self.packets {
-                total = packet.worker.document["cases"][name]
-                    .as_u64()
-                    .and_then(|count| total.checked_add(count))
-                    .ok_or_else(|| {
-                        fault(format!("a worker's {name} case count could not be read"))
-                    })?;
-            }
-            totals.insert(name.into(), json!(total));
-        }
-        Ok(Value::Object(totals))
     }
 
     fn text(&self, doc: &Value, dir: &Path, omitted: usize, unsettled: &[String]) -> String {
@@ -390,6 +371,23 @@ impl<'a> Reports<'a> {
     }
 }
 
+pub(super) fn counts(packets: &[Packet]) -> Result<Value, Failure> {
+    let mut totals = serde_json::Map::new();
+    for name in [
+        "selected", "passed", "failed", "not_run", "unjudged", "skipped",
+    ] {
+        let mut total = 0_u64;
+        for packet in packets {
+            total = packet.worker.document["cases"][name]
+                .as_u64()
+                .and_then(|count| total.checked_add(count))
+                .ok_or_else(|| fault(format!("a worker's {name} case count could not be read")))?;
+        }
+        totals.insert(name.into(), json!(total));
+    }
+    Ok(Value::Object(totals))
+}
+
 fn with_targets(mut command: String, targets: &[String]) -> String {
     use std::fmt::Write;
     for target in targets {
@@ -398,7 +396,7 @@ fn with_targets(mut command: String, targets: &[String]) -> String {
     command
 }
 
-fn collect(packets: &[Packet], key: &str) -> Result<Vec<Value>, Failure> {
+pub(super) fn collect(packets: &[Packet], key: &str) -> Result<Vec<Value>, Failure> {
     let mut result = Vec::new();
     for packet in packets {
         let array = packet.worker.document[key]
@@ -409,7 +407,7 @@ fn collect(packets: &[Packet], key: &str) -> Result<Vec<Value>, Failure> {
     Ok(result)
 }
 
-fn append_warnings(
+pub(super) fn append_warnings(
     doc: &mut Value,
     text: &mut String,
     warnings: Vec<Diagnostic>,
@@ -426,7 +424,7 @@ fn append_warnings(
     Ok(())
 }
 
-fn merge_measurements(doc: &mut Value, packets: &[Packet]) -> Result<(), Failure> {
+pub(super) fn merge_measurements(doc: &mut Value, packets: &[Packet]) -> Result<(), Failure> {
     let mut width = 0;
     let mut load: Option<f64> = None;
     let mut over = false;
@@ -449,7 +447,7 @@ fn merge_measurements(doc: &mut Value, packets: &[Packet]) -> Result<(), Failure
     Ok(())
 }
 
-fn bound_failures(doc: &mut Value, packets: &[Packet]) -> Result<(), Failure> {
+pub(super) fn bound_failures(doc: &mut Value, packets: &[Packet]) -> Result<(), Failure> {
     let failures = doc["failures"]
         .as_array_mut()
         .ok_or_else(|| fault("the result has no failure list"))?;
