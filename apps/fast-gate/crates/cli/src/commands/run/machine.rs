@@ -169,15 +169,42 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
+    let mut retry = None;
     if work.prepare_audit || (ctx.path.as_slice() == ["run"] && !work.picked.targets.is_empty()) {
         match jobs::select(home, &work) {
-            Ok(selection) => return jobs::dispatch(ctx, home, queue, warnings, &work, selection),
+            Ok(selection) => match jobs::dispatch(
+                ctx,
+                home,
+                queue,
+                std::mem::take(&mut warnings),
+                &work,
+                selection,
+            )? {
+                    jobs::Dispatch::Finished(outcome) => return Ok(*outcome),
+                jobs::Dispatch::RetryPrepare(reasons) => {
+                    retry = Some(RunId::generate());
+                    warnings = reasons;
+                }
+            },
             Err(why) if work.prepare_audit => return Err(fault(why)),
             Err(why) => warnings.push(Diagnostic::warning(
                 &fast_gate_diag::codes::run::SERIAL_PARTS,
                 why,
             )),
         }
+    }
+    if let Some(run) = retry {
+        let work = Work {
+            run_id: run.as_str(),
+            ..work
+        };
+        let selection = jobs::local_prepares(&work)?;
+        return match jobs::dispatch(ctx, home, queue, warnings, &work, selection)? {
+            jobs::Dispatch::Finished(outcome) => Ok(*outcome),
+            jobs::Dispatch::RetryPrepare(_) => {
+                Err(fault("local prepares cannot request shared preparation"))
+            }
+        };
     }
     let (mut request, _) = request(queue, &work, None, None, &mut warnings)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);

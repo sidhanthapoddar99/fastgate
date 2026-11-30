@@ -214,6 +214,8 @@ fn inspect_published(
 }
 
 fn pinned_view(view: &PublishedView) -> std::io::Result<OwnedFd> {
+    let parent = view.path.parent().ok_or(rustix::io::Errno::INVAL)?;
+    fast_gate_process::sandbox::ViewRoot::verify_parent(parent)?;
     let fd = backing::open(&view.path).map_err(std::io::Error::other)?;
     verify_provider_fd(&fd, view.identity)?;
     Ok(fd)
@@ -281,12 +283,19 @@ impl Store {
         let deadline = output_deadline(&job)?;
         let path = source.output_provider_path().to_owned();
         let parent = Path::new(super::provider::NAME).join(super::provider::PAYLOAD);
-        if path.parent() != Some(writer.path.join(&parent).as_path()) {
-            return Err(refused(
-                run,
-                "the protected mount must use the funded provider parent",
-            ));
-        }
+        let external = if path.parent() == Some(writer.path.join(&parent).as_path()) {
+            None
+        } else {
+            let views = fast_gate_process::sandbox::ViewRoot::claim()
+                .map_err(|why| refused(run, &why.to_string()))?;
+            if path.parent() != Some(views.path()) {
+                return Err(refused(
+                    run,
+                    "the protected mount must use the isolated source-view root",
+                ));
+            }
+            Some(views)
+        };
         let view = PublishedView {
             path,
             identity: source.provider_root(),
@@ -298,6 +307,7 @@ impl Store {
             backing: writer.path.clone(),
             root,
             view,
+            external,
             logical: record.manifest.logical_root,
             cap: record.manifest.cap.bytes(),
         };
@@ -331,6 +341,7 @@ struct ProducerProbe {
     backing: PathBuf,
     root: RootIdentity,
     view: PublishedView,
+    external: Option<fast_gate_process::sandbox::ViewRoot>,
     logical: PathBuf,
     cap: u64,
 }
@@ -348,10 +359,16 @@ impl ProducerProbe {
 
     fn inspect_now(self, deadline: MonotonicDeadline) -> std::io::Result<(PublishedView, u64)> {
         let fd = &*self.fd;
+        let (view_parent, view_base) = self
+            .external
+            .as_ref()
+            .map_or((fd.as_fd(), self.backing.as_path()), |root| {
+                (root.as_fd(), root.path())
+            });
         let provider = self
             .view
             .path
-            .strip_prefix(&self.backing)
+            .strip_prefix(view_base)
             .map_err(std::io::Error::other)?;
         if RootIdentity::durable(fd)? != self.root {
             return Err(std::io::Error::other(
@@ -359,7 +376,7 @@ impl ProducerProbe {
             ));
         }
         let provider = fs::openat2(
-            fd,
+            view_parent,
             provider,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
@@ -410,6 +427,7 @@ mod tests {
             content: [0; 32],
         };
         let probe = ProducerProbe {
+            external: None,
             fd,
             backing: dir.path().into(),
             root,

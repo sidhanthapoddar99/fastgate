@@ -528,6 +528,7 @@ fn targets(
         run.machine.close_after_case_failure(&job.invocation)
     };
     let part = run.job.and_then(|job| job.part.as_ref());
+    let prepare_cache = run.home.path(Area::Cache);
     let req = Request {
         root: &run.loaded.root,
         config: &run.loaded.config,
@@ -542,6 +543,7 @@ fn targets(
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
+        prepare_cache: &prepare_cache,
         build_cache: cache
             .as_ref()
             .map(fast_gate_queue::builds::Cache::directory)

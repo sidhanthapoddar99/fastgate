@@ -3,8 +3,10 @@
 mod ipc;
 pub mod launch;
 mod shm;
+mod views;
 
 pub use shm::SharedMemoryBaseline;
+pub use views::ViewRoot;
 
 use landlock::{
     ABI, Access, AccessFs, AccessNet, BitFlags, CompatLevel, Compatible, PathBeneath,
@@ -48,6 +50,12 @@ pub fn enforce(grants: &[Grant<'_>]) -> io::Result<()> {
         .map_err(io::Error::other)?;
     install(rules, grants, AccessFs::from_all(ABI))?;
     seccompiler::apply_filter_all_threads(&ipc).map_err(io::Error::other)
+}
+
+/// Keep the verified mount tree and refuse imports of unverified descriptors.
+fn enforce_namespace() -> io::Result<()> {
+    rustix::thread::set_no_new_privs(true)?;
+    seccompiler::apply_filter_all_threads(&ipc::filter()?).map_err(io::Error::other)
 }
 
 /// Apply the shared Landlock installer with the writes-only policy for an ordinary checkout.

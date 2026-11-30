@@ -40,7 +40,14 @@ impl Provider {
     ) -> Result<(Self, (u64, u64)), Failure> {
         let sealed = (|| {
             let backing = retired.output_provider_root(&writer)?;
-            Self::seal(&backing, registration, project, writer.path(), logical, started)
+            Self::seal(
+                &backing,
+                registration,
+                project,
+                writer.path(),
+                logical,
+                started,
+            )
         })();
         let mut provider = match sealed {
             Ok(provider) => provider,
@@ -112,7 +119,7 @@ impl Provider {
             },
         )
         .map_err(provider_fault)?;
-        let mount = MountIntent::plan(backing.parent()).map_err(provider_fault)?;
+        let mount = MountIntent::isolated().map_err(provider_fault)?;
         let source = mirror
             .publish(
                 &mut pins,

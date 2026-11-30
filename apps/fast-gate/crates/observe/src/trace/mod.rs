@@ -30,6 +30,7 @@ pub(crate) struct Parsed {
     pub accesses: BTreeSet<Access>,
     pub faults: BTreeSet<Unkeyable>,
     pub writes: Option<WriteEvidence>,
+    pub read_only_denials: usize,
     primary: Option<u32>,
     live: BTreeSet<u32>,
     exited: BTreeSet<u32>,
@@ -111,6 +112,13 @@ impl Parsed {
     }
 
     fn line(&mut self, line: &str, position: usize, root: &Path) -> Option<()> {
+        if self.writes.is_some()
+            && line
+                .rsplit_once(" = ")
+                .is_some_and(|(_, result)| result.starts_with("-1 EROFS "))
+        {
+            self.read_only_denials += 1;
+        }
         let (pid, text) = line.split_once(' ')?;
         let pid: u32 = pid.parse().ok()?;
         let text = text.trim_start();
@@ -252,9 +260,9 @@ impl Parsed {
             text
         };
         let (call, result) = text.rsplit_once(" = ")?;
+        let result = result.trim();
         let (name, args) = call.trim_end().strip_suffix(')')?.split_once('(')?;
         let args = fields::split(args)?;
-        let result = result.trim();
         if self.boundary.is_some() && !self.enter_payload(pid, name, &args, result)? {
             return Some(());
         }

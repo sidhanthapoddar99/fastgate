@@ -5,6 +5,7 @@
 
 mod charges;
 mod launch;
+pub(crate) use launch::WriteProfile;
 pub mod redact;
 use charges::Charges;
 pub use fast_gate_process::process::{Retire, guard, owned, scope, tree};
@@ -233,7 +234,7 @@ impl Launcher {
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         let env = self.child_env(extra_env);
         let trace = self.begin_trace(&env, deadline)?;
-        let (full, marker, env) = self.command_line(argv, env, trace.as_ref())?;
+        let (full, marker, env) = self.command_line(argv, env, trace.as_ref(), deadline)?;
         self.note(&format!("$ {program}"));
         let child = match self.spawn(&full, &env, deadline) {
             Ok(child) => child,

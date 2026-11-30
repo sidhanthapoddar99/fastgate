@@ -30,6 +30,23 @@ use super::SharedMemoryBaseline;
 
 pub const MOUNTED_HELPER: &str = "/fast-gate-cache-exec";
 
+/// The user namespace ends at the sandbox boundary. The payload has no
+/// capability to remount its inputs or create a new user namespace.
+fn namespace_prefix() -> Vec<OsString> {
+    [
+        "/usr/bin/bwrap",
+        "--unshare-user",
+        "--unshare-ipc",
+        "--unshare-net",
+        "--disable-userns",
+        "--cap-drop",
+        "ALL",
+        "--die-with-parent",
+    ]
+    .map(OsString::from)
+    .into()
+}
+
 pub struct Command<'a> {
     pub helper: &'a Path,
     pub helper_digest: [u8; 32],
@@ -92,36 +109,30 @@ impl Pending {
             declare_machine: command.machine.is_some(),
             trace: trace_output.as_ref().map(TraceSink::identify).transpose()?,
         })?;
-        let mut argv: Vec<OsString> = [
-            "/usr/bin/bwrap",
-            "--unshare-user",
-            "--unshare-ipc",
-            "--unshare-net",
-            "--disable-userns",
-            "--cap-drop",
-            "ALL",
-            "--die-with-parent",
-            "--clearenv",
-            "--ro-bind",
-            "/usr",
-            "/usr",
-            "--symlink",
-            "usr/lib",
-            "/lib",
-            "--symlink",
-            "usr/lib64",
-            "/lib64",
-            "--ro-bind",
-            "/proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "--perms",
-            "1777",
-            "--size",
-        ]
-        .map(OsString::from)
-        .into();
+        let mut argv = namespace_prefix();
+        argv.extend(
+            [
+                "--clearenv",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--ro-bind",
+                "/proc",
+                "/proc",
+                "--dev",
+                "/dev",
+                "--perms",
+                "1777",
+                "--size",
+            ]
+            .map(OsString::from),
+        );
         argv.push(command.private_shm_bytes.to_string().into());
         argv.extend(["--tmpfs", "/dev/shm", "--ro-bind"].map(OsString::from));
         argv.extend(

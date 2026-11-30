@@ -63,7 +63,12 @@ fn workload(work: &Work<'_>, name: &str, plan: &TargetJob) -> Option<String> {
 
 pub(super) struct Selection<'a> {
     graph: Graph<Registration>,
-    prepare: Option<staging::Candidate<'a>>,
+    prepare: Option<Preparation<'a>>,
+}
+
+enum Preparation<'a> {
+    Audit(staging::Candidate<'a>, staging::proof::Audit),
+    Shared(staging::Candidate<'a>, staging::proof::Verified),
 }
 
 pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a>, String> {
@@ -80,16 +85,45 @@ pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a
                 return Err(reason);
             }
             let candidate = staging::Candidate::new(config, plan)?;
-            if !work.prepare_audit && !staging::proof::verified(home, work, &candidate) {
-                return Err(format!(
+            if work.prepare_audit {
+                let proof =
+                    staging::proof::Audit::begin(home, work, &candidate).map_err(|failure| {
+                        failure
+                            .0
+                            .iter()
+                            .map(|diag| diag.cause.as_str())
+                            .collect::<Vec<_>>()
+                            .join(". ")
+                    })?;
+                return Ok(Preparation::Audit(candidate, proof));
+            }
+            let proof = staging::proof::verified(home, work, &candidate).ok_or_else(|| {
+                format!(
                     "serial execution until `{}` verifies this producer plan",
                     audit_command(work)
-                ));
-            }
-            Ok(candidate)
+                )
+            })?;
+            Ok(Preparation::Shared(candidate, proof))
         })
         .transpose()?;
     Ok(Selection { graph, prepare })
+}
+
+pub(super) fn local_prepares(work: &Work<'_>) -> Result<Selection<'static>, Failure> {
+    let mut graph = Graph::select(
+        &work.loaded.config.graph,
+        &work.picked.targets,
+        work.filter,
+        work.fail_fast,
+    )
+    .map_err(|target| fault(format!("the selected target `{target}` has no graph")))?;
+    graph
+        .prepare_in_leaves()
+        .map_err(|_| fault("the selection could not prepare locally"))?;
+    Ok(Selection {
+        graph,
+        prepare: None,
+    })
 }
 
 fn audit_command(work: &Work<'_>) -> String {
@@ -155,7 +189,7 @@ pub(super) fn dispatch(
     warnings: Vec<Diagnostic>,
     work: &Work<'_>,
     selection: Selection<'_>,
-) -> Result<Outcome, Failure> {
+) -> Result<Dispatch, Failure> {
     let interrupt = Interrupt::catch().map_err(output_fault)?;
     let ledger = queue.store.activate_jobs()?;
     let ledger = if selection.prepare.is_some() {
@@ -181,7 +215,11 @@ pub(super) fn dispatch(
         work,
     };
     let outcome = driver.run(selection, warnings);
-    match outcome {
+    let outcome = match outcome {
+        Ok(Delivery::RetryPrepare(warnings)) if interrupt.requested() => Ok(Outcome::supervised(
+            emit::failed(ctx.json, "run", &warnings, 130),
+        )),
+        Ok(Delivery::RetryPrepare(warnings)) => return Ok(Dispatch::RetryPrepare(warnings)),
         Ok(Delivery::Complete(outcome)) => {
             let exit = if interrupt.requested() { 130 } else { 3 };
             match ledger.drain_invocation(&invocation) {
@@ -217,9 +255,16 @@ pub(super) fn dispatch(
             driver.close("the target coordinator could not finish");
             result.map(|delivery| match delivery {
                 Delivery::Complete(outcome) | Delivery::Incomplete(outcome) => outcome,
+                Delivery::RetryPrepare(_) => unreachable!("retry already handled"),
             })
         }
-    }
+    }?;
+    Ok(Dispatch::Finished(Box::new(outcome)))
+}
+
+pub(super) enum Dispatch {
+    Finished(Box<Outcome>),
+    RetryPrepare(Vec<Diagnostic>),
 }
 
 fn record_status(
@@ -260,6 +305,7 @@ struct Driver<'a, 'run> {
 enum Delivery {
     Complete(Outcome),
     Incomplete(Outcome),
+    RetryPrepare(Vec<Diagnostic>),
 }
 
 impl Driver<'_, '_> {

@@ -1,7 +1,10 @@
 //! A worker's assignment to prepare or consume a separate, queue-owned output generation.
 
+mod cache;
+
 use super::{OwnedSlice, Request, steps};
 use crate::machine::Share;
+use crate::process::WriteProfile;
 use fast_gate_config::{Config, JobId};
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_process::sandbox::launch::writes::{self, Root};
@@ -77,33 +80,55 @@ impl<'a> Staging<'a> {
 pub(super) fn constrain(
     launcher: crate::process::Launcher,
     req: &Request<'_>,
-    run: Option<&fast_gate_config::Run>,
+    run: &fast_gate_config::Run,
 ) -> fast_gate_diag::Result<crate::process::Launcher> {
-    let Some(staging) = req.staging else {
+    if !matches!(req.staging, Some(Staging::Read { .. })) {
         return Ok(launcher);
+    }
+    let (mut roots, temporary) = write_roots(req)?;
+    for relative in &run.reader_build_cache {
+        roots.push(Root::Directory(writable(
+            req.root,
+            relative,
+            writes::directory,
+        )?));
+    }
+    Ok(launcher.with_write_boundary(WriteProfile::Reader, roots, temporary, req.dir, false))
+}
+
+pub(super) fn constrain_prepare(
+    launcher: crate::process::Launcher,
+    req: &Request<'_>,
+    step: &str,
+) -> fast_gate_diag::Result<crate::process::Launcher> {
+    let (mut roots, temporary) = write_roots(req)?;
+    let audit = match req.staging {
+        Some(Staging::Produce {
+            path, root, mode, ..
+        }) => {
+            roots.push(Root::Directory(writable(path, root, writes::directory)?));
+            mode == PrepareMode::Audit
+        }
+        _ => false,
     };
-    let (extra, audit, allowed, files) = match staging {
-        Staging::Produce {
-            path,
-            root,
-            private,
-            private_files,
-            mode,
-            ..
-        } => (
-            Some((path, root)),
-            mode == PrepareMode::Audit,
-            private,
-            private_files,
-        ),
-        Staging::Read { .. } => (
-            None,
-            false,
-            run.map_or(&[][..], |r| r.reader_build_cache.as_slice()),
-            &[][..],
-        ),
-    };
-    let mut roots = vec![Root::Directory(req.scratch.path().to_owned())];
+    roots.extend(cache::mounts(req, step)?);
+    let step = &req.config.steps[step];
+    let declared = step
+        .inputs
+        .iter()
+        .chain(&step.outputs)
+        .flat_map(|path| [path.declared.clone(), PathBuf::from(&path.glob)])
+        .collect();
+    Ok(launcher.with_write_boundary(
+        WriteProfile::Prepare(declared),
+        roots,
+        temporary,
+        req.dir,
+        audit,
+    ))
+}
+
+fn write_roots(req: &Request<'_>) -> fast_gate_diag::Result<(Vec<Root>, PathBuf)> {
     let temporary = if std::env::var_os("FG_TEMP_CONTROL").is_some() {
         std::env::var_os("TMPDIR")
             .map(PathBuf::from)
@@ -116,25 +141,13 @@ pub(super) fn constrain(
     } else {
         req.scratch.staging()
     };
-    roots.push(Root::Directory(temporary.clone()));
-    if let Some((base, relative)) = extra {
-        roots.push(Root::Directory(writable(
-            base,
-            relative,
-            writes::directory,
-        )?));
-    }
-    for relative in allowed {
-        roots.push(Root::Directory(writable(
-            req.root,
-            relative,
-            writes::directory,
-        )?));
-    }
-    for relative in files {
-        roots.push(Root::File(writable(req.root, relative, writes::file)?));
-    }
-    Ok(launcher.with_write_boundary(roots, temporary, audit.then_some(req.dir)))
+    Ok((
+        vec![
+            Root::Directory(req.scratch.path().to_owned()),
+            Root::Directory(temporary.clone()),
+        ],
+        temporary,
+    ))
 }
 
 fn writable(

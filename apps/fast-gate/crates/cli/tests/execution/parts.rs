@@ -13,22 +13,22 @@ parts = ["first", "second", "third"]
 [target.first]
 selection = "opt-in"
 runner = "command"
-command = ["sh", "-c", "printf first >> order; exit 1"]
+command = ["sh", "-c", "printf first >> \"$FASTGATE_RUN_DIR/order\"; cp \"$FASTGATE_RUN_DIR/order\" order; exit 1"]
 
 [target.second]
 selection = "opt-in"
 runner = "command"
-command = ["sh", "-c", "test -f \"$FASTGATE_RUN_DIR/fixture\" && printf second >> order"]
+command = ["sh", "-c", "test -f \"$FASTGATE_RUN_DIR/fixture\" && printf second >> \"$FASTGATE_RUN_DIR/order\" && cp \"$FASTGATE_RUN_DIR/order\" order"]
 needs = ["prepare"]
 
 [target.third]
 selection = "opt-in"
 runner = "command"
-command = ["sh", "-c", "printf third >> order"]
+command = ["sh", "-c", "printf third >> \"$FASTGATE_RUN_DIR/order\" && cp \"$FASTGATE_RUN_DIR/order\" order"]
 needs = ["prepare"]
 
 [step.prepare]
-command = ["sh", "-c", "touch \"$FASTGATE_RUN_DIR/fixture\" && printf step >> order"]
+command = ["sh", "-c", "touch \"$FASTGATE_RUN_DIR/fixture\" && printf step >> \"$FASTGATE_RUN_DIR/order\""]
 "#;
 
 fn config(sample: &Sample, text: &str) {

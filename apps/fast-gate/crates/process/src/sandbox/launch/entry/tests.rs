@@ -22,7 +22,7 @@ fn a_ready_helper_cannot_take_an_already_queued_frame_after_cutoff() {
         cutoff,
     };
     let root = File::open(".").unwrap();
-    report_root(&child, &root, [0; 32], [0; 32]).unwrap();
+    report_descriptor(&child, &root, [0; 32], [0; 32]).unwrap();
     super::super::receive_root(&Control {
         stream: &supervisor,
         cutoff,

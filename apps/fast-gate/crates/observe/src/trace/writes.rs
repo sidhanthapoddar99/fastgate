@@ -51,11 +51,18 @@ pub(super) fn record(
         shared_files: sharing.files,
     };
     match name {
-        "open" => call.open(trace, None, 0, 1, result),
-        "openat" | "openat2" => call.open(trace, Some(0), 1, 2, result),
+        "open" => call.open(trace, None, 0, args.get(1)?, result),
+        "openat" | "openat2" => call.open(trace, Some(0), 1, args.get(2)?, result),
+        "creat" => call.open(trace, None, 0, "O_WRONLY|O_CREAT|O_TRUNC", result),
         "mkdir" | "mknod" => call.named(trace, None, 0, result, NameUse::Parent),
         "mkdirat" | "mknodat" => call.named(trace, Some(0), 1, result, NameUse::Parent),
-        "creat" | "truncate" => call.named(trace, None, 0, result, NameUse::Follow),
+        "truncate" => call.named(trace, None, 0, result, NameUse::Follow),
+        "execve" | "execveat" => {
+            if result == "0" {
+                trace.shared_files.retire(pid);
+            }
+            Some(())
+        }
         "chmod" | "chown" | "lchown" | "chown32" | "lchown32" | "utime" | "utimes" | "setxattr"
         | "lsetxattr" | "removexattr" | "lremovexattr" => {
             call.named(trace, None, 0, result, NameUse::Follow)
@@ -110,11 +117,11 @@ pub(super) fn record(
         | "newfstatat" | "fstatat64" | "statx" | "faccessat" | "faccessat2" | "readlinkat"
         | "fstat" | "fstat64" | "fstatfs" | "fstatfs64" | "fgetxattr" | "flistxattr"
         | "getdents" | "getdents64" | "read" | "readv" | "pread64" | "preadv" | "preadv2"
-        | "execve" | "execveat" | "exit" | "exit_group" | "wait4" | "waitid" | "waitpid"
-        | "kill" | "tkill" | "tgkill" | "pidfd_send_signal" | "getcwd" | "pipe" | "pipe2"
-        | "socket" | "socketpair" | "connect" | "accept" | "accept4" | "sendto" | "recvfrom"
-        | "sendmsg" | "recvmsg" | "sendmmsg" | "recvmmsg" | "listen" | "shutdown"
-        | "getsockname" | "getpeername" | "setsockopt" | "getsockopt" | "prctl" => Some(()),
+        | "exit" | "exit_group" | "wait4" | "waitid" | "waitpid" | "kill" | "tkill" | "tgkill"
+        | "pidfd_send_signal" | "getcwd" | "pipe" | "pipe2" | "socket" | "socketpair"
+        | "connect" | "accept" | "accept4" | "sendto" | "recvfrom" | "sendmsg" | "recvmsg"
+        | "sendmmsg" | "recvmmsg" | "listen" | "shutdown" | "getsockname" | "getpeername"
+        | "setsockopt" | "getsockopt" | "prctl" => Some(()),
         _ => Call::write_context(trace, pid, name, args, result, sharing),
     }
 }
@@ -138,10 +145,9 @@ impl Mutation<'_> {
         trace: &mut Parsed,
         dir: Option<usize>,
         index: usize,
-        flags: usize,
+        flags: &str,
         result: &str,
     ) -> Option<()> {
-        let flags = *self.args.get(flags)?;
         if ["O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_TMPFILE"]
             .iter()
             .any(|flag| flags.contains(flag))

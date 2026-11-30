@@ -7,7 +7,7 @@ use fast_gate_observe::{Evidence, Recorder, Trace, Unkeyable};
 use fast_gate_process::sandbox::launch::writes::{self, Root};
 use std::{
     os::unix::process::CommandExt,
-    path::{Component, Path, PathBuf},
+    path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{Mutex, atomic::Ordering},
     time::Instant,
@@ -15,9 +15,16 @@ use std::{
 
 type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
 
+pub(crate) enum WriteProfile {
+    Prepare(Vec<PathBuf>),
+    Reader,
+}
+
 pub(super) struct WriteBoundary {
+    profile: WriteProfile,
     roots: Vec<Root>,
     temporary: PathBuf,
+    receipts: Folder,
     audit: Option<WriteAudit>,
 }
 
@@ -29,15 +36,17 @@ struct WriteAudit {
 impl Launcher {
     pub(crate) fn with_write_boundary(
         mut self,
+        profile: WriteProfile,
         roots: Vec<Root>,
         temporary: PathBuf,
-        audit: Option<&Folder>,
+        receipts: &Folder,
+        audit: bool,
     ) -> Self {
-        let audit = audit.map(|folder| {
+        let audit = audit.then(|| {
             lock(&self.charges).require_cgroup();
             let path = self.log_path.with_extension("strace");
             WriteAudit {
-                folder: folder.clone(),
+                folder: receipts.clone(),
                 name: path
                     .file_name()
                     .expect("the step has a log name")
@@ -46,11 +55,32 @@ impl Launcher {
             }
         });
         self.writes = Some(WriteBoundary {
+            profile,
             roots,
             temporary,
+            receipts: receipts.clone(),
             audit,
         });
         self
+    }
+
+    fn mount_receipt_name(&self) -> String {
+        self.log_path
+            .with_extension("mount-changed")
+            .file_name()
+            .expect("the step has a log name")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    pub(crate) fn prepare_mount_changed(&self) -> Result<bool, String> {
+        let Some(boundary) = &self.writes else {
+            return Ok(false);
+        };
+        Ok(boundary
+            .receipts
+            .read(&self.mount_receipt_name())?
+            .is_some())
     }
 
     pub(crate) fn with_recorder(mut self, recorder: Recorder, isolated: bool) -> Self {
@@ -76,16 +106,16 @@ impl Launcher {
             .as_ref()
             .and_then(|boundary| boundary.audit.as_ref())
         {
-            let raw = audit
-                .folder
-                .new_file(&audit.name)
-                .map_err(|why| Diagnostic::error(&code::AUDIT_INCOMPLETE, why))?;
-            return Trace::writes(self.root.clone(), deadline, raw)
-                .map(Some)
-                .map_err(|why| {
-                    let _ = audit.folder.remove(&audit.name);
-                    Box::new(Diagnostic::error(&code::AUDIT_INCOMPLETE, why.to_string()))
-                });
+            let result = audit.folder.new_file(&audit.name).and_then(|raw| {
+                Trace::writes(self.root.clone(), deadline, raw).map_err(|why| why.to_string())
+            });
+            return Ok(match result {
+                Ok(trace) => Some(trace),
+                Err(why) => {
+                    self.note(&format!("Prepare write tracing unavailable: {why}"));
+                    None
+                }
+            });
         }
         let mut state = lock(&self.recorder);
         let Some(recorder) = state.as_mut() else {
@@ -104,42 +134,33 @@ impl Launcher {
         if let Some(boundary) = &self.writes
             && let Some(audit) = &boundary.audit
         {
-            let started = trace.is_some();
-            let why = match (trace, ended) {
-                (Some(trace), Some(ended)) if !ended.killed => {
-                    match trace.finish_writes(ended.exit) {
-                        Ok(writes) => {
-                            if let Some(path) = writes
-                                .paths
-                                .iter()
-                                .find(|path| !within_write_roots(path, &boundary.roots))
-                            {
-                                Some(format!(
-                                    "write outside the declared paths: `{}`",
-                                    self.redact(&path.display().to_string())
-                                ))
-                            } else {
-                                writes.changed_lookup().map(|path| {
-                                    format!(
-                                        "could not verify a write through changed path `{}`",
-                                        self.redact(&path.display().to_string()),
-                                    )
-                                })
-                            }
+            if let Some(trace) = trace {
+                let diagnostic = trace.finish_write_diagnostics(ended.and_then(|ended| ended.exit));
+                match diagnostic {
+                    Ok(report) if report.complete && report.read_only_denials == 0 => {
+                        if let Err(why) = audit.folder.remove(&audit.name) {
+                            self.note(&format!(
+                                "Could not remove the diagnostic write trace: {why}"
+                            ));
                         }
-                        Err(why) => Some(why.to_string()),
+                    }
+                    result => {
+                        let path = audit.folder.path().join(&audit.name);
+                        self.note(&format!("Raw write trace: {}", path.display()));
+                        match result {
+                            Ok(report) => {
+                                self.note(&format!(
+                                    "Prepare trace recorded {} read-only write denials",
+                                    report.read_only_denials
+                                ));
+                                if !report.complete {
+                                    self.note("The prepare write trace is incomplete");
+                                }
+                            }
+                            Err(why) => self.note(&format!("Prepare write tracing stopped: {why}")),
+                        }
                     }
                 }
-                _ => Some("the prepare write trace did not finish".into()),
-            };
-            if let Some(why) = why {
-                if started {
-                    let path = audit.folder.path().join(&audit.name);
-                    self.note(&format!("Raw write trace: {}", path.display()));
-                }
-                self.fault(Diagnostic::error(&code::AUDIT_INCOMPLETE, why));
-            } else if let Err(why) = audit.folder.remove(&audit.name) {
-                self.fault(Diagnostic::error(&code::AUDIT_INCOMPLETE, why));
             }
             return;
         }
@@ -189,6 +210,7 @@ impl Launcher {
         argv: &[String],
         mut env: Vec<(String, String)>,
         trace: Option<&Trace>,
+        deadline: Option<Instant>,
     ) -> fast_gate_diag::Result<ChildArgs> {
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = self.log_path.with_extension(format!("guard{n}"));
@@ -196,7 +218,27 @@ impl Launcher {
             .writes
             .as_ref()
             .map(|boundary| {
-                writes::prefix(&boundary.roots, &mut env).map_err(|why| {
+                let prefix = match &boundary.profile {
+                    WriteProfile::Prepare(declared) => deadline
+                        .and_then(fast_gate_process::deadline::MonotonicDeadline::from_instant)
+                        .ok_or_else(|| std::io::Error::other("the prepare has no startup deadline"))
+                        .and_then(|cutoff| {
+                            let receipt = (
+                                boundary.receipts.path().to_owned(),
+                                boundary.receipts.identity(),
+                                self.mount_receipt_name(),
+                            );
+                            writes::prepare_prefix(
+                                &boundary.roots,
+                                &mut env,
+                                cutoff,
+                                receipt,
+                                declared,
+                            )
+                        }),
+                    WriteProfile::Reader => writes::prefix(&boundary.roots, &mut env),
+                };
+                prefix.map_err(|why| {
                     Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string()))
                 })
             })
@@ -311,24 +353,4 @@ fn start_error(program: &str, e: &std::io::Error) -> Box<Diagnostic> {
         &code::CANNOT_START,
         format!("`{program}` could not be started: {e}"),
     ))
-}
-
-fn within_write_roots(path: &Path, roots: &[Root]) -> bool {
-    if path
-        .components()
-        .any(|part| matches!(part, Component::ParentDir))
-        || !roots.iter().any(|root| root.names(path))
-    {
-        return false;
-    }
-    // Check existing ancestors without accepting a symlink, even if the final entry is gone.
-    for level in path.ancestors() {
-        match std::fs::symlink_metadata(level) {
-            Ok(metadata) if metadata.is_symlink() => return false,
-            Ok(_) => {}
-            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return false,
-        }
-    }
-    true
 }

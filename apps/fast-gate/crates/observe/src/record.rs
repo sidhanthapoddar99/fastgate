@@ -213,6 +213,11 @@ const WRITE_SYSCALLS: &str = concat!(
     "write,writev,pwrite64,pwritev,pwritev2,mount,move_mount"
 );
 
+pub struct WriteTraceDiagnostics {
+    pub complete: bool,
+    pub read_only_denials: usize,
+}
+
 pub struct Trace {
     record_writes: bool,
     writer: OwnedFd,
@@ -244,14 +249,14 @@ impl Trace {
         Self::start(cwd, None, None, Some(raw))
     }
 
-    pub fn finish_writes(self, exit: Option<i32>) -> io::Result<trace::WriteEvidence> {
+    pub fn finish_write_diagnostics(self, exit: Option<i32>) -> io::Result<WriteTraceDiagnostics> {
         let parsed = self.finish(Instant::now() + FINALIZATION_BUDGET)?;
-        if parsed.faults.contains(&Unkeyable::IncompleteTrace) || !parsed.matches_exit(exit) {
-            return Err(io::Error::other("the prepare write trace is incomplete"));
-        }
-        parsed
-            .writes
-            .ok_or_else(|| io::Error::other("the trace did not record writes"))
+        Ok(WriteTraceDiagnostics {
+            complete: parsed.writes.is_some()
+                && !parsed.faults.contains(&Unkeyable::IncompleteTrace)
+                && parsed.matches_exit(exit),
+            read_only_denials: parsed.read_only_denials,
+        })
     }
 
     pub fn prefix(&self) -> Vec<String> {

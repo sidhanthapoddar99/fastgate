@@ -1,5 +1,7 @@
 //! Enter the sealed launcher's write profile while preserving ordinary checkout reads.
 
+mod mounts;
+
 use super::entry;
 use crate::sandbox::{self, AccessMode, Grant};
 use rustix::fs::{self, Dir, Mode, OFlags, ResolveFlags};
@@ -15,6 +17,8 @@ use std::{
 };
 
 pub(super) const DISPATCH: &str = "__protected_write_exec";
+pub(super) const PREPARE: &str = "__protected_prepare";
+pub(super) const PREPARE_EXEC: &str = "__protected_prepare_exec";
 
 const DIR: OFlags = OFlags::PATH.union(OFlags::DIRECTORY).union(OFlags::CLOEXEC);
 const NO_LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_MAGICLINKS);
@@ -26,20 +30,30 @@ const BENEATH: ResolveFlags = NO_LINKS
 pub enum Root {
     Directory(PathBuf),
     File(PathBuf),
+    CacheDirectory { backing: PathBuf, path: PathBuf },
+    CacheFile { backing: PathBuf, path: PathBuf },
 }
 
 impl Root {
-    pub fn names(&self, path: &Path) -> bool {
+    fn path(&self) -> &Path {
         match self {
-            Self::Directory(root) => path.starts_with(root),
-            Self::File(file) => path == file,
+            Self::Directory(path)
+            | Self::File(path)
+            | Self::CacheDirectory { path, .. }
+            | Self::CacheFile { path, .. } => path,
         }
+    }
+
+    fn is_directory(&self) -> bool {
+        matches!(self, Self::Directory(_) | Self::CacheDirectory { .. })
     }
 
     fn open(&self) -> io::Result<(OwnedFd, AccessMode)> {
         match self {
-            Self::Directory(path) => Ok((open_dir(path)?, AccessMode::Scratch)),
-            Self::File(path) => Ok((
+            Self::Directory(path) | Self::CacheDirectory { backing: path, .. } => {
+                Ok((open_dir(path)?, AccessMode::Scratch))
+            }
+            Self::File(path) | Self::CacheFile { backing: path, .. } => Ok((
                 fs::openat2(
                     fs::CWD,
                     path,
@@ -54,12 +68,34 @@ impl Root {
 }
 
 pub fn prefix(roots: &[Root], env: &mut [(String, String)]) -> io::Result<Vec<String>> {
+    protected_prefix(DISPATCH, roots, env)
+}
+
+pub fn prepare_prefix(
+    roots: &[Root],
+    env: &mut [(String, String)],
+    cutoff: crate::deadline::MonotonicDeadline,
+    receipt: (PathBuf, (u64, u64), String),
+    declared: &[PathBuf],
+) -> io::Result<Vec<String>> {
+    let mut prefix = protected_prefix(PREPARE, roots, env)?;
+    prefix.insert(4, serde_json::to_string(&cutoff)?);
+    prefix.insert(5, serde_json::to_string(&receipt)?);
+    prefix.insert(6, serde_json::to_string(declared)?);
+    Ok(prefix)
+}
+
+fn protected_prefix(
+    role: &str,
+    roots: &[Root],
+    env: &mut [(String, String)],
+) -> io::Result<Vec<String>> {
     let current = std::env::current_exe()?;
     let mut argv = vec![
         current.into_os_string().into_string().map_err(|_| {
             io::Error::other("the sealed launcher path cannot be passed as Unicode")
         })?,
-        DISPATCH.into(),
+        role.into(),
         serde_json::to_string(roots)?,
         serde_json::to_string(&env.iter().map(|(name, _)| name).collect::<Vec<_>>())?,
     ];
@@ -125,9 +161,14 @@ fn open_dir(path: &Path) -> io::Result<OwnedFd> {
     Ok(fs::openat2(fs::CWD, path, DIR, Mode::empty(), NO_LINKS)?)
 }
 
-pub(super) fn enter(mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
-    match execute(&mut args) {
-        Ok(()) => ExitCode::SUCCESS,
+pub(super) fn enter(role: &OsStr, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
+    let result = if role == PREPARE_EXEC {
+        mounts::execute(&mut args)
+    } else {
+        execute(&mut args, role == PREPARE)
+    };
+    match result {
+        Ok(code) => code,
         Err(why) => {
             eprintln!("fast-gate sealed write launcher: {why}");
             ExitCode::from(3)
@@ -135,9 +176,21 @@ pub(super) fn enter(mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitC
     }
 }
 
-fn execute(args: &mut impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
+fn execute(
+    args: &mut impl Iterator<Item = std::ffi::OsString>,
+    prepare: bool,
+) -> io::Result<ExitCode> {
     let roots: Vec<Root> = serde_json::from_str(&take_text(args)?)?;
     let keys: Vec<String> = serde_json::from_str(&take_text(args)?)?;
+    let cutoff = if prepare {
+        Some((
+            serde_json::from_str(&take_text(args)?)?,
+            serde_json::from_str(&take_text(args)?)?,
+            serde_json::from_str::<Vec<PathBuf>>(&take_text(args)?)?,
+        ))
+    } else {
+        None
+    };
     if roots.is_empty() || args.next().as_deref() != Some(OsStr::new("--")) {
         return Err(io::Error::other(
             "the sealed write launcher needs roots and a command",
@@ -155,10 +208,19 @@ fn execute(args: &mut impl Iterator<Item = std::ffi::OsString>) -> io::Result<()
         })?;
         command.env_remove(key).env(name, value);
     }
-    entry::clean_descriptors(Dir::new(std::fs::File::open("/proc/self/fd")?)?)?;
-    verify_pipe_or_null(std::io::stdin(), OFlags::RDONLY)?;
-    verify_pipe_or_null(std::io::stdout(), OFlags::WRONLY)?;
-    verify_pipe_or_null(std::io::stderr(), OFlags::WRONLY)?;
+    entry::clean_descriptors(Dir::new(std::fs::File::open("/proc/self/fd")?)?)
+        .map_err(|why| io::Error::other(format!("verify launcher descriptors: {why}")))?;
+    for (fd, access, name) in [
+        (std::io::stdin().as_fd(), OFlags::RDONLY, "stdin"),
+        (std::io::stdout().as_fd(), OFlags::WRONLY, "stdout"),
+        (std::io::stderr().as_fd(), OFlags::WRONLY, "stderr"),
+    ] {
+        verify_pipe_or_null(fd, access)
+            .map_err(|why| io::Error::other(format!("verify launcher {name}: {why}")))?;
+    }
+    if let Some((cutoff, receipt, declared)) = cutoff {
+        return mounts::launch(roots, command, cutoff, receipt, &declared);
+    }
     let handles = roots
         .iter()
         .map(Root::open)

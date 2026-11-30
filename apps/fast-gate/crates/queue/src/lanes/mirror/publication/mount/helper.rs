@@ -19,6 +19,7 @@ const HELPER: &str = "/usr/bin/fusermount3";
 const DEADLINE: Duration = Duration::from_secs(2);
 
 pub(super) fn mount(path: &Path, label: &str) -> io::Result<OwnedFd> {
+    check_parent(path)?;
     let (receive, send) = UnixStream::pair()?;
     receive.set_read_timeout(Some(DEADLINE))?;
     let mut child = reaper::spawn(
@@ -38,8 +39,14 @@ pub(super) fn mount(path: &Path, label: &str) -> io::Result<OwnedFd> {
 }
 
 pub(super) fn unmount(path: &Path) -> io::Result<()> {
+    check_parent(path)?;
     let mut child = reaper::spawn(command()?.args(["-u", "--"]).arg(path))?;
     wait_for_helper(&mut child)
+}
+
+fn check_parent(path: &Path) -> io::Result<()> {
+    let parent = path.parent().ok_or(Errno::INVAL)?;
+    fast_gate_process::sandbox::ViewRoot::verify_parent(parent)
 }
 
 fn command() -> io::Result<Command> {

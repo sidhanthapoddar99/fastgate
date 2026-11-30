@@ -209,3 +209,34 @@ fn unchanged(before: &Stat, after: &Stat) -> bool {
 fn at(path: &Path, why: impl std::fmt::Display) -> io::Error {
     io::Error::other(format!("{}: {why}", path.display()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_refuses_an_inode_created_before_the_producer() {
+        let root = tempfile::tempdir().unwrap();
+        let foreign = root.path().join("old");
+        std::fs::write(&foreign, "foreign").unwrap();
+        let started = SystemTime::now();
+        // tmpfs inode timestamps can use the kernel's coarse wall clock.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let stage = root.path().join("studio");
+        std::fs::create_dir(&stage).unwrap();
+        std::fs::rename(foreign, stage.join("planted")).unwrap();
+        let error = Capture::generated(
+            root.path(),
+            Path::new("studio"),
+            NonZeroU64::new(1024).unwrap(),
+            started,
+        )
+        .err()
+        .expect("the foreign inode is refused");
+        assert!(error.to_string().contains("studio/planted"), "{error}");
+        assert!(
+            error.to_string().contains("predates the producer"),
+            "{error}"
+        );
+    }
+}

@@ -189,7 +189,21 @@ pub(super) struct Published {
     pub steps: Vec<Value>,
 }
 
+pub(super) enum Publication {
+    Verified(Box<Published>),
+    MountChanged(PathBuf),
+}
+
+enum VerifySteps {
+    Complete(Vec<Value>, SystemTime),
+    MountChanged(PathBuf),
+}
+
 impl Group {
+    pub fn awaits_publication(&self) -> bool {
+        matches!(self.phase, Phase::Waiting)
+    }
+
     pub fn new(
         invocation: &Registration,
         candidate: Candidate<'_>,
@@ -357,10 +371,16 @@ impl WriterPlan {
         output: OutputWriter,
         registration: &Registration,
         driver: &Driver<'_, '_>,
-    ) -> Result<Published, Failure> {
+    ) -> Result<Publication, Failure> {
         let audit = super::audit_command(driver.work);
         let (steps, started) = match self.steps(&leaf, Some(&audit)) {
-            Ok(steps) => steps,
+            Ok(VerifySteps::Complete(steps, started)) => (steps, started),
+            Ok(VerifySteps::MountChanged(log)) => {
+                leaf.retired.finish(Verdict::Unjudged(
+                    "the prepare mount tree changed while it was watched".into(),
+                ))?;
+                return Ok(Publication::MountChanged(log));
+            }
             Err(failure) => {
                 leaf.retired.finish(Verdict::Unjudged(
                     "the prepare worker did not prove a pass".into(),
@@ -393,24 +413,42 @@ impl WriterPlan {
         if let (Some(history), Some(measured)) = (leaf.history, measured) {
             let _ = history.record_pass(measured, Some(output));
         }
-        Ok(Published {
+        Ok(Publication::Verified(Box::new(Published {
             provider: Box::new(provider),
             steps,
-        })
+        })))
     }
 
-    pub(super) fn audit(&self, leaf: Leaf) -> Result<Vec<Value>, Failure> {
-        let checked = self.steps(&leaf, None).map(|(steps, _)| steps);
+    pub(super) fn audit(&self, leaf: Leaf, output: &OutputWriter) -> Result<Vec<Value>, Failure> {
+        let checked = self.steps(&leaf, None).and_then(|proof| match proof {
+            VerifySteps::Complete(steps, started) => {
+                let backing = leaf.retired.output_provider_root(output)?;
+                capture::Capture::generated(
+                    output.path(),
+                    &self.root,
+                    backing.snapshot_limit(),
+                    started,
+                )
+                .map_err(|why| fault(format!("the audited output could not be captured: {why}")))?;
+                Ok(steps)
+            }
+            VerifySteps::MountChanged(log) => Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "the prepare mount tree changed while it was watched",
+            )
+            .note(format!("See the step log at {}", log.display()))
+            .into()),
+        });
         let reported = if checked.is_ok() {
             Verdict::Pass
         } else {
-            Verdict::Unjudged("the prepare audit did not verify all writes".into())
+            Verdict::Unjudged("the prepare audit did not verify the mount boundary".into())
         };
         leaf.retired.finish(reported)?;
         checked
     }
 
-    fn steps(&self, leaf: &Leaf, audit: Option<&str>) -> Result<(Vec<Value>, SystemTime), Failure> {
+    fn steps(&self, leaf: &Leaf, audit: Option<&str>) -> Result<VerifySteps, Failure> {
         let finish = leaf.retired.finished();
         let worker = match &finish.ended {
             Ended::Exited(status) => format!("the prepare worker ended with {status}"),
@@ -472,6 +510,16 @@ impl WriterPlan {
             .as_array()
             .cloned()
             .ok_or_else(|| fault(format!("{worker}. The prepare step report is missing.")))?;
+        if matches!(finish.ended, Ended::Exited(status) if status.code() == Some(3))
+            && doc["exit_code"] == 3
+            && let Some(log) = steps.last().and_then(|row| {
+                (row["passed"] == false && row["mount_changed"] == true)
+                    .then(|| row["log"].as_str())
+                    .flatten()
+            })
+        {
+            return Ok(VerifySteps::MountChanged(log.into()));
+        }
         if !matches!(finish.ended, Ended::Exited(status) if status.success())
             || doc["ok"] != true
             || doc["exit_code"] != 0
@@ -505,7 +553,7 @@ impl WriterPlan {
         }
         let started =
             serde_json::from_value(doc["producer_started"].clone()).map_err(output_fault)?;
-        Ok((steps, started))
+        Ok(VerifySteps::Complete(steps, started))
     }
 }
 

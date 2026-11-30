@@ -316,10 +316,7 @@ fn launcher(
         Some(watched) => launcher.with_recorder(watched.recorder, watched.environment.is_some()),
         None => launcher,
     };
-    Ok((
-        folder,
-        super::staging::constrain(launcher, req, Some(t.run))?,
-    ))
+    Ok((folder, super::staging::constrain(launcher, req, t.run)?))
 }
 
 fn drive(

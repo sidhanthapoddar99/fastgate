@@ -18,6 +18,7 @@ const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 pub struct Sample {
     pub dir: tempfile::TempDir,
     pub home: tempfile::TempDir,
+    pub views: tempfile::TempDir,
 }
 
 impl Sample {
@@ -25,6 +26,7 @@ impl Sample {
         let s = Self {
             dir: tempfile::tempdir().expect("temp"),
             home: tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture home"),
+            views: tempfile::tempdir_in("/tmp").expect("fixture source mounts"),
         };
         std::fs::create_dir(s.runtime()).expect("a runtime folder");
         std::fs::write(s.dir.path().join("fast-gate.toml"), CONFIG).expect("write config");
@@ -75,7 +77,8 @@ impl Sample {
     pub fn command(&self) -> Command {
         let mut cmd = command(self.home.path());
         cmd.current_dir(self.dir.path())
-            .env("FASTGATE_HOME", self.home.path().join("fastgate"));
+            .env("FASTGATE_HOME", self.home.path().join("fastgate"))
+            .env("FG_TEST_VIEW_RUNTIME", self.views.path());
         cmd
     }
 
@@ -128,6 +131,7 @@ impl Sample {
             "FASTGATE_HOME",
             fastgate.to_str().expect("a UTF-8 temp path"),
         )];
+        all.push(("FG_TEST_VIEW_RUNTIME", self.views.path().to_str().unwrap()));
         all.extend(env.iter().copied());
         fast_gate(dir, self.home.path(), args, &all)
     }

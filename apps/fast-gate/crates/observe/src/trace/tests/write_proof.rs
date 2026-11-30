@@ -196,3 +196,42 @@ fn a_shared_file_table_refuses_descriptor_attribution_during_the_call() {
     assert!(private.faults.is_empty());
     assert_eq!(private.writes.unwrap().paths, ["/p/file".into()].into());
 }
+
+#[test]
+fn successful_exec_leaves_the_shared_descriptor_group() {
+    for name in [
+        r#"execve("/bin/sh", [...], 0x0)"#,
+        r#"execveat(AT_FDCWD</p>, "/bin/sh", [...], 0x0, 0)"#,
+    ] {
+        for result in ["0", "-1 ENOENT (No such file or directory)"] {
+            let proof = audit(&format!(
+                "1 clone(child_stack=NULL, flags=CLONE_FILES|SIGCHLD) = 2\n2 {name} = {result}\n2 fchmod(3</p/file>, 0600) = 0\n2 +++ exited with 0 +++\n1 +++ exited with 0 +++\n"
+            ));
+            assert_eq!(proof.faults.is_empty(), result == "0", "{name}");
+        }
+    }
+    let in_flight = audit(concat!(
+        "1 clone(child_stack=NULL, flags=CLONE_FILES|SIGCHLD) = 2\n",
+        "1 fchmod(3</p/file>, 0600 <unfinished ...>\n",
+        "2 execve(\"/bin/sh\", [...], 0x0) = 0\n",
+        "1 <... fchmod resumed>) = 0\n",
+        "2 +++ exited with 0 +++\n",
+        "1 +++ exited with 0 +++\n",
+    ));
+    assert!(in_flight.faults.contains(&Unkeyable::IncompleteTrace));
+}
+
+#[test]
+fn creat_requires_and_records_the_returned_descriptor() {
+    let bound = audit(concat!(
+        "1 creat(\"apparent\", 0600) = 3</real/destination>\n",
+        "1 +++ exited with 0 +++\n",
+    ));
+    assert!(bound.faults.is_empty());
+    assert_eq!(
+        bound.writes.unwrap().paths,
+        ["/p/apparent".into(), "/real/destination".into()].into()
+    );
+    let unbound = audit("1 creat(\"apparent\", 0600) = 3\n1 +++ exited with 0 +++\n");
+    assert!(unbound.faults.contains(&Unkeyable::IncompleteTrace));
+}

@@ -70,8 +70,15 @@ impl TraceSink {
 pub fn dispatch() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
     let role = args.next()?;
-    if role == super::writes::DISPATCH {
-        return Some(super::writes::enter(args));
+    if [
+        super::writes::DISPATCH,
+        super::writes::PREPARE,
+        super::writes::PREPARE_EXEC,
+    ]
+    .iter()
+    .any(|value| role == *value)
+    {
+        return Some(super::writes::enter(&role, args));
     }
     if role != DISPATCH {
         return None;
@@ -135,7 +142,7 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
             access: AccessMode::Null,
         },
     ])?;
-    report_root(&control, &root, digest, machine)?;
+    report_descriptor(&control, &root, digest, machine)?;
     let environment = receive_permission(&mut control)?;
     sandbox::replace_stdin(null.as_fd())?;
     drop((controller, root, shm, null));
@@ -175,15 +182,15 @@ fn current_image() -> io::Result<[u8; 32]> {
     }
 }
 
-fn report_root(
+pub(super) fn report_descriptor(
     controller: &Control<'_>,
-    root: &File,
+    descriptor: &impl AsFd,
     helper: [u8; 32],
     machine: [u8; 32],
 ) -> io::Result<()> {
     let mut bytes = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut message = SendAncillaryBuffer::new(&mut bytes);
-    let fds = [root.as_fd()];
+    let fds = [descriptor.as_fd()];
     let mut ready = [READY; 65];
     ready[1..33].copy_from_slice(&helper);
     ready[33..].copy_from_slice(&machine);

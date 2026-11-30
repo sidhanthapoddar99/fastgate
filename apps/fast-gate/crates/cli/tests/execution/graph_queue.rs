@@ -765,12 +765,14 @@ fn run_stage(
 
 #[test]
 #[ignore = "requires Linux Landlock, a guarded strace and local queue disk"]
-fn a_prepare_audit_names_outside_writes_and_requires_the_exact_plan() {
+fn a_prepare_reports_the_exact_exit_and_signal() {
     let sample = common::Sample::new();
     let checkout = sample.dir.path();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let outside = checkout.join("outside");
     std::fs::write(&outside, "old").unwrap();
+    std::fs::create_dir(checkout.join("permitted")).unwrap();
+    std::fs::write(checkout.join("permitted.lock"), []).unwrap();
     let config = r#"
 [target.bundle]
 runner = "parts"
@@ -785,7 +787,7 @@ printf verified > "$FASTGATE_RUN_DIR/studio/marker"
 if test -e signal-prepare; then kill -TERM "$$"; fi
 if [ "$FIXTURE_OUTSIDE_WRITE" = yes ]; then
     (printf blocked > outside) || true
-    /usr/bin/chmod 600 outside
+    /usr/bin/chmod 600 outside || true
     exit 9
 fi
 ''']
@@ -812,12 +814,6 @@ command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
     );
     assert_eq!(code, 3, "{denied}");
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "old");
-    assert!(
-        denied["diagnostics"]
-            .to_string()
-            .contains(&outside.display().to_string()),
-        "{denied}"
-    );
     assert_retained_write_trace(&denied);
     let (clean, code) = stage_command(
         &sample,
@@ -826,11 +822,6 @@ command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
         false,
     );
     assert_eq!(code, 0, "{clean}");
-    let run_dir = Path::new(clean["log"].as_str().unwrap());
-    assert!(!run_dir.join("step.prepare.strace").exists());
-
-    assert_obsolete_prepare_proofs(&sample, disk.path());
-
     let (denied, code) = stage_command(&sample, disk.path(), &["run", "bundle"], true);
     assert_eq!(code, 3, "{denied}");
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "old");
@@ -863,10 +854,11 @@ fn assert_obsolete_prepare_proofs(sample: &common::Sample, disk: &Path) {
     for obsolete in [
         b"prepare writes verified\n".as_slice(),
         b"prepare writes verified v2\n".as_slice(),
+        b"prepare writes verified v3\n".as_slice(),
     ] {
         std::fs::write(proof, obsolete).unwrap();
         let (stale, code) = stage_command(sample, disk, &["run", "bundle"], false);
-        assert_eq!(code, 0, "{stale}");
+        assert_eq!(code, 0, "{stale}\n{}", step_log_contents(&stale));
         assert!(
             stale["diagnostics"].to_string().contains("--prepare"),
             "{stale}"
@@ -882,12 +874,38 @@ fn prepare_proofs(sample: &common::Sample) -> Vec<PathBuf> {
         .flat_map(|project| std::fs::read_dir(project.unwrap().path()).unwrap())
         .map(|entry| entry.unwrap().path())
         .filter(|path| {
-            path.file_name()
-                .unwrap()
-                .as_encoded_bytes()
-                .starts_with(b"prepare-writes-")
+            path.extension().is_none()
+                && path
+                    .file_name()
+                    .unwrap()
+                    .as_encoded_bytes()
+                    .starts_with(b"prepare-writes-")
         })
         .collect()
+}
+
+#[test]
+#[ignore = "requires bubblewrap, a systemd guard and local queue disk"]
+fn a_refused_prepare_reaudit_revokes_the_exact_certificate() {
+    let sample = common::Sample::new();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    single_prepare(&sample, "if test -e refuse-prepare; then exit 9; fi");
+    let audit = &["audit", "bundle", "--prepare"];
+    let (clean, code) = stage_command(&sample, disk.path(), audit, false);
+    assert_eq!(code, 0, "{clean}");
+    assert_obsolete_prepare_proofs(&sample, disk.path());
+    let marker = sample.dir.path().join("refuse-prepare");
+    std::fs::write(&marker, []).unwrap();
+    let (refused, code) = stage_command(&sample, disk.path(), audit, false);
+    assert_eq!(code, 3, "{refused}");
+    assert!(prepare_proofs(&sample).is_empty());
+    std::fs::remove_file(marker).unwrap();
+    let (serial, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+    assert_eq!(code, 0, "{serial}");
+    assert!(
+        serial["diagnostics"].to_string().contains("--prepare"),
+        "{serial}"
+    );
 }
 
 #[test]
@@ -942,26 +960,20 @@ command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/studio/marker")" = verif
     .unwrap();
 
     let args = ["audit", "bundle", "--prepare"];
-    let (refused, code) = stage_command(&sample, disk.path(), &args, true);
-    assert_eq!(code, 3, "{refused}");
-    let step_log = prepare_step_log(&refused);
-    assert!(
-        refused["diagnostics"]
-            .to_string()
-            .contains("the prepare write trace is incomplete"),
-        "{refused}\n{}",
-        std::fs::read_to_string(&step_log).unwrap()
-    );
-    assert!(prepare_proofs(&sample).is_empty());
+    let (traced, code) = stage_command(&sample, disk.path(), &args, true);
+    assert_eq!(code, 0, "{traced}");
+    let step_log = Path::new(traced["log"].as_str().unwrap()).join("step.prepare.log");
     let events = std::fs::read_to_string(step_log.with_extension("strace")).unwrap();
     assert!(
         events
             .lines()
             .any(|line| line.contains(" fchdir(") && line.contains("= 0"))
     );
-    assert!(events.lines().any(|line| {
-        line.contains(" write(") && line.contains("<UNIX-STREAM:[") && line.contains("->")
-    }));
+    assert!(
+        events
+            .lines()
+            .any(|line| line.contains(" socketpair(AF_UNIX"))
+    );
     assert!(
         events
             .lines()
@@ -986,6 +998,7 @@ prepare-output = {{ root = "studio", bytes = 4194304 }}
 
 [step.prepare]
 command = ["sh", "-ec", '''
+mkdir -p "$FASTGATE_RUN_DIR/studio"
 printf prepared > "$FASTGATE_RUN_DIR/studio/marker"
 {body}
 ''']
@@ -1002,7 +1015,7 @@ command = ["true"]
 
 #[test]
 #[ignore = "requires Linux Landlock, guarded strace, Python 3 and local queue disk"]
-fn a_prepare_audit_refuses_a_denied_write_through_a_removed_cwd_alias() {
+fn an_outside_write_through_a_cwd_alias_is_denied_by_the_mount() {
     let sample = common::Sample::new();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let outside = sample.dir.path().join("outside");
@@ -1012,6 +1025,7 @@ fn a_prepare_audit_refuses_a_denied_write_through_a_removed_cwd_alias() {
         &sample,
         r#"
 /usr/bin/python3 -I -B - <<'PYTHON'
+import errno
 import os
 
 outside = os.path.abspath("outside")
@@ -1021,8 +1035,8 @@ os.symlink(outside, "alias")
 os.chdir("alias")
 try:
     os.truncate("victim", 0)
-except PermissionError:
-    pass
+except OSError as error:
+    assert error.errno == errno.EROFS, error
 else:
     raise AssertionError("expected the write to be denied")
 os.chdir(stage)
@@ -1036,23 +1050,17 @@ PYTHON
         &["audit", "bundle", "--prepare"],
         false,
     );
-    assert_eq!(code, 3, "{report}");
-    let diagnostic = report["diagnostics"][0]["cause"].as_str().unwrap();
-    assert!(
-        diagnostic.contains("could not verify a write through changed path"),
-        "{report}"
-    );
-    assert!(diagnostic.contains("/studio/alias"), "{report}");
+    assert_eq!(code, 0, "{report}");
     assert_eq!(
         std::fs::read_to_string(outside.join("victim")).unwrap(),
         "untouched"
     );
-    assert!(prepare_proofs(&sample).is_empty());
+    assert_eq!(prepare_proofs(&sample).len(), 1);
 }
 
 #[test]
 #[ignore = "requires Linux Landlock, guarded strace, Python 3 and local queue disk"]
-fn a_prepare_audit_refuses_metadata_from_a_shared_descriptor_table() {
+fn a_prepare_audit_can_keep_an_incomplete_diagnostic_trace() {
     let sample = common::Sample::new();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     single_prepare(
@@ -1085,21 +1093,361 @@ PYTHON
 "#,
     );
     let args = ["audit", "bundle", "--prepare"];
-    let (refused, code) = stage_command(&sample, disk.path(), &args, true);
-    assert_eq!(code, 3, "{refused}");
-    assert!(
-        refused["diagnostics"]
-            .to_string()
-            .contains("the prepare write trace is incomplete"),
-        "{refused}"
-    );
-    assert!(prepare_proofs(&sample).is_empty());
-    let events =
-        std::fs::read_to_string(prepare_step_log(&refused).with_extension("strace")).unwrap();
+    let (report, code) = stage_command(&sample, disk.path(), &args, true);
+    assert_eq!(code, 0, "{report}");
+    let log = Path::new(report["log"].as_str().unwrap()).join("step.prepare.log");
+    let events = std::fs::read_to_string(log.with_extension("strace")).unwrap();
     assert!(events.contains("CLONE_FILES"));
     assert!(events.contains("fchmod("));
     let (private, code) = stage_command(&sample, disk.path(), &args, false);
     assert_eq!(code, 0, "{private}");
+    assert_eq!(prepare_proofs(&sample).len(), 1);
+}
+
+#[test]
+#[ignore = "requires bubblewrap, a systemd guard, Python 3 and local queue disk"]
+fn a_prepare_audit_enforces_the_same_namespace_on_serial_and_shared_routes() {
+    let sample = common::Sample::new();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let outside = sample.dir.path().join("outside");
+    std::fs::write(&outside, "unchanged").unwrap();
+    single_prepare(
+        &sample,
+        r#"
+/usr/bin/python3 -I -B - <<'PYTHON'
+import errno
+import os
+
+for effect in (
+    lambda: os.chmod("outside", 0o644),
+    lambda: os.chown("outside", os.getuid(), os.getgid()),
+    lambda: os.utime("outside", (1, 1)),
+    lambda: os.setxattr("outside", b"user.fastgate", b"test"),
+    lambda: os.truncate("outside", 0),
+):
+    try:
+        effect()
+    except OSError as error:
+        assert error.errno == errno.EROFS, error
+    else:
+        raise AssertionError("the readonly mount permitted a write")
+PYTHON
+"#,
+    );
+    for args in [
+        &["run", "bundle"][..],
+        &["audit", "bundle", "--prepare"][..],
+        &["run", "bundle"][..],
+    ] {
+        let (report, code) = stage_command(&sample, disk.path(), args, false);
+        if code != 0 {
+            let log = report["steps"][0]["log"]
+                .as_str()
+                .map_or_else(|| prepare_step_log(&report), PathBuf::from);
+            panic!("{report}\n{}", std::fs::read_to_string(log).unwrap());
+        }
+        let log = if args[0] == "audit" {
+            Path::new(report["log"].as_str().unwrap()).join("step.prepare.log")
+        } else {
+            PathBuf::from(report["steps"][0]["log"].as_str().unwrap())
+        };
+        let receipt = std::fs::read_to_string(&log).unwrap();
+        println!("{} {receipt}", args[0]);
+        assert!(
+            receipt.contains("fast-gate prepare namespace setup:"),
+            "{receipt}"
+        );
+        if args[0] == "audit" {
+            assert!(receipt.contains("read-only write denials"), "{receipt}");
+            assert!(log.with_extension("strace").is_file());
+        }
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "unchanged");
+    }
+}
+
+#[test]
+#[ignore = "requires bubblewrap, a systemd guard and Python 3"]
+fn a_prepare_cache_is_warm_at_its_recipe_path_without_adopting_host_files() {
+    let sample = common::Sample::new();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let root = sample.dir.path();
+    std::fs::create_dir(root.join("builder")).unwrap();
+    std::fs::write(root.join("builder/host"), "ctl-owned").unwrap();
+    std::fs::write(root.join("builder.lock"), "ctl-lock").unwrap();
+    std::fs::write(root.join("outside"), "outside").unwrap();
+    single_prepare(
+        &sample,
+        r#"
+/usr/bin/python3 -I -B - <<'PYTHON'
+import errno
+import os
+from pathlib import Path
+
+assert not Path("builder/host").exists()
+dst = os.open("builder", os.O_RDONLY | os.O_DIRECTORY)
+try:
+    os.link("outside", "alias", dst_dir_fd=dst)
+except OSError as error:
+    assert error.errno == errno.EXDEV, error
+else:
+    raise AssertionError("an inode crossed the cache mount")
+finally:
+    os.close(dst)
+
+counter = Path("builder/counter")
+count = int(counter.read_text()) + 1 if counter.exists() else 1
+lock = Path("builder.lock")
+assert lock.read_text() == ("ours" if count > 1 else "")
+lock.write_text("ours")
+counter.write_text(str(count))
+print(f"prepare-cache-count={count}")
+PYTHON
+"#,
+    );
+    let config_path = root.join("fast-gate.toml");
+    let config = std::fs::read_to_string(&config_path).unwrap().replace(
+        "bytes = 4194304",
+        r#"bytes = 4194304, producer-private = ["builder"], producer-private-files = ["builder.lock"]"#,
+    );
+    std::fs::write(config_path, config).unwrap();
+    for count in 1..=2 {
+        let (report, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+        let log = std::fs::read_to_string(report["steps"][0]["log"].as_str().unwrap()).unwrap();
+        assert_eq!(code, 0, "{report}\n{log}");
+        assert!(
+            log.contains(&format!("prepare-cache-count={count}")),
+            "{log}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("builder/host")).unwrap(),
+            "ctl-owned"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("builder.lock")).unwrap(),
+            "ctl-lock"
+        );
+        assert!(!root.join("builder/counter").exists());
+        assert!(!root.join("builder/alias").exists());
+    }
+}
+
+#[test]
+#[ignore = "requires bubblewrap, unprivileged FUSE and a systemd guard"]
+fn a_propagated_mount_discards_the_shared_prepare_and_runs_local_prepares() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sample = common::Sample::new();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let visible = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in(disk.path())
+        .unwrap();
+    single_prepare(
+        &sample,
+        r#"
+if test -n "${FASTGATE_OUTPUT_GENERATION:-}" && test "${MOUNT_FIXTURE:-}" = yes; then
+    echo waiting-for-host-mount
+    sleep 10
+    exit 19
+fi
+"#,
+    );
+    let config_path = sample.dir.path().join("fast-gate.toml");
+    let config = std::fs::read_to_string(&config_path).unwrap().replace(
+        r#"command = ["true"]"#,
+        r#"command = ["sh", "-ec", 'test -z "${FASTGATE_OUTPUT_GENERATION:-}"; test "$(cat "$FASTGATE_RUN_DIR/studio/marker")" = prepared']
+
+[target.other]
+runner = "command"
+command = ["sh", "-ec", "echo ran >> unrelated-runs"]
+"#,
+    );
+    std::fs::write(config_path, config).unwrap();
+    let (audit, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "bundle", "other", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 0, "{audit}");
+    let child = sample
+        .command()
+        .args(["run", "bundle", "other", "--json"])
+        .env("FASTGATE_PRIVATE_QUEUE", disk.path())
+        .env("PATH", "/usr/bin:/bin")
+        .env("MOUNT_FIXTURE", "yes")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let runs = Path::new(audit["log"].as_str().unwrap()).parent().unwrap();
+    wait_until(|| {
+        std::fs::read_dir(runs).unwrap().flatten().any(|entry| {
+            std::fs::read_to_string(entry.path().join("step.prepare.log"))
+                .is_ok_and(|log| log.contains("waiting-for-host-mount"))
+        })
+    });
+    let done = with_host_fuse(visible.path(), || child.wait_with_output().unwrap());
+    let report: serde_json::Value = serde_json::from_slice(&done.stdout).unwrap();
+    assert_eq!(
+        common::code(&done),
+        0,
+        "{report}\n{}",
+        step_log_contents(&report)
+    );
+    assert_eq!(report["cases"]["passed"], 2, "{report}");
+    assert!(
+        report["diagnostics"]
+            .to_string()
+            .contains("the parts will prepare separately"),
+        "{report}"
+    );
+    let observed = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|row| row["notes"].as_array().into_iter().flatten())
+        .filter_map(serde_json::Value::as_str)
+        .find_map(|note| note.strip_prefix("See the step log at "))
+        .expect("the fallback names the interrupted producer");
+    let log = std::fs::read_to_string(Path::new(observed).with_extension("mount-changed")).unwrap();
+    assert!(
+        log.contains("mount appeared:")
+            && log.contains(visible.path().to_str().unwrap())
+            && log.contains("source=fast-gate-source-")
+            && log.contains("(fast-gate source view)"),
+        "{log}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(sample.dir.path().join("unrelated-runs")).unwrap(),
+        "ran\n"
+    );
+}
+
+fn with_host_fuse<T>(parent: &Path, during_mount: impl FnOnce() -> T) -> T {
+    use fast_gate_queue::lanes::{
+        BuildKey, LanePins, LanePool, LaneStatus, Mirror, MountIntent, Snapshot, Source,
+        SourceIntent,
+    };
+    use std::{
+        ffi::OsStr,
+        fs::File,
+        num::{NonZeroU16, NonZeroU64},
+    };
+
+    let fixture = fast_gate_home::ProjectId::explicit("mount-watch-fixture").unwrap();
+    let lane = LanePool::new(fixture, NonZeroU16::MIN)
+        .choose(BuildKey([0; 32]), &[LaneStatus::Empty])
+        .unwrap()
+        .unwrap()
+        .lane;
+    let mount = MountIntent::plan(parent).unwrap();
+    let mut pins =
+        LanePins::open(lane, RunId::generate(), parent, mount.parent_identity()).unwrap();
+    let writer = Registration {
+        run: RunId::generate(),
+        seq: 1,
+        ledger_root: None,
+    };
+    let generation = pins.begin_write(writer.clone()).unwrap();
+    let owner = (&generation, &writer);
+    let snapshot = Snapshot::new([(
+        "file".into(),
+        Source::File {
+            bytes: b"mount witness",
+            executable: false,
+        },
+    )])
+    .unwrap();
+    let mut mirror = Mirror::create(
+        &mut pins,
+        owner,
+        File::open(parent).unwrap(),
+        OsStr::new("fixture"),
+    )
+    .unwrap();
+    mirror.prepare(&generation, &snapshot).unwrap();
+    let logical = Path::new("/fast-gate-mount-watch-fixture");
+    pins.expect_source(
+        &generation,
+        &writer,
+        SourceIntent {
+            manifest: snapshot.manifest().digest(),
+            logical_root: logical.into(),
+            policy: [0; 32],
+        },
+    )
+    .unwrap();
+    let mut source = mirror
+        .publish(
+            &mut pins,
+            owner,
+            &mount,
+            logical,
+            [0; 32],
+            NonZeroU64::new(MIB).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        std::fs::read(mount.path().join("file")).unwrap(),
+        b"mount witness"
+    );
+    let result = during_mount();
+    pins.publish(&generation, &writer, []).unwrap();
+    pins.begin_retirement(&generation).unwrap();
+    source.retire(&mut pins).unwrap();
+    mirror.evict(&mut pins, &generation).unwrap();
+    pins.finish_retirement(&generation).unwrap();
+    result
+}
+
+#[test]
+#[ignore = "requires bubblewrap, unprivileged FUSE and a systemd guard"]
+fn an_isolated_fast_gate_source_mount_does_not_reach_a_prepare() {
+    let sample = common::Sample::new();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    single_prepare(
+        &sample,
+        r#"
+echo isolated-mount-witness-ready
+while ! test -f release; do sleep .02; done
+"#,
+    );
+    let child = sample
+        .command()
+        .args(["audit", "bundle", "--prepare", "--json"])
+        .env("FASTGATE_PRIVATE_QUEUE", disk.path())
+        .env("PATH", "/usr/bin:/bin")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let runs = sample.home.path().join("fastgate/runs");
+    wait_until(|| {
+        std::fs::read_dir(&runs)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|project| {
+                std::fs::read_dir(project.path())
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|run| {
+                        std::fs::read_to_string(run.path().join("step.prepare.log"))
+                            .is_ok_and(|log| log.contains("isolated-mount-witness-ready"))
+                    })
+            })
+    });
+    let mount_root = sample.views.path().join(format!(
+        "fast-gate-views-{}",
+        rustix::process::geteuid().as_raw()
+    ));
+    let done = with_host_fuse(&mount_root, || {
+        std::fs::write(sample.dir.path().join("release"), []).unwrap();
+        child.wait_with_output().unwrap()
+    });
+    let report: serde_json::Value = serde_json::from_slice(&done.stdout).unwrap();
+    assert_eq!(common::code(&done), 0, "{report}");
+    assert_eq!(report["steps"][0]["passed"], true, "{report}");
     assert_eq!(prepare_proofs(&sample).len(), 1);
 }
 
@@ -1112,6 +1460,13 @@ fn prepare_step_log(report: &serde_json::Value) -> PathBuf {
         .find_map(|note| note.strip_prefix("See the step log at "))
         .map(PathBuf::from)
         .unwrap_or_else(|| panic!("missing step log in {report}"))
+}
+
+fn step_log_contents(report: &serde_json::Value) -> String {
+    report["steps"][0]["log"]
+        .as_str()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default()
 }
 
 fn assert_retained_write_trace(report: &serde_json::Value) {
@@ -1129,7 +1484,7 @@ fn assert_retained_write_trace(report: &serde_json::Value) {
     assert!(
         events
             .lines()
-            .any(|line| { line.contains("\"outside\"") && line.contains("= -1 EACCES") }),
+            .any(|line| { line.contains("\"outside\"") && line.contains("= -1 EROFS") }),
         "{events}"
     );
 }
@@ -1147,9 +1502,10 @@ fn assert_prepare_failure(doc: &serde_json::Value, cause: &str) {
 }
 
 #[test]
-fn declared_checkout_prepare_writes_keep_the_producer_and_reader_serial() {
+fn a_declared_checkout_write_stays_serial_and_is_denied_by_the_prepare_mount() {
     let sample = common::Sample::new();
     let root = sample.dir.path();
+    std::fs::write(root.join("checkout-output"), "original").unwrap();
     std::fs::write(
         root.join("fast-gate.toml"),
         r#"
@@ -1159,76 +1515,34 @@ parts = ["reader"]
 prepare-output = { root = "studio", bytes = 4194304 }
 
 [step.prepare]
-outputs = ["shared/value"]
-command = ["sh", "-ec", '''
-mkdir -p shared "$FASTGATE_RUN_DIR/studio"
-printf '%s' "$FIXTURE_SIDE" > shared/value
-printf '%s' "$FIXTURE_SIDE" > "$FASTGATE_RUN_DIR/studio/value"
-touch "$FIXTURE_SIDE.wrote"
-''']
+outputs = ["checkout-output"]
+command = ["sh", "-ec", "echo replaced > checkout-output"]
 
 [target.reader]
 runner = "command"
 selection = "opt-in"
 needs = ["prepare"]
-timeout = "15s"
-command = ["sh", "-ec", '''
-touch "$FIXTURE_SIDE.reading"
-if test "$FIXTURE_SIDE" = first; then
-    until test -f release; do sleep .02; done
-fi
-test "$(cat shared/value)" = "$FIXTURE_SIDE"
-''']
+command = ["touch", "reader-started"]
 "#,
     )
     .unwrap();
-    let start = |side| {
-        sample
-            .command()
-            .args(["run", "bundle", "--json"])
-            .env("FIXTURE_SIDE", side)
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap()
-    };
-    let first = start("first");
-    wait_until(|| root.join("first.reading").exists());
-    let held = std::fs::File::open(
-        common::scratch_runtime(sample.home.path()).join("fastgate/scratch/.shared-outputs.lock"),
-    );
-    let locked = held
-        .as_ref()
-        .is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
-    drop(held);
-    let second = start("second");
-    // Release the first reader regardless of the assertion so the fixture drains.
-    std::thread::sleep(Duration::from_millis(750));
-    let replaced = root.join("second.wrote").exists();
-    std::fs::write(root.join("release"), []).unwrap();
-    assert!(locked, "the serial reader must hold the shared output lock");
+    let (report, out) = sample.json(&["run", "bundle"]);
+    assert_eq!(common::code(&out), 3, "{report}");
     assert!(
-        !replaced,
-        "a second prepare replaced a live reader's output"
+        report["diagnostics"]
+            .to_string()
+            .contains("outside the generation"),
+        "{report}"
     );
-    assert_serial_prepare_outcome(first.wait_with_output().unwrap());
-    let out = second.wait_with_output().unwrap();
-    if common::stdout(&out).contains("shared step outputs could not be locked") {
-        assert_eq!(common::code(&out), 3);
-        assert_serial_prepare_outcome(start("second").wait_with_output().unwrap());
-    } else {
-        assert_serial_prepare_outcome(out);
-    }
-    assert!(root.join("second.wrote").exists());
-}
-
-fn assert_serial_prepare_outcome(out: std::process::Output) {
-    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(common::code(&out), 0, "{doc}");
-    let diagnostics = doc["diagnostics"].to_string();
     assert!(
-        diagnostics.contains("outside the generation") && diagnostics.contains("shared/value"),
-        "{doc}"
+        step_log_contents(&report).contains("Read-only file system"),
+        "{report}"
     );
+    assert_eq!(
+        std::fs::read_to_string(root.join("checkout-output")).unwrap(),
+        "original"
+    );
+    assert!(!root.join("reader-started").exists());
 }
 
 #[test]
@@ -1294,7 +1608,7 @@ fn a_prepare_refuses_a_private_inode_under_an_ordinary_output_name() {
 [target.bundle]
 runner = "parts"
 parts = ["reader"]
-prepare-output = { root = "studio", bytes = 4194304, producer-private = ["fixture-private"] }
+prepare-output = { root = "studio", bytes = 4194304 }
 
 [step.prepare]
 command = ["sh", "-ec", '''
@@ -1324,22 +1638,17 @@ command = ["touch", "read"]
     );
     assert_eq!(code, 0, "{proof}");
     for (marker, reason) in [
-        ("link-old", "exactly one link"),
-        ("move-old", "predates the producer"),
+        ("link-old", "Invalid cross-device link"),
+        ("move-old", "mv:"),
     ] {
         std::fs::write(root.join(marker), []).unwrap();
         let (doc, code) = stage_under_flock(&sample, disk.path());
         assert_eq!(code, 3, "{doc}");
-        let diagnostics = doc["diagnostics"].to_string();
-        assert!(
-            diagnostics.contains("studio/generated") && diagnostics.contains(reason),
-            "{marker}: {doc}\n{}",
-            doc["run_dir"]
-                .as_str()
-                .map(Path::new)
-                .filter(|dir| dir.starts_with(sample.home.path()))
-                .and_then(|dir| std::fs::read_to_string(dir.join("step.prepare.log")).ok())
-                .unwrap_or_default()
+        let log = std::fs::read_to_string(prepare_step_log(&doc)).unwrap();
+        assert!(log.contains(reason), "{marker}: {doc}\n{log}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("fixture-private/value")).unwrap(),
+            "harmless private fixture",
         );
         assert!(!root.join("read").exists(), "{doc}");
     }

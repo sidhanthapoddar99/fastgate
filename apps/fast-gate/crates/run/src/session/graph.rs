@@ -186,6 +186,25 @@ impl<H: Eq> Graph<H> {
         self.order.iter()
     }
 
+    /// Leave each leaf's prepare commands to its own worker.
+    pub fn prepare_in_leaves(&mut self) -> Result<(), EventError> {
+        if self.jobs.contains_key(&JobId::Prepare)
+            || self
+                .jobs
+                .values()
+                .any(|node| !matches!(node.phase, Phase::Pending))
+        {
+            return Err(EventError::UnexpectedEvent);
+        }
+        let leaf = |id: &JobId| !matches!(id, JobId::Step(_));
+        self.order.retain(leaf);
+        self.jobs.retain(|id, node| {
+            node.needs.retain(leaf);
+            leaf(id)
+        });
+        Ok(())
+    }
+
     pub fn state(&self, id: &JobId) -> Option<State<'_>> {
         let node = self.jobs.get(id)?;
         Some(match node.phase {
@@ -215,11 +234,20 @@ impl<H: Eq> Graph<H> {
     /// On a submit error, the caller must close its queue invocation to settle outstanding jobs.
     pub fn submit_ready<E>(
         &mut self,
+        submit: impl FnMut(&JobId) -> Result<H, E>,
+    ) -> Result<(), (JobId, E)> {
+        self.submit_ready_where(|_| true, submit)
+    }
+
+    /// Also apply a dispatch gate before publishing any queue registration.
+    pub fn submit_ready_where<E>(
+        &mut self,
+        eligible: impl Fn(&JobId) -> bool,
         mut submit: impl FnMut(&JobId) -> Result<H, E>,
     ) -> Result<(), (JobId, E)> {
         let ready: Vec<_> = self
             .nodes()
-            .filter(|id| self.state(id) == Some(State::Ready))
+            .filter(|id| eligible(id) && self.state(id) == Some(State::Ready))
             .cloned()
             .collect();
         for id in ready {

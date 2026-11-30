@@ -687,17 +687,17 @@ fn selecting_two_consumers_does_not_repeat_their_shared_prepare() {
         s.dir.path().join("fast-gate.toml"),
         r#"
 [step.seed]
-command = ["sh", "-c", 'printf good > seed']
+command = ["sh", "-c", 'printf good > "$FASTGATE_RUN_DIR/seed"']
 
 [target.first]
 runner = "command"
 needs = ["seed"]
-command = ["sh", "-c", 'printf broken > seed']
+command = ["sh", "-c", 'printf broken > "$FASTGATE_RUN_DIR/seed"']
 
 [target.second]
 runner = "command"
 needs = ["seed"]
-command = ["sh", "-c", 'test "$(cat seed)" = good']
+command = ["sh", "-c", 'test "$(cat "$FASTGATE_RUN_DIR/seed")" = good']
 "#,
     )
     .unwrap();
