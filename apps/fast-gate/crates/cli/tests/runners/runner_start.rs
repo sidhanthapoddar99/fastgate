@@ -136,7 +136,8 @@ exec /bin/bash "$@"
     assert!(
         std::fs::read_to_string(log)
             .expect("log")
-            .contains("preflight-only")
+            .contains("preflight-only"),
+        "the startup fixture did not enter the guard: {doc}"
     );
     assert!(
         doc.to_string()

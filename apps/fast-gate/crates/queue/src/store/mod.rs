@@ -36,13 +36,17 @@ mod entries;
 mod files;
 mod identity;
 mod invocation;
+pub(crate) mod staged;
 #[cfg(test)]
 pub(crate) use invocation::checkout_test;
+mod job_grant;
 mod job_record;
+mod job_ticket;
 mod launch;
 mod marks;
 mod memory;
 mod open;
+mod output;
 
 pub(crate) use open::read_small;
 mod reclaim;
@@ -58,6 +62,8 @@ pub(crate) use launch::owned_presence;
 pub(crate) use launch::populated_owned;
 pub use launch::{LaunchRecord, Presence, Stage, populated};
 pub use marks::{Holds, Mark};
+pub use output::OutputWriter;
+pub(crate) use output::{DiskReserves, InputCheck, OutputDebit, OutputRead, OutputWatch};
 
 use crate::model::{RunId, now_ms};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -148,7 +154,7 @@ impl Store {
     pub(crate) fn for_launcher(root: &Path) -> fast_gate_diag::Result<Self> {
         if root
             .file_name()
-            .is_some_and(|name| name == activation::LEDGER)
+            .is_some_and(|name| name == activation::LEDGER || name == activation::OUTPUT_LEDGER)
         {
             let parent = root
                 .parent()
@@ -161,6 +167,13 @@ impl Store {
                     &std::io::Error::other("the job queue is not active"),
                 )
             })?;
+            if ledger.root() != root {
+                return Err(io(
+                    root,
+                    "opened",
+                    &std::io::Error::other("the launch belongs to an inactive job ledger"),
+                ));
+            }
             let mut store = ledger.store()?;
             store.kept = root.to_path_buf();
             return Ok(store);

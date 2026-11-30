@@ -24,6 +24,7 @@ impl JobLedger {
         let registration = Registration {
             run,
             seq: self.store()?.next_seq(&a)?,
+            ledger_root: Some(self.root_id().to_owned()),
         };
         let inode = identity(&checkout)?;
         let path = self.invocation_path(&registration.run);
@@ -59,6 +60,7 @@ impl JobLedger {
     /// Record retirement of a checkout invocation after all its recorded jobs released their
     /// physical leases. Resource-generating dispatch must first retire its retained claims.
     pub fn drain_invocation(&self, registration: &Registration) -> Result<()> {
+        self.recover_outputs(Some(registration));
         let a = self.admission()?;
         let mut invocation = self.invocation(registration)?;
         self.drain_record(&a, &mut invocation)
@@ -166,7 +168,7 @@ impl JobLedger {
         Ok(record)
     }
 
-    fn stored_invocation(&self, registration: &Registration) -> Result<Invocation> {
+    pub(super) fn stored_invocation(&self, registration: &Registration) -> Result<Invocation> {
         let path = self.invocation_path(&registration.run);
         let Some(bytes) = read_small(&path)? else {
             return Err(refused(

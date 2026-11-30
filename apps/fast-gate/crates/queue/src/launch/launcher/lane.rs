@@ -136,9 +136,7 @@ impl Call {
                     snapshot.resources_allow_start(&this.registration, watch, &sample)?;
                 }
                 let attachment = if record.stage == Stage::Launching {
-                    let running = this
-                        .attach_record(&snapshot, record, &owner)
-                        .map_err(start_fault)?;
+                    let running = this.attach_record(&snapshot, record, &owner)?;
                     Some(snapshot.launch_update(&this.registration.run, &running)?)
                 } else {
                     None

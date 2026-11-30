@@ -46,6 +46,7 @@ fn projected_directory_keys_follow_content_and_travel_between_slots() {
     let mut writer = Registration {
         run: RunId::new("listing-writer").unwrap(),
         seq: 1,
+        ledger_root: None,
     };
     let mut generation = pins.begin_write(writer.clone()).unwrap();
     let (mut mirror, mut source) = freeze_listing(&mut pins, (&generation, &writer), &first_root);

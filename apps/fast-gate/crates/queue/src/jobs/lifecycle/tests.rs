@@ -5,6 +5,7 @@ fn registration(name: &str, seq: u64) -> Registration {
     Registration {
         run: RunId::new(name).expect("valid name"),
         seq,
+        ledger_root: None,
     }
 }
 

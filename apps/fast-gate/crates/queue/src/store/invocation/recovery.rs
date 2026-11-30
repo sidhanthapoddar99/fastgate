@@ -33,7 +33,7 @@ impl JobLedger {
         }
     }
 
-    fn needs_recovery(&self, invocation: &Invocation) -> Result<bool> {
+    pub(in crate::store) fn needs_recovery(&self, invocation: &Invocation) -> Result<bool> {
         match invocation.phase() {
             Phase::Open => Ok(invocation.boot != boot_id()? || !self.coordinator_live(invocation)?),
             Phase::Closing(_) => Ok(true),
@@ -63,6 +63,12 @@ impl JobLedger {
             return Err(refused(
                 id,
                 "its invocation still owns live or unsettled work",
+            ));
+        }
+        if self.holds_outputs(&invocation.registration)? {
+            return Err(refused(
+                &invocation.registration.run,
+                "its shared outputs still hold backing",
             ));
         }
         if invocation.advance(super::Move::Drained) {

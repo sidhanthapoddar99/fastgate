@@ -122,7 +122,9 @@ pub(super) fn plan_for(
             None
         };
         if (held.is_none() || own)
-            && let Some(reason) = ticket.disk.as_ref().and_then(|policy| disk.blocked(policy))
+            && let Some(reason) = ticket.disk.as_ref().and_then(|policy| {
+                disk.blockages_with(std::iter::once(policy), &scan.disk_reserves)
+            })
         {
             if own && let Some(error) = crate::disk::unusable(&reason) {
                 return Err(error);
@@ -146,7 +148,14 @@ pub(super) fn plan_for(
         });
     }
     reject_crossed_shares(limits, machine, &waiters, caller)?;
-    let mut plan = schedule::plan(&budget, machine, &scan.leases, &waiters, now_ms());
+    let mut plan = schedule::plan_with_outputs(
+        &budget,
+        machine,
+        &scan.leases,
+        &waiters,
+        now_ms(),
+        &scan.output_debits,
+    );
     plan.entries.extend(refused);
     Ok(plan)
 }
