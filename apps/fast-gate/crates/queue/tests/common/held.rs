@@ -50,40 +50,40 @@ impl Gate {
 
     /// The peer reports from exec, with both processes still held by the open socket.
     pub fn ready(&mut self) -> &Processes {
-        if self.proof.is_some() {
-            return self.proof.as_ref().expect("previous readiness");
-        }
-        self.stream
-            .set_read_timeout(Some(Duration::from_secs(20)))
-            .expect("read timeout");
-        let mut line = String::new();
-        BufReader::new(&self.stream)
-            .read_line(&mut line)
-            .expect("payload readiness");
-        let mut ids = line.split_whitespace();
-        let mut process = || {
-            let pid = ids
-                .next()
-                .expect("fixture pid")
-                .parse()
-                .expect("numeric pid");
-            let start = ids
-                .next()
-                .expect("fixture start")
-                .parse()
-                .expect("numeric start");
-            let pinned = pin(pid).expect("pin the fixture process");
-            assert!(same_process(pid, start), "the fixture process changed");
-            (pid, pinned)
-        };
-        let (payload_pid, payload) = process();
-        let (launcher_pid, launcher) = process();
-        assert!(ids.next().is_none(), "unexpected readiness: {line:?}");
-        self.proof.insert(Processes {
-            payload_pid,
-            launcher_pid,
-            payload,
-            launcher,
+        let stream = &self.stream;
+        self.proof.get_or_insert_with(|| {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(20)))
+                .expect("read timeout");
+            let mut line = String::new();
+            BufReader::new(stream)
+                .read_line(&mut line)
+                .expect("payload readiness");
+            let mut ids = line.split_whitespace();
+            let mut process = || {
+                let pid = ids
+                    .next()
+                    .expect("fixture pid")
+                    .parse()
+                    .expect("numeric pid");
+                let start = ids
+                    .next()
+                    .expect("fixture start")
+                    .parse()
+                    .expect("numeric start");
+                let pinned = pin(pid).expect("pin the fixture process");
+                assert!(same_process(pid, start), "the fixture process changed");
+                (pid, pinned)
+            };
+            let (payload_pid, payload) = process();
+            let (launcher_pid, launcher) = process();
+            assert!(ids.next().is_none(), "unexpected readiness: {line:?}");
+            Processes {
+                payload_pid,
+                launcher_pid,
+                payload,
+                launcher,
+            }
         })
     }
 
