@@ -30,7 +30,7 @@ fn tracer_preflight_respects_the_remaining_producer_budget() {
 
 #[test]
 fn a_retained_writer_cannot_hold_the_trace_open() {
-    let trace = Trace::start("/fixture".into(), None).unwrap();
+    let trace = Trace::start("/fixture".into(), None, false).unwrap();
     let retained = rustix::io::dup(&trace.writer).unwrap();
     let (release, hold) = mpsc::channel::<()>();
     let owner = thread::spawn(move || {
@@ -135,7 +135,7 @@ fn the_pinned_tracer_refuses_system_v_shared_memory() {
         "the recorder requires strace 7.0"
     );
     let root = std::env::current_dir().expect("fixture working directory");
-    let trace = Trace::start(root, None).expect("trace pipe");
+    let trace = Trace::start(root, None, false).expect("trace pipe");
     let prefix = trace.prefix();
     let status = Command::new(&prefix[0])
         .args(&prefix[1..])

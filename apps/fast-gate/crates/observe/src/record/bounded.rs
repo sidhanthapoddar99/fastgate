@@ -24,7 +24,11 @@ pub(super) struct TraceReader {
 }
 
 impl TraceReader {
-    pub fn start(root: PathBuf, scratch: Option<PathBuf>) -> io::Result<(OwnedFd, Self)> {
+    pub fn start(
+        root: PathBuf,
+        scratch: Option<PathBuf>,
+        record_writes: bool,
+    ) -> io::Result<(OwnedFd, Self)> {
         let (rd, writer) = pipe2(OFlag::O_CLOEXEC)?;
         let (cancelled, cancel) = pipe2(OFlag::O_CLOEXEC)?;
         fcntl_setfl(&rd, OFlags::NONBLOCK)?;
@@ -33,7 +37,7 @@ impl TraceReader {
             cancelled,
         };
         let result = spawn("fast-gate trace", move || {
-            trace::read(BufReader::new(source), &root, scratch)
+            trace::decode(BufReader::new(source), &root, scratch, record_writes)
         })?;
         Ok((
             writer,

@@ -164,3 +164,39 @@ fn a_private_output_is_not_an_input_but_an_earlier_read_is() {
             .all(|entry| entry.path != Path::new("/scratch/new"))
     );
 }
+
+#[test]
+fn the_prepare_trace_records_denials_descriptor_writes_and_metadata_mutations() {
+    let parsed = decode(
+        Cursor::new(concat!(
+            "1 execve(\"/bin/sh\", [...], 0x0) = 0\n",
+            "1 openat(AT_FDCWD</p>, \"outside\", O_WRONLY|O_CREAT, 0666) = -1 EACCES (Permission denied)\n",
+            "1 openat(AT_FDCWD</p>, \"private/from-link\", O_RDWR) = 3</outside/link-target>\n",
+            "1 fchmod(3</outside/link-target>, 0600) = 0\n",
+            "1 utimensat(AT_FDCWD</p>, \"metadata\", NULL, 0) = 0\n",
+            "1 fsetxattr(4</elsewhere>, \"user.name\", \"\", 0, 0) = 0\n",
+            "1 rename(\"private/from\", \"private/to\") = 0\n",
+            "1 +++ exited with 0 +++\n",
+        )),
+        Path::new("/p"),
+        None,
+        true,
+    );
+    assert!(parsed.matches_exit(Some(0)));
+    assert!(!parsed.faults.contains(&Unkeyable::IncompleteTrace));
+    assert_eq!(
+        parsed.writes.unwrap(),
+        [
+            "/p/outside",
+            "/p/private/from-link",
+            "/outside/link-target",
+            "/p/metadata",
+            "/elsewhere",
+            "/p/private/from",
+            "/p/private/to",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect()
+    );
+}
