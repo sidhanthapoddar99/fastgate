@@ -129,6 +129,7 @@ pub enum Reason {
     /// A cgroup above the process that asked leaves less room than it needs, counting the runs
     /// already granted under it.
     Cgroup {
+        dir: PathBuf,
         need: u64,
         room: u64,
     },

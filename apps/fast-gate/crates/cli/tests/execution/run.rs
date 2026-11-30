@@ -858,6 +858,8 @@ command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.
     .unwrap();
     let mut child = s
         .command()
+        // Keep the checkout CPU share as the barrier between these leaves.
+        .env("FG_TEST_COLD_MEMORY_MIB", "512")
         .args(["run", "first", "second", "--json"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

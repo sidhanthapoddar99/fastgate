@@ -23,6 +23,15 @@ impl CgroupMemory {
     }
 }
 
+/// The cgroup's configured limit, independent of current occupancy.
+pub(crate) fn memory_max(dir: &Path) -> fast_gate_diag::Result<Option<u64>> {
+    let file = dir.join("memory.max");
+    let Some(text) = read_opt(&file)? else {
+        return Ok(None);
+    };
+    parse::limit(&text).ok_or_else(|| unreadable(&file, "not a limit"))
+}
+
 /// The memory limit of the cgroup at `dir` and its use now. `None` when it sets no limit, has no
 /// memory controller, or is gone.
 pub fn memory(dir: &Path) -> fast_gate_diag::Result<Option<CgroupMemory>> {

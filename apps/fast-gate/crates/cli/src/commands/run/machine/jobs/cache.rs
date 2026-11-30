@@ -336,6 +336,11 @@ impl Prepared {
                         })
                 })?;
             let source = files.credit_revision(absent, deadline)?;
+            // The command's bytes and file identity are checked at both credit samples, so a
+            // credited pass is for the same code that passed. A process that still holds the
+            // executable open for writing makes the kernel refuse its next exec with ETXTBSY even
+            // though the bytes match. That is a transient launch failure, not a verdict on the
+            // code, so credit does not prove that no writer exists.
             executable.recheck(&program).map_err(|_| unavailable())?;
             Ok((source, config))
         }
@@ -371,6 +376,29 @@ mod tests {
         let files = source::Files::read(root.path(), 4096, deadline).unwrap();
         assert!(files.credit_revision(&[], deadline).is_ok());
         std::fs::write(path, b"B").unwrap();
+        assert!(files.credit_revision(&[], deadline).is_err());
+    }
+
+    #[test]
+    fn a_writer_held_open_does_not_refuse_credit_but_a_write_through_it_does() {
+        use std::os::unix::fs::{FileExt, PermissionsExt};
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("command");
+        let git = std::process::Command::new("/usr/bin/git")
+            .args(["init", "-q"])
+            .current_dir(root.path())
+            .status()
+            .unwrap();
+        assert!(git.success());
+        std::fs::write(&path, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let files = source::Files::read(root.path(), 4096, deadline).unwrap();
+        let writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        assert!(files.credit_revision(&[], deadline).is_ok());
+        assert!(files.credit_revision(&[], deadline).is_ok());
+        writer.write_all_at(b"#", 9).unwrap();
         assert!(files.credit_revision(&[], deadline).is_err());
     }
 }

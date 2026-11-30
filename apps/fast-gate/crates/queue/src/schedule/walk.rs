@@ -294,7 +294,11 @@ fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, u64>) -> Result<(), Reason> {
         let used = spent.get(&b.dir).copied().unwrap_or(0);
         let room = m.room().saturating_sub(used);
         if room < need {
-            return Err(Reason::Cgroup { need, room });
+            return Err(Reason::Cgroup {
+                dir: b.dir.clone(),
+                need,
+                room,
+            });
         }
     }
     Ok(())

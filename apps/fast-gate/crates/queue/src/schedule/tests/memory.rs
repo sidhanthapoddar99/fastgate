@@ -38,6 +38,7 @@ fn two_runs_never_spend_the_same_room_in_one_cgroup() {
     assert_eq!(
         reason(&p, "b"),
         Reason::Cgroup {
+            dir: PathBuf::from(CG),
             need: 6 * GIB,
             room
         }
@@ -57,6 +58,7 @@ fn a_running_lease_under_a_cgroup_counts_against_its_limit() {
     assert_eq!(
         reason(&p, "a"),
         Reason::Cgroup {
+            dir: PathBuf::from(CG),
             need: 3 * GIB,
             room: GIB
         }
@@ -70,6 +72,7 @@ fn a_running_lease_under_a_cgroup_counts_against_its_limit() {
     assert_eq!(
         reason(&p, "a"),
         Reason::Cgroup {
+            dir: PathBuf::from(CG),
             need: 3 * GIB,
             room: 2 * GIB
         }
@@ -88,6 +91,7 @@ fn old_run_usage_cannot_credit_new_ancestor_room() {
     assert_eq!(
         reason(&p, "a"),
         Reason::Cgroup {
+            dir: PathBuf::from(CG),
             need: 6 * GIB,
             room: 2 * GIB
         }
@@ -196,4 +200,29 @@ fn an_unmeasured_grant_counts_against_the_floor_until_its_run_ends() {
         vec![ticket("a", "p", Class::Edit, (1, 1), 3, 0)],
     );
     assert!(matches!(reason(&p, "a"), Reason::Floor { .. }), "{p:?}");
+}
+
+#[test]
+fn two_warm_peers_cannot_spend_the_room_a_cold_job_needs() {
+    let peer = |name| {
+        let mut t = ticket(name, "p", Class::Edit, (1, 1), 2, 0);
+        t.bounds = vec![PathBuf::from(CG)];
+        // Older tickets can carry a 256 MiB forecast alongside the 2 GiB cap.
+        let mut wire = serde_json::to_value(t).expect("ticket");
+        wire["ask"]["memory_request"] = (GIB / 4).into();
+        let ticket = serde_json::from_value(wire).expect("read older ticket");
+        live(ticket, 1)
+    };
+    let mut peers = [peer("warm-a"), peer("warm-b")];
+    let mut cold = under(ticket("cold", "q", Class::Edit, (1, 1), 4, 1), 7, 0);
+    cold.bounds[0].read.as_mut().expect("bound").used = GIB / 4;
+    for usage in [GIB / 8, 7 * GIB / 4] {
+        for peer in &mut peers {
+            peer.memory_now = Some(usage);
+        }
+        let p = plan_at(&peers, std::slice::from_ref(&cold), 1_000);
+        assert!(matches!(reason(&p, "cold"), Reason::Cgroup { need, .. } if need == 4 * GIB));
+    }
+    let p = plan_at(&peers[..1], &[cold], 1_000);
+    assert_eq!(granted(&p), vec![("cold".into(), 1)]);
 }

@@ -4,7 +4,7 @@ mod capture;
 pub(super) mod proof;
 mod provider;
 
-use super::{Driver, Failure, Leaf, Prepared, Work, fault, output_fault};
+use super::{Draft, Driver, Failure, Leaf, Work, fault, output_fault};
 use crate::frame::emit::{JOB_REPORT_LIMIT, JobPacket};
 use crate::frame::worker::StagingJob;
 use fast_gate_config::PrepareOutput;
@@ -170,6 +170,29 @@ pub(super) struct Group {
     phase: Phase,
 }
 
+fn part_capacity(
+    producer: u64,
+    reader: u64,
+    provider: u64,
+    stable: (u32, u64),
+    why: &str,
+) -> Diagnostic {
+    use fast_gate_queue::bytes;
+    Diagnostic::warning(
+        &fast_gate_diag::codes::run::SERIAL_PARTS,
+        format!(
+            "using the per-part route: {why}. Shared staging needs {} for the producer, {} for the reader and {} for the provider. The stable budget is {} and {} threads. A single lease needs {} for the serial parts",
+            bytes(producer), bytes(reader), bytes(provider), bytes(stable.1), stable.0,
+            bytes(producer.max(reader))
+        ),
+    )
+}
+
+pub(super) enum Funding {
+    Shared(OutputManifest),
+    PerPart(Diagnostic),
+}
+
 enum Phase {
     Waiting,
     Published(Box<Provider>),
@@ -233,34 +256,51 @@ impl Group {
         Some(Box::new(assignment))
     }
 
-    pub fn declare(
+    pub fn funding(
         &self,
         driver: &Driver<'_, '_>,
-        plans: &mut BTreeMap<JobId, (Request, Prepared)>,
-    ) -> Result<(), Failure> {
-        let reads = self.plan.readers.iter().map(|id| &plans[id].0.ask);
-        let reader = ReaderRoom::for_asks(reads).map_err(fault)?;
-        let (request, prepared) = &plans[&JobId::Prepare];
-        let cold = self.output.bytes;
+        drafts: &BTreeMap<JobId, (Request, Draft)>,
+    ) -> Result<Funding, Failure> {
+        let (request, producer) = &drafts[&JobId::Prepare];
+        let cap = self.output.bytes;
         let (bytes, provider_ram) = match self.mode {
-            PrepareMode::Run => prepared.history.as_ref(),
+            PrepareMode::Run => producer.history.as_ref(),
             PrepareMode::Audit => None,
         }
-        .map_or((cold, cold.get()), |history| history.output_budgets(cold));
-        let id = driver.ledger.declare_output(
-            driver.invocation,
-            OutputManifest {
-                producer: request.run.clone(),
-                consumers: self.readers.clone(),
-                logical_root: self.output.root.clone(),
-                cap: OutputCap::Disk {
-                    bytes,
-                    backing: driver.queue.store.root().to_path_buf(),
-                },
-                reader,
-                provider_ram,
+        .map_or((cap, cap.get()), |history| history.output_budgets(cap));
+        let (threads, memory) = driver.queue.stable_capacity(request)?;
+        let readers = || self.plan.readers.iter().map(|id| &drafts[id].0.ask);
+        let fallback = |why: &str| {
+            let reader = readers().map(|ask| ask.memory).max().unwrap_or_default();
+            Funding::PerPart(part_capacity(request.ask.memory, reader, provider_ram, (threads, memory), why))
+        };
+        let reader = match ReaderRoom::for_asks(readers()) {
+            Ok(reader) => reader,
+            Err(why) => return Ok(fallback(why)),
+        };
+        let manifest = OutputManifest {
+            producer: request.run.clone(),
+            consumers: self.readers.clone(),
+            logical_root: self.output.root.clone(),
+            cap: OutputCap::Disk {
+                bytes,
+                backing: driver.queue.store.root().to_path_buf(),
             },
-        )?;
+            reader,
+            provider_ram,
+        };
+        let mut funded = request.ask.clone();
+        match manifest.fund_producer(&mut funded) {
+            Err(why) => Ok(fallback(why)),
+            Ok(()) if funded.memory > memory || funded.threads_min > threads => {
+                Ok(fallback("the combined request exceeds the stable budget"))
+            }
+            Ok(()) => Ok(Funding::Shared(manifest)),
+        }
+    }
+
+    pub fn declare(&self, driver: &Driver<'_, '_>, manifest: OutputManifest) -> Result<(), Failure> {
+        let id = driver.ledger.declare_output(driver.invocation, manifest)?;
         if id != self.generation {
             return Err(fault("the queue declared a different output generation"));
         }

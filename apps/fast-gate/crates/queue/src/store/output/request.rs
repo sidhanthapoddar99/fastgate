@@ -1,7 +1,7 @@
 use super::{Generation, Phase, Store, refused};
 use crate::admit::Request;
 use crate::jobs::lifecycle::Job;
-use crate::jobs::output::{JobOutputs, OutputCap};
+use crate::jobs::output::JobOutputs;
 use crate::model::LockMode;
 use fast_gate_diag::Result;
 
@@ -56,41 +56,10 @@ fn reserve_for_producer(request: &mut Request, record: &Generation) -> Result<()
             "the output generation already has a producer grant",
         ));
     }
-    let out_memory = match record.manifest.cap {
-        OutputCap::Ram { bytes } => bytes.get(),
-        OutputCap::Disk { .. } => 0,
-    };
-    let reader = &record.manifest.reader;
-    let too_much = || {
-        refused(
-            &request.run,
-            "the reserved reader room exceeds the queue's capacity format",
-        )
-    };
-    request.ask.memory = request
-        .ask
-        .memory
-        .checked_add(out_memory)
-        .and_then(|value| value.checked_add(reader.memory.get()))
-        .and_then(|value| value.checked_add(record.manifest.provider_ram))
-        .ok_or_else(too_much)?;
-    request.ask.threads_min = request
-        .ask
-        .threads_min
-        .checked_add(reader.threads.get())
-        .ok_or_else(too_much)?;
-    for (name, mode) in &reader.locks {
-        let claim = request.ask.locks.entry(name.clone()).or_insert(*mode);
-        if *mode == LockMode::Exclusive {
-            *claim = *mode;
-        }
-    }
-    request.ask.threads_max = request
-        .ask
-        .threads_max
-        .checked_add(reader.threads.get())
-        .ok_or_else(too_much)?;
-    Ok(())
+    record
+        .manifest
+        .fund_producer(&mut request.ask)
+        .map_err(|why| refused(&request.run, why))
 }
 
 fn check_reader(request: &Request, record: &Generation) -> Result<()> {

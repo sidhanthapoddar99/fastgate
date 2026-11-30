@@ -198,6 +198,15 @@ pub(super) fn dispatch(
                 }
             }
         }
+        Ok(Delivery::PerPart(warnings)) if !interrupt.requested() => {
+            ledger.drain_invocation(&invocation)?;
+            drop(_signal_fence);
+            drop(interrupt);
+            super::serial(ctx, home, &queue, warnings.clone(), work).map_err(|mut failure| {
+                failure.0.splice(0..0, warnings);
+                failure
+            })
+        }
         Ok(Delivery::Incomplete(outcome)) => {
             driver.close("a target did not provide a settled result");
             Ok(outcome)
@@ -222,6 +231,7 @@ pub(super) fn dispatch(
             driver.close("the target coordinator could not finish");
             result.map(|delivery| match delivery {
                 Delivery::Complete(outcome) | Delivery::Incomplete(outcome) => outcome,
+                Delivery::PerPart(_) => unreachable!("the fallback was already handled"),
             })
         }
     }?;
@@ -268,6 +278,7 @@ struct Driver<'a, 'run> {
 enum Delivery {
     Complete(Outcome),
     Incomplete(Outcome),
+    PerPart(Vec<Diagnostic>),
 }
 
 impl Driver<'_, '_> {
@@ -278,10 +289,7 @@ impl Driver<'_, '_> {
     ) -> Result<Delivery, Failure> {
         let targets = &self.work.picked.targets;
         if self.work.prepare_audit {
-            let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
-            return self
-                .audit_prepare(selection, &root, warnings)
-                .map(Delivery::Complete);
+            return self.audit_prepare(selection, warnings).map(Delivery::Complete);
         }
         if let [target] = targets.as_slice()
             && selection.prepare.is_none()
@@ -298,9 +306,8 @@ impl Driver<'_, '_> {
                 LeafOutcome::Abort(outcome) => Ok(Delivery::Incomplete(outcome)),
             };
         }
-        let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
         // A graph leaf has one registered ticket. Cache retries need a replacement ticket.
-        self.parallel(selection, &root, warnings)
+        self.parallel(selection, warnings)
     }
 
     fn parts(&self, target: &str) -> Option<&[String]> {
@@ -368,7 +375,8 @@ impl Driver<'_, '_> {
             invocation: self.invocation.clone(),
             logs,
         };
-        let (request, prepared) = self.register(plan, run, u32::MAX, warnings)?;
+        let (request, draft) = self.draft(plan, run, u32::MAX, warnings)?;
+        let prepared = self.register(draft)?;
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
         let job = self
             .queue
@@ -412,13 +420,13 @@ impl Driver<'_, '_> {
         }
     }
 
-    fn register(
+    fn draft(
         &self,
         plan: TargetJob,
         run: RunId,
         threads_max: u32,
         mut warnings: Vec<Diagnostic>,
-    ) -> Result<(fast_gate_queue::Request, Prepared), Failure> {
+    ) -> Result<(fast_gate_queue::Request, Draft), Failure> {
         let name = plan.part.as_ref().unwrap_or(&plan.target);
         let picked = Picked {
             targets: vec![name.clone()],
@@ -467,7 +475,7 @@ impl Driver<'_, '_> {
         };
         let (mut request, history) = request(self.queue, &work, timing_key, key, &mut warnings)?;
         request.ask.threads_max = threads_max;
-        warnings.extend(self.queue.fit_estimate(&mut request).map_err(queue_fault)?);
+        warnings.extend(self.queue.fit_default_memory(&mut request).map_err(queue_fault)?);
         if self
             .queue
             .disk_policy(&request.worktree)?
@@ -475,6 +483,11 @@ impl Driver<'_, '_> {
         {
             fast_gate_run::folder::Scratch::sweep_only(self.home.root(), &mut warnings);
         }
+        Ok((request, Draft { plan, run, deadline, history, warnings }))
+    }
+
+    fn register(&self, draft: Draft) -> Result<Prepared, Failure> {
+        let Draft { plan, run, deadline, history, warnings } = draft;
         let input = plan.input().map_err(output_fault)?;
         let report =
             rustix::fs::memfd_create(c"fast-gate-job-report", rustix::fs::MemfdFlags::CLOEXEC)
@@ -487,7 +500,7 @@ impl Driver<'_, '_> {
             input.clone(),
             deadline,
         )?;
-        let prepared = Prepared {
+        Ok(Prepared {
             plan,
             run,
             report,
@@ -495,8 +508,7 @@ impl Driver<'_, '_> {
             deadline,
             history,
             warnings,
-        };
-        Ok((request, prepared))
+        })
     }
 
     fn start(
@@ -586,6 +598,14 @@ fn leaf_width(run: &fast_gate_config::Run) -> u32 {
         RunKind::Parts(_) => unreachable!("a part is a leaf"),
     };
     max.map_or(u32::MAX, std::num::NonZeroU32::get)
+}
+
+struct Draft {
+    plan: TargetJob,
+    run: RunId,
+    deadline: std::time::Instant,
+    history: Option<WorkloadHistory>,
+    warnings: Vec<Diagnostic>,
 }
 
 struct Prepared {

@@ -4,7 +4,7 @@ use super::above_bound;
 use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
 use crate::lease::Lease;
 use crate::model::{self, Grant, Registration, Ticket, now_ms};
-use crate::schedule::Verdict;
+use crate::schedule::{Reason, Verdict};
 use crate::store::{Admission, TicketFile};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use std::time::{Duration, Instant};
@@ -15,6 +15,7 @@ pub(super) struct Pending {
     slice: Option<crate::scope::Slice>,
     disk_reader: crate::disk::ProbeReader,
     started: Instant,
+    last_wait: Option<Reason>,
 }
 
 pub(super) enum Step {
@@ -61,9 +62,9 @@ impl Queue {
         waiting_for: WaitFor<'_>,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<Lease> {
-        let pending = self.publish(req, parent, waiting_for, Default::default())?;
+        let mut pending = self.publish(req, parent, waiting_for, Default::default())?;
         loop {
-            match self.attempt(&pending, waiting_for)? {
+            match self.attempt(&mut pending, waiting_for)? {
                 Step::Granted(lease) => return Ok(*lease),
                 Step::Waits(reason, poll) => {
                     waiting(&reason);
@@ -163,10 +164,33 @@ impl Queue {
             slice,
             disk_reader,
             started,
+            last_wait: None,
         })
     }
 
-    pub(super) fn attempt(&self, pending: &Pending, waiting_for: WaitFor<'_>) -> Result<Step> {
+    pub(super) fn attempt(&self, pending: &mut Pending, waiting_for: WaitFor<'_>) -> Result<Step> {
+        self.attempt_once(pending, waiting_for).map_err(|fault| {
+            if fault.code.id != code::CANCELLED.id
+                && let Some(reason) = &pending.last_wait
+                && waiting_for
+                    .mode()
+                    .deadline()
+                    .is_some_and(|end| Instant::now() >= end)
+            {
+                let why = crate::view::reason_text(reason);
+                return Box::new(Diagnostic::error(
+                    &code::COMMAND_NOT_RUN,
+                    format!(
+                        "job {} last saw that {why} before the admission deadline expired",
+                        pending.ticket.run
+                    ),
+                ));
+            }
+            fault
+        })
+    }
+
+    fn attempt_once(&self, pending: &mut Pending, waiting_for: WaitFor<'_>) -> Result<Step> {
         let run = &pending.ticket.run;
         let deadline = waiting_for.mode().deadline();
         // Probe disk outside the admission transaction.
@@ -203,14 +227,14 @@ impl Queue {
 
     fn commit_offer(
         &self,
-        pending: &Pending,
+        pending: &mut Pending,
         waiting_for: WaitFor<'_>,
         disk: &crate::disk::ProbeSet,
     ) -> Result<Step> {
-        let run = &pending.ticket.run;
+        let run = pending.ticket.run.clone();
         let mut tried_reclaim = false;
         loop {
-            let a = waiting_for.admission(&self.store, run)?;
+            let a = waiting_for.admission(&self.store, &run)?;
             let offer = match self.plan_step(&a, pending, waiting_for, disk)? {
                 Planned::Grant(offer) => offer,
                 Planned::Wait(reason) => {
@@ -238,7 +262,7 @@ impl Queue {
                         .expect("every job has a deadline");
                     let prepared = self.store.stage_grant(&record, job, end)?;
                     let disk = self.probe_waiter(pending)?.0;
-                    let a = waiting_for.admission(&self.store, run)?;
+                    let a = waiting_for.admission(&self.store, &run)?;
                     match self.plan_step(&a, pending, waiting_for, &disk)? {
                         Planned::Wait(reason) => {
                             if let Some(step) = self.after_wait(
@@ -258,11 +282,11 @@ impl Queue {
                     if !self.store.matches_staged_grant(&prepared)? {
                         continue;
                     }
-                    waiting_for.check(run)?;
+                    waiting_for.check(&run)?;
                     let committed = self.store.install_grant(&a, prepared)?;
                     pending.file.remove();
                     a.release().map_err(|error| internal(&error.to_string()))?;
-                    let held = self.store.finish_grant(run, committed, end)?;
+                    let held = self.store.finish_grant(&run, committed, end)?;
                     Lease::held(self, record, held, pending.started.elapsed(), offer.floor)
                 }
             };
@@ -274,7 +298,7 @@ impl Queue {
     fn after_wait(
         &self,
         admission: Admission,
-        pending: &Pending,
+        pending: &mut Pending,
         waiting_for: WaitFor<'_>,
         reason: Verdict,
         tried_reclaim: &mut bool,
@@ -282,6 +306,9 @@ impl Queue {
         admission
             .release()
             .map_err(|error| internal(&error.to_string()))?;
+        if let Verdict::Waits { reason, .. } = &reason {
+            pending.last_wait = Some(reason.clone());
+        }
         let short = if pending.ticket.allocation_parent().is_none() {
             cache_shortfall(&reason)
         } else {
