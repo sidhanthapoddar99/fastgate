@@ -145,7 +145,11 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join(fast_gate_config::PROJECT_FILE);
         let local = temp.path().join(fast_gate_config::LOCAL_FILE);
-        fs::write(&project, "[target.t]\ncommand = [\"./command\"]\n").unwrap();
+        fs::write(
+            &project,
+            "[target.t]\nrunner = \"command\"\ncommand = [\"./command\"]\n",
+        )
+        .unwrap();
         fs::write(&local, b"").unwrap();
         let options = LoadOptions::files_only(Find::File(project));
         let load = || fast_gate_config::load(&options).unwrap();

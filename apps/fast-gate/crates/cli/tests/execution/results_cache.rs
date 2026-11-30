@@ -168,8 +168,6 @@ fn a_real_run_reuses_no_pass_after_the_checkout_becomes_noexec() {
     assert_eq!(hit["cache"][0]["decision"], "hit", "{hit}");
 
     let program = root.join("command");
-    let pinned = fast_gate_process::sandbox::launch::OrdinaryExecutable::pin(&program).unwrap();
-    pinned.recheck(&program).unwrap();
     let files = ["command", "input", "fast-gate.toml"].map(|name| {
         let path = root.join(name);
         let mode = path.metadata().unwrap().permissions().mode() & 0o777;
@@ -181,15 +179,13 @@ fn a_real_run_reuses_no_pass_after_the_checkout_becomes_noexec() {
             .map(|(name, bytes, mode)| ((*name).into(), Source::FileMode { bytes, mode: *mode })),
     )
     .unwrap();
-    let mount = NoexecCheckout::mount(root, &snapshot).expect("real noexec FUSE mount");
+    let mount: NoexecCheckout = refuse_late_noexec_overlay(root, &program, &snapshot);
     let dir = std::fs::File::open(root).unwrap();
     assert!(
         !fast_gate_process::sandbox::launch::MountPolicy::read(dir)
             .unwrap()
             .can_execute()
     );
-    assert!(pinned.policy().can_execute());
-    assert!(pinned.recheck(&program).is_err());
     let error = std::process::Command::new(&program)
         .arg("input")
         .current_dir(root)
@@ -203,6 +199,112 @@ fn a_real_run_reuses_no_pass_after_the_checkout_becomes_noexec() {
     assert_eq!(enabled, ordinary, "{doc}");
     assert_eq!(doc["cache"][0]["decision"], "unkeyable", "{doc}");
     mount.unmount().unwrap();
+}
+
+fn refuse_late_noexec_overlay(
+    root: &Path,
+    program: &Path,
+    snapshot: &fast_gate_queue::lanes::Snapshot<'_>,
+) -> fast_gate_queue::lanes::NoexecCheckout {
+    use fast_gate_process::{
+        deadline::MonotonicDeadline,
+        sandbox::launch::{Command, OrdinaryExecutable, Pending},
+    };
+    use fast_gate_queue::lanes::NoexecCheckout;
+    use sha2::{Digest, Sha256};
+    use std::{num::NonZeroU64, time::Duration};
+
+    let pinned = OrdinaryExecutable::pin(program).unwrap();
+    let helper = std::path::PathBuf::from(
+        std::env::var_os("FAST_GATE_TEST_CACHE_HELPER").expect("real helper fixture"),
+    );
+    let command = Command {
+        helper: &helper,
+        helper_digest: Sha256::digest(std::fs::read(&helper).unwrap()).into(),
+        provider: root,
+        logical_root: root,
+        private_shm_bytes: NonZeroU64::new(1 << 20).unwrap(),
+        program,
+        args: &["input".into()],
+        environment: &Default::default(),
+        machine: None,
+        trace_output: None,
+    };
+    let cutoff = MonotonicDeadline::after(Duration::from_secs(10)).unwrap();
+    let (mut pending, capture) =
+        Pending::with_output(&command, &[], cutoff, 4096, &pinned).unwrap();
+    let (launcher, args) = pending.argv().split_first().unwrap();
+    let mut launch = std::process::Command::new(launcher);
+    launch.args(args);
+    launch.stdin(pending.take_stdin().unwrap());
+    launch
+        .stdout(pending.take_stdout())
+        .stderr(pending.take_stderr());
+    let mut child = fast_gate_process::process::reaper::spawn(&mut launch).unwrap();
+    drop(launch);
+    let mut overlay = None;
+    let authorized = pending.authorize(|_| {
+        pinned.recheck(program)?;
+        overlay = Some(NoexecCheckout::mount(root, snapshot)?);
+        assert!(pinned.policy().can_execute());
+        assert!(pinned.recheck(program).is_err());
+        Ok(())
+    });
+    let status = child.wait().unwrap();
+    authorized.expect("the supervisor released the helper after mounting the overlay");
+    let output = String::from_utf8(capture.finish(cutoff).unwrap()).unwrap();
+    assert_eq!(status.code(), Some(3), "{output}");
+    assert!(
+        output.contains("mount serving the ordinary executable changed"),
+        "{output}"
+    );
+    overlay.expect("mounted while the sealed helper waited for permission")
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_no_hits_or_publications_in_the_multi_target_graph() {
+    use std::io::Write;
+
+    let fixture = LiveCommand::new("", "15s");
+    let path = fixture.root.join("fast-gate.toml");
+    writeln!(
+        std::fs::OpenOptions::new().append(true).open(path).unwrap(),
+        "[target.u]\nrunner = \"command\"\ncommand = [\"./command\", \"input\"]\n\
+         [target.u.env]\nLC_ALL = \"C\"\nTZ = \"UTC0\"\n\
+         [target.u.audit]\nstrict = true\nenvironment = []",
+    )
+    .unwrap();
+    fixture.wait_for_source();
+
+    let (status, cold) = fixture.run();
+    assert_eq!(
+        (status, &cold["cache"][0]["decision"]),
+        (0, &json!("miss")),
+        "{cold}"
+    );
+    let (status, hit) = fixture.run();
+    assert_eq!(
+        (status, &hit["cache"][0]["decision"]),
+        (0, &json!("hit")),
+        "{hit}"
+    );
+    let graph = fixture.invoke(&["run", "t", "u", "--json"], &[]);
+    let doc: Value = serde_json::from_slice(&graph.stdout).unwrap();
+    assert_eq!(code(&graph), 0, "{doc}");
+    for (index, target) in ["t", "u"].into_iter().enumerate() {
+        assert_eq!(doc["targets"][index]["name"], target, "{doc}");
+        assert_eq!(doc["targets"][index]["status"], "passed", "{doc}");
+        assert_eq!(doc["cache"][index]["target"], target, "{doc}");
+        assert_eq!(doc["cache"][index]["decision"], "unkeyable", "{doc}");
+    }
+    let single = fixture.invoke(&["run", "u", "--json"], &[]);
+    let doc: Value = serde_json::from_slice(&single.stdout).unwrap();
+    assert_eq!(
+        (code(&single), &doc["cache"][0]["decision"]),
+        (0, &json!("miss")),
+        "{doc}"
+    );
 }
 
 fn verify_live_reuse(extra_arg: &str) {

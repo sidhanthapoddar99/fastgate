@@ -292,6 +292,7 @@ impl Driver<'_, '_> {
             };
         }
         let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
+        // A graph leaf has one registered ticket. Cache retries need a replacement ticket.
         self.parallel(selection, &root, warnings)
     }
 

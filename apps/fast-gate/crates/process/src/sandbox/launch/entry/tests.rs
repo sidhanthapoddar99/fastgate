@@ -97,7 +97,8 @@ fn exec_checks_the_mount_serving_the_named_file() {
     use super::super::{MountPolicy, OrdinaryExecutable};
     use std::path::Path;
 
-    let expected = OrdinaryExecutable::pin(Path::new("/usr/bin/true")).unwrap();
+    let binary = std::env::current_exe().unwrap().canonicalize().unwrap();
+    let expected = OrdinaryExecutable::pin(&binary).unwrap();
     assert!(
         MountPolicy::read(expected.namespace())
             .unwrap()
@@ -110,7 +111,7 @@ fn exec_checks_the_mount_serving_the_named_file() {
     );
 
     let checkout = rustix::io::fcntl_dupfd_cloexec(expected.namespace(), 0).unwrap();
-    let entered = File::open("/usr/bin").unwrap();
+    let entered = File::open(binary.parent().unwrap()).unwrap();
     let mut command = Command::new("no-payload-should-exec");
     let cutoff = MonotonicDeadline::after(Duration::from_secs(5)).unwrap();
     let error = exec_with_mount(
@@ -119,7 +120,10 @@ fn exec_checks_the_mount_serving_the_named_file() {
         expected.mount,
         checkout,
         entered,
-        (Path::new("/proc/version"), Path::new("true")),
+        (
+            Path::new("/proc/version"),
+            Path::new(binary.file_name().unwrap()),
+        ),
     )
     .unwrap_err();
     assert!(
