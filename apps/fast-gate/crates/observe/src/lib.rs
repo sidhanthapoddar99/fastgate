@@ -12,6 +12,7 @@ mod trace;
 pub use classify::{External, Policy, forbidden};
 pub use readonly::{ReadOnlyRoot, RootIdentity};
 pub use record::{Recorder, Trace};
+pub use trace::WriteEvidence;
 
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf};

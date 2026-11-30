@@ -242,10 +242,7 @@ impl Trace {
         Self::start(cwd, None, None, true)
     }
 
-    pub fn finish_writes(
-        self,
-        exit: Option<i32>,
-    ) -> io::Result<std::collections::BTreeSet<PathBuf>> {
+    pub fn finish_writes(self, exit: Option<i32>) -> io::Result<trace::WriteEvidence> {
         let parsed = self.finish(Instant::now() + FINALIZATION_BUDGET)?;
         if parsed.faults.contains(&Unkeyable::IncompleteTrace) || !parsed.matches_exit(exit) {
             return Err(io::Error::other("the prepare write trace is incomplete"));

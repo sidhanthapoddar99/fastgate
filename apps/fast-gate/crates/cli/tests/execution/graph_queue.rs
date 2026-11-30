@@ -712,6 +712,7 @@ fn stage_command(
         .args(args)
         .arg("--json")
         .env("FASTGATE_PRIVATE_QUEUE", queue)
+        .env("PATH", "/usr/bin:/bin")
         .env(
             "FIXTURE_OUTSIDE_WRITE",
             if plant_write { "yes" } else { "no" },
@@ -749,7 +750,7 @@ printf locked > permitted.lock
 printf verified > "$FASTGATE_RUN_DIR/studio/marker"
 if [ "$FIXTURE_OUTSIDE_WRITE" = yes ]; then
     (printf blocked > outside) || true
-    chmod 600 outside
+    /usr/bin/chmod 600 outside
     exit 9
 fi
 ''']
@@ -935,26 +936,37 @@ command = ["true"]
 
 #[test]
 fn a_prepare_refuses_a_private_inode_under_an_ordinary_output_name() {
+    if common::guard_off() {
+        return;
+    }
     let mut sample = common::Sample::new();
     sample.dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     common::git(sample.dir.path(), &["init", "-q", "-b", "main"]);
     let root = sample.dir.path();
-    std::fs::write(root.join("private-fixture"), "harmless private fixture").unwrap();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    std::fs::create_dir(root.join("fixture-private")).unwrap();
+    std::fs::write(
+        root.join("fixture-private/value"),
+        "harmless private fixture",
+    )
+    .unwrap();
     std::fs::write(
         root.join("fast-gate.toml"),
         r#"
 [target.bundle]
 runner = "parts"
 parts = ["reader"]
-prepare-output = { root = "studio", bytes = 4194304 }
+prepare-output = { root = "studio", bytes = 4194304, producer-private = ["fixture-private"] }
 
 [step.prepare]
 command = ["sh", "-ec", '''
-mkdir "$FASTGATE_RUN_DIR/studio"
+mkdir -p "$FASTGATE_RUN_DIR/studio"
 if test -f move-old; then
-    mv private-fixture "$FASTGATE_RUN_DIR/studio/generated"
+    mv fixture-private/value "$FASTGATE_RUN_DIR/studio/generated"
+elif test -f link-old; then
+    ln fixture-private/value "$FASTGATE_RUN_DIR/studio/generated"
 else
-    ln private-fixture "$FASTGATE_RUN_DIR/studio/generated"
+    printf fresh > "$FASTGATE_RUN_DIR/studio/generated"
 fi
 ''']
 
@@ -966,12 +978,20 @@ command = ["touch", "read"]
 "#,
     )
     .unwrap();
-    for (marker, reason) in [(false, "exactly one link"), (true, "predates the producer")] {
-        if marker {
-            std::fs::write(root.join("move-old"), []).unwrap();
-        }
-        let (doc, out) = sample.json(&["run", "bundle"]);
-        assert_eq!(common::code(&out), 3, "{doc}");
+    let (proof, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "bundle", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 0, "{proof}");
+    for (marker, reason) in [
+        ("link-old", "exactly one link"),
+        ("move-old", "predates the producer"),
+    ] {
+        std::fs::write(root.join(marker), []).unwrap();
+        let (doc, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+        assert_eq!(code, 3, "{doc}");
         let diagnostics = doc["diagnostics"].to_string();
         assert!(
             diagnostics.contains("studio/generated") && diagnostics.contains(reason),
@@ -987,6 +1007,7 @@ fn a_filtered_prepare_cannot_fund_a_larger_full_prepare() {
     let mut sample = common::Sample::new();
     sample.dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     common::git(sample.dir.path(), &["init", "-q", "-b", "main"]);
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     std::fs::write(sample.dir.path().join("fast-gate.toml"), r#"
 [target.bundle]
 runner = "parts"
@@ -1025,18 +1046,22 @@ test "$(wc -c < "$FASTGATE_RUN_DIR/studio/large")" = "$bytes"
         (&["run", "bundle", "--case", "large::large"][..], 1),
         (&["run", "bundle"][..], 2),
     ] {
-        let (doc, out) = sample.json(args);
-        assert_eq!(common::code(&out), 0, "{doc}");
+        let mut audit = vec!["audit", "bundle", "--prepare"];
+        audit.extend_from_slice(&args[2..]);
+        let (proof, code) = stage_command(&sample, disk.path(), &audit, false);
+        assert_eq!(code, 0, "{proof}");
+        let (doc, code) = stage_command(&sample, disk.path(), args, false);
+        assert_eq!(code, 0, "{doc}");
         assert_eq!(doc["cases"]["passed"], cases, "{doc}");
     }
     std::fs::write(sample.dir.path().join("grow"), []).unwrap();
-    let (stopped, out) = sample.json(&["run", "bundle"]);
-    assert_eq!(common::code(&out), 3, "{stopped}");
+    let (stopped, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+    assert_eq!(code, 3, "{stopped}");
     assert!(
         stopped["diagnostics"].to_string().contains("funded limit"),
         "{stopped}"
     );
-    let (retried, out) = sample.json(&["run", "bundle"]);
-    assert_eq!(common::code(&out), 0, "{retried}");
+    let (retried, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+    assert_eq!(code, 0, "{retried}");
     assert_eq!(retried["cases"]["passed"], 2, "{retried}");
 }

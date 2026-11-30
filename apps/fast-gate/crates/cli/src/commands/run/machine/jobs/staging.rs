@@ -385,7 +385,10 @@ impl WriterPlan {
             PrepareMode::Audit => "audit",
         };
         if !matches!(finish.ended, Ended::Exited(_)) || finish.left != 0 {
-            return Err(fault(cause));
+            return Err(fault(format!(
+                "{cause}: the producer did not retire cleanly ({:?}, {} processes left)",
+                finish.ended, finish.left
+            )));
         }
         let mut file = leaf.report.try_clone().map_err(output_fault)?;
         file.rewind().map_err(output_fault)?;
@@ -396,10 +399,13 @@ impl WriterPlan {
         if bytes.len() > JOB_REPORT_LIMIT {
             return Err(fault("the prepare report exceeded its memory limit"));
         }
-        let packet: JobPacket = serde_json::from_slice(&bytes).map_err(|_| fault(cause))?;
+        let packet: JobPacket = serde_json::from_slice(&bytes)
+            .map_err(|_| fault(format!("{cause}: the worker did not return its report")))?;
         let doc = packet.document;
         if doc["command"] != expected_command {
-            return Err(fault(cause));
+            return Err(fault(format!(
+                "{cause}: the worker reported a different command"
+            )));
         }
         let refused = |detail: Option<&str>| {
             fault(detail.map_or_else(|| cause.to_owned(), |detail| format!("{cause}: {detail}")))
@@ -420,8 +426,10 @@ impl WriterPlan {
             || doc["exit_code"] != 0
             || !doc["targets"].as_array().is_some_and(Vec::is_empty)
         {
-            let detail = steps.iter().find_map(|step| step["why"].as_str());
-            return Err(refused(detail));
+            let detail = doc["prepare_failure"].as_str();
+            return Err(refused(
+                detail.or_else(|| steps.first().and_then(|row| row["log"].as_str())),
+            ));
         }
         if steps.len() != self.steps.len()
             || steps

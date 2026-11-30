@@ -366,11 +366,15 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         )?
         .diagnostics(diags));
     }
-    let cache_notes = cache::notes(m, &picked, &loaded.config.runs);
+    let cache_notes = if audit {
+        Vec::new()
+    } else {
+        cache::notes(m, &picked, &loaded.config.runs)
+    };
     diags.extend(cache::retain(&run_dir, &cache_notes));
     let shown = Shown {
         cache_notes: &cache_notes,
-        explain_cache: m.get_flag("why"),
+        explain_cache: !audit && m.get_flag("why"),
         picked: &picked,
         report: &report,
         run_id: &run_id,
@@ -399,6 +403,9 @@ fn worker_evidence(
 ) -> Outcome {
     if let Some(started) = producer_started {
         outcome = outcome.field("producer_started", started);
+        if let Some(why) = report.steps.iter().find_map(|step| step.why.as_deref()) {
+            outcome = outcome.field("prepare_failure", why);
+        }
     }
     if let Some(job) = target_job
         && let [target] = report.targets.as_slice()
@@ -487,8 +494,8 @@ fn targets(
             None
         }
     };
-    let cache = if run.audit {
-        Err("input audits use the configured Cargo output paths".to_owned())
+    let cache = if run.audit || run.staging.is_some() {
+        Err("this route uses the configured Cargo output paths".to_owned())
     } else if matches!(guard, Guard::Required)
         && targets_use_cargo(&run.loaded.root, &run.loaded.config, &picked.targets)
     {

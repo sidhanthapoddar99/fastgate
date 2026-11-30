@@ -249,7 +249,7 @@ fn the_prepare_trace_records_denials_descriptor_writes_and_metadata_mutations() 
     assert!(parsed.matches_exit(Some(0)));
     assert!(!parsed.faults.contains(&Unkeyable::IncompleteTrace));
     assert_eq!(
-        parsed.writes.unwrap(),
+        parsed.writes.unwrap().paths,
         [
             "/p/outside",
             "/p/private/from-link",
@@ -262,5 +262,51 @@ fn the_prepare_trace_records_denials_descriptor_writes_and_metadata_mutations() 
         .into_iter()
         .map(PathBuf::from)
         .collect()
+    );
+}
+
+#[test]
+fn a_vfork_child_keeps_its_inherited_path_for_relative_metadata_writes() {
+    let parsed = decode(
+        Cursor::new(concat!(
+            "1 execve(\"/bin/sh\", [...], 0x0) = 0\n",
+            "1 vfork( <unfinished ...>\n",
+            "2 execve(\"/usr/bin/chmod\", [...], 0x0 <unfinished ...>\n",
+            "1 <... vfork resumed>) = 2\n",
+            "2 <... execve resumed>) = 0\n",
+            "2 chmod(\"outside\", 0600) = 0\n",
+            "2 +++ exited with 0 +++\n",
+            "1 +++ exited with 0 +++\n",
+        )),
+        Path::new("/p"),
+        None,
+        None,
+        true,
+    );
+    assert!(!parsed.faults.contains(&Unkeyable::IncompleteTrace));
+    assert_eq!(
+        parsed.writes.unwrap().paths,
+        [PathBuf::from("/p/outside")].into()
+    );
+}
+
+#[test]
+fn a_transient_link_leaves_a_named_metadata_write_unbound() {
+    let parsed = decode(
+        Cursor::new(concat!(
+            "1 execve(\"/bin/sh\", [], 0x0) = 0\n",
+            "1 symlink(\"/outside\", \"/p/private/alias\") = 0\n",
+            "1 chmod(\"/p/private/alias\", 0600) = 0\n",
+            "1 unlink(\"/p/private/alias\") = 0\n",
+            "1 +++ exited with 0 +++\n",
+        )),
+        Path::new("/p"),
+        None,
+        None,
+        true,
+    );
+    assert_eq!(
+        parsed.writes.unwrap().unstable_metadata_path(),
+        Some(Path::new("/p/private/alias"))
     );
 }

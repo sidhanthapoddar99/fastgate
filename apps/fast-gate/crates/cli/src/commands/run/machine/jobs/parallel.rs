@@ -110,8 +110,19 @@ impl Driver<'_, '_> {
             .remove(&JobId::Prepare)
             .ok_or_else(|| fault("the prepare audit has no frozen producer"))?;
         let result = self.record_prepare(&stage, request, prepared);
-        stage.retire(self, jobs.into_values().map(|(_, job)| job.run))?;
-        let steps = result?;
+        self.ledger.close_invocation(
+            self.invocation,
+            Close::Stop("the prepare audit runs only the producer".into()),
+        )?;
+        let retired = stage.retire(self, jobs.into_values().map(|(_, job)| job.run));
+        let steps = match (result, retired) {
+            (Ok(steps), Ok(())) => steps,
+            (Err(mut proof), Err(retirement)) => {
+                proof.0.extend(retirement.0);
+                return Err(proof);
+            }
+            (Err(fault), _) | (_, Err(fault)) => return Err(fault),
+        };
         staging::proof::save(self)?;
         Ok(super::Outcome::new()
             .text(format!(

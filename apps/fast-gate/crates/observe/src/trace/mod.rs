@@ -3,6 +3,7 @@
 mod calls;
 mod fields;
 mod writes;
+pub use writes::WriteEvidence;
 
 use crate::{InputKind, Presence, Unkeyable};
 use std::{
@@ -27,7 +28,7 @@ pub(crate) struct Access {
 pub(crate) struct Parsed {
     pub accesses: BTreeSet<Access>,
     pub faults: BTreeSet<Unkeyable>,
-    pub writes: Option<BTreeSet<PathBuf>>,
+    pub writes: Option<WriteEvidence>,
     primary: Option<u32>,
     live: BTreeSet<u32>,
     exited: BTreeSet<u32>,
@@ -188,7 +189,7 @@ pub(crate) fn decode(
     let mut parsed = Parsed {
         scratch,
         boundary,
-        writes: record_writes.then(BTreeSet::new),
+        writes: record_writes.then(WriteEvidence::default),
         ..Parsed::default()
     };
     if consume(&mut source, root, &mut parsed).is_err()
@@ -239,7 +240,7 @@ fn consume(source: &mut impl BufRead, root: &Path, parsed: &mut Parsed) -> io::R
                 || parsed
                     .writes
                     .as_ref()
-                    .is_some_and(|paths| paths.len() > PATH_LIMIT)
+                    .is_some_and(|writes| writes.paths.len() > PATH_LIMIT)
             {
                 parsed.incomplete();
                 return Ok(());

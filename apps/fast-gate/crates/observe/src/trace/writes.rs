@@ -1,7 +1,29 @@
 //! Mutations from the same recorder stream, including attempts the kernel refused.
 
 use super::{Parsed, fields};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
+
+#[derive(Default)]
+pub struct WriteEvidence {
+    pub paths: BTreeSet<PathBuf>,
+    named_metadata: BTreeSet<PathBuf>,
+    changed_names: BTreeSet<PathBuf>,
+}
+
+impl WriteEvidence {
+    pub fn unstable_metadata_path(&self) -> Option<&Path> {
+        self.named_metadata
+            .iter()
+            .map(PathBuf::as_path)
+            .find(|path| {
+                path.ancestors()
+                    .any(|name| self.changed_names.contains(name))
+            })
+    }
+}
 
 pub(super) fn record(
     trace: &mut Parsed,
@@ -14,25 +36,30 @@ pub(super) fn record(
     match name {
         "open" => call.open(trace, None, 0, 1, result),
         "openat" | "openat2" => call.open(trace, Some(0), 1, 2, result),
-        "mkdir" | "rmdir" | "unlink" | "creat" | "truncate" | "mknod" | "chmod" | "chown"
-        | "lchown" | "chown32" | "lchown32" | "utime" | "utimes" | "setxattr" | "lsetxattr"
-        | "removexattr" | "lremovexattr" => call.path(trace, None, 0),
-        "mkdirat" | "unlinkat" | "mknodat" | "fchmodat" | "fchmodat2" | "fchownat"
-        | "utimensat" | "utimensat_time64" | "futimesat" | "setxattrat" | "removexattrat" => {
-            call.path(trace, Some(0), 1)
+        "mkdir" | "creat" | "truncate" | "mknod" => call.path(trace, None, 0),
+        "mkdirat" | "mknodat" => call.path(trace, Some(0), 1),
+        "chmod" | "chown" | "lchown" | "chown32" | "lchown32" | "utime" | "utimes" | "setxattr"
+        | "lsetxattr" | "removexattr" | "lremovexattr" => {
+            call.named(trace, None, 0, result, NameUse::Metadata)
+        }
+        "fchmodat" | "fchmodat2" | "fchownat" | "utimensat" | "utimensat_time64" | "futimesat"
+        | "setxattrat" | "removexattrat" => {
+            call.named(trace, Some(0), 1, result, NameUse::Metadata)
         }
         "ftruncate" | "ftruncate64" | "fallocate" | "fchmod" | "fchown" | "fchown32"
         | "fsetxattr" | "fremovexattr" => call.descriptor(trace, args.first()?),
         "rename" | "link" => {
-            call.path(trace, None, 0)?;
-            call.path(trace, None, 1)
+            call.named(trace, None, 0, result, NameUse::Changed)?;
+            call.named(trace, None, 1, result, NameUse::Changed)
         }
         "renameat" | "renameat2" | "linkat" => {
-            call.path(trace, Some(0), 1)?;
-            call.path(trace, Some(2), 3)
+            call.named(trace, Some(0), 1, result, NameUse::Changed)?;
+            call.named(trace, Some(2), 3, result, NameUse::Changed)
         }
-        "symlink" => call.path(trace, None, 1),
-        "symlinkat" => call.path(trace, Some(1), 2),
+        "rmdir" | "unlink" => call.named(trace, None, 0, result, NameUse::Changed),
+        "unlinkat" => call.named(trace, Some(0), 1, result, NameUse::Changed),
+        "symlink" => call.named(trace, None, 1, result, NameUse::Changed),
+        "symlinkat" => call.named(trace, Some(1), 2, result, NameUse::Changed),
         "write" | "writev" | "pwrite64" | "pwritev" | "pwritev2" | "sendfile" | "sendfile64" => {
             call.data_descriptor(trace, args.first()?, result)
         }
@@ -52,6 +79,11 @@ pub(super) fn record(
         }
         _ => Some(()),
     }
+}
+
+enum NameUse {
+    Changed,
+    Metadata,
 }
 
 struct Mutation<'a> {
@@ -89,6 +121,26 @@ impl Mutation<'_> {
 
     fn path(&self, trace: &mut Parsed, dir: Option<usize>, index: usize) -> Option<()> {
         record_path(trace, self.resolve(trace, dir, index)?)
+    }
+
+    fn named(
+        &self,
+        trace: &mut Parsed,
+        dir: Option<usize>,
+        index: usize,
+        result: &str,
+        action: NameUse,
+    ) -> Option<()> {
+        let path = self.resolve(trace, dir, index)?;
+        let writes = trace.writes.as_mut()?;
+        if succeeded(result) && !matches!(*self.args.get(index)?, "NULL" | "\"\"") {
+            match action {
+                NameUse::Changed => writes.changed_names.insert(path.clone()),
+                NameUse::Metadata => writes.named_metadata.insert(path.clone()),
+            };
+        }
+        writes.paths.insert(path);
+        Some(())
     }
 
     fn resolve(&self, trace: &Parsed, dir: Option<usize>, index: usize) -> Option<PathBuf> {
@@ -138,6 +190,6 @@ fn descriptor_path(fd: &str) -> Option<PathBuf> {
 }
 
 fn record_path(trace: &mut Parsed, path: PathBuf) -> Option<()> {
-    trace.writes.as_mut()?.insert(path);
+    trace.writes.as_mut()?.paths.insert(path);
     Some(())
 }

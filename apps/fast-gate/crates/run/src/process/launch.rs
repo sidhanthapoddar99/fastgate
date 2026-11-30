@@ -81,15 +81,23 @@ impl Launcher {
             let why = match (trace, ended) {
                 (Some(trace), Some(ended)) if !ended.killed => {
                     match trace.finish_writes(ended.exit) {
-                        Ok(paths) => paths
-                            .into_iter()
-                            .find(|path| !within_write_roots(path, &boundary.roots))
-                            .map(|path| {
-                                format!(
+                        Ok(writes) => {
+                            if let Some(path) = writes
+                                .paths
+                                .iter()
+                                .find(|path| !within_write_roots(path, &boundary.roots))
+                            {
+                                Some(format!(
                                     "write outside the declared paths: `{}`",
                                     self.redact(&path.display().to_string())
-                                )
-                            }),
+                                ))
+                            } else {
+                                writes.unstable_metadata_path().map(|path| format!(
+                                "could not verify the metadata write through changed path `{}`",
+                                self.redact(&path.display().to_string()),
+                            ))
+                            }
+                        }
                         Err(why) => Some(why.to_string()),
                     }
                 }
