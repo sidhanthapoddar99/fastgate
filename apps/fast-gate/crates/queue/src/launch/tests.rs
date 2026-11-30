@@ -1,3 +1,5 @@
+mod blocked_checkout;
+
 use super::*;
 use crate::machine::Machine;
 use crate::store::{Liveness, liveness};

@@ -36,6 +36,8 @@ mod entries;
 mod files;
 mod identity;
 mod invocation;
+#[cfg(test)]
+pub(crate) use invocation::checkout_test;
 mod job_record;
 mod launch;
 mod marks;
@@ -377,7 +379,11 @@ fn pin(root: &Path) -> fast_gate_diag::Result<Vec<(u64, u64)>> {
 
 /// The device and inode of `dir`, never through a link.
 pub(crate) fn identity(dir: &Path) -> fast_gate_diag::Result<(u64, u64)> {
-    let meta = std::fs::symlink_metadata(dir).map_err(|e| io(dir, "read", &e))?;
+    identity_now(dir).map_err(|e| io(dir, "read", &e))
+}
+
+fn identity_now(dir: &Path) -> std::io::Result<(u64, u64)> {
+    let meta = dir.symlink_metadata()?;
     Ok((meta.dev(), meta.ino()))
 }
 
