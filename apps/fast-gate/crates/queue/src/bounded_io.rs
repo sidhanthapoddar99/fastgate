@@ -66,6 +66,10 @@ pub(crate) fn remaining(cap: Duration) -> Duration {
     })
 }
 
+pub(crate) fn call_deadline() -> Option<Instant> {
+    CALL_DEADLINE.get()
+}
+
 pub(crate) fn with_deadline<T: Send + 'static>(
     read: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {

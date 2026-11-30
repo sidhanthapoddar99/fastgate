@@ -1,8 +1,8 @@
 //! A planned name carries no authority. The manager must create the unit and the cgroup must
 //! still be the one it created before fast-gate reads it as evidence or acts on it.
 
-use super::{Slice, high_for, quiet, user_command};
-use fast_gate_process::client::{property, valid_invocation};
+use super::{Slice, client, high_for, quiet, quiet_until, user_command};
+use fast_gate_process::client::{busctl_timeout, property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags};
 use serde::{Deserialize, Serialize};
@@ -62,11 +62,12 @@ impl Slice {
         weight: u32,
     ) -> Result<SliceOwnership, String> {
         let mut cmd = user_command("busctl");
+        let deadline = client::deadline();
         // Use the same manager runtime as systemd-run. A caller's bus setting belongs to its
         // payload and cannot redirect the authority creating or probing our units.
         cmd.env_remove("DBUS_SESSION_BUS_ADDRESS").args([
             "--user",
-            "--timeout=5s",
+            &busctl_timeout(deadline),
             "call",
             "org.freedesktop.systemd1",
             "/org/freedesktop/systemd1",
@@ -105,7 +106,7 @@ impl Slice {
             &pressure_scale().to_string(),
             "0",
         ]);
-        if !quiet(&mut cmd) {
+        if !quiet_until(&mut cmd, deadline) {
             return Err(format!(
                 "systemd could not create a new owned slice {}",
                 self.name
@@ -160,6 +161,10 @@ impl Slice {
     }
 
     pub(crate) fn stop_owned(&self, owned: &SliceOwnership, now: bool) -> bool {
+        crate::bounded_io::within(Some(client::deadline()), || self.stop_within(owned, now))
+    }
+
+    fn stop_within(&self, owned: &SliceOwnership, now: bool) -> bool {
         let Ok(output) = super::oom::properties(
             &self.name,
             &["LoadState", "ActiveState", "InvocationID", "Description"],

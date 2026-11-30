@@ -27,6 +27,7 @@ use crate::process::{owned, scope, tree};
 use crate::verdict::{Judged, TargetStatus};
 use fast_gate_config::Config;
 use fast_gate_diag::{Diagnostic, codes::run as code};
+use fast_gate_process::client;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -304,8 +305,10 @@ fn guarded(
 ) -> fast_gate_diag::Result<Option<OwnedSlice>> {
     match req.guard {
         Guard::Required => {
+            let deadline = client::deadline_after(start_budget(req.config, req.targets))
+                .map_err(|e| guard::unavailable(&e.to_string()))?;
             let slice = owned::prepare_slice(|| {
-                scope::RunSlice::start(req.run_id, share.slice(), |name| {
+                scope::RunSlice::start_until(req.run_id, share.slice(), deadline, |name| {
                     req.scratch.record_slice(name).map_err(|d| d.cause)
                 })
                 .map_err(|failure| match failure {
@@ -321,7 +324,7 @@ fn guarded(
             })?;
             let evidence = match share
                 .hold_unit()
-                .map(|hold| hold(&slice.dir, None))
+                .map(|hold| hold(&slice.dir, Some(deadline)))
                 .transpose()
             {
                 Ok(evidence) => evidence,
@@ -344,6 +347,14 @@ fn guarded(
             Ok(None)
         }
     }
+}
+
+/// The first selected target bounds admission and the runner's own guard startup.
+pub fn start_budget(config: &Config, targets: &[String]) -> Duration {
+    targets
+        .first()
+        .and_then(|name| config.runs.get(name))
+        .map_or(fast_gate_config::DEFAULT_TIMEOUT, |run| run.timeout)
 }
 
 /// The run's slice, stopped when the run ends on any path.

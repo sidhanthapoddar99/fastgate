@@ -6,7 +6,7 @@ use rustix::fd::OwnedFd;
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::time::Duration;
+use std::time::Instant;
 
 /// The name and unique description recorded before submitting a transient slice.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -72,12 +72,12 @@ impl SliceClaim {
         format!("fast-gate runner {}", self.nonce)
     }
 
-    pub(super) fn observe(&self, dir: &Path) -> Result<Observed, String> {
+    pub(super) fn observe(&self, dir: &Path, deadline: Instant) -> Result<Observed, String> {
         self.check()?;
         if missing(dir) {
             return Ok(Observed::Absent);
         }
-        let fields = self.manager_fields()?;
+        let fields = self.manager_fields(deadline)?;
         if property(&fields, "LoadState") == Some("not-found") && missing(dir) {
             return Ok(Observed::Absent);
         }
@@ -87,7 +87,7 @@ impl SliceClaim {
         self.pin(dir, &fields)
     }
 
-    pub(super) fn manager_fields(&self) -> Result<String, String> {
+    pub(super) fn manager_fields(&self, deadline: Instant) -> Result<String, String> {
         properties(
             &mut manager_command("systemctl"),
             &self.name,
@@ -98,7 +98,7 @@ impl SliceClaim {
                 "ControlGroupId",
                 "InvocationID",
             ],
-            Duration::from_secs(5),
+            deadline,
         )
     }
 
@@ -154,23 +154,24 @@ impl SliceClaim {
     pub(super) fn recover(
         &self,
         dir: &Path,
+        deadline: Instant,
         stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
     ) -> Result<(), String> {
-        match self.observe(dir)? {
+        match self.observe(dir, deadline)? {
             Observed::Absent if matches!(self.phase, Phase::Bound(_)) => Ok(()),
             Observed::Absent => Err(format!(
                 "runner slice {} is absent but its creation was unconfirmed",
                 self.name
             )),
             Observed::Bound(pin, identity) => {
-                let result = retire_unit::object(&identity.invocation)
+                let result = retire_unit::object(&identity.invocation, deadline)
                     .and_then(|object| stop(&object, &pin));
                 let removed = || rustix::fs::fstat(&pin).is_ok_and(|stat| stat.st_nlink == 0);
                 if removed() {
                     return Ok(());
                 }
                 result?;
-                if wait(Duration::from_secs(5), removed) {
+                if wait(deadline.saturating_duration_since(Instant::now()), removed) {
                     Ok(())
                 } else {
                     Err(format!("runner slice {} has not retired", self.name))

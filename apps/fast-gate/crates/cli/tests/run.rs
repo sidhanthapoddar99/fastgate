@@ -2,6 +2,8 @@
 //! home of their own.
 
 mod common;
+#[path = "run/manager_deadline.rs"]
+mod manager_deadline;
 
 use common::{Sample, code, stdout};
 use serde_json::Value;

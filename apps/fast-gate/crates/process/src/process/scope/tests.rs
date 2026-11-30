@@ -1,5 +1,7 @@
+use super::start::start_with;
 use super::*;
-use std::process::Stdio;
+use crate::client::Capture;
+use std::process::{Command, Stdio};
 
 fn run_slice(id: &str) -> RunSlice {
     let name = format!("fastgate_{}.slice", clean(id));
@@ -179,14 +181,14 @@ fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
     let dir = manager::find_manager(root, Some(&session), Some(uid)).expect("real sibling manager");
     let name = format!("fastgate_login_probe_{}.slice", std::process::id());
     let claim = SliceClaim::new(&name).expect("claim");
-    start_transient(&claim).expect("real StartTransientUnit call");
+    start_transient(&claim, client::default_deadline()).expect("real StartTransientUnit call");
     let slice = RunSlice {
         dir: dir.join(&name),
         name,
         claim,
         pin: None,
     };
-    let confirmed = slice.confirm();
+    let confirmed = slice.confirm(client::default_deadline());
     slice.stop().expect("stop slice");
     confirmed.expect("the kernel applied the transient slice's swap limit");
 }
@@ -212,8 +214,12 @@ fn a_missing_manager_leaves_no_pending_slice_record() {
 fn a_slice_client_with_open_stderr_releases_startup_at_the_deadline() {
     let mut client = Command::new("sh");
     client.args(["-c", "sleep 1 >&2 & exit 0"]);
-    let error = start_with(&mut client, "fixture.slice", Duration::from_millis(100))
-        .expect_err("the helper's open stderr cannot keep the startup lock");
+    let error = start_with(
+        &mut client,
+        "fixture.slice",
+        Instant::now() + Duration::from_millis(100),
+    )
+    .expect_err("the helper's open stderr cannot keep the startup lock");
     let StartFailure::Uncertain(why) = error else {
         panic!("a submitted client may have created its slice");
     };
@@ -236,9 +242,13 @@ struct LiveRunner(RunSlice);
 
 impl LiveRunner {
     fn create(slice: RunSlice) -> Self {
-        start_transient(&slice.claim).expect("manager accepted the test slice");
+        start_transient(&slice.claim, client::default_deadline())
+            .expect("manager accepted the test slice");
         let mut owned = Self(slice);
-        let (pin, identity) = owned.0.confirm().expect("the test slice became active");
+        let (pin, identity) = owned
+            .0
+            .confirm(client::default_deadline())
+            .expect("the test slice became active");
         owned.0.claim.bind(identity);
         owned.0.pin = Some(Arc::new(pin));
         owned
@@ -340,7 +350,7 @@ fn a_runner_create_collision_and_sweep_leave_the_other_unit_intact() {
     };
     let before = inode();
     assert!(matches!(
-        start_transient(&pending.claim),
+        start_transient(&pending.claim, client::default_deadline()),
         Err(StartFailure::Uncertain(_))
     ));
     sweep_runner_claims(root);
@@ -351,7 +361,7 @@ fn a_runner_create_collision_and_sweep_leave_the_other_unit_intact() {
     );
     foreign
         .0
-        .confirm()
+        .confirm(client::default_deadline())
         .expect("the other unit still owns its cgroup");
 }
 
@@ -427,7 +437,7 @@ fn replace_at_dispatch(
     replacement: &mut Option<RunningFixture>,
 ) -> Result<(), String> {
     *replacement = Some(RunningFixture::start(replace_runner(original)));
-    stop_object(object, group)
+    stop_object(object, group, client::default_deadline())
 }
 
 #[test]
@@ -449,7 +459,9 @@ fn normal_runner_shutdown_leaves_a_replacement_at_the_same_name_intact() {
     let mut replacement = None;
     owned
         .0
-        .stop_with(|object, group| replace_at_dispatch(&owned.0, object, group, &mut replacement))
+        .stop_with(client::default_deadline(), |object, group| {
+            replace_at_dispatch(&owned.0, object, group, &mut replacement)
+        })
         .expect("the original cgroup retired");
     replacement
         .expect("replaced after observing ownership")
@@ -465,7 +477,7 @@ fn recovering_a_pending_runner_leaves_a_replacement_at_the_same_name_intact() {
     let record = std::fs::read_to_string(root.path().join(&id).join("scope")).expect("claim");
     let (_, claim) = record.split_once('\n').expect("boot-stamped claim");
     let mut replacement = None;
-    recover_with(&id, claim, |object, group| {
+    recover_with(&id, claim, client::default_deadline(), |object, group| {
         replace_at_dispatch(&owned.0, object, group, &mut replacement)
     })
     .expect("the original cgroup retired");
@@ -480,7 +492,10 @@ fn a_pending_claim_cannot_pin_a_replacement_after_the_manager_read() {
     let id = fixture_name(root.path());
     let pending = pending_runner(root.path(), &id);
     let owned = LiveRunner::create(pending.clone());
-    let reading = pending.claim.manager_fields().expect("the initial cgroup");
+    let reading = pending
+        .claim
+        .manager_fields(client::default_deadline())
+        .expect("the initial cgroup");
     let replacement = replace_runner(&owned.0);
     assert!(matches!(
         pending.claim.pin(&pending.dir, &reading),
@@ -488,7 +503,7 @@ fn a_pending_claim_cannot_pin_a_replacement_after_the_manager_read() {
     ));
     replacement
         .0
-        .confirm()
+        .confirm(client::default_deadline())
         .expect("the replacement stayed active");
 }
 
@@ -507,7 +522,7 @@ fn a_legacy_scope_record_needs_proof_of_retirement_and_grants_no_signal_authorit
     assert!(scope.is_file(), "keep the ambiguous legacy record");
     owned
         .0
-        .confirm()
+        .confirm(client::default_deadline())
         .expect("a name alone granted no authority");
 
     // A different boot proves the original activation is gone, even if its name is reused.
@@ -523,6 +538,6 @@ fn a_legacy_scope_record_needs_proof_of_retirement_and_grants_no_signal_authorit
     );
     owned
         .0
-        .confirm()
+        .confirm(client::default_deadline())
         .expect("an old record cannot stop a current unit");
 }

@@ -5,6 +5,8 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 const MAX_OUTPUT: usize = 16 * 1024;
+/// A finite budget for manager operations that have no enclosing run deadline.
+pub const DEFAULT_BUDGET: Duration = Duration::from_secs(90);
 
 /// The bounded output stream a user-manager call needs.
 #[derive(Clone, Copy)]
@@ -19,11 +21,42 @@ pub fn run(
     capture: Capture,
     timeout: Duration,
 ) -> io::Result<(ExitStatus, Vec<u8>)> {
-    let end = Instant::now()
-        .checked_add(timeout)
-        .ok_or_else(|| io::Error::other("systemd client time limit is too large"))?;
+    run_until(cmd, capture, deadline_after(timeout)?)
+}
+
+pub fn deadline_after(budget: Duration) -> io::Result<Instant> {
+    Instant::now()
+        .checked_add(budget)
+        .ok_or_else(|| io::Error::other("systemd client time limit is too large"))
+}
+
+pub fn default_deadline() -> Instant {
+    Instant::now() + DEFAULT_BUDGET
+}
+
+/// busctl has its own method timeout. Give it the same budget as the process supervisor.
+pub fn busctl_timeout(end: Instant) -> String {
+    format!("--timeout={}", bus_timeout(end))
+}
+
+fn bus_timeout(end: Instant) -> String {
+    let nanos = end.saturating_duration_since(Instant::now()).as_nanos();
+    // A zero timeout selects systemd's default. Round up for the native client, while the
+    // supervisor still enforces the exact monotonic deadline.
+    format!("{}us", nanos.div_ceil(1_000).max(1))
+}
+
+pub fn run_until(
+    cmd: &mut Command,
+    capture: Capture,
+    end: Instant,
+) -> io::Result<(ExitStatus, Vec<u8>)> {
+    if end <= Instant::now() {
+        return Err(elapsed());
+    }
     let mut command = std::mem::replace(cmd, Command::new("/bin/false"));
     command
+        .env("SYSTEMD_BUS_TIMEOUT", bus_timeout(end))
         .stdout(if matches!(capture, Capture::Stdout) {
             Stdio::piped()
         } else {
@@ -58,10 +91,7 @@ fn collect(child: &mut Child, capture: Capture, end: Instant) -> io::Result<(Exi
     loop {
         let now = Instant::now();
         if now >= end {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "systemd client deadline elapsed",
-            ));
+            return Err(elapsed());
         }
         if let Some(stdout) = pipe.as_mut() {
             match stdout.read(&mut chunk) {
@@ -88,6 +118,10 @@ fn collect(child: &mut Child, capture: Capture, end: Instant) -> io::Result<(Exi
     }
 }
 
+fn elapsed() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, "systemd client deadline elapsed")
+}
+
 pub fn spawn(mut cmd: Command, wait: Duration) -> io::Result<Child> {
     let (send, recv) = std::sync::mpsc::sync_channel(0);
     std::thread::Builder::new()
@@ -111,13 +145,13 @@ pub fn properties(
     cmd: &mut Command,
     unit: &str,
     names: &[&str],
-    timeout: Duration,
+    end: Instant,
 ) -> Result<String, String> {
     cmd.args(["--user", "show"]);
     for name in names {
         cmd.args(["-p", name]);
     }
-    let (status, stdout) = run(cmd.args(["--", unit]), Capture::Stdout, timeout)
+    let (status, stdout) = run_until(cmd.args(["--", unit]), Capture::Stdout, end)
         .map_err(|e| format!("systemctl for {unit}: {e}"))?;
     let text = String::from_utf8(stdout).map_err(|e| format!("systemctl for {unit}: {e}"))?;
     if !status.success() && property(&text, "LoadState") != Some("not-found") {
@@ -148,5 +182,26 @@ mod tests {
         let d =
             run(&mut cmd, Capture::Stdout, Duration::from_millis(100)).expect_err("open stdout");
         assert_eq!(d.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn manager_clients_use_the_remaining_budget_and_never_start_after_expiry() {
+        let end = Instant::now() + Duration::from_secs(30);
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "printf '%s' \"$SYSTEMD_BUS_TIMEOUT\""])
+            .env("SYSTEMD_BUS_TIMEOUT", "5s");
+        let (status, timeout) = run_until(&mut cmd, Capture::Stdout, end).expect("probe runs");
+        assert!(status.success());
+        let timeout = String::from_utf8(timeout).expect("timeout");
+        let micros: u64 = timeout
+            .trim_end_matches("us")
+            .parse()
+            .expect("microseconds");
+        assert!((5_000_000..=30_000_000).contains(&micros), "{micros}");
+
+        let mut impossible = Command::new("/no-such-systemd-client");
+        let error = run_until(&mut impossible, Capture::None, Instant::now())
+            .expect_err("expired calls are never spawned");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 }

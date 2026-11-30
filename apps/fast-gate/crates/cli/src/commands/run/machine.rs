@@ -224,12 +224,7 @@ fn supervised(
         .collect();
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
-    let timeout = work
-        .picked
-        .targets
-        .first()
-        .and_then(|name| work.loaded.config.runs.get(name))
-        .map_or(fast_gate_config::DEFAULT_TIMEOUT, |run| run.timeout);
+    let timeout = fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let Launch::Started(started) =
         lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
             cmd.stdout(out);

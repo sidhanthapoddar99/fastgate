@@ -8,7 +8,7 @@ use crate::model::RunId;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::Instant;
 
 /// The CPU weight of an edit run's slice: systemd's default, so an edit run takes no CPU from work
 /// outside fast-gate, which keeps the same default.
@@ -304,19 +304,18 @@ pub fn available() -> bool {
 }
 
 fn quiet(cmd: &mut Command) -> bool {
-    quiet_until(cmd, client::TIMEOUT)
+    quiet_until(cmd, client::deadline())
 }
 
-fn quiet_until(cmd: &mut Command, timeout: Duration) -> bool {
-    client::run(cmd, timeout).is_ok_and(|(status, _)| status.success())
+fn quiet_until(cmd: &mut Command, deadline: Instant) -> bool {
+    client::run(cmd, deadline).is_ok_and(|(status, _)| status.success())
 }
 
 /// `program`, able to reach the user manager. systemd's tools find the manager only through
 /// `XDG_RUNTIME_DIR`, which a cleared environment lacks and a test points at a folder of its own.
 fn user_command(program: &str) -> Command {
     let mut cmd = Command::new(program);
-    cmd.env("XDG_RUNTIME_DIR", manager_dir())
-        .env("SYSTEMD_BUS_TIMEOUT", "5s");
+    cmd.env("XDG_RUNTIME_DIR", manager_dir());
     cmd
 }
 
@@ -359,6 +358,7 @@ pub fn usage(dir: &Path) -> Option<Usage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use std::time::Instant;
 
     #[test]
@@ -366,7 +366,10 @@ mod tests {
         let start = Instant::now();
         let mut client = Command::new("sleep");
         client.arg("3");
-        assert!(!quiet_until(&mut client, Duration::from_millis(15)));
+        assert!(!quiet_until(
+            &mut client,
+            std::time::Instant::now() + Duration::from_millis(15)
+        ));
         assert!(start.elapsed() < Duration::from_secs(2));
     }
 

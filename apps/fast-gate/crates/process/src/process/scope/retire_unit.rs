@@ -4,7 +4,7 @@ use super::manager_command;
 use crate::client::{self, Capture, valid_invocation};
 use rustix::fd::OwnedFd;
 use serde::Deserialize;
-use std::time::Duration;
+use std::time::Instant;
 
 const SERVICE: &str = "org.freedesktop.systemd1";
 const ROOT: &str = "/org/freedesktop/systemd1";
@@ -12,7 +12,7 @@ const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const UNIT: &str = "org.freedesktop.systemd1.Unit";
 
 /// GetUnitByInvocationID returns an object that stops resolving when the activation changes.
-pub(super) fn object(invocation: &str) -> Result<String, String> {
+pub(super) fn object(invocation: &str, deadline: Instant) -> Result<String, String> {
     if !valid_invocation(invocation) {
         return Err("invalid runner slice invocation ID".into());
     }
@@ -22,7 +22,7 @@ pub(super) fn object(invocation: &str) -> Result<String, String> {
             u8::from_str_radix(&invocation[index..index + 2], 16).map_err(|e| e.to_string())?;
         args.push(byte.to_string());
     }
-    let stdout = call(ROOT, MANAGER, "GetUnitByInvocationID", &args)?;
+    let stdout = call(ROOT, MANAGER, "GetUnitByInvocationID", &args, deadline)?;
     let reply: ObjectReply = serde_json::from_slice(&stdout).map_err(|e| e.to_string())?;
     if reply.signature != "o" {
         return Err("invalid systemd invocation object reply".into());
@@ -43,12 +43,13 @@ fn call(
     interface: &str,
     method: &str,
     arguments: &[impl AsRef<std::ffi::OsStr>],
+    deadline: Instant,
 ) -> Result<Vec<u8>, String> {
     let mut command = manager_command("busctl");
     command
         .args([
             "--user",
-            "--timeout=5s",
+            &client::busctl_timeout(deadline),
             "--json=short",
             "call",
             SERVICE,
@@ -57,7 +58,7 @@ fn call(
             method,
         ])
         .args(arguments);
-    let (status, stdout) = client::run(&mut command, Capture::Stdout, Duration::from_secs(5))
+    let (status, stdout) = client::run_until(&mut command, Capture::Stdout, deadline)
         .map_err(|e| format!("busctl {method}: {e}"))?;
     if status.success() {
         Ok(stdout)
@@ -66,11 +67,11 @@ fn call(
     }
 }
 
-pub(super) fn stop_object(object: &str, group: &OwnedFd) -> Result<(), String> {
+pub(super) fn stop_object(object: &str, group: &OwnedFd, deadline: Instant) -> Result<(), String> {
     if !empty(group) {
-        let _ = call(object, UNIT, "Kill", &["si", "all", "9"]);
+        let _ = call(object, UNIT, "Kill", &["si", "all", "9"], deadline);
     }
-    call(object, UNIT, "Stop", &["s", "fail"]).map(|_| ())
+    call(object, UNIT, "Stop", &["s", "fail"], deadline).map(|_| ())
 }
 
 fn empty(group: &OwnedFd) -> bool {

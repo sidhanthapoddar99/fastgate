@@ -1,5 +1,58 @@
 //! The startup checks share one final exec, after the launcher has recorded the producer.
 
+use super::{SliceClaim, StartFailure, manager_command};
+use crate::client::{self, Capture};
+use std::process::Command;
+use std::time::Instant;
+
+/// Starts the transient slice `name` with swap off, in one D-Bus call, which leaves no drop-in
+/// file behind and goes away when the slice stops.
+pub(super) fn start_transient(claim: &SliceClaim, deadline: Instant) -> Result<(), StartFailure> {
+    let mut cmd = manager_command("busctl");
+    let description = claim.description();
+    cmd.args([
+        "--user",
+        &client::busctl_timeout(deadline),
+        "call",
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "StartTransientUnit",
+        "ssa(sv)a(sa(sv))",
+        claim.name(),
+        "fail",
+        "2",
+        "Description",
+        "s",
+        &description,
+        "MemorySwapMax",
+        "t",
+        "0",
+        "0",
+    ]);
+    start_with(&mut cmd, claim.name(), deadline)
+}
+
+pub(super) fn start_with(
+    cmd: &mut Command,
+    name: &str,
+    deadline: Instant,
+) -> Result<(), StartFailure> {
+    let (status, stderr) = client::run_until(cmd, Capture::Stderr, deadline).map_err(|why| {
+        StartFailure::Uncertain(format!(
+            "could not read the slice {name} start result: {why}"
+        ))
+    })?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(StartFailure::Uncertain(format!(
+            "`busctl --user` could not start slice {name}: {}",
+            String::from_utf8_lossy(&stderr).trim()
+        )))
+    }
+}
+
 /// The guard's checks run before the workload environment is installed.
 const CHECK: &str = r#"check_scope() {
   local root=$1 want=$2 cg limit
