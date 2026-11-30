@@ -720,7 +720,7 @@ test -z "${FASTGATE_OUTPUT_GENERATION:-}"
 "#;
     std::fs::write(sample.dir.path().join("fast-gate.toml"), config).unwrap();
     let (audited, exit) = run_stage(
-        &mut sample.command().env("FG_TEST_COLD_MEMORY_MIB", "512"),
+        sample.command().env("FG_TEST_COLD_MEMORY_MIB", "512"),
         backing.path(),
         &["audit", "bundle", "--prepare"],
         false,
