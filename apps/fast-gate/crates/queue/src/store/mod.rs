@@ -390,15 +390,7 @@ fn unknown(run: &RunId, why: &str) -> Box<Diagnostic> {
 }
 
 /// The filesystem types allowed to hold the machine queue.
-const LOCAL_FS: [&[u8]; 7] = [
-    b"ext4",
-    b"xfs",
-    b"btrfs",
-    b"tmpfs",
-    b"zfs",
-    b"f2fs",
-    b"bcachefs",
-];
+const LOCAL_FS: [&[u8]; 6] = [b"ext4", b"xfs", b"btrfs", b"tmpfs", b"f2fs", b"bcachefs"];
 
 /// Prove the filesystem is local before any operation that relies on boot IDs or file locks.
 fn local(dir: &Path) -> fast_gate_diag::Result<()> {
@@ -440,6 +432,12 @@ fn require_local_mount(
         {
             let kind = mount_kind(rest)
                 .ok_or_else(|| filesystem_refused(dir, "its mount entry has no filesystem type"))?;
+            if kind == b"zfs" {
+                return Err(filesystem_refused(
+                    dir,
+                    "filesystem type zfs is not supported for the queue store",
+                ));
+            }
             if !LOCAL_FS.contains(&kind) {
                 return Err(filesystem_refused(
                     dir,
@@ -510,8 +508,22 @@ mod tests {
     }
 
     #[test]
+    fn the_queue_refuses_zfs_at_the_mount_check() {
+        let table = b"10 1 0:5 / / rw - ext4 /dev/part1 rw\n\
+                      11 10 0:6 / /queue rw - zfs pool/queue rw\n";
+        let error = require_local_mount(Path::new("/queue"), 11, &table[..])
+            .expect_err("a ZFS dataset cannot hold the queue");
+        assert_eq!(error.code.id, "FG8022");
+        assert_eq!(error.exit_code(), 3);
+        assert!(
+            error.cause.contains("filesystem type zfs is not supported"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn only_the_listed_mount_types_can_hold_the_queue() {
-        for kind in ["ext4", "xfs", "btrfs", "tmpfs", "zfs", "f2fs", "bcachefs"] {
+        for kind in ["ext4", "xfs", "btrfs", "tmpfs", "f2fs", "bcachefs"] {
             let table = format!("12 1 0:6 / /path\\040here rw shared:2 - {kind} /dev/part2 rw\n");
             require_local_mount(Path::new("/path here"), 12, table.as_bytes())
                 .expect("listed kind");

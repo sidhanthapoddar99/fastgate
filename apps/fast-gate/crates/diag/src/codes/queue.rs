@@ -237,7 +237,7 @@ pub const NETWORK_FS: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "the queue requires a proven local filesystem",
     explain: "The machine queue uses file locks and kernel boot IDs to track runs on one host. \
-Ext4, XFS, Btrfs, tmpfs, ZFS, F2FS and bcachefs can hold the queue. Every other filesystem kind \
+Ext4, XFS, Btrfs, tmpfs, F2FS and bcachefs can hold the queue. Every other filesystem kind \
 is refused. `FASTGATE_HOME` does not move the machine queue.",
     next: Some("fast-gate queue --help"),
 };
