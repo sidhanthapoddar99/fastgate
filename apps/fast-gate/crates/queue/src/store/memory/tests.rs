@@ -292,3 +292,60 @@ fn a_live_group_without_an_anchor_stays_charged_without_blocking_the_floor() {
     assert!(charged, "the orphan still holds its lease");
     assert!(survived, "recovery signalled a member it could not verify");
 }
+
+#[test]
+fn a_pre_upgrade_orphan_stays_charged_but_no_longer_owns_retirement() {
+    let dir = tempfile::tempdir().expect("fixture");
+    let (queue, watch) = queue(dir.path());
+    let (_older, older, _) = running(&queue, dir.path(), "older");
+    let (legacy_lease, legacy, events) = running(&queue, dir.path(), "legacy");
+    let store = &queue.store;
+
+    memory(&watch, 512 << 10);
+    assert_eq!(store.memory_stop(&older, &watch).expect("elect"), None);
+    assert_eq!(
+        store
+            .memory_state()
+            .expect("decision")
+            .victim()
+            .map(|(_, v, _)| v.clone()),
+        Some(legacy.clone())
+    );
+
+    lose_legacy_supervisor(store, &legacy);
+    legacy_lease.release().expect("release starter");
+    assert_eq!(store.memory_stop(&older, &watch).expect("recover"), None);
+    assert!(matches!(
+        store.memory_state().expect("decision"),
+        Retirement::Watching
+    ));
+    assert_eq!(
+        store.state(&legacy.run).expect("charged"),
+        Some(crate::RunState::Running)
+    );
+
+    let next = store
+        .memory_stop(&older, &watch)
+        .expect("new sample")
+        .expect("another eligible run");
+    assert!(next.contains("machine memory low"));
+    assert_eq!(
+        std::fs::read_to_string(events).expect("orphan remains"),
+        "populated 1\n"
+    );
+}
+
+fn lose_legacy_supervisor(store: &Store, reg: &Registration) {
+    let lock = store.admission().expect("admission");
+    let mut record = store.registered_launch(reg).expect("record");
+    let (pid, birth) = record.supervisor.expect("old supervisor");
+    // The previous start time proves this specific supervisor is gone, even though the
+    // fixture still has a populated cgroup and a process with this PID exists.
+    record.supervisor = Some((pid, birth + 1));
+    assert_eq!(supervisor_running(&record), Ok(false));
+    assert!(record.slice_ownership.unverified());
+    store
+        .write_launch(&lock, &reg.run, &record)
+        .expect("legacy orphan");
+    lock.release().expect("release admission");
+}
