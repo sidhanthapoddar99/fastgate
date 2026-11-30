@@ -59,6 +59,7 @@ impl Reserved {
     pub(super) fn build_cache(
         &self,
         home: &Path,
+        deadline: fast_gate_process::deadline::MonotonicDeadline,
     ) -> Result<fast_gate_queue::builds::Cache, String> {
         let global = fast_gate_config::load_global(home).map_err(|faults| {
             faults.first().map_or_else(
@@ -75,7 +76,7 @@ impl Reserved {
             Budget::MachineDefault(0) => {
                 Err("the machine default leaves no RAM build budget".into())
             }
-            _ => self.lease.ram_builds(budget.bytes()),
+            _ => self.lease.ram_builds(budget.bytes(), deadline),
         }
     }
 

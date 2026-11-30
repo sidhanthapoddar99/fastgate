@@ -3,7 +3,7 @@
 
 use super::Identity;
 use rustix::fd::OwnedFd;
-use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
+use rustix::fs::{self, AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -48,6 +48,7 @@ impl Bucket {
         if identity(&current) != identity(&fs::fstat(&self.dir)?) {
             return Err(Errno::STALE.into());
         }
+        super::check_deadline()?;
         fs::renameat_with(
             &self.catalog,
             self.name.as_os_str(),
@@ -91,8 +92,18 @@ impl Target {
         allocated(&self.dir, &mut BTreeSet::new())
     }
 
+    pub(super) fn lock_cargo(&self) -> io::Result<CargoLocks> {
+        let mut locks = CargoLocks(Vec::new());
+        self.refresh_cargo_locks(&mut locks)?;
+        Ok(locks)
+    }
+
+    pub(super) fn refresh_cargo_locks(&self, locks: &mut CargoLocks) -> io::Result<()> {
+        lock_profiles(&self.dir, locks)
+    }
+
     pub(super) fn remove(self, bucket: &Bucket) -> io::Result<()> {
-        clear(&self.dir)?;
+        clear_with(&self.dir, super::check_deadline)?;
         unlink(
             &bucket.dir,
             OsStr::new(super::disk::PAYLOAD),
@@ -148,6 +159,64 @@ impl Target {
     }
 }
 
+const CARGO_LOCKS: [&str; 3] = [".cargo-lock", ".cargo-artifact-lock", ".cargo-build-lock"];
+
+pub(super) struct CargoLocks(Vec<(Identity, OwnedFd)>);
+
+impl Drop for CargoLocks {
+    fn drop(&mut self) {
+        for (_, lock) in &self.0 {
+            let _ = fs::flock(lock, FlockOperation::Unlock);
+        }
+    }
+}
+
+fn lock_profiles(dir: &OwnedFd, locks: &mut CargoLocks) -> io::Result<()> {
+    let mut locked = false;
+    for entry in Dir::read_from(dir)? {
+        super::check_deadline()?;
+        let entry = entry?;
+        if dot(entry.file_name()) {
+            continue;
+        }
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if CARGO_LOCKS.iter().any(|lock| name == OsStr::new(lock)) {
+            if !locked {
+                for name in CARGO_LOCKS {
+                    lock_cargo_file(dir, name, locks)?;
+                }
+                locked = true;
+            }
+        } else if kind(&node_stat(dir, name)?) == FileType::Directory {
+            lock_profiles(&open_at(dir, Path::new(name), DIRECTORY)?, locks)?;
+        }
+    }
+    Ok(())
+}
+
+fn lock_cargo_file(dir: &OwnedFd, name: &str, locks: &mut CargoLocks) -> io::Result<()> {
+    super::check_deadline()?;
+    let flags =
+        OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
+    let file = fs::openat2(dir, name, flags, Mode::RUSR | Mode::WUSR, WITHIN)?;
+    let stat = fs::fstat(&file)?;
+    if kind(&stat) != FileType::RegularFile {
+        return Err(Errno::INVAL.into());
+    }
+    let id = identity(&stat);
+    if identity(&node_stat(dir, OsStr::new(name))?) != id {
+        return Err(Errno::STALE.into());
+    }
+    if !locks.0.iter().any(|(held, _)| *held == id) {
+        fs::flock(&file, FlockOperation::NonBlockingLockExclusive)?;
+        if identity(&node_stat(dir, OsStr::new(name))?) != id {
+            return Err(Errno::STALE.into());
+        }
+        locks.0.push((id, file));
+    }
+    Ok(())
+}
+
 fn split(path: &Path) -> io::Result<(&Path, &OsStr)> {
     path.parent()
         .zip(path.file_name())
@@ -201,6 +270,7 @@ fn node_stat(parent: &OwnedFd, name: &OsStr) -> rustix::io::Result<Stat> {
 fn allocated(directory: &OwnedFd, seen: &mut BTreeSet<u64>) -> io::Result<u64> {
     let mut bytes = blocks(&fs::fstat(directory)?, seen);
     for entry in Dir::read_from(directory)? {
+        super::check_deadline()?;
         let entry = entry?;
         if dot(entry.file_name()) {
             continue;
@@ -232,7 +302,12 @@ fn blocks(stat: &Stat, seen: &mut BTreeSet<u64>) -> u64 {
 }
 
 pub(crate) fn clear(directory: &OwnedFd) -> io::Result<()> {
+    clear_with(directory, || Ok(()))
+}
+
+fn clear_with(directory: &OwnedFd, check: fn() -> io::Result<()>) -> io::Result<()> {
     for entry in Dir::read_from(directory)? {
+        check()?;
         let entry = entry?;
         if dot(entry.file_name()) {
             continue;
@@ -245,12 +320,12 @@ pub(crate) fn clear(directory: &OwnedFd) -> io::Result<()> {
             if identity(&fs::fstat(&subdir)?) != expected {
                 return Err(Errno::STALE.into());
             }
-            clear(&subdir)?;
+            clear_with(&subdir, check)?;
             AtFlags::REMOVEDIR
         } else {
             AtFlags::empty()
         };
-        unlink(directory, name, expected, flags)?;
+        unlink_with(directory, name, expected, flags, check)?;
     }
     Ok(())
 }
@@ -261,10 +336,21 @@ pub(super) fn unlink(
     expected: Identity,
     flags: AtFlags,
 ) -> io::Result<()> {
+    unlink_with(parent, name, expected, flags, super::check_deadline)
+}
+
+fn unlink_with(
+    parent: &OwnedFd,
+    name: &OsStr,
+    expected: Identity,
+    flags: AtFlags,
+    check: fn() -> io::Result<()>,
+) -> io::Result<()> {
     let named = node_stat(parent, name)?;
     if identity(&named) != expected {
         return Err(Errno::STALE.into());
     }
+    check()?;
     fs::unlinkat(parent, name, flags)?;
     Ok(())
 }

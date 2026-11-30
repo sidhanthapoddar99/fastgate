@@ -164,6 +164,18 @@ pub(crate) fn write_before<T: Send + 'static>(
     run(writers, &SPACE, effective_cutoff(deadline), write)
 }
 
+/// Cache walks can stall inside the kernel. Keep them off both the queue readers and the
+/// admission transaction, with a bounded number of workers and the caller's absolute cutoff.
+pub(crate) fn cache_before<T: Send + 'static>(
+    deadline: MonotonicDeadline,
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    static WORKERS: OnceLock<io::Result<Workers>> = OnceLock::new();
+    static SPACE: Space = (Mutex::new(()), Condvar::new());
+    let workers = pool(&WORKERS, "fast-gate-ram-cache", Some(&SPACE))?;
+    run(workers, &SPACE, effective_cutoff(deadline), work)
+}
+
 pub(crate) fn effective_cutoff(deadline: MonotonicDeadline) -> MonotonicDeadline {
     call_cutoff().map_or(deadline, |outer| deadline.min(outer))
 }

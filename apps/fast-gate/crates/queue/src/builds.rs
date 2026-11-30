@@ -2,6 +2,8 @@
 
 mod budget;
 mod disk;
+#[cfg(test)]
+mod eviction_tests;
 mod journal;
 pub mod prune;
 mod reclaim;
@@ -12,7 +14,8 @@ pub(crate) use reclaim::idle_for_admission;
 pub(crate) use tree::clear as clear_owned_output;
 
 use crate::Lease;
-use crate::model::{Registration, now_ms};
+use crate::bounded_io::{self, MonotonicDeadline};
+use crate::model::{Registration, boot_ms, now_ms};
 use crate::store::{Admission, Liveness, Store};
 use fast_gate_home::ProjectId;
 use rustix::fs::FlockOperation;
@@ -21,7 +24,7 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const NAME: &str = "ram-builds-v1";
 
@@ -64,7 +67,6 @@ struct Measurement {
 
 pub struct Cache {
     dir: PathBuf,
-    store: Store,
     boot: String,
     _pin: disk::CachePin,
 }
@@ -77,7 +79,6 @@ impl Cache {
     /// The cache's writers retired successfully. Keep the owner proof until the enclosing
     /// lease retires and record the combined build-and-test high-water mark.
     pub fn complete(&self) -> io::Result<()> {
-        let _admission = self.store.admission().map_err(|fault| diagnostic(*fault))?;
         let bucket = self
             .dir
             .parent()
@@ -115,8 +116,17 @@ enum State {
 
 impl Lease {
     /// Open an isolated cache while this lease still owns all the producer cgroups.
-    pub fn ram_builds(&self, budget: u64) -> Result<Cache, String> {
-        use crate::{bounded_io, machine::cgroup};
+    pub fn ram_builds(&self, budget: u64, deadline: MonotonicDeadline) -> Result<Cache, String> {
+        let deadline = self.record().ticket.deadline_tick.map_or(deadline, |tick| {
+            let left = Duration::from_millis(tick.saturating_sub(boot_ms()));
+            deadline.min(MonotonicDeadline::after(left).expect("valid job deadline"))
+        });
+        let deadline = deadline.min(cache_cutoff());
+        bounded_io::within_cutoff(Some(deadline), || self.claim_ram_builds(budget, deadline))
+    }
+
+    fn claim_ram_builds(&self, budget: u64, deadline: MonotonicDeadline) -> Result<Cache, String> {
+        use crate::machine::cgroup;
         // Retained pages can outlive the run's own cgroup. Until they can be kept
         // under a persistent no-swap parent, require the host to have no active swap.
         if !bounded_io::text(Path::new("/proc/swaps")).is_ok_and(|list| {
@@ -138,21 +148,21 @@ impl Lease {
         {
             return Err("the build's slice does not prove a bounded no-swap grant".into());
         }
-        let checkout = self.record().ticket.who.worktree.clone();
-        let (checkout, identity) = bounded_io::with_deadline(move || resolve_checkout(&checkout))
-            .map_err(|error| error.to_string())?;
         let watch = crate::launch::Watch::for_lease(self.record());
         let admission = self.cache_admission(&watch).map_err(|d| d.cause)?;
-        claim_locked(
-            &self.store,
-            &admission,
+        let checkout = self.record().ticket.who.worktree.clone();
+        let growth = self.memory();
+        let store = self.store.clone();
+        claim_before(
+            admission,
+            deadline,
+            store,
             budget,
-            self.memory(),
+            growth,
             checkout,
-            identity,
             Some((registration, slice)),
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| format!("RAM cache placement could not be proved: {e}"))
     }
 
     /// Cache placement is optional. Observe resources once, leaving waits to producer startup.
@@ -175,6 +185,37 @@ impl Lease {
     }
 }
 
+fn cache_cutoff() -> MonotonicDeadline {
+    bounded_io::effective_cutoff(
+        MonotonicDeadline::after(bounded_io::READ_TIMEOUT).expect("valid cache window"),
+    )
+}
+
+fn check_deadline() -> io::Result<()> {
+    bounded_io::call_cutoff().map_or(Ok(()), |end| end.time_left().map(|_| ()))
+}
+
+fn claim_before(
+    admission: Admission,
+    deadline: MonotonicDeadline,
+    store: Store,
+    budget: u64,
+    growth: u64,
+    checkout: PathBuf,
+    owner: Option<(Registration, PathBuf)>,
+) -> io::Result<Cache> {
+    // The live lease already reserved the full producer grant under admission.
+    admission.release()?;
+    #[cfg(test)]
+    let stall = disk::take_eviction_stall();
+    bounded_io::cache_before(deadline, move || {
+        #[cfg(test)]
+        let _stall = disk::install_eviction_stall(stall);
+        let (checkout, identity) = resolve_checkout(&checkout)?;
+        claim_catalogue(&store, budget, growth, checkout, identity, owner)
+    })
+}
+
 fn resolve_checkout(path: &Path) -> io::Result<(PathBuf, Identity)> {
     let checkout = path.canonicalize()?;
     let identity = Identity::of(&checkout.metadata()?);
@@ -190,13 +231,11 @@ fn claim(
     owner: Option<(Registration, PathBuf)>,
 ) -> io::Result<Cache> {
     let (checkout, identity) = resolve_checkout(checkout)?;
-    let admission = store.admission().map_err(|fault| diagnostic(*fault))?;
-    claim_locked(store, &admission, budget, growth, checkout, identity, owner)
+    claim_catalogue(store, budget, growth, checkout, identity, owner)
 }
 
-fn claim_locked(
+fn claim_catalogue(
     store: &Store,
-    _admission: &Admission,
     budget: u64,
     growth: u64,
     checkout: PathBuf,
@@ -213,6 +252,9 @@ fn claim_locked(
     }
     let boot = crate::store::boot_id().map_err(|fault| diagnostic(*fault))?;
     let root = disk::root(store)?;
+    // Cache growth and retained bytes share this transaction across projects. It never holds
+    // the machine admission lock while sizing or unlinking a target.
+    let _catalogue = disk::lock_catalogue(&root)?;
     let key = ProjectId::from_git_common_dir(&checkout).folder_name();
     let bucket = root.join(&key);
     let CacheScan {
@@ -226,9 +268,11 @@ fn claim_locked(
         if fits(&root, used, pending, growth, budget)? {
             break;
         }
-        let pin = disk::pin(&path)?;
-        disk::evict(&path, &entry, pin)?;
-        used = used.saturating_sub(size);
+        match disk::pin(&path).and_then(|pin| disk::evict(&path, &entry, pin)) {
+            Ok(()) => used = used.saturating_sub(size),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
+        }
     }
     if !fits(&root, used, pending, growth, budget)? {
         return Err(io::Error::other(
@@ -243,10 +287,10 @@ fn claim_locked(
     entry.retained = retained;
     entry.growth = growth;
     entry.used_at = now_ms();
+    check_deadline()?;
     disk::save(&bucket, &entry)?;
     Ok(Cache {
         dir: bucket.join(disk::PAYLOAD),
-        store: store.clone(),
         boot: boot.to_owned(),
         _pin: pin,
     })
@@ -272,6 +316,7 @@ fn scan_caches(
     let mut evict = Vec::new();
     let mut ours = None;
     for item in root.read_dir()? {
+        check_deadline()?;
         let item = item?;
         let path = item.path();
         if journal::pending(&path) {

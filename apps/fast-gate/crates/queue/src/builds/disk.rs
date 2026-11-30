@@ -95,6 +95,13 @@ impl Drop for CachePin {
     }
 }
 
+pub(super) fn lock_catalogue(root: &Path) -> io::Result<CachePin> {
+    super::check_deadline()?;
+    let dir = tree::catalog_dir(root)?;
+    rx::flock(&dir, super::FlockOperation::NonBlockingLockExclusive)?;
+    Ok(CachePin(File::from(dir)))
+}
+
 pub(super) fn pin(bucket: &Path) -> io::Result<CachePin> {
     let bucket = tree::Bucket::open(bucket)?;
     let lock = marker(&bucket, "pin", OFlags::WRONLY)?;
@@ -202,11 +209,49 @@ pub(super) fn evict(path: &Path, chosen: &Entry, pin: CachePin) -> io::Result<()
         return Err(io::Error::other("RAM build claim changed before eviction"));
     }
     let target = tree::Target::open(&bucket, read.payload)?;
+    let mut cargo = target.lock_cargo()?;
     // Inspect the whole tree first. Keep its ownership record through any interrupted removal.
     target.allocated()?;
+    #[cfg(test)]
+    if let Some((entered, resume)) = take_eviction_stall() {
+        let _ = entered.send(());
+        let _ = resume.recv();
+    }
     bucket.rename(OsStr::new(&journal::retirement_name(path)?))?;
+    // A new profile might have appeared after the first lock walk. Check again after
+    // detaching the bucket, when Cargo can no longer enter it by the published path.
+    if let Err(error) = target.refresh_cargo_locks(&mut cargo) {
+        let original = path.file_name().expect("an opened bucket has a name");
+        bucket.rename(original)?;
+        return Err(error);
+    }
     target.remove(&bucket)?;
     finish_stage(bucket, &pin)
+}
+
+#[cfg(test)]
+type EvictionStall = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+
+#[cfg(test)]
+thread_local! {
+    static EVICTION_STALL: std::cell::RefCell<Option<EvictionStall>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn install_eviction_stall(stall: Option<EvictionStall>) -> impl Drop {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            EVICTION_STALL.take();
+        }
+    }
+    EVICTION_STALL.replace(stall);
+    Clear
+}
+
+#[cfg(test)]
+pub(super) fn take_eviction_stall() -> Option<EvictionStall> {
+    EVICTION_STALL.take()
 }
 
 pub(super) fn finish_stage(bucket: tree::Bucket, pin: &CachePin) -> io::Result<()> {
