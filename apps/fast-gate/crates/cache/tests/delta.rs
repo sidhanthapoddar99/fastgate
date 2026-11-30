@@ -1,6 +1,6 @@
 use fast_gate_cache::{
-    Cache, Candidate, Context, Input, InputKind, Lookup, Recording, Snapshot, VerifiedRun,
-    declared_paths,
+    Cache, Candidate, Context, Input, InputKind, Lookup, Observation, Presence, Recording,
+    Snapshot, VerifiedRun, declared_paths,
 };
 use fast_gate_config::{Find, LoadOptions, Loaded, load};
 use fast_gate_git::Repo;
@@ -59,7 +59,14 @@ impl Branch {
 
     fn passed(&self, unit: &str, label: &str) {
         let cache = Cache::open(&self.home, &self.project).expect("results store");
-        let inputs = self.inputs(unit).into_iter().collect();
+        let inputs = self
+            .inputs(unit)
+            .into_iter()
+            .map(|input| Observation {
+                input,
+                presence: Presence::Present,
+            })
+            .collect();
         let run = VerifiedRun {
             run_id: label.into(),
             unit: unit.into(),

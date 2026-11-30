@@ -1,6 +1,6 @@
 mod files;
 
-use crate::{Input, Recording, Unkeyable, VerifiedRun};
+use crate::{Input, Observation, Presence, Recording, Unkeyable, VerifiedRun};
 use fast_gate_home::CaseKeys;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -43,7 +43,7 @@ pub struct Snapshot {
     key: Key,
     unit: String,
     lane: String,
-    revisions: BTreeMap<Input, Hash>,
+    revisions: BTreeMap<Input, (Hash, Presence)>,
     recently_changed: bool,
 }
 
@@ -67,7 +67,7 @@ impl Snapshot {
                 input.path.as_os_str().as_encoded_bytes(),
             );
             feed(&mut sink, b"input", &entry.content);
-            revisions.insert(input.clone(), entry.revision);
+            revisions.insert(input.clone(), (entry.revision, entry.presence));
             recently_changed |= entry.recently_changed;
         }
         let key = Key(keys.for_result(&sink.finalize().into()));
@@ -87,6 +87,24 @@ impl Snapshot {
     /// A hit must remain current through the end of a run that reused it.
     pub fn unchanged(&self, checked_again: &Self) -> bool {
         self.key == checked_again.key && self.revisions == checked_again.revisions
+    }
+
+    /// Check observed existence against the snapshot, even when the input is already in the key.
+    /// Both outcomes for one input cannot match a single snapshot.
+    pub fn check_observations(&self, observations: &[Observation]) -> Result<(), Unkeyable> {
+        for observation in observations {
+            let Some((_, presence)) = self.revisions.get(&observation.input) else {
+                return Err(Unkeyable(
+                    "the run read an input absent from its key".into(),
+                ));
+            };
+            if *presence != observation.presence {
+                return Err(Unkeyable(
+                    "an observed input's presence differs from its snapshot".into(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn prove(self, after: Self, run: &VerifiedRun) -> Result<Key, Unkeyable> {
@@ -109,14 +127,7 @@ impl Snapshot {
                 "the recording belongs to another run, unit or lane".into(),
             ));
         }
-        if inputs
-            .iter()
-            .any(|input| !self.revisions.contains_key(input))
-        {
-            return Err(Unkeyable(
-                "the run read an input absent from its key".into(),
-            ));
-        }
+        self.check_observations(inputs)?;
         if !self.unchanged(&after) {
             return Err(Unkeyable("the inputs changed while the unit ran".into()));
         }

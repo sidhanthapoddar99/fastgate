@@ -5,7 +5,7 @@ mod inventory;
 mod key;
 mod store;
 
-pub use evidence::{Input, InputKind, Recording, Unkeyable, VerifiedRun};
+pub use evidence::{Input, InputKind, Observation, Presence, Recording, Unkeyable, VerifiedRun};
 pub use inventory::declared_paths;
 pub use key::{Context, Key, Snapshot};
 pub use store::{Cache, Candidate, Lookup, Pass};

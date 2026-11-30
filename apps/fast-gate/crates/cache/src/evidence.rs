@@ -17,6 +17,19 @@ pub struct Input {
     pub kind: InputKind,
 }
 
+/// The lookup outcome the recorder saw for a specific operation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Presence {
+    Present,
+    Missing,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Observation {
+    pub input: Input,
+    pub presence: Presence,
+}
+
 /// A reason reuse was unsafe. Messages must be safe to print and omit input values.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Unkeyable(pub String);
@@ -28,7 +41,7 @@ pub enum Recording {
         run_id: String,
         unit: String,
         lane: String,
-        inputs: Vec<Input>,
+        inputs: Vec<Observation>,
     },
     Incomplete(Unkeyable),
 }

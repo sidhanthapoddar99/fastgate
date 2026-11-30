@@ -1,5 +1,6 @@
 use fast_gate_cache::{
-    Cache, Candidate, Context, Input, InputKind, Lookup, Recording, Snapshot, VerifiedRun,
+    Cache, Candidate, Context, Input, InputKind, Lookup, Observation, Presence, Recording,
+    Snapshot, VerifiedRun,
 };
 use fast_gate_home::{Home, Located, ProjectId, Source};
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,7 +98,10 @@ fn passed() -> VerifiedRun {
             run_id: "previous-run".into(),
             unit: "suite".into(),
             lane: "normal".into(),
-            inputs: vec![suite()],
+            inputs: vec![Observation {
+                input: suite(),
+                presence: Presence::Present,
+            }],
         },
     }
 }
@@ -184,9 +188,12 @@ fn a_mismatched_or_unkeyed_recording_leaves_no_pass() {
     assert!(publish(&seen).unwrap_err().0.contains("another run"));
     seen = passed();
     if let Recording::Complete { inputs, .. } = &mut seen.recording {
-        inputs.push(Input {
-            path: "undeclared".into(),
-            kind: InputKind::Content,
+        inputs.push(Observation {
+            input: Input {
+                path: "undeclared".into(),
+                kind: InputKind::Content,
+            },
+            presence: Presence::Present,
         });
     }
     assert!(
@@ -199,6 +206,54 @@ fn a_mismatched_or_unkeyed_recording_leaves_no_pass() {
         f.cache().find(f.snap(&slot, &ctx).key(), later()),
         Lookup::Miss(_)
     ));
+}
+
+#[test]
+fn a_pass_requires_each_observed_lookup_to_match_the_snapshots() {
+    let f = Fixture::new();
+    let slot = f.slot("slot", "A");
+    let keys = f.home.case_keys().expect("key");
+    let present = Input {
+        path: "suite".into(),
+        kind: InputKind::Metadata,
+    };
+    let missing = Input {
+        path: "optional".into(),
+        kind: InputKind::Metadata,
+    };
+    let paths = BTreeSet::from([present.clone(), missing.clone()]);
+    let snapshot = || Snapshot::take(&slot, &context(), &paths, &keys, later()).expect("snapshot");
+    let stage = |inputs| {
+        let mut run = passed();
+        if let Recording::Complete { inputs: seen, .. } = &mut run.recording {
+            *seen = inputs;
+        }
+        Candidate::stage(snapshot(), snapshot(), &run)
+    };
+    let found = Observation {
+        input: present.clone(),
+        presence: Presence::Present,
+    };
+    let not_found = Observation {
+        input: missing.clone(),
+        presence: Presence::Missing,
+    };
+    assert!(stage(vec![found.clone(), not_found.clone()]).is_ok());
+    for conflict in [
+        Observation {
+            input: present,
+            presence: Presence::Missing,
+        },
+        Observation {
+            input: missing,
+            presence: Presence::Present,
+        },
+    ] {
+        let why = stage(vec![conflict.clone()]).unwrap_err();
+        assert!(why.0.contains("presence differs"), "{why:?}");
+        let why = stage(vec![found.clone(), not_found.clone(), conflict]).unwrap_err();
+        assert!(why.0.contains("presence differs"), "{why:?}");
+    }
 }
 
 #[test]

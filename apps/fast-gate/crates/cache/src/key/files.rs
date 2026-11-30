@@ -1,5 +1,5 @@
 use super::{Hash, feed};
-use crate::{Input, InputKind, Unkeyable};
+use crate::{Input, InputKind, Presence, Unkeyable};
 use rustix::fd::{AsRawFd, OwnedFd};
 use rustix::fs::{self, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
@@ -18,6 +18,7 @@ pub(super) struct Root(OwnedFd);
 pub(super) struct Entry {
     pub content: Hash,
     pub revision: Hash,
+    pub presence: Presence,
     pub recently_changed: bool,
 }
 
@@ -81,6 +82,7 @@ impl Root {
         Ok(Entry {
             content: hash.finalize().into(),
             revision: self.ancestors(&input.path, &file_revision)?,
+            presence: Presence::Present,
             recently_changed: recent(&meta, now),
         })
     }
@@ -119,6 +121,7 @@ impl Root {
         Ok(Entry {
             content: Sha256::digest(b"absent").into(),
             revision: self.ancestors(path, &revision(&parent))?,
+            presence: Presence::Missing,
             recently_changed: recent(&parent, now),
         })
     }
