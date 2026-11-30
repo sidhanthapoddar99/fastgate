@@ -401,7 +401,7 @@ mod tests {
             .expect("read saved samples")
             .expect("history");
         assert_eq!(history.runs, 4);
-        assert_eq!(history.memory, 5 << 20);
+        assert_eq!(history.memory, 7 << 20, "4 MiB peak plus 3 MiB spread");
     }
 
     #[test]
