@@ -2,7 +2,8 @@
 
 use super::{StopReason, parts::Selection};
 use crate::contract::Filter;
-use fast_gate_config::{JobId, RunGraph};
+use fast_gate_config::{JobId, RunGraph, build::graph::Leaf};
+use fast_gate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The terminal evidence a queue adapter may give the graph.
@@ -94,6 +95,55 @@ enum Admission {
     Closed { trigger: JobId, reason: StopReason },
 }
 
+/// A session with one staging directory can only run one nonempty prepare recipe.
+pub fn verify_serial_recipe(
+    graph: &RunGraph,
+    targets: &[String],
+    part: Option<&str>,
+    filter: Option<&Filter>,
+) -> fast_gate_diag::Result<()> {
+    let mut recipes = targets
+        .iter()
+        .filter_map(|target| graph.leaves(target))
+        .flat_map(|leaves| selected_leaves(leaves, part, filter))
+        .filter(|leaf| !leaf.prepares.is_empty());
+    let Some(first) = recipes.next() else {
+        return Ok(());
+    };
+    let Some(other) = recipes.find(|leaf| leaf.prepares != first.prepares) else {
+        return Ok(());
+    };
+    let name = |id: &JobId| match id {
+        JobId::Target(target) => target.clone(),
+        JobId::Part { parent, name } => format!("{parent}::{name}"),
+        _ => unreachable!("a configured leaf"),
+    };
+    Err(Diagnostic::error(
+        &COMMAND_NOT_RUN,
+        format!(
+            "one serial lease cannot preserve these prepare recipes: `{}` needs [{}] and `{}` needs [{}]",
+            name(&first.id),
+            first.prepares.join(", "),
+            name(&other.id),
+            other.prepares.join(", "),
+        ),
+    ).into())
+}
+
+fn selected_leaves<'a>(
+    leaves: &'a [Leaf],
+    part: Option<&str>,
+    filter: Option<&Filter>,
+) -> impl Iterator<Item = &'a Leaf> {
+    leaves.iter().filter(move |leaf| match &leaf.id {
+        JobId::Part { name, .. } => {
+            part.is_none_or(|part| part == name)
+                && !matches!(Selection::for_part(name, filter), Selection::Excluded)
+        }
+        _ => true,
+    })
+}
+
 /// Owns the selected dependency graph and fail-fast policy. The queue owns resource admission.
 pub struct Graph<H> {
     jobs: BTreeMap<JobId, Node<H>>,
@@ -115,12 +165,7 @@ impl<H: Eq> Graph<H> {
         let mut order = Vec::new();
         for target in targets {
             let leaves = graph.leaves(target).ok_or_else(|| target.clone())?;
-            for leaf in leaves {
-                if let JobId::Part { name, .. } = &leaf.id
-                    && matches!(Selection::for_part(name, filter), Selection::Excluded)
-                {
-                    continue;
-                }
+            for leaf in selected_leaves(leaves, None, filter) {
                 for step in &leaf.needs {
                     jobs.entry(step.clone()).or_insert_with(|| {
                         order.push(step.clone());
@@ -150,40 +195,69 @@ impl<H: Eq> Graph<H> {
         })
     }
 
-    /// Group the selected serial prepares into the sole producer of a shared generation.
-    pub fn group_prepares(&mut self) -> Result<(), EventError> {
-        if self
-            .jobs
-            .values()
-            .any(|node| !matches!(node.phase, Phase::Pending))
-            || self.jobs.contains_key(&JobId::Prepare)
-            || !self.jobs.keys().any(|id| matches!(id, JobId::Step(_)))
+    /// Replace prepare steps with the producer of each leaf's exact generation.
+    pub fn group_prepares(
+        &mut self,
+        groups: &BTreeMap<JobId, BTreeSet<JobId>>,
+    ) -> Result<(), EventError> {
+        let mut assigned = BTreeMap::new();
+        for (producer, readers) in groups {
+            if !matches!(producer, JobId::Prepare(_)) || readers.is_empty() {
+                return Err(EventError::UnexpectedEvent);
+            }
+            for reader in readers {
+                if assigned.insert(reader, producer).is_some() {
+                    return Err(EventError::UnexpectedEvent);
+                }
+            }
+        }
+        if self.jobs.iter().any(|(id, node)| {
+            !matches!(node.phase, Phase::Pending)
+                || matches!(id, JobId::Prepare(_))
+                || node.needs.is_empty() == assigned.contains_key(id)
+        }) || assigned.keys().any(|id| !self.jobs.contains_key(*id))
         {
             return Err(EventError::UnexpectedEvent);
         }
-        let first_prepare = self
-            .order
-            .iter()
-            .position(|id| matches!(id, JobId::Step(_)))
-            .expect("preparation has a node");
         self.order.retain(|id| !matches!(id, JobId::Step(_)));
-        self.order.insert(first_prepare, JobId::Prepare);
         self.jobs.retain(|id, _| !matches!(id, JobId::Step(_)));
-        for node in self.jobs.values_mut().filter(|node| !node.needs.is_empty()) {
-            node.needs = [JobId::Prepare].into();
+        for (reader, producer) in assigned {
+            self.jobs.get_mut(reader).expect("a selected reader").needs = [producer.clone()].into();
         }
-        self.jobs.insert(
-            JobId::Prepare,
-            Node {
-                needs: BTreeSet::new(),
-                phase: Phase::Pending,
-            },
-        );
+        self.order.splice(0..0, groups.keys().cloned());
+        for producer in groups.keys() {
+            self.jobs.insert(
+                producer.clone(),
+                Node {
+                    needs: BTreeSet::new(),
+                    phase: Phase::Pending,
+                },
+            );
+        }
         Ok(())
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = &JobId> {
         self.order.iter()
+    }
+
+    /// Leave each leaf's prepare commands to its own worker.
+    pub fn prepare_in_leaves(&mut self) -> Result<(), EventError> {
+        if self.jobs.keys().any(|id| matches!(id, JobId::Prepare(_)))
+            || self
+                .jobs
+                .values()
+                .any(|node| !matches!(node.phase, Phase::Pending))
+        {
+            return Err(EventError::UnexpectedEvent);
+        }
+        let leaf = |id: &JobId| !matches!(id, JobId::Step(_));
+        self.order.retain(leaf);
+        self.jobs.retain(|id, node| {
+            node.needs.retain(leaf);
+            leaf(id)
+        });
+        Ok(())
     }
 
     pub fn state(&self, id: &JobId) -> Option<State<'_>> {
@@ -215,11 +289,20 @@ impl<H: Eq> Graph<H> {
     /// On a submit error, the caller must close its queue invocation to settle outstanding jobs.
     pub fn submit_ready<E>(
         &mut self,
+        submit: impl FnMut(&JobId) -> Result<H, E>,
+    ) -> Result<(), (JobId, E)> {
+        self.submit_ready_where(|_| true, submit)
+    }
+
+    /// Also apply a dispatch gate before publishing any queue registration.
+    pub fn submit_ready_where<E>(
+        &mut self,
+        eligible: impl Fn(&JobId) -> bool,
         mut submit: impl FnMut(&JobId) -> Result<H, E>,
     ) -> Result<(), (JobId, E)> {
         let ready: Vec<_> = self
             .nodes()
-            .filter(|id| self.state(id) == Some(State::Ready))
+            .filter(|id| eligible(id) && self.state(id) == Some(State::Ready))
             .cloned()
             .collect();
         for id in ready {

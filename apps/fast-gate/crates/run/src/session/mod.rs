@@ -15,7 +15,7 @@ mod observation;
 pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
 mod parts;
 mod staging;
-pub use staging::{PrepareMode, Staging};
+pub use staging::{PrepareMode, Staging, prepare_cache_key};
 mod steps;
 mod target;
 mod watchers;
@@ -60,6 +60,8 @@ pub struct Request<'a> {
     pub case_key: &'a dyn Fn(&str) -> Option<String>,
     pub scratch: &'a crate::folder::Scratch,
     pub build_cache: Result<&'a Path, &'a str>,
+    pub prepare_cache: &'a Path,
+    pub prepare_cache_leased: bool,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,
     /// Stop admitting work after the first failure the runner can verify.
@@ -126,6 +128,7 @@ pub struct StepReport {
     pub passed: bool,
     pub wall: Duration,
     pub log: PathBuf,
+    pub mount_changed: bool,
     /// Why the step could not start, when its log cannot say: it has no config, or its log or
     /// its child could not be made.
     pub why: Option<String>,
@@ -179,6 +182,15 @@ pub fn run(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fast_gate_diag::Result<Report> {
     verify_assignment(req)?;
+    if req.staging.is_none() {
+        graph::verify_serial_recipe(
+            &req.config.graph,
+            req.targets,
+            req.part.map(String::as_str),
+            req.filter,
+        )?;
+    }
+    staging::verify_local_outputs(req)?;
     let _shared_outputs = if req.staging.is_none() && uses_shared_paths(req) {
         if matches!(req.guard, Guard::Off) {
             return Err(guard::unavailable(
@@ -264,11 +276,13 @@ fn verify_assignment(req: &Request<'_>) -> fast_gate_diag::Result<()> {
         parent: parent.clone(),
         name: part.clone(),
     };
-    if req.config.graph.leaves(parent).is_some_and(|leaves| {
-        leaves
-            .iter()
-            .any(|leaf| leaf.id == id && leaf.needs.is_empty())
-    }) {
+    // A local worker still runs the parent's and the selected part's own needs.
+    if req
+        .config
+        .graph
+        .leaves(parent)
+        .is_some_and(|leaves| leaves.iter().any(|leaf| leaf.id == id))
+    {
         return Ok(());
     }
     Err(assignment_fault(part))

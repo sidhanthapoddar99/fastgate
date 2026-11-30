@@ -8,6 +8,7 @@ use crate::{Evidence, Policy, Presence, RunIdentity, Unkeyable, probe, trace};
 use classification::Classifier;
 use std::{
     collections::BTreeMap,
+    fs::File,
     io,
     os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
     path::PathBuf,
@@ -112,7 +113,7 @@ impl Recorder {
             cwd.clone(),
             self.scratch.clone(),
             self.payload.clone(),
-            false,
+            None,
         ) {
             Ok(trace) => {
                 self.started += 1;
@@ -231,9 +232,14 @@ fn contradictory_presence(evidence: &Evidence) -> bool {
 
 /// Additional descriptor mutations are needed only for a prepare write audit.
 const WRITE_SYSCALLS: &str = concat!(
-    "fchmod,fchown,fsetxattr,fremovexattr,ftruncate,fallocate,",
+    "fchdir,fchmod,fchown,fsetxattr,fremovexattr,ftruncate,fallocate,",
     "write,writev,pwrite64,pwritev,pwritev2,mount,move_mount"
 );
+
+pub struct WriteTraceDiagnostics {
+    pub complete: bool,
+    pub read_only_denials: usize,
+}
 
 pub struct Trace {
     record_writes: bool,
@@ -246,9 +252,10 @@ impl Trace {
         root: PathBuf,
         scratch: Option<PathBuf>,
         payload: Option<(PathBuf, PathBuf)>,
-        record_writes: bool,
+        raw: Option<File>,
     ) -> io::Result<Self> {
-        let (writer, reader) = bounded::TraceReader::start(root, scratch, payload, record_writes)?;
+        let record_writes = raw.is_some();
+        let (writer, reader) = bounded::TraceReader::start(root, scratch, payload, raw)?;
         Ok(Self {
             writer,
             reader,
@@ -256,23 +263,23 @@ impl Trace {
         })
     }
 
-    pub fn writes(cwd: PathBuf, deadline: Option<Instant>) -> io::Result<Self> {
+    pub fn writes(cwd: PathBuf, deadline: Option<Instant>, raw: File) -> io::Result<Self> {
         if !version::supported(STRACE, probe::deadline(deadline))? {
             return Err(io::Error::other(
                 "the prepare audit requires the supported strace recorder",
             ));
         }
-        Self::start(cwd, None, None, true)
+        Self::start(cwd, None, None, Some(raw))
     }
 
-    pub fn finish_writes(self, exit: Option<i32>) -> io::Result<trace::WriteEvidence> {
+    pub fn finish_write_diagnostics(self, exit: Option<i32>) -> io::Result<WriteTraceDiagnostics> {
         let parsed = self.finish(Instant::now() + FINALIZATION_BUDGET)?;
-        if parsed.faults.contains(&Unkeyable::IncompleteTrace) || !parsed.matches_exit(exit) {
-            return Err(io::Error::other("the prepare write trace is incomplete"));
-        }
-        parsed
-            .writes
-            .ok_or_else(|| io::Error::other("the trace did not record writes"))
+        Ok(WriteTraceDiagnostics {
+            complete: parsed.writes.is_some()
+                && !parsed.faults.contains(&Unkeyable::IncompleteTrace)
+                && parsed.matches_exit(exit),
+            read_only_denials: parsed.read_only_denials,
+        })
     }
 
     pub fn prefix(&self) -> Vec<String> {

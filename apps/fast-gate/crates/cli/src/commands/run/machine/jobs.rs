@@ -6,7 +6,9 @@ mod reports;
 mod staging;
 
 use super::{Ctx, Ended, Failure, Home, Launch, Outcome, Picked, Queue, RunId, Work};
-use super::{fault, finish, output_fault, queue_fault, request, sample_peaks};
+use super::{
+    fault, finish, output_fault, queue_fault, request, reserve_prepare_cache, sample_peaks,
+};
 use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use crate::frame::{emit, worker::Recipe};
 use fast_gate_config::{JobId, RunKind};
@@ -64,33 +66,103 @@ fn workload(work: &Work<'_>, name: &str, plan: &TargetJob) -> Option<String> {
 
 pub(super) struct Selection<'a> {
     graph: Graph<Registration>,
-    prepare: Option<staging::Candidate<'a>>,
+    prepare: Vec<Preparation<'a>>,
 }
 
-pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a>, String> {
-    let selected = &work.picked.targets;
+enum Preparation<'a> {
+    Audit(staging::Candidate<'a>, staging::proof::Audit),
+    Shared(staging::Candidate<'a>, staging::proof::Verified),
+}
+
+pub(super) enum Refusal {
+    Serial(String),
+    Local(String),
+}
+
+pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a>, Refusal> {
     let config = &work.loaded.config;
-    let graph = Graph::select(&config.graph, selected, work.filter, work.fail_fast)
-        .map_err(|target| format!("the selected target `{target}` has no graph"))?;
-    if has_external(config, selected, &graph) {
-        return Err("serial execution preserves the shared external resources".into());
+    let graph = selected_graph(work).map_err(Refusal::Serial)?;
+    if has_external(config, &work.picked.targets, &graph) {
+        return Err(Refusal::Serial(
+            "serial execution preserves the shared external resources".into(),
+        ));
     }
-    let prepare = staging::Plan::select(work, &graph)
-        .map(|plan| {
-            if let Some(reason) = shared_step_write(config, &plan) {
-                return Err(reason);
+    let candidates = staging::Candidate::select(config, &graph).map_err(Refusal::Serial)?;
+    for candidate in &candidates {
+        if let Some(reason) = shared_step_write(config, &candidate.plan) {
+            return Err(Refusal::Serial(reason));
+        }
+    }
+    let without_proof = |why| {
+        if verify_serial_recipe(work).is_err() {
+            Refusal::Local(why)
+        } else {
+            Refusal::Serial(why)
+        }
+    };
+    if !candidates.is_empty() && !fast_gate_process::sandbox::pathname_socket_rules() {
+        return Err(without_proof(
+            "shared preparation requires Landlock RESOLVE_UNIX".into(),
+        ));
+    }
+    let prepare = candidates
+        .into_iter()
+        .map(|candidate| {
+            if work.prepare_audit {
+                let proof =
+                    staging::proof::Audit::begin(home, work, &candidate).map_err(|failure| {
+                        Refusal::Serial(
+                            failure
+                                .0
+                                .iter()
+                                .map(|diag| diag.cause.as_str())
+                                .collect::<Vec<_>>()
+                                .join(". "),
+                        )
+                    })?;
+                return Ok(Preparation::Audit(candidate, proof));
             }
-            let candidate = staging::Candidate::new(config, plan)?;
-            if !work.prepare_audit && !staging::proof::verified(home, work, &candidate) {
-                return Err(format!(
-                    "serial execution until `{}` verifies this producer plan",
+            let proof = staging::proof::verified(home, work, &candidate).ok_or_else(|| {
+                without_proof(format!(
+                    "shared preparation needs `{}` to verify this producer plan",
                     audit_command(work)
-                ));
-            }
-            Ok(candidate)
+                ))
+            })?;
+            Ok(Preparation::Shared(candidate, proof))
         })
-        .transpose()?;
+        .collect::<Result<_, _>>()?;
     Ok(Selection { graph, prepare })
+}
+
+fn selected_graph(work: &Work<'_>) -> Result<Graph<Registration>, String> {
+    Graph::select(
+        &work.loaded.config.graph,
+        &work.picked.targets,
+        work.filter,
+        work.fail_fast,
+    )
+    .map_err(|target| format!("the selected target `{target}` has no graph"))
+}
+
+pub(super) fn verify_serial_recipe(work: &Work<'_>) -> Result<(), Failure> {
+    fast_gate_run::session::graph::verify_serial_recipe(
+        &work.loaded.config.graph,
+        &work.picked.targets,
+        None,
+        work.filter,
+    )?;
+    Ok(())
+}
+
+pub(super) fn local_prepares(work: &Work<'_>) -> Result<Selection<'static>, Failure> {
+    let mut graph = selected_graph(work).map_err(fault)?;
+    graph
+        .prepare_in_leaves()
+        .map_err(|_| fault("the selection could not prepare locally"))?;
+    Ok(Selection {
+        graph,
+        prepare: Vec::new(),
+    })
 }
 
 fn audit_command(work: &Work<'_>) -> String {
@@ -127,7 +199,7 @@ fn has_external(
         .iter()
         .chain(graph.nodes().filter_map(|id| match id {
             JobId::Part { name, .. } | JobId::Target(name) => Some(name),
-            JobId::Step(_) | JobId::Prepare => None,
+            JobId::Step(_) | JobId::Prepare(_) => None,
         }))
         .any(|name| {
             config
@@ -156,10 +228,10 @@ pub(super) fn dispatch(
     warnings: Vec<Diagnostic>,
     work: &Work<'_>,
     selection: Selection<'_>,
-) -> Result<Outcome, Failure> {
+) -> Result<Dispatch, Failure> {
     let interrupt = Interrupt::catch().map_err(output_fault)?;
     let ledger = queue.store.activate_jobs()?;
-    let ledger = if selection.prepare.is_some() {
+    let ledger = if !selection.prepare.is_empty() {
         ledger.activate_outputs()?
     } else if queue.child_memory_budget().is_none() {
         ledger.outputs_for_outer_run()?
@@ -187,6 +259,10 @@ pub(super) fn dispatch(
     };
     let outcome = driver.run(selection, warnings);
     let settled = match outcome {
+        Ok(Delivery::RetryPrepare(warnings)) if interrupt.requested() => Ok(Outcome::supervised(
+            emit::failed(ctx.json, "run", &warnings, 130),
+        )),
+        Ok(Delivery::RetryPrepare(warnings)) => return Ok(Dispatch::RetryPrepare(warnings)),
         Ok(Delivery::Complete(outcome)) => {
             let exit = if interrupt.requested() { 130 } else { 3 };
             match ledger.drain_invocation(&invocation) {
@@ -231,12 +307,21 @@ pub(super) fn dispatch(
             driver.close("the target coordinator could not finish");
             result.map(|delivery| match delivery {
                 Delivery::Complete(outcome) | Delivery::Incomplete(outcome) => outcome,
+                Delivery::RetryPrepare(_) => unreachable!("retry already handled"),
                 Delivery::PerPart(_) => unreachable!("the fallback was already handled"),
             })
         }
     }?;
-    let waits = handoff_waits.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let waits = handoff_waits
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     super::with_handoff_waits(ctx, settled, waits)
+        .map(|outcome| Dispatch::Finished(Box::new(outcome)))
+}
+
+pub(super) enum Dispatch {
+    Finished(Box<Outcome>),
+    RetryPrepare(Vec<Diagnostic>),
 }
 
 fn record_status(
@@ -278,6 +363,7 @@ struct Driver<'a, 'run> {
 enum Delivery {
     Complete(Outcome),
     Incomplete(Outcome),
+    RetryPrepare(Vec<Diagnostic>),
     PerPart(Vec<Diagnostic>),
 }
 
@@ -289,10 +375,12 @@ impl Driver<'_, '_> {
     ) -> Result<Delivery, Failure> {
         let targets = &self.work.picked.targets;
         if self.work.prepare_audit {
-            return self.audit_prepare(selection, warnings).map(Delivery::Complete);
+            return self
+                .audit_prepare(selection, warnings)
+                .map(Delivery::Complete);
         }
         if let [target] = targets.as_slice()
-            && selection.prepare.is_none()
+            && selection.prepare.is_empty()
             && self.parts(target).is_none()
         {
             let leaf = self.leaf(
@@ -474,6 +562,12 @@ impl Driver<'_, '_> {
             workload(&work, name, &plan)
         };
         let (mut request, history) = request(self.queue, &work, timing_key, key, &mut warnings)?;
+        if !matches!(
+            plan.staging.as_deref(),
+            Some(crate::frame::worker::StagingJob::Read { .. })
+        ) {
+            reserve_prepare_cache(&mut request, &work, std::slice::from_ref(&plan.target))?;
+        }
         request.ask.threads_max = threads_max;
         if !matches!(plan.staging.as_deref(), Some(crate::frame::worker::StagingJob::Produce { .. }))
             && let Some(width) = work.loaded.config.runs[name].kind.command_width()
@@ -481,7 +575,11 @@ impl Driver<'_, '_> {
             request.ask.threads_min = width;
             request.ask.threads_max = width;
         }
-        warnings.extend(self.queue.fit_default_memory(&mut request).map_err(queue_fault)?);
+        warnings.extend(
+            self.queue
+                .fit_default_memory(&mut request)
+                .map_err(queue_fault)?,
+        );
         if self
             .queue
             .disk_policy(&request.worktree)?
@@ -489,11 +587,26 @@ impl Driver<'_, '_> {
         {
             fast_gate_run::folder::Scratch::sweep_only(self.home.root(), &mut warnings);
         }
-        Ok((request, Draft { plan, run, deadline, history, warnings }))
+        Ok((
+            request,
+            Draft {
+                plan,
+                run,
+                deadline,
+                history,
+                warnings,
+            },
+        ))
     }
 
     fn register(&self, draft: Draft) -> Result<Prepared, Failure> {
-        let Draft { plan, run, deadline, history, warnings } = draft;
+        let Draft {
+            plan,
+            run,
+            deadline,
+            history,
+            warnings,
+        } = draft;
         let input = plan.input().map_err(output_fault)?;
         let report =
             rustix::fs::memfd_create(c"fast-gate-job-report", rustix::fs::MemfdFlags::CLOEXEC)
@@ -571,9 +684,12 @@ impl Driver<'_, '_> {
         })?;
         let receipt = retired.finished();
         if let Some(mut wait) = receipt.handoff_wait.clone() {
-            let redactor = fast_gate_run::session::run_redactor(&self.work.loaded.config, self.work.filter);
+            let redactor =
+                fast_gate_run::session::run_redactor(&self.work.loaded.config, self.work.filter);
             wait.reason = redactor.apply(&wait.reason);
-            self.handoff_waits.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            self.handoff_waits
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(prepared.run.clone(), wait);
         }
         if matches!(receipt.ended, Ended::Retired(_)) {

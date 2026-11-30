@@ -188,6 +188,14 @@ impl Lease {
         &self.record
     }
 
+    /// Exclude the active ledger and RAM output root from generation readers.
+    pub fn reader_excluded_roots(&self) -> [std::path::PathBuf; 2] {
+        [
+            self.store.root().to_owned(),
+            crate::launch::output_ram_path(),
+        ]
+    }
+
     pub fn registration(&self) -> model::Registration {
         self.record.ticket.registration()
     }
@@ -207,6 +215,11 @@ impl Lease {
 
     fn held_asks(&self) -> impl Iterator<Item = &model::Ask> {
         std::iter::once(&self.record.ticket.ask).chain(&self.covered_claims)
+    }
+
+    pub fn holds_exclusive_lock(&self, name: &str) -> bool {
+        self.held_asks()
+            .any(|ask| ask.locks.get(name) == Some(&model::LockMode::Exclusive))
     }
 
     /// The variables a run's tools read their width from, and the lease's own name.

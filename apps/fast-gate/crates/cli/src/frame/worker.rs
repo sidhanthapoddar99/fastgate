@@ -37,6 +37,7 @@ pub struct TargetJob {
 pub enum LogDirectory {
     Private,
     Invocation((u64, u64)),
+    GraphJob((u64, u64)),
 }
 
 impl WorkerPlan {

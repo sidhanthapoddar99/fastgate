@@ -3,8 +3,8 @@
 mod report;
 
 use super::{
-    Delivery, Draft, Driver, Launching, Leaf, Prepared, Selection, fault, leaf_width, output_fault,
-    reports, staging,
+    Delivery, Draft, Driver, Launching, Leaf, Preparation, Prepared, Selection, fault, leaf_width,
+    output_fault, reports, staging,
 };
 use crate::frame::{LogDirectory, TargetJob};
 use fast_gate_config::JobId;
@@ -13,7 +13,8 @@ use fast_gate_queue::jobs::{
     invocation::Close,
     lifecycle::{AdmittedJob, Verdict},
 };
-use fast_gate_queue::model::Registration;
+use fast_gate_queue::model::{LockMode, Registration};
+use fast_gate_queue::schedule::{Reason, Verdict as AdmissionVerdict};
 use fast_gate_queue::{Ended, JobAdmission, QueuedJob, Request, RunId};
 use fast_gate_run::folder::Folder;
 use fast_gate_run::session::{
@@ -32,11 +33,13 @@ struct Pending {
     ticket: QueuedJob,
     plan: Prepared,
     check_at: Instant,
+    wait: Option<Reason>,
 }
 
 enum Settled {
     Prepared(Box<staging::Published>),
     StageComplete,
+    MountChanged(std::path::PathBuf),
     Judged(Box<reports::Packet>),
     NotRun(String),
     Expired(String),
@@ -76,7 +79,7 @@ impl Settled {
                 }
                 _ => Completion::Unjudged,
             },
-            Self::Unjudged(_) => Completion::Unjudged,
+            Self::Unjudged(_) | Self::MountChanged(_) => Completion::Unjudged,
             Self::NotRun(_) | Self::Expired(_) | Self::Blocked(_) => Completion::NotRun,
             Self::Stopped(_) => Completion::Stopped,
         }
@@ -86,7 +89,7 @@ impl Settled {
 struct Batch {
     graph: Graph<Registration>,
     frozen: BTreeMap<JobId, (Request, Prepared)>,
-    stage: Option<staging::Group>,
+    stages: BTreeMap<JobId, staging::Group>,
     steps: Vec<Value>,
     registrations: BTreeMap<JobId, Registration>,
     waiting: BTreeMap<JobId, Pending>,
@@ -110,47 +113,52 @@ impl Driver<'_, '_> {
         selection: Selection<'_>,
         warnings: Vec<Diagnostic>,
     ) -> Result<super::Outcome, Failure> {
-        let Selection { mut graph, prepare } = selection;
-        let prepare = prepare.ok_or_else(|| fault("the selection has no shared preparation"))?;
-        let key = staging::proof::require_key(self.work, &prepare)?;
-        let target = prepare.target;
-        graph
-            .group_prepares()
-            .map_err(|_| fault("the graph could not group its prepare jobs"))?;
-        let ids = graph
-            .nodes()
-            .map(|id| (id.clone(), RunId::generate()))
-            .collect();
-        let stage = staging::Group::new(self.invocation, prepare, PrepareMode::Audit, &ids);
-        let drafts = self.draft_graph(&ids, Some(&stage))?;
-        let manifest = match stage.funding(self, &drafts)? {
-            staging::Funding::Shared(manifest) => manifest,
-            staging::Funding::PerPart(diagnostic) => return Err(fault(diagnostic.cause)),
+        let Selection { prepare, .. } = selection;
+        let Some(target) = prepare.first().and_then(|chosen| match chosen {
+            Preparation::Audit(candidate, _) => Some(candidate.target),
+            _ => None,
+        }) else {
+            return Err(fault("the selection has no shared preparation"));
         };
         let dir = self.report_directory()?;
-        let mut jobs = self.freeze(drafts, &dir)?;
-        stage.declare(self, manifest)?;
-        let (request, prepared) = jobs
-            .remove(&JobId::Prepare)
-            .ok_or_else(|| fault("the prepare audit has no frozen producer"))?;
-        let result = self.record_prepare(&stage, request, prepared);
-        self.ledger.close_invocation(
-            self.invocation,
-            Close::Stop("the prepare audit runs only the producer".into()),
-        )?;
-        let retired = stage.retire(self, jobs.into_values().map(|(_, job)| job.run));
-        let steps = match (result, retired) {
-            (Ok(steps), Ok(())) => steps,
-            (Err(mut proof), Err(retirement)) => {
-                proof.0.extend(retirement.0);
-                return Err(proof);
+        let multiple = prepare.len() > 1;
+        let mut steps = Vec::new();
+        for (index, chosen) in prepare.into_iter().enumerate() {
+            let Preparation::Audit(candidate, proof) = chosen else {
+                return Err(fault("the selection has no prepare audit"));
+            };
+            let id = JobId::Prepare(index);
+            if multiple {
+                // Close and retire each recording job before the next can ask for room.
+                let checkout = super::super::project::checkout_root(self.work.loaded)?;
+                let invocation = self
+                    .ledger
+                    .register_invocation(RunId::generate(), &checkout)?;
+                let _signal_fence = self
+                    .interrupt
+                    .close_invocation_on_signal(self.ledger.clone(), invocation.clone())
+                    .map_err(output_fault)?;
+                let driver = Driver {
+                    invocation: &invocation,
+                    ..*self
+                };
+                let result = driver.audit_group(id, candidate, LogDirectory::Private);
+                if result.is_err() {
+                    driver.close("the prepare audit could not finish");
+                }
+                steps.extend(result?);
+            } else {
+                steps.extend(self.audit_group(
+                    id,
+                    candidate,
+                    LogDirectory::Invocation(dir.identity()),
+                )?);
             }
-            (Err(fault), _) | (_, Err(fault)) => return Err(fault),
-        };
-        staging::proof::save(self, key)?;
+            proof.save()?;
+        }
         Ok(super::Outcome::new()
             .text(format!(
-                "fast-gate audit {target} verified the prepare writes\nlog: {}\n",
+                "fast-gate audit {target} verified the prepare mount boundary\nlog: {}\n",
                 dir.path().display()
             ))
             .field("target", target)
@@ -158,6 +166,49 @@ impl Driver<'_, '_> {
             .field("run_id", self.work.run_id)
             .field("steps", steps)
             .diagnostics(warnings))
+    }
+
+    fn audit_group(
+        &self,
+        id: JobId,
+        candidate: staging::Candidate<'_>,
+        logs: LogDirectory,
+    ) -> Result<Vec<Value>, Failure> {
+        let ids = std::iter::once(&id)
+            .chain(&candidate.plan.readers)
+            .map(|id| (id.clone(), RunId::generate()))
+            .collect();
+        let stage = staging::Group::new(
+            self.invocation,
+            id.clone(),
+            candidate,
+            PrepareMode::Audit,
+            &ids,
+        );
+        let drafts = self.draft_graph(&ids, std::iter::once(&stage))?;
+        let manifest = match stage.funding(self, &drafts)? {
+            staging::Funding::Shared(manifest) => manifest,
+            staging::Funding::PerPart(diagnostic) => return Err(fault(diagnostic.cause)),
+        };
+        let mut jobs = self.freeze(drafts, logs, false)?;
+        stage.declare(self, manifest)?;
+        let (request, prepared) = jobs
+            .remove(&id)
+            .ok_or_else(|| fault("the prepare audit has no frozen producer"))?;
+        let result = self.record_prepare(&stage, request, prepared);
+        self.ledger.close_invocation(
+            self.invocation,
+            Close::Stop("the prepare audit runs only the producer".into()),
+        )?;
+        let retired = stage.retire(self, jobs.into_values().map(|(_, job)| job.run));
+        match (result, retired) {
+            (Ok(steps), Ok(())) => Ok(steps),
+            (Err(mut proof), Err(retirement)) => {
+                proof.0.extend(retirement.0);
+                Err(proof)
+            }
+            (Err(fault), _) | (_, Err(fault)) => Err(fault),
+        }
     }
 
     fn record_prepare(
@@ -169,7 +220,7 @@ impl Driver<'_, '_> {
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
         let mut waiting =
             self.queue
-                .submit_job_with_outputs(request, &ready, stage.uses(&JobId::Prepare))?;
+                .submit_job_with_outputs(request, &ready, stage.uses(&stage.id))?;
         let registration = waiting.registration().clone();
         let job = loop {
             match waiting.poll_observed(self.interrupt)? {
@@ -200,13 +251,13 @@ impl Driver<'_, '_> {
             }
         };
         let writer = stage
-            .writer(&JobId::Prepare)
+            .writer(&stage.id)
             .ok_or_else(|| fault("the prepare audit has no declared output"))?;
-        let _output = job.fund_output(&writer.generation)?;
+        let output = job.fund_output(&writer.generation)?;
         let Launching::Started(active) = self.start(prepared, job)? else {
             return Err(fault("the prepare audit did not launch"));
         };
-        writer.audit(self.retire(active)?)
+        writer.audit(self.retire(active)?, &output)
     }
 
     pub(super) fn parallel(
@@ -216,37 +267,77 @@ impl Driver<'_, '_> {
     ) -> Result<Delivery, Failure> {
         let started = Instant::now();
         let Selection { mut graph, prepare } = selection;
-        if prepare.is_some() {
+        let prepare = prepare
+            .into_iter()
+            .enumerate()
+            .map(|(index, chosen)| match chosen {
+                Preparation::Shared(candidate, proof) => {
+                    Ok((JobId::Prepare(index), candidate, proof))
+                }
+                Preparation::Audit(_, _) => Err(fault("an audit cannot dispatch shared readers")),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if !prepare.is_empty() {
+            let groups = prepare
+                .iter()
+                .map(|(id, candidate, _)| (id.clone(), candidate.plan.readers.clone()))
+                .collect();
             graph
-                .group_prepares()
+                .group_prepares(&groups)
                 .map_err(|_| fault("the graph could not group its prepare jobs"))?;
         }
         let ids = graph
             .nodes()
             .map(|id| (id.clone(), RunId::generate()))
             .collect();
-        let stage = prepare
-            .map(|prepare| staging::Group::new(self.invocation, prepare, PrepareMode::Run, &ids));
-        let drafts = self.draft_graph(&ids, stage.as_ref())?;
-        let manifest = match &stage {
-            Some(stage) => match stage.funding(self, &drafts)? {
-                staging::Funding::Shared(manifest) => Some(manifest),
+        let (stages, _proofs): (BTreeMap<_, _>, Vec<_>) = prepare
+            .into_iter()
+            .map(|(id, candidate, proof)| {
+                let stage = staging::Group::new(
+                    self.invocation,
+                    id.clone(),
+                    candidate,
+                    PrepareMode::Run,
+                    &ids,
+                );
+                ((id, stage), proof)
+            })
+            .unzip();
+        let drafts = self.draft_graph(&ids, stages.values())?;
+        let mut manifests = BTreeMap::new();
+        for (id, stage) in &stages {
+            match stage.funding(self, &drafts)? {
+                staging::Funding::Shared(manifest) => {
+                    manifests.insert(id.clone(), manifest);
+                }
                 staging::Funding::PerPart(warning) => {
                     warnings.push(warning);
-                    return Ok(Delivery::PerPart(warnings));
+                    if stages.len() == 1 {
+                        return Ok(Delivery::PerPart(warnings));
+                    }
+                    return self.retry_unstarted(warnings);
                 }
-            },
-            None => None,
-        };
+            }
+        }
+        if let Some(lock) = conflicting_reader_lock(manifests.values()) {
+            warnings.push(prepare_warning(format!(
+                "prepare generations need conflicting access to lock `{lock}`, so the parts will prepare separately"
+            )));
+            return self.retry_unstarted(warnings);
+        }
         let dir = self.report_directory()?;
-        let frozen = self.freeze(drafts, &dir)?;
-        if let Some((stage, manifest)) = stage.as_ref().zip(manifest) {
-            stage.declare(self, manifest)?;
+        let frozen = self.freeze(
+            drafts,
+            LogDirectory::Invocation(dir.identity()),
+            stages.len() > 1,
+        )?;
+        for (id, manifest) in manifests {
+            stages[&id].declare(self, manifest)?;
         }
         let mut batch = Batch {
             graph,
             frozen,
-            stage,
+            stages,
             steps: Vec::new(),
             registrations: BTreeMap::new(),
             waiting: BTreeMap::new(),
@@ -254,26 +345,41 @@ impl Driver<'_, '_> {
             report_bytes: 0,
             publication: Publication::Complete,
         };
-        self.drive(&mut batch)?;
+        let retry = self.drive(&mut batch)?;
         let mut warnings = warnings;
-        let producer = batch.stage.as_ref().map(|stage| stage.target.clone());
-        if let Some(stage) = batch.stage.take()
-            && let Err(failure) = stage.retire(
+        if let Some(retry) = retry {
+            drop(std::mem::take(&mut batch.waiting));
+            for stage in batch.stages.into_values() {
+                stage.retire(
+                    self,
+                    batch.frozen.values().map(|(_, plan)| plan.run.clone()),
+                )?;
+            }
+            self.ledger.drain_invocation(self.invocation)?;
+            warnings.push(retry);
+            return Ok(Delivery::RetryPrepare(warnings));
+        }
+        let mut producers = BTreeMap::new();
+        for (id, stage) in std::mem::take(&mut batch.stages) {
+            producers.insert(id, stage.target.clone());
+            if let Err(failure) = stage.retire(
                 self,
                 batch.frozen.values().map(|(_, plan)| plan.run.clone()),
-            )
-        {
-            warnings.extend(failure.0);
+            ) {
+                warnings.extend(failure.0);
+            }
         }
         self.reconcile_publication(&mut batch)?;
-        report::render_selection(
-            self,
-            &dir,
-            batch,
-            warnings,
-            started.elapsed(),
-            producer.as_deref(),
-        )
+        report::render_selection(self, &dir, batch, warnings, started.elapsed(), &producers)
+    }
+
+    fn retry_unstarted(&self, warnings: Vec<Diagnostic>) -> Result<Delivery, Failure> {
+        self.ledger.close_invocation(
+            self.invocation,
+            Close::Stop("the prepare generations could not reserve their shared room".into()),
+        )?;
+        self.ledger.drain_invocation(self.invocation)?;
+        Ok(Delivery::RetryPrepare(warnings))
     }
 
     fn report_directory(&self) -> Result<Folder, Failure> {
@@ -283,23 +389,40 @@ impl Driver<'_, '_> {
     fn freeze(
         &self,
         drafts: BTreeMap<JobId, (Request, Draft)>,
-        dir: &Folder,
+        logs: LogDirectory,
+        multiple: bool,
     ) -> Result<BTreeMap<JobId, (Request, Prepared)>, Failure> {
-        drafts.into_iter().map(|(id, (request, mut draft))| {
-            draft.plan.logs = LogDirectory::Invocation(dir.identity());
-            Ok((id, (request, self.register(draft)?)))
-        }).collect()
+        drafts
+            .into_iter()
+            .map(|(id, (request, mut draft))| {
+                draft.plan.logs = match (&id, logs) {
+                    (JobId::Prepare(_), LogDirectory::Invocation(identity)) if multiple => {
+                        LogDirectory::GraphJob(identity)
+                    }
+                    (JobId::Target(name), LogDirectory::Invocation(identity))
+                        if draft.plan.staging.is_some()
+                            || !self.work.loaded.config.runs[name].needs.is_empty() =>
+                    {
+                        LogDirectory::GraphJob(identity)
+                    }
+                    _ => logs,
+                };
+                Ok((id, (request, self.register(draft)?)))
+            })
+            .collect()
     }
 
-    fn draft_graph(
+    fn draft_graph<'a>(
         &self,
         ids: &BTreeMap<JobId, RunId>,
-        stage: Option<&staging::Group>,
+        stages: impl IntoIterator<Item = &'a staging::Group>,
     ) -> Result<BTreeMap<JobId, (Request, Draft)>, Failure> {
+        let stages: Vec<_> = stages.into_iter().collect();
         let mut plans = BTreeMap::new();
         for (id, run) in ids {
+            let stage = stages.iter().copied().find(|stage| stage.owns(id));
             let (target, part) = match id {
-                JobId::Prepare => {
+                JobId::Prepare(_) => {
                     let stage =
                         stage.ok_or_else(|| fault("the producer has no declared output"))?;
                     (&stage.target, None)
@@ -320,7 +443,7 @@ impl Driver<'_, '_> {
                 logs: LogDirectory::Private,
             };
             let width = match id {
-                JobId::Prepare => 1,
+                JobId::Prepare(_) => 1,
                 _ => {
                     leaf_width(&self.work.loaded.config.runs[plan.part.as_ref().unwrap_or(target)])
                 }
@@ -332,33 +455,42 @@ impl Driver<'_, '_> {
     }
 
     fn publish(&self, batch: &mut Batch) -> Result<(), Failure> {
-        let result = batch.graph.submit_ready(|id| {
-            let (request, plan) = batch
-                .frozen
-                .get(id)
-                .ok_or_else(|| fault("the ready node has no frozen job"))?;
-            let ready = self.ledger.ready_job(&plan.run, self.invocation)?;
-            let uses = batch
-                .stage
-                .as_ref()
-                .map(|stage| stage.uses(id))
-                .unwrap_or_default();
-            let ticket = self
-                .queue
-                .submit_job_with_outputs(request.clone(), &ready, uses)?;
-            let registration = ticket.registration().clone();
-            let (_, plan) = batch.frozen.remove(id).expect("a frozen job");
-            batch.registrations.insert(id.clone(), registration.clone());
-            batch.waiting.insert(
-                id.clone(),
-                Pending {
-                    ticket,
-                    plan,
-                    check_at: Instant::now(),
-                },
-            );
-            Ok(registration)
-        });
+        let stage_pending = batch
+            .stages
+            .values()
+            .any(staging::Group::awaits_publication);
+        let result = batch.graph.submit_ready_where(
+            |id| !stage_pending || matches!(id, JobId::Prepare(_)),
+            |id| {
+                let (request, plan) = batch
+                    .frozen
+                    .get(id)
+                    .ok_or_else(|| fault("the ready node has no frozen job"))?;
+                let ready = self.ledger.ready_job(&plan.run, self.invocation)?;
+                let uses = batch
+                    .stages
+                    .values()
+                    .find(|stage| stage.owns(id))
+                    .map(|stage| stage.uses(id))
+                    .unwrap_or_default();
+                let ticket = self
+                    .queue
+                    .submit_job_with_outputs(request.clone(), &ready, uses)?;
+                let registration = ticket.registration().clone();
+                let (_, plan) = batch.frozen.remove(id).expect("a frozen job");
+                batch.registrations.insert(id.clone(), registration.clone());
+                batch.waiting.insert(
+                    id.clone(),
+                    Pending {
+                        ticket,
+                        plan,
+                        check_at: Instant::now(),
+                        wait: None,
+                    },
+                );
+                Ok(registration)
+            },
+        );
         if let Err((id, failure)) = result {
             if let Some(registration) = self.ledger.fence_refused_publication(self.invocation)? {
                 self.observe_failure(batch, registration)?;
@@ -403,7 +535,7 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
-    fn drive(&self, batch: &mut Batch) -> Result<(), Failure> {
+    fn drive(&self, batch: &mut Batch) -> Result<Option<Diagnostic>, Failure> {
         thread::scope(|scope| {
             let (send, receive) = mpsc::channel();
             self.drive_until_settled(batch, &receive, |id, prepared, job, writer| {
@@ -439,16 +571,26 @@ impl Driver<'_, '_> {
             AdmittedJob,
             Option<staging::WriterPlan>,
         ) -> Result<(), Failure>,
-    ) -> Result<(), Failure> {
+    ) -> Result<Option<Diagnostic>, Failure> {
         loop {
             self.observe_trigger(batch)?;
             for (id, result) in receive.try_iter() {
                 self.settle_grant(batch, id, result.unwrap_or_else(Settled::Unjudged))?;
             }
+            if let Some(retry) = batch.mount_retry() {
+                self.ledger
+                    .close_invocation(self.invocation, Close::Stop(retry.cause.clone()))?;
+                return Ok(Some(retry));
+            }
             self.publish(batch)?;
             self.poll_tickets(batch, &mut launch)?;
+            if let Some(retry) = batch.room_retry() {
+                self.ledger
+                    .close_invocation(self.invocation, Close::Stop(retry.cause.clone()))?;
+                return Ok(Some(retry));
+            }
             if batch.results.len() == batch.registrations.len() {
-                return Ok(());
+                return Ok(None);
             }
             if let Ok((id, result)) = receive.recv_timeout(batch.next_poll()) {
                 self.settle_grant(batch, id, result.unwrap_or_else(Settled::Unjudged))?;
@@ -495,6 +637,10 @@ impl Driver<'_, '_> {
                         .admission
                         .observe(&job.registration().run, target, &reason);
                     pending.ticket = job;
+                    pending.wait = match reason {
+                        AdmissionVerdict::Waits { reason, .. } => Some(reason),
+                        _ => None,
+                    };
                     pending.check_at = Instant::now() + retry_after;
                     batch.waiting.insert(id, pending);
                 }
@@ -502,7 +648,9 @@ impl Driver<'_, '_> {
                     if job.grant().registration != batch.registrations[&id] {
                         return Err(fault("the queue granted a different job registration"));
                     }
-                    let writer = if let Some(stage) = &mut batch.stage {
+                    let writer = if let Some(stage) =
+                        batch.stages.values_mut().find(|stage| stage.owns(&id))
+                    {
                         stage.reader_granted(&batch.registrations[&id])?;
                         stage.writer(&id)
                     } else {
@@ -519,7 +667,7 @@ impl Driver<'_, '_> {
                     let Some(Verdict::NotRun(reason)) = job.result() else {
                         return Err(fault("the closed ticket supplied no verdict"));
                     };
-                    if let Some(stage) = &mut batch.stage {
+                    if let Some(stage) = batch.stages.values_mut().find(|stage| stage.owns(&id)) {
                         stage.reader_not_run(job.id())?;
                     }
                     self.settle(batch, id, Settled::without_exec(reason.clone()))?;
@@ -551,16 +699,23 @@ impl Driver<'_, '_> {
         {
             return writer
                 .publish(leaf, output, &registration, self)
-                .map(|stage| Settled::Prepared(Box::new(stage)));
+                .map(|publication| match publication {
+                    staging::Publication::Verified(stage) => Settled::Prepared(stage),
+                    staging::Publication::MountChanged(log) => Settled::MountChanged(log),
+                });
         }
         leaf.settled()
     }
 
     fn settle_grant(&self, batch: &mut Batch, id: JobId, result: Settled) -> Result<(), Failure> {
-        let result = if let Some(stage) = &mut batch.stage {
+        let result = if let Some(stage) = batch.stages.values_mut().find(|stage| stage.owns(&id)) {
             match result {
                 Settled::Prepared(published) => {
-                    batch.steps = stage.published(*published)?;
+                    batch.steps.extend(stage.published(*published)?);
+                    for pending in batch.waiting.values_mut() {
+                        pending.check_at = Instant::now();
+                        pending.wait = None;
+                    }
                     Settled::StageComplete
                 }
                 Settled::Judged(_)
@@ -634,7 +789,69 @@ impl Driver<'_, '_> {
     }
 }
 
+fn conflicting_reader_lock<'a>(
+    manifests: impl Iterator<Item = &'a fast_gate_queue::jobs::output::OutputManifest>,
+) -> Option<&'a str> {
+    let mut held = BTreeMap::new();
+    for manifest in manifests {
+        for (name, &mode) in &manifest.reader.locks {
+            if held.insert(name, mode).is_some_and(|previous| {
+                previous == LockMode::Exclusive || mode == LockMode::Exclusive
+            }) {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+fn prepare_warning(cause: impl Into<String>) -> Diagnostic {
+    Diagnostic::warning(&fast_gate_diag::codes::run::SERIAL_PARTS, cause)
+}
+
 impl Batch {
+    fn mount_retry(&self) -> Option<Diagnostic> {
+        if let Some(log) = self.results.values().find_map(|result| match result {
+            Settled::MountChanged(log) => Some(log),
+            _ => None,
+        }) {
+            return Some(
+                prepare_warning(
+                    "the shared prepare mount tree changed, so the parts will prepare separately",
+                )
+                .note(format!("See the step log at {}", log.display())),
+            );
+        }
+        None
+    }
+
+    fn room_retry(&self) -> Option<Diagnostic> {
+        if self.graph.stopped().is_some()
+            || self.stages.len() < 2
+            || self.waiting.len() + self.results.len() != self.registrations.len()
+            || !self
+                .results
+                .values()
+                .any(|result| matches!(result, Settled::StageComplete))
+            || self
+                .waiting
+                .keys()
+                .any(|id| !matches!(id, JobId::Prepare(_)))
+        {
+            return None;
+        }
+        // The barrier is still closed. A retained generation can consume the room another
+        // producer needs, so do not hold the readers behind a waiter that may need them to drain.
+        self.waiting.values().filter_map(|pending| pending.wait.as_ref()).find(|wait| matches!(wait,
+            Reason::Threads { .. } | Reason::Memory { .. } | Reason::Floor { .. }
+            | Reason::Cgroup { .. } | Reason::ShareThreads { .. } | Reason::ShareMemory { .. }
+            | Reason::DiskFloor { .. } | Reason::DiskPaths { .. } | Reason::Lock { .. }
+        )).map(|wait| prepare_warning(format!(
+            "the next prepare generation could not reserve room before the publication barrier ({}), so the parts will prepare separately",
+            fast_gate_queue::view::reason_text(wait)
+        )))
+    }
+
     fn retain_report(&mut self, result: Settled) -> Settled {
         if let Settled::Judged(packet) = &result {
             let Some(bytes) = self
@@ -647,6 +864,9 @@ impl Batch {
                 ));
             };
             self.report_bytes = bytes;
+            if let Some(steps) = packet.worker.document["steps"].as_array() {
+                self.steps.extend(steps.iter().cloned());
+            }
         }
         result
     }

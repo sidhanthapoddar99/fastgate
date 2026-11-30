@@ -5,7 +5,6 @@
 use crate::common;
 use crate::common::{Sample, code, git};
 use serde_json::Value;
-use std::path::Path;
 
 fn names(doc: &Value, key: &str) -> Vec<String> {
     doc[key]
@@ -16,23 +15,20 @@ fn names(doc: &Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// A config with one step that appends to `count`, leaves its marker and exits `exit`, and two
+/// A config with one step that logs a marker, leaves a staged file and exits `exit`, and two
 /// targets that need it, each of which fails unless the step's marker is there and leaves a marker
 /// of its own.
-fn needing(s: &Sample, count: &Path, exit: u8) -> String {
+fn needing(s: &Sample, exit: u8) -> String {
     let dir = s.dir.path();
     let path = dir.join("steps.toml");
     let target = |t: &str| {
         format!(
-            "[target.{t}]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"test -f '{}' && touch '{}'\"]\nneeds = [\"prep\"]\n",
-            dir.join("prep.done").display(),
+            "[target.{t}]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", 'test -f \"$FASTGATE_RUN_DIR/prep.done\" && touch \"{}\"']\nneeds = [\"prep\"]\n",
             dir.join(format!("{t}.done")).display()
         )
     };
     let text = format!(
-        "[step.prep]\ncommand = [\"sh\", \"-c\", \"echo ran >> '{}'; touch '{}'; exit {exit}\"]\n\n{}\n{}",
-        count.display(),
-        dir.join("prep.done").display(),
+        "[step.prep]\ncommand = [\"sh\", \"-ec\", 'echo prepared; touch \"$FASTGATE_RUN_DIR/prep.done\"; exit {exit}']\n\n{}\n{}",
         target("a"),
         target("b"),
     );
@@ -45,18 +41,22 @@ fn ran(s: &Sample, t: &str) -> bool {
     s.dir.path().join(format!("{t}.done")).exists()
 }
 
-fn runs(count: &Path) -> usize {
-    std::fs::read_to_string(count).map_or(0, |t| t.lines().count())
+fn prepare_calls(doc: &Value) -> usize {
+    let log = doc["steps"][0]["log"].as_str().unwrap();
+    std::fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .filter(|line| *line == "prepared")
+        .count()
 }
 
 #[test]
 fn a_step_two_targets_need_runs_once_before_them() {
     let s = Sample::new();
-    let count = s.dir.path().join("count");
-    let config = needing(&s, &count, 0);
+    let config = needing(&s, 0);
     let (doc, out) = s.json(&["run", "--config", &config]);
     assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(runs(&count), 1, "{doc}");
+    assert_eq!(prepare_calls(&doc), 1, "{doc}");
     assert_eq!(names(&doc, "steps"), ["prep"]);
     assert_eq!(doc["steps"][0]["passed"], true);
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
@@ -69,11 +69,14 @@ fn a_step_two_targets_need_runs_once_before_them() {
 #[test]
 fn a_failed_step_keeps_every_target_that_needs_it_from_running() {
     let s = Sample::new();
-    let count = s.dir.path().join("count");
-    let config = needing(&s, &count, 7);
+    let config = needing(&s, 7);
     let (doc, out) = s.json(&["run", "--config", &config]);
     assert_eq!(code(&out), 3, "{doc}");
-    assert_eq!(runs(&count), 1, "a failed step is not tried again: {doc}");
+    assert_eq!(
+        prepare_calls(&doc),
+        1,
+        "a failed step is not tried again: {doc}"
+    );
     assert!(!ran(&s, "a") && !ran(&s, "b"), "neither ran: {doc}");
     assert_eq!(doc["steps"][0]["passed"], false);
     for t in doc["targets"].as_array().expect("targets") {
@@ -187,8 +190,7 @@ fn a_step_whose_log_cannot_be_made_says_why_in_place_of_pointing_at_it() {
 #[test]
 fn a_failed_prerequisite_blocks_only_its_dependents() {
     let s = Sample::new();
-    let count = s.dir.path().join("count");
-    let config = needing(&s, &count, 7);
+    let config = needing(&s, 7);
     use std::io::Write;
     writeln!(
         std::fs::OpenOptions::new()
@@ -201,7 +203,7 @@ fn a_failed_prerequisite_blocks_only_its_dependents() {
     .expect("append");
     let (doc, out) = s.json(&["run", "--config", &config]);
     assert_eq!(code(&out), 3, "{doc}");
-    assert_eq!(runs(&count), 1);
+    assert_eq!(prepare_calls(&doc), 1);
     assert!(!ran(&s, "a") && !ran(&s, "b"));
     assert!(ran(&s, "independent"));
     assert_eq!(doc["cases"]["passed"], 1, "{doc}");
@@ -216,8 +218,8 @@ fn a_shared_step_output_requires_the_accounts_output_lock() {
     std::fs::create_dir(root.join("generated")).expect("glob prefix");
     std::os::unix::fs::symlink(outside.path(), root.join("generated/alias")).expect("shared alias");
     let config = format!(
-        "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"prep\"]\n\
-         [step.prep]\ncommand = [\"touch\", \"generated/alias/built\"]\noutputs = [\"generated/*/built\"]\n\
+        "[target.t]\nrunner = \"command\"\ncommand = [\"touch\", \"generated/alias/built\"]\nneeds = [\"prep\"]\n\
+         [step.prep]\ncommand = [\"true\"]\noutputs = [\"generated/*/built\"]\n\
          [external.registry]\nroot = {:?}\ntargets = [\"t\"]\n",
         outside.path().to_str().unwrap()
     );
@@ -302,20 +304,32 @@ fn a_declared_shared_input_waits_for_existing_output_ownership() {
 }
 
 #[test]
-fn a_later_step_cannot_write_through_a_link_created_by_an_earlier_step() {
+fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
     let s = Sample::new();
     let outside = tempfile::tempdir().expect("outside project");
-    let config = format!(
-        "[target.t]\nrunner = \"command\"\ncommand = [\"touch\", \"ran\"]\nneeds = [\"link\", \"write\"]\n\
-         [step.link]\ncommand = [\"ln\", \"-s\", {:?}, \"generated\"]\n\
-         [step.write]\ncommand = [\"touch\", \"generated/proof\"]\noutputs = [\"generated/proof\"]\n",
-        outside.path().to_str().unwrap(),
-    );
+    let config = "[target.t]\nrunner = \"command\"\ncommand = [\"touch\", \"ran\"]\nneeds = [\"link\", \"write\"]\n\
+         [step.link]\ncommand = [\"sh\", \"-ec\", 'echo link-ready; until test -e release; do sleep .02; done']\n\
+         [step.write]\ncommand = [\"touch\", \"generated/proof\"]\noutputs = [\"generated/proof\"]\n";
     let root = s.dir.path();
     std::fs::write(root.join("fast-gate.toml"), config).expect("config");
-    let (blocked, out) = s.json(&["run", "t"]);
+    let mut child = s
+        .command()
+        .args(["run", "t", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let runs = s.home.path().join("fastgate/runs");
+    let started = super::graph_queue::await_prepare_log(&mut child, &runs, "link", "link-ready");
+    let linked =
+        started.map(|_| std::os::unix::fs::symlink(outside.path(), root.join("generated")));
+    std::fs::write(root.join("release"), []).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let blocked: Value = serde_json::from_slice(&out.stdout).unwrap();
+    linked
+        .unwrap_or_else(|| panic!("the first step did not start: {blocked}"))
+        .unwrap();
     assert_eq!(code(&out), 3, "{blocked}");
-    assert!(root.join("generated").is_symlink(), "the first step ran");
+    assert_eq!(blocked["steps"][0]["passed"], true, "{blocked}");
     assert!(blocked.to_string().contains("step path"), "{blocked}");
     assert!(!outside.path().join("proof").exists());
     assert!(!root.join("ran").exists());

@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate"
-version = "0.1.49"
+version = "0.1.50"
 dependencies = [
  "clap",
  "fast-gate-cache",
@@ -454,6 +454,7 @@ name = "fast-gate-process"
 version = "0.0.0"
 dependencies = [
  "fast-gate-diag",
+ "fuser",
  "landlock",
  "libc",
  "nix 0.32.0",
@@ -865,6 +866,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]

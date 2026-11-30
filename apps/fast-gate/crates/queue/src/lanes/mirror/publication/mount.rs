@@ -173,6 +173,7 @@ fn verify_root(current: impl AsFd, root: impl AsFd, identity: RootIdentity) -> i
 }
 
 fn open_bound(parent: impl AsFd, name: &OsStr, path: &Path) -> io::Result<OwnedFd> {
+    fast_gate_process::sandbox::ViewRoot::verify_parent(path.parent().ok_or(Errno::INVAL)?)?;
     let relative = fs::openat2(
         parent,
         name,

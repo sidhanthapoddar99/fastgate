@@ -2,11 +2,12 @@
 
 use crate::frame::spec::Failure;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_process::sandbox::launch::writes::QueryBinding;
 use fast_gate_queue::Lease;
 use fast_gate_queue::jobs::output::{GenerationId, OutputRole, OutputView};
 use fast_gate_run::session::{PrepareMode, Staging};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, path::PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "snake_case", deny_unknown_fields)]
@@ -21,7 +22,7 @@ pub enum Assignment {
     },
     Read {
         generation: GenerationId,
-        completed: BTreeSet<String>,
+        completed: Vec<String>,
     },
 }
 
@@ -42,9 +43,26 @@ impl Assignment {
                 "the verified output generation cannot be serialised",
             )
         })?;
+        let registration = serde_json::to_string(&lease.registration()).map_err(|_| {
+            Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "the output job registration cannot be serialised",
+            )
+        })?;
+        let mut binding = QueryBinding::new(registration, lookup.clone(), view.root().to_owned());
+        if role == OutputRole::Reader {
+            let memory = std::num::NonZeroU64::new(lease.memory()).ok_or_else(|| {
+                Diagnostic::error(
+                    &code::COMMAND_NOT_RUN,
+                    "the reader has no enforced memory cap",
+                )
+            })?;
+            binding = binding.with_reader_boundary(lease.reader_excluded_roots(), memory);
+        }
         Ok(Entered {
             assignment: self,
             view,
+            binding,
             lookup,
         })
     }
@@ -53,6 +71,7 @@ impl Assignment {
 pub struct Entered<'a> {
     assignment: &'a Assignment,
     view: OutputView,
+    binding: QueryBinding,
     lookup: String,
 }
 
@@ -60,6 +79,7 @@ impl Entered<'_> {
     pub fn assignment(&self) -> Staging<'_> {
         let path = self.view.root();
         let lookup = &self.lookup;
+        let binding = &self.binding;
         match self.assignment {
             Assignment::Produce {
                 steps,
@@ -71,6 +91,7 @@ impl Entered<'_> {
             } => Staging::Produce {
                 path,
                 lookup,
+                binding,
                 steps,
                 root,
                 private,
@@ -80,6 +101,7 @@ impl Entered<'_> {
             Assignment::Read { completed, .. } => Staging::Read {
                 path,
                 lookup,
+                binding,
                 completed,
             },
         }

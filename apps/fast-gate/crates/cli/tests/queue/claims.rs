@@ -179,6 +179,74 @@ fn processes_a_command_leaves_behind_are_stopped_and_named() {
 }
 
 #[test]
+fn an_inherited_run_refuses_conflicting_prepare_recipes_before_any_step() {
+    let s = sample();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[step.a]
+command = ["sh", "-ec", 'printf a > "$FASTGATE_RUN_DIR/value"']
+
+[step.b]
+command = ["sh", "-ec", 'printf b > "$FASTGATE_RUN_DIR/value"']
+
+[target.both]
+runner = "command"
+needs = ["a", "b"]
+command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/value")" = b']
+
+[target.first]
+runner = "command"
+needs = ["a"]
+command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/value")" = a']
+"#,
+    )
+    .expect("prepare fixture");
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--memory",
+        "128MiB",
+        "--",
+        env!("CARGO_BIN_EXE_fast-gate"),
+        "run",
+        "--json",
+        "both",
+        "first",
+    ]);
+    assert_eq!(code(&out), 3, "{}{}", stdout(&out), stderr(&out));
+    // The outer queue command appends its text receipt after the child's JSON.
+    let doc = serde_json::Deserializer::from_slice(&out.stdout)
+        .into_iter::<Value>()
+        .next()
+        .expect("nested run report")
+        .expect("nested run JSON");
+    let cause = doc["diagnostics"][0]["cause"]
+        .as_str()
+        .expect("refusal cause");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG8011", "{doc}");
+    assert!(
+        cause.contains("`both` needs [a, b] and `first` needs [a]"),
+        "{doc}"
+    );
+
+    let runs = s.home.path().join("fastgate/runs");
+    let project = std::fs::read_dir(runs)
+        .unwrap()
+        .next()
+        .expect("run project")
+        .unwrap();
+    let run = std::fs::read_dir(project.path())
+        .unwrap()
+        .next()
+        .expect("nested run")
+        .unwrap()
+        .path();
+    assert!(!run.join("step.a.log").exists(), "{doc}");
+    assert!(!run.join("step.b.log").exists(), "{doc}");
+}
+
+#[test]
 fn an_inherited_run_checks_a_cargo_destination_missing_from_its_parent() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;

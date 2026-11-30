@@ -183,7 +183,7 @@ impl LaneJournal {
                 .owner
                 .as_ref()
                 .is_some_and(|owner| &owner.writer != writer)
-            || record.claims.values().any(|claim| claim.parent != payload)
+            || !output_mount_parents(&record, payload)?
         {
             return Err(Errno::STALE.into());
         }
@@ -525,6 +525,23 @@ impl LaneJournal {
         }
         Ok(())
     }
+}
+
+fn output_mount_parents(record: &Record, payload: &Path) -> io::Result<bool> {
+    for claim in record
+        .claims
+        .values()
+        .filter(|claim| claim.parent != payload)
+    {
+        if !matches!(claim.kind, Kind::Mount { .. } | Kind::MountPending { .. }) {
+            return Ok(false);
+        }
+        let root = fast_gate_process::sandbox::ViewRoot::claim()?;
+        if claim.parent != root.path() || claim.parent_identity != RootIdentity::durable(&root)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn check_birth_times(children: &BTreeMap<PathBuf, Child>) -> io::Result<()> {

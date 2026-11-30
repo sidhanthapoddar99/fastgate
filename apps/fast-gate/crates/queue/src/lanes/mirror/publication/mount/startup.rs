@@ -22,6 +22,16 @@ pub struct MountIntent {
 }
 
 impl MountIntent {
+    /// Publish a source view outside all prepare mounts. The stage stays under its own budget.
+    pub fn isolated() -> io::Result<Self> {
+        let root = fast_gate_process::sandbox::ViewRoot::claim()?;
+        let intent = Self::plan(root.path())?;
+        if RootIdentity::durable(&root)? != intent.parent_identity() {
+            return Err(Errno::STALE.into());
+        }
+        Ok(intent)
+    }
+
     pub fn plan(parent: &Path) -> io::Result<Self> {
         let normalized: PathBuf = parent.components().collect();
         if !parent.is_absolute()

@@ -105,6 +105,7 @@ fn one(
         wall: Duration::ZERO,
         log,
         why: Some(why),
+        mount_changed: false,
     };
     let Some(step) = req.config.steps.get(name) else {
         return failed(log, format!("the config has no step `{name}`"));
@@ -126,7 +127,7 @@ fn one(
             .with_unit_evidence(share.hold_unit()),
         Err(d) => return failed(log, d.cause.clone()),
     };
-    let launcher = match super::staging::constrain(launcher, req, None) {
+    let launcher = match super::staging::constrain_prepare(launcher, req, name) {
         Ok(launcher) => launcher,
         Err(diagnostic) => {
             return failed(
@@ -137,6 +138,10 @@ fn one(
     };
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
+    let mount_changed = match launcher.prepare_mount_changed() {
+        Ok(changed) => changed,
+        Err(why) => return failed(log, why),
+    };
     let id = format!("step.{name}");
     let (mut evidence, wall) = match &ended {
         Ok(e) => (whole(&id, e), e.wall),
@@ -166,17 +171,20 @@ fn one(
                 .find(|d| d.code == &code::AUDIT_INCOMPLETE)
                 .map(|d| launcher.redact(&d.cause))
         });
-    let why = if !passed && matches!(req.staging, Some(super::Staging::Produce { .. })) {
+    let why = if mount_changed {
+        Some("the prepare mount tree changed while it was watched".into())
+    } else if !passed && matches!(req.staging, Some(super::Staging::Produce { .. })) {
         prepare_failure(name, ended.as_ref().ok(), detail)
     } else {
         detail
     };
     StepReport {
         name: name.to_owned(),
-        passed,
+        passed: passed && !mount_changed,
         wall,
         log,
         why,
+        mount_changed,
     }
 }
 

@@ -1,6 +1,6 @@
 //! Each supported syscall either records what it can read or supplies proof it is housekeeping.
 
-use super::{Access, Parsed, fields};
+use super::{Access, Parsed, Sharing, fields};
 use crate::{InputKind as Kind, Presence, Unkeyable};
 use std::path::PathBuf;
 
@@ -96,7 +96,7 @@ pub(super) fn record(
     }
 }
 
-struct Call<'a> {
+pub(super) struct Call<'a> {
     pid: u32,
     args: &'a [&'a str],
     result: &'a str,
@@ -294,6 +294,40 @@ impl Call<'_> {
         Some(())
     }
 
+    pub(super) fn write_context(
+        trace: &mut Parsed,
+        pid: u32,
+        name: &str,
+        args: &[&str],
+        result: &str,
+        sharing: Sharing,
+    ) -> Option<()> {
+        let call = Call { pid, args, result };
+        match name {
+            "clone" | "clone3" | "fork" | "vfork" => call.spawn(trace),
+            "chdir" | "fchdir" if call.success() => {
+                let arg = call.arg(0)?;
+                let path = if name == "fchdir" {
+                    if sharing.files {
+                        return None;
+                    }
+                    Some(fd_path(arg)?)
+                } else {
+                    let path = PathBuf::from(fields::quoted(arg)?);
+                    if path.is_absolute() {
+                        Some(path)
+                    } else {
+                        trace.write_cwd(pid).map(|cwd| cwd.join(path))
+                    }
+                };
+                trace.change_write_cwd(pid, path, sharing.cwd);
+                Some(())
+            }
+            "chdir" | "fchdir" => Some(()),
+            _ => None,
+        }
+    }
+
     fn chdir(&self, trace: &mut Parsed, dir: Option<usize>, idx: usize) -> Option<()> {
         let path = if dir.is_some() {
             fd_path(self.arg(idx)?)?
@@ -301,7 +335,7 @@ impl Call<'_> {
             self.path(trace, dir, idx)?
         };
         let kind = if self.success() {
-            // A relative argument on another thread could race a shared cwd.
+            // Input evidence cannot bind a relative read to a changed name.
             if trace.live.len() > 1 {
                 trace.incomplete();
             }
@@ -326,20 +360,19 @@ impl Call<'_> {
 
     fn spawn(&self, trace: &mut Parsed) -> Option<()> {
         if self.success() {
-            if self.args.iter().any(|a| a.contains("CLONE_UNTRACED")) {
-                trace.incomplete();
+            let flag = |name| self.args.iter().any(|arg| arg.contains(name));
+            if flag("CLONE_UNTRACED") {
+                return None;
             }
             let child: u32 = self.result.split_whitespace().next()?.parse().ok()?;
-            if !trace.spawned.insert(child) {
-                trace.incomplete();
-            }
-            if !trace.exited.contains(&child) {
-                trace.live.insert(child);
-                // A vfork child can report its exec before strace resumes the parent.
-                if let Some(cwd) = trace.cwd.get(&self.pid).cloned() {
-                    trace.cwd.entry(child).or_insert(cwd);
-                }
-            }
+            trace.birth(
+                self.pid,
+                child,
+                Sharing {
+                    cwd: flag("CLONE_FS"),
+                    files: flag("CLONE_FILES"),
+                },
+            )?;
         }
         Some(())
     }

@@ -240,7 +240,7 @@ fn one_queue_lease_covers_build_and_test() {
 cpu = "2"
 
 [step.build]
-command = ["sh", "lease-proof", "build-lease"]
+command = ["sh", "-ec", 'printf "build-lease:%s\nbuild-lease:%s\n" "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS"']
 
 [target.t]
 runner = "command"
@@ -271,20 +271,26 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let receipt: Value = serde_json::from_slice(&out.stdout).expect("report");
-    let built = std::fs::read_to_string(s.dir.path().join("build-lease")).expect("build");
+    let build_log = receipt["steps"][0]["log"].as_str().expect("build log");
+    let build_log = std::fs::read_to_string(build_log).expect("build log contents");
     let tested = std::fs::read_to_string(s.dir.path().join("test-lease")).expect("test");
-    assert_eq!(built, tested);
     let peer = std::fs::read_to_string(s.dir.path().join("peer-lease")).expect("peer");
-    assert_eq!(built, peer);
-    let fields: Vec<_> = built.lines().collect();
+    assert_eq!(tested, peer);
+    let fields: Vec<_> = build_log
+        .lines()
+        .filter_map(|line| line.strip_prefix("build-lease:"))
+        .collect();
+    let tested: Vec<_> = tested.lines().collect();
+    assert_eq!(tested.len(), 3, "{tested:?}");
+    assert_eq!(fields, tested[..2], "{build_log}");
     assert_eq!(fields[0], receipt["run_id"]);
-    assert_eq!(fields[1], "2", "{built}");
+    assert_eq!(fields[1], "2", "{build_log}");
     let store = crate::common::interrupt::active_store(&root);
     let path = store
         .root()
         .join("leases")
         .join(format!("{}.json", fields[0]));
-    assert_eq!(std::path::Path::new(fields[2]), path);
+    assert_eq!(std::path::Path::new(tested[2]), path);
     assert!(matches!(
         store.lease_liveness(&path),
         fast_gate_queue::store::Liveness::Dead | fast_gate_queue::store::Liveness::Gone
@@ -296,7 +302,7 @@ fn serial_commands_see_their_own_width_when_they_share_a_wider_lease() {
     let s = command_width_sample();
     let config = r#"
 [step.build]
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > build-width"]
+command = ["sh", "-ec", 'printf "build-width:%s\n" "$FASTGATE_LEASE_THREADS"']
 
 [target.small]
 runner = "command"
@@ -313,11 +319,13 @@ needs = ["build"]
     std::fs::write(s.dir.path().join("fast-gate.toml"), config).unwrap();
     let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 0, "{doc}");
-    for (file, expected) in [
-        ("build-width", "3\n"),
-        ("small-width", "1\n"),
-        ("wide-width", "3\n"),
-    ] {
+    let build_log = doc["steps"][0]["log"].as_str().expect("build log");
+    let build_log = std::fs::read_to_string(build_log).expect("build log contents");
+    assert!(
+        build_log.lines().any(|line| line == "build-width:3"),
+        "{build_log}"
+    );
+    for (file, expected) in [("small-width", "1\n"), ("wide-width", "3\n")] {
         assert_eq!(
             std::fs::read_to_string(s.dir.path().join(file)).unwrap(),
             expected
@@ -957,17 +965,17 @@ fn selecting_two_consumers_does_not_repeat_their_shared_prepare() {
         s.dir.path().join("fast-gate.toml"),
         r#"
 [step.seed]
-command = ["sh", "-c", 'printf good > seed']
+command = ["sh", "-c", 'printf good > "$FASTGATE_RUN_DIR/seed"']
 
 [target.first]
 runner = "command"
 needs = ["seed"]
-command = ["sh", "-c", 'printf broken > seed']
+command = ["sh", "-c", 'printf broken > "$FASTGATE_RUN_DIR/seed"']
 
 [target.second]
 runner = "command"
 needs = ["seed"]
-command = ["sh", "-c", 'test "$(cat seed)" = good']
+command = ["sh", "-c", 'test "$(cat "$FASTGATE_RUN_DIR/seed")" = good']
 "#,
     )
     .unwrap();

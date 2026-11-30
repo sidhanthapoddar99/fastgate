@@ -89,6 +89,11 @@ impl Reserved {
         Ok(self.lease.register_scratch(path)?)
     }
 
+    pub(super) fn prepare_cache_leased(&self, root: &Path) -> bool {
+        fast_gate_run::session::prepare_cache_key(root)
+            .is_ok_and(|key| self.lease.holds_exclusive_lock(&key))
+    }
+
     pub(super) fn close_after_case_failure(
         &self,
         invocation: &fast_gate_queue::model::Registration,
@@ -182,15 +187,51 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
+    let mut retry = None;
     if work.prepare_audit || (ctx.path.as_slice() == ["run"] && !work.picked.targets.is_empty()) {
         match jobs::select(home, &work) {
-            Ok(selection) => return jobs::dispatch(ctx, home, queue, warnings, &work, selection),
-            Err(why) if work.prepare_audit => return Err(fault(why)),
-            Err(why) => warnings.push(Diagnostic::warning(
+            Ok(selection) => match jobs::dispatch(
+                ctx,
+                home,
+                queue,
+                std::mem::take(&mut warnings),
+                &work,
+                selection,
+            )? {
+                jobs::Dispatch::Finished(outcome) => return Ok(*outcome),
+                jobs::Dispatch::RetryPrepare(reasons) => {
+                    retry = Some(RunId::generate());
+                    warnings = reasons;
+                }
+            },
+            Err(jobs::Refusal::Serial(why) | jobs::Refusal::Local(why)) if work.prepare_audit => {
+                return Err(fault(why));
+            }
+            Err(jobs::Refusal::Local(why)) => {
+                warnings.push(Diagnostic::warning(
+                    &fast_gate_diag::codes::run::SERIAL_PARTS,
+                    format!("{why}. Each leaf will prepare separately"),
+                ));
+                retry = Some(RunId::new(work.run_id)?);
+            }
+            Err(jobs::Refusal::Serial(why)) => warnings.push(Diagnostic::warning(
                 &fast_gate_diag::codes::run::SERIAL_PARTS,
                 why,
             )),
         }
+    }
+    if let Some(run) = retry {
+        let work = Work {
+            run_id: run.as_str(),
+            ..work
+        };
+        let selection = jobs::local_prepares(&work)?;
+        return match jobs::dispatch(ctx, home, queue, warnings, &work, selection)? {
+            jobs::Dispatch::Finished(outcome) => Ok(*outcome),
+            jobs::Dispatch::RetryPrepare(_) => {
+                Err(fault("local prepares cannot request shared preparation"))
+            }
+        };
     }
     serial(ctx, home, queue, warnings, &work)
 }
@@ -202,9 +243,15 @@ fn serial(
     mut warnings: Vec<Diagnostic>,
     work: &Work<'_>,
 ) -> Result<Outcome, Failure> {
+    jobs::verify_serial_recipe(work)?;
     let (mut request, _) = request(queue, work, None, None, &mut warnings)?;
+    reserve_prepare_cache(&mut request, work, &work.picked.targets)?;
     serial_width(work, &mut request.ask);
-    warnings.extend(queue.fit_default_memory(&mut request).map_err(queue_fault)?);
+    warnings.extend(
+        queue
+            .fit_default_memory(&mut request)
+            .map_err(queue_fault)?,
+    );
     if queue
         .disk_policy(&request.worktree)?
         .is_some_and(|policy| policy.needs_reclamation())
@@ -214,9 +261,13 @@ fn serial(
     let (run, target) = (request.run.clone(), request.target.clone());
     let timeout = fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let mut lease = queue
-        .admit(request, Wait::Until(StartWait::deadline_after(timeout)?), &mut |verdict| {
-            ctx.admission.observe(&run, &target, verdict);
-        })
+        .admit(
+            request,
+            Wait::Until(StartWait::deadline_after(timeout)?),
+            &mut |verdict| {
+                ctx.admission.observe(&run, &target, verdict);
+            },
+        )
         .map_err(queue_fault)?;
     let output = rustix::fs::memfd_create(c"fast-gate-report", rustix::fs::MemfdFlags::CLOEXEC)
         .map(File::from)
@@ -244,12 +295,46 @@ fn serial(
         warnings,
         work.picked.targets.iter().zip(peaks),
     )?;
-    let waits = finished.0.handoff_wait.into_iter().map(|mut wait| {
-        let redactor = fast_gate_run::session::run_redactor(&work.loaded.config, work.filter);
-        wait.reason = redactor.apply(&wait.reason);
-        (lease.run().clone(), wait)
-    }).collect();
+    let waits = finished
+        .0
+        .handoff_wait
+        .into_iter()
+        .map(|mut wait| {
+            let redactor = fast_gate_run::session::run_redactor(&work.loaded.config, work.filter);
+            wait.reason = redactor.apply(&wait.reason);
+            (lease.run().clone(), wait)
+        })
+        .collect();
     with_handoff_waits(ctx, outcome, waits)
+}
+
+fn reserve_prepare_cache(
+    request: &mut Request,
+    work: &Work<'_>,
+    targets: &[String],
+) -> Result<(), Failure> {
+    let config = &work.loaded.config;
+    let has_cache = targets.iter().any(|target| {
+        config.runs[target]
+            .prepare_output
+            .as_ref()
+            .is_some_and(|output| {
+                !output.producer_private.is_empty() || !output.producer_private_files.is_empty()
+            })
+            && config
+                .graph
+                .leaves(target)
+                .is_some_and(|leaves| leaves.iter().any(|leaf| !leaf.prepares.is_empty()))
+    });
+    if has_cache {
+        let key =
+            fast_gate_run::session::prepare_cache_key(&work.loaded.root).map_err(output_fault)?;
+        request
+            .ask
+            .locks
+            .insert(key, fast_gate_queue::model::LockMode::Exclusive);
+    }
+    Ok(())
 }
 
 fn selected_leaves<'a>(
@@ -560,7 +645,8 @@ fn with_handoff_waits(
     }
     let mut printed = emit::result(ctx.json, &ctx.path[0], Ok(outcome));
     if ctx.json {
-        let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(output_fault)?;
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&printed.stdout).map_err(output_fault)?;
         doc["handoff_waits"] = serde_json::to_value(&waits).map_err(output_fault)?;
         printed.stdout = emit::bounded_json(&doc, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
     } else {

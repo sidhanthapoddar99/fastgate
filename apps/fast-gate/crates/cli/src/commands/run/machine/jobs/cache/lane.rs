@@ -78,7 +78,7 @@ impl Lane {
             .prepare(&generation, &snapshot)
             .map_err(|_| unbound())?;
         ready(deadline)?;
-        let mount = MountIntent::plan(&parent).map_err(|_| unbound())?;
+        let mount = MountIntent::isolated().map_err(|_| unbound())?;
         pins.expect_source(
             &generation,
             registration,

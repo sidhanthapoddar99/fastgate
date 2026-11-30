@@ -1,4 +1,4 @@
-//! The existing first-use order and selected readers of one shared staging directory.
+//! An exact, ordered prepare recipe and the readers of its output generation.
 
 mod capture;
 pub(super) mod proof;
@@ -8,7 +8,7 @@ use super::{Draft, Driver, Failure, Leaf, Work, fault, output_fault};
 use crate::frame::emit::{JOB_REPORT_LIMIT, JobPacket};
 use crate::frame::worker::StagingJob;
 use fast_gate_config::PrepareOutput;
-use fast_gate_config::{Config, JobId, RunKind};
+use fast_gate_config::{Config, JobId};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::history::MeasuredRun;
 use fast_gate_queue::jobs::lifecycle::Verdict;
@@ -45,7 +45,7 @@ pub(super) fn plan_digest(work: &Work<'_>, parent: &str, selected: &[String]) ->
     super::digest(
         work,
         &(
-            1u8,
+            2u8,
             &output.root,
             output.bytes,
             &output.producer_private,
@@ -61,107 +61,67 @@ pub(super) struct Plan {
     pub(super) readers: BTreeSet<JobId>,
 }
 
-impl Plan {
-    pub(super) fn select<H: Eq>(work: &Work<'_>, graph: &Graph<H>) -> Option<Self> {
-        Self::from_selection(&work.loaded.config, &work.picked.targets, graph.nodes())
-    }
-
-    fn from_selection<'a>(
-        config: &Config,
-        targets: &[String],
-        nodes: impl Iterator<Item = &'a JobId>,
-    ) -> Option<Self> {
-        let selected: BTreeSet<_> = nodes
-            .filter(|id| !matches!(id, JobId::Step(_) | JobId::Prepare))
-            .collect();
-        let mut plan = Self {
-            steps: Vec::new(),
-            readers: BTreeSet::new(),
-        };
-        let mut seen = BTreeSet::new();
-        for parent in targets {
-            let run = &config.runs[parent];
-            match &run.kind {
-                RunKind::Parts(parts) => {
-                    for name in parts {
-                        let id = JobId::Part {
-                            parent: parent.clone(),
-                            name: name.clone(),
-                        };
-                        if selected.contains(&id) {
-                            let needs = run.needs.iter().chain(&config.runs[name].needs);
-                            insert(&mut plan, &mut seen, id, needs);
-                        }
-                    }
-                }
-                _ => {
-                    let id = JobId::Target(parent.clone());
-                    if selected.contains(&id) {
-                        insert(&mut plan, &mut seen, id, run.needs.iter());
-                    }
-                }
-            }
-        }
-        (!plan.steps.is_empty()).then_some(plan)
-    }
-}
-
-fn insert<'a>(
-    plan: &mut Plan,
-    seen: &mut BTreeSet<&'a str>,
-    id: JobId,
-    needs: impl Iterator<Item = &'a String>,
-) {
-    let mut first = needs.peekable();
-    if first.peek().is_some() {
-        plan.readers.insert(id);
-    }
-    plan.steps
-        .extend(first.filter(|step| seen.insert(step)).cloned());
-}
-
 pub(super) struct Candidate<'a> {
     pub target: &'a str,
     pub plan: Plan,
     pub output: &'a PrepareOutput,
 }
 
+fn selected_leaves<'a, H: Eq>(
+    config: &'a Config,
+    graph: &'a Graph<H>,
+) -> impl Iterator<Item = (&'a str, &'a fast_gate_config::build::graph::Leaf)> {
+    graph.nodes().filter_map(|id| {
+        let parent = match id {
+            JobId::Target(parent) | JobId::Part { parent, .. } => parent,
+            JobId::Step(_) | JobId::Prepare(_) => return None,
+        };
+        let leaf = config
+            .graph
+            .leaves(parent)
+            .and_then(|leaves| leaves.iter().find(|leaf| leaf.id == *id))
+            .expect("a selected leaf");
+        (!leaf.prepares.is_empty()).then_some((parent.as_str(), leaf))
+    })
+}
+
 impl<'a> Candidate<'a> {
-    pub fn new(config: &'a Config, plan: Plan) -> Result<Self, String> {
-        let mut contract = None;
-        for reader in &plan.readers {
-            let name = match reader {
-                JobId::Target(name) | JobId::Part { parent: name, .. } => name,
-                _ => unreachable!("only test leaves read a prepare output"),
-            };
-            let (target, run) = config.runs.get_key_value(name).expect("a selected target");
+    pub fn select<H: Eq>(config: &'a Config, graph: &Graph<H>) -> Result<Vec<Self>, String> {
+        let mut candidates: Vec<Self> = Vec::new();
+        for (parent, leaf) in selected_leaves(config, graph) {
+            let id = &leaf.id;
+            let (target, run) = config
+                .runs
+                .get_key_value(parent)
+                .expect("a selected target");
             let output = run.prepare_output.as_ref().ok_or_else(|| {
                 format!(
                     "serial execution preserves the shared preparation for {}; target `{target}` has no prepare-output contract",
-                    plan.steps.join(", ")
+                    leaf.prepares.join(", ")
                 )
             })?;
-            if let Some((first, expected)) = contract {
-                if output != expected {
-                    return Err(format!(
-                        "serial execution preserves the different prepare-output contracts for `{first}` and `{target}`"
-                    ));
-                }
+            if let Some(candidate) = candidates.iter_mut().find(|candidate| {
+                candidate.output == output && candidate.plan.steps == leaf.prepares
+            }) {
+                candidate.plan.readers.insert(id.clone());
             } else {
-                contract = Some((target.as_str(), output));
+                candidates.push(Self {
+                    target,
+                    plan: Plan {
+                        steps: leaf.prepares.clone(),
+                        readers: [id.clone()].into(),
+                    },
+                    output,
+                });
             }
         }
-        let (target, output) = contract.expect("preparation has a selected reader");
-        Ok(Self {
-            target,
-            plan,
-            output,
-        })
+        Ok(candidates)
     }
 }
 
 pub(super) struct Group {
     pub target: String,
+    pub id: JobId,
     generation: GenerationId,
     plan: Plan,
     readers: BTreeSet<RunId>,
@@ -182,7 +142,11 @@ fn part_capacity(
         &fast_gate_diag::codes::run::SERIAL_PARTS,
         format!(
             "using the per-part route: {why}. Shared staging needs {} for the producer, {} for the reader and {} for the provider. The stable budget is {} and {} threads. A single lease needs {} for the serial parts",
-            bytes(producer), bytes(reader), bytes(provider), bytes(stable.1), stable.0,
+            bytes(producer),
+            bytes(reader),
+            bytes(provider),
+            bytes(stable.1),
+            stable.0,
             bytes(producer.max(reader))
         ),
     )
@@ -212,9 +176,24 @@ pub(super) struct Published {
     pub steps: Vec<Value>,
 }
 
+pub(super) enum Publication {
+    Verified(Box<Published>),
+    MountChanged(PathBuf),
+}
+
+enum VerifySteps {
+    Complete(Vec<Value>, SystemTime),
+    MountChanged(PathBuf),
+}
+
 impl Group {
+    pub fn awaits_publication(&self) -> bool {
+        matches!(self.phase, Phase::Waiting)
+    }
+
     pub fn new(
         invocation: &Registration,
+        id: JobId,
         candidate: Candidate<'_>,
         mode: PrepareMode,
         ids: &BTreeMap<JobId, RunId>,
@@ -226,7 +205,8 @@ impl Group {
         } = candidate;
         Self {
             target: target.into(),
-            generation: GenerationId::planned(invocation.clone(), ids[&JobId::Prepare].clone()),
+            generation: GenerationId::planned(invocation.clone(), ids[&id].clone()),
+            id,
             readers: plan.readers.iter().map(|id| ids[id].clone()).collect(),
             plan,
             output: output.clone(),
@@ -235,8 +215,12 @@ impl Group {
         }
     }
 
+    pub fn owns(&self, id: &JobId) -> bool {
+        self.id == *id || self.plan.readers.contains(id)
+    }
+
     pub fn assignment(&self, id: &JobId) -> Option<Box<StagingJob>> {
-        let assignment = if *id == JobId::Prepare {
+        let assignment = if *id == self.id {
             StagingJob::Produce {
                 generation: self.generation.clone(),
                 steps: self.plan.steps.clone(),
@@ -248,7 +232,7 @@ impl Group {
         } else if self.plan.readers.contains(id) {
             StagingJob::Read {
                 generation: self.generation.clone(),
-                completed: self.plan.steps.iter().cloned().collect(),
+                completed: self.plan.steps.clone(),
             }
         } else {
             return None;
@@ -261,7 +245,7 @@ impl Group {
         driver: &Driver<'_, '_>,
         drafts: &BTreeMap<JobId, (Request, Draft)>,
     ) -> Result<Funding, Failure> {
-        let (request, producer) = &drafts[&JobId::Prepare];
+        let (request, producer) = &drafts[&self.id];
         let cap = self.output.bytes;
         let (bytes, provider_ram) = match self.mode {
             PrepareMode::Run => producer.history.as_ref(),
@@ -272,7 +256,13 @@ impl Group {
         let readers = || self.plan.readers.iter().map(|id| &drafts[id].0.ask);
         let fallback = |why: &str| {
             let reader = readers().map(|ask| ask.memory).max().unwrap_or_default();
-            Funding::PerPart(part_capacity(request.ask.memory, reader, provider_ram, (threads, memory), why))
+            Funding::PerPart(part_capacity(
+                request.ask.memory,
+                reader,
+                provider_ram,
+                (threads, memory),
+                why,
+            ))
         };
         let reader = match ReaderRoom::for_asks(readers()) {
             Ok(reader) => reader,
@@ -299,7 +289,11 @@ impl Group {
         }
     }
 
-    pub fn declare(&self, driver: &Driver<'_, '_>, manifest: OutputManifest) -> Result<(), Failure> {
+    pub fn declare(
+        &self,
+        driver: &Driver<'_, '_>,
+        manifest: OutputManifest,
+    ) -> Result<(), Failure> {
         let id = driver.ledger.declare_output(driver.invocation, manifest)?;
         if id != self.generation {
             return Err(fault("the queue declared a different output generation"));
@@ -309,7 +303,7 @@ impl Group {
 
     pub fn uses(&self, id: &JobId) -> JobOutputs<'_> {
         JobOutputs {
-            produces: (*id == JobId::Prepare).then_some(&self.generation),
+            produces: (*id == self.id).then_some(&self.generation),
             reads: if self.plan.readers.contains(id) {
                 std::slice::from_ref(&self.generation)
             } else {
@@ -319,7 +313,7 @@ impl Group {
     }
 
     pub fn writer(&self, id: &JobId) -> Option<WriterPlan> {
-        (*id == JobId::Prepare).then(|| WriterPlan {
+        (*id == self.id).then(|| WriterPlan {
             generation: self.generation.clone(),
             steps: self.plan.steps.clone(),
             readers: self.readers.clone(),
@@ -397,10 +391,16 @@ impl WriterPlan {
         output: OutputWriter,
         registration: &Registration,
         driver: &Driver<'_, '_>,
-    ) -> Result<Published, Failure> {
+    ) -> Result<Publication, Failure> {
         let audit = super::audit_command(driver.work);
         let (steps, started) = match self.steps(&leaf, Some(&audit)) {
-            Ok(steps) => steps,
+            Ok(VerifySteps::Complete(steps, started)) => (steps, started),
+            Ok(VerifySteps::MountChanged(log)) => {
+                leaf.retired.finish(Verdict::Unjudged(
+                    "the prepare mount tree changed while it was watched".into(),
+                ))?;
+                return Ok(Publication::MountChanged(log));
+            }
             Err(failure) => {
                 leaf.retired.finish(Verdict::Unjudged(
                     "the prepare worker did not prove a pass".into(),
@@ -433,24 +433,42 @@ impl WriterPlan {
         if let (Some(history), Some(measured)) = (leaf.history, measured) {
             let _ = history.record_pass(measured, Some(output));
         }
-        Ok(Published {
+        Ok(Publication::Verified(Box::new(Published {
             provider: Box::new(provider),
             steps,
-        })
+        })))
     }
 
-    pub(super) fn audit(&self, leaf: Leaf) -> Result<Vec<Value>, Failure> {
-        let checked = self.steps(&leaf, None).map(|(steps, _)| steps);
+    pub(super) fn audit(&self, leaf: Leaf, output: &OutputWriter) -> Result<Vec<Value>, Failure> {
+        let checked = self.steps(&leaf, None).and_then(|proof| match proof {
+            VerifySteps::Complete(steps, started) => {
+                let backing = leaf.retired.output_provider_root(output)?;
+                capture::Capture::generated(
+                    output.path(),
+                    &self.root,
+                    backing.snapshot_limit(),
+                    started,
+                )
+                .map_err(|why| fault(format!("the audited output could not be captured: {why}")))?;
+                Ok(steps)
+            }
+            VerifySteps::MountChanged(log) => Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "the prepare mount tree changed while it was watched",
+            )
+            .note(format!("See the step log at {}", log.display()))
+            .into()),
+        });
         let reported = if checked.is_ok() {
             Verdict::Pass
         } else {
-            Verdict::Unjudged("the prepare audit did not verify all writes".into())
+            Verdict::Unjudged("the prepare audit did not verify the mount boundary".into())
         };
         leaf.retired.finish(reported)?;
         checked
     }
 
-    fn steps(&self, leaf: &Leaf, audit: Option<&str>) -> Result<(Vec<Value>, SystemTime), Failure> {
+    fn steps(&self, leaf: &Leaf, audit: Option<&str>) -> Result<VerifySteps, Failure> {
         let finish = leaf.retired.finished();
         let worker = match &finish.ended {
             Ended::Exited(status) => format!("the prepare worker ended with {status}"),
@@ -512,6 +530,16 @@ impl WriterPlan {
             .as_array()
             .cloned()
             .ok_or_else(|| fault(format!("{worker}. The prepare step report is missing.")))?;
+        if matches!(finish.ended, Ended::Exited(status) if status.code() == Some(3))
+            && doc["exit_code"] == 3
+            && let Some(log) = steps.last().and_then(|row| {
+                (row["passed"] == false && row["mount_changed"] == true)
+                    .then(|| row["log"].as_str())
+                    .flatten()
+            })
+        {
+            return Ok(VerifySteps::MountChanged(log.into()));
+        }
         if !matches!(finish.ended, Ended::Exited(status) if status.success())
             || doc["ok"] != true
             || doc["exit_code"] != 0
@@ -545,7 +573,7 @@ impl WriterPlan {
         }
         let started =
             serde_json::from_value(doc["producer_started"].clone()).map_err(output_fault)?;
-        Ok((steps, started))
+        Ok(VerifySteps::Complete(steps, started))
     }
 }
 
@@ -566,6 +594,7 @@ mod tests {
 runner = 'parts'
 parts = ['second', 'first']
 needs = ['shared']
+prepare-output = { root = 'generated', bytes = 4194304 }
 [target.first]
 runner = 'command'
 selection = 'opt-in'
@@ -591,13 +620,18 @@ command = ['true']
                 .config;
         let targets = ["bundle".to_owned()];
         let whole = Graph::<()>::select(&config.graph, &targets, None, true).unwrap();
-        let plan = Plan::from_selection(&config, &targets, whole.nodes()).unwrap();
-        assert_eq!(plan.steps, ["shared", "b", "a"]);
-        assert_eq!(plan.readers.len(), 2);
+        let candidates = Candidate::select(&config, &whole).unwrap();
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].plan.steps, ["shared", "b"]);
+        assert_eq!(candidates[1].plan.steps, ["shared", "a"]);
+        assert_eq!(candidates[0].plan.readers.len(), 1);
+        assert_eq!(candidates[1].plan.readers.len(), 1);
 
         let filter = Filter::Case(CaseId("first::first".into()));
         let one = Graph::<()>::select(&config.graph, &targets, Some(&filter), true).unwrap();
-        let plan = Plan::from_selection(&config, &targets, one.nodes()).unwrap();
+        let mut candidates = Candidate::select(&config, &one).unwrap();
+        assert_eq!(candidates.len(), 1);
+        let plan = candidates.remove(0).plan;
         assert_eq!(plan.steps, ["shared", "a"]);
         assert_eq!(
             plan.readers.into_iter().collect::<Vec<_>>(),

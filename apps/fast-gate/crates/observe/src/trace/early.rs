@@ -1,0 +1,36 @@
+//! A child can run before its parent's clone or vfork return prints its PID.
+
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(super) struct Events {
+    held: BTreeMap<u32, Vec<(usize, String)>>,
+    ready: BTreeMap<usize, (u32, String)>,
+}
+
+impl Events {
+    pub(super) fn hold(&mut self, pid: u32, position: usize, event: &str) {
+        self.held
+            .entry(pid)
+            .or_default()
+            .push((position, event.to_owned()));
+    }
+
+    pub(super) fn claim(&mut self, pid: u32) {
+        if let Some(events) = self.held.remove(&pid) {
+            self.ready.extend(
+                events
+                    .into_iter()
+                    .map(|(position, event)| (position, (pid, event))),
+            );
+        }
+    }
+
+    pub(super) fn next(&mut self) -> Option<(u32, String)> {
+        self.ready.pop_first().map(|(_, event)| event)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.held.is_empty() && self.ready.is_empty()
+    }
+}

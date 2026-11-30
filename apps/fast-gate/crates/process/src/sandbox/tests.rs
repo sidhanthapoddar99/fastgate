@@ -6,11 +6,13 @@ use std::{
     net::TcpListener,
     os::{
         fd::AsFd,
-        unix::net::{UnixListener, UnixStream},
+        unix::net::{UnixDatagram, UnixListener, UnixStream},
     },
     path::Path,
     process::Command,
 };
+
+mod propagated;
 
 const FIXTURE: &str = "FAST_GATE_SANDBOX_KERNEL_TEST";
 
@@ -88,4 +90,91 @@ fn check_restrictions(root: &Path) {
 fn denied<T: std::fmt::Debug>(result: io::Result<T>) {
     let error = result.expect_err("an outside operation unexpectedly succeeded");
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+}
+
+#[test]
+fn only_the_assigned_pathname_socket_and_write_grants_are_usable() {
+    const CASE: &str = "FAST_GATE_WRITE_BOUNDARY_KERNEL_TEST";
+    if let Some(root) = std::env::var_os(CASE) {
+        let root = Path::new(&root);
+        let scratch = PathFd::new(root.join("scratch")).unwrap();
+        let broker = PathFd::new(root.join("broker")).unwrap();
+        let grants = [
+            Grant {
+                fd: scratch.as_fd(),
+                access: AccessMode::Scratch,
+            },
+            Grant {
+                fd: broker.as_fd(),
+                access: AccessMode::QuerySocket,
+            },
+        ];
+        if !super::pathname_socket_rules() {
+            assert_eq!(
+                super::enforce_writes(&grants, true).unwrap_err().kind(),
+                io::ErrorKind::Unsupported,
+            );
+            return;
+        }
+        super::enforce_writes(&grants, true).unwrap();
+        UnixStream::connect(root.join("broker")).expect("exact broker access");
+        denied(UnixStream::connect(root.join("other")));
+        denied(
+            UnixDatagram::unbound()
+                .unwrap()
+                .send_to(b"outside", root.join("datagram")),
+        );
+        denied(fs::write(root.join("host-file"), b"overwritten"));
+        denied(
+            fs::OpenOptions::new()
+                .write(true)
+                .open(root.join("host-fifo")),
+        );
+        for device in ["/dev/random", "/dev/urandom"] {
+            fs::File::open(device).expect("random device read open");
+            denied(fs::OpenOptions::new().write(true).open(device));
+        }
+        fs::write(root.join("scratch/output"), b"inside").unwrap();
+        return;
+    }
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    fs::create_dir(root.join("scratch")).unwrap();
+    fs::write(root.join("host-file"), b"outside").unwrap();
+    let _broker = UnixListener::bind(root.join("broker")).unwrap();
+    let _other = UnixListener::bind(root.join("other")).unwrap();
+    let datagram = UnixDatagram::bind(root.join("datagram")).unwrap();
+    datagram.set_nonblocking(true).unwrap();
+    let fifo = root.join("host-fifo");
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &fifo,
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        0,
+    )
+    .unwrap();
+    let _fifo = rustix::fs::open(
+        fifo,
+        rustix::fs::OFlags::RDWR | rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .unwrap();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "sandbox::tests::only_the_assigned_pathname_socket_and_write_grants_are_usable",
+            "--nocapture",
+        ])
+        .env(CASE, root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read(root.join("host-file")).unwrap(), b"outside");
+    let delivery = datagram.recv(&mut [0; 16]).unwrap_err();
+    assert_eq!(delivery.kind(), io::ErrorKind::WouldBlock);
+    if super::pathname_socket_rules() {
+        assert_eq!(fs::read(root.join("scratch/output")).unwrap(), b"inside");
+    }
 }

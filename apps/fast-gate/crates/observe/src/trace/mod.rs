@@ -1,6 +1,7 @@
 //! Bounded decoding of strace's merged PID stream. A missing or ambiguous line poisons the trace.
 
 mod calls;
+mod early;
 mod fields;
 mod launch;
 mod writes;
@@ -14,7 +15,7 @@ use std::{
 };
 
 const LINE_LIMIT: usize = 64 * 1024;
-const TRACE_LIMIT: usize = 128 * 1024 * 1024;
+pub(crate) const TRACE_LIMIT: usize = 128 * 1024 * 1024;
 const PATH_LIMIT: usize = 100_000;
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -31,18 +32,55 @@ pub(crate) struct Parsed {
     pub faults: BTreeSet<Unkeyable>,
     pub affinity: Option<Vec<u32>>,
     pub writes: Option<WriteEvidence>,
+    pub read_only_denials: usize,
     primary: Option<u32>,
     live: BTreeSet<u32>,
     exited: BTreeSet<u32>,
     spawned: BTreeSet<u32>,
-    pending: BTreeMap<u32, String>,
+    pending: BTreeMap<u32, Pending>,
+    early: early::Events,
     cwd: BTreeMap<u32, PathBuf>,
+    shared_cwd: PeerGroups,
+    shared_files: PeerGroups,
     primary_exit: Option<Option<i32>>,
     scratch: Option<PathBuf>,
     generated: BTreeSet<PathBuf>,
     pipes: BTreeSet<u64>,
     boundary: Option<(PathBuf, PathBuf)>,
     protected: bool,
+}
+
+struct Pending {
+    head: String,
+    sharing: Sharing,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Sharing {
+    cwd: bool,
+    files: bool,
+}
+
+#[derive(Default)]
+struct PeerGroups(BTreeMap<u32, u32>);
+
+impl PeerGroups {
+    fn join(&mut self, parent: u32, child: u32) {
+        let group = *self.0.entry(parent).or_insert(parent);
+        self.0.insert(child, group);
+    }
+
+    fn peers(&self, pid: u32) -> impl Iterator<Item = u32> + '_ {
+        self.0.get(&pid).into_iter().flat_map(move |group| {
+            self.0.iter().filter_map(move |(&member, owner)| {
+                (member != pid && owner == group).then_some(member)
+            })
+        })
+    }
+
+    fn retire(&mut self, pid: u32) {
+        self.0.remove(&pid);
+    }
 }
 
 impl Parsed {
@@ -76,10 +114,34 @@ impl Parsed {
         self.faults.insert(Unkeyable::IncompleteTrace);
     }
 
-    fn line(&mut self, line: &str, root: &Path) -> Option<()> {
+    fn line(&mut self, line: &str, position: usize, root: &Path) -> Option<()> {
+        if self.writes.is_some()
+            && line
+                .rsplit_once(" = ")
+                .is_some_and(|(_, result)| result.starts_with("-1 EROFS "))
+        {
+            self.read_only_denials += 1;
+        }
         let (pid, text) = line.split_once(' ')?;
         let pid: u32 = pid.parse().ok()?;
         let text = text.trim_start();
+        if self.writes.is_some() && self.primary.is_some() && !self.known_pid(pid) {
+            self.early.hold(pid, position, text);
+            return Some(());
+        }
+        self.event(pid, text, root)?;
+        while let Some((pid, text)) = self.early.next() {
+            if self.event(pid, &text, root).is_none() {
+                self.incomplete();
+            }
+        }
+        Some(())
+    }
+
+    fn event(&mut self, pid: u32, text: &str, root: &Path) -> Option<()> {
+        if self.exited.contains(&pid) {
+            return None;
+        }
         if text.starts_with("+++ ") {
             return self.exit(pid, text);
         }
@@ -109,6 +171,8 @@ impl Parsed {
         self.live.remove(&pid);
         self.exited.insert(pid);
         self.cwd.remove(&pid);
+        self.shared_cwd.retire(pid);
+        self.shared_files.retire(pid);
         if self.pending.remove(&pid).is_some() {
             self.incomplete();
         }
@@ -118,9 +182,66 @@ impl Parsed {
         Some(())
     }
 
+    fn known_pid(&self, pid: u32) -> bool {
+        self.primary == Some(pid) || self.spawned.contains(&pid)
+    }
+
+    fn sharing(&self, pid: u32) -> Sharing {
+        Sharing {
+            cwd: self.shared_cwd.peers(pid).next().is_some(),
+            files: self.shared_files.peers(pid).next().is_some(),
+        }
+    }
+
+    fn change_write_cwd(&mut self, pid: u32, path: Option<PathBuf>, was_shared: bool) {
+        if let Some(path) = path.filter(|_| !was_shared) {
+            self.cwd.insert(pid, path);
+        } else {
+            self.cwd.remove(&pid);
+        }
+    }
+
+    fn birth(&mut self, parent: u32, child: u32, sharing: Sharing) -> Option<()> {
+        if self.known_pid(child) {
+            return None;
+        }
+        self.spawned.insert(child);
+        if !self.exited.contains(&child) {
+            self.live.insert(child);
+        }
+        if self.writes.is_some() && sharing.files {
+            self.shared_files.join(parent, child);
+        }
+        if self.writes.is_some() && sharing.cwd {
+            self.shared_cwd.join(parent, child);
+            // A peer can change cwd between the kernel resolving a relative
+            // name and strace printing it. Losing the last peer doesn't
+            // establish a new base or repair the base copied by a fork.
+            self.cwd.remove(&parent);
+            for member in self.shared_cwd.peers(parent) {
+                self.cwd.remove(&member);
+            }
+        } else if !self.exited.contains(&child)
+            && let Some(path) = self.cwd.get(&parent).cloned()
+        {
+            self.cwd.entry(child).or_insert(path);
+        }
+        self.early.claim(child);
+        Some(())
+    }
+
+    fn write_cwd(&self, pid: u32) -> Option<&Path> {
+        self.cwd.get(&pid).map(PathBuf::as_path)
+    }
+
     fn call(&mut self, pid: u32, text: &str) -> Option<()> {
+        let mut sharing = self.sharing(pid);
         if let Some(head) = text.strip_suffix("<unfinished ...>") {
-            if self.pending.insert(pid, head.to_owned()).is_some() {
+            let pending = Pending {
+                head: head.to_owned(),
+                sharing,
+            };
+            if self.pending.insert(pid, pending).is_some() {
                 return None;
             }
             return Some(());
@@ -129,18 +250,22 @@ impl Parsed {
         let text = if let Some(resume) = text.strip_prefix("<... ") {
             let (name, tail) = resume.split_once(" resumed>")?;
             let head = self.pending.remove(&pid)?;
-            if head.split_once('(')?.0 != name {
+            if head.head.split_once('(')?.0 != name {
                 return None;
             }
-            joined = head + tail;
+            // A peer that exits while this syscall is in flight could still
+            // have changed its cwd or fd table during the kernel lookup.
+            sharing.cwd |= head.sharing.cwd;
+            sharing.files |= head.sharing.files;
+            joined = head.head + tail;
             &joined
         } else {
             text
         };
         let (call, result) = text.rsplit_once(" = ")?;
+        let result = result.trim();
         let (name, args) = call.trim_end().strip_suffix(')')?.split_once('(')?;
         let args = fields::split(args)?;
-        let result = result.trim();
         let entering = self.boundary.is_some();
         if entering && !self.enter_payload(pid, name, &args, result)? {
             return Some(());
@@ -165,7 +290,7 @@ impl Parsed {
             return Some(());
         }
         if self.writes.is_some() {
-            writes::record(self, pid, name, &args, result)?;
+            return writes::record(self, pid, name, &args, result, sharing);
         }
         calls::record(self, pid, name, &args, result)
     }
@@ -221,7 +346,9 @@ pub(crate) fn decode(
         || parsed.boundary.is_some()
         || !parsed.live.is_empty()
         || !parsed.pending.is_empty()
+        || !parsed.early.is_empty()
         || !parsed.spawned.is_subset(&parsed.exited)
+        || (record_writes && parsed.exited.iter().any(|&pid| !parsed.known_pid(pid)))
     {
         parsed.incomplete();
     }
@@ -255,7 +382,7 @@ fn consume(source: &mut impl BufRead, root: &Path, parsed: &mut Parsed) -> io::R
         if newline.is_some() {
             if std::str::from_utf8(&line[..line.len() - 1])
                 .ok()
-                .and_then(|text| parsed.line(text, root))
+                .and_then(|text| parsed.line(text, total, root))
                 .is_none()
             {
                 parsed.incomplete();

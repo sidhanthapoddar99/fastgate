@@ -879,3 +879,7 @@ pub(crate) mod tests;
 pub(crate) fn output_ram_root() -> std::io::Result<std::path::PathBuf> {
     temp::TempRun::root()
 }
+
+pub(crate) fn output_ram_path() -> std::path::PathBuf {
+    temp::TempRun::root_path()
+}

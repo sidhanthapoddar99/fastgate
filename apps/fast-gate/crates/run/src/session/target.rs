@@ -351,10 +351,7 @@ fn launcher(
         None if uses_explicit_environment => launcher.with_explicit_environment(),
         None => launcher,
     };
-    Ok((
-        folder,
-        super::staging::constrain(launcher, req, Some(t.run))?,
-    ))
+    Ok((folder, super::staging::constrain(launcher, req, t.run)?))
 }
 
 fn drive(

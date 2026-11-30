@@ -11,6 +11,7 @@ use fast_gate_run::session::StopReason;
 use fast_gate_timings::{CaseRow, Completion, TargetRow};
 use reports::Absence;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -20,21 +21,23 @@ pub(super) fn render_selection(
     mut batch: Batch,
     mut warnings: Vec<Diagnostic>,
     wall: Duration,
-    producer: Option<&str>,
+    producers: &BTreeMap<JobId, String>,
 ) -> Result<Delivery, Failure> {
     let stop = batch
         .graph
         .stopped()
         .map(|(id, reason)| (id.clone(), reason));
-    if let Some(Settled::Unjudged(failure)) = batch.results.remove(&JobId::Prepare) {
-        warnings.extend(failure.0);
+    for id in producers.keys() {
+        if let Some(Settled::Unjudged(failure)) = batch.results.remove(id) {
+            warnings.extend(failure.0);
+        }
     }
     warnings.extend(crate::runview::cache::retain(dir, driver.work.cache_notes));
     let steps = std::mem::take(&mut batch.steps);
     let publication = match &mut batch.publication {
         Publication::Complete => None,
         Publication::Incomplete { id, failure, .. } => {
-            let (target, part) = label(id, producer)?;
+            let (target, part) = label(id, producers)?;
             for diagnostic in &mut failure.0 {
                 if stop
                     .as_ref()
@@ -75,9 +78,9 @@ pub(super) fn render_selection(
         }
     }
     let stop = stop.as_ref().map(|(id, reason)| {
-        let target = match id {
+        let target: &str = match id {
             JobId::Target(name) | JobId::Part { parent: name, .. } => name,
-            _ => producer.expect("the stopping prepare has a target"),
+            _ => &producers[id],
         };
         (target, *reason)
     });
@@ -91,13 +94,14 @@ pub(super) fn render_selection(
 
 fn label<'a>(
     id: &'a JobId,
-    producer: Option<&'a str>,
+    producers: &'a BTreeMap<JobId, String>,
 ) -> Result<(&'a str, Option<&'a str>), Failure> {
     match id {
         JobId::Target(name) => Ok((name, None)),
         JobId::Part { parent, name } => Ok((parent, Some(name))),
-        JobId::Prepare => producer
-            .map(|target| (target, None))
+        JobId::Prepare(_) => producers
+            .get(id)
+            .map(|target| (target.as_str(), None))
             .ok_or_else(|| fault("the prepare has no owning target")),
         JobId::Step(_) => Err(fault("the report has an ungrouped prepare")),
     }
@@ -142,7 +146,7 @@ fn add_leaf(
 fn missing(result: &Settled, fail_fast: bool) -> Result<Absence<'_>, Failure> {
     Ok(match result {
         Settled::Blocked(need) => Absence::Blocked(match need {
-            JobId::Prepare => "prepare",
+            JobId::Prepare(_) => "prepare",
             JobId::Step(name) | JobId::Target(name) | JobId::Part { name, .. } => name,
         }),
         Settled::Expired(_) => Absence::Expired,
@@ -569,7 +573,7 @@ mod tests {
         let mut batch = Batch {
             graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
             frozen: Default::default(),
-            stage: None,
+            stages: BTreeMap::new(),
             steps: Vec::new(),
             registrations: Default::default(),
             waiting: Default::default(),

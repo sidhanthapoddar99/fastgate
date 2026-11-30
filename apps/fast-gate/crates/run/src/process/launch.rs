@@ -1,12 +1,13 @@
 //! Composes and starts one workload under the launcher, with the recorder inside its guard.
 
 use super::{Ended, Launcher, lock, owned, scope};
+use crate::folder::Folder;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_observe::{Evidence, Recorder, Trace, Unkeyable};
-use fast_gate_process::sandbox::launch::writes::{self, Root};
+use fast_gate_process::sandbox::launch::writes::{self, QueryBinding, QueryRole, Root};
 use std::{
     os::unix::process::CommandExt,
-    path::{Component, Path, PathBuf},
+    path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{Mutex, atomic::Ordering},
     time::Instant,
@@ -14,28 +15,146 @@ use std::{
 
 type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
 
+pub(crate) enum WriteProfile {
+    Prepare {
+        declared: Vec<PathBuf>,
+        producer: Option<QueryBinding>,
+    },
+    Reader(QueryBinding),
+}
+
 pub(super) struct WriteBoundary {
+    profile: WriteProfile,
     roots: Vec<Root>,
     temporary: PathBuf,
-    audit: bool,
+    receipts: Folder,
+    audit: Option<WriteAudit>,
+}
+
+struct WriteAudit {
+    folder: Folder,
+    name: String,
 }
 
 impl Launcher {
     pub(crate) fn with_write_boundary(
         mut self,
+        profile: WriteProfile,
         roots: Vec<Root>,
         temporary: PathBuf,
+        receipts: &Folder,
         audit: bool,
     ) -> Self {
-        if audit {
+        let audit = audit.then(|| {
             lock(&self.charges).require_cgroup();
-        }
+            let path = self.log_path.with_extension("strace");
+            WriteAudit {
+                folder: receipts.clone(),
+                name: path
+                    .file_name()
+                    .expect("the step has a log name")
+                    .to_string_lossy()
+                    .into(),
+            }
+        });
         self.writes = Some(WriteBoundary {
+            profile,
             roots,
             temporary,
+            receipts: receipts.clone(),
             audit,
         });
         self
+    }
+
+    fn mount_receipt_name(&self) -> String {
+        self.log_path
+            .with_extension("mount-changed")
+            .file_name()
+            .expect("the step has a log name")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    pub(crate) fn prepare_mount_changed(&self) -> Result<bool, String> {
+        let Some(boundary) = &self.writes else {
+            return Ok(false);
+        };
+        Ok(boundary
+            .receipts
+            .read(&self.mount_receipt_name())?
+            .is_some())
+    }
+
+    pub(super) fn verify_reader_mounts(&self) {
+        if !self
+            .writes
+            .as_ref()
+            .is_some_and(|boundary| matches!(boundary.profile, WriteProfile::Reader(_)))
+        {
+            return;
+        }
+        let reason = match self.prepare_mount_changed() {
+            Ok(false) => return,
+            Ok(true) => "the reader mount tree changed during execution".to_owned(),
+            Err(why) => format!("could not verify the reader's mount receipt: {why}"),
+        };
+        self.fault(Diagnostic::error(&code::INTERRUPTED, reason));
+    }
+
+    pub(super) fn retire_output_query(&self) {
+        let Some(boundary) = &self.writes else {
+            return;
+        };
+        let role = match &boundary.profile {
+            WriteProfile::Prepare {
+                producer: Some(_), ..
+            } => QueryRole::Producer,
+            WriteProfile::Reader(_) => QueryRole::Reader,
+            WriteProfile::Prepare { producer: None, .. } => return,
+        };
+        if let Err(why) = writes::retire_output_query(
+            boundary.receipts.path(),
+            boundary.receipts.identity(),
+            role,
+        ) {
+            self.fault(Diagnostic::error(&code::INTERRUPTED, why.to_string()));
+        }
+    }
+
+    fn write_prefix(
+        &self,
+        boundary: &WriteBoundary,
+        deadline: Option<Instant>,
+        env: &mut [(String, String)],
+    ) -> std::io::Result<Vec<String>> {
+        let cutoff = deadline
+            .and_then(fast_gate_process::deadline::MonotonicDeadline::from_instant)
+            .ok_or_else(|| std::io::Error::other("the protected job has no startup deadline"))?;
+        let path = boundary.receipts.path().to_owned();
+        let identity = boundary.receipts.identity();
+        let scoped = lock(&self.slice).is_some();
+        match &boundary.profile {
+            WriteProfile::Prepare { declared, producer } => writes::prepare_prefix(
+                &boundary.roots,
+                env,
+                cutoff,
+                (path, identity, self.mount_receipt_name()),
+                declared,
+                producer.as_ref().filter(|_| scoped),
+            ),
+            WriteProfile::Reader(binding) if scoped => writes::reader_prefix(
+                &boundary.roots,
+                env,
+                cutoff,
+                (path, identity, self.mount_receipt_name()),
+                binding,
+                &boundary.temporary,
+            ),
+            WriteProfile::Reader(_) => Err(std::io::Error::other(
+                "the output reader requires a verified cgroup scope",
+            )),
+        }
     }
 
     pub(crate) fn with_explicit_environment(mut self) -> Self {
@@ -62,12 +181,21 @@ impl Launcher {
         env: &[(String, String)],
         deadline: Option<Instant>,
     ) -> fast_gate_diag::Result<Option<Trace>> {
-        if self.writes.as_ref().is_some_and(|boundary| boundary.audit) {
-            return Trace::writes(self.root.clone(), deadline)
-                .map(Some)
-                .map_err(|why| {
-                    Box::new(Diagnostic::error(&code::AUDIT_INCOMPLETE, why.to_string()))
-                });
+        if let Some(audit) = self
+            .writes
+            .as_ref()
+            .and_then(|boundary| boundary.audit.as_ref())
+        {
+            let result = audit.folder.new_file(&audit.name).and_then(|raw| {
+                Trace::writes(self.root.clone(), deadline, raw).map_err(|why| why.to_string())
+            });
+            return Ok(match result {
+                Ok(trace) => Some(trace),
+                Err(why) => {
+                    self.note(&format!("Prepare write tracing unavailable: {why}"));
+                    None
+                }
+            });
         }
         let mut state = lock(&self.recorder);
         let Some(recorder) = state.as_mut() else {
@@ -83,34 +211,36 @@ impl Launcher {
     }
 
     pub(super) fn stop_trace(&self, trace: Option<Trace>, ended: Option<&Ended>) {
-        if let Some(boundary) = self.writes.as_ref().filter(|boundary| boundary.audit) {
-            let why = match (trace, ended) {
-                (Some(trace), Some(ended)) if !ended.killed => {
-                    match trace.finish_writes(ended.exit) {
-                        Ok(writes) => {
-                            if let Some(path) = writes
-                                .paths
-                                .iter()
-                                .find(|path| !within_write_roots(path, &boundary.roots))
-                            {
-                                Some(format!(
-                                    "write outside the declared paths: `{}`",
-                                    self.redact(&path.display().to_string())
-                                ))
-                            } else {
-                                writes.unstable_metadata_path().map(|path| format!(
-                                "could not verify the metadata write through changed path `{}`",
-                                self.redact(&path.display().to_string()),
-                            ))
-                            }
+        if let Some(boundary) = &self.writes
+            && let Some(audit) = &boundary.audit
+        {
+            if let Some(trace) = trace {
+                let diagnostic = trace.finish_write_diagnostics(ended.and_then(|ended| ended.exit));
+                match diagnostic {
+                    Ok(report) if report.complete && report.read_only_denials == 0 => {
+                        if let Err(why) = audit.folder.remove(&audit.name) {
+                            self.note(&format!(
+                                "Could not remove the diagnostic write trace: {why}"
+                            ));
                         }
-                        Err(why) => Some(why.to_string()),
+                    }
+                    result => {
+                        let path = audit.folder.path().join(&audit.name);
+                        self.note(&format!("Raw write trace: {}", path.display()));
+                        match result {
+                            Ok(report) => {
+                                self.note(&format!(
+                                    "Prepare trace recorded {} read-only write denials",
+                                    report.read_only_denials
+                                ));
+                                if !report.complete {
+                                    self.note("The prepare write trace is incomplete");
+                                }
+                            }
+                            Err(why) => self.note(&format!("Prepare write tracing stopped: {why}")),
+                        }
                     }
                 }
-                _ => Some("the prepare write trace did not finish".into()),
-            };
-            if let Some(why) = why {
-                self.fault(Diagnostic::error(&code::AUDIT_INCOMPLETE, why));
             }
             return;
         }
@@ -163,6 +293,7 @@ impl Launcher {
         argv: &[String],
         mut env: Vec<(String, String)>,
         trace: Option<&Trace>,
+        deadline: Option<Instant>,
     ) -> fast_gate_diag::Result<ChildArgs> {
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = self.log_path.with_extension(format!("guard{n}"));
@@ -170,9 +301,10 @@ impl Launcher {
             .writes
             .as_ref()
             .map(|boundary| {
-                writes::prefix(&boundary.roots, &mut env).map_err(|why| {
-                    Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string()))
-                })
+                self.write_prefix(boundary, deadline, &mut env)
+                    .map_err(|why| {
+                        Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string()))
+                    })
             })
             .transpose()?;
         let explicit = self
@@ -293,24 +425,4 @@ fn start_error(program: &str, e: &std::io::Error) -> Box<Diagnostic> {
         &code::CANNOT_START,
         format!("`{program}` could not be started: {e}"),
     ))
-}
-
-fn within_write_roots(path: &Path, roots: &[Root]) -> bool {
-    if path
-        .components()
-        .any(|part| matches!(part, Component::ParentDir))
-        || !roots.iter().any(|root| root.names(path))
-    {
-        return false;
-    }
-    // Check existing ancestors without accepting a symlink, even if the final entry is gone.
-    for level in path.ancestors() {
-        match std::fs::symlink_metadata(level) {
-            Ok(metadata) if metadata.is_symlink() => return false,
-            Ok(_) => {}
-            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return false,
-        }
-    }
-    true
 }

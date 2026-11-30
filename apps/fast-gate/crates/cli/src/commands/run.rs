@@ -398,8 +398,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let cache_notes = cache_args
         .map(|args| cache::notes(args, &picked, &loaded.config.runs))
         .unwrap_or_default();
-    if !target_job.is_some_and(|job| matches!(job.logs, crate::frame::LogDirectory::Invocation(_)))
-    {
+    if !target_job.is_some_and(|job| !matches!(job.logs, crate::frame::LogDirectory::Private)) {
         diags.extend(cache::retain(&run_dir, &cache_notes));
     }
     let shown = Shown {
@@ -541,6 +540,7 @@ fn targets(
         run.machine.close_after_case_failure(&job.invocation)
     };
     let part = run.job.and_then(|job| job.part.as_ref());
+    let prepare_cache = run.home.path(Area::Cache);
     let req = Request {
         root: &run.loaded.root,
         config: &run.loaded.config,
@@ -555,6 +555,8 @@ fn targets(
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
+        prepare_cache: &prepare_cache,
+        prepare_cache_leased: run.machine.prepare_cache_leased(&run.loaded.root),
         build_cache: cache
             .as_ref()
             .map(fast_gate_queue::builds::Cache::directory)
@@ -679,15 +681,17 @@ fn report_directory(
     run_id: &str,
     worker: Option<&crate::frame::TargetJob>,
 ) -> Result<Folder, Failure> {
+    use crate::frame::LogDirectory;
     if let Some(worker) = worker
-        && let crate::frame::LogDirectory::Invocation(identity) = worker.logs
+        && let LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity) = worker.logs
     {
         let (runs, _) = home.project_dir(Area::Runs, project)?;
         let open = || {
             let root = Folder::reopen_claim(&runs.join(worker.invocation.run.as_str()), identity)?;
-            match &worker.part {
-                Some(part) => root.claim_child(&format!("part-{run_id}-{part}")),
-                None => Ok(root),
+            match (worker.logs, &worker.part) {
+                (LogDirectory::GraphJob(_), _) => root.claim_child(&format!("job-{run_id}")),
+                (_, Some(part)) => root.claim_child(&format!("part-{run_id}-{part}")),
+                (_, None) => Ok(root),
             }
         };
         return open().map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into());

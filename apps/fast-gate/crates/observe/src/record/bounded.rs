@@ -9,7 +9,7 @@ use rustix::{
 };
 use std::{
     fs::File,
-    io::{self, BufReader, Read},
+    io::{self, BufReader, Read, Write},
     os::fd::OwnedFd,
     path::PathBuf,
     sync::mpsc::{Receiver, RecvTimeoutError, sync_channel},
@@ -18,7 +18,7 @@ use std::{
 };
 
 pub(super) struct TraceReader {
-    result: Receiver<trace::Parsed>,
+    result: Receiver<io::Result<trace::Parsed>>,
     // Closing this endpoint wakes a reader blocked in poll, including after early launcher failure.
     _cancel: OwnedFd,
 }
@@ -28,23 +28,26 @@ impl TraceReader {
         root: PathBuf,
         scratch: Option<PathBuf>,
         payload: Option<(PathBuf, PathBuf)>,
-        record_writes: bool,
+        raw: Option<File>,
     ) -> io::Result<(OwnedFd, Self)> {
         let (rd, writer) = pipe2(OFlag::O_CLOEXEC)?;
         let (cancelled, cancel) = pipe2(OFlag::O_CLOEXEC)?;
         fcntl_setfl(&rd, OFlags::NONBLOCK)?;
+        let record_writes = raw.is_some();
         let source = Pipe {
             data: File::from(rd),
             cancelled,
+            raw: raw.map(RawTrace::new),
         };
         let result = spawn("fast-gate trace", move || {
-            trace::decode(
-                BufReader::new(source),
-                &root,
-                scratch,
-                payload,
-                record_writes,
-            )
+            let mut source = BufReader::new(source);
+            let parsed = trace::decode(&mut source, &root, scratch, payload, record_writes);
+            if let Some(error) = source.into_inner().raw.and_then(|raw| raw.error) {
+                return Err(io::Error::other(format!(
+                    "raw write trace could not be retained: {error}"
+                )));
+            }
+            Ok(parsed)
         })?;
         Ok((
             writer,
@@ -56,13 +59,14 @@ impl TraceReader {
     }
 
     pub fn finish(self, until: Instant) -> io::Result<trace::Parsed> {
-        wait(&self.result, until)
+        wait(&self.result, until)?
     }
 }
 
 struct Pipe {
     data: File,
     cancelled: OwnedFd,
+    raw: Option<RawTrace>,
 }
 
 impl Read for Pipe {
@@ -86,8 +90,38 @@ impl Read for Pipe {
                         why.kind(),
                         io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                     ) => {}
-                result => return result,
+                Ok(count) => {
+                    if let Some(raw) = &mut self.raw {
+                        raw.record(&buffer[..count]);
+                    }
+                    return Ok(count);
+                }
+                Err(error) => return Err(error),
             }
+        }
+    }
+}
+
+struct RawTrace {
+    file: File,
+    remaining: usize,
+    error: Option<io::Error>,
+}
+
+impl RawTrace {
+    fn new(file: File) -> Self {
+        Self {
+            file,
+            remaining: trace::TRACE_LIMIT,
+            error: None,
+        }
+    }
+
+    fn record(&mut self, bytes: &[u8]) {
+        let count = bytes.len().min(self.remaining);
+        if count != 0 && self.error.is_none() {
+            self.error = self.file.write_all(&bytes[..count]).err();
+            self.remaining -= count;
         }
     }
 }
@@ -109,4 +143,26 @@ pub(super) fn wait<T>(recv: &Receiver<T>, until: Instant) -> io::Result<T> {
             RecvTimeoutError::Timeout => io::ErrorKind::TimedOut.into(),
             RecvTimeoutError::Disconnected => io::Error::other("observation worker stopped"),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_trace_keeps_only_the_bounded_prefix() {
+        let file = File::from(
+            rustix::fs::memfd_create(c"trace", rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
+        );
+        let kept = file.try_clone().unwrap();
+        let mut raw = RawTrace::new(file);
+        raw.remaining = 4;
+        raw.record(b"abcdef");
+        raw.record(b"more");
+        let mut bytes = [0; 4];
+        use std::os::unix::fs::FileExt;
+        assert_eq!(kept.metadata().unwrap().len(), 4);
+        kept.read_exact_at(&mut bytes, 0).unwrap();
+        assert_eq!(&bytes, b"abcd");
+    }
 }

@@ -28,6 +28,7 @@ pub(super) fn mount_noexec(path: &Path, label: &str) -> io::Result<OwnedFd> {
 }
 
 fn mount_with_options(path: &Path, label: &str, extra: &str) -> io::Result<OwnedFd> {
+    check_parent(path)?;
     let (receive, send) = UnixStream::pair()?;
     receive.set_read_timeout(Some(DEADLINE))?;
     let mut child = reaper::spawn(
@@ -47,8 +48,14 @@ fn mount_with_options(path: &Path, label: &str, extra: &str) -> io::Result<Owned
 }
 
 pub(super) fn unmount(path: &Path) -> io::Result<()> {
+    check_parent(path)?;
     let mut child = reaper::spawn(command()?.args(["-u", "--"]).arg(path))?;
     wait_for_helper(&mut child)
+}
+
+fn check_parent(path: &Path) -> io::Result<()> {
+    let parent = path.parent().ok_or(Errno::INVAL)?;
+    fast_gate_process::sandbox::ViewRoot::verify_parent(parent)
 }
 
 fn command() -> io::Result<Command> {

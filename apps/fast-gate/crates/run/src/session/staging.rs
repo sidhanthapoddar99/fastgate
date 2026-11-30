@@ -1,10 +1,14 @@
 //! A worker's assignment to prepare or consume a separate, queue-owned output generation.
 
+mod cache;
+pub use cache::prepare_cache_key;
+
 use super::{OwnedSlice, Request, steps};
 use crate::machine::Share;
+use crate::process::WriteProfile;
 use fast_gate_config::{Config, JobId};
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use fast_gate_process::sandbox::launch::writes::{self, Root};
+use fast_gate_process::sandbox::launch::writes::{self, QueryBinding, Root};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +26,7 @@ pub enum Staging<'a> {
     Produce {
         path: &'a Path,
         lookup: &'a str,
+        binding: &'a QueryBinding,
         steps: &'a [String],
         root: &'a Path,
         private: &'a [PathBuf],
@@ -31,7 +36,8 @@ pub enum Staging<'a> {
     Read {
         path: &'a Path,
         lookup: &'a str,
-        completed: &'a BTreeSet<String>,
+        binding: &'a QueryBinding,
+        completed: &'a [String],
     },
 }
 
@@ -77,33 +83,67 @@ impl<'a> Staging<'a> {
 pub(super) fn constrain(
     launcher: crate::process::Launcher,
     req: &Request<'_>,
-    run: Option<&fast_gate_config::Run>,
+    run: &fast_gate_config::Run,
 ) -> fast_gate_diag::Result<crate::process::Launcher> {
-    let Some(staging) = req.staging else {
+    let Some(Staging::Read { binding, .. }) = req.staging else {
         return Ok(launcher);
     };
-    let (extra, audit, allowed, files) = match staging {
-        Staging::Produce {
-            path,
-            root,
-            private,
-            private_files,
-            mode,
-            ..
-        } => (
-            Some((path, root)),
-            mode == PrepareMode::Audit,
-            private,
-            private_files,
-        ),
-        Staging::Read { .. } => (
-            None,
-            false,
-            run.map_or(&[][..], |r| r.reader_build_cache.as_slice()),
-            &[][..],
-        ),
+    let (mut roots, temporary) = write_roots(req)?;
+    for relative in &run.reader_build_cache {
+        roots.push(Root::Directory(writable(
+            req.root,
+            relative,
+            writes::directory,
+        )?));
+    }
+    Ok(launcher.with_write_boundary(
+        WriteProfile::Reader(binding.clone()),
+        roots,
+        temporary,
+        req.dir,
+        false,
+    ))
+}
+
+pub(super) fn constrain_prepare(
+    launcher: crate::process::Launcher,
+    req: &Request<'_>,
+    step: &str,
+) -> fast_gate_diag::Result<crate::process::Launcher> {
+    let (mut roots, temporary) = write_roots(req)?;
+    let audit = match req.staging {
+        Some(Staging::Produce {
+            path, root, mode, ..
+        }) => {
+            roots.push(Root::Directory(writable(path, root, writes::directory)?));
+            mode == PrepareMode::Audit
+        }
+        _ => false,
     };
-    let mut roots = vec![Root::Directory(req.scratch.path().to_owned())];
+    roots.extend(cache::mounts(req, step)?);
+    let step = &req.config.steps[step];
+    let declared = step
+        .inputs
+        .iter()
+        .chain(&step.outputs)
+        .flat_map(|path| [path.declared.clone(), PathBuf::from(&path.glob)])
+        .collect();
+    Ok(launcher.with_write_boundary(
+        WriteProfile::Prepare {
+            declared,
+            producer: match req.staging {
+                Some(Staging::Produce { binding, .. }) => Some(binding.clone()),
+                _ => None,
+            },
+        },
+        roots,
+        temporary,
+        req.dir,
+        audit,
+    ))
+}
+
+fn write_roots(req: &Request<'_>) -> fast_gate_diag::Result<(Vec<Root>, PathBuf)> {
     let temporary = if std::env::var_os("FG_TEMP_CONTROL").is_some() {
         std::env::var_os("TMPDIR")
             .map(PathBuf::from)
@@ -116,25 +156,13 @@ pub(super) fn constrain(
     } else {
         req.scratch.staging()
     };
-    roots.push(Root::Directory(temporary.clone()));
-    if let Some((base, relative)) = extra {
-        roots.push(Root::Directory(writable(
-            base,
-            relative,
-            writes::directory,
-        )?));
-    }
-    for relative in allowed {
-        roots.push(Root::Directory(writable(
-            req.root,
-            relative,
-            writes::directory,
-        )?));
-    }
-    for relative in files {
-        roots.push(Root::File(writable(req.root, relative, writes::file)?));
-    }
-    Ok(launcher.with_write_boundary(roots, temporary, audit))
+    Ok((
+        vec![
+            Root::Directory(req.scratch.path().to_owned()),
+            Root::Directory(temporary.clone()),
+        ],
+        temporary,
+    ))
 }
 
 fn writable(
@@ -154,11 +182,51 @@ fn writable(
     })
 }
 
+/// Local prepare commands run with the same read-only checkout as shared producers.
+pub(super) fn verify_local_outputs(req: &Request<'_>) -> fast_gate_diag::Result<()> {
+    if req.staging.is_some() {
+        return Ok(());
+    }
+    use super::parts::Selection;
+    let leaves = req
+        .targets
+        .iter()
+        .flat_map(|name| req.config.graph.leaves(name).into_iter().flatten());
+    for leaf in leaves {
+        let parent = match &leaf.id {
+            JobId::Part { parent, .. } | JobId::Target(parent) => parent,
+            _ => unreachable!("a configured leaf"),
+        };
+        if req.config.runs[parent].prepare_output.is_none() {
+            // Legacy step outputs are read-only path checks on ordinary preparations.
+            continue;
+        }
+        if let JobId::Part { name, .. } = &leaf.id
+            && (req.part.is_some_and(|part| part != name)
+                || matches!(Selection::for_part(name, req.filter), Selection::Excluded))
+        {
+            continue;
+        }
+        for name in &leaf.prepares {
+            if let Some(output) = req.config.steps[name].outputs.first() {
+                return Err(Diagnostic::error(
+                    &code::CANNOT_START,
+                    format!(
+                        "prepare step `{name}` declares checkout or external output `{}` outside the writable prepare roots",
+                        output.glob,
+                    ),
+                ).into());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn verify_reader(
     config: &Config,
     targets: &[String],
     part: Option<&String>,
-    completed: &BTreeSet<String>,
+    completed: &[String],
 ) -> bool {
     let [parent] = targets else {
         return false;
@@ -171,14 +239,9 @@ fn verify_reader(
         None => JobId::Target(parent.clone()),
     };
     config.graph.leaves(parent).is_some_and(|leaves| {
-        leaves.iter().any(|leaf| {
-            leaf.id == id
-                && !leaf.needs.is_empty()
-                && leaf.needs.iter().all(|job| match job {
-                    JobId::Step(name) => completed.contains(name),
-                    _ => false,
-                })
-        })
+        leaves
+            .iter()
+            .any(|leaf| leaf.id == id && !leaf.prepares.is_empty() && leaf.prepares == completed)
     })
 }
 
@@ -231,13 +294,15 @@ command = ['true']
         let targets = ["bundle".to_owned()];
         let part = "part".to_owned();
         for completion in [
-            BTreeSet::new(),
-            ["shared".into()].into(),
-            ["local".into()].into(),
+            vec![],
+            vec!["shared".into()],
+            vec!["local".into()],
+            vec!["local".into(), "shared".into()],
+            vec!["shared".into(), "local".into(), "another".into()],
         ] {
             assert!(!verify_reader(&config, &targets, Some(&part), &completion));
         }
-        let complete = ["shared".into(), "local".into()].into();
+        let complete = ["shared".into(), "local".into()];
         assert!(verify_reader(&config, &targets, Some(&part), &complete));
         assert!(!verify_reader(&config, &targets, None, &complete));
     }

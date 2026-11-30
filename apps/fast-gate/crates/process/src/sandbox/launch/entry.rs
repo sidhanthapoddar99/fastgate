@@ -13,7 +13,7 @@ use std::{
     io::{self, BufRead, BufReader, IoSlice, Read},
     num::NonZeroU64,
     os::{
-        fd::{AsFd, AsRawFd},
+        fd::{AsFd, AsRawFd, BorrowedFd},
         unix::{net::UnixStream, process::CommandExt},
     },
     path::PathBuf,
@@ -74,8 +74,15 @@ pub fn dispatch() -> Option<ExitCode> {
     if role == environment::EXPLICIT {
         return Some(environment::enter(args));
     }
-    if role == super::writes::DISPATCH {
-        return Some(super::writes::enter(args));
+    if [
+        super::writes::PREPARE,
+        super::writes::PREPARE_EXEC,
+        super::writes::READER,
+    ]
+    .iter()
+    .any(|value| role == *value)
+    {
+        return Some(super::writes::enter(&role, args));
     }
     if role != DISPATCH {
         return None;
@@ -153,7 +160,7 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
             access: AccessMode::Null,
         },
     ])?;
-    report_root(&control, &root, task, digest, machine)?;
+    report_descriptors(&control, &[root.as_fd(), task.as_fd()], digest, machine)?;
     let environment = receive_permission(&mut control)?;
     let checkout = if let Some((stdin, checkout)) = payload_fds {
         sandbox::replace_stdin(stdin.as_fd())?;
@@ -230,21 +237,19 @@ fn current_image() -> io::Result<[u8; 32]> {
     }
 }
 
-fn report_root(
+pub(super) fn report_descriptors(
     controller: &Control<'_>,
-    root: &File,
-    task: File,
+    descriptors: &[BorrowedFd<'_>],
     helper: [u8; 32],
     machine: [u8; 32],
 ) -> io::Result<()> {
     let mut bytes = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
     let mut message = SendAncillaryBuffer::new(&mut bytes);
-    let fds = [root.as_fd(), task.as_fd()];
     let mut ready = [READY; 65];
     ready[1..33].copy_from_slice(&helper);
     ready[33..].copy_from_slice(&machine);
     controller.before_write()?;
-    let sent = message.push(SendAncillaryMessage::ScmRights(&fds))
+    let sent = message.push(SendAncillaryMessage::ScmRights(descriptors))
         && controller.finish(
             sendmsg(
                 controller.stream,

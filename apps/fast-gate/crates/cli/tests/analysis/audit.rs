@@ -366,17 +366,20 @@ fn a_required_step_can_supply_output_without_supplying_input_evidence() {
     let root = sample.dir.path();
     std::fs::write(root.join("hidden"), "fixture\n").unwrap();
     std::fs::create_dir(root.join("out")).unwrap();
+    // The existing workspace artifact exercises derived classification. The
+    // current prepare supplies a second input in its own writable scratch.
+    std::fs::write(root.join("out/result"), "fixture\n").unwrap();
     std::fs::write(root.join(".gitignore"), "/out/\n").unwrap();
     let config = format!(
         r#"{}
 [audit.derived]
 out = "prepare"
 [step.prepare]
-command = ["/bin/sh", "-c", 'read value < hidden && printf "%s\n" "$value" > out/result']
+command = ["/bin/sh", "-ec", 'read value < hidden; printf "%s\n" "$value" > "$FASTGATE_RUN_DIR/prepared"']
 outputs = ["out/**"]
 [target.t]
 runner = "command"
-command = ["/bin/sh", "-c", "read result < out/result"]
+command = ["/bin/sh", "-ec", 'read result < out/result; test "$(cat "$FASTGATE_RUN_DIR/prepared")" = "$result"']
 needs = ["prepare"]
 [target.t.audit]
 strict = true
@@ -417,6 +420,7 @@ fn composite_observations_name_the_parent_and_include_its_untraced_step() {
     let sample = Sample::new();
     let root = sample.dir.path();
     std::fs::create_dir(root.join("out")).unwrap();
+    std::fs::write(root.join("out/result"), "fixture\n").unwrap();
     std::fs::write(root.join(".gitignore"), "/out/\n").unwrap();
     std::fs::write(root.join("hidden"), "fixture\n").unwrap();
     let mut config = format!(
@@ -424,7 +428,7 @@ fn composite_observations_name_the_parent_and_include_its_untraced_step() {
 [audit.derived]
 out = "prepare"
 [step.prepare]
-command = ["/bin/sh", "-c", 'read value < hidden && printf "%s\n" "$value" > out/result']
+command = ["/bin/sh", "-ec", 'read value < hidden; printf "%s\n" "$value" > "$FASTGATE_RUN_DIR/prepared"']
 outputs = ["out/**"]
 [target.t]
 runner = "parts"
@@ -441,7 +445,7 @@ strict = true
 [target.{leaf}]
 runner = "command"
 selection = "opt-in"
-command = ["/bin/sh", "-c", "read result < out/result"]
+command = ["/bin/sh", "-ec", 'read result < out/result; test "$(cat "$FASTGATE_RUN_DIR/prepared")" = "$result"']
 [target.{leaf}.audit]
 environment = []
 "#

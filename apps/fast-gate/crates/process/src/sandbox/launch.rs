@@ -39,6 +39,27 @@ use super::SharedMemoryBaseline;
 
 pub const MOUNTED_HELPER: &str = "/fast-gate-cache-exec";
 
+/// The user namespace ends at the sandbox boundary. The payload has no
+/// capability to remount its inputs or create a new user namespace.
+fn namespace_prefix() -> Vec<OsString> {
+    let mut argv = mount_namespace_prefix();
+    argv.extend(["--unshare-ipc", "--unshare-net"].map(OsString::from));
+    argv
+}
+
+fn mount_namespace_prefix() -> Vec<OsString> {
+    [
+        "/usr/bin/bwrap",
+        "--unshare-user",
+        "--disable-userns",
+        "--cap-drop",
+        "ALL",
+        "--die-with-parent",
+    ]
+    .map(OsString::from)
+    .into()
+}
+
 pub struct Command<'a> {
     pub helper: &'a Path,
     pub helper_digest: [u8; 32],
@@ -137,36 +158,30 @@ impl Pending {
             inherited: pipes.as_ref().map(|_| Inherited::capture()).transpose()?,
             pipes: pipes.as_ref().map(PayloadPipes::proof).transpose()?,
         })?;
-        let mut argv: Vec<OsString> = [
-            "/usr/bin/bwrap",
-            "--unshare-user",
-            "--unshare-ipc",
-            "--unshare-net",
-            "--disable-userns",
-            "--cap-drop",
-            "ALL",
-            "--die-with-parent",
-            "--clearenv",
-            "--ro-bind",
-            "/usr",
-            "/usr",
-            "--symlink",
-            "usr/lib",
-            "/lib",
-            "--symlink",
-            "usr/lib64",
-            "/lib64",
-            "--ro-bind",
-            "/proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "--perms",
-            "1777",
-            "--size",
-        ]
-        .map(OsString::from)
-        .into();
+        let mut argv = namespace_prefix();
+        argv.extend(
+            [
+                "--clearenv",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--ro-bind",
+                "/proc",
+                "/proc",
+                "--dev",
+                "/dev",
+                "--perms",
+                "1777",
+                "--size",
+            ]
+            .map(OsString::from),
+        );
         argv.push(command.private_shm_bytes.to_string().into());
         argv.extend(["--tmpfs", "/dev/shm", "--ro-bind"].map(OsString::from));
         argv.extend(
@@ -320,6 +335,20 @@ struct Received {
 }
 
 fn receive_root(control_socket: &Control<'_>) -> io::Result<Received> {
+    let ([root, task], helper, machine) = receive_descriptors(control_socket)?;
+    Ok(Received {
+        root,
+        task,
+        helper,
+        machine,
+    })
+}
+
+type Descriptors<const COUNT: usize> = ([OwnedFd; COUNT], [u8; 32], [u8; 32]);
+
+fn receive_descriptors<const COUNT: usize>(
+    control_socket: &Control<'_>,
+) -> io::Result<Descriptors<COUNT>> {
     let mut capacity = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
     let mut control = RecvAncillaryBuffer::new(&mut capacity);
     let mut bytes = [0; 65];
@@ -348,12 +377,11 @@ fn receive_root(control_socket: &Control<'_>) -> io::Result<Received> {
     if !ready {
         return Err(io::Error::other("the sandbox did not report a ready view"));
     }
-    let [root, task] = <[OwnedFd; 2]>::try_from(files)
-        .map_err(|_| io::Error::other("expected the mounted root and task descriptors"))?;
-    Ok(Received {
-        root,
-        task,
-        helper: bytes[1..33].try_into().expect("32-byte helper digest"),
-        machine: bytes[33..].try_into().expect("32-byte machine digest"),
-    })
+    let files = <[OwnedFd; COUNT]>::try_from(files)
+        .map_err(|_| io::Error::other("the sandbox sent the wrong number of descriptors"))?;
+    Ok((
+        files,
+        bytes[1..33].try_into().expect("32-byte helper digest"),
+        bytes[33..].try_into().expect("32-byte machine digest"),
+    ))
 }
