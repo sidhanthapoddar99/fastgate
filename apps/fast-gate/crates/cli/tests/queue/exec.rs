@@ -1,8 +1,8 @@
 //! `queue exec`: the width it passes down, what it reports, and the run's slice.
 
+use super::*;
 use crate::common::interrupt::RefusedStop;
 use crate::common::{code, stderr, stdout};
-use crate::*;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -340,7 +340,7 @@ fn interrupting_an_inherited_exec_spares_its_enclosing_run() {
             "--",
             helper.to_str().expect("test binary path"),
             "--exact",
-            "exec::inherited_interrupt_child",
+            "queue::exec::inherited_interrupt_child",
             "--nocapture",
         ],
         &[("FG_TEST_INHERITED_INTERRUPT", "1")],

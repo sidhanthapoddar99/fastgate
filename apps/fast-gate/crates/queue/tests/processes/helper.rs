@@ -45,7 +45,7 @@ pub fn launcher() -> Vec<OsString> {
         .chain(
             [
                 "--exact",
-                "helper",
+                "processes::helper",
                 "--quiet",
                 "--test-threads=1",
                 "--",
@@ -219,7 +219,15 @@ pub fn helper_command(
     let exe = std::env::current_exe().expect("this test binary");
     let argv = [exe.into_os_string()]
         .into_iter()
-        .chain(["--exact", "helper", "--nocapture", "--test-threads=1"].map(OsString::from))
+        .chain(
+            [
+                "--exact",
+                "processes::helper",
+                "--nocapture",
+                "--test-threads=1",
+            ]
+            .map(OsString::from),
+        )
         .collect();
     let vars = [
         ("FGQ_MODE", format!("{mode:?}")),

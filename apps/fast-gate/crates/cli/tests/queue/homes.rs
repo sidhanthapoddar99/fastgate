@@ -1,7 +1,7 @@
 //! One machine queue per user, whatever home a run uses.
 
+use super::*;
 use crate::common::{code, stderr, stdout};
-use crate::*;
 
 #[test]
 fn two_homes_share_one_queue_and_one_grant() {

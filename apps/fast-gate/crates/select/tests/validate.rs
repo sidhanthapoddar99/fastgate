@@ -1,8 +1,6 @@
 //! Model validation and the tree check.
 
-mod common;
-
-use common::M;
+use crate::common::M;
 use fast_gate_select::{SelectionKind, check_tree, validate};
 
 fn ids(faults: &[fast_gate_diag::Diagnostic]) -> Vec<&str> {

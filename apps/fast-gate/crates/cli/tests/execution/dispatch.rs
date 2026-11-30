@@ -1,0 +1,127 @@
+//! The first dispatch cut packs independent jobs from separate synthetic checkouts.
+
+use crate::common::{Sample, code, stdout};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+const CONFIG: &str = r#"
+[share]
+cpu = "1"
+
+[target.first]
+runner = "command"
+timeout = "15s"
+command = ["sh", "-c", 'date +%s%N > first.interval; sleep 1; date +%s%N >> first.interval']
+
+[target.second]
+runner = "command"
+timeout = "15s"
+command = ["sh", "-c", 'date +%s%N > second.interval; sleep 1; date +%s%N >> second.interval']
+"#;
+
+fn checkouts(n: usize) -> Vec<Sample> {
+    (0..n)
+        .map(|_| {
+            let s = Sample::new();
+            std::fs::write(s.dir.path().join("fast-gate.toml"), CONFIG).unwrap();
+            s
+        })
+        .collect()
+}
+
+fn run(s: &Sample, runtime: &Path) -> Value {
+    let args = ["run", "first", "second", "--json"];
+    let out = s.run_env(
+        &args,
+        &[("FASTGATE_PRIVATE_QUEUE", runtime.to_str().unwrap())],
+    );
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["cases"]["passed"], 2, "{report}");
+    report
+}
+
+fn interval(s: &Sample) -> (u128, u128) {
+    let text = std::fs::read_to_string(s.dir.path().join("first.interval")).unwrap();
+    let mut lines = text.lines();
+    (
+        lines.next().unwrap().parse().unwrap(),
+        lines.next().unwrap().parse().unwrap(),
+    )
+}
+
+fn sample_private_scopes(s: &Sample) -> Option<u64> {
+    let mut samples = s
+        .queue_entries("leases")
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "run"))
+        .filter_map(|entry| {
+            let bytes = std::fs::read(entry.path()).ok()?;
+            let doc: Value = serde_json::from_slice(&bytes).ok()?;
+            let path = Path::new(doc["slice_dir"].as_str()?);
+            std::fs::read_to_string(path.join("memory.current"))
+                .ok()?
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .peekable();
+    samples.peek().is_some().then(|| samples.sum())
+}
+
+fn simultaneous(samples: &[Sample], queue: &Sample) -> (Vec<Value>, Option<u64>) {
+    let runtime = queue.runtime();
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = samples
+            .iter()
+            .map(|s| scope.spawn(|| run(s, &runtime)))
+            .collect();
+        let mut peak = None;
+        while jobs.iter().any(|job| !job.is_finished()) {
+            peak = peak.max(sample_private_scopes(queue));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (
+            jobs.into_iter().map(|job| job.join().unwrap()).collect(),
+            peak,
+        )
+    })
+}
+
+#[test]
+#[ignore = "measures two and three real CLI invocations"]
+fn independent_checkouts_pack_jobs_without_a_gate_wide_lease() {
+    for n in [2, 3] {
+        let serial = checkouts(n);
+        let before = Instant::now();
+        let mut serial_peak = None;
+        for s in &serial {
+            serial_peak = serial_peak.max(simultaneous(std::slice::from_ref(s), &serial[0]).1);
+        }
+        let serial_ms = before.elapsed().as_millis();
+        let parallel = checkouts(n);
+        let before = Instant::now();
+        let (reports, parallel_peak) = simultaneous(&parallel, &parallel[0]);
+        let parallel_ms = before.elapsed().as_millis();
+        let intervals = parallel.iter().map(interval).collect::<Vec<_>>();
+        let latest_start = intervals.iter().map(|(start, _)| *start).max().unwrap();
+        let earliest_end = intervals.iter().map(|(_, end)| *end).min().unwrap();
+        assert!(
+            latest_start < earliest_end,
+            "no common overlap among {n} jobs: {intervals:?}"
+        );
+        let peaks = reports
+            .iter()
+            .flat_map(|report| report["targets"].as_array().unwrap())
+            .map(|target| target["peak_bytes"].clone())
+            .collect::<Vec<_>>();
+        println!(
+            "{}",
+            json!({
+                "checkouts": n, "serial_ms": serial_ms, "parallel_ms": parallel_ms,
+                "serial_scope_peak_bytes": serial_peak, "parallel_scope_peak_bytes": parallel_peak,
+                "target_peaks_bytes": peaks, "overlap_ms": (earliest_end-latest_start)/1_000_000
+            })
+        );
+    }
+}

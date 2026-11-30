@@ -1,8 +1,7 @@
 //! Changed paths and tracked files, read from real git repos in temporary folders.
 
-mod common;
-
-use common::{commit, git, hook_index, isolated, none, repo, write};
+use crate::child_tests;
+use crate::common::{commit, git, hook_index, isolated, none, repo, write};
 use fast_gate_git::Repo;
 use std::fs;
 use std::path::Path;
