@@ -60,7 +60,7 @@ impl QueuedJob {
         self.poll_with(Some(interrupt))
     }
 
-    fn poll_with(self, interrupt: Option<&Interrupt>) -> Result<JobAdmission> {
+    fn poll_with(mut self, interrupt: Option<&Interrupt>) -> Result<JobAdmission> {
         match self.attempt(interrupt) {
             Ok(Step::Granted(lease)) => Ok(JobAdmission::Granted(AdmittedJob(lease))),
             Ok(Step::Waits(reason, retry_after)) => Ok(JobAdmission::Waiting {
@@ -78,9 +78,9 @@ impl QueuedJob {
         }
     }
 
-    fn attempt(&self, interrupt: Option<&Interrupt>) -> Result<Step> {
+    fn attempt(&mut self, interrupt: Option<&Interrupt>) -> Result<Step> {
         self.state.queue.attempt(
-            &self.state.pending,
+            &mut self.state.pending,
             WaitFor::Job {
                 job: &self.state.ready,
                 deadline: self.state.deadline,
@@ -118,7 +118,7 @@ impl Queue {
         interrupt: Option<&crate::launch::Interrupt>,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<AdmittedJob> {
-        let queued = self.publish_job(req, job, interrupt, JobOutputs::default())?;
+        let mut queued = self.publish_job(req, job, interrupt, JobOutputs::default())?;
         loop {
             match queued.attempt(interrupt)? {
                 Step::Granted(lease) => return Ok(AdmittedJob(lease)),

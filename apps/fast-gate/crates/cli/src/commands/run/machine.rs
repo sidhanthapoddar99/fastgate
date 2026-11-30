@@ -213,31 +213,45 @@ pub(super) fn launch(
             }
         };
     }
-    let (mut request, _) = request(queue, &work, None, None, &mut warnings)?;
-    reserve_prepare_cache(&mut request, &work, &work.picked.targets)?;
-    warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
+    serial(ctx, home, queue, warnings, &work)
+}
+
+fn serial(
+    ctx: &Ctx<'_>,
+    home: &Home,
+    queue: &Queue,
+    mut warnings: Vec<Diagnostic>,
+    work: &Work<'_>,
+) -> Result<Outcome, Failure> {
+    let (mut request, _) = request(queue, work, None, None, &mut warnings)?;
+    reserve_prepare_cache(&mut request, work, &work.picked.targets)?;
+    warnings.extend(
+        queue
+            .fit_default_memory(&mut request)
+            .map_err(queue_fault)?,
+    );
     if queue
         .disk_policy(&request.worktree)?
         .is_some_and(|policy| policy.needs_reclamation())
     {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
-    let wait = queue.child_memory_budget().map_or_else(Wait::yes, |_| {
-        let timeout =
-            fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
-        Wait::Until(std::time::Instant::now() + timeout)
-    });
     let (run, target) = (request.run.clone(), request.target.clone());
+    let timeout = fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let mut lease = queue
-        .admit(request, wait, &mut |verdict| {
-            ctx.admission.observe(&run, &target, verdict);
-        })
+        .admit(
+            request,
+            Wait::Until(StartWait::deadline_after(timeout)?),
+            &mut |verdict| {
+                ctx.admission.observe(&run, &target, verdict);
+            },
+        )
         .map_err(queue_fault)?;
     let output = rustix::fs::memfd_create(c"fast-gate-report", rustix::fs::MemfdFlags::CLOEXEC)
         .map(File::from)
         .map_err(output_fault)?;
     let mut peaks = vec![None; work.picked.targets.len()];
-    let finished = match supervised(ctx, &mut lease, &output, &work, &mut peaks)? {
+    let finished = match supervised(ctx, &mut lease, &output, work, &mut peaks)? {
         Supervised::Ended(finished, interrupted) => (finished, interrupted),
         Supervised::Interrupted(fault) => {
             warnings.push(*fault);
@@ -345,13 +359,7 @@ fn request(
         .map_err(queue_fault)?;
     let limit = cap.strictest(checkout_cap).resolved(&budget);
     let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
-    // A cold child leaves space for other ready leaves in its enclosing grant.
-    let cold = queue.cold_memory_for_run(cold_memory(queue).min(ceiling))?;
-    let (memory, temp) = history.as_ref().map_or(
-        (cold, fast_gate_queue::model::TempLimits::for_memory(cold)),
-        |history| history.resources(cold),
-    );
-    let memory = memory.max(cold.min(256 << 20)).min(ceiling);
+    let memory = queue.cold_memory_for_run(cold_memory(queue).min(ceiling))?;
     Ok((
         Request {
             run: RunId::new(work.run_id)?,
@@ -364,7 +372,7 @@ fn request(
                 threads_min: 1,
                 threads_max: u32::MAX,
                 memory,
-                temp: Some(temp),
+                temp: None,
                 slots: Default::default(),
                 locks: Default::default(),
                 alone: false,

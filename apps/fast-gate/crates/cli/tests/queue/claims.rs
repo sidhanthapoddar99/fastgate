@@ -1,7 +1,7 @@
 //! Connections claimed inside `queue exec`, and processes a command leaves behind.
 
 use super::*;
-use crate::common::{code, stderr};
+use crate::common::{code, stderr, stdout};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -85,6 +85,7 @@ fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run(
     let width = (available / 2).clamp(1, 2).to_string();
     let me = std::env::current_exe().expect("this test binary");
     let me = me.to_str().expect("a UTF-8 path");
+    // These fixtures exercise the connection pool, so leave the Rust helper and launcher room.
     let exec = |run: &str| -> Vec<String> {
         [
             "queue",
@@ -93,7 +94,7 @@ fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run(
             "--threads",
             &width,
             "--memory",
-            "8MiB",
+            "64MiB",
             "--run",
             run,
             "--",
@@ -159,13 +160,13 @@ fn processes_a_command_leaves_behind_are_stopped_and_named() {
         "--json",
         "--edit",
         "--memory",
-        "8MiB",
+        "64MiB",
         "--",
         "sh",
         "-c",
         "sleep 600 >/dev/null 2>&1 & exit 0",
     ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(code(&out), 0, "{}{}", stderr(&out), stdout(&out));
     let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
     assert_eq!(doc["exec"]["left"], 1, "{doc:#}");
     let codes: Vec<&str> = doc["diagnostics"]

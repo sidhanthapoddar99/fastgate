@@ -149,7 +149,7 @@ fn missing(result: &Settled, fail_fast: bool) -> Result<Absence<'_>, Failure> {
             JobId::Prepare(_) => "prepare",
             JobId::Step(name) | JobId::Target(name) | JobId::Part { name, .. } => name,
         }),
-        Settled::Expired => Absence::Expired,
+        Settled::Expired(_) => Absence::Expired,
         Settled::NotRun(_) if fail_fast => Absence::CancelledBeforeExec,
         Settled::NotRun(_) => Absence::NotStarted,
         Settled::Stopped(_) if fail_fast => Absence::CancelledAfterExec,
@@ -160,7 +160,7 @@ fn missing(result: &Settled, fail_fast: bool) -> Result<Absence<'_>, Failure> {
 
 fn missing_note(name: &str, result: &Settled, absence: Absence<'_>) -> String {
     let why = match result {
-        Settled::NotRun(why) | Settled::Stopped(why) => why.as_str(),
+        Settled::NotRun(why) | Settled::Stopped(why) | Settled::Expired(why) => why.as_str(),
         _ => absence.description(),
     };
     format!("`{name}`: {why}")

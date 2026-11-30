@@ -33,6 +33,7 @@ const PREFIX: &str = "fastgate_";
 #[cfg(test)]
 const OOMD_PRESSURE: &str = "40%";
 mod client;
+mod memory_events;
 mod oom;
 mod ownership;
 pub use oom::HeldUnit;
@@ -167,12 +168,11 @@ impl Slice {
         )
     }
 
-    /// Enforce the grant and start reclaim a little below it, before any work starts.
+    /// Enforce the hard cap and subscribe oomd as an independent pressure backstop.
     #[cfg(test)]
     fn cap(&self, bytes: u64) -> Result<(), String> {
         let dir = self.dir();
         let property = format!("MemoryMax={bytes}");
-        let high = format!("MemoryHigh={}", high_for(bytes));
         let pressure = format!("ManagedOOMMemoryPressureLimit={OOMD_PRESSURE}");
         if !quiet(user_command("systemctl").args([
             "--user",
@@ -180,7 +180,7 @@ impl Slice {
             "--runtime",
             &self.name,
             &property,
-            &high,
+            "MemoryHigh=infinity",
             "MemorySwapMax=0",
             "MemoryAccounting=yes",
             "TasksAccounting=yes",
@@ -192,7 +192,8 @@ impl Slice {
                 self.name
             ));
         }
-        verify_memory_cap(&dir, bytes).map(|_| ())
+        verify_memory_cap(&dir, bytes)?;
+        verify_no_throttle(&dir)
     }
 
     /// Verify the manager's policy once, with the launcher in the direct child scope.
@@ -203,6 +204,7 @@ impl Slice {
         cancelled: impl Fn() -> Result<bool, String>,
     ) -> Result<Option<[HeldUnit; 2]>, String> {
         let monitor = owned.pin(&self.dir)?;
+        memory_events::require_hierarchical(&monitor, &self.dir)?;
         let scope = self.dir.join(&self.scope);
         if machine::cgroup::own().map_err(|d| d.cause)? != scope {
             return Err(format!(
@@ -210,6 +212,7 @@ impl Slice {
                 scope.display()
             ));
         }
+        verify_no_throttle(&self.dir)?;
         oom::verify_monitor(&self.name)?;
         let slice = HeldUnit::from_slice(&self.dir, monitor);
         Ok(HeldUnit::hold_while(&scope, Some(deadline), cancelled)?.map(|scope| [slice, scope]))
@@ -233,33 +236,41 @@ impl Slice {
     }
 }
 
-/// Throttle after nine tenths of the grant. Round down without overflowing.
-fn high_for(bytes: u64) -> u64 {
-    bytes.saturating_sub(bytes.div_ceil(10))
-}
-
-/// Return the verified kernel memory bound after the launcher is placed there.
+/// Return the verified kernel hard bound. An inherited lease keeps its own pressure policy.
 pub(crate) fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<u64, String> {
     let max = read_memory_limit(dir, "memory.max")?;
-    let high = read_memory_limit(dir, "memory.high")?;
     let swap = read_memory_limit(dir, "memory.swap.max")?;
-    if 0 < high && high < max && high <= high_for(bytes) && max <= bytes && swap == 0 {
+    if 0 < max && max <= bytes && swap == 0 {
         return Ok(max);
     }
     Err(format!(
-        "{} does not enforce MemoryMax={bytes}, MemoryHigh={}, and MemorySwapMax=0 (max {max}, high {high}, swap {swap})",
+        "{} does not enforce MemoryMax={bytes} and MemorySwapMax=0 (max {max}, swap {swap})",
         dir.display(),
-        high_for(bytes)
     ))
 }
 
+fn verify_no_throttle(dir: &Path) -> Result<(), String> {
+    let high = read_memory_field(dir, "memory.high")?;
+    if high.trim() != "max" {
+        return Err(format!(
+            "{} applies a memory.high throttle of {}",
+            dir.display(),
+            high.trim()
+        ));
+    }
+    Ok(())
+}
+
 fn read_memory_limit(dir: &Path, field: &str) -> Result<u64, String> {
-    let path = dir.join(field);
-    let text = crate::bounded_io::text(&path)
-        .map_err(|e| format!("{} could not be read: {e}", path.display()))?;
-    text.trim()
+    read_memory_field(dir, field)?
+        .trim()
         .parse()
-        .map_err(|_| format!("{} has no numeric limit", path.display()))
+        .map_err(|_| format!("{} has no numeric limit", dir.join(field).display()))
+}
+
+fn read_memory_field(dir: &Path, field: &str) -> Result<String, String> {
+    let path = dir.join(field);
+    crate::bounded_io::text(&path).map_err(|e| format!("{} could not be read: {e}", path.display()))
 }
 
 fn missing(path: &Path) -> bool {
@@ -472,24 +483,21 @@ mod tests {
     }
 
     #[test]
-    fn the_slice_throttles_below_its_hard_memory_cap() {
-        assert!(
-            available(),
-            "a user manager is needed to inspect the live slice"
-        );
+    fn the_slice_enforces_the_hard_cap_without_a_soft_throttle() {
+        assert!(available(), "the test needs the user manager");
         let (slice, mut child) = occupied_slice();
         let cap = 64 << 20;
         let configured = slice.cap(cap);
         let dir = slice.dir();
-        let high = read_memory_limit(&dir, "memory.high");
         let max = read_memory_limit(&dir, "memory.max");
+        let high = read_memory_field(&dir, "memory.high");
         let swap = read_memory_limit(&dir, "memory.swap.max");
         slice.stop();
         child.wait().expect("reap the fixture");
+
         configured.expect("systemd takes the memory limits");
         assert_eq!(max.expect("kernel hard cap"), cap);
-        let high = high.expect("kernel throttle limit");
-        assert!((cap * 89 / 100..cap).contains(&high), "{high}");
+        assert_eq!(high.expect("memory.high").trim(), "max");
         assert_eq!(swap.expect("kernel swap cap"), 0);
     }
 

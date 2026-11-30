@@ -443,9 +443,10 @@ fn memory_text(r: &Reason) -> String {
             bytes(*charged),
             bytes(*floor),
         ),
-        Reason::Cgroup { need, room } => format!(
-            "it needs {} and a cgroup above it leaves {}, after the runs under it",
+        Reason::Cgroup { dir, need, room } => format!(
+            "the requested cap is {} and ancestor {} has {} of room after existing charges",
             bytes(*need),
+            dir.display(),
             bytes(*room)
         ),
         Reason::ShareMemory { need, free } => format!(

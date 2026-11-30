@@ -448,54 +448,32 @@ fn local(dir: &Path) -> fast_gate_diag::Result<()> {
     require_local_mount(dir, mount.stx_mnt_id, BufReader::new(table))
 }
 
-fn require_local_mount(
-    dir: &Path,
-    mount: u64,
-    mut table: impl BufRead,
-) -> fast_gate_diag::Result<()> {
-    let id = mount.to_string();
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let size = table.read_until(b'\n', &mut line).map_err(|e| {
-            filesystem_refused(dir, &format!("the mount table could not be read: {e}"))
-        })?;
-        if size == 0 {
-            return Err(filesystem_refused(
-                dir,
-                "its mount ID is missing from the mount table",
-            ));
-        }
-        if let Some(rest) = line.strip_prefix(id.as_bytes())
-            && rest.starts_with(b" ")
-        {
-            let kind = mount_kind(rest)
-                .ok_or_else(|| filesystem_refused(dir, "its mount entry has no filesystem type"))?;
-            if kind == b"zfs" {
-                return Err(filesystem_refused(
-                    dir,
-                    "filesystem type zfs is not supported for the queue store",
-                ));
-            }
-            if !LOCAL_FS.contains(&kind) {
-                return Err(filesystem_refused(
-                    dir,
-                    &format!(
-                        "filesystem type {} is not proven local",
-                        String::from_utf8_lossy(kind)
-                    ),
-                ));
-            }
-            return Ok(());
-        }
+fn require_local_mount(dir: &Path, mount: u64, table: impl BufRead) -> fast_gate_diag::Result<()> {
+    let entry = crate::mountinfo::entry(mount, table)
+        .map_err(|e| filesystem_refused(dir, &format!("the mount table could not be read: {e}")))?
+        .ok_or_else(|| filesystem_refused(dir, "its mount ID is missing from the mount table"))?;
+    let kind = crate::mountinfo::filesystem_fields(&entry)
+        .and_then(|mut fields| {
+            let kind = fields.next()?;
+            (!kind.is_empty() && fields.next().is_some()).then_some(kind)
+        })
+        .ok_or_else(|| filesystem_refused(dir, "its mount entry has no filesystem type"))?;
+    if kind == b"zfs" {
+        return Err(filesystem_refused(
+            dir,
+            "filesystem type zfs is not supported for the queue store",
+        ));
     }
-}
-
-fn mount_kind(entry: &[u8]) -> Option<&[u8]> {
-    let separator = entry.windows(3).position(|field| field == b" - ")?;
-    let mut fields = entry[separator + 3..].splitn(2, |&byte| byte == b' ');
-    let kind = fields.next()?;
-    (!kind.is_empty() && fields.next().is_some()).then_some(kind)
+    if !LOCAL_FS.contains(&kind) {
+        return Err(filesystem_refused(
+            dir,
+            &format!(
+                "filesystem type {} is not proven local",
+                String::from_utf8_lossy(kind)
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn filesystem_refused(dir: &Path, cause: &str) -> Box<Diagnostic> {
