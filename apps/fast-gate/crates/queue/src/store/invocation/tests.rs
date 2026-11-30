@@ -206,15 +206,23 @@ mod recovery {
         let grant = f.grant();
         let registration = grant.grant().registration;
         let store = f.ledger.store().unwrap();
-        let a = store.admission().unwrap();
-        store
-            .reserve_job_launch(&a, &registration, Some("view"), "reserved-before-crash")
+        let change = store
+            .stage_job_launch(
+                &registration,
+                Some("view"),
+                "reserved-before-crash",
+                std::time::Instant::now() + std::time::Duration::from_secs(10),
+            )
+            .unwrap()
             .unwrap();
+        let a = store.admission().unwrap();
+        let installed = store.commit_open_handoff(&a, change).unwrap();
         assert_eq!(
             store.registered_launch(&registration).unwrap().stage,
             crate::store::Stage::Admitted
         );
         a.release().unwrap();
+        installed.sync().unwrap();
 
         f.crash_coordinator();
         grant.0.release().unwrap();

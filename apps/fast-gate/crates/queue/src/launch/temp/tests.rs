@@ -12,6 +12,7 @@ fn registration() -> Registration {
     Registration {
         run: crate::RunId::new("fixture").expect("ID"),
         seq: 1,
+        ledger_root: None,
     }
 }
 

@@ -115,8 +115,15 @@ impl Call {
             cutoff,
             move || snapshot.disk_observation(&registration),
         )?);
+        let deadline = cutoff
+            .instant()
+            .ok_or_else(super::super::watch::clock_limit)?;
+        crate::bounded_io::within_cutoff(Some(cutoff), || {
+            store.verify_output_inputs(&self.registration, crate::store::InputCheck::Handoff)
+        })?;
+        let job = store.stage_job_gate(&self.registration, ack_name(&self.ack), deadline)?;
         let a = store.lock_for_lane(cutoff)?;
-        let (this, snapshot, asked, owner, sample) = (
+        let (this, snapshot, signal, owner, sample) = (
             self.clone(),
             store.clone(),
             Arc::clone(asked),
@@ -128,43 +135,57 @@ impl Call {
             "checked under lane admission",
             cutoff,
             move || {
-                let Some(record) = this.start_registration(&snapshot, &asked)? else {
+                let Some(record) = this.start_registration(&snapshot, &signal)? else {
                     return Ok(None);
                 };
-                let job = snapshot.job_gate_update(&this.registration, ack_name(&this.ack))?;
                 if let Some(watch) = &this.watch {
                     snapshot.resources_allow_start(&this.registration, watch, &sample)?;
                 }
                 let attachment = if record.stage == Stage::Launching {
-                    let running = this
-                        .attach_record(&snapshot, record, &owner)
-                        .map_err(start_fault)?;
+                    let running = this.attach_record(&snapshot, record, &owner)?;
                     Some(snapshot.launch_update(&this.registration.run, &running)?)
                 } else {
                     None
                 };
-                Ok(Some([attachment, job]))
+                Ok(Some(attachment))
             },
         )?;
-        let Some(updates) = attempt else {
+        let Some(attachment) = attempt else {
             return Ok(None);
         };
         notes.publish(StartNote::Authorizing)?;
-        let confirm = updates[0].is_some();
-        let a = if updates.iter().any(Option::is_some) {
+        let confirm = attachment.is_some();
+        let a = if confirm || job.is_some() {
             let (snapshot, ack) = (store.clone(), self.ack.clone());
-            lane_start::write_updates(
-                store.root(),
-                cutoff,
-                updates.into_iter().flatten(),
-                a,
-                move |a| {
+            let (a, installed) =
+                lane_start::write_updates(store.root(), cutoff, attachment, a, move |a| {
                     if confirm {
                         snapshot.confirm_monitor(a, ack_name(&ack))?;
                     }
-                    Ok(())
-                },
-            )?
+                    job.map(|job| snapshot.commit_open_handoff(a, job))
+                        .transpose()
+                })?;
+            if let Some(installed) = installed {
+                a.release()
+                    .map_err(|why| crate::store::io(store.root(), "unlocked", &why))?;
+                installed.sync()?;
+                let a = store.lock_for_lane(cutoff)?;
+                let (snapshot, this, signal) = (store.clone(), self.clone(), Arc::clone(asked));
+                if !lane_start::read(
+                    store.root(),
+                    "rechecked before lane authorization",
+                    cutoff,
+                    move || {
+                        this.start_registration(&snapshot, &signal)
+                            .map(|record| record.is_some())
+                    },
+                )? {
+                    return Ok(None);
+                }
+                a
+            } else {
+                a
+            }
         } else {
             a
         };

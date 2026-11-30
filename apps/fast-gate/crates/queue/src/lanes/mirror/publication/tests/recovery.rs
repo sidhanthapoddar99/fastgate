@@ -227,7 +227,8 @@ fn replay_recovers_a_starter_killed_before_first_mount_observation() {
     assert!(
         pins.begin_write(Registration {
             run: RunId::new("next").unwrap(),
-            seq: 2
+            seq: 2,
+            ledger_root: None,
         })
         .is_ok()
     );

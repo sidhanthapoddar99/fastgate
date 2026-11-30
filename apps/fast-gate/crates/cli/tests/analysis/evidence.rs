@@ -59,10 +59,11 @@ fn a_miss_beside_a_crashed_run_is_never_excused_by_a_passing_peer() {
 fn a_list_that_fails_to_build_never_hides_the_crash_or_the_kill_before_it() {
     let dir = fixture::workspace();
     let home = tempfile::tempdir().expect("temp");
+    // The launcher must start before this can exercise the Rust runner's two failures.
     let cfg = config(
         &dir,
         "short.toml",
-        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\ntimeout = \"3s\"\n",
+        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\ntimeout = \"8s\"\n",
     );
     for (what, run) in [
         ("a crash", "exit 2"),

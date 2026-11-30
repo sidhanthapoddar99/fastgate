@@ -126,6 +126,7 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
     let victim = crate::model::Registration {
         run: crate::model::RunId::new("monitor-live-restart").expect("run ID"),
         seq: 1,
+        ledger_root: None,
     };
     let mut record = crate::store::LaunchRecord::admitted();
     record.slice = Some(slice.name.clone());

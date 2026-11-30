@@ -5,6 +5,7 @@
 //! when the plan grants its own ticket, so the queue keeps one order with no daemon to hold it.
 
 mod order;
+mod outputs;
 mod room;
 mod walk;
 
@@ -271,13 +272,28 @@ pub fn plan(
     waiters: &[Waiter],
     now_ms: u64,
 ) -> Plan {
-    let order = order::order(
+    plan_with_outputs(budget, machine, leases, waiters, now_ms, &[])
+}
+
+pub(crate) fn plan_with_outputs(
+    budget: &Budget,
+    machine: &Machine,
+    leases: &[Live],
+    waiters: &[Waiter],
+    now_ms: u64,
+    output_debits: &[crate::store::OutputDebit],
+) -> Plan {
+    let mut order = order::order(
         waiters,
         &per_project(leases),
         now_ms,
         budget.starve_after_ms,
     );
     let mut room = Room::new(budget, machine, leases);
+    let mut outputs = outputs::OutputRoom::charge(&mut room, output_debits);
+    if !output_debits.is_empty() {
+        order.sort_by_key(|&index| !outputs.can_drain(&waiters[index]));
+    }
     for waiter in waiters.iter().filter(|w| w.held.is_none()) {
         room.note_share(&waiter.ticket);
     }
@@ -338,7 +354,7 @@ pub fn plan(
                 (edit, policy.strictest(&kept))
             });
         walk.share_edit_lane(w, starved, edits);
-        let verdict = walk.decide(w, starved, place);
+        let verdict = outputs.decide(&mut walk, w, starved, place);
         if matches!(verdict, Verdict::Granted { .. })
             && !w.ticket.ask.claims_only()
             && let Some(p) = policy

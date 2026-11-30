@@ -52,6 +52,8 @@ fn ticket(
         disk: None,
         asked_at_ms: at,
         seq: 0,
+        ledger_root: None,
+        output_bindings: Default::default(),
         registered_tick: None,
         deadline_tick: None,
         policy: None,
@@ -509,3 +511,5 @@ fn percentages_use_the_effective_budget_after_a_live_reserve_tightens_it() {
         }
     );
 }
+
+mod outputs;

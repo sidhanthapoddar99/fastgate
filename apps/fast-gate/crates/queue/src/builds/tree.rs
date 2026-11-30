@@ -231,7 +231,7 @@ fn blocks(stat: &Stat, seen: &mut BTreeSet<u64>) -> u64 {
     }
 }
 
-fn clear(directory: &OwnedFd) -> io::Result<()> {
+pub(crate) fn clear(directory: &OwnedFd) -> io::Result<()> {
     for entry in Dir::read_from(directory)? {
         let entry = entry?;
         if dot(entry.file_name()) {

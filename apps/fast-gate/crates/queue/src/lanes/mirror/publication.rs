@@ -8,6 +8,8 @@ mod freeze;
 mod launch;
 mod mount;
 mod projection;
+
+pub(crate) use projection::without_submounts;
 mod source_tree;
 
 use super::{Contents, Mirror};
@@ -327,12 +329,29 @@ impl SourceGrant<'_> {
         self.source.intent.policy
     }
 
+    pub(crate) fn owns_output_journal(&self, control: RootIdentity, writer: &Registration) -> bool {
+        self._pins.journal().is_some_and(|journal| {
+            crate::lanes::journal::try_lock(&journal)
+                .is_ok_and(|journal| journal.owns_output(control, writer))
+        })
+    }
+
+    pub(crate) fn retained_bytes(&self) -> Option<u64> {
+        self.source.tree.as_ref().map(|tree| tree.retained_bytes())
+    }
+
     pub fn directory_projection(&self) -> Option<DirectoryProjection> {
         Some(self.source.directory_projection)
     }
 
     pub fn provider_root(&self) -> RootIdentity {
         self.mount.identity()
+    }
+
+    // The output verifier resolves the name on its bounded reader, relative to its pinned
+    // backing, and checks that the provider still has this grant's exact root.
+    pub(crate) fn output_provider_path(&self) -> &Path {
+        self.mount.path()
     }
 
     /// Supply the source bind and private shared-memory parameters for one sandbox entry.

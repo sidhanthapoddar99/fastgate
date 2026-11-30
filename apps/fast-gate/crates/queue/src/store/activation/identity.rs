@@ -21,7 +21,7 @@ pub(super) struct Stable {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-enum Filesystem {
+pub(in crate::store) enum Filesystem {
     Persistent {
         format: String,
         uuid: String,
@@ -151,6 +151,11 @@ struct Mount {
     id: u64,
     fstype: String,
     uuid: Option<String>,
+}
+
+pub(in crate::store) fn backing(path: &Path) -> Result<Filesystem> {
+    let (mount, _) = directory(path)?;
+    filesystem(path, mount)
 }
 
 fn filesystem(root: &Path, mount: u64) -> Result<Filesystem> {

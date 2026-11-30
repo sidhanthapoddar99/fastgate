@@ -1,4 +1,5 @@
-//! Admission state used by version-2 jobs.
+//! Admission state for jobs and their shared outputs.
 
 pub mod invocation;
 pub mod lifecycle;
+pub mod output;

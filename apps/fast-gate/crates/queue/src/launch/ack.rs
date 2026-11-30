@@ -465,6 +465,7 @@ mod tests {
         let reg = Registration {
             run: crate::RunId::new("reserve-wait").expect("id"),
             seq: 1,
+            ledger_root: None,
         };
         let path = reserve_ack(&store, &reg).expect("reserve");
         AckFile::authorize(&path, reg.seq, None).expect("authorize owner");
@@ -492,6 +493,7 @@ mod tests {
         let reg = Registration {
             run: crate::model::RunId::new("outer").expect("id"),
             seq: 19,
+            ledger_root: None,
         };
         let a = reserve_ack(&store, &reg).expect("first");
         let b = reserve_ack(&store, &reg).expect("second");
@@ -518,6 +520,7 @@ mod tests {
         let reg = Registration {
             run: crate::model::RunId::new("contended").expect("id"),
             seq: 20,
+            ledger_root: None,
         };
         let path = reserve_ack(&store, &reg).expect("reserve");
         let held = std::fs::File::open(&path).expect("open receipt");

@@ -26,6 +26,7 @@ pub(in crate::lanes) fn fixture() -> (
     let grant = Registration {
         run: RunId::new("writer").unwrap(),
         seq: 1,
+        ledger_root: None,
     };
     (temp, lane, pins, grant)
 }

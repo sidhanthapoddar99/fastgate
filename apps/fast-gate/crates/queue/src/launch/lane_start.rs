@@ -61,6 +61,12 @@ impl Update<'_> {
             cutoff,
             job_input,
         } = self;
+        let job = if matches!(phase, Phase::Mark) {
+            let deadline = cutoff.instant().ok_or_else(super::watch::clock_limit)?;
+            store.stage_job_launch(registration, job_input, ack, deadline)?
+        } else {
+            None
+        };
         let a = store.lock_for_lane(cutoff)?;
         let (snapshot, reg, slice, ack) = (
             store.clone(),
@@ -68,7 +74,6 @@ impl Update<'_> {
             slice.clone(),
             ack.to_owned(),
         );
-        let job_input = job_input.map(str::to_owned);
         #[cfg(test)]
         let stall = bounded_io::stalls::take(match phase {
             Phase::Mark => bounded_io::stalls::Point::AdmissionCheck,
@@ -78,25 +83,32 @@ impl Update<'_> {
         let updates = read(store.root(), "checked under admission", cutoff, move || {
             #[cfg(test)]
             bounded_io::stalls::hold(stall);
-            build_updates(&snapshot, &reg, &slice, &ack, phase, job_input.as_deref())
+            build_updates(&snapshot, &reg, &slice, &ack, phase)
         })?;
         let Some(updates) = updates else {
             return Ok(false);
         };
-        write_updates(
+        let owner = store.clone();
+        let (a, installed) = write_updates(
             store.root(),
             cutoff,
             updates.into_iter().flatten(),
             a,
-            |_| Ok(()),
-        )?
-        .release()
-        .map_err(|e| store::io(store.root(), "unlocked", &e))?;
+            move |held| {
+                job.map(|job| owner.commit_open_handoff(held, job))
+                    .transpose()
+            },
+        )?;
+        a.release()
+            .map_err(|e| store::io(store.root(), "unlocked", &e))?;
+        if let Some(installed) = installed {
+            installed.sync()?;
+        }
         Ok(true)
     }
 }
 
-type Updates = [Option<RecordBytes>; 3];
+type Updates = [Option<RecordBytes>; 2];
 
 fn build_updates(
     store: &Store,
@@ -104,17 +116,14 @@ fn build_updates(
     slice: &Slice,
     ack: &str,
     phase: Phase,
-    job_input: Option<&str>,
 ) -> Result<Option<Updates>> {
     let mut record = store.registered_launch(registration)?;
     if store.cancelled(registration)? {
         return Ok(None);
     }
     let registered = record.stage == Stage::Launching && record.ack.as_deref() == Some(ack);
-    let mut job = None;
     let (update, ownership) = match phase {
         Phase::Mark if record.stage == Stage::Admitted => {
-            job = store.job_launch_update(registration, job_input, ack)?;
             record.stage = Stage::Launching;
             record.ack = Some(ack.to_owned());
             (true, SliceOwnership::claim(ack))
@@ -133,7 +142,7 @@ fn build_updates(
         .then(|| store.launch_update(&registration.run, &record))
         .transpose()?;
     let monitor = store.monitor_update(registration, ack, slice, ownership)?;
-    Ok(Some([job, launch, Some(monitor)]))
+    Ok(Some([launch, Some(monitor)]))
 }
 
 pub(super) use crate::store::HeldAdmission;
@@ -147,13 +156,13 @@ pub(super) fn read<T: Send + 'static>(
     bounded_io::read_before(cutoff, || Ok(work())).map_err(|e| store::io(path, operation, &e))?
 }
 
-pub(super) fn write_updates(
+pub(super) fn write_updates<T: Send + 'static>(
     root: &Path,
     cutoff: MonotonicDeadline,
     updates: impl IntoIterator<Item = RecordBytes> + Send + 'static,
     admission: HeldAdmission,
-    finish: impl FnOnce(&Admission) -> Result<()> + Send + 'static,
-) -> Result<HeldAdmission> {
+    finish: impl FnOnce(&Admission) -> Result<T> + Send + 'static,
+) -> Result<(HeldAdmission, T)> {
     #[cfg(test)]
     let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StageWrite);
     let stages = bounded_io::write_before(cutoff, move || {
@@ -182,7 +191,7 @@ pub(super) fn write_updates(
         }
         cutoff.time_left()?;
         let result = finish(owned.get());
-        Ok(result.map(|()| owned))
+        Ok(result.map(|result| (owned, result)))
     });
     let unused = admission
         .lock()

@@ -5,7 +5,7 @@
 //! and again unseen. Its writes are atomic, so only another writer or a hand makes it so.
 
 use super::open::{open, read_bounded, read_small};
-use super::{Admission, Store, io};
+use super::{Admission, Store, io, staged};
 use crate::bounded_io::MAX_BYTES;
 use crate::model::{FORMAT, now_ms};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -21,7 +21,7 @@ const SEQ: &str = "seq";
 /// A project's last grant is forgotten after a day.
 const KEEP_MS: u64 = 86_400_000;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 struct Turns {
     format: u32,
     /// Each project's last grant, in milliseconds since the epoch.
@@ -47,28 +47,67 @@ impl Turns {
     }
 }
 
+pub(super) struct PreparedTurn {
+    before: Turns,
+    file: staged::Prepared,
+}
+
 impl Store {
-    /// When each project last got a grant. Compact an oversized file from an older writer.
+    /// When each project last got a grant. Writes compact oversized old hints.
     pub fn served(&self, _: &Admission) -> fast_gate_diag::Result<BTreeMap<String, u64>> {
-        let (mut turns, oversized) = self.read_turns()?;
-        if oversized {
-            self.write_turns(&mut turns, None)?;
-        }
-        Ok(turns.served)
+        Ok(self.read_turns()?.served)
     }
 
     /// Notes a grant to `project` now.
     pub(crate) fn serve(&self, _: &Admission, project: &str) -> fast_gate_diag::Result<()> {
-        let (mut turns, _) = self.read_turns()?;
+        let mut turns = self.read_turns()?;
         turns.format = FORMAT;
         turns.served.insert(project.to_owned(), now_ms());
         self.write_turns(&mut turns, Some(project))
     }
 
+    pub(super) fn stage_turn(
+        &self,
+        project: &str,
+        deadline: std::time::Instant,
+    ) -> fast_gate_diag::Result<PreparedTurn> {
+        let before = self.read_turns()?;
+        let mut after = before.clone();
+        after.format = FORMAT;
+        after.served.insert(project.to_owned(), now_ms());
+        let path = self.root.join(FILE);
+        let bytes = Self::encode_turns(&path, &mut after, Some(project))?;
+        let file = staged::Prepared::new(path, bytes, deadline, false)?;
+        Ok(PreparedTurn { before, file })
+    }
+
+    pub(super) fn matches_turn(&self, turn: &PreparedTurn) -> fast_gate_diag::Result<bool> {
+        Ok(self.read_turns()? == turn.before)
+    }
+
+    pub(super) fn install_turn(
+        &self,
+        turn: PreparedTurn,
+    ) -> fast_gate_diag::Result<staged::Installed> {
+        turn.file.check_parent(self.pinned(""))?;
+        turn.file.install(true)
+    }
+
     fn write_turns(&self, turns: &mut Turns, newest: Option<&str>) -> fast_gate_diag::Result<()> {
         let path = self.root.join(FILE);
+        let bytes = Self::encode_turns(&path, turns, newest)?;
+        let _ = fast_gate_home::atomic::write(&path, &bytes)
+            .map_err(|d| io(&path, "written", &std::io::Error::other(d.cause)))?;
+        Ok(())
+    }
+
+    fn encode_turns(
+        path: &std::path::Path,
+        turns: &mut Turns,
+        newest: Option<&str>,
+    ) -> fast_gate_diag::Result<Vec<u8>> {
         let encode =
-            |turns: &Turns| serde_json::to_vec(turns).map_err(|e| io(&path, "written", &e.into()));
+            |turns: &Turns| serde_json::to_vec(turns).map_err(|e| io(path, "written", &e.into()));
         let now = now_ms();
         turns
             .served
@@ -77,18 +116,16 @@ impl Store {
         if bytes.len() > MAX_BYTES {
             turns
                 .compact(newest)
-                .map_err(|e| io(&path, "written", &e.into()))?;
+                .map_err(|e| io(path, "written", &e.into()))?;
             bytes = encode(turns)?;
         }
-        let _ = fast_gate_home::atomic::write(&path, &bytes)
-            .map_err(|d| io(&path, "written", &std::io::Error::other(d.cause)))?;
-        Ok(())
+        Ok(bytes)
     }
 
-    fn read_turns(&self) -> fast_gate_diag::Result<(Turns, bool)> {
+    fn read_turns(&self) -> fast_gate_diag::Result<Turns> {
         let path = self.root.join(FILE);
         let Some(opened) = open(&path)? else {
-            return Ok((Turns::default(), false));
+            return Ok(Turns::default());
         };
         // The single immediate grant path in an earlier writer could make an arbitrarily
         // large file using a library-supplied project name. This history is a fairness hint.
@@ -100,13 +137,10 @@ impl Store {
             .map_err(|e| io(&path, "read", &e))?
             .len();
         if len > limit as u64 {
-            return Ok((
-                Turns {
-                    format: FORMAT,
-                    served: BTreeMap::new(),
-                },
-                true,
-            ));
+            return Ok(Turns {
+                format: FORMAT,
+                served: BTreeMap::new(),
+            });
         }
         let bytes = read_bounded(&opened, &path, limit)?;
         let bad = |why: String| {
@@ -122,7 +156,7 @@ impl Store {
         if turns.format != FORMAT {
             return Err(bad(format!("it is in format {}", turns.format)));
         }
-        Ok((turns, bytes.len() > MAX_BYTES))
+        Ok(turns)
     }
 
     /// The next number in the count of runs that registered, under the admission lock: `seq`,

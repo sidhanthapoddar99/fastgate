@@ -126,6 +126,26 @@ impl Room {
         room
     }
 
+    /// Positive adjustments reserve room, and negative ones transfer it into a reader.
+    pub(super) fn output_room(
+        &mut self,
+        debit: &crate::store::OutputDebit,
+        threads: i64,
+        memory: i64,
+    ) {
+        self.threads = self.threads.saturating_sub(threads);
+        self.ledger_threads = self.ledger_threads.saturating_sub(threads);
+        self.memory = self.memory.saturating_sub(memory);
+        self.live = self.live.saturating_sub(memory);
+        let project = self.projects.entry(debit.project.clone()).or_default();
+        project.total.charge(threads, memory);
+        project
+            .checkouts
+            .entry(debit.checkout.clone())
+            .or_default()
+            .charge(threads, memory);
+    }
+
     pub(super) fn build_memory_room(&self) -> u64 {
         if self.pressure.is_some_and(|value| value >= PRESSURE_STOP) {
             return 0;

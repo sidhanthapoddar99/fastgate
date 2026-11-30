@@ -76,7 +76,7 @@ fn mount_stat(fd: impl AsFd, id: StatxFlags, extras: StatxFlags) -> Result<fs::S
 }
 
 impl RootIdentity {
-    pub(super) fn read(fd: impl AsFd) -> Result<Self> {
+    pub(crate) fn read(fd: impl AsFd) -> Result<Self> {
         let stat = fs::fstat(&fd)?;
         let mount = mount_stat(fd, MNT_ID_UNIQUE, StatxFlags::BTIME)?;
         Ok(Self {
@@ -88,7 +88,7 @@ impl RootIdentity {
         })
     }
 
-    pub(super) fn durable(fd: impl AsFd) -> Result<Self> {
+    pub(crate) fn durable(fd: impl AsFd) -> Result<Self> {
         Self::read(fd)?.require_birth()
     }
 
