@@ -294,3 +294,55 @@ ignore = true
     assert_eq!(code(&output), 0, "{run}");
     assert_eq!(fs::read_to_string(root.join("proof")).unwrap(), "new");
 }
+
+#[test]
+fn replacing_a_tracked_link_with_a_directory_selects_its_consumer() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    fs::write(
+        root.join("fast-gate.toml"),
+        r#"[target.consumer]
+runner = "command"
+command = ["sh", "-c", "cat pivot/../payload.txt > proof"]
+selection = "affected"
+needs = ["prepare"]
+[step.prepare]
+command = ["true"]
+inputs = ["pivot/../payload.txt"]
+[[rule]]
+paths = ["pivot"]
+ignore = true
+"#,
+    )
+    .expect("config");
+    fs::create_dir_all(root.join("other/branch")).unwrap();
+    fs::write(root.join("other/branch/keep.txt"), "keep").unwrap();
+    fs::write(root.join("other/payload.txt"), "through the link").unwrap();
+    fs::write(root.join("payload.txt"), "at the root").unwrap();
+    let pivot = root.join("pivot");
+    symlink("other/branch", &pivot).unwrap();
+    git(
+        root,
+        &["add", "fast-gate.toml", "other", "payload.txt", "pivot"],
+    );
+    git(root, &["commit", "-qm", "track the path through pivot"]);
+
+    let (plan, out) = sample.json(&["plan", "--changed", "HEAD"]);
+    assert_eq!(code(&out), 0, "{plan}");
+    assert!(names(&plan).is_empty(), "{plan}");
+
+    fs::remove_file(&pivot).unwrap();
+    fs::create_dir(&pivot).unwrap();
+    let (plan, out) = sample.json(&["plan", "--changed", "HEAD"]);
+    assert_eq!(code(&out), 0, "{plan}");
+    assert_eq!(names(&plan), ["consumer"], "{plan}");
+    let (run, out) = sample.json(&["run", "--changed", "HEAD"]);
+    assert_eq!(code(&out), 0, "{run}");
+    assert_eq!(
+        fs::read_to_string(root.join("proof")).unwrap(),
+        "at the root"
+    );
+}

@@ -170,21 +170,30 @@ fn accounted_for(
     };
     let resolved = root.join(resolved);
     let known = |path: &Path| {
-        repo_path(root, path).is_some_and(|name| {
-            !name.contains(['*', '?', '[', '{'])
-                && git_tracks(name, tracked)
-                && !changes
-                    .paths
-                    .iter()
-                    .any(|changed| Path::new(name).starts_with(changed))
+        repo_path(root, path)
+            .is_some_and(|name| !name.contains(['*', '?', '[', '{']) && git_tracks(name, tracked))
+    };
+    let touched = |path: &Path| {
+        path.strip_prefix(root).ok().is_none_or(|relative| {
+            changes
+                .paths
+                .iter()
+                .any(|changed| relative.starts_with(changed))
         })
     };
-    known(&resolved) && walk_links(root, declared, known).as_ref() == Some(&resolved)
+    known(&resolved)
+        && !touched(&resolved)
+        && walk_links(root, declared, known, touched).as_ref() == Some(&resolved)
 }
 
-/// Verify every link that contributes to reaching a fixed path. An untracked link or a hop
-/// outside the project leaves Git unable to account for the input.
-fn walk_links(root: &Path, declared: &Path, known: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+/// Check each component in order, even those a later parent component takes off the path.
+/// A changed ordinary directory can be the former location of a tracked link.
+fn walk_links(
+    root: &Path,
+    declared: &Path,
+    known: impl Fn(&Path) -> bool,
+    touched: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
     let mut pending: VecDeque<_> = components(declared.strip_prefix(root).ok()?).collect();
     let mut at = root.to_path_buf();
     let mut hops = 0;
@@ -196,6 +205,9 @@ fn walk_links(root: &Path, declared: &Path, known: impl Fn(&Path) -> bool) -> Op
             continue;
         }
         at.push(next);
+        if touched(&at) {
+            return None;
+        }
         if !at.symlink_metadata().ok()?.is_symlink() {
             continue;
         }
