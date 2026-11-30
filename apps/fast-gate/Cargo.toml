@@ -88,6 +88,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Cache hits hash the whole executable. Optimise SHA-256 in dev and test builds too.
+[profile.dev.package.sha2]
+opt-level = 3
+
 # Release builds, the binaries that ship: full optimization, one codegen unit and fat LTO, so the
 # compiler sees the whole program at once. The binary is faster and smaller; the price is a last
 # build step that runs on one core, so only release builds pay it. Debug info is stripped.
