@@ -102,6 +102,7 @@ pub struct Evidence {
     environment: BTreeSet<String>,
     protected_root: Option<RootIdentity>,
     producers_passed: bool,
+    affinity: Option<Vec<u32>>,
 }
 
 impl Evidence {
@@ -114,6 +115,7 @@ impl Evidence {
             environment: BTreeSet::new(),
             protected_root: None,
             producers_passed: false,
+            affinity: None,
         }
     }
 
@@ -142,6 +144,11 @@ impl Evidence {
     /// This alone does not prove the runner's full case verdict.
     pub fn producers_passed(&self) -> bool {
         self.producers_passed
+    }
+
+    /// The exact current-thread affinity returned by a supported traced lookup.
+    pub fn cpu_affinity(&self) -> Option<&[u32]> {
+        self.affinity.as_deref()
     }
 
     pub fn inputs(&self) -> &BTreeSet<Input> {

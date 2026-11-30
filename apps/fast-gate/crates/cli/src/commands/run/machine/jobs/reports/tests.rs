@@ -41,6 +41,8 @@ fn exceeding_the_combined_budget_keeps_settled_rows_and_names_the_remainder() {
         filter: None,
         run_id: "coordinator",
         rerun: "fast-gate run",
+        result_reuse: false,
+        matches: None,
     };
     let root = clap::Command::new("fast-gate");
     let ctx = Ctx {

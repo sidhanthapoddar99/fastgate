@@ -9,12 +9,16 @@ use crate::view::{Reads, RecipeKey};
 use crate::{
     Cache, Candidate, Context, Input, Lookup, NativePolicy, Prepared, Unkeyable, key::feed,
 };
-use fast_gate_observe::{Recorder, RunIdentity, probe};
+use fast_gate_observe::{Recorder, RunIdentity, Trace, probe};
 use fast_gate_process::{
     deadline::MonotonicDeadline,
     sandbox::launch::{Command, DeclaredFacts, MOUNTED_HELPER, Pending},
 };
-use fast_gate_queue::{Ended, Launch, Lease};
+use fast_gate_queue::{
+    Ended, Launch, Lease,
+    jobs::lifecycle::{AdmittedJob, Verdict},
+    launch::Interrupt,
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
@@ -111,6 +115,26 @@ pub struct PreparedCommand<'a> {
     checked: Prepared<'a>,
     recipe: &'a CommandRecipe<'a>,
     args: Vec<OsString>,
+}
+
+pub struct CommandRecording<'a, 'view> {
+    prepared: &'a PreparedCommand<'view>,
+    launch: Pending,
+    recorder: Recorder,
+    trace: Trace,
+    clock: Option<crate::store::LaunchClock>,
+    until: Instant,
+}
+
+pub struct CommandResult {
+    pub exit: u8,
+    pub wall_ms: u64,
+    pub published: bool,
+}
+
+enum Certified {
+    Pass(Candidate),
+    Fail(crate::VerifiedFailure),
 }
 
 impl LaneSource<'_> {
@@ -211,26 +235,54 @@ impl PreparedCommand<'_> {
     /// A whole command without a report passes on a clean exit and a complete live trace.
     /// The caller cannot attach a trace, verdict or completion from another execution.
     pub fn execute(self, lease: &mut Lease, deadline: Instant) -> Result<Candidate, Unkeyable> {
-        let deadline = deadline.min(self.source.deadline);
-        let cutoff = MonotonicDeadline::from_instant(deadline)
-            .ok_or_else(|| Unkeyable("the protected deadline is out of range".into()))?;
         if lease.registration() != *self.source.grant.registration() {
             return Err(Unkeyable(
                 "the prepared command belongs to another queue lease".into(),
             ));
         }
-        let target = &lease.record().ticket.who.target;
-        let target = target.strip_prefix("run:target:").unwrap_or(target);
+        let who = &lease.record().ticket.who;
+        let target = who
+            .target
+            .strip_prefix("run:target:")
+            .unwrap_or(&who.target);
         if target != self.checked.run.target {
             return Err(Unkeyable(
                 "the prepared command names another queue target".into(),
             ));
         }
-        if lease.record().ticket.who.project != self.cache.project().as_str() {
+        if who.project != self.cache.project().as_str() {
             return Err(Unkeyable(
                 "the queue lease belongs to another cache project".into(),
             ));
         }
+        let mut recording = self.begin(deadline)?;
+        let started = start(self.source.grant, lease, &mut recording.launch)?;
+        let cutoff = recording.launch.cutoff();
+        let authorized = self.source.grant.authorize_launch(recording.launch);
+        let finished = started
+            .wait_until(cutoff)
+            .map_err(|_| Unkeyable("the protected command could not retire".into()))?;
+        let authorized = authorized.map_err(unavailable)?;
+        match self.certify(
+            recording.recorder,
+            recording.trace,
+            recording.clock,
+            authorized,
+            &finished,
+            recording.until,
+        )? {
+            Certified::Pass(candidate) => Ok(candidate),
+            Certified::Fail(failure) => {
+                self.cache.record_failure(failure)?;
+                Err(Unkeyable("the protected command failed".into()))
+            }
+        }
+    }
+
+    pub fn begin(&self, deadline: Instant) -> Result<CommandRecording<'_, '_>, Unkeyable> {
+        let deadline = deadline.min(self.source.deadline);
+        let cutoff = MonotonicDeadline::from_instant(deadline)
+            .ok_or_else(|| Unkeyable("the protected deadline is out of range".into()))?;
         let program = self.source.logical.join(self.recipe.program);
         let mut recorder =
             Recorder::new(self.source.observation_policy(), self.checked.run.clone());
@@ -247,18 +299,31 @@ impl PreparedCommand<'_> {
             .begin(Some(deadline))
             .map_err(unavailable)?
             .ok_or_else(|| Unkeyable("a live tracer could not start".into()))?;
-        let mut launch = self.launch(&program, &trace, deadline, cutoff)?;
+        let launch = self.launch(&program, &trace, deadline, cutoff)?;
         let clock = self
             .native_policy()
             .ok()
             .map(|(policy, _)| policy.read_at_launch())
             .transpose()?;
-        let started = start(self.source.grant, lease, &mut launch)?;
-        let authorized = self.source.grant.authorize_launch(launch);
-        let finished = started
-            .wait_until(cutoff)
-            .map_err(|_| Unkeyable("the protected command could not retire".into()))?;
-        let authorized = authorized.map_err(unavailable)?;
+        Ok(CommandRecording {
+            prepared: self,
+            launch,
+            recorder,
+            trace,
+            clock,
+            until: deadline,
+        })
+    }
+
+    fn certify(
+        &self,
+        mut recorder: Recorder,
+        trace: Trace,
+        clock: Option<crate::store::LaunchClock>,
+        authorized: fast_gate_queue::lanes::SourceExecution<'_>,
+        finished: &fast_gate_queue::Finished,
+        deadline: Instant,
+    ) -> Result<Certified, Unkeyable> {
         if !authorized.matches_context(
             &self.recipe.context.fast_gate_binary,
             self.checked.recipe.context().environment,
@@ -291,10 +356,9 @@ impl PreparedCommand<'_> {
         })?;
         let candidate = candidate.with_clock(clock).bind(self.cache);
         if !status.success() {
-            self.cache.record_failure(candidate.into_failure())?;
-            return Err(Unkeyable("the protected command failed".into()));
+            return Ok(Certified::Fail(candidate.into_failure()));
         }
-        Ok(candidate)
+        Ok(Certified::Pass(candidate))
     }
 
     fn launch(
@@ -328,6 +392,123 @@ impl PreparedCommand<'_> {
         )
         .map_err(unavailable)
     }
+}
+
+impl CommandRecording<'_, '_> {
+    pub fn run_job(
+        mut self,
+        mut job: AdmittedJob,
+        input: &str,
+        interrupt: &Interrupt,
+        source_old_enough: bool,
+    ) -> fast_gate_diag::Result<CommandResult> {
+        let grant = self.prepared.source.grant;
+        if !job.matches_target(
+            self.prepared.cache.project(),
+            &self.prepared.checked.run.target,
+        ) {
+            return Err(job_fault(std::io::Error::other(
+                "the admitted target changed",
+            )));
+        }
+        let stdin = self.launch.take_stdin().map_err(job_fault)?;
+        let stderr = self.launch.take_stderr();
+        let started = grant.launch_job_before(
+            &mut job,
+            input,
+            self.launch.argv(),
+            |cmd| {
+                cmd.stdin(stdin).stdout(Stdio::null()).stderr(stderr);
+            },
+            self.launch.cutoff(),
+        )?;
+        let Launch::Started(started) = started else {
+            job.finish_unstarted("the protected job was cancelled".into())?;
+            return Ok(CommandResult {
+                exit: 3,
+                wall_ms: 0,
+                published: false,
+            });
+        };
+        let authorized = grant.authorize_launch(self.launch);
+        let retired = job.retire_observed(*started, interrupt, |_| {})?;
+        let finished = retired.finished();
+        let (exit, verdict) = command_verdict(finished, authorized.is_ok(), interrupt.requested());
+        let wall_ms = finished.wall_ms;
+        let candidate = authorized
+            .ok()
+            .filter(|_| matches!(exit, 0 | 1))
+            .and_then(|authorized| {
+                self.prepared
+                    .certify(
+                        self.recorder,
+                        self.trace,
+                        self.clock,
+                        authorized,
+                        finished,
+                        self.until,
+                    )
+                    .ok()
+            });
+        let settled = retired.finish(verdict)?;
+        let exit = match settled.result() {
+            Some(Verdict::Pass) if exit == 0 => 0,
+            Some(Verdict::Fail) if exit == 1 => 1,
+            _ if exit == 130 => 130,
+            _ => 3,
+        };
+        let published = match (exit, candidate) {
+            (0, Some(Certified::Pass(candidate))) if source_old_enough => self
+                .prepared
+                .cache
+                .publish(candidate, SystemTime::now())
+                .is_ok(),
+            (1, Some(Certified::Fail(failure))) => {
+                let _ = self.prepared.cache.record_failure(failure);
+                false
+            }
+            _ => false,
+        };
+        Ok(CommandResult {
+            exit,
+            wall_ms,
+            published,
+        })
+    }
+}
+
+fn command_verdict(
+    finished: &fast_gate_queue::Finished,
+    authorized: bool,
+    cancelled: bool,
+) -> (u8, Verdict) {
+    if cancelled {
+        return (
+            130,
+            Verdict::Unjudged("the protected command was interrupted".into()),
+        );
+    }
+    if authorized
+        && finished.left == 0
+        && let Ended::Exited(status) = finished.ended
+    {
+        match status.code() {
+            Some(0) => return (0, Verdict::Pass),
+            Some(1) => return (1, Verdict::Fail),
+            _ => {}
+        }
+    }
+    (
+        3,
+        Verdict::Unjudged("the protected command did not retire with a complete verdict".into()),
+    )
+}
+
+fn job_fault(_: std::io::Error) -> Box<fast_gate_diag::Diagnostic> {
+    Box::new(fast_gate_diag::Diagnostic::error(
+        &fast_gate_diag::codes::queue::COMMAND_NOT_RUN,
+        "the protected job could not prepare its input",
+    ))
 }
 
 fn start(

@@ -21,7 +21,8 @@ const SYSCALLS: &str = concat!(
     "%network,%ipc,mq_open,mq_unlink,mq_timedsend,mq_timedreceive,mq_notify,mq_getsetattr,",
     "sendfile,splice,copy_file_range,io_uring_setup,io_uring_enter,io_uring_register,",
     "open_by_handle_at,pidfd_getfd,unshare,setns,seccomp,prctl,fstat,ioctl,",
-    "ptrace,process_vm_readv,process_vm_writev,fanotify_init,inotify_add_watch,io_setup,io_submit,bpf"
+    "ptrace,process_vm_readv,process_vm_writev,fanotify_init,inotify_add_watch,io_setup,io_submit,bpf,",
+    "sched_getaffinity,sched_setaffinity"
 );
 
 pub struct Recorder {
@@ -131,6 +132,19 @@ impl Recorder {
             self.passed += 1;
         }
         self.evidence.unkeyable.extend(parsed.faults);
+        if let Some(mask) = parsed.affinity {
+            if self
+                .evidence
+                .affinity
+                .as_ref()
+                .is_some_and(|known| known != &mask)
+            {
+                self.refuse(Unkeyable::UnsupportedOperation(
+                    "changing cpu affinity".into(),
+                ));
+            }
+            self.evidence.affinity = Some(mask);
+        }
         let classifier = self.classifier.clone();
         let evidence = Evidence::new(self.evidence.identity.clone());
         self.collect(until, move || {

@@ -1,7 +1,12 @@
 use super::{field, invalid};
 use rustix::thread::CpuSet;
 use sha2::Sha256;
-use std::{collections::BTreeMap, fs::File, io, io::Read};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io,
+    io::Read,
+};
 
 const MAX_CPUINFO: u64 = 4 * 1024 * 1024;
 
@@ -14,12 +19,16 @@ pub(super) fn bind(digest: &mut Sha256, affinity: &CpuSet) -> io::Result<()> {
         return Err(invalid("the CPU feature inventory exceeded its limit"));
     }
     let features = inventory(&text)?;
-    field(digest, &affinity.count().to_le_bytes());
-    for cpu in (0..CpuSet::MAX_CPU).filter(|&cpu| affinity.is_set(cpu)) {
-        let facts = features
-            .get(&cpu)
-            .ok_or_else(|| invalid("an allowed CPU has no kernel feature inventory"))?;
-        field(digest, &(cpu as u32).to_le_bytes());
+    let classes = (0..CpuSet::MAX_CPU)
+        .filter(|&cpu| affinity.is_set(cpu))
+        .map(|cpu| {
+            features
+                .get(&cpu)
+                .ok_or_else(|| invalid("an allowed CPU has no kernel feature inventory"))
+        })
+        .collect::<io::Result<BTreeSet<_>>>()?;
+    field(digest, &(classes.len() as u64).to_le_bytes());
+    for facts in classes {
         field(digest, &(facts.len() as u64).to_le_bytes());
         for (name, values) in facts {
             field(digest, name.as_bytes());

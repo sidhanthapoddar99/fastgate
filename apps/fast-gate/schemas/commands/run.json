@@ -83,7 +83,7 @@
             "additionalProperties": false,
             "properties": {
               "target": { "type": "string" },
-              "decision": { "enum": ["bypassed", "unkeyable"] },
+              "decision": { "enum": ["bypassed", "unkeyable", "hit", "miss"] },
               "why": { "type": "string" }
             }
           }

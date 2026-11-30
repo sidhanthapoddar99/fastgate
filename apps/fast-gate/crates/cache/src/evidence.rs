@@ -13,6 +13,7 @@ pub enum InputKind {
     Existence,
     Directory,
     WorkingDirectory,
+    CpuAffinity,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -20,6 +21,15 @@ pub enum InputKind {
 pub struct Input {
     pub path: PathBuf,
     pub kind: InputKind,
+}
+
+impl Input {
+    pub(crate) fn cpu_affinity() -> Self {
+        Self {
+            path: ".".into(),
+            kind: InputKind::CpuAffinity,
+        }
+    }
 }
 
 /// The lookup outcome the recorder saw for a specific operation.

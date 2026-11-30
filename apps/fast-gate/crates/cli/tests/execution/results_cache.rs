@@ -62,3 +62,117 @@ fn why_shows_the_reason_even_with_only_summary_output() {
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert!(stdout(&out).contains("cache t — the target has no verified protected execution view"));
 }
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_the_pass_and_runs_again_after_a_one_byte_edit() {
+    verify_live_reuse("");
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_a_pass_that_observed_cpu_affinity() {
+    verify_live_reuse(", \"affinity\"");
+}
+
+fn verify_live_reuse(extra_arg: &str) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let work = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let program = root.join("command");
+    let source = std::env::var_os("FAST_GATE_TEST_CACHE_COMMAND").expect("static command fixture");
+    std::fs::copy(source, &program).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let input = root.join("input");
+    std::fs::write(&input, b"A").unwrap();
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        format!(
+            r#"
+[project]
+deterministic-apart-from-traced-inputs = true
+result-cache-clock-ttl = "5m"
+
+[target.t]
+runner = "command"
+command = ["./command", "input"{extra_arg}]
+
+[target.t.env]
+LC_ALL = "C"
+TZ = "UTC0"
+
+[target.t.audit]
+environment = []
+"#
+        ),
+    )
+    .unwrap();
+    crate::common::git(root, &["init", "-q", "-b", "main"]);
+    crate::common::git(root, &["add", "--", "command", "input", "fast-gate.toml"]);
+    crate::common::git(root, &["commit", "-q", "-m", "tracked inputs"]);
+    let changed = ["command", "input", "fast-gate.toml"]
+        .map(|path| {
+            let stat = std::fs::metadata(root.join(path)).unwrap();
+            std::time::UNIX_EPOCH
+                + std::time::Duration::new(stat.ctime() as u64, stat.ctime_nsec() as u32)
+        })
+        .into_iter()
+        .max()
+        .unwrap();
+    wait_until_cacheable(changed);
+
+    let run = || {
+        let out = crate::common::fixture::run(
+            root,
+            home.path(),
+            &["run", "t", "--json"],
+            &[("FASTGATE_GUARD", "required")],
+        );
+        let doc: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|why| panic!("{why}: {}", stdout(&out)));
+        (code(&out), doc)
+    };
+    let mut measured = std::time::Instant::now();
+    let (status, first) = run();
+    let cold = measured.elapsed();
+    assert_eq!(
+        (status, &first["cache"][0]["decision"]),
+        (0, &json!("miss")),
+        "{first}"
+    );
+    measured = std::time::Instant::now();
+    let (status, second) = run();
+    let warm = measured.elapsed();
+    assert_eq!(
+        (status, &second["cache"][0]["decision"]),
+        (0, &json!("hit")),
+        "{second}"
+    );
+    assert_eq!(second["width"], 0);
+    std::fs::write(input, b"!").unwrap();
+    measured = std::time::Instant::now();
+    let (status, third) = run();
+    let edited = measured.elapsed();
+    assert_eq!(
+        (status, &third["targets"][0]["status"]),
+        (1, &json!("failed")),
+        "{third}"
+    );
+    assert_eq!(third["width"], 1);
+    println!("whole command cold={cold:?}, hit={warm:?}, edited={edited:?}");
+}
+
+fn wait_until_cacheable(changed: std::time::SystemTime) {
+    use std::time::{Duration, SystemTime};
+    let cacheable = changed + Duration::from_secs(2);
+    let left = || {
+        cacheable
+            .duration_since(SystemTime::now())
+            .unwrap_or_default()
+    };
+    while !left().is_zero() {
+        std::thread::park_timeout(left());
+    }
+}

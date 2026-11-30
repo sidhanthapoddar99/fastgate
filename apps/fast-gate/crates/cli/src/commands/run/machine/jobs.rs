@@ -1,5 +1,6 @@
 //! Dispatch independent targets through their own leases in the original selection order.
 
+mod cache;
 mod reports;
 
 use super::{Ctx, Ended, Failure, Home, Launch, Outcome, Picked, Queue, RunId, Work};
@@ -125,7 +126,7 @@ impl Driver<'_, '_> {
                 LogDirectory::Private,
                 warnings,
             )?;
-            return match leaf.packet(self.ctx, target)? {
+            return match leaf {
                 LeafOutcome::Report(packet) => packet.render(self.ctx.json).map(Delivery::Complete),
                 LeafOutcome::Abort(outcome) => Ok(Delivery::Incomplete(outcome)),
             };
@@ -143,8 +144,7 @@ impl Driver<'_, '_> {
                     RunId::generate(),
                     LogDirectory::Invocation(root.identity()),
                     Vec::new(),
-                )?
-                .packet(self.ctx, target)
+                )
             },
         )
     }
@@ -162,7 +162,7 @@ impl Driver<'_, '_> {
         run: RunId,
         logs: LogDirectory,
         mut warnings: Vec<Diagnostic>,
-    ) -> Result<Leaf, Failure> {
+    ) -> Result<LeafOutcome, Failure> {
         let picked = Picked {
             targets: vec![target.into()],
             header: self.work.picked.header.clone(),
@@ -220,6 +220,12 @@ impl Driver<'_, '_> {
             job.finish_unstarted("the coordinator was interrupted".into())?;
             return Err(Diagnostic::error(&code::CANCELLED, "the run was interrupted").into());
         }
+        let mut admitted = Some(job);
+        if let Some(outcome) = cache::attempt(self, &work, &plan, &input, deadline, &mut admitted)?
+        {
+            return Ok(outcome);
+        }
+        job = admitted.expect("an uncached job retains its admitted lease");
         plan.registration = job.grant().registration;
         let args = crate::frame::worker_args(&WorkerPlan::Target(plan)).map_err(output_fault)?;
         let start = job.launch(&input, &args, |cmd| {
@@ -254,14 +260,15 @@ impl Driver<'_, '_> {
         if matches!(receipt.ended, Ended::Retired(_)) {
             fast_gate_run::folder::Scratch::sweep_only(self.home.root(), &mut warnings);
         }
-        Ok(Leaf {
+        Leaf {
             run,
             report,
             retired,
             interrupted: self.interrupt.requested(),
             warnings,
             peak: peaks[0],
-        })
+        }
+        .packet(self.ctx, target)
     }
 }
 

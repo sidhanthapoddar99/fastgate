@@ -38,6 +38,7 @@ pub(super) fn record(
         "mmap" | "mmap2" => call.fd_read(trace, Kind::Content, 4),
         "pipe" | "pipe2" => call.pipe(trace),
         "clone" | "clone3" | "fork" | "vfork" => call.spawn(trace),
+        "sched_getaffinity" => call.affinity(trace),
         "connect" | "accept" | "accept4" | "sendto" | "recvfrom" | "sendmsg" | "recvmsg"
         | "sendmmsg" | "recvmmsg" => {
             trace.faults.insert(Unkeyable::Network);
@@ -102,6 +103,38 @@ struct Call<'a> {
 }
 
 impl Call<'_> {
+    fn affinity(&self, trace: &mut Parsed) -> Option<()> {
+        let target = self.arg(0)?.parse::<u32>().ok()?;
+        if target != 0 && target != self.pid {
+            trace.faults.insert(Unkeyable::UnsupportedOperation(
+                "another task's cpu affinity".into(),
+            ));
+            return Some(());
+        }
+        let length = self
+            .result
+            .parse::<usize>()
+            .ok()
+            .filter(|length| *length > 0)?;
+        let mask = self.arg(2)?.strip_prefix('[')?.strip_suffix(']')?;
+        let cpus = mask
+            .split_ascii_whitespace()
+            .map(str::parse::<u32>)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        if cpus.is_empty()
+            || cpus.windows(2).any(|pair| pair[0] >= pair[1])
+            || *cpus.last()? as usize / 8 >= length
+        {
+            return None;
+        }
+        if trace.affinity.as_ref().is_some_and(|known| known != &cpus) {
+            return None;
+        }
+        trace.affinity = Some(cpus);
+        Some(())
+    }
+
     fn arg(&self, i: usize) -> Option<&str> {
         self.args.get(i).copied()
     }

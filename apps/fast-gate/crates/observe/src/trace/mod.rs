@@ -26,6 +26,7 @@ pub(crate) struct Access {
 pub(crate) struct Parsed {
     pub accesses: BTreeSet<Access>,
     pub faults: BTreeSet<Unkeyable>,
+    pub affinity: Option<Vec<u32>>,
     primary: Option<u32>,
     live: BTreeSet<u32>,
     exited: BTreeSet<u32>,

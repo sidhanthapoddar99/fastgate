@@ -41,6 +41,9 @@ impl Root {
     }
 
     pub fn capture(&self, input: &Input, now: SystemTime) -> Result<Entry, Unkeyable> {
+        if input.kind == InputKind::CpuAffinity && input.path == Path::new(".") {
+            return affinity();
+        }
         let path = &input.path;
         if !normalized(path) || protected(path) {
             return Err(Unkeyable(
@@ -73,6 +76,7 @@ impl Root {
             InputKind::Directory => directory(&mut hash, &fd)?,
             InputKind::Metadata => metadata(&mut hash, &meta, &file_revision),
             InputKind::Existence | InputKind::WorkingDirectory => {}
+            InputKind::CpuAffinity => return Err(unavailable()),
         }
         let again = self
             .pin(&input.path)
@@ -127,6 +131,30 @@ impl Root {
             recently_changed: recent(&parent, now),
         })
     }
+}
+
+fn affinity() -> Result<Entry, Unkeyable> {
+    use rustix::thread::{CpuSet, sched_getaffinity};
+    let set = sched_getaffinity(None)
+        .map_err(|_| Unkeyable("the observable cpu affinity could not be read".into()))?;
+    let mask = (0..CpuSet::MAX_CPU)
+        .filter(|&cpu| set.is_set(cpu))
+        .map(|cpu| cpu as u32);
+    let digest = affinity_digest(mask);
+    Ok(Entry {
+        content: digest,
+        revision: digest,
+        presence: Presence::Present,
+        recently_changed: false,
+    })
+}
+
+pub(super) fn affinity_digest(mask: impl IntoIterator<Item = u32>) -> Hash {
+    let mut hash = Sha256::new();
+    for cpu in mask {
+        feed(&mut hash, b"visible cpu", &cpu.to_le_bytes());
+    }
+    hash.finalize().into()
 }
 
 fn root_if_empty(path: &Path) -> &Path {

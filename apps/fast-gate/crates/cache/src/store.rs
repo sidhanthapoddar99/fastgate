@@ -5,7 +5,7 @@ pub(crate) mod held;
 
 use crate::key::{Key, Snapshot, feed};
 use crate::{Input, Observation, Unkeyable, evidence};
-use clock::LaunchClock;
+pub(crate) use clock::LaunchClock;
 pub use clock::NativePolicy;
 use fast_gate_home::{CacheShare, CaseKeys, Home, ProjectId, Store};
 use fast_gate_observe::{Evidence, RunIdentity, probe};

@@ -13,6 +13,8 @@ _start:
         movq 24(%rsp), %rsi             /* second argument */
         cmpb $47, (%rsi)               /* absolute literal probe */
         je literal_probe
+        cmpb $97, (%rsi)               /* affinity probe */
+        je affinity_probe
         movq 40(%rsp), %rsi             /* first environment entry */
         testq %rsi, %rsi
         jz error
@@ -64,6 +66,17 @@ error:
 done:
         movl $60, %eax                  /* exit */
         syscall
+affinity_probe:
+        subq $128, %rsp
+        movl $204, %eax                 /* sched_getaffinity */
+        xorl %edi, %edi
+        movl $128, %esi
+        movq %rsp, %rdx
+        syscall
+        addq $128, %rsp
+        testq %rax, %rax
+        js error
+        jmp open
 literal_probe:
         leaq expected_literal(%rip), %rdi
         movl $expected_literal_end-expected_literal, %ecx

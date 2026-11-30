@@ -15,7 +15,7 @@ use std::time::{Instant, SystemTime};
 type Hash = [u8; 32];
 
 /// Bump when the strong key changes meaning or representation.
-pub const KEY_VERSION: u32 = 7;
+pub const KEY_VERSION: u32 = 8;
 
 /// Everything about the effective unit besides the project files. Tool and derived identities
 /// must name verified inputs. An unknown identity makes the caller decline to construct a key.
@@ -113,7 +113,11 @@ impl Snapshot {
         let captured = probe::within(deadline, move || -> Result<Captured, Unkeyable> {
             view.recheck()?;
             let root = files::Root::open(view.root.path())?;
-            let captured = Self::capture(root, sink, &paths, now, Some(deadline))?;
+            let mut captured = Self::capture(root, sink, &paths, now, Some(deadline))?;
+            // A fresh mount's ctime describes projection, not changes to its immutable bytes.
+            if view.sealed_source {
+                captured.recently_changed = false;
+            }
             view.recheck()?;
             Ok(captured)
         })
@@ -181,6 +185,15 @@ impl Snapshot {
 
     pub fn key(&self) -> &Key {
         &self.key
+    }
+
+    pub(crate) fn matches_affinity(&self, cpus: &[u32]) -> bool {
+        self.revisions
+            .get(&Input::cpu_affinity())
+            .is_some_and(|(observed, presence)| {
+                *presence == Presence::Present
+                    && *observed == files::affinity_digest(cpus.iter().copied())
+            })
     }
 
     /// A hit must remain current through the end of a run that reused it.
@@ -299,6 +312,7 @@ impl crate::InputKind {
             Existence => b"existence",
             Directory => b"directory",
             WorkingDirectory => b"working-directory",
+            CpuAffinity => b"cpu-affinity",
         }
     }
 }

@@ -250,6 +250,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         filter: filter.as_ref(),
                         run_id: &run_id,
                         rerun: &rerun,
+                        result_reuse: !audit
+                            && matches!(guard, Guard::Required)
+                            && cache::bypass(m).is_none(),
+                        matches: (!audit).then_some(m),
                     },
                 );
             }
