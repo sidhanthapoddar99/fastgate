@@ -79,8 +79,8 @@ const WAIT: &str = r#"acknowledge() {
 acknowledge || exit 125
 "#;
 
-// The final shell is single-threaded. Close the inherited table above stderr and verify it again
-// after replacing the acknowledgement pipe. The readiness marker attests to the resulting table.
+// The final shell owns the descriptor table. Close inherited descriptors above stderr and check
+// the resulting table before writing the readiness marker.
 const RECORDED_DESCRIPTORS: &str = r#"
 close_inherited() {
   local directory=/proc/$BASHPID/fd entry fd

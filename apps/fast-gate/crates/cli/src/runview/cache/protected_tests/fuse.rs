@@ -191,7 +191,7 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
         &recipe(
             &context,
             &helper,
-            &["input".into(), "statx".into(), "mount-id".into()],
+            &["input".into(), "statx".into(), "check-only".into()],
             &machine,
         ),
     );

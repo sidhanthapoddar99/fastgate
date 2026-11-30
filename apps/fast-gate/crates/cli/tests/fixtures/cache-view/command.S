@@ -29,7 +29,7 @@ _start:
         je pipes_probe
         cmpb $103, (%rsi)              /* observe the namespace's groups */
         je groups_probe
-        cmpb $99, (%rsi)               /* expected literal working directory */
+        cmpl $0x3d647763, (%rsi)        /* "cwd=" */
         je cwd_probe
         cmpb $114, (%rsi)              /* explicitly listed per-run variable */
         je run_environment
@@ -214,6 +214,7 @@ directory_probe:
         xorl %edi, %edi
         jmp done
 statx_probe:
+        movq 32(%rsp), %r12            /* mode for the mount-ID probe */
         subq $256, %rsp
         movl $332, %eax                 /* statx */
         movl $-100, %edi                /* AT_FDCWD */
@@ -226,6 +227,8 @@ statx_probe:
         jnz error
         testl $0x4000, (%rsp)
         jz error
+        cmpb $99, (%r12)               /* check-only leaves the trace to show statx */
+        je statx_done
         movl $1, %eax                   /* write mount ID to stdout */
         movl $1, %edi
         leaq 144(%rsp), %rsi
@@ -233,6 +236,7 @@ statx_probe:
         syscall
         cmpq $8, %rax
         jne error
+statx_done:
         xorl %edi, %edi
         jmp done
         .section .rodata
