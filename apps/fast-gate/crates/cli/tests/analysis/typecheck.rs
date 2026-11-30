@@ -150,6 +150,8 @@ if any(statuses) or not held[0]:
     let mut text = fs::read_to_string(&config).unwrap();
     let bin = serde_json::to_string(env!("CARGO_BIN_EXE_fast-gate")).unwrap();
     let receipts = serde_json::to_string(sample.home.path()).unwrap();
+    // Each nested check can take the four-thread grant. The outer cap must cover
+    // four full launch and retirement cycles under suite load.
     text.push_str(&format!(
         r#"
 [share]
@@ -163,7 +165,7 @@ targets = ["outer"]
 [target.outer]
 runner = "command"
 command = ["python3", "drive.py", {bin}, {receipts}]
-timeout = "20s"
+timeout = "60s"
 "#
     ));
     fs::write(config, text).unwrap();

@@ -247,6 +247,8 @@ command = ["sh", "-c", 'touch held; sleep 12']
     .unwrap();
     let mut child = sample
         .command()
+        // Both leaves need room to start under a small caller limit.
+        .env("FG_TEST_COLD_MEMORY_MIB", "512")
         .args(["run", "passed", "hold", "--json"])
         .stdout(Stdio::piped())
         .spawn()

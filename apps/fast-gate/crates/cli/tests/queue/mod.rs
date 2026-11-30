@@ -278,7 +278,7 @@ pub(crate) fn wait_one(s: &Sample, run: &str) -> Bg {
             "--threads",
             &waiter_width(),
             "--memory",
-            "8MiB",
+            "64MiB",
             "--",
             "true",
         ],

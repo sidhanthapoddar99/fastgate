@@ -167,17 +167,18 @@ fn start(
     wait: std::time::Duration,
     seal: &str,
 ) -> Result<(Outcome, fast_gate_lint::inputs::receipt::FileReceipt), Failure> {
-    let warnings = queue.fit_estimate(&mut request).map_err(queue_fault)?;
-    let admit_wait = if queue.child_memory_budget().is_some() {
-        Wait::Until(std::time::Instant::now() + wait)
-    } else {
-        Wait::yes()
-    };
+    let warnings = queue
+        .fit_default_memory(&mut request)
+        .map_err(queue_fault)?;
     let (run, target) = (request.run.clone(), request.target.clone());
     let mut lease = queue
-        .admit(request, admit_wait, &mut |verdict| {
-            ctx.admission.observe(&run, &target, verdict);
-        })
+        .admit(
+            request,
+            Wait::Until(StartWait::deadline_after(wait)?),
+            &mut |verdict| {
+                ctx.admission.observe(&run, &target, verdict);
+            },
+        )
         .map_err(queue_fault)?;
     let mut stdout = report::Capture::new(report::LIMIT)?;
     let mut stderr = report::Capture::new(report::LIMIT)?;

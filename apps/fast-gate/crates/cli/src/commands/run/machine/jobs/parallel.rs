@@ -3,7 +3,7 @@
 mod report;
 
 use super::{
-    Delivery, Driver, Launching, Leaf, Prepared, Selection, fault, leaf_width, output_fault,
+    Delivery, Draft, Driver, Launching, Leaf, Prepared, Selection, fault, leaf_width, output_fault,
     reports, staging,
 };
 use crate::frame::{LogDirectory, TargetJob};
@@ -39,7 +39,7 @@ enum Settled {
     StageComplete,
     Judged(Box<reports::Packet>),
     NotRun(String),
-    Expired,
+    Expired(String),
     Blocked(JobId),
     Stopped(String),
     Unjudged(Failure),
@@ -50,7 +50,7 @@ impl Settled {
         if reason.ends_with("the admission deadline expired")
             || reason.starts_with("the start deadline expired")
         {
-            Self::Expired
+            Self::Expired(reason)
         } else {
             Self::NotRun(reason)
         }
@@ -77,7 +77,7 @@ impl Settled {
                 _ => Completion::Unjudged,
             },
             Self::Unjudged(_) => Completion::Unjudged,
-            Self::NotRun(_) | Self::Expired | Self::Blocked(_) => Completion::NotRun,
+            Self::NotRun(_) | Self::Expired(_) | Self::Blocked(_) => Completion::NotRun,
             Self::Stopped(_) => Completion::Stopped,
         }
     }
@@ -108,7 +108,6 @@ impl Driver<'_, '_> {
     pub(super) fn audit_prepare(
         &self,
         selection: Selection<'_>,
-        dir: &Folder,
         warnings: Vec<Diagnostic>,
     ) -> Result<super::Outcome, Failure> {
         let Selection { mut graph, prepare } = selection;
@@ -123,8 +122,14 @@ impl Driver<'_, '_> {
             .map(|id| (id.clone(), RunId::generate()))
             .collect();
         let stage = staging::Group::new(self.invocation, prepare, PrepareMode::Audit, &ids);
-        let mut jobs = self.freeze(&ids, dir, Some(&stage))?;
-        stage.declare(self, &mut jobs)?;
+        let drafts = self.draft_graph(&ids, Some(&stage))?;
+        let manifest = match stage.funding(self, &drafts)? {
+            staging::Funding::Shared(manifest) => manifest,
+            staging::Funding::PerPart(diagnostic) => return Err(fault(diagnostic.cause)),
+        };
+        let dir = self.report_directory()?;
+        let mut jobs = self.freeze(drafts, &dir)?;
+        stage.declare(self, manifest)?;
         let (request, prepared) = jobs
             .remove(&JobId::Prepare)
             .ok_or_else(|| fault("the prepare audit has no frozen producer"))?;
@@ -179,7 +184,13 @@ impl Driver<'_, '_> {
                     waiting = job;
                     thread::sleep(retry_after);
                 }
-                JobAdmission::NotRun(_) => return Err(fault("the prepare audit did not start")),
+                JobAdmission::NotRun(job) => {
+                    let why = match job.result() {
+                        Some(Verdict::NotRun(why)) => why.as_str(),
+                        _ => "the prepare audit did not start",
+                    };
+                    return Err(fault(why));
+                }
                 JobAdmission::Granted(job) if job.grant().registration == registration => {
                     break job;
                 }
@@ -201,8 +212,7 @@ impl Driver<'_, '_> {
     pub(super) fn parallel(
         &self,
         selection: Selection<'_>,
-        dir: &Folder,
-        warnings: Vec<Diagnostic>,
+        mut warnings: Vec<Diagnostic>,
     ) -> Result<Delivery, Failure> {
         let started = Instant::now();
         let Selection { mut graph, prepare } = selection;
@@ -217,9 +227,21 @@ impl Driver<'_, '_> {
             .collect();
         let stage = prepare
             .map(|prepare| staging::Group::new(self.invocation, prepare, PrepareMode::Run, &ids));
-        let mut frozen = self.freeze(&ids, dir, stage.as_ref())?;
-        if let Some(stage) = &stage {
-            stage.declare(self, &mut frozen)?;
+        let drafts = self.draft_graph(&ids, stage.as_ref())?;
+        let manifest = match &stage {
+            Some(stage) => match stage.funding(self, &drafts)? {
+                staging::Funding::Shared(manifest) => Some(manifest),
+                staging::Funding::PerPart(warning) => {
+                    warnings.push(warning);
+                    return Ok(Delivery::PerPart(warnings));
+                }
+            },
+            None => None,
+        };
+        let dir = self.report_directory()?;
+        let frozen = self.freeze(drafts, &dir)?;
+        if let Some((stage, manifest)) = stage.as_ref().zip(manifest) {
+            stage.declare(self, manifest)?;
         }
         let mut batch = Batch {
             graph,
@@ -246,7 +268,7 @@ impl Driver<'_, '_> {
         self.reconcile_publication(&mut batch)?;
         report::render_selection(
             self,
-            dir,
+            &dir,
             batch,
             warnings,
             started.elapsed(),
@@ -254,12 +276,26 @@ impl Driver<'_, '_> {
         )
     }
 
+    fn report_directory(&self) -> Result<Folder, Failure> {
+        super::super::super::run_dir(self.home, self.work.project, self.work.run_id)
+    }
+
     fn freeze(
         &self,
-        ids: &BTreeMap<JobId, RunId>,
+        drafts: BTreeMap<JobId, (Request, Draft)>,
         dir: &Folder,
-        stage: Option<&staging::Group>,
     ) -> Result<BTreeMap<JobId, (Request, Prepared)>, Failure> {
+        drafts.into_iter().map(|(id, (request, mut draft))| {
+            draft.plan.logs = LogDirectory::Invocation(dir.identity());
+            Ok((id, (request, self.register(draft)?)))
+        }).collect()
+    }
+
+    fn draft_graph(
+        &self,
+        ids: &BTreeMap<JobId, RunId>,
+        stage: Option<&staging::Group>,
+    ) -> Result<BTreeMap<JobId, (Request, Draft)>, Failure> {
         let mut plans = BTreeMap::new();
         for (id, run) in ids {
             let (target, part) = match id {
@@ -281,7 +317,7 @@ impl Driver<'_, '_> {
                 staging: stage.and_then(|stage| stage.assignment(id)),
                 registration: self.invocation.clone(),
                 invocation: self.invocation.clone(),
-                logs: LogDirectory::Invocation(dir.identity()),
+                logs: LogDirectory::Private,
             };
             let width = match id {
                 JobId::Prepare => 1,
@@ -289,7 +325,7 @@ impl Driver<'_, '_> {
                     leaf_width(&self.work.loaded.config.runs[plan.part.as_ref().unwrap_or(target)])
                 }
             };
-            let job = self.register(plan, run.clone(), width, Vec::new())?;
+            let job = self.draft(plan, run.clone(), width, Vec::new())?;
             plans.insert(id.clone(), job);
         }
         Ok(plans)
@@ -359,7 +395,7 @@ impl Driver<'_, '_> {
         let plan = &batch.frozen[id].1;
         let verdict = self.ledger.job(&plan.run, self.invocation);
         let result = match verdict.as_ref().ok().and_then(|job| job.result()) {
-            Some(Verdict::NotRun(_)) if *expired => Settled::Expired,
+            Some(Verdict::NotRun(why)) if *expired => Settled::Expired(why.clone()),
             Some(Verdict::NotRun(why)) => Settled::NotRun(why.clone()),
             _ => Settled::Unjudged(Failure(std::mem::take(&mut failure.0))),
         };
@@ -529,7 +565,7 @@ impl Driver<'_, '_> {
                 }
                 Settled::Judged(_)
                 | Settled::NotRun(_)
-                | Settled::Expired
+                | Settled::Expired(_)
                 | Settled::Stopped(_) => {
                     stage.reader_retired(&batch.registrations[&id])?;
                     result

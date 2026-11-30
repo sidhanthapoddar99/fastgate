@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 pub(crate) struct SliceMemory {
     pub(crate) owner: SliceOwnership,
     pub(crate) kills: u64,
+    pub(crate) local_oom: u64,
+    pub(crate) local_max: u64,
+    pub(crate) max: u64,
     pub(crate) cpu_usec: Option<u64>,
 }
 
@@ -34,7 +37,14 @@ impl Slice {
         pin: &OwnedFd,
     ) -> Result<SliceMemory, String> {
         let cpu_usec = machine::usage_from_pin(pin).and_then(|usage| usage.cpu_usec);
-        let kills = self.read_memory_kills(pin)?;
+        let events = self.read_events(pin, "memory.events")?;
+        let local = self.read_events(pin, "memory.events.local")?;
+        let kills = memory_kills(&events)?;
+        let local_oom = event_count(&local, "memory.events.local", "oom")?;
+        let local_max = event_count(&local, "memory.events.local", "max")?;
+        // The launcher has its own MemoryMax. Its hits propagate to the slice's
+        // hierarchical counter even when the slice's own local counter stays zero.
+        let max = event_count(&events, "memory.events", "max")?.max(local_max);
         // The pin was bound to this activation before sampling. Seeing the same invocation
         // and inode after the read rules out a restart that retained the inode.
         let shown = properties(&self.name, &["ControlGroupId", "InvocationID"])?;
@@ -44,6 +54,9 @@ impl Slice {
         Ok(SliceMemory {
             owner: owner.clone(),
             kills,
+            local_oom,
+            local_max,
+            max,
             cpu_usec,
         })
     }
@@ -71,10 +84,14 @@ impl Slice {
     }
 
     fn read_memory_kills(&self, pin: &OwnedFd) -> Result<u64, String> {
+        memory_kills(&self.read_events(pin, "memory.events")?)
+    }
+
+    fn read_events(&self, pin: &OwnedFd, file: &'static str) -> Result<String, String> {
         let pin = pin.try_clone().map_err(|e| e.to_string())?;
-        let path = self.dir.join("memory.events");
-        let events = crate::bounded_io::with_deadline(move || {
-            cgroup::retirement_file(&pin, "memory.events")?
+        let path = self.dir.join(file);
+        crate::bounded_io::with_deadline(move || {
+            cgroup::retirement_file(&pin, file)?
                 .ok_or_else(|| io::Error::other("the original cgroup was removed"))
         })
         .map_err(|e| {
@@ -82,8 +99,7 @@ impl Slice {
                 "{} could not be read from the owned cgroup: {e}",
                 path.display()
             )
-        })?;
-        memory_kills(&events).map_err(|e| format!("{} {e}", path.display()))
+        })
     }
 
     // An unavailable source supplies no proof. An affirmative identity conflict invalidates
@@ -136,6 +152,10 @@ fn recorded_oom(unit: &str, record: ScopeRecord) -> Result<bool, String> {
         ScopeRecord::Other => Err(not_this_scope(unit)),
         ScopeRecord::Ours { result, .. } => Ok(result.as_deref() == Some("oom-kill")),
     }
+}
+
+fn event_count(text: &str, file: &str, key: &str) -> Result<u64, String> {
+    machine::parse::keyed(text, key).ok_or_else(|| format!("{file} has no readable {key} counter"))
 }
 
 fn memory_kills(text: &str) -> Result<u64, String> {

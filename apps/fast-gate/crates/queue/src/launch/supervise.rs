@@ -1,12 +1,15 @@
 //! After spawn, the launcher monitors the floor and the entire run tree until it has ended.
 //! A supervision failure takes precedence over any later direct-child status.
 
+mod pressure;
+
 use super::ack::AckFile;
 use super::launcher::{Call, Resources, Tree};
 use super::{GRACE, POLL};
 use crate::machine::{group, group::GroupWitness, members, procs};
 use crate::scope::{Slice, SliceMemory};
 use crate::store::Store;
+use pressure::SlicePressure;
 use rustix::process::Signal;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ExitStatus};
@@ -30,6 +33,7 @@ pub(super) fn run(
         asked,
         resources,
         troubled: false,
+        pressure: SlicePressure::Clear,
         witness: GroupWitness::new(&call.ack),
     };
     if let Some(why) = trouble {
@@ -48,6 +52,7 @@ struct Supervisor<'a> {
     asked: &'a AtomicBool,
     resources: Resources,
     troubled: bool,
+    pressure: SlicePressure,
     witness: GroupWitness,
 }
 
@@ -170,6 +175,12 @@ impl Supervisor<'_> {
                 .map_err(|d| d.cause)?
                 .is_some()
         {
+            return Ok(Some(Signal::KILL));
+        }
+        if let Tree::Slice(dir) = &self.call.tree
+            && let Some(why) = self.pressure.sample(dir)?
+        {
+            self.note(&format!("retired {why}"));
             return Ok(Some(Signal::KILL));
         }
         if let Some(temp) = &mut self.resources.temp {

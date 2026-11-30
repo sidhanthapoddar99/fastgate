@@ -40,7 +40,8 @@ impl Queue {
             return Ok((Wait::No, StartWait::No));
         }
         if !inherited && self.parent.is_none() {
-            return Ok((Wait::yes(), StartWait::Unlimited));
+            let deadline = StartWait::deadline_after(budget)?;
+            return Ok((Wait::Until(deadline), StartWait::Unlimited));
         }
         let (cutoff, deadline) = fast_gate_process::deadline::MonotonicDeadline::after(budget)
             .and_then(|cutoff| cutoff.instant().map(|deadline| (cutoff, deadline)))

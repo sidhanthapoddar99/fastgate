@@ -1,7 +1,7 @@
 //! A planned name carries no authority. The manager must create the unit and the cgroup must
 //! still be the one it created before fast-gate reads it as evidence or acts on it.
 
-use super::{Slice, client, high_for, user_command};
+use super::{Slice, client, user_command};
 use fast_gate_process::cgroup;
 use fast_gate_process::client::{
     Capture, RunError, busctl_timeout, property, run_tracked_until, valid_invocation,
@@ -153,7 +153,7 @@ impl Slice {
             &bytes.to_string(),
             "MemoryHigh",
             "t",
-            &high_for(bytes).to_string(),
+            &u64::MAX.to_string(),
             "MemorySwapMax",
             "t",
             "0",
