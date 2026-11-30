@@ -11,11 +11,12 @@
     "log": { "type": "string" },
     "audit": {
       "type": "object",
-      "required": ["version", "commit", "rules", "recorded_at", "passed", "runs"],
+      "required": ["version", "commit", "rules", "clean_source", "recorded_at", "passed", "runs"],
       "properties": {
         "version": { "const": 3 },
         "commit": { "type": "string" },
         "rules": { "type": "string" },
+        "clean_source": { "type": "boolean" },
         "recorded_at": { "type": "integer", "minimum": 0 },
         "passed": { "type": "boolean" },
         "runs": {

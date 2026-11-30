@@ -210,6 +210,11 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     };
     let run_dir = run_dir(&home, &project, &run_id)?;
     let commit = head_of(&loaded.root);
+    let clean_at_start = audit
+        && commit.as_ref().is_some_and(|commit| {
+            fast_gate_git::Repo::open(&loaded.root)
+                .is_ok_and(|repo| super::audit::source_is_clean(&repo, commit))
+        });
     let mut diags = loaded.warnings.clone();
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
@@ -263,6 +268,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             &home,
             &project,
             commit,
+            clean_at_start,
             &report,
             worst(&report),
         )?

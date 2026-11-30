@@ -19,6 +19,8 @@ pub(crate) struct Audit {
     pub version: u32,
     pub commit: String,
     pub rules: String,
+    #[serde(default)]
+    pub clean_source: bool,
     pub recorded_at: u64,
     pub passed: bool,
     pub runs: Vec<Recording>,
@@ -47,11 +49,18 @@ impl From<&Evidence> for Recording {
 }
 
 impl Audit {
-    pub fn new(commit: String, rules: String, passed: bool, runs: &[Evidence]) -> Self {
+    pub fn new(
+        commit: String,
+        rules: String,
+        clean_source: bool,
+        passed: bool,
+        runs: &[Evidence],
+    ) -> Self {
         Self {
             version: VERSION,
             commit,
             rules,
+            clean_source,
             recorded_at: now(),
             passed,
             runs: runs.iter().map(Recording::from).collect(),
@@ -70,39 +79,9 @@ impl Audit {
 }
 
 pub(crate) fn stamp(loaded: &Loaded) -> String {
-    let project = &loaded.project;
-    let targets: Vec<_> = project
-        .target
-        .iter()
-        .map(|(name, entry)| {
-            let t = &entry.value;
-            (
-                name,
-                (
-                    &t.owns,
-                    &t.reads,
-                    &t.reaches,
-                    &t.covered_by,
-                    &t.selection,
-                    &t.audit,
-                ),
-            )
-        })
-        .collect();
-    let steps: Vec<_> = project
-        .step
-        .iter()
-        .map(|(name, entry)| (name, &entry.value.inputs, &entry.value.outputs))
-        .collect();
-    let bytes = serde_json::to_vec(&(
-        &project.audit,
-        &project.rule,
-        &project.group,
-        &project.selection,
-        targets,
-        steps,
-    ))
-    .expect("the audit rules use JSON values");
+    let root = loaded.root.as_os_str().as_encoded_bytes();
+    let bytes = serde_json::to_vec(&(root, &loaded.project))
+        .expect("the effective project settings use JSON values");
     super::digest(&bytes)
 }
 

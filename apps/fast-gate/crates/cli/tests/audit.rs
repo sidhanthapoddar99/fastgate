@@ -27,6 +27,8 @@ environment = ["PATH", "MISSING_FIXTURE_SETTING"]
         ),
     )
     .unwrap();
+    common::git(root, &["add", "fast-gate.toml"]);
+    common::git(root, &["commit", "-qm", "audited fixture"]);
 
     let (audit, out) = sample.json(&["audit", "t"]);
     assert!(!out.status.success(), "{audit:#}");
@@ -216,4 +218,56 @@ environment = []
             }),
         "{audit:#}"
     );
+}
+
+#[test]
+fn a_saved_audit_requires_the_same_source_and_effective_execution() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    for (file, command) in [("fast-gate.toml", "true"), ("other.toml", "false")] {
+        let config = format!(
+            r#"{}
+[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", "{command}"]
+[target.t.audit]
+strict = true
+environment = []
+"#,
+            common::audit_system_roots()
+        );
+        std::fs::write(root.join(file), config).unwrap();
+    }
+    common::git(root, &["add", "fast-gate.toml", "other.toml"]);
+    common::git(root, &["commit", "-qm", "audited inputs"]);
+    let (audit, _) = sample.json(&["audit", "t"]);
+    assert_eq!(audit["audit"]["clean_source"], true, "{audit:#}");
+
+    let reason = |args: &[&str], expected: &str| {
+        let (check, out) = sample.json(args);
+        assert_eq!(out.status.code(), Some(3), "{check:#}");
+        assert!(
+            check["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|diagnostic| {
+                    diagnostic["code"] == "FG6050"
+                        && diagnostic["cause"]
+                            .as_str()
+                            .is_some_and(|cause| cause.contains(expected))
+                }),
+            "{check:#}"
+        );
+    };
+    reason(
+        &["check", "--config", "other.toml"],
+        "execution settings changed",
+    );
+
+    std::fs::write(root.join("new-source"), "new").unwrap();
+    reason(&["check"], "audited source changed");
+    common::git(root, &["add", "new-source"]);
+    common::git(root, &["commit", "-qm", "changed source"]);
+    reason(&["check"], "audited source changed");
 }

@@ -83,6 +83,7 @@ pub(super) fn finish(
     home: &Home,
     project: &ProjectId,
     commit: Option<String>,
+    clean_at_start: bool,
     report: &Report,
     exit: Exit,
 ) -> Result<Outcome, Failure> {
@@ -103,9 +104,22 @@ pub(super) fn finish(
             )
         })?;
     let inventory = coverage::Inventory::read(&repo)?;
-    let (all, unkeyable) = findings(loaded, &inventory, target);
+    let (mut all, unkeyable) = findings(loaded, &inventory, target);
+    let clean_source = clean_at_start && source_is_clean(&repo, &commit);
+    if !clean_source {
+        all.push(need_audit(
+            &target.name,
+            "the audited source could not be verified at HEAD",
+        ));
+    }
     let passed = all.is_empty() && unkeyable.is_empty();
-    let audit = store::Audit::new(commit, store::stamp(loaded), passed, &target.observations);
+    let audit = store::Audit::new(
+        commit,
+        store::stamp(loaded),
+        clean_source,
+        passed,
+        &target.observations,
+    );
     store::save(home, project, &target.name, &audit)
         .map_err(|why| Diagnostic::error(&code::AUDIT_INCOMPLETE, why))?;
     let strict = loaded.project.target[&target.name].value.audit.strict;
@@ -127,6 +141,11 @@ pub(super) fn finish(
         outcome = outcome.next("fast-gate check");
     }
     Ok(outcome)
+}
+
+pub(super) fn source_is_clean(repo: &Repo, commit: &str) -> bool {
+    repo.clean_at(commit, |path| !fast_gate_observe::forbidden(path))
+        .unwrap_or(false)
 }
 
 fn findings(
@@ -164,10 +183,18 @@ pub(super) fn check(loaded: &Loaded) -> Result<Vec<Diagnostic>, Failure> {
     let repo = Repo::open(&loaded.root)?;
     let inventory = coverage::Inventory::read(&repo)?;
     let rules = store::stamp(loaded);
-    let age = loaded.project.audit.max_age_seconds;
+    let source = repo.head()?.filter(|commit| source_is_clean(&repo, commit));
     let mut findings = Vec::new();
     for (name, target) in &loaded.project.target {
-        let observed = check_target(loaded, &home.path, &project, &inventory, name, &rules, age);
+        let observed = check_target(
+            loaded,
+            &home.path,
+            &project,
+            &inventory,
+            name,
+            &rules,
+            source.as_deref(),
+        );
         findings.extend(coverage::severity(observed, target.value.audit.strict));
     }
     Ok(findings)
@@ -180,12 +207,23 @@ fn check_target(
     inventory: &coverage::Inventory,
     name: &str,
     rules: &str,
-    age: u32,
+    source: Option<&str>,
 ) -> Vec<Diagnostic> {
     let strict = loaded.project.target[name].value.audit.strict;
     let audit = match store::read(home, project, name) {
-        Ok(Some(audit)) if audit.fresh(rules, age, name) => audit,
-        Ok(Some(_)) => return vec![need_audit(name, "the audit is stale or its rules changed")],
+        Ok(Some(audit)) if !audit.fresh(rules, loaded.project.audit.max_age_seconds, name) => {
+            return vec![need_audit(
+                name,
+                "the audit is stale or its execution settings changed",
+            )];
+        }
+        Ok(Some(audit)) if audit.clean_source && source == Some(audit.commit.as_str()) => audit,
+        Ok(Some(_)) => {
+            return vec![need_audit(
+                name,
+                "the audited source changed or is unverified",
+            )];
+        }
         Ok(None) if strict => return vec![need_audit(name, "the target has no audit")],
         Ok(None) => return Vec::new(),
         Err(why) => return vec![need_audit(name, &why)],
