@@ -12,8 +12,10 @@ pub(crate) use plan::budget;
 pub use plan::plan;
 use validate::{check_ask, never_starts};
 pub use wait::Wait;
+use wait::WaitFor;
 pub(crate) use within::uncovered;
 
+use crate::jobs::lifecycle::{AdmittedJob, Job};
 use crate::lease::{self, Lease};
 use crate::machine::{self, Machine};
 use crate::model::{self, Ask, Cap, Class, Grant, Limits, Priority, RunId, Ticket, Who, now_ms};
@@ -193,8 +195,29 @@ impl Queue {
         wait.check(&req.run)?;
         match lease::inherited(self)? {
             Some(outer) => self.within(outer, req, wait, waiting),
-            None => self.take(req, None, wait, waiting),
+            None => self.take(req, None, WaitFor::Run(wait), waiting),
         }
+    }
+
+    /// Grant one job an owned share, bound to its frozen invocation.
+    pub fn admit_job(
+        &self,
+        req: Request,
+        job: &Job,
+        waiting: &mut dyn FnMut(&Verdict),
+    ) -> fast_gate_diag::Result<AdmittedJob> {
+        check_ask(&req.ask)?;
+        if &req.run != job.id() {
+            return Err(job_admission(job, "the request names a different job"));
+        }
+        let deadline = job
+            .deadline()
+            .ok_or_else(|| job_admission(job, "its deadline expired"))?;
+        if self.enclosing()?.is_some() {
+            return Err(job_admission(job, "it needs a verified child allocation"));
+        }
+        self.take(req, None, WaitFor::Job { job, deadline }, waiting)
+            .map(AdmittedJob)
     }
 
     /// Waits in the queue for `req`'s own lease.
@@ -202,10 +225,11 @@ impl Queue {
         &self,
         req: Request,
         parent: Option<model::Registration>,
-        wait: Wait,
+        waiting_for: WaitFor<'_>,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<Lease> {
         let started = Instant::now();
+        let wait = waiting_for.mode();
         let deadline = wait.deadline();
         let planned = match parent {
             Some(_) => None,
@@ -219,6 +243,8 @@ impl Queue {
         let mut file: Option<TicketFile> = None;
         let run = own.run.clone();
         let admission = wait.admission(&self.store, &run)?;
+        self.store
+            .check_job_wait(&admission, &run, waiting_for.job())?;
         self.store.recover_memory(&admission)?;
         self.register(&admission, &run)?;
         if own.ask.alone {
@@ -235,7 +261,7 @@ impl Queue {
                 None => wait.admission(&self.store, &run)?,
             };
             let step = crate::bounded_io::within(deadline, || {
-                self.step(&a, &mut ticket, &mut file, wait, started)
+                self.step(&a, &mut ticket, &mut file, waiting_for, started)
             })?;
             drop(a);
             match step {
@@ -262,12 +288,14 @@ impl Queue {
         a: &Admission,
         ticket: &mut Option<Ticket>,
         file: &mut Option<TicketFile>,
-        wait: Wait,
+        waiting_for: WaitFor<'_>,
         started: Instant,
     ) -> fast_gate_diag::Result<Step> {
         let t = ticket
             .as_ref()
             .ok_or_else(|| internal("a ticket was granted twice"))?;
+        self.store.check_job_wait(a, &t.run, waiting_for.job())?;
+        let wait = waiting_for.mode();
         // A limit above the run, read again at every look: one lowered below its ask means it can
         // never start, and one that cannot be read leaves its room unknown, exit 3, never a wait.
         if let Some(why) = above_bound(t)? {
@@ -292,7 +320,14 @@ impl Queue {
                 let t = within::project_claim(t, &scan)?;
                 let floors = scan.leases.iter().filter_map(|l| l.lease.kept);
                 let floor = floors.map(|k| k.floor).max().unwrap_or(0);
-                let lease = self.grant(a, (t, threads, memory), floor, started, file.take())?;
+                let lease = self.grant(
+                    a,
+                    (t, threads, memory),
+                    floor,
+                    started,
+                    file.take(),
+                    waiting_for.job(),
+                )?;
                 Ok(Step::Granted(Box::new(lease)))
             }
             Some(v @ Verdict::Waits { .. }) => {
@@ -443,6 +478,7 @@ impl Queue {
         floor: u64,
         started: Instant,
         file: Option<TicketFile>,
+        job: Option<&Job>,
     ) -> fast_gate_diag::Result<Lease> {
         let kept = self.limits.budget(&self.machine()?)?.kept();
         let ticket_kept = ticket.parent.is_none().then_some(kept);
@@ -467,6 +503,12 @@ impl Queue {
         };
         if !record.ticket.ask.claims_only() {
             self.store.serve(admission, &record.ticket.who.project)?;
+        }
+        if let Some(job) = job
+            && let Err(d) = self.store.record_job_grant(admission, job, &record)
+        {
+            let _ = held.release();
+            return Err(d);
         }
         drop(file);
         let floor = floor.max(kept.floor);
@@ -497,6 +539,14 @@ fn would_wait(run: &RunId, v: &Verdict) -> Box<Diagnostic> {
         )
         .note(format!("place {place}")),
     )
+}
+
+fn job_admission(job: &Job, why: &str) -> Box<Diagnostic> {
+    Diagnostic::error(
+        &code::COMMAND_NOT_RUN,
+        format!("job {} cannot run because {why}", job.id()),
+    )
+    .into()
 }
 
 fn cancelled(run: &RunId) -> Box<Diagnostic> {

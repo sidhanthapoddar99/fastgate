@@ -1,5 +1,6 @@
 //! Admission mode and the deadline shared by a job's wait and launch.
 
+use crate::jobs::lifecycle::Job;
 use crate::model::RunId;
 use crate::store::{Admission, Store};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -57,5 +58,28 @@ impl Wait {
         };
         self.check(run)?;
         locked
+    }
+}
+
+/// The same planner handles ordinary runs and jobs. A job carries its frozen wait identity.
+#[derive(Clone, Copy)]
+pub(super) enum WaitFor<'a> {
+    Run(Wait),
+    Job { job: &'a Job, deadline: Instant },
+}
+
+impl<'a> WaitFor<'a> {
+    pub(super) fn mode(self) -> Wait {
+        match self {
+            Self::Run(wait) => wait,
+            Self::Job { deadline, .. } => Wait::Until(deadline),
+        }
+    }
+
+    pub(super) fn job(self) -> Option<&'a Job> {
+        match self {
+            Self::Run(_) => None,
+            Self::Job { job, .. } => Some(job),
+        }
     }
 }

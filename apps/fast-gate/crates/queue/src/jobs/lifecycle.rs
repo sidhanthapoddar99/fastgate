@@ -1,8 +1,9 @@
 //! A job's grant remains attached to its exact registration until verified retirement.
 
-use crate::model::{Grant, Registration, RunId};
-use crate::{Ended, Finished};
+use crate::model::{Grant, Registration, RunId, boot_ms};
+use crate::{Ended, Finished, Lease};
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 
 /// One job in a frozen invocation. The identity belongs to the immutable input view.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +47,20 @@ pub enum Verdict {
     Pass,
     Fail,
     Unjudged(String),
+}
+
+/// A durable job's owned queue lease. Payload authorization belongs to its job handoff.
+#[derive(Debug)]
+pub struct AdmittedJob(pub(crate) Lease);
+
+impl AdmittedJob {
+    pub fn grant(&self) -> OwnedGrant {
+        let lease = self.0.record();
+        OwnedGrant {
+            registration: lease.ticket.registration(),
+            grant: lease.grant,
+        }
+    }
 }
 
 /// Transactions deliver evidence for the exact grant. Retirement comes from the starter after
@@ -96,6 +111,16 @@ impl Job {
 
     pub fn phase(&self) -> &Phase {
         &self.phase
+    }
+
+    pub(crate) fn live(&self) -> bool {
+        self.in_time(boot_ms())
+    }
+
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        let now = Instant::now();
+        let remaining = self.deadline_ms.checked_sub(boot_ms())?;
+        now.checked_add(Duration::from_millis(remaining))
     }
 
     pub fn result(&self) -> Option<&Verdict> {

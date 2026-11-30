@@ -5,7 +5,7 @@
 //! claiming process holds it or the enclosing run's slice holds a process, so it is released with
 //! the run.
 
-use super::{Queue, Request, Wait};
+use super::{Queue, Request, Wait, WaitFor};
 use crate::lease::Lease;
 use crate::model::{self, Ask, Cap, LockMode, Registration, RunId, Slot, Ticket};
 use crate::schedule::Verdict;
@@ -43,7 +43,7 @@ impl Queue {
         let wanted = uncovered(&[], &req.ask, outer.threads())
             .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
         let request = claim_request(&outer, req.target, wanted);
-        let lease = self.take(request, Some(parent.clone()), wait, waiting)?;
+        let lease = self.take(request, Some(parent.clone()), WaitFor::Run(wait), waiting)?;
         let (_, file) = lease
             .into_parts()
             .ok_or_else(|| super::internal("a claim's lease came back without its file"))?;
