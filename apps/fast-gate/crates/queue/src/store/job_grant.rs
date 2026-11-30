@@ -1,7 +1,7 @@
 //! Flush the immutable grant records while no admission lock is held.
 
 use super::activation::encode;
-use super::job_record::{PreparedJob, pristine_launch, refused};
+use super::job_record::{PreparedJob, refused};
 use super::staged::{Installed, Prepared};
 use super::turns::PreparedTurn;
 use super::{Admission, LaunchRecord, LeaseFile, Liveness, Presence, Store, entries, io};
@@ -23,6 +23,14 @@ pub(crate) struct CommittedGrant {
     lease: Installed,
     intent: Installed,
     admitted: PreparedJob,
+}
+
+#[cfg(test)]
+impl CommittedGrant {
+    /// Model a lost starter's lock even if another test is between fork and exec.
+    pub(super) fn release(self) -> std::io::Result<()> {
+        self.lease.file.unlock()
+    }
 }
 
 impl Store {
@@ -200,7 +208,7 @@ impl Store {
             && self
                 .launch_record(&registration.run)?
                 .is_some_and(|record| {
-                    pristine_launch(&record, registration)
+                    record.pristine_for(registration)
                         && record
                             .boot_id
                             .as_deref()

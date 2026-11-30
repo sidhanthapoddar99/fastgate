@@ -688,7 +688,7 @@ impl Lease {
             let _a = self.store.admission_for_start(deadline)?;
             return Ok(!self.store.cancelled(registration)?);
         }
-        if previous.stage != Stage::Admitted {
+        if !previous.before_launch() {
             return Err(launched_already(self.run(), previous.stage));
         }
         let end = start_write_deadline(deadline);

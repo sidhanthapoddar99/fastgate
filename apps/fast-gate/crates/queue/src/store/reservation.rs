@@ -29,6 +29,14 @@ pub(crate) enum Move {
 }
 
 impl Reservation {
+    /// Only the initial reservation can belong to a grant that never started launching.
+    pub(super) fn is_initial(self) -> bool {
+        match self {
+            Self::Reserved => true,
+            Self::Returned | Self::Reacquired | Self::ExecAuthorized | Self::Running => false,
+        }
+    }
+
     pub(crate) fn has_exec_permission(self) -> bool {
         matches!(self, Self::ExecAuthorized | Self::Running)
     }

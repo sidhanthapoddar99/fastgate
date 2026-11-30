@@ -91,8 +91,14 @@ fn both_starters_run_in_admission_order_after_the_parent_cap_falls() {
     let [first_id, second_id] = [first.ticket.registration(), second.ticket.registration()];
     let a = store.admission().unwrap();
     let _parent = store.write_lease_with_launch(&a, &parent, &launch).unwrap();
-    let first_file = store.write_lease(&a, &first).unwrap();
-    let _second_file = store.write_lease(&a, &second).unwrap();
+    let launching = |child: &Lease| {
+        let mut record = LaunchRecord::for_ticket(&child.ticket);
+        record.stage = super::super::Stage::Launching;
+        record.ack = Some(format!("{}+fixture.ack", child.run()));
+        store.write_lease_with_launch(&a, child, &record).unwrap()
+    };
+    let first_file = launching(&first);
+    let _second_file = launching(&second);
     a.release().unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -129,6 +135,11 @@ fn both_starters_run_in_admission_order_after_the_parent_cap_falls() {
     assert_eq!(check(&first_id), (None, Reservation::Reacquired));
     let move_to = |id: &Registration, event| {
         let a = store.admission_until(deadline).unwrap();
+        if matches!(event, Move::Authorize) {
+            let mut launch = store.registered_launch(id).unwrap();
+            launch.stage = super::super::Stage::Running;
+            store.write_launch(&a, &id.run, &launch).unwrap();
+        }
         store
             .move_reservation(&a, id, event, Some(deadline))
             .unwrap();
@@ -137,7 +148,12 @@ fn both_starters_run_in_admission_order_after_the_parent_cap_falls() {
     move_to(&first_id, Move::Started);
     assert_eq!(check(&second_id).1, Reservation::Returned);
     assert_eq!(check(&second_id).0.unwrap().code.id, code::WOULD_WAIT.id);
-    drop(first_file);
+    let a = store.admission_until(deadline).unwrap();
+    store
+        .end_launch(&a, &first_id, "first+fixture.ack")
+        .unwrap();
+    first_file.release().unwrap();
+    a.release().unwrap();
     assert_eq!(check(&second_id), (None, Reservation::Reacquired));
     move_to(&second_id, Move::Authorize);
     move_to(&second_id, Move::Started);
@@ -183,4 +199,34 @@ fn cancelled_or_expired_starts_never_cross_the_durable_gate() {
             std::fs::remove_file(store.cancel_path(&id.run)).unwrap();
         }
     }
+}
+
+#[test]
+fn only_legacy_and_initial_reservations_can_prove_no_launch_attempt() {
+    use Reservation::*;
+
+    let parent = grant("parent", 1, 400, None).ticket.registration();
+    let child = grant("child", 2, 140, Some(&parent));
+    let id = child.ticket.registration();
+    let mut launch = LaunchRecord::for_ticket(&child.ticket);
+    launch.boot_id = Some(super::super::boot_id().unwrap().to_owned());
+    for (reservation, pristine) in [
+        (None, true),
+        (Some(Reserved), true),
+        (Some(Returned), false),
+        (Some(Reacquired), false),
+        (Some(ExecAuthorized), false),
+        (Some(Running), false),
+    ] {
+        launch.reservation = reservation;
+        assert_eq!(launch.pristine_for(&id), pristine, "{reservation:?}");
+        assert_eq!(
+            launch.presence() == super::super::Presence::Absent,
+            pristine
+        );
+    }
+    launch.reservation = Some(Reserved);
+    assert!(!launch.pristine_for(&parent));
+    launch.ack = Some("reserved-ack".into());
+    assert!(!launch.pristine_for(&id));
 }
