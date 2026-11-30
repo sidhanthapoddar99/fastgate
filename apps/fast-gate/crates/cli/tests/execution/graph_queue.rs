@@ -530,7 +530,10 @@ fn a_funded_writer_proves_only_its_own_output_role() {
         "sh".into(),
         "-ec".into(),
         r#"
-"$1" __output-view producer "$2" > root
+"$1" __output-view producer "$2" > root 2> producer-error
+IFS= read -r backing < root
+mkdir "$backing/studio"
+printf witness > "$backing/studio/witness"
 if "$1" __output-view reader "$2" > wrong-role 2> wrong-role-error; then exit 9; fi
 "#
         .into(),
@@ -550,7 +553,12 @@ if "$1" __output-view reader "$2" > wrong-role 2> wrong-role-error; then exit 9;
         panic!("the funded writer did not start");
     };
     let retired = granted.retire(*started).unwrap();
-    assert!(matches!(retired.finished().ended, Ended::Exited(exit) if exit.success()));
+    assert!(
+        matches!(retired.finished().ended, Ended::Exited(exit) if exit.success()),
+        "{:?}: {}",
+        retired.finished().ended,
+        std::fs::read_to_string(disk.path().join("producer-error")).unwrap_or_default(),
+    );
     assert_eq!(
         std::fs::read_to_string(disk.path().join("root"))
             .unwrap()
@@ -565,7 +573,7 @@ if "$1" __output-view reader "$2" > wrong-role 2> wrong-role-error; then exit 9;
     assert!(
         std::fs::read_to_string(disk.path().join("wrong-role-error"))
             .unwrap()
-            .contains("output role")
+            .contains("did not authorize this output use")
     );
     retired
         .finish(Verdict::Unjudged("fixture has no provider".into()))
