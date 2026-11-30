@@ -421,30 +421,21 @@ fn a_legacy_ended_group_with_live_members_can_still_be_cancelled() {
     assert!(matches!(ended.ended, fast_gate_queue::Ended::Cancelled(_)));
 }
 
-/// Whether any process but this one holds `file` open.
-fn held_elsewhere(file: &Path) -> Vec<u32> {
-    let me = std::process::id();
-    std::fs::read_dir("/proc")
-        .expect("/proc")
-        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|p| *p != me && has_open(*p, file))
-        .collect()
-}
-
-/// Whether process `pid` has `file` open, as far as its descriptors can be read.
+/// Check a live fixture process whose exec has already completed.
 fn has_open(pid: u32, file: &Path) -> bool {
-    let Ok(file) = file.canonicalize() else {
-        return false;
-    };
-    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
-        return false;
-    };
-    fds.filter_map(Result::ok)
+    std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .expect("live fixture process")
+        .map(|fd| fd.expect("descriptor directory entry"))
         .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == file))
 }
 
 #[test]
 fn no_lease_descriptor_reaches_the_command_or_a_program_started_beside_it() {
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc::sync_channel;
+
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
     let q = helper::queue(dir.path());
@@ -455,43 +446,50 @@ fn no_lease_descriptor_reaches_the_command_or_a_program_started_beside_it() {
             &mut |_| {},
         )
         .expect("a lease");
-    let lease_path = q.store.lease_path(&id("fd"));
-    // Programs started from another thread while the command starts.
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let flag = std::sync::Arc::clone(&stop);
-    let beside = std::thread::spawn(move || {
-        let mut kids = Vec::new();
-        while !flag.load(std::sync::atomic::Ordering::Relaxed) {
-            kids.push(
-                std::process::Command::new("sleep")
-                    .arg("5")
+    let lease_path = q.store.lease_path(&id("fd")).canonicalize().expect("lease");
+    let marker = dir.path().join("payload");
+    let (hold, input) = UnixStream::pair().expect("fixture input");
+    let command = [
+        "sh".into(),
+        "-c".into(),
+        r#"printf '%s\n' "$$" > "$1"; IFS= read -r line || :"#.into(),
+        "fd-fixture".into(),
+        marker.clone().into_os_string(),
+    ];
+    // Launch one peer during command setup. Dropping the sender also ends the peer's wait
+    // when launch fails before setup.
+    let (launch, peer) = std::thread::scope(|scope| {
+        let (begin, ready) = sync_channel(0);
+        let peer = scope.spawn(move || {
+            ready.recv().ok()?;
+            Some(helper::Kid(
+                Command::new("sh")
+                    .args(["-c", "IFS= read -r line || :"])
+                    .stdin(Stdio::piped())
                     .spawn()
-                    .expect("sleep"),
-            );
-        }
-        kids
+                    .expect("peer exec"),
+            ))
+        });
+        let launch = lease.launch(&command, |cmd| {
+            cmd.stdin(Stdio::from(OwnedFd::from(input)));
+            begin.send(()).expect("start peer");
+        });
+        drop(begin);
+        (launch, peer.join().expect("peer launcher"))
     });
-    let Launch::Started(s) = lease
-        .launch(&["sleep".into(), "5".into()], |_| {})
-        .expect("launch")
-    else {
+    let Launch::Started(s) = launch.expect("launch") else {
         panic!("no cancel was asked for");
     };
-    let command = helper::command_pid(&s);
-    stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    let mut kids = beside.join().expect("the spawner");
-    let holders = held_elsewhere(&lease_path);
-    assert!(
-        !holders.contains(&command),
-        "the command holds the lease: {holders:?}"
-    );
-    assert_eq!(holders, Vec::<u32>::new(), "no other program holds it");
-    for k in &mut kids {
-        let _ = k.kill();
-        let _ = k.wait();
-    }
-    let _ = procs::signal_pinned(command, procs::start_of(command).unwrap_or(0));
+    let peer = peer.expect("the launch reached setup");
+    // The payload's own marker proves it has execed. A launch receipt can precede exec,
+    // while close-on-exec descriptors still exist in the new process.
+    let payload = await_line(&marker);
+    let payload_has_lease = has_open(payload, &lease_path);
+    let peer_has_lease = has_open(peer.0.id(), &lease_path);
+    drop(hold);
     s.wait().expect("ends");
+    assert!(!payload_has_lease, "the payload holds the lease");
+    assert!(!peer_has_lease, "the peer holds the lease");
 }
 
 #[test]
