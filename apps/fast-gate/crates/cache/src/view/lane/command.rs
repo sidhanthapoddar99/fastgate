@@ -80,7 +80,7 @@ impl LaneSource<'_> {
             recipe.context,
             inputs,
             cache.keys(),
-            now,
+            (now, self.deadline),
             Some(digest),
         )?;
         Ok(PreparedCommand {
@@ -109,6 +109,7 @@ impl PreparedCommand<'_> {
         fifo: &Path,
         deadline: Instant,
     ) -> Result<Candidate, Unkeyable> {
+        let deadline = deadline.min(self.source.deadline);
         if lease.registration() != *self.source.grant.registration() {
             return Err(Unkeyable(
                 "the prepared command belongs to another queue lease".into(),
@@ -141,11 +142,11 @@ impl PreparedCommand<'_> {
             .begin_mounted(Some(deadline), fifo)
             .map_err(unavailable)?
             .ok_or_else(|| Unkeyable("a live tracer could not start".into()))?;
-        let mut launch = self.launch(&program, &trace)?;
+        let mut launch = self.launch(&program, &trace, deadline)?;
         let started = start(lease, &mut launch)?;
         let authorized = self.source.grant.authorize_launch(launch, deadline);
         let finished = started
-            .wait()
+            .wait_until(deadline)
             .map_err(|_| Unkeyable("the protected command could not retire".into()))?;
         let authorized = authorized.map_err(unavailable)?;
         if !authorized.matches_context(
@@ -161,14 +162,19 @@ impl PreparedCommand<'_> {
                 "the protected command did not exit normally".into(),
             ));
         };
-        recorder.ended(trace, status.code(), finished.left != 0);
+        recorder.ended_before(trace, status.code(), finished.left != 0, deadline);
         if !status.success() || finished.left != 0 {
             return Err(Unkeyable(
                 "the protected command did not pass in full".into(),
             ));
         }
         self.checked
-            .stage(&recorder.finish(), finished.wall_ms, SystemTime::now())
+            .stage(
+                &recorder.finish_before(deadline),
+                finished.wall_ms,
+                SystemTime::now(),
+                deadline,
+            )
             .map(|candidate| candidate.bind(self.cache))
     }
 
@@ -176,11 +182,12 @@ impl PreparedCommand<'_> {
         &self,
         program: &Path,
         trace: &fast_gate_observe::Trace,
+        deadline: Instant,
     ) -> Result<Pending, Unkeyable> {
         let mount = self
             .source
             .grant
-            .mount_request(self.source.shm)
+            .mount_request_before(self.source.shm, deadline)
             .map_err(unavailable)?;
         Pending::new(
             &Command {

@@ -6,21 +6,28 @@ pub use command::{CommandRecipe, PreparedCommand};
 
 use super::{ProtectedView, Provider, ViewPin, ViewStamp};
 use crate::Unkeyable;
-use fast_gate_observe::{Policy, RunIdentity};
+use fast_gate_observe::{Policy, RunIdentity, probe};
 use fast_gate_queue::lanes::SourceGrant;
 use sha2::{Digest, Sha256};
-use std::{num::NonZeroU64, path::PathBuf};
+use std::{num::NonZeroU64, path::PathBuf, time::Instant};
 
 pub struct LaneSource<'a> {
     grant: &'a SourceGrant<'a>,
     view: ProtectedView,
     logical: PathBuf,
     shm: NonZeroU64,
+    deadline: Instant,
 }
 
 impl<'a> LaneSource<'a> {
-    pub fn from_grant(grant: &'a SourceGrant<'a>, shm: NonZeroU64) -> Result<Self, Unkeyable> {
-        let request = grant.mount_request(shm).map_err(unavailable)?;
+    pub fn from_grant(
+        grant: &'a SourceGrant<'a>,
+        shm: NonZeroU64,
+        deadline: Instant,
+    ) -> Result<Self, Unkeyable> {
+        let request = grant
+            .mount_request_before(shm, deadline)
+            .map_err(unavailable)?;
         let logical = request.logical_root().to_owned();
         let logical_root = logical
             .to_str()
@@ -44,15 +51,15 @@ impl<'a> LaneSource<'a> {
             .finalize()
             .into();
         let lane = generation.lane();
-        let view = ProtectedView::entered(
-            request.provider(),
-            stamp,
-            provider,
-            format!("{}/{}", lane.project().as_str(), lane.slot()),
-            generation.sequence(),
-        )?;
+        let name = request.provider().to_owned();
+        let lane_name = format!("{}/{}", lane.project().as_str(), lane.slot());
+        let sequence = generation.sequence();
+        let view = probe::within(deadline, move || {
+            ProtectedView::entered(&name, stamp, provider, lane_name, sequence)
+        })
+        .map_err(unavailable)??;
         let verified = grant
-            .verify_entered(std::fs::File::open(request.provider()).map_err(unavailable)?)
+            .verify_entered_before(&view.root, deadline)
             .map_err(unavailable)?;
         if verified.identity() != root {
             return Err(Unkeyable(
@@ -64,6 +71,7 @@ impl<'a> LaneSource<'a> {
             view,
             logical,
             shm,
+            deadline,
         })
     }
 
@@ -92,11 +100,11 @@ impl ViewPin for LanePin<'_> {
         &self.0.view
     }
 
-    fn recheck_grant(&self) -> Result<(), Unkeyable> {
+    fn recheck_grant(&self, deadline: Instant) -> Result<(), Unkeyable> {
         self.0
             .grant
-            .mount_request(self.0.shm)
+            .mount_request_before(self.0.shm, deadline)
             .map_err(unavailable)?;
-        self.0.view.recheck()
+        self.0.view.recheck_before(deadline)
     }
 }

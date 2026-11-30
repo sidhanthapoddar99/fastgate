@@ -135,7 +135,10 @@ impl Recorder {
 
     /// Called with the exit of the strace producer after its command and all output drained.
     pub fn ended(&mut self, trace: Trace, exit: Option<i32>, killed: bool) {
-        let until = Instant::now() + FINALIZATION_BUDGET;
+        self.ended_before(trace, exit, killed, Instant::now() + FINALIZATION_BUDGET);
+    }
+
+    pub fn ended_before(&mut self, trace: Trace, exit: Option<i32>, killed: bool, until: Instant) {
         let parsed = match trace.finish(until) {
             Ok(parsed) => parsed,
             Err(why) => {
@@ -186,7 +189,11 @@ impl Recorder {
         });
     }
 
-    pub fn finish(mut self) -> Evidence {
+    pub fn finish(self) -> Evidence {
+        self.finish_before(probe::deadline(None))
+    }
+
+    pub fn finish_before(mut self, deadline: Instant) -> Evidence {
         if self.finished != self.started || self.finished == 0 && self.evidence.unkeyable.is_empty()
         {
             self.refuse(Unkeyable::IncompleteTrace);
@@ -195,11 +202,12 @@ impl Recorder {
             self.refuse(Unkeyable::ContradictoryPresence);
         }
         self.evidence.producers_passed = self.started != 0 && self.started == self.passed;
-        if let Some(root) = &self.classifier.policy.protected {
-            if root.recheck().is_ok() {
-                self.evidence.protected_root = Some(root.identity());
-            } else {
-                self.refuse(Unkeyable::UnboundPath);
+        if let Some(root) = self.classifier.policy.protected.clone() {
+            let identity = root.identity();
+            match probe::within(deadline, move || root.recheck()) {
+                Ok(Ok(())) => self.evidence.protected_root = Some(identity),
+                Ok(Err(_)) => self.refuse(Unkeyable::UnboundPath),
+                Err(why) => self.finalization_failed(why),
             }
         }
         self.evidence

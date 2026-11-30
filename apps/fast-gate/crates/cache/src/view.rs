@@ -1,14 +1,20 @@
 //! The provider owns the generation pin. The cache owns the key and execution checks.
 
 mod lane;
+#[cfg(test)]
+mod tests;
 
 pub use lane::{CommandRecipe, LaneSource, PreparedCommand};
 
 use crate::{Cache, Candidate, Context, Input, Lookup, Snapshot, Unkeyable};
 use fast_gate_home::CaseKeys;
-use fast_gate_observe::{Evidence, Policy, ReadOnlyRoot, RootIdentity, RunIdentity};
+use fast_gate_observe::{Evidence, Policy, ReadOnlyRoot, RootIdentity, RunIdentity, probe};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, path::Path, time::SystemTime};
+use std::{
+    collections::BTreeSet,
+    path::Path,
+    time::{Instant, SystemTime},
+};
 
 /// Reusable view identity. Physical handles belong to the execution binding only.
 #[derive(Clone)]
@@ -30,6 +36,7 @@ pub struct ViewBinding {
 
 /// The read-only view entered for the payload. Its provider keeps the underlying generation
 /// immutable, including against writes through other mounts or names.
+#[derive(Clone)]
 pub struct ProtectedView {
     pub(crate) root: ReadOnlyRoot,
     pub(crate) stamp: ViewStamp,
@@ -76,11 +83,18 @@ impl ProtectedView {
             .recheck()
             .map_err(|_| Unkeyable("the entered read-only view changed".into()))
     }
+
+    fn recheck_before(&self, deadline: Instant) -> Result<(), Unkeyable> {
+        let view = self.clone();
+        probe::within(deadline, move || view.recheck()).map_err(|_| {
+            Unkeyable("the protected view could not be rechecked before the deadline".into())
+        })?
+    }
 }
 
 pub trait ViewPin {
     fn entered(&self) -> &ProtectedView;
-    fn recheck_grant(&self) -> Result<(), Unkeyable>;
+    fn recheck_grant(&self, deadline: Instant) -> Result<(), Unkeyable>;
 }
 
 pub trait Provider {
@@ -96,6 +110,7 @@ pub struct Prepared<'a> {
     keys: &'a CaseKeys,
     before: Snapshot,
     recipe: Option<[u8; 32]>,
+    deadline: Instant,
 }
 
 impl<'a> Prepared<'a> {
@@ -107,7 +122,15 @@ impl<'a> Prepared<'a> {
         keys: &'a CaseKeys,
         now: SystemTime,
     ) -> Result<Self, Unkeyable> {
-        Self::prepare(provider, run, context, inputs, keys, now, None)
+        Self::prepare(
+            provider,
+            run,
+            context,
+            inputs,
+            keys,
+            (now, probe::deadline(None)),
+            None,
+        )
     }
 
     fn prepare(
@@ -116,7 +139,7 @@ impl<'a> Prepared<'a> {
         context: &'a Context<'a>,
         inputs: &'a BTreeSet<Input>,
         keys: &'a CaseKeys,
-        now: SystemTime,
+        time: (SystemTime, Instant),
         recipe: Option<[u8; 32]>,
     ) -> Result<Self, Unkeyable> {
         if run.target != context.unit || run.lane != context.lane {
@@ -125,8 +148,9 @@ impl<'a> Prepared<'a> {
             ));
         }
         let pin = provider.pin(run)?;
-        pin.recheck_grant()?;
-        let before = Snapshot::take_in(pin.entered(), context, inputs, keys, now, recipe.as_ref())?;
+        pin.recheck_grant(time.1)?;
+        let before =
+            Snapshot::take_in(pin.entered(), context, inputs, keys, time, recipe.as_ref())?;
         Ok(Self {
             pin,
             run,
@@ -135,6 +159,7 @@ impl<'a> Prepared<'a> {
             keys,
             before,
             recipe,
+            deadline: time.1,
         })
     }
 
@@ -142,10 +167,12 @@ impl<'a> Prepared<'a> {
         if !reuse {
             return Ok(Lookup::Miss("reuse was bypassed by request"));
         }
-        self.pin.recheck_grant()?;
-        self.pin.entered().recheck()?;
+        self.pin.recheck_grant(self.deadline)?;
+        self.pin.entered().recheck_before(self.deadline)?;
         let decision = cache.find(self.before.key(), now);
-        if matches!(decision, Lookup::Hit(_)) && !self.before.unchanged(&self.again(now)?) {
+        if matches!(decision, Lookup::Hit(_))
+            && !self.before.unchanged(&self.again(now, self.deadline)?)
+        {
             return Err(Unkeyable(
                 "the protected inputs changed before reuse".into(),
             ));
@@ -176,19 +203,20 @@ impl<'a> Prepared<'a> {
         evidence: &Evidence,
         wall_ms: u64,
         now: SystemTime,
+        deadline: Instant,
     ) -> Result<Candidate, Unkeyable> {
-        let after = self.again(now)?;
+        let after = self.again(now, deadline)?;
         Candidate::stage_in(&self.before, &after, self.run, evidence, wall_ms)
     }
 
-    fn again(&self, now: SystemTime) -> Result<Snapshot, Unkeyable> {
-        self.pin.recheck_grant()?;
+    fn again(&self, now: SystemTime, deadline: Instant) -> Result<Snapshot, Unkeyable> {
+        self.pin.recheck_grant(deadline)?;
         Snapshot::take_in(
             self.pin.entered(),
             self.context,
             self.inputs,
             self.keys,
-            now,
+            (now, deadline),
             self.recipe.as_ref(),
         )
     }

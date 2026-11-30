@@ -14,6 +14,7 @@ test-machine = []
 fast-gate-config.workspace = true
 fast-gate-diag.workspace = true
 fast-gate-home.workspace = true
+fast-gate-observe.workspace = true
 fast-gate-process.workspace = true
 fuser.workspace = true
 rustix.workspace = true

@@ -296,11 +296,23 @@ fn check_source_in_entered_namespace() {
     let file = File::open(root).unwrap();
     let paths = ["keep", "link", "change", "old", "sub", "sub/kept"].map(PathBuf::from);
     if std::env::var_os("FG_SOURCE_TEST_SUBSTITUTED").is_some() {
-        let error = check_projection(&file, expected, &paths).unwrap_err();
+        let error = check_projection(
+            &file,
+            expected,
+            &paths,
+            fast_gate_observe::probe::deadline(None),
+        )
+        .unwrap_err();
         assert_eq!(error.raw_os_error(), Some(Errno::XDEV.raw_os_error()));
         return;
     }
-    let actual = check_projection(&file, expected, &paths).unwrap();
+    let actual = check_projection(
+        &file,
+        expected,
+        &paths,
+        fast_gate_observe::probe::deadline(None),
+    )
+    .unwrap();
     assert_ne!(actual.mount, 0);
     assert_eq!(fs::read(root.join("link")).unwrap(), b"A");
     assert_eq!(

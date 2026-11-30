@@ -16,6 +16,7 @@ use rustix::io::Errno;
 use std::io;
 use std::num::NonZeroU64;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// An enforced read-only publication of a verified mirror generation.
@@ -26,7 +27,7 @@ pub struct PublishedSource {
     manifest: [u8; 32],
     policy: [u8; 32],
     logical_root: PathBuf,
-    paths: Box<[PathBuf]>,
+    paths: Arc<[PathBuf]>,
 }
 
 impl Mirror {
@@ -74,11 +75,20 @@ impl PublishedSource {
         pins: &'a LanePins,
         registration: &Registration,
     ) -> io::Result<SourceGrant<'a>> {
+        self.claim_before(pins, registration, fast_gate_observe::probe::deadline(None))
+    }
+
+    pub fn claim_before<'a>(
+        &'a self,
+        pins: &'a LanePins,
+        registration: &Registration,
+        deadline: Instant,
+    ) -> io::Result<SourceGrant<'a>> {
         if !pins.holds_source(&self.generation, registration) {
             return Err(Errno::STALE.into());
         }
         let mount = self.mount.as_ref().ok_or(Errno::STALE)?;
-        mount.verify_name()?;
+        mount.verify_name_before(deadline)?;
         Ok(SourceGrant {
             source: self,
             mount,
@@ -132,7 +142,15 @@ impl SourceGrant<'_> {
     /// Supply the source bind and private shared-memory parameters for one sandbox entry.
     /// The launcher mounts the source read-only and owns the shm setup and its verification.
     pub fn mount_request(&self, private_shm_bytes: NonZeroU64) -> io::Result<SourceMount<'_>> {
-        self.mount.verify_name()?;
+        self.mount_request_before(private_shm_bytes, fast_gate_observe::probe::deadline(None))
+    }
+
+    pub fn mount_request_before(
+        &self,
+        private_shm_bytes: NonZeroU64,
+        deadline: Instant,
+    ) -> io::Result<SourceMount<'_>> {
+        self.mount.verify_name_before(deadline)?;
         Ok(SourceMount {
             provider: self.mount.path(),
             logical_root: &self.source.logical_root,
@@ -144,8 +162,20 @@ impl SourceGrant<'_> {
     /// mount gets its own mount ID. Its backing device and inode must still be this provider.
     /// Disallow nested mounts that could replace any file or directory in the frozen view.
     pub fn verify_entered(&self, root: impl AsFd) -> io::Result<EnteredSource<'_>> {
-        let root = root.as_fd();
-        let actual = check_projection(root, self.provider_root(), &self.source.paths)?;
+        self.verify_entered_before(root, fast_gate_observe::probe::deadline(None))
+    }
+
+    pub fn verify_entered_before(
+        &self,
+        root: impl AsFd,
+        deadline: Instant,
+    ) -> io::Result<EnteredSource<'_>> {
+        let root = rustix::io::fcntl_dupfd_cloexec(root, 0)?;
+        let expected = self.provider_root();
+        let paths = Arc::clone(&self.source.paths);
+        let actual = fast_gate_observe::probe::within(deadline, move || {
+            check_projection(root, expected, &paths, deadline)
+        })??;
         Ok(EnteredSource {
             identity: actual,
             grant: self,
@@ -161,7 +191,7 @@ impl SourceGrant<'_> {
     ) -> io::Result<SourceExecution<'_>> {
         let mut entered = None;
         let launch = launch.authorize(deadline, |root| {
-            entered = Some(self.verify_entered(root)?);
+            entered = Some(self.verify_entered_before(root, deadline)?);
             Ok(())
         })?;
         Ok(SourceExecution {
@@ -195,12 +225,14 @@ fn check_projection(
     root: impl AsFd,
     expected: RootIdentity,
     paths: &[PathBuf],
+    deadline: Instant,
 ) -> io::Result<RootIdentity> {
     let actual = read_only_identity(&root)?;
     if (actual.device, actual.inode) != (expected.device, expected.inode) {
         return Err(Errno::STALE.into());
     }
     for path in paths {
+        fast_gate_observe::probe::remaining(deadline)?;
         entry(&root, path.as_os_str())?;
     }
     Ok(actual)

@@ -5,7 +5,7 @@ use rustix::fs::{self, AtFlags, CWD, Mode, OFlags, ResolveFlags, StatVfsMountFla
 use std::{
     fs::File,
     io,
-    os::fd::{AsRawFd, OwnedFd},
+    os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -28,6 +28,12 @@ pub struct ReadOnlyRoot {
     path: PathBuf,
     fd: Arc<OwnedFd>,
     identity: RootIdentity,
+}
+
+impl AsFd for ReadOnlyRoot {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.fd.as_fd()
+    }
 }
 
 impl ReadOnlyRoot {

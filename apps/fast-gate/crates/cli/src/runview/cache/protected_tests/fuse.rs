@@ -27,6 +27,7 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
     let first = identity("fuse-first");
     let second = identity("fuse-hit");
     let duplex = identity("fuse-duplex");
+    let held = identity("fuse-stalled-ready");
     let mut writer = reserve(&queue, &f, &first);
     let second_id = RunId::new(&second.run_id).unwrap();
     let lane = LanePool::new(f.project.clone(), NonZeroU16::new(1).unwrap())
@@ -70,7 +71,8 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
         &recipe(&context, &helper, &argv()),
     );
     let duplex_id = RunId::new(&duplex.run_id).unwrap();
-    pins.publish(&generation, &registration, [second_id, duplex_id])
+    let held_id = RunId::new(&held.run_id).unwrap();
+    pins.publish(&generation, &registration, [second_id, duplex_id, held_id])
         .unwrap();
     let mut reader = reserve(&queue, &f, &second);
     let reader_id = reader.registration();
@@ -110,6 +112,16 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
     let reader_id = reader.registration();
     pins.start_reader(&generation, reader_id.clone()).unwrap();
     deny_duplex(
+        &mut reader,
+        &publication.claim(&pins, &reader_id).unwrap(),
+        &recipe(&context, &helper, &argv()),
+    );
+    drop(reader);
+    pins.reader_retired(&generation, &reader_id).unwrap();
+    let mut reader = reserve(&queue, &f, &held);
+    let reader_id = reader.registration();
+    pins.start_reader(&generation, reader_id.clone()).unwrap();
+    deny_stalled_authorization(
         &mut reader,
         &publication.claim(&pins, &reader_id).unwrap(),
         &recipe(&context, &helper, &argv()),
@@ -180,7 +192,8 @@ fn certify(
     inputs: &BTreeSet<Input>,
     recipe: &CommandRecipe<'_>,
 ) -> u64 {
-    let source = LaneSource::from_grant(grant, CAP).expect("registered read-only source");
+    let source = LaneSource::from_grant(grant, CAP, Instant::now() + Duration::from_secs(20))
+        .expect("registered read-only source");
     let cache = f.cache();
     let now = SystemTime::now() + Duration::from_secs(3);
     let prepare = || {
@@ -250,7 +263,8 @@ fn check_hit(
     inputs: &BTreeSet<Input>,
     command: &CommandRecipe<'_>,
 ) {
-    let source = LaneSource::from_grant(grant, CAP).unwrap();
+    let source =
+        LaneSource::from_grant(grant, CAP, Instant::now() + Duration::from_secs(20)).unwrap();
     let cache = f.cache();
     let now = SystemTime::now();
     let foreign = Cache::open(&f.home, &ProjectId::explicit("another-project").unwrap()).unwrap();
@@ -327,7 +341,8 @@ fn deny_namespace_metadata(
         probe_mount_id(mount.provider()),
         probe_mount_id(mount.provider())
     );
-    let source = LaneSource::from_grant(grant, CAP).unwrap();
+    let source =
+        LaneSource::from_grant(grant, CAP, Instant::now() + Duration::from_secs(20)).unwrap();
     let cache = f.cache();
     let now = SystemTime::now() + Duration::from_secs(3);
     let prepare = || {
@@ -376,22 +391,7 @@ fn probe_mount_id(provider: &Path) -> Vec<u8> {
 }
 
 fn deny_duplex(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) {
-    let mount = grant.mount_request(CAP).unwrap();
-    let mut launch = Pending::new(
-        &Command {
-            helper: recipe.helper,
-            helper_digest: recipe.context.fast_gate_binary,
-            provider: mount.provider(),
-            logical_root: mount.logical_root(),
-            private_shm_bytes: mount.private_shm_bytes(),
-            program: &mount.logical_root().join(recipe.program),
-            args: recipe.args,
-            environment: recipe.context.environment,
-            trace_pipe: None,
-        },
-        &[],
-    )
-    .unwrap();
+    let mut launch = pending_without_trace(grant, recipe);
     let stdin = launch.take_stdin().unwrap();
     let (_other, duplex) = UnixStream::pair().unwrap();
     let Launch::Started(started) = lease
@@ -409,4 +409,68 @@ fn deny_duplex(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecip
     let finished = started.wait().unwrap();
     assert!(proof.is_err(), "a duplex descriptor must fail before READY");
     assert!(matches!(finished.ended, Ended::Exited(status) if !status.success()));
+}
+
+fn pending_without_trace(grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) -> Pending {
+    let mount = grant.mount_request(CAP).unwrap();
+    Pending::new(
+        &Command {
+            helper: recipe.helper,
+            helper_digest: recipe.context.fast_gate_binary,
+            provider: mount.provider(),
+            logical_root: mount.logical_root(),
+            private_shm_bytes: mount.private_shm_bytes(),
+            program: &mount.logical_root().join(recipe.program),
+            args: recipe.args,
+            environment: recipe.context.environment,
+            trace_pipe: None,
+        },
+        &[],
+    )
+    .unwrap()
+}
+
+fn deny_stalled_authorization(
+    lease: &mut Lease,
+    grant: &SourceGrant<'_>,
+    recipe: &CommandRecipe<'_>,
+) {
+    let mut launch = pending_without_trace(grant, recipe);
+    let stdin = launch.take_stdin().unwrap();
+    let Launch::Started(started) = lease
+        .launch(launch.argv(), |cmd| {
+            cmd.env_clear()
+                .stdin(stdin)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+        })
+        .unwrap()
+    else {
+        panic!("the fixture never launched")
+    };
+    let (release, held) = std::sync::mpsc::sync_channel(1);
+    let mut ready = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let proof = launch.authorize(deadline, |root| {
+        ready = true;
+        let mount_pin = rustix::io::fcntl_dupfd_cloexec(root, 0)?;
+        fast_gate_observe::probe::within(deadline, move || {
+            let _pin = mount_pin;
+            let _ = held.recv();
+        })
+    });
+    let finished = started.wait().unwrap();
+    assert!(
+        ready,
+        "the helper reached READY before the stalled provider check"
+    );
+    assert_eq!(
+        proof
+            .err()
+            .expect("the held callback cannot authorize exec")
+            .kind(),
+        std::io::ErrorKind::TimedOut
+    );
+    assert!(matches!(finished.ended, Ended::Exited(status) if !status.success()));
+    release.send(()).unwrap();
 }

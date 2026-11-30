@@ -2,14 +2,14 @@ mod files;
 
 use crate::{Input, Observation, Presence, ProtectedView, Unkeyable, ViewBinding};
 use fast_gate_home::CaseKeys;
-use fast_gate_observe::RunIdentity;
+use fast_gate_observe::{RunIdentity, probe};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 type Hash = [u8; 32];
 
@@ -49,6 +49,12 @@ pub struct Snapshot {
     pub(crate) binding: Option<ViewBinding>,
 }
 
+struct Captured {
+    digest: Hash,
+    revisions: BTreeMap<Input, (Hash, Presence)>,
+    recently_changed: bool,
+}
+
 impl Snapshot {
     pub fn take(
         root: &Path,
@@ -58,7 +64,8 @@ impl Snapshot {
         now: SystemTime,
     ) -> Result<Self, Unkeyable> {
         let root = files::Root::open(root)?;
-        Self::capture(root, context, paths, keys, now, None, None)
+        let captured = Self::capture(root, context.hash(), paths, now, None)?;
+        Ok(Self::signed(context, keys, captured, None))
     }
 
     pub(crate) fn take_in(
@@ -66,41 +73,52 @@ impl Snapshot {
         context: &Context<'_>,
         paths: &BTreeSet<Input>,
         keys: &CaseKeys,
-        now: SystemTime,
-        recipe: Option<&Hash>,
-    ) -> Result<Self, Unkeyable> {
-        view.recheck()?;
-        let root = files::Root::open(view.root.path())?;
-        let snapshot = Self::capture(root, context, paths, keys, now, Some(view), recipe)?;
-        view.recheck()?;
-        Ok(snapshot)
-    }
-
-    fn capture(
-        root: files::Root,
-        context: &Context<'_>,
-        paths: &BTreeSet<Input>,
-        keys: &CaseKeys,
-        now: SystemTime,
-        view: Option<&ProtectedView>,
+        time: (SystemTime, Instant),
         recipe: Option<&Hash>,
     ) -> Result<Self, Unkeyable> {
         let mut sink = context.hash();
         if let Some(recipe) = recipe {
             feed(&mut sink, b"sealed command recipe", recipe);
         }
-        if let Some(view) = view {
-            feed(&mut sink, b"view manifest", &view.stamp.manifest);
-            feed(&mut sink, b"view policy", &view.stamp.policy);
-            feed(
-                &mut sink,
-                b"logical root",
-                view.stamp.logical_root.as_bytes(),
-            );
-        }
+        feed(&mut sink, b"view manifest", &view.stamp.manifest);
+        feed(&mut sink, b"view policy", &view.stamp.policy);
+        feed(
+            &mut sink,
+            b"logical root",
+            view.stamp.logical_root.as_bytes(),
+        );
+        let binding = view.binding.clone();
+        let view = view.clone();
+        let paths = paths.clone();
+        let (now, deadline) = time;
+        let captured = probe::within(deadline, move || -> Result<Captured, Unkeyable> {
+            view.recheck()?;
+            let root = files::Root::open(view.root.path())?;
+            let captured = Self::capture(root, sink, &paths, now, Some(deadline))?;
+            view.recheck()?;
+            Ok(captured)
+        })
+        .map_err(|_| {
+            Unkeyable("the protected snapshot could not finish before the deadline".into())
+        })??;
+        Ok(Self::signed(context, keys, captured, Some(binding)))
+    }
+
+    fn capture(
+        root: files::Root,
+        mut sink: Sha256,
+        paths: &BTreeSet<Input>,
+        now: SystemTime,
+        deadline: Option<Instant>,
+    ) -> Result<Captured, Unkeyable> {
         let mut revisions = BTreeMap::new();
         let mut recently_changed = false;
         for input in paths {
+            if deadline.is_some_and(|end| Instant::now() >= end) {
+                return Err(Unkeyable(
+                    "the protected snapshot reached its deadline".into(),
+                ));
+            }
             let entry = root.capture(input, now)?;
             feed(
                 &mut sink,
@@ -111,15 +129,27 @@ impl Snapshot {
             revisions.insert(input.clone(), (entry.revision, entry.presence));
             recently_changed |= entry.recently_changed;
         }
-        let key = Key(keys.for_result(&sink.finalize().into()));
-        Ok(Self {
-            key,
-            unit: context.unit.to_owned(),
-            lane: context.lane.to_owned(),
+        Ok(Captured {
+            digest: sink.finalize().into(),
             revisions,
             recently_changed,
-            binding: view.map(|view| view.binding.clone()),
         })
+    }
+
+    fn signed(
+        context: &Context<'_>,
+        keys: &CaseKeys,
+        captured: Captured,
+        binding: Option<ViewBinding>,
+    ) -> Self {
+        Self {
+            key: Key(keys.for_result(&captured.digest)),
+            unit: context.unit.to_owned(),
+            lane: context.lane.to_owned(),
+            revisions: captured.revisions,
+            recently_changed: captured.recently_changed,
+            binding,
+        }
     }
 
     pub fn key(&self) -> &Key {

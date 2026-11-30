@@ -74,7 +74,13 @@ impl Started {
     /// reads what the slice measured. A run whose end cannot be told, or whose slice still holds a
     /// process, is FG8011, exit 3: its lease stays for as long as that is so.
     pub fn wait(self) -> fast_gate_diag::Result<Finished> {
-        self.wait_with(|| false, |_| {})
+        self.wait_with(None, || false, |_| {})
+    }
+
+    /// Ask the supervisor to retire on deadline and keep the registration when retirement is not
+    /// established. Only a settled, clean return can supply a completion receipt.
+    pub fn wait_until(self, deadline: Instant) -> fast_gate_diag::Result<Finished> {
+        self.wait_with(Some(deadline), || false, |_| {})
     }
 
     /// Waits through a caller's terminal interrupt, asking the launcher to retire its tree.
@@ -83,15 +89,16 @@ impl Started {
         interrupt: &super::Interrupt,
         observe: impl FnMut(&std::path::Path),
     ) -> fast_gate_diag::Result<Finished> {
-        self.wait_with(|| interrupt.requested(), observe)
+        self.wait_with(None, || interrupt.requested(), observe)
     }
 
     fn wait_with(
         mut self,
+        deadline: Option<Instant>,
         interrupted: impl Fn() -> bool,
         observe: impl FnMut(&std::path::Path),
     ) -> fast_gate_diag::Result<Finished> {
-        let (status, peak) = match self.poll(interrupted, observe) {
+        let (status, peak) = match self.poll(deadline, interrupted, observe) {
             Ok(ended) => ended,
             Err(d) => {
                 let _ = std::thread::Builder::new().spawn(move || self.child.wait());
@@ -149,6 +156,7 @@ impl Started {
     /// acknowledged its command by the startup deadline cannot keep the caller waiting.
     fn poll(
         &mut self,
+        deadline: Option<Instant>,
         interrupted: impl Fn() -> bool,
         mut observe: impl FnMut(&std::path::Path),
     ) -> fast_gate_diag::Result<(std::process::ExitStatus, Option<u64>)> {
@@ -170,12 +178,19 @@ impl Started {
                     peak = Some(peak.map_or(used.memory, |p| p.max(used.memory)));
                 }
             }
-            if machine::procs::exited_within(&pidfd, POLL).map_err(|why| self.unknown(&why))? {
+            let wait = deadline.map_or(POLL, |deadline| {
+                deadline.saturating_duration_since(Instant::now()).min(POLL)
+            });
+            if machine::procs::exited_within(&pidfd, wait).map_err(|why| self.unknown(&why))? {
                 let status = self
                     .child
                     .wait()
                     .map_err(|e| io(&self.ack, "waited for", &e))?;
                 return Ok((status, peak));
+            }
+            if wait.is_zero() {
+                self.interrupt(&pidfd)?;
+                return Err(self.unknown("the protected run reached its caller's deadline"));
             }
             if !matches!(startup, Startup::Executed) {
                 let ack =
@@ -197,6 +212,10 @@ impl Started {
             self.store
                 .mark_cancel(&registration.run, Some(registration.seq))?;
         }
+        self.interrupt(pidfd)
+    }
+
+    fn interrupt(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
         // Let an attached supervisor stop its tree. Killing it could abandon the command.
         match rustix::process::pidfd_send_signal(pidfd, rustix::process::Signal::TERM) {
             Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),

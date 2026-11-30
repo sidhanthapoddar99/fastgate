@@ -6,8 +6,13 @@ if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
         compiler=$(type -P cargo) || return
         if [[ ${1:-} == test ]]; then
             shift
-            env -u BASH_ENV "$compiler" test "$@" -p fast-gate --bin fast-gate \
-                protected_tests::a_protected -- --ignored --nocapture
+            if [[ ${FAST_GATE_TEST_CACHE_VIEW_CASE:-bind} == timeout ]]; then
+                env -u BASH_ENV "$compiler" test "$@" -p fast-gate-cache --lib \
+                    a_stalled_recheck_cannot_credit -- --ignored --nocapture
+            else
+                env -u BASH_ENV "$compiler" test "$@" -p fast-gate --bin fast-gate \
+                    protected_tests::a_protected -- --ignored --nocapture
+            fi
         else
             "$compiler" "$@"
         fi
@@ -29,6 +34,7 @@ printf '!' > "$fixture/changed/input"
 printf H > "$fixture/stable/hidden"
 cp "$fixture/stable/hidden" "$fixture/changed/hidden"
 export FAST_GATE_TEST_CACHE_VIEWS="$fixture"
+export FAST_GATE_TEST_CACHE_VIEW_CASE=${1:-bind}
 export BASH_ENV="$script"
 bwrap --bind / / --dev-bind /dev /dev \
     --ro-bind /dev/null "$PWD/.env" --tmpfs "$HOME/.cswap" \

@@ -10,6 +10,7 @@ use rustix::io::Errno;
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 pub(super) struct Mount {
     root: Option<OwnedFd>,
@@ -49,12 +50,20 @@ impl Mount {
         &self.location.path
     }
 
-    pub fn verify_name(&self) -> io::Result<()> {
-        if self.root.is_none() {
-            return Err(Errno::STALE.into());
-        }
-        self.verify_mount()?;
-        Ok(())
+    pub fn verify_name_before(&self, until: Instant) -> io::Result<()> {
+        let root = rustix::io::fcntl_dupfd_cloexec(self.root.as_ref().ok_or(Errno::STALE)?, 0)?;
+        let parent = rustix::io::fcntl_dupfd_cloexec(&self.location.base.parent, 0)?;
+        let name = self.location.base.name.clone();
+        let path = self.location.path.clone();
+        let identity = self.identity;
+        fast_gate_observe::probe::within(until, move || {
+            let _mount_pin = root;
+            if read_only_identity(open_bound(&parent, &name, &path)?)? == identity {
+                Ok(())
+            } else {
+                Err(Errno::STALE.into())
+            }
+        })?
     }
 
     fn verify_mount(&self) -> io::Result<()> {
@@ -118,18 +127,22 @@ impl Mountpoint {
     }
 
     fn open_bound(&self) -> io::Result<OwnedFd> {
-        let relative = fs::openat2(
-            &self.base.parent,
-            &self.base.name,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-        )?;
-        if RootIdentity::read(open_mount(&self.path)?)? != RootIdentity::read(&relative)? {
-            return Err(Errno::STALE.into());
-        }
-        Ok(relative)
+        open_bound(&self.base.parent, &self.base.name, &self.path)
     }
+}
+
+fn open_bound(parent: impl AsFd, name: &OsStr, path: &Path) -> io::Result<OwnedFd> {
+    let relative = fs::openat2(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )?;
+    if RootIdentity::read(open_mount(path)?)? != RootIdentity::read(&relative)? {
+        return Err(Errno::STALE.into());
+    }
+    Ok(relative)
 }
 
 impl Drop for Mountpoint {

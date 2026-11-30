@@ -19,7 +19,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Stdio,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 const UNIT: &str = "fixture";
@@ -57,7 +57,7 @@ impl ViewPin for Pin {
         &self.0
     }
 
-    fn recheck_grant(&self) -> Result<(), Unkeyable> {
+    fn recheck_grant(&self, _: Instant) -> Result<(), Unkeyable> {
         self.0.recheck()
     }
 }
