@@ -637,9 +637,11 @@ esac
 #[test]
 fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
     let mut p = Project::new(Tool::Oxlint, &[]);
-    for index in 0..1_440 {
-        let path = format!("app/src/{index:04}{}.ts", "a".repeat(210));
-        let text = if index % 460 == 0 {
+    // Long shared path components reach the command-line batch limit with fewer files.
+    let folder = vec!["a".repeat(218); 15].join("/");
+    for index in 0..90 {
+        let path = format!("app/src/{folder}/{index:04}.ts");
+        let text = if index % 32 == 0 {
             "warn"
         } else {
             "let x = 1;"
@@ -648,7 +650,7 @@ fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
     }
     let budget = ReportBudget::new(1 << 20, 2);
     let result = fast_gate_lint::run::run(
-        &p.unit(Tool::Oxlint, &["src/*.ts"], &[]),
+        &p.unit(Tool::Oxlint, &["src/**/*.ts"], &[]),
         Ctx {
             root: p.root(),
             project_files: &p.files,
