@@ -165,6 +165,11 @@ sed -i 's/1\.2\.3/1.2.4/' "${files[@]:0:2}"
 sed -i '/^name = "fast-gate-fixture"$/{n;s/1\.2\.3/1.2.4/;}' tools/parity/Cargo.lock
 source "$rules/_targets.sh"
 source "$rules/_changed.sh"
+if ! python3 -c 'import tomllib' >/dev/null 2>&1; then
+  [[ $(changed_owner "${files[0]}") == everything\|* ]]
+  [[ $(changed_owner "${files[2]}") == parity\|* ]]
+  exit
+fi
 for file in "${files[@]}"; do
   [[ $(changed_owner "$file") == 'fast-gate|only the workspace version changed' ]]
 done
@@ -177,6 +182,11 @@ for file in "${files[@]}"; do
   esac
   mv keep "$file"
 done
+(
+  python3() { return 1; }
+  [[ $(changed_owner "${files[0]}") == everything\|* ]]
+  [[ $(changed_owner "${files[2]}") == parity\|* ]]
+)
 sed -i '/^name = "fast-gate-parity-fixture"$/{n;s/1\.2\.3/1.2.4/;}' tools/parity/Cargo.lock
 [[ $(changed_owner tools/parity/Cargo.lock) == parity\|* ]]
 "#,
