@@ -1,5 +1,6 @@
 //! Versioned facts a native launch can observe and bind independently of its live clock.
 
+pub(super) mod auxv;
 mod cpus;
 
 use super::environment::Variables;
@@ -32,6 +33,7 @@ pub struct DeclaredFacts {
     timezone: OsString,
     locale: OsString,
     inherited: Inherited,
+    auxv: [u8; 32],
 }
 
 impl DeclaredFacts {
@@ -70,6 +72,7 @@ impl DeclaredFacts {
             timezone: declared(environment, "TZ")?,
             locale: declared(environment, "LC_ALL")?,
             inherited: Inherited::capture_for(owner)?,
+            auxv: auxv::bound(owner)?,
         })
     }
 
@@ -105,6 +108,10 @@ impl DeclaredFacts {
             return Err(invalid("the declared timezone or locale changed"));
         }
         Ok(())
+    }
+
+    pub(super) fn auxv(&self) -> [u8; 32] {
+        self.auxv
     }
 
     pub(super) fn machine(&self) -> [u8; 32] {
@@ -144,6 +151,7 @@ fn machine_class(hostname: &[u8], owner: Pid) -> io::Result<[u8; 32]> {
     field(&mut digest, hostname);
     let affinity = sched_getaffinity(Some(owner))?;
     cpus::bind(&mut digest, &affinity)?;
+    field(&mut digest, &auxv::bound(owner)?);
     let memory = sysinfo();
     let total_bytes = u128::from(memory.totalram) * u128::from(memory.mem_unit);
     field(&mut digest, &total_bytes.to_le_bytes());

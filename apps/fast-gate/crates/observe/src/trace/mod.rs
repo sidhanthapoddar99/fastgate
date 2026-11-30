@@ -141,7 +141,8 @@ impl Parsed {
         let (name, args) = call.trim_end().strip_suffix(')')?.split_once('(')?;
         let args = fields::split(args)?;
         let result = result.trim();
-        if self.boundary.is_some() && !self.enter_payload(pid, name, &args, result)? {
+        let entering = self.boundary.is_some();
+        if entering && !self.enter_payload(pid, name, &args, result)? {
             return Some(());
         }
         if self.protected
@@ -151,7 +152,10 @@ impl Parsed {
         {
             self.faults.insert(Unkeyable::SandboxDenied);
         }
-        if self.protected && launch::observed_sandbox(name, &args) {
+        if self.protected
+            && (launch::observed_sandbox(name, &args)
+                || !entering && matches!(name, "execve" | "execveat"))
+        {
             self.faults.insert(Unkeyable::ObservedSandbox);
         }
         if self.protected
@@ -185,7 +189,7 @@ impl Parsed {
             helper.clear();
             return Some(false);
         }
-        if Path::new(&path) != payload.as_path() {
+        if path.as_bytes() != payload.as_os_str().as_encoded_bytes() {
             return None;
         }
         self.boundary = None;

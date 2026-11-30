@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     ffi::OsString,
+    os::fd::BorrowedFd,
     path::{Component, Path, PathBuf},
     process::Stdio,
     time::{Instant, SystemTime},
@@ -217,10 +218,10 @@ impl PreparedCommand<'_> {
 
     /// The last decision before committing to skip. Check the live caller's recipe
     /// and inputs before sampling the clock under the failure marker's lock.
-    pub fn authorize_hit(
+    pub fn authorize_hit<T: Eq>(
         &self,
         now: SystemTime,
-        live: impl FnOnce(&[PathBuf]) -> Result<(), Unkeyable> + Send + 'static,
+        mut live: impl FnMut(&[PathBuf]) -> Result<T, Unkeyable> + Send + 'static,
     ) -> Result<Lookup, Unkeyable> {
         let pass = match self.lookup(now, true)? {
             Lookup::Hit(pass) => pass,
@@ -240,8 +241,9 @@ impl PreparedCommand<'_> {
                 machine.recheck_for(owner).map_err(|_| {
                     Unkeyable("the declared native machine facts could not be rechecked".into())
                 })?;
-                live(&absent)?;
-                Snapshot::recheck_affinity(affinity, owner)
+                let state = live(&absent)?;
+                Snapshot::recheck_affinity(affinity, owner)?;
+                Ok(state)
             },
         )
     }
@@ -319,7 +321,7 @@ impl PreparedCommand<'_> {
     fn begin_with_output(
         &self,
         deadline: Instant,
-        output: Option<(usize, MountPolicy)>,
+        output: Option<(usize, MountPolicy, BorrowedFd<'_>)>,
     ) -> Result<CommandRecording<'_, '_>, Unkeyable> {
         let deadline = deadline.min(self.source.deadline);
         let cutoff = MonotonicDeadline::from_instant(deadline)
@@ -327,7 +329,12 @@ impl PreparedCommand<'_> {
         let program = self.source.logical.join(self.recipe.program);
         let mut recorder =
             Recorder::new(self.source.observation_policy(), self.checked.run.clone());
-        recorder.protected_payload(MOUNTED_HELPER.into(), program.clone());
+        let spelling = if output.is_some() {
+            Path::new(".").join(self.recipe.program)
+        } else {
+            program.clone()
+        };
+        recorder.protected_payload(MOUNTED_HELPER.into(), spelling);
         recorder.environment(
             self.checked
                 .recipe
@@ -364,12 +371,14 @@ impl PreparedCommand<'_> {
         &self,
         deadline: Instant,
         output_limit: usize,
+        checkout: BorrowedFd<'_>,
     ) -> Result<CommandRecording<'_, '_>, Unkeyable> {
         let mount = self
             .recipe
             .mount_policy
             .ok_or_else(|| Unkeyable("the checkout mount restrictions are unavailable".into()))?;
-        let mut recording = self.begin_with_output(deadline, Some((output_limit, mount)))?;
+        let mut recording =
+            self.begin_with_output(deadline, Some((output_limit, mount, checkout)))?;
         recording.refusal = Some(
             self.cache
                 .reserve_attempt(self.family(), recording.proof.until)?,
@@ -435,14 +444,14 @@ impl PreparedCommand<'_> {
         trace: &fast_gate_observe::Trace,
         deadline: Instant,
         cutoff: MonotonicDeadline,
-        output: Option<(usize, MountPolicy)>,
+        output: Option<(usize, MountPolicy, BorrowedFd<'_>)>,
     ) -> Result<(Pending, Option<OutputPipes>), Unkeyable> {
         let mount = self
             .source
             .grant
             .mount_request_before(self.source.shm, deadline)
             .map_err(unavailable)?;
-        let (writer, tracer) = trace.inherited_output();
+        let (writer, tracer) = trace.inherited_output(output.is_some());
         let command = Command {
             helper: self.recipe.helper,
             helper_digest: self.recipe.context.fast_gate_binary,
@@ -456,10 +465,8 @@ impl PreparedCommand<'_> {
             trace_output: Some(writer),
         };
         match output {
-            Some((bytes, mount)) => {
-                let mut argv0 = OsString::from("./");
-                argv0.push(self.recipe.program);
-                Pending::with_output(&command, &tracer, cutoff, bytes, argv0, mount)
+            Some((bytes, mount, checkout)) => {
+                Pending::with_output(&command, &tracer, cutoff, bytes, checkout, mount)
                     .map(|(pending, capture)| (pending, Some(capture)))
             }
             None => Pending::new(&command, &tracer, cutoff).map(|pending| (pending, None)),

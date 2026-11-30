@@ -5,11 +5,13 @@ use fast_gate_process::sandbox::launch::MountPolicy;
 use fast_gate_queue::lanes::capture::{self, FileRevision};
 use fast_gate_queue::lanes::{RootIdentity, Snapshot, Source};
 use rustix::{
-    fd::OwnedFd,
+    fd::{AsFd, BorrowedFd, OwnedFd},
     fs::{self as unix, Mode, OFlags, ResolveFlags, Stat},
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    os::fd::AsRawFd,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -86,6 +88,10 @@ impl Files {
         &self.root
     }
 
+    pub(super) fn checkout(&self) -> BorrowedFd<'_> {
+        self.dir.as_fd()
+    }
+
     pub(super) fn mount(&self) -> MountPolicy {
         self.mount
     }
@@ -130,6 +136,52 @@ impl Files {
             }
         }
         self.recheck_root(&open_root(&self.root)?)
+    }
+
+    pub(super) fn credit_revision(
+        &self,
+        absent: &[PathBuf],
+        until: Instant,
+    ) -> Result<[u8; 32], Unkeyable> {
+        self.recheck_pinned(absent, until)?;
+        let mut result = Sha256::new();
+        for file in &self.files {
+            fast_gate_observe::probe::remaining(until).map_err(|_| invalid_source())?;
+            let live =
+                capture::regular(
+                    &self.dir,
+                    &file.path,
+                    file.bytes.len() as u64,
+                    |_, _| Ok(()),
+                )
+                .map_err(|_| invalid_source())?;
+            file.revision
+                .recheck(&self.dir, &file.path)
+                .map_err(|_| invalid_source())?;
+            if live.bytes != file.bytes {
+                return Err(invalid_source());
+            }
+        }
+        for path in absent {
+            fast_gate_observe::probe::remaining(until).map_err(|_| invalid_source())?;
+            if !missing_at(&self.dir, path) {
+                return Err(invalid_source());
+            }
+            for parent in path.ancestors().skip(1) {
+                let parent = if parent.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    parent
+                };
+                match open_name(&self.dir, parent).and_then(unix::fstat) {
+                    Ok(stat) => hash_revision(&mut result, &stat),
+                    Err(rustix::io::Errno::NOENT) => result.update(b"absent ancestor"),
+                    Err(_) => return Err(invalid_source()),
+                }
+            }
+        }
+        self.recheck_root(&open_root(&self.root)?)?;
+        Ok(result.finalize().into())
     }
 
     fn recheck_root(&self, root: &OwnedFd) -> Result<(), Unkeyable> {
@@ -264,6 +316,14 @@ impl Files {
     }
 }
 
+pub(super) fn hash_revision(hash: &mut Sha256, stat: &Stat) {
+    hash.update(stat.st_dev.to_le_bytes());
+    hash.update(stat.st_ino.to_le_bytes());
+    hash.update(stat.st_size.to_le_bytes());
+    hash.update(stat.st_ctime.to_le_bytes());
+    hash.update(stat.st_ctime_nsec.to_le_bytes());
+}
+
 fn open_name(dir: &OwnedFd, path: &Path) -> rustix::io::Result<OwnedFd> {
     unix::openat2(
         dir,
@@ -322,7 +382,7 @@ fn open_root(root: &Path) -> Result<OwnedFd, Unkeyable> {
 
 impl FileInput {
     fn open(dir: impl rustix::fd::AsFd, path: &Path, limit: u64) -> Result<Self, Unkeyable> {
-        let captured = capture::regular(dir, path, limit, |_, _| Ok(())).map_err(|err| {
+        let captured = capture::regular(dir, path, limit, ordinary_executable).map_err(|err| {
             if err.raw_os_error() == Some(rustix::io::Errno::FBIG.raw_os_error()) {
                 Unkeyable("the working source exceeds its funded capture".into())
             } else {
@@ -336,6 +396,26 @@ impl FileInput {
             revision: captured.revision,
         })
     }
+}
+
+fn ordinary_executable(fd: BorrowedFd<'_>, stat: &Stat) -> std::io::Result<()> {
+    if stat.st_mode & 0o111 == 0 {
+        return Ok(());
+    }
+    if stat.st_mode & 0o6000 == 0
+        && matches!(
+            unix::getxattr_query(
+                format!("/proc/self/fd/{}", fd.as_raw_fd()),
+                c"security.capability"
+            ),
+            Err(rustix::io::Errno::NODATA | rustix::io::Errno::OPNOTSUPP)
+        )
+    {
+        return Ok(());
+    }
+    Err(std::io::Error::other(
+        "the checkout has an executable with unverified privileges",
+    ))
 }
 
 fn invalid_source() -> Unkeyable {

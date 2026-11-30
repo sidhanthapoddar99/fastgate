@@ -28,7 +28,7 @@ const PROTECTED_SYSCALLS: &str = concat!(
     "perf_event_open,keyctl,add_key,request_key,mount,umount2,",
     "open_tree,move_mount,fsopen,fsconfig,fsmount,mount_setattr,",
     "%creds,getgroups,getgroups32,getpid,getppid,gettid,getpgrp,getpgid,getsid,",
-    "uname,sethostname,setdomainname,sysinfo,",
+    "uname,sethostname,setdomainname,sysinfo,personality,",
     "capget,capset,umask,getrlimit,ugetrlimit,setrlimit,prlimit64,",
     "rt_sigaction,rt_sigprocmask,rt_sigpending,sigaltstack,statfs,fstatfs,",
     "write,writev,fcntl,fcntl64"
@@ -287,13 +287,21 @@ impl Trace {
     }
 
     /// The protected supervisor attaches this exact writer to strace's inherited stderr.
-    pub fn inherited_output(&self) -> (BorrowedFd<'_>, Vec<String>) {
-        (self.writer.as_fd(), self.prefix_to("/proc/self/fd/2", true))
+    pub fn inherited_output(&self, sample_exec: bool) -> (BorrowedFd<'_>, Vec<String>) {
+        let mut argv = self.prefix_to("/proc/self/fd/2", true);
+        if sample_exec {
+            // Retain the actual image through the first exit entry for the procfd sample.
+            argv.insert(
+                argv.len() - 1,
+                "--inject=exit,exit_group:delay_enter=20ms".into(),
+            );
+        }
+        (self.writer.as_fd(), argv)
     }
 
     fn prefix_to(&self, output: &str, protected: bool) -> Vec<String> {
         let mut filter = if protected {
-            format!("trace={SYSCALLS},{PROTECTED_SYSCALLS}")
+            format!("trace={SYSCALLS},{PROTECTED_SYSCALLS},exit,exit_group")
         } else {
             format!("trace={SYSCALLS}")
         };

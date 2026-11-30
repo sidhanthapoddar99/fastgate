@@ -2,10 +2,9 @@
 
 /// This supplements the path recorder. Older or unknown forms cannot prove equivalence.
 pub(super) fn observed_sandbox(name: &str, args: &[&str]) -> bool {
-    if args
-        .iter()
-        .any(|part| part.contains("/proc/") || part.contains("/sys/fs/cgroup/"))
-    {
+    if args.iter().any(|part| {
+        part.contains("/proc/") || part.contains("/sys/fs/cgroup/") || part.contains("/dev/tty")
+    }) {
         return true;
     }
     match name {
@@ -17,7 +16,7 @@ pub(super) fn observed_sandbox(name: &str, args: &[&str]) -> bool {
         | "msgget" | "msgsnd" | "msgrcv" | "msgctl" | "ipc" => true,
         "getgroups" | "getgroups32" | "getppid" | "getpgrp" | "getpgid" | "getsid" | "getpid"
         | "gettid" | "capget" | "capset" | "prctl" | "seccomp" | "uname" | "sethostname"
-        | "setdomainname" | "sysinfo" => true,
+        | "setdomainname" | "sysinfo" | "personality" => true,
         "umask" | "getrlimit" | "ugetrlimit" | "setrlimit" | "prlimit64" | "rt_sigaction"
         | "rt_sigprocmask" | "sigaltstack" | "rt_sigpending" => true,
         "ioctl" => true,

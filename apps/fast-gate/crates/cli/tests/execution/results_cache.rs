@@ -101,6 +101,24 @@ fn a_real_run_reuses_the_same_scrubbed_environment_locale_and_timezone() {
 
 #[test]
 #[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_the_same_kernel_startup_stack() {
+    verify_live_reuse(", \"kernel-stack\"");
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_an_eof_only_stdin() {
+    verify_live_reuse(", \"stdin\"");
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_a_declared_variable_with_the_old_carrier_name() {
+    verify_live_reuse(", \"wire-name\"");
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
 fn a_real_run_reuses_no_pass_when_it_lists_the_generated_run_directory() {
     let fixture = LiveCommand::new(", \"run-dir\"", "15s");
     let policy = fixture.root.join("fast-gate.toml");
@@ -343,9 +361,10 @@ fn a_real_run_reuses_no_source_with_an_outside_hardlink() {
 
 #[test]
 #[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
-fn a_real_run_reuses_no_pass_after_a_live_credit_input_changes() {
+fn a_real_run_reuses_no_pass_after_an_input_changes_in_the_second_credit_sample() {
     for (edit, expected) in [
         ("printf '!' > input", 1),
+        ("printf '!' > input; printf A > input", 0),
         ("chmod 644 command", 3),
         (
             "printf '[target.t.audit]\\nstrict = false\\n' > fast-gate.local.toml",
@@ -392,7 +411,8 @@ if [ "$1" = '-C' ] && [ "$3" = 'ls-files' ] && [ "$6" = '--others' ]; then
     n=$(cat "$0.count" 2>/dev/null || true)
     n=$((n+1))
     printf '%s' "$n" > "$0.count"
-    if [ "$n" = 3 ]; then
+    # Source capture collects and rechecks the names. Then each credit sample reads them.
+    if [ "$n" = 4 ]; then
         (cd "$2" && {edit}) || exit 2
         touch "{base}/edited"
     fi
@@ -438,6 +458,8 @@ impl LiveCommand {
         let extra_arg = extra_arg.replace("{checkout}", root.to_str().unwrap());
         let test_env = if extra_arg.contains(r#""locale""#) {
             "FAST_GATE_TEST_VALUE = \"bound\""
+        } else if extra_arg.contains(r#""wire-name""#) {
+            "FASTGATE_PAYLOAD_VALUE_1 = \"preserved\""
         } else {
             ""
         };

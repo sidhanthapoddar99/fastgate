@@ -66,11 +66,14 @@ ordinary_observations! {
         ("rt_sigaction", "SIGPIPE, NULL, {}, 8")
     ];
     capability_queries_take_the_ordinary_route: [("capget", "{}, {}")];
-    process_group_and_session_queries_take_the_ordinary_route: [
-        ("getpgrp", ""),
-        ("getsid", "0")
-    ];
+    process_group_queries_take_the_ordinary_route: [("getpgrp", "")];
+    session_queries_take_the_ordinary_route: [("getsid", "0")];
+    a_later_exec_has_no_native_launch_sample: [("execve", "\"/p/binary\", [], 0")];
     tty_queries_take_the_ordinary_route: [("ioctl", "0, TIOCGWINSZ, {}")];
+    controlling_terminal_reads_take_the_ordinary_route: [
+        ("openat", "AT_FDCWD</p>, \"/dev/tty\", O_RDONLY")
+    ];
+    personality_queries_take_the_ordinary_route: [("personality", "0xffffffff")];
 }
 
 #[test]

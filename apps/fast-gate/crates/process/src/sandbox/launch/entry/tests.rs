@@ -22,7 +22,14 @@ fn a_ready_helper_cannot_take_an_already_queued_frame_after_cutoff() {
         cutoff,
     };
     let root = File::open(".").unwrap();
-    report_root(&child, &root, [0; 32], [0; 32]).unwrap();
+    report_root(
+        &child,
+        &root,
+        File::open("/proc/self").unwrap(),
+        [0; 32],
+        [0; 32],
+    )
+    .unwrap();
     super::super::receive_root(&Control {
         stream: &supervisor,
         cutoff,
@@ -83,4 +90,23 @@ fn the_helper_refuses_an_unexpected_extra_descriptor() {
             .contains("unexpected descriptor")
     );
     drop(unexpected);
+}
+
+#[test]
+fn exec_refuses_a_live_noexec_mount_even_with_a_saved_executable_policy() {
+    let entered = File::open("/usr").unwrap();
+    let policy = crate::sandbox::launch::MountPolicy::read(&entered).unwrap();
+    assert!(policy.can_execute());
+    policy.verify_projection(&entered).unwrap();
+    let noexec = File::open("/proc").unwrap();
+    assert!(
+        !crate::sandbox::launch::MountPolicy::read(&noexec)
+            .unwrap()
+            .can_execute()
+    );
+
+    let mut command = Command::new("no-payload-should-exec");
+    let cutoff = MonotonicDeadline::after(Duration::from_secs(5)).unwrap();
+    let error = exec_with_mount(&mut command, cutoff, policy, noexec.into(), entered).unwrap_err();
+    assert!(error.to_string().contains("checkout mount policy changed"));
 }

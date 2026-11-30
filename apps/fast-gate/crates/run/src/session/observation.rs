@@ -130,6 +130,7 @@ fn keyable_name(name: &str) -> bool {
 
 pub(super) fn unsafe_in_guard(name: &str) -> bool {
     !crate::process::scope::valid_name(name)
+        || fast_gate_process::sandbox::launch::reserved_environment_name(name)
         || name.starts_with("LD_")
         || name.starts_with("FASTGATE_GUARD_")
         || matches!(name, "BASH_ENV" | "ENV" | "GLIBC_TUNABLES" | "LOCPATH")

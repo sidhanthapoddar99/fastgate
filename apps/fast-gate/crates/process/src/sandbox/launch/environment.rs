@@ -61,6 +61,7 @@ pub(super) fn read(mut socket: impl Read) -> io::Result<Variables> {
 }
 
 pub(super) const EXPLICIT: &str = "__explicit_environment_exec";
+const CARRIER: &str = "FASTGATE_INTERNAL_PAYLOAD_VALUE_";
 
 /// Carry target values through the guard without placing them in an argv or giving them control
 /// over the guard shell or the helper's own startup.
@@ -84,7 +85,9 @@ pub fn explicit_prefix(
 }
 
 pub(super) fn carry(env: &mut [(String, String)]) -> io::Result<String> {
-    let names = serde_json::to_string(&env.iter().map(|(name, _)| name).collect::<Vec<_>>())?;
+    let names: Vec<_> = env.iter().map(|(name, _)| name.as_str()).collect();
+    verify_names(names.iter().copied())?;
+    let names = serde_json::to_string(&names)?;
     for (index, (name, _)) in env.iter_mut().enumerate() {
         *name = carrier(index);
     }
@@ -92,17 +95,43 @@ pub(super) fn carry(env: &mut [(String, String)]) -> io::Result<String> {
 }
 
 fn carrier(index: usize) -> String {
-    format!("FASTGATE_PAYLOAD_VALUE_{index}")
+    format!("{CARRIER}{index}")
+}
+
+/// Internal transport names are unavailable to target environments.
+pub fn reserved_environment_name(name: &str) -> bool {
+    name.starts_with(CARRIER)
+}
+
+fn verify_names<'a>(names: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for name in names {
+        if reserved_environment_name(name) || !seen.insert(name) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a target environment name collides with its transport",
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn restore(command: &mut std::process::Command, names: &[String]) -> io::Result<()> {
-    for (index, name) in names.iter().enumerate() {
-        let key = carrier(index);
-        let value = std::env::var_os(&key).ok_or_else(|| {
-            io::Error::other("a target environment value did not reach its helper")
-        })?;
-        command.env_remove(key).env(name, value);
+    verify_names(names.iter().map(String::as_str))?;
+    let assignments = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let value = std::env::var_os(carrier(index)).ok_or_else(|| {
+                io::Error::other("a target environment value did not reach its helper")
+            })?;
+            Ok((name, value))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    for index in 0..names.len() {
+        command.env_remove(carrier(index));
     }
+    command.envs(assignments);
     Ok(())
 }
 
@@ -119,7 +148,10 @@ pub(super) fn enter(mut args: impl Iterator<Item = OsString>) -> std::process::E
         let mut command = std::process::Command::new(program);
         command.env_clear().args(args);
         restore(&mut command, &names)?;
-        use std::os::unix::process::CommandExt;
+        use std::{os::fd::AsFd, os::unix::process::CommandExt};
+        let input = super::payload_io::eof_pipe()?;
+        crate::sandbox::replace_stdin(input.as_fd())?;
+        drop(input);
         Err(command.exec())
     })()
     .expect_err("a successful exec cannot return");
@@ -133,4 +165,36 @@ pub(super) fn enter(mut args: impl Iterator<Item = OsString>) -> std::process::E
     }
     eprintln!("fast-gate: the target command could not start: {error}");
     std::process::ExitCode::from(crate::process::scope::REFUSED_EXIT as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_declared_transport_name_is_refused_on_both_sides() {
+        let name = carrier(1);
+        let mut env = [
+            (name.clone(), "target value".to_owned()),
+            ("LC_ALL".into(), "C".into()),
+        ];
+        assert!(carry(&mut env).is_err());
+        let mut command = std::process::Command::new("/bin/true");
+        assert!(restore(&mut command, &[name, "LC_ALL".into()]).is_err());
+        assert_eq!(command.get_envs().count(), 0);
+    }
+
+    #[test]
+    fn payload_stdin_is_already_at_eof_with_the_gate_writer_open() {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let (gate, _gate_writer) = nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC).unwrap();
+        let payload = super::super::payload_io::eof_pipe().unwrap();
+        let mut pipes = [
+            PollFd::new(&gate, PollFlags::IN),
+            PollFd::new(&payload, PollFlags::IN),
+        ];
+        assert_eq!(poll(&mut pipes, Some(&Timespec::default())).unwrap(), 1);
+        assert!(pipes[0].revents().is_empty());
+        assert_eq!(pipes[1].revents(), PollFlags::HUP);
+    }
 }

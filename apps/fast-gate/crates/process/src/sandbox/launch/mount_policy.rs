@@ -28,6 +28,20 @@ impl MountPolicy {
         self.0 & Flags::NOEXEC.bits() == 0
     }
 
+    pub(super) fn verify_live_projection(
+        self,
+        checkout: impl AsFd,
+        entered: impl AsFd,
+    ) -> io::Result<()> {
+        let ordinary = Self::read(checkout)?;
+        if ordinary != self {
+            return Err(io::Error::other(
+                "the pinned checkout mount policy changed before exec",
+            ));
+        }
+        ordinary.verify_projection(entered)
+    }
+
     pub fn verify_projection(self, fd: impl AsFd) -> io::Result<()> {
         let entered = Self::read(fd)?;
         if !self.can_execute() || !entered.can_execute() || entered.0 & self.0 != self.0 {

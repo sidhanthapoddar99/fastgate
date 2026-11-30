@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use std::{
     ffi::OsStr,
     fs::{self, File},
+    io::Read,
     num::{NonZeroU16, NonZeroU64},
     os::unix::fs::{DirBuilderExt, MetadataExt},
     path::Path,
@@ -147,8 +148,15 @@ pub(super) fn static_executable(
     };
     let path = mount.provider().join(program);
     fast_gate_observe::probe::within(deadline, move || {
-        fast_gate_observe::executable_interpreter(&path)
-            .is_ok_and(|interpreter| interpreter.is_none())
+        let mut header = [0; 20];
+        cfg!(target_arch = "x86_64")
+            && File::open(&path)
+                .and_then(|mut file| file.read_exact(&mut header))
+                .is_ok()
+            && header.starts_with(b"\x7fELF\x02\x01")
+            && header[18..20] == [62, 0]
+            && fast_gate_observe::executable_interpreter(&path)
+                .is_ok_and(|interpreter| interpreter.is_none())
     })
     .unwrap_or(false)
 }

@@ -4,6 +4,7 @@ mod ambient;
 mod control;
 mod entry;
 mod environment;
+mod exec_sample;
 mod inherited;
 mod mount_policy;
 mod payload_io;
@@ -16,8 +17,8 @@ pub use mount_policy::MountPolicy;
 use crate::{deadline::MonotonicDeadline, process::capture::OutputPipes};
 use control::Control;
 use entry::{DISPATCH, EXECUTE, READY, Setup, TraceSink};
-pub use environment::explicit_prefix;
 use environment::{Environment, Variables};
+pub use environment::{explicit_prefix, reserved_environment_name};
 use inherited::Inherited;
 use payload_io::PayloadPipes;
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
@@ -29,7 +30,7 @@ use std::{
         fd::{BorrowedFd, OwnedFd},
         unix::net::UnixStream,
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
 };
 
@@ -59,6 +60,8 @@ pub struct Pending {
     environment: Environment,
     helper_digest: [u8; 32],
     machine: [u8; 32],
+    sample: Option<(PathBuf, [u8; 32])>,
+    sample_cutoff: MonotonicDeadline,
     cutoff: MonotonicDeadline,
 }
 
@@ -92,13 +95,14 @@ impl Pending {
         trace: &[String],
         cutoff: MonotonicDeadline,
         bytes: usize,
-        argv0: OsString,
+        checkout: BorrowedFd<'_>,
         mount: MountPolicy,
     ) -> io::Result<(Self, OutputPipes)> {
         let (capture, [stdout, stderr]) = OutputPipes::open(bytes)?;
-        let pipes = PayloadPipes::new(stdout, stderr)?;
+        let checkout = rustix::io::fcntl_dupfd_cloexec(checkout, 0)?;
+        let pipes = PayloadPipes::new(stdout, stderr, checkout)?;
         Ok((
-            Self::prepare(command, trace, cutoff, Some((pipes, argv0, mount)))?,
+            Self::prepare(command, trace, cutoff, Some((pipes, mount)))?,
             capture,
         ))
     }
@@ -107,7 +111,7 @@ impl Pending {
         command: &Command<'_>,
         trace: &[String],
         cutoff: MonotonicDeadline,
-        payload: Option<(PayloadPipes, OsString, MountPolicy)>,
+        payload: Option<(PayloadPipes, MountPolicy)>,
     ) -> io::Result<Self> {
         cutoff.time_left()?;
         if let Some(machine) = command.machine {
@@ -118,9 +122,9 @@ impl Pending {
             .trace_output
             .map(|fd| rustix::io::fcntl_dupfd_cloexec(fd, 0))
             .transpose()?;
-        let (pipes, argv0, mount) = match payload {
-            Some((pipes, argv0, mount)) => (Some(pipes), Some(argv0), Some(mount)),
-            None => (None, None, None),
+        let (pipes, mount) = match payload {
+            Some((pipes, mount)) => (Some(pipes), Some(mount)),
+            None => (None, None),
         };
         let config = serde_json::to_string(&Setup {
             root: command.logical_root.to_owned(),
@@ -129,7 +133,6 @@ impl Pending {
             shm_limit: command.private_shm_bytes,
             declare_machine: command.machine.is_some(),
             trace: trace_output.as_ref().map(TraceSink::identify).transpose()?,
-            argv0,
             mount,
             inherited: pipes.as_ref().map(|_| Inherited::capture()).transpose()?,
             pipes: pipes.as_ref().map(PayloadPipes::proof).transpose()?,
@@ -205,6 +208,15 @@ impl Pending {
         ]);
         argv.extend_from_slice(command.args);
         let (supervisor, child) = UnixStream::pair()?;
+        let sample = if let (true, Some(machine)) = (pipes.is_some(), command.machine) {
+            let relative = command
+                .program
+                .strip_prefix(command.logical_root)
+                .map_err(io::Error::other)?;
+            Some((relative.to_owned(), machine.auxv()))
+        } else {
+            None
+        };
         Ok(Self {
             argv,
             child: Some(child),
@@ -214,6 +226,8 @@ impl Pending {
             environment,
             helper_digest: command.helper_digest,
             machine: command.machine.map_or([0; 32], DeclaredFacts::machine),
+            sample,
+            sample_cutoff: cutoff,
             cutoff,
         })
     }
@@ -247,6 +261,11 @@ impl Pending {
         self.cutoff
     }
 
+    /// The launched image sample spends at most the granted workload budget.
+    pub fn cap_exec_sample(&mut self, runtime: MonotonicDeadline) {
+        self.sample_cutoff = self.cutoff.min(runtime);
+    }
+
     /// The provider checks the actual directory descriptor before allowing the child to exec.
     /// Retain the returned descriptor until verified retirement.
     pub fn authorize(
@@ -265,7 +284,12 @@ impl Pending {
         if let Some(pipes) = self.pipes {
             pipes.send(&control)?;
         }
-        let (root, helper, machine) = receive_root(&control)?;
+        let Received {
+            root,
+            task,
+            helper,
+            machine,
+        } = receive_root(&control)?;
         if helper != self.helper_digest {
             return Err(io::Error::other("the protected helper image changed"));
         }
@@ -277,6 +301,9 @@ impl Pending {
         check(&root)?;
         control.write_all(&[EXECUTE])?;
         self.environment.write(&mut control)?;
+        if let Some((program, expected)) = self.sample {
+            exec_sample::verify(task, &root, program, expected, self.sample_cutoff)?;
+        }
         Ok(Authorized {
             _root: root,
             helper,
@@ -285,8 +312,15 @@ impl Pending {
     }
 }
 
-fn receive_root(control_socket: &Control<'_>) -> io::Result<(OwnedFd, [u8; 32], [u8; 32])> {
-    let mut capacity = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+struct Received {
+    root: OwnedFd,
+    task: OwnedFd,
+    helper: [u8; 32],
+    machine: [u8; 32],
+}
+
+fn receive_root(control_socket: &Control<'_>) -> io::Result<Received> {
+    let mut capacity = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
     let mut control = RecvAncillaryBuffer::new(&mut capacity);
     let mut bytes = [0; 65];
     control_socket.before_read()?;
@@ -314,11 +348,12 @@ fn receive_root(control_socket: &Control<'_>) -> io::Result<(OwnedFd, [u8; 32], 
     if !ready {
         return Err(io::Error::other("the sandbox did not report a ready view"));
     }
-    let [root] = <[OwnedFd; 1]>::try_from(files)
-        .map_err(|_| io::Error::other("expected one mounted root descriptor"))?;
-    Ok((
+    let [root, task] = <[OwnedFd; 2]>::try_from(files)
+        .map_err(|_| io::Error::other("expected the mounted root and task descriptors"))?;
+    Ok(Received {
         root,
-        bytes[1..33].try_into().expect("32-byte helper digest"),
-        bytes[33..].try_into().expect("32-byte machine digest"),
-    ))
+        task,
+        helper: bytes[1..33].try_into().expect("32-byte helper digest"),
+        machine: bytes[33..].try_into().expect("32-byte machine digest"),
+    })
 }

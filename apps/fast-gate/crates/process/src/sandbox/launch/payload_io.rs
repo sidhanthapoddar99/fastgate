@@ -37,16 +37,16 @@ pub(super) struct PayloadPipes {
     pub stdout: Option<OwnedFd>,
     stdin: OwnedFd,
     stderr: OwnedFd,
+    checkout: OwnedFd,
 }
 
 impl PayloadPipes {
-    pub(super) fn new(stdout: OwnedFd, stderr: OwnedFd) -> io::Result<Self> {
-        let (stdin, eof) = nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC)?;
-        drop(eof);
+    pub(super) fn new(stdout: OwnedFd, stderr: OwnedFd, checkout: OwnedFd) -> io::Result<Self> {
         Ok(Self {
             stdout: Some(stdout),
-            stdin,
+            stdin: eof_pipe()?,
             stderr,
+            checkout,
         })
     }
 
@@ -68,8 +68,12 @@ impl PayloadPipes {
         if self.stdout.is_some() {
             return Err(invalid("the exact payload stdout was not attached"));
         }
-        let fds = [self.stdin.as_fd(), self.stderr.as_fd()];
-        let mut storage = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
+        let fds = [
+            self.stdin.as_fd(),
+            self.stderr.as_fd(),
+            self.checkout.as_fd(),
+        ];
+        let mut storage = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(3))];
         let mut message = SendAncillaryBuffer::new(&mut storage);
         control.before_write()?;
         if !message.push(SendAncillaryMessage::ScmRights(&fds))
@@ -104,9 +108,9 @@ impl PipeProof {
         Ok(())
     }
 
-    pub(super) fn receive(self, control: &Control<'_>) -> io::Result<OwnedFd> {
+    pub(super) fn receive(self, control: &Control<'_>) -> io::Result<(OwnedFd, OwnedFd)> {
         self.distinct()?;
-        let [stdin, stderr] = receive(control)?;
+        let [stdin, stderr, checkout] = receive(control)?;
         if self.stdin != PipeIdentity::read(&stdin, OFlags::RDONLY)?
             || self.stderr != PipeIdentity::read(&stderr, OFlags::WRONLY)?
             || self.stdout != PipeIdentity::read(std::io::stdout(), OFlags::WRONLY)?
@@ -114,7 +118,7 @@ impl PipeProof {
             return Err(invalid("the received payload pipes changed"));
         }
         nix::unistd::dup2_stderr(&stderr)?;
-        Ok(stdin)
+        Ok((stdin, checkout))
     }
 
     pub(super) fn verify(self) -> io::Result<()> {
@@ -128,8 +132,8 @@ impl PipeProof {
     }
 }
 
-fn receive(control: &Control<'_>) -> io::Result<[OwnedFd; 2]> {
-    let mut storage = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
+fn receive(control: &Control<'_>) -> io::Result<[OwnedFd; 3]> {
+    let mut storage = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(3))];
     let mut message = RecvAncillaryBuffer::new(&mut storage);
     let mut label = [0];
     control.before_read()?;
@@ -160,7 +164,14 @@ fn receive(control: &Control<'_>) -> io::Result<[OwnedFd; 2]> {
         ));
     }
     fds.try_into()
-        .map_err(|_| invalid("the protected helper expected two pipe descriptors"))
+        .map_err(|_| invalid("the protected helper expected two pipes and the pinned checkout"))
+}
+
+/// Read end of a distinct pipe whose only writer has already closed.
+pub(super) fn eof_pipe() -> io::Result<OwnedFd> {
+    let (reader, writer) = nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC)?;
+    drop(writer);
+    Ok(reader)
 }
 
 fn invalid(why: &str) -> io::Error {
@@ -176,12 +187,18 @@ mod tests {
     fn sealed_stdin_is_an_empty_read_pipe_independent_of_both_outputs() {
         let (_, stdout) = nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC).unwrap();
         let (_, stderr) = nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC).unwrap();
-        let mut pipes = PayloadPipes::new(stdout, stderr).unwrap();
+        let mut pipes =
+            PayloadPipes::new(stdout, stderr, std::fs::File::open(".").unwrap().into()).unwrap();
         assert!(pipes.proof().is_ok());
         let mut input = std::fs::File::from(pipes.stdin);
         assert_eq!(input.read(&mut [0]).unwrap(), 0);
         let stdout = pipes.stdout.take().unwrap();
         let alias = rustix::io::fcntl_dupfd_cloexec(&stdout, 3).unwrap();
-        assert!(PayloadPipes::new(stdout, alias).unwrap().proof().is_err());
+        assert!(
+            PayloadPipes::new(stdout, alias, std::fs::File::open(".").unwrap().into())
+                .unwrap()
+                .proof()
+                .is_err()
+        );
     }
 }

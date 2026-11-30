@@ -1,6 +1,7 @@
 //! Reuse a whole command under the same job and protected source grant as its traced miss.
 
 mod lane;
+mod recipe_revision;
 mod report;
 mod source;
 
@@ -111,6 +112,8 @@ impl<'a> Eligible<'a> {
         })
     }
 }
+
+type LiveRevisions = ([u8; 32], [u8; 32]);
 
 struct Prepared {
     lane: lane::Lane,
@@ -252,7 +255,7 @@ impl Prepared {
             }
             Ok(Lookup::Miss(_)) => {}
         }
-        let Ok(recording) = prepared.begin_job(deadline, 256 * 1024) else {
+        let Ok(recording) = prepared.begin_job(deadline, 256 * 1024, self.files.checkout()) else {
             return Ok(None);
         };
         let job = take_job(admitted);
@@ -298,37 +301,30 @@ impl Prepared {
         driver: &Driver<'_, '_>,
         work: &Work<'_>,
         deadline: Instant,
-    ) -> impl FnOnce(&[PathBuf]) -> Result<(), Unkeyable> + Send + 'static {
+    ) -> impl FnMut(&[PathBuf]) -> Result<LiveRevisions, Unkeyable> + Send + 'static {
         let recipe = driver.recipe;
         let limits = driver.queue.limits;
         let matches = work.matches.cloned();
         let files = self.files.clone();
+        let config_paths = recipe_revision::paths(work.loaded);
         move |absent| {
-            revalidate(&files, absent, deadline, || {
-                let same = matches
-                    .as_ref()
-                    .and_then(|matches| crate::selection::load(matches).ok())
-                    .is_some_and(|fresh| super::Recipe::new(&fresh, &limits) == recipe);
-                if !same {
-                    return Err(Unkeyable(
-                        "the live command recipe changed before reuse".into(),
-                    ));
-                }
-                Ok(())
-            })
+            files.recheck_inventory()?;
+            let config = recipe_revision::snapshot(&config_paths, deadline)?;
+            let fresh = matches
+                .as_ref()
+                .and_then(|matches| crate::selection::load(matches).ok());
+            if !fresh.is_some_and(|fresh| {
+                super::Recipe::new(&fresh, &limits) == recipe
+                    && recipe_revision::paths(&fresh) == config_paths
+            }) || recipe_revision::snapshot(&config_paths, deadline)? != config
+            {
+                return Err(Unkeyable(
+                    "the live command recipe changed before reuse".into(),
+                ));
+            }
+            Ok((files.credit_revision(absent, deadline)?, config))
         }
     }
-}
-
-fn revalidate(
-    files: &source::Files,
-    absent: &[PathBuf],
-    deadline: Instant,
-    reload_recipe: impl FnOnce() -> Result<(), Unkeyable>,
-) -> Result<(), Unkeyable> {
-    files.recheck_inventory()?;
-    reload_recipe()?;
-    files.recheck_pinned(absent, deadline)
 }
 
 fn take_job(admitted: &mut Option<AdmittedJob>) -> AdmittedJob {
@@ -346,7 +342,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_edit_while_the_recipe_reloads_invalidates_the_pinned_source() {
+    fn an_edit_invalidates_the_pinned_source_credit_sample() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("input");
         let git = std::process::Command::new("/usr/bin/git")
@@ -358,11 +354,8 @@ mod tests {
         std::fs::write(&path, b"A").unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         let files = source::Files::read(root.path(), 4096, deadline).unwrap();
-        assert!(revalidate(&files, &[], deadline, || Ok(())).is_ok());
-        let refused = revalidate(&files, &[], deadline, || {
-            std::fs::write(path, b"B").unwrap();
-            Ok(())
-        });
-        assert!(refused.is_err());
+        assert!(files.credit_revision(&[], deadline).is_ok());
+        std::fs::write(path, b"B").unwrap();
+        assert!(files.credit_revision(&[], deadline).is_err());
     }
 }

@@ -2,6 +2,7 @@
         .text
         .globl _start
 _start:
+        movq %rsp, %r15               /* initial stack, before any calls */
         cmpq $5, (%rsp)
         je directory_probe
         cmpq $4, (%rsp)
@@ -33,6 +34,12 @@ _start:
         je cwd_probe
         cmpb $114, (%rsi)              /* explicitly listed per-run variable */
         je run_environment
+        cmpb $115, (%rsi)
+        je stdin_probe
+        cmpb $107, (%rsi)
+        je kernel_stack_probe
+        cmpb $119, (%rsi)
+        je carrier_probe
         cmpq $0, 64(%rsp)
         jne error
         movq 40(%rsp), %rsi             /* first environment entry */
@@ -112,6 +119,101 @@ name_probe:
         movq 8(%rsp), %rsi
         leaq expected_name(%rip), %rdi
         movl $expected_name_end-expected_name, %ecx
+        repe cmpsb
+        jne error
+        movl $31, %r8d                /* AT_EXECFN */
+        call auxv_value
+        movq %rax, %rsi
+        leaq expected_name(%rip), %rdi
+        movl $expected_name_end-expected_name, %ecx
+        repe cmpsb
+        jne error
+        jmp open
+auxv_value:
+        movq (%r15), %rcx
+        leaq 16(%r15,%rcx,8), %rcx    /* first environment entry */
+auxv_environment:
+        cmpq $0, (%rcx)
+        leaq 8(%rcx), %rcx
+        jne auxv_environment
+auxv_next:
+        movq (%rcx), %rdx
+        testq %rdx, %rdx
+        jz error
+        cmpq %r8, %rdx
+        je auxv_found
+        addq $16, %rcx
+        jmp auxv_next
+auxv_found:
+        movq 8(%rcx), %rax
+        ret
+kernel_stack_probe:
+        testq $15, %r15               /* x86-64 ABI initial alignment */
+        jnz error
+        movl $23, %r8d                /* AT_SECURE */
+        call auxv_value
+        testq %rax, %rax
+        jnz error
+        movl $15, %r8d                /* AT_PLATFORM */
+        call auxv_value
+        movq %rax, %rsi
+        leaq expected_platform(%rip), %rdi
+        movl $expected_platform_end-expected_platform, %ecx
+        repe cmpsb
+        jne error
+        movl $33, %r8d                /* AT_SYSINFO_EHDR */
+        call auxv_value
+        cmpl $0x464c457f, (%rax)
+        jne error
+        movl $3, %r8d                 /* AT_PHDR */
+        call auxv_value
+        testq %rax, %rax
+        jz error
+        movl $4, %r8d                 /* AT_PHENT */
+        call auxv_value
+        cmpq $56, %rax
+        jne error
+        movl $5, %r8d                 /* AT_PHNUM */
+        call auxv_value
+        testq %rax, %rax
+        jz error
+        movl $7, %r8d                 /* AT_BASE, no ELF interpreter */
+        call auxv_value
+        testq %rax, %rax
+        jnz error
+        movl $9, %r8d                 /* AT_ENTRY */
+        call auxv_value
+        leaq _start(%rip), %rdx
+        cmpq %rdx, %rax
+        jne error
+        movl $25, %r8d                /* AT_RANDOM */
+        call auxv_value
+        testq %rax, %rax
+        jz error
+        movl $51, %r8d                /* AT_MINSIGSTKSZ */
+        call auxv_value
+        testq %rax, %rax
+        jz error
+        jmp open
+stdin_probe:
+        movl $0, -8(%rsp)
+        movl $1, -4(%rsp)             /* pollfd for fd 0, POLLIN */
+        leaq -8(%rsp), %rdi
+        movl $1, %esi
+        xorl %edx, %edx
+        movl $7, %eax
+        syscall
+        cmpq $1, %rax
+        jne error
+        cmpw $16, -2(%rsp)           /* POLLHUP only */
+        jne error
+        jmp open
+carrier_probe:
+        movq 40(%rsp), %rsi
+        testq %rsi, %rsi
+        jz error
+        leaq expected_carrier(%rip), %rdi
+        movl $expected_carrier_end-expected_carrier, %ecx
         repe cmpsb
         jne error
         jmp open
@@ -266,3 +368,9 @@ expected_name_end:
 run_dir_var:
         .ascii "FASTGATE_RUN_DIR=/"
 run_dir_var_end:
+expected_platform:
+        .asciz "x86_64"
+expected_platform_end:
+expected_carrier:
+        .asciz "FASTGATE_PAYLOAD_VALUE_1=preserved"
+expected_carrier_end:

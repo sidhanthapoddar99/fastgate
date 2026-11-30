@@ -214,3 +214,72 @@ fn an_affinity_change_during_the_live_check_refuses_final_credit() {
             .contains("observed CPU affinity changed")
     );
 }
+
+#[test]
+fn both_live_samples_must_match_across_the_cache_decision() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    let f = Probe::new();
+    let initial = Arc::new(AtomicU8::new(0));
+    let sample = Arc::clone(&initial);
+    let result = f.cache.authorize_at(
+        (&f.key, None),
+        f.candidate(),
+        f.policy,
+        probe::deadline(None),
+        move || Ok(sample.load(Ordering::Acquire)),
+        move || {
+            initial.store(1, Ordering::Release);
+            SystemTime::now()
+        },
+    );
+    assert!(
+        result
+            .unwrap_err()
+            .0
+            .contains("changed during hit authorization")
+    );
+}
+
+#[test]
+fn a_real_limit_change_between_samples_refuses_credit() {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+
+    const CHILD: &str = "FG_TEST_CACHE_CREDIT_LIMIT";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "store::authorization::a_real_limit_change_between_samples_refuses_credit",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    let f = Probe::new();
+    let original = getrlimit(Resource::Nofile);
+    let mut changed = original;
+    changed.current = Some(original.current.unwrap_or(2048).saturating_sub(1));
+    let result = f.cache.authorize_at(
+        (&f.key, None),
+        f.candidate(),
+        f.policy,
+        probe::deadline(None),
+        || Ok(getrlimit(Resource::Nofile).current),
+        move || {
+            setrlimit(Resource::Nofile, changed).unwrap();
+            SystemTime::now()
+        },
+    );
+    setrlimit(Resource::Nofile, original).unwrap();
+    assert!(
+        result
+            .unwrap_err()
+            .0
+            .contains("changed during hit authorization")
+    );
+}

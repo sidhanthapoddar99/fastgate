@@ -59,6 +59,7 @@ impl CommandRecording<'_, '_> {
             });
         };
         let cutoff = MonotonicDeadline::after(runtime).unwrap_or(self.launch.cutoff());
+        self.launch.cap_exec_sample(cutoff);
         let authorized = grant.authorize_launch(self.launch);
         let retired = job.retire_until(*started, interrupt, cutoff)?;
         let finished = retired.finished();

@@ -319,24 +319,24 @@ impl Cache {
         Ok(self.verify_receipt(&key, found, now))
     }
 
-    pub(crate) fn authorize_before(
+    pub(crate) fn authorize_before<T: Eq>(
         &self,
         keys: (&Key, Option<String>),
         pass: Pass,
         policy: NativePolicy,
         deadline: Instant,
-        live: impl FnOnce() -> Result<(), Unkeyable> + Send + 'static,
+        live: impl FnMut() -> Result<T, Unkeyable> + Send + 'static,
     ) -> Result<Lookup, Unkeyable> {
         self.authorize_at(keys, pass, policy, deadline, live, SystemTime::now)
     }
 
-    fn authorize_at(
+    fn authorize_at<T: Eq>(
         &self,
         (key, family): (&Key, Option<String>),
         pass: Pass,
         policy: NativePolicy,
         deadline: Instant,
-        live: impl FnOnce() -> Result<(), Unkeyable> + Send + 'static,
+        mut live: impl FnMut() -> Result<T, Unkeyable> + Send + 'static,
         wall: impl FnOnce() -> SystemTime + Send + 'static,
     ) -> Result<Lookup, Unkeyable> {
         let key = key.hex();
@@ -356,9 +356,17 @@ impl Cache {
             if lock.failed().map_err(fault)? {
                 return Ok(Lookup::Miss("this result key recorded a failure"));
             }
-            live()?;
+            let before = live()?;
             probe::remaining(deadline).map_err(fault)?;
             if !pass.fresh_for(policy, wall()) {
+                return Ok(Lookup::Miss("the clock fact expired or was not recorded"));
+            }
+            if before != live()? {
+                return Err(Unkeyable(
+                    "the live inputs changed during hit authorization".into(),
+                ));
+            }
+            if !pass.fresh_for(policy, SystemTime::now()) {
                 return Ok(Lookup::Miss("the clock fact expired or was not recorded"));
             }
             probe::remaining(deadline).map_err(fault)?;

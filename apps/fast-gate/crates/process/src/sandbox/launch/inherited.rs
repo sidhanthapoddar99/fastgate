@@ -29,16 +29,26 @@ const LIMITS: [Resource; 16] = [
 pub(super) struct Inherited {
     ids: [[u32; 4]; 2],
     umask: u32,
+    personality: u32,
     limits: [(Option<u64>, Option<u64>); LIMITS.len()],
     signals: [u64; 2],
 }
 
 impl Inherited {
     pub(super) fn capture() -> io::Result<Self> {
-        Self::capture_for(rustix::thread::gettid())
+        Self::read(rustix::thread::gettid())
     }
 
     pub(super) fn capture_for(owner: process::Pid) -> io::Result<Self> {
+        let security =
+            fs::read_to_string(format!("/proc/{}/attr/current", owner.as_raw_nonzero()))?;
+        if security.trim() != "unconfined" {
+            return Err(changed("the ordinary nonprivileged exec profile"));
+        }
+        Self::read(owner)
+    }
+
+    fn read(owner: process::Pid) -> io::Result<Self> {
         let status = fs::read_to_string(format!("/proc/{}/status", owner.as_raw_nonzero()))?;
         let field = |prefix: &str| {
             status
@@ -61,9 +71,21 @@ impl Inherited {
             .ok()
             .filter(|&mask| mask <= 0o777)
             .ok_or_else(|| changed("umask"))?;
+        if value("SigPnd:", 16)? != 0 || value("ShdPnd:", 16)? != 0 {
+            return Err(changed("pending signals"));
+        }
+        let personality =
+            fs::read_to_string(format!("/proc/{}/personality", owner.as_raw_nonzero()))?;
+        let personality =
+            u32::from_str_radix(personality.trim(), 16).map_err(|_| changed("personality"))?;
+        let ids = [ids("Uid:")?, ids("Gid:")?];
+        if ids.iter().any(|ids| ids.iter().any(|id| *id != ids[0])) {
+            return Err(changed("stable numeric credentials"));
+        }
         Ok(Self {
-            ids: [ids("Uid:")?, ids("Gid:")?],
+            ids,
             umask,
+            personality,
             limits: LIMITS.map(|resource| {
                 let limit = process::getrlimit(resource);
                 (limit.current, limit.maximum)
@@ -77,6 +99,9 @@ impl Inherited {
         let actual = Self::capture()?;
         if actual.ids != self.ids {
             return Err(changed("UID or GID"));
+        }
+        if actual.personality != self.personality {
+            return Err(changed("personality"));
         }
         if actual.limits != self.limits {
             return Err(changed("resource limits"));
@@ -133,6 +158,19 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("UID or GID")
+        );
+    }
+
+    #[test]
+    fn different_personality_is_refused() {
+        let mut facts = Inherited::capture().unwrap();
+        facts.personality ^= 1;
+        assert!(
+            facts
+                .verify()
+                .unwrap_err()
+                .to_string()
+                .contains("personality")
         );
     }
 
