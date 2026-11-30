@@ -150,6 +150,9 @@ impl Call<'_> {
 
     fn fd_read(&self, trace: &mut Parsed, kind: Kind, idx: usize) -> Option<()> {
         let fd = self.arg(idx)?;
+        if !self.success() {
+            trace.faults.insert(Unkeyable::UnverifiedDescriptor);
+        }
         if let Some(path) = fd_path(fd) {
             let presence = if self.success() {
                 Presence::Present

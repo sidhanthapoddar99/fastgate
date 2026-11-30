@@ -108,6 +108,23 @@ fn failed_descriptor_listing_has_an_unknown_outcome() {
 }
 
 #[test]
+fn a_failed_read_without_a_resolved_path_still_blocks_credit() {
+    for event in [
+        "1 getdents64(4, 0x0, 4096) = -1 EBADF (Bad file descriptor)",
+        "1 getdents64(4</p/assets (deleted)>, 0x0, 4096) = -1 EIO (Input/output error)",
+        "1 read(4, 0x0, 512) = -1 EBADF (Bad file descriptor)",
+    ] {
+        let parsed = parse(&format!(
+            "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n{event}\n1 +++ exited with 0 +++\n"
+        ));
+        assert!(
+            parsed.faults.contains(&Unkeyable::UnverifiedDescriptor),
+            "{event}"
+        );
+    }
+}
+
+#[test]
 fn a_dropped_child_or_an_unparsed_line_cannot_certify() {
     let start = "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n";
     let end = "1 +++ exited with 0 +++\n";
