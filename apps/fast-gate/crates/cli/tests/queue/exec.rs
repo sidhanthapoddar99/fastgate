@@ -384,23 +384,13 @@ fn a_run_inside_a_lease_takes_no_second_share() {
 fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
     let s = sample();
     let full = fill(&s);
+    // Crash a supervised run with an owned slice. Pending creation has its own recovery tests.
+    launched(&s, "full");
     let record = s.runtime().join("fastgate/queue/v1/leases/full.run");
-    let named = Instant::now() + Duration::from_secs(10);
-    let slice = loop {
-        let doc: Value =
-            serde_json::from_slice(&std::fs::read(&record).expect("the launch record"))
-                .expect("JSON");
-        if let Some(dir) = doc["slice_dir"].as_str() {
-            break std::path::PathBuf::from(dir);
-        }
-        assert!(Instant::now() < named, "the run never got a slice: {doc}");
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    // The record names the slice before systemd makes it.
-    let end = Instant::now() + Duration::from_secs(5);
-    while !slice.exists() && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let doc: Value =
+        serde_json::from_slice(&std::fs::read(&record).expect("the launch record")).expect("JSON");
+    assert_eq!(doc["slice_ownership"]["kind"], "owned");
+    let slice = std::path::PathBuf::from(doc["slice_dir"].as_str().expect("the run's slice"));
     assert!(slice.exists(), "{}", slice.display());
     full.crash();
     // Admission schedules retirement after the processes exit. The slice still holds the
