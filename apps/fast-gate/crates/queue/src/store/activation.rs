@@ -118,7 +118,12 @@ impl JobLedger {
         if super::private_runtime().is_some() {
             return Ok(self.clone());
         }
-        self.outputs(false)
+        match self.outputs(false) {
+            Ok(ledger) => Ok(ledger),
+            Err(original) => Self::open_active(&self.legacy)?
+                .filter(|ledger| ledger.active != self.active && ledger.outputs_enabled())
+                .ok_or(original),
+        }
     }
 
     fn outputs(&self, required: bool) -> Result<JobLedger> {

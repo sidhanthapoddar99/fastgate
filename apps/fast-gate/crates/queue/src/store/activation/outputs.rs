@@ -15,6 +15,7 @@ fn an_outer_run_upgrades_the_layout_after_its_older_coordinators_have_drained() 
     let v3 = v2.outputs(false).unwrap();
     assert!(v3.outputs_enabled());
     assert!(v2.admission().is_err());
+    assert_eq!(v2.outputs_for_outer_run().unwrap().root(), v3.root());
 }
 
 #[test]

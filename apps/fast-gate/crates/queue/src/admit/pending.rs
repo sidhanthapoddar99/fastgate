@@ -96,14 +96,7 @@ impl Queue {
         if own.supplemental_parent().is_some() {
             own.bounds.clear();
         } else if let Some(parent) = &self.parent {
-            if !slice
-                .as_ref()
-                .is_some_and(|slice| slice.dir().starts_with(&parent.dir))
-            {
-                return Err(internal(
-                    "a child allocation requires a guarded slice beneath its grant",
-                ));
-            }
+            parent.place(slice.as_ref())?;
             own.parent = Some(parent.registration.clone());
             own.needs.push(model::CHILD_ALLOCATION.to_owned());
             if !own.bounds.contains(&parent.dir) {

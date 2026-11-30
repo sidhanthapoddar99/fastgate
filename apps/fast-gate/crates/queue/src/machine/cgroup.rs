@@ -92,12 +92,24 @@ pub fn bounds() -> fast_gate_diag::Result<Vec<PathBuf>> {
     Ok(ancestors(&own()?))
 }
 
-/// The first cgroup above `own` and not above `slice` that limits memory or CPU, or `None`. A run
-/// whose slice sits beside such a cgroup would escape its limit, and a copy of the limit on each
-/// run's scope would let the caller and its runs together use it several times over.
+/// The first memory or CPU limit that a move from `own` into `slice` would leave behind.
+/// A memory limit still applies if a common ancestor enforces the same or a smaller limit.
 pub fn limit_outside(own: &Path, slice: &Path) -> fast_gate_diag::Result<Option<PathBuf>> {
-    for dir in ancestors(own).into_iter().filter(|d| !slice.starts_with(d)) {
-        if memory(&dir)?.is_some() || cpu_quota(&dir)?.is_some() {
+    lost_limit(ancestors(own), slice)
+}
+
+fn lost_limit(ancestors: Vec<PathBuf>, slice: &Path) -> fast_gate_diag::Result<Option<PathBuf>> {
+    let (kept, left): (Vec<_>, Vec<_>) = ancestors
+        .into_iter()
+        .partition(|dir| slice.starts_with(dir));
+    let mut kept_max = u64::MAX;
+    for dir in kept {
+        if let Some(limit) = memory(&dir)? {
+            kept_max = kept_max.min(limit.max);
+        }
+    }
+    for dir in left {
+        if memory(&dir)?.is_some_and(|limit| limit.max < kept_max) || cpu_quota(&dir)?.is_some() {
             return Ok(Some(dir));
         }
     }
@@ -204,6 +216,35 @@ mod tests {
         assert_eq!(cpu_quota(none.path()).expect("reads"), None);
         let bad = group(&[("cpu.max", "half\n")]);
         assert!(cpu_quota(bad.path()).is_err());
+    }
+
+    #[test]
+    fn a_child_scope_can_leave_a_redundant_limit_but_cannot_escape_a_tighter_one() {
+        let parent = group(&[
+            ("memory.max", "1000"),
+            ("memory.current", "1"),
+            ("memory.stat", "inactive_file 0"),
+        ]);
+        let caller = parent.path().join("caller.scope");
+        std::fs::create_dir(&caller).unwrap();
+        for (field, value) in [
+            ("memory.max", "1000"),
+            ("memory.current", "1"),
+            ("memory.stat", "inactive_file 0"),
+        ] {
+            std::fs::write(caller.join(field), value).unwrap();
+        }
+        let destination = parent.path().join("child.slice");
+        let paths = vec![caller.clone(), parent.path().to_owned()];
+        assert_eq!(lost_limit(paths.clone(), &destination).unwrap(), None);
+        std::fs::write(caller.join("memory.max"), "700").unwrap();
+        assert_eq!(
+            lost_limit(paths.clone(), &destination).unwrap(),
+            Some(caller.clone())
+        );
+        std::fs::write(caller.join("memory.max"), "1000").unwrap();
+        std::fs::write(caller.join("cpu.max"), "20000 100000").unwrap();
+        assert_eq!(lost_limit(paths, &destination).unwrap(), Some(caller));
     }
 
     #[test]

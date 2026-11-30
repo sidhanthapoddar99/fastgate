@@ -1,5 +1,7 @@
 //! A child allocation can only borrow from a live, kernel-verified enclosing launch.
 
+mod claims;
+
 use super::{Queue, Request};
 use crate::model::{Grant, Registration, Ticket};
 use crate::store::{Liveness, Stage, Store};
@@ -11,6 +13,12 @@ pub(super) struct Parent {
     pub(super) registration: Registration,
     grant: Grant,
     pub(super) dir: PathBuf,
+}
+
+impl Parent {
+    pub(super) fn place(&self, slice: Option<&crate::scope::Slice>) -> Result<()> {
+        placement(&self.registration, &self.dir, slice)
+    }
 }
 
 impl Queue {
@@ -74,6 +82,8 @@ impl Queue {
             )
         } else if request.ask.alone && !lease.ticket.ask.alone {
             "it asks to run alone and its enclosing grant does not hold exclusivity".into()
+        } else if let Some(reason) = claims::conflict(&self.store, &request.ask, lease)? {
+            reason
         } else {
             return Ok(());
         };
@@ -163,6 +173,26 @@ fn verify(store: &Store, registration: &Registration, dir: &Path) -> Result<crat
     Ok(lease)
 }
 
+fn placement(parent: &Registration, dir: &Path, slice: Option<&crate::scope::Slice>) -> Result<()> {
+    let destination = slice
+        .map(crate::scope::Slice::dir)
+        .filter(|path| path.starts_with(dir) && path != dir)
+        .ok_or_else(|| {
+            refused(
+                parent,
+                "a child allocation needs a guarded scope beneath its grant",
+            )
+        })?;
+    let own = crate::machine::cgroup::own()?;
+    if let Some(lost) = crate::machine::cgroup::limit_outside(&own, &destination)? {
+        return Err(refused(
+            parent,
+            &format!("the child scope would escape a limit at {}", lost.display()),
+        ));
+    }
+    Ok(())
+}
+
 impl Store {
     pub(crate) fn verify_child_launch(
         &self,
@@ -176,12 +206,7 @@ impl Store {
             .registered_launch(parent)?
             .slice_dir
             .ok_or_else(|| refused(parent, "the enclosing slice is missing"))?;
-        if !slice.is_some_and(|slice| slice.dir().starts_with(&dir) && slice.dir() != dir) {
-            return Err(refused(
-                parent,
-                "the child scope is outside the enclosing slice",
-            ));
-        }
+        placement(parent, &dir, slice)?;
         verify(self, parent, &dir)?;
         Ok(())
     }
