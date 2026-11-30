@@ -271,6 +271,7 @@ fn a_vfork_child_keeps_its_inherited_path_for_relative_metadata_writes() {
         Cursor::new(concat!(
             "1 execve(\"/bin/sh\", [...], 0x0) = 0\n",
             "1 vfork( <unfinished ...>\n",
+            "2 chdir(\"nested\") = 0\n",
             "2 execve(\"/usr/bin/chmod\", [...], 0x0 <unfinished ...>\n",
             "1 <... vfork resumed>) = 2\n",
             "2 <... execve resumed>) = 0\n",
@@ -286,7 +287,7 @@ fn a_vfork_child_keeps_its_inherited_path_for_relative_metadata_writes() {
     assert!(!parsed.faults.contains(&Unkeyable::IncompleteTrace));
     assert_eq!(
         parsed.writes.unwrap().paths,
-        [PathBuf::from("/p/outside")].into()
+        [PathBuf::from("/p/nested/outside")].into()
     );
 }
 
@@ -355,15 +356,17 @@ fn a_cwd_change_without_a_traced_child_still_prevents_write_certification() {
 }
 
 #[test]
-fn writes_after_a_shared_cwd_change_need_kernel_path_evidence() {
+fn a_relative_write_with_a_shared_cwd_requires_a_directory_descriptor() {
     let start = concat!(
         "1 execve(\"/bin/bash\", [], 0x0) = 0\n",
         "1 clone(child_stack=NULL, flags=CLONE_FS|SIGCHLD) = 2\n",
         "2 chdir(\"/p/nested\") = 0\n",
     );
     let finish = "2 +++ exited with 0 +++\n1 +++ exited with 0 +++\n";
-    let passed = "1 fchmodat(AT_FDCWD</p/nested>, \"one\", 0600) = 0\n";
+    let passed = "1 fchmodat(5</p/nested>, \"one\", 0600) = 0\n";
     let bare = "1 chmod(\"two\", 0600) = 0\n";
+    let annotated = "1 fchmodat(AT_FDCWD</p/nested>, \"two\", 0600) = 0\n";
+    let absolute = "1 fchmodat(AT_FDCWD</p/nested>, \"/p/nested/one\", 0600) = 0\n";
     let parse = |writes: &str| {
         decode(
             Cursor::new(format!("{start}{writes}{finish}")),
@@ -380,6 +383,12 @@ fn writes_after_a_shared_cwd_change_need_kernel_path_evidence() {
         [PathBuf::from("/p/nested/one")].into()
     );
     assert!(parse(bare).faults.contains(&Unkeyable::IncompleteTrace));
+    assert!(
+        parse(annotated)
+            .faults
+            .contains(&Unkeyable::IncompleteTrace)
+    );
+    assert!(!parse(absolute).faults.contains(&Unkeyable::IncompleteTrace));
 }
 
 #[test]
@@ -418,3 +427,5 @@ fn tty_probes_and_eventfd_notifications_leave_no_filesystem_mutation() {
             .contains(Path::new("/dev/tty"))
     );
 }
+
+mod write_proof;

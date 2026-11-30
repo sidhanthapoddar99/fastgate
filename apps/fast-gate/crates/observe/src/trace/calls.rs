@@ -12,16 +12,6 @@ pub(super) fn record(
     result: &str,
 ) -> Option<()> {
     let call = Call { pid, args, result };
-    // A write-only audit still needs task lineage and working directories. Read
-    // proofs such as pipe endpoints can be abbreviated by strace without losing a write.
-    if trace.writes.is_some() {
-        return match name {
-            "chdir" => call.chdir(trace, None, 0),
-            "fchdir" => call.chdir(trace, Some(0), 0),
-            "clone" | "clone3" | "fork" | "vfork" => call.spawn(trace),
-            _ => Some(()),
-        };
-    }
     match name {
         "open" => call.open(trace, None, 0, 1),
         "openat" | "openat2" => call.open(trace, Some(0), 1, 2),
@@ -105,7 +95,7 @@ pub(super) fn record(
     }
 }
 
-struct Call<'a> {
+pub(super) struct Call<'a> {
     pid: u32,
     args: &'a [&'a str],
     result: &'a str,
@@ -271,6 +261,37 @@ impl Call<'_> {
         Some(())
     }
 
+    pub(super) fn write_context(
+        trace: &mut Parsed,
+        pid: u32,
+        name: &str,
+        args: &[&str],
+        result: &str,
+        shared_cwd: bool,
+    ) -> Option<()> {
+        let call = Call { pid, args, result };
+        match name {
+            "clone" | "clone3" | "fork" | "vfork" => call.spawn(trace),
+            "chdir" | "fchdir" if call.success() => {
+                let arg = call.arg(0)?;
+                let path = if name == "fchdir" {
+                    Some(fd_path(arg)?)
+                } else {
+                    let path = PathBuf::from(fields::quoted(arg)?);
+                    if path.is_absolute() {
+                        Some(path)
+                    } else {
+                        trace.write_cwd(pid).map(|cwd| cwd.join(path))
+                    }
+                };
+                trace.change_write_cwd(pid, path, shared_cwd);
+                Some(())
+            }
+            "chdir" | "fchdir" => Some(()),
+            _ => None,
+        }
+    }
+
     fn chdir(&self, trace: &mut Parsed, dir: Option<usize>, idx: usize) -> Option<()> {
         let path = if dir.is_some() {
             fd_path(self.arg(idx)?)?
@@ -278,18 +299,14 @@ impl Call<'_> {
             self.path(trace, dir, idx)?
         };
         let kind = if self.success() {
-            if trace.writes.is_some() {
-                trace.change_write_cwd(self.pid, &path)?;
+            // Input evidence cannot bind a relative read to a changed name.
+            if trace.live.len() > 1 {
+                trace.incomplete();
+            }
+            if dir.is_some() {
+                trace.cwd.insert(self.pid, path.clone());
             } else {
-                // Input evidence cannot bind a relative read to a changed name.
-                if trace.live.len() > 1 {
-                    trace.incomplete();
-                }
-                if dir.is_some() {
-                    trace.cwd.insert(self.pid, path.clone());
-                } else {
-                    trace.cwd.remove(&self.pid);
-                }
+                trace.cwd.remove(&self.pid);
             }
             Kind::WorkingDirectory
         } else {
@@ -308,21 +325,14 @@ impl Call<'_> {
     fn spawn(&self, trace: &mut Parsed) -> Option<()> {
         if self.success() {
             if self.args.iter().any(|a| a.contains("CLONE_UNTRACED")) {
-                trace.incomplete();
+                return None;
             }
             let child: u32 = self.result.split_whitespace().next()?.parse().ok()?;
-            if !trace.spawned.insert(child) {
-                trace.incomplete();
-            }
-            if !trace.exited.contains(&child) {
-                trace.live.insert(child);
-                // A vfork child can report its exec before strace resumes the parent.
-                trace.inherit_cwd(
-                    self.pid,
-                    child,
-                    self.args.iter().any(|arg| arg.contains("CLONE_FS")),
-                );
-            }
+            trace.birth(
+                self.pid,
+                child,
+                self.args.iter().any(|arg| arg.contains("CLONE_FS")),
+            )?;
         }
         Some(())
     }

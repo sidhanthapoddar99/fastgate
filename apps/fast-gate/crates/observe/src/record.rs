@@ -209,7 +209,7 @@ fn contradictory_presence(evidence: &Evidence) -> bool {
 
 /// Additional descriptor mutations are needed only for a prepare write audit.
 const WRITE_SYSCALLS: &str = concat!(
-    "fchmod,fchown,fsetxattr,fremovexattr,ftruncate,fallocate,",
+    "fchdir,fchmod,fchown,fsetxattr,fremovexattr,ftruncate,fallocate,",
     "write,writev,pwrite64,pwritev,pwritev2,mount,move_mount"
 );
 

@@ -1,6 +1,6 @@
 //! Mutations from the same recorder stream, including attempts the kernel refused.
 
-use super::{Parsed, fields};
+use super::{Parsed, calls::Call, fields};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -31,6 +31,7 @@ pub(super) fn record(
     name: &str,
     args: &[&str],
     result: &str,
+    shared_cwd: bool,
 ) -> Option<()> {
     let call = Mutation { pid, args };
     match name {
@@ -71,13 +72,22 @@ pub(super) fn record(
         {
             call.data_descriptor(trace, args.get(4)?, result)
         }
-        "open_by_handle_at" | "pidfd_getfd" | "io_uring_setup" | "io_uring_enter" | "io_submit"
-        | "ptrace" | "process_vm_writev" | "mount" | "move_mount" | "unshare" | "setns"
-            if succeeded(result) =>
-        {
-            None
-        }
-        _ => Some(()),
+        "ioctl" => call.ioctl(trace),
+        "bind" => call.bind(),
+        "open_by_handle_at" | "pidfd_getfd" | "io_uring_setup" | "io_uring_enter"
+        | "io_uring_register" | "io_submit" | "ptrace" | "process_vm_writev" | "mount"
+        | "move_mount" | "unshare" | "setns" => (!succeeded(result)).then_some(()),
+        "mmap" | "mmap2" | "stat" | "stat64" | "lstat" | "lstat64" | "access" | "readlink"
+        | "statfs" | "statfs64" | "getxattr" | "lgetxattr" | "listxattr" | "llistxattr"
+        | "newfstatat" | "fstatat64" | "statx" | "faccessat" | "faccessat2" | "readlinkat"
+        | "fstat" | "fstat64" | "fstatfs" | "fstatfs64" | "fgetxattr" | "flistxattr"
+        | "getdents" | "getdents64" | "read" | "readv" | "pread64" | "preadv" | "preadv2"
+        | "execve" | "execveat" | "exit" | "exit_group" | "wait4" | "waitid" | "waitpid"
+        | "kill" | "tkill" | "tgkill" | "pidfd_send_signal" | "getcwd" | "pipe" | "pipe2"
+        | "socket" | "socketpair" | "connect" | "accept" | "accept4" | "sendto" | "recvfrom"
+        | "sendmsg" | "recvmsg" | "sendmmsg" | "recvmmsg" | "listen" | "shutdown"
+        | "getsockname" | "getpeername" | "setsockopt" | "getsockopt" | "prctl" => Some(()),
+        _ => Call::write_context(trace, pid, name, args, result, shared_cwd),
     }
 }
 
@@ -162,7 +172,13 @@ impl Mutation<'_> {
             return Some(path);
         }
         match dir {
-            Some(fd) => Some(descriptor_path(self.args.get(fd)?)?.join(path)),
+            Some(fd) => {
+                let fd = *self.args.get(fd)?;
+                if fd == "AT_FDCWD" || fd.starts_with("AT_FDCWD<") {
+                    trace.write_cwd(self.pid)?;
+                }
+                Some(descriptor_path(fd)?.join(path))
+            }
             None => Some(trace.write_cwd(self.pid)?.join(path)),
         }
     }
@@ -182,6 +198,30 @@ impl Mutation<'_> {
             return None;
         }
         Some(())
+    }
+
+    fn ioctl(&self, trace: &mut Parsed) -> Option<()> {
+        match *self.args.get(1)? {
+            "FICLONE"
+            | "FICLONERANGE"
+            | "BTRFS_IOC_CLONE"
+            | "BTRFS_IOC_CLONE_RANGE"
+            | "BTRFS_IOC_CLONE or FICLONE"
+            | "BTRFS_IOC_CLONE_RANGE or FICLONERANGE" => self.descriptor(trace, self.args.first()?),
+            "TCGETS" | "TCGETS2" | "TIOCGWINSZ" | "TIOCGPGRP" | "FIONREAD" | "FIONBIO"
+            | "FIOCLEX" | "FIONCLEX" => Some(()),
+            _ => None,
+        }
+    }
+
+    fn bind(&self) -> Option<()> {
+        let address = self.args.get(1)?;
+        (address.starts_with("{sa_family=AF_INET, ")
+            || address.starts_with("{sa_family=AF_INET6, ")
+            || address.starts_with("{sa_family=AF_NETLINK, ")
+            || address.starts_with("{sa_family=AF_UNIX, sun_path=@\"")
+            || *address == "{sa_family=AF_UNIX}")
+            .then_some(())
     }
 
     fn descriptor(&self, trace: &mut Parsed, fd: &str) -> Option<()> {

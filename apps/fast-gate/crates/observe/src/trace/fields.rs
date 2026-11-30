@@ -20,6 +20,8 @@ pub(super) fn split(args: &str) -> Option<Vec<&str>> {
                 stack.push('>');
             } else if c == '>' {
                 stack.pop();
+            } else if c == '[' && protocol_detail(&args[..i]) {
+                stack.push(']');
             }
             continue;
         }
@@ -37,6 +39,20 @@ pub(super) fn split(args: &str) -> Option<Vec<&str>> {
     }
     fields.push(args[start..].trim());
     Some(fields)
+}
+
+// strace prints socket data as PROTO:[local->peer,"path"]. It quotes the
+// socket path, and the peer separator is inside the protocol's square brackets.
+fn protocol_detail(prefix: &str) -> bool {
+    prefix
+        .rsplit_once('<')
+        .and_then(|(_, kind)| kind.strip_suffix(':'))
+        .is_some_and(|kind| {
+            kind.starts_with(|c: char| c.is_ascii_alphabetic())
+                && kind
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_/".contains(&c))
+        })
 }
 
 fn delimiter(stack: &mut Vec<char>, c: char) -> Option<()> {

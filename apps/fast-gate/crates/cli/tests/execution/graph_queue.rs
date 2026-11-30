@@ -13,7 +13,7 @@ use fast_gate_queue::{
     RunId, Started,
 };
 use fast_gate_run::session::graph::{Completion, Graph, Observation, State};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -828,6 +828,21 @@ command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
     assert_eq!(code, 0, "{clean}");
     let run_dir = Path::new(clean["log"].as_str().unwrap());
     assert!(!run_dir.join("step.prepare.strace").exists());
+
+    let proofs = prepare_proofs(&sample);
+    let [proof] = proofs.as_slice() else {
+        panic!("expected one prepare proof, found {proofs:?}");
+    };
+    let current = std::fs::read(proof).unwrap();
+    std::fs::write(proof, b"prepare writes verified\n").unwrap();
+    let (stale, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+    assert_eq!(code, 0, "{stale}");
+    assert!(
+        stale["diagnostics"].to_string().contains("--prepare"),
+        "{stale}"
+    );
+    std::fs::write(proof, current).unwrap();
+
     let (denied, code) = stage_command(&sample, disk.path(), &["run", "bundle"], true);
     assert_eq!(code, 3, "{denied}");
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "old");
@@ -851,17 +866,123 @@ command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
     );
 }
 
-fn assert_retained_write_trace(report: &serde_json::Value) {
-    use std::os::unix::fs::PermissionsExt;
+fn prepare_proofs(sample: &common::Sample) -> Vec<PathBuf> {
+    std::fs::read_dir(sample.home.path().join("fastgate/cache"))
+        .into_iter()
+        .flatten()
+        .flat_map(|project| std::fs::read_dir(project.unwrap().path()).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .as_encoded_bytes()
+                .starts_with(b"prepare-writes-")
+        })
+        .collect()
+}
 
-    let step_log = report["diagnostics"][0]["notes"]
+#[test]
+#[ignore = "requires Linux Landlock, guarded strace, Python 3 and local queue disk"]
+fn a_prepare_audit_tracks_fchdir_and_unix_socket_pair_annotations() {
+    let sample = common::Sample::new();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    std::fs::write(
+        sample.dir.path().join("fast-gate.toml"),
+        r#"
+[target.bundle]
+runner = "parts"
+parts = ["reader"]
+prepare-output = { root = "studio", bytes = 4194304 }
+
+[step.prepare]
+command = ["sh", "-ec", '''
+mkdir -p "$FASTGATE_RUN_DIR/studio"
+printf verified > "$FASTGATE_RUN_DIR/studio/source"
+/usr/bin/python3 -I -B - <<'PYTHON'
+import os
+import socket
+
+fd = os.open(os.environ["FASTGATE_RUN_DIR"] + "/studio", os.O_RDONLY)
+os.fchdir(fd)
+os.close(fd)
+os.rename("source", "marker")
+
+left, right = socket.socketpair()
+with left, right:
+    assert os.write(left.fileno(), b"proof") == 5
+    assert os.read(right.fileno(), 5) == b"proof"
+
+if os.environ["FIXTURE_OUTSIDE_WRITE"] == "yes":
+    with socket.socket(socket.AF_UNIX) as listener:
+        try:
+            listener.bind("named.sock")
+        except PermissionError:
+            pass
+        else:
+            os.unlink("named.sock")
+PYTHON
+''']
+
+[target.reader]
+runner = "command"
+selection = "opt-in"
+needs = ["prepare"]
+command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/studio/marker")" = verified']
+"#,
+    )
+    .unwrap();
+
+    let args = ["audit", "bundle", "--prepare"];
+    let (refused, code) = stage_command(&sample, disk.path(), &args, true);
+    assert_eq!(code, 3, "{refused}");
+    let step_log = prepare_step_log(&refused);
+    assert!(
+        refused["diagnostics"]
+            .to_string()
+            .contains("the prepare write trace is incomplete"),
+        "{refused}\n{}",
+        std::fs::read_to_string(&step_log).unwrap()
+    );
+    assert!(prepare_proofs(&sample).is_empty());
+    let events = std::fs::read_to_string(step_log.with_extension("strace")).unwrap();
+    assert!(
+        events
+            .lines()
+            .any(|line| line.contains(" fchdir(") && line.contains("= 0"))
+    );
+    assert!(events.lines().any(|line| {
+        line.contains(" write(") && line.contains("<UNIX-STREAM:[") && line.contains("->")
+    }));
+    assert!(
+        events
+            .lines()
+            .any(|line| line.contains(" bind(") && line.contains("named.sock"))
+    );
+
+    let (verified, code) = stage_command(&sample, disk.path(), &args, false);
+    assert_eq!(code, 0, "{verified}");
+    assert_eq!(prepare_proofs(&sample).len(), 1);
+    let (ran, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+    assert_eq!(code, 0, "{ran}");
+    assert_eq!(ran["cases"]["passed"], 1, "{ran}");
+}
+
+fn prepare_step_log(report: &serde_json::Value) -> PathBuf {
+    report["diagnostics"][0]["notes"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(serde_json::Value::as_str)
         .find_map(|note| note.strip_prefix("See the step log at "))
-        .unwrap();
-    let raw = Path::new(step_log).with_extension("strace");
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("missing step log in {report}"))
+}
+
+fn assert_retained_write_trace(report: &serde_json::Value) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let step_log = prepare_step_log(report);
+    let raw = step_log.with_extension("strace");
     assert!(
         std::fs::read_to_string(step_log)
             .unwrap()
