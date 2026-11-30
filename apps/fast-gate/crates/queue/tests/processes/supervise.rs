@@ -906,7 +906,7 @@ fn receipt_for(
         .join(record.ack.expect("receipt"))
 }
 
-fn await_receipt(path: &std::path::Path, test: impl Fn(&str) -> bool) {
+pub(super) fn await_receipt(path: &std::path::Path, test: impl Fn(&str) -> bool) {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         let text = std::fs::read_to_string(path).unwrap_or_default();

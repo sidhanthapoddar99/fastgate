@@ -46,32 +46,48 @@ fn running() -> (Job, Registration) {
     let registration = lease.registration.clone();
     assert!(job.advance(Move::Ready, 1));
     assert!(job.advance(Move::Grant(lease), 2));
-    assert!(job.advance(Move::Authorize(&registration, "view"), 3));
-    assert!(job.advance(Move::Started(&registration), 4));
+    assert!(job.advance(Move::Reserve(&registration, "view", "receipt"), 3));
+    assert!(job.advance(Move::Authorize(&registration, "receipt"), 4));
+    assert!(job.advance(Move::Started(&registration, "receipt"), 5));
     (job, registration)
 }
 
 #[test]
-fn only_the_exact_grant_can_open_the_gate_once_and_before_the_deadline() {
+fn grant_requires_the_ready_job_and_its_live_deadline() {
     let (mut job, lease) = fixture();
     let other_name = OwnedGrant {
         registration: registration("other", 3),
         ..lease.clone()
     };
-    let other_lease = registration("leaf", 4);
     assert!(!job.advance(Move::Grant(lease.clone()), 2));
     assert!(!job.advance(Move::Ready, 20));
     assert!(job.advance(Move::Ready, 3));
     assert!(!job.advance(Move::Grant(other_name), 4));
     assert!(!job.advance(Move::Grant(lease.clone()), 20));
+    assert!(job.advance(Move::Grant(lease), 5));
+}
+
+#[test]
+fn the_reserved_grant_opens_only_its_matching_gate_once() {
+    let (mut job, lease) = fixture();
+    let other_lease = registration("leaf", 4);
+    assert!(job.advance(Move::Ready, 3));
     assert!(job.advance(Move::Grant(lease.clone()), 5));
-    assert!(!job.advance(Move::Started(&lease.registration), 6));
-    assert!(!job.advance(Move::Authorize(&other_lease, "view"), 7));
-    assert!(!job.advance(Move::Authorize(&lease.registration, "other-view"), 7));
-    assert!(!job.advance(Move::Authorize(&lease.registration, "view"), 20));
-    assert!(job.advance(Move::Authorize(&lease.registration, "view"), 8));
-    assert!(!job.advance(Move::Authorize(&lease.registration, "view"), 9));
-    assert!(job.advance(Move::Started(&lease.registration), 10));
+    assert!(!job.advance(Move::Started(&lease.registration, "receipt"), 6));
+    assert!(!job.advance(Move::Reserve(&other_lease, "view", "receipt"), 7));
+    assert!(!job.advance(
+        Move::Reserve(&lease.registration, "other-view", "receipt"),
+        7
+    ));
+    assert!(!job.advance(Move::Reserve(&lease.registration, "view", "receipt"), 20));
+    assert!(job.advance(Move::Reserve(&lease.registration, "view", "receipt"), 8));
+    assert!(!job.advance(Move::Reserve(&lease.registration, "view", "other"), 9));
+    assert!(!job.advance(Move::Authorize(&lease.registration, "other"), 9));
+    assert!(!job.advance(Move::Authorize(&lease.registration, "receipt"), 20));
+    assert!(job.advance(Move::Authorize(&lease.registration, "receipt"), 10));
+    assert!(!job.advance(Move::Authorize(&lease.registration, "receipt"), 11));
+    assert!(!job.advance(Move::Started(&lease.registration, "other"), 12));
+    assert!(job.advance(Move::Started(&lease.registration, "receipt"), 12));
 }
 
 #[test]
@@ -100,8 +116,8 @@ fn closing_an_admitted_job_fences_the_gate_and_keeps_the_grant_until_retired() {
     assert!(job.advance(Move::Grant(lease.clone()), 2));
     assert!(job.advance(Move::Close("cancelled".into()), 3));
     assert!(matches!(job.phase(), Phase::Ending { lease: held, .. } if held == &lease));
-    assert!(!job.advance(Move::Authorize(&registration, "view"), 4));
-    assert!(!job.advance(Move::Started(&registration), 4));
+    assert!(!job.advance(Move::Authorize(&registration, "receipt"), 4));
+    assert!(!job.advance(Move::Started(&registration, "receipt"), 4));
     let proof = finished(Ended::Cancelled(None), 0);
     assert!(job.advance(Move::Retired(&registration, &proof), 5));
     assert_eq!(job.result(), Some(&Verdict::Unjudged("cancelled".into())));

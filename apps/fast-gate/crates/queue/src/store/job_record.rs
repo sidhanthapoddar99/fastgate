@@ -3,7 +3,7 @@
 use super::activation::{durable, encode, publish_new};
 use super::{Admission, JobLedger, Store, StoreKind};
 use super::{boot_id, io, read_small};
-use crate::jobs::lifecycle::{Job, Move, OwnedGrant, Phase};
+use crate::jobs::lifecycle::{Handoff, Job, Move, OwnedGrant, Phase};
 use crate::model::{self, Registration, RunId, boot_ms};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
 use fast_gate_home::atomic;
@@ -185,6 +185,120 @@ impl Store {
             return Err(refused(&registration.run, "its queue grant changed"));
         }
         ledger.stops_job(job.invocation(), registration)
+    }
+
+    fn granted_job(&self, registration: &Registration) -> Result<Option<(&JobLedger, Job)>> {
+        let Some(ledger) = self.jobs() else {
+            return Ok(None);
+        };
+        let Some(job) = ledger.read_job_record(&registration.run)? else {
+            return Ok(None);
+        };
+        let run = &registration.run;
+        let grant = job
+            .owned_grant()
+            .ok_or_else(|| refused(run, "its job grant is missing"))?;
+        let live = self.read_lease(&self.lease_path(run))?;
+        if grant.registration != *registration
+            || !live.is_some_and(|lease| {
+                lease.ticket.registration() == *registration && lease.grant == grant.grant
+            })
+        {
+            return Err(refused(
+                run,
+                "its physical lease does not match the job's grant",
+            ));
+        }
+        Ok(Some((ledger, job)))
+    }
+
+    pub(crate) fn job_deadline(&self, registration: &Registration) -> Result<Instant> {
+        self.granted_job(registration)?
+            .and_then(|(_, job)| job.deadline())
+            .ok_or_else(|| refused(&registration.run, "its job deadline expired or is missing"))
+    }
+
+    /// Pair the exact grant and prepared input with a unique, starter-owned launch receipt.
+    pub(crate) fn reserve_job_launch(
+        &self,
+        a: &Admission,
+        registration: &Registration,
+        input: Option<&str>,
+        receipt: &str,
+    ) -> Result<()> {
+        match (self.granted_job(registration)?, input) {
+            (Some((ledger, job)), Some(input)) => {
+                ledger.require_open(a, job.invocation())?;
+                ledger.advance_job(
+                    a,
+                    job.id(),
+                    job.invocation(),
+                    Move::Reserve(registration, input, receipt),
+                )?;
+                Ok(())
+            }
+            (None, None) => Ok(()),
+            _ => Err(refused(
+                &registration.run,
+                "the prepared job handoff is missing",
+            )),
+        }
+    }
+
+    /// Arm the private gate once. A new sample can retry the same gate while RAM is short.
+    pub(crate) fn arm_job_gate(
+        &self,
+        a: &Admission,
+        registration: &Registration,
+        receipt: &str,
+    ) -> Result<()> {
+        let Some((ledger, job)) = self.granted_job(registration)? else {
+            return Ok(());
+        };
+        ledger.require_open(a, job.invocation())?;
+        if !job.live() {
+            return Err(refused(job.id(), "its job deadline expired"));
+        }
+        if !matches!(job.phase(), Phase::Admitted { handoff: Handoff::Consumed(bound), .. } if bound == receipt)
+        {
+            ledger.advance_job(
+                a,
+                job.id(),
+                job.invocation(),
+                Move::Authorize(registration, receipt),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The launcher alone can report the exec receipt for its own exact handoff.
+    pub(crate) fn record_job_exec(&self, registration: &Registration, receipt: &str) -> Result<()> {
+        let Some(ledger) = self.jobs() else {
+            return Ok(());
+        };
+        if ledger.read_job_record(&registration.run)?.is_none() {
+            return Ok(());
+        }
+        let a = self.admission()?;
+        let Some((ledger, job)) = self.granted_job(registration)? else {
+            return Err(refused(&registration.run, "its job record disappeared"));
+        };
+        let record = self.registered_launch(registration)?;
+        if record.ack.as_deref() != Some(receipt)
+            || record.supervisor != Some(crate::machine::procs::this_process()?)
+        {
+            return Err(refused(
+                job.id(),
+                "the exec receipt belongs to another launcher",
+            ));
+        }
+        ledger.advance_job(
+            &a,
+            job.id(),
+            job.invocation(),
+            Move::Started(registration, receipt),
+        )?;
+        Ok(())
     }
 
     /// Bind the exact registration and resolved grant while admission still owns the lease.

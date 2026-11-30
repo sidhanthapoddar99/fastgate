@@ -246,3 +246,5 @@ fn a_closed_invocation_cannot_grant_a_stalled_job_or_block_its_peer() {
         .expect_err("close won before admission");
     assert!(refused.cause.contains("invocation is closing"), "{refused}");
 }
+
+mod handoff;

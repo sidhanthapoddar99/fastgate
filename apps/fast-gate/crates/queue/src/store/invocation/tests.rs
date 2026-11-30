@@ -54,11 +54,24 @@ fn fail_fast_preserves_only_the_verified_trigger_until_a_real_stop() {
                 &a,
                 &trigger.run,
                 &invocation,
-                Move::Authorize(&trigger, "view"),
+                Move::Reserve(&trigger, "view", "receipt"),
             )
             .unwrap();
         ledger
-            .advance_job(&a, &trigger.run, &invocation, Move::Started(&trigger))
+            .advance_job(
+                &a,
+                &trigger.run,
+                &invocation,
+                Move::Authorize(&trigger, "receipt"),
+            )
+            .unwrap();
+        ledger
+            .advance_job(
+                &a,
+                &trigger.run,
+                &invocation,
+                Move::Started(&trigger, "receipt"),
+            )
             .unwrap();
         a.release().unwrap();
     }

@@ -19,7 +19,7 @@ pub(super) fn run(
     ack: &mut AckFile,
     asked: &AtomicBool,
     resources: Resources,
-    unknown: bool,
+    trouble: Option<String>,
 ) -> i32 {
     let mut supervisor = Supervisor {
         call,
@@ -31,8 +31,8 @@ pub(super) fn run(
         troubled: false,
         witness: GroupWitness::new(&call.ack),
     };
-    if unknown {
-        supervisor.trouble("the spawned command's identity could not be recorded");
+    if let Some(why) = trouble {
+        supervisor.trouble(&why);
         asked.store(true, Ordering::Relaxed);
     }
     supervisor.run()

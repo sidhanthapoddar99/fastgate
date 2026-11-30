@@ -30,6 +30,7 @@ pub use watch::{StartWait, Watch};
 pub(crate) use watch::{check_start, check_time};
 
 use crate::history::Measured;
+use crate::jobs::lifecycle::AdmittedJob;
 use crate::lease::Lease;
 use crate::model::{Registration, RunId};
 use crate::scope::{self, Slice, SliceOwnership};
@@ -144,6 +145,26 @@ pub struct Finished {
     pub unmeasured: Option<String>,
 }
 
+impl AdmittedJob {
+    /// Launch this exact lease under the job deadline. The caller supplies its verified input
+    /// identity, which must match the frozen job before the launcher is created.
+    pub fn launch(
+        &mut self,
+        input: &str,
+        argv: &[OsString],
+        setup: impl FnOnce(&mut Command),
+    ) -> fast_gate_diag::Result<Launch> {
+        let deadline = self.0.store.job_deadline(&self.grant().registration)?;
+        self.0.launch_with_creator(
+            argv,
+            StartWait::Until(deadline),
+            Some(input),
+            setup,
+            Slice::create,
+        )
+    }
+}
+
 impl Lease {
     /// Starts `argv` as the run's command. `setup` sets its standard streams and anything else
     /// before it starts. The command gets the lease's variables and its own copy of the lease.
@@ -162,13 +183,14 @@ impl Lease {
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<Launch> {
-        self.launch_with_creator(argv, wait, setup, Slice::create)
+        self.launch_with_creator(argv, wait, None, setup, Slice::create)
     }
 
     fn launch_with_creator(
         &mut self,
         argv: &[OsString],
         wait: StartWait,
+        job_input: Option<&str>,
         setup: impl FnOnce(&mut Command),
         create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
     ) -> fast_gate_diag::Result<Launch> {
@@ -185,7 +207,7 @@ impl Lease {
         let ack = crate::bounded_io::within(deadline, || reserve_ack(&store, &registration))?;
         let ack_name = ack_name(&ack);
         let marked = crate::bounded_io::within(deadline, || {
-            self.mark_launching(slice.as_ref(), &registration, ack_name, deadline)
+            self.mark_launching(slice.as_ref(), &registration, ack_name, deadline, job_input)
         });
         match marked {
             Ok(true) => {}
@@ -327,6 +349,7 @@ impl Lease {
         registration: &Registration,
         ack: &str,
         deadline: Option<Instant>,
+        job_input: Option<&str>,
     ) -> fast_gate_diag::Result<bool> {
         let a = self.store.admission_for_start(deadline)?;
         check_time(deadline, None)?;
@@ -341,6 +364,8 @@ impl Lease {
         if record.stage != Stage::Admitted {
             return Err(launched_already(self.run(), record.stage));
         }
+        self.store
+            .reserve_job_launch(&a, registration, job_input, ack)?;
         record.stage = Stage::Launching;
         record.ack = Some(ack.to_owned());
         self.store.write_launch(&a, self.run(), &record)?;

@@ -34,11 +34,12 @@ pub struct OwnedGrant {
     pub grant: Grant,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Handoff {
     Pending,
-    Consumed,
+    Reserved(String),
+    Consumed(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,8 +69,9 @@ impl AdmittedJob {
 pub enum Move<'a> {
     Ready,
     Grant(OwnedGrant),
+    Reserve(&'a Registration, &'a str, &'a str),
     Authorize(&'a Registration, &'a str),
-    Started(&'a Registration),
+    Started(&'a Registration, &'a str),
     Report(&'a Registration, Verdict),
     Close(String),
     Retired(&'a Registration, &'a Finished),
@@ -149,8 +151,11 @@ impl Job {
                 Some(Phase::Waiting)
             }
             Move::Grant(lease) => self.accept_grant(lease, now_ms),
-            Move::Authorize(registration, input) => self.authorize(registration, input, now_ms),
-            Move::Started(registration) => self.started(registration),
+            Move::Reserve(registration, input, receipt) => {
+                self.reserve(registration, input, receipt, now_ms)
+            }
+            Move::Authorize(registration, receipt) => self.authorize(registration, receipt, now_ms),
+            Move::Started(registration, receipt) => self.started(registration, receipt),
             Move::Report(registration, report) => self.report(registration, report),
             Move::Close(reason) => self.close(reason),
             Move::Retired(registration, proof) => self.retired(registration, proof),
@@ -178,7 +183,13 @@ impl Job {
             })
     }
 
-    fn authorize(&self, registration: &Registration, input: &str, now_ms: u64) -> Option<Phase> {
+    fn reserve(
+        &self,
+        registration: &Registration,
+        input: &str,
+        receipt: &str,
+        now_ms: u64,
+    ) -> Option<Phase> {
         let Phase::Admitted {
             lease,
             handoff: Handoff::Pending,
@@ -189,20 +200,37 @@ impl Job {
         (self.in_time(now_ms) && lease.registration == *registration && self.input == input).then(
             || Phase::Admitted {
                 lease: lease.clone(),
-                handoff: Handoff::Consumed,
+                handoff: Handoff::Reserved(receipt.into()),
             },
         )
     }
 
-    fn started(&self, registration: &Registration) -> Option<Phase> {
+    fn authorize(&self, registration: &Registration, receipt: &str, now_ms: u64) -> Option<Phase> {
         let Phase::Admitted {
             lease,
-            handoff: Handoff::Consumed,
+            handoff: Handoff::Reserved(reserved),
         } = &self.phase
         else {
             return None;
         };
-        (lease.registration == *registration).then(|| Phase::Running(lease.clone()))
+        (self.in_time(now_ms) && lease.registration == *registration && reserved == receipt).then(
+            || Phase::Admitted {
+                lease: lease.clone(),
+                handoff: Handoff::Consumed(receipt.into()),
+            },
+        )
+    }
+
+    fn started(&self, registration: &Registration, receipt: &str) -> Option<Phase> {
+        let Phase::Admitted {
+            lease,
+            handoff: Handoff::Consumed(consumed),
+        } = &self.phase
+        else {
+            return None;
+        };
+        (lease.registration == *registration && consumed == receipt)
+            .then(|| Phase::Running(lease.clone()))
     }
 
     fn report(&self, registration: &Registration, report: Verdict) -> Option<Phase> {
