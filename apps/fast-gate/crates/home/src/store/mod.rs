@@ -10,6 +10,8 @@
 //! write transaction, so a process that opened the store before a newer build made it unusable to
 //! it stops writing instead of writing in a format it does not know.
 
+#[cfg(target_os = "linux")]
+pub mod engine;
 mod migrate;
 pub(crate) mod peek;
 
@@ -52,6 +54,14 @@ impl Store {
     /// A store this build cannot use is refused after a read that changes nothing, so its files,
     /// including a killed writer's `-wal`, are left as they were.
     pub fn open_at(path: &Path, steps: &[Migration]) -> fast_gate_diag::Result<Self> {
+        Self::open_at_wait(path, steps, BUSY_TIMEOUT)
+    }
+
+    fn open_at_wait(
+        path: &Path,
+        steps: &[Migration],
+        wait: Duration,
+    ) -> fast_gate_diag::Result<Self> {
         let known = migrate::check_steps(steps)?;
         if regular_store(path)? {
             if let Ok(found) = peek::peek(path) {
@@ -65,10 +75,9 @@ impl Store {
             | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         let mut conn =
             Connection::open_with_flags(path, flags).map_err(|e| open_error(path, &e))?;
-        conn.busy_timeout(BUSY_TIMEOUT)
-            .map_err(|e| open_error(path, &e))?;
+        conn.busy_timeout(wait).map_err(|e| open_error(path, &e))?;
         migrate::check_usable(path, migrate::schema(&conn, path)?, known)?;
-        configure(&conn, path)?;
+        configure(&conn, path, wait)?;
         migrate::migrate(&mut conn, path, steps)?;
         Ok(Self {
             conn,
@@ -134,6 +143,10 @@ impl Reader {
     /// this build cannot use, and reports one with no schema yet as not set up. In WAL mode SQLite
     /// needs the store's `-shm` file, and creates it when the folder allows.
     pub fn open(path: &Path, steps: &[Migration]) -> fast_gate_diag::Result<Self> {
+        Self::open_wait(path, steps, BUSY_TIMEOUT)
+    }
+
+    fn open_wait(path: &Path, steps: &[Migration], wait: Duration) -> fast_gate_diag::Result<Self> {
         let known = migrate::check_steps(steps)?;
         if !regular_store(path)? {
             return Err(open_error(
@@ -148,8 +161,7 @@ impl Reader {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
             | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         let conn = Connection::open_with_flags(path, flags).map_err(|e| open_error(path, &e))?;
-        conn.busy_timeout(BUSY_TIMEOUT)
-            .map_err(|e| open_error(path, &e))?;
+        conn.busy_timeout(wait).map_err(|e| open_error(path, &e))?;
         let reader = Self {
             conn,
             path: path.to_owned(),
@@ -275,8 +287,8 @@ fn create_private(path: &Path) -> fast_gate_diag::Result<()> {
     }
 }
 
-fn configure(conn: &Connection, path: &Path) -> fast_gate_diag::Result<()> {
-    let mode = journal_mode_wal(conn, path)?;
+fn configure(conn: &Connection, path: &Path, wait: Duration) -> fast_gate_diag::Result<()> {
+    let mode = journal_mode_wal(conn, path, wait)?;
     if !mode.eq_ignore_ascii_case("wal") {
         return Err(Box::new(
             Diagnostic::error(
@@ -295,15 +307,18 @@ fn configure(conn: &Connection, path: &Path) -> fast_gate_diag::Result<()> {
         .map_err(|e| open_error(path, &e))
 }
 
-/// Switches to WAL mode. While several processes switch a new store at once, SQLite can answer
-/// "busy" without its busy wait, so the switch is retried with a growing pause until
-/// [`BUSY_TIMEOUT`], and the normal busy timeout is restored afterwards.
-fn journal_mode_wal(conn: &Connection, path: &Path) -> fast_gate_diag::Result<String> {
-    let result = retry_until(Instant::now() + BUSY_TIMEOUT, |left| {
+/// Several processes switching a new store to WAL can receive a busy result without a wait.
+/// Retry within the caller's wait budget, then restore it for later SQLite operations.
+fn journal_mode_wal(
+    conn: &Connection,
+    path: &Path,
+    wait: Duration,
+) -> fast_gate_diag::Result<String> {
+    let result = retry_until(Instant::now() + wait, |left| {
         conn.busy_timeout(left)?;
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
     });
-    conn.busy_timeout(BUSY_TIMEOUT)
+    conn.busy_timeout(wait)
         .and(result)
         .map_err(|e| open_error(path, &e))
 }
