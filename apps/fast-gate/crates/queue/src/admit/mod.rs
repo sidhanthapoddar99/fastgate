@@ -4,12 +4,14 @@
 mod estimate;
 mod plan;
 mod validate;
+mod wait;
 mod within;
 
 use plan::above_bound;
 pub(crate) use plan::budget;
 pub use plan::plan;
 use validate::{check_ask, never_starts};
+pub use wait::Wait;
 pub(crate) use within::uncovered;
 
 use crate::lease::{self, Lease};
@@ -32,24 +34,6 @@ pub struct Request {
     pub priority: Priority,
     pub ask: Ask,
     pub cap: Cap,
-}
-
-/// Whether a run that does not fit now waits for its turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wait {
-    /// Wait, checking again every `poll`.
-    Yes { poll: Duration },
-    /// Exit 3 with the run's place, for an agent that would rather do other work first.
-    No,
-}
-
-impl Wait {
-    /// How often a waiting run checks the queue again. A freed lease is seen within this.
-    pub const POLL: Duration = Duration::from_millis(100);
-
-    pub fn yes() -> Self {
-        Self::Yes { poll: Self::POLL }
-    }
 }
 
 /// Where the queue reads the machine's state.
@@ -205,6 +189,7 @@ impl Queue {
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<Lease> {
         check_ask(&req.ask)?;
+        wait.check(&req.run)?;
         match lease::inherited(self)? {
             Some(outer) => self.within(outer, req, wait, waiting),
             None => self.take(req, None, wait, waiting),
@@ -220,19 +205,21 @@ impl Queue {
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fast_gate_diag::Result<Lease> {
         let started = Instant::now();
+        let deadline = wait.deadline();
         let planned = match parent {
             Some(_) => None,
-            None => self.choose_slice(&req.run)?,
+            None => crate::bounded_io::within(deadline, || self.choose_slice(&req.run))?,
         };
-        let mut own = self.ticket(req, planned.as_ref())?;
+        let mut own = crate::bounded_io::within(deadline, || self.ticket(req, planned.as_ref()))?;
         own.parent = parent;
         if own.parent.is_some() {
             own.bounds.clear();
         }
         let mut file: Option<TicketFile> = None;
-        let admission = self.store.admission()?;
+        let run = own.run.clone();
+        let admission = wait.admission(&self.store, &run)?;
         self.store.recover_memory(&admission)?;
-        self.register(&admission, &own.run)?;
+        self.register(&admission, &run)?;
         if own.ask.alone {
             own.needs.push(model::ALONE.to_owned());
         }
@@ -244,9 +231,11 @@ impl Queue {
         loop {
             let a = match admission.take() {
                 Some(a) => a,
-                None => self.store.admission()?,
+                None => wait.admission(&self.store, &run)?,
             };
-            let step = self.step(&a, &mut ticket, &mut file, wait, started)?;
+            let step = crate::bounded_io::within(deadline, || {
+                self.step(&a, &mut ticket, &mut file, wait, started)
+            })?;
             drop(a);
             match step {
                 // The grant goes back at once; what dead runs left is set aside beside it, and a
@@ -293,8 +282,9 @@ impl Queue {
             self.store.clear_cancel(&t.run)?;
             return Err(cancelled(&t.run));
         }
-        match (plan.verdict(&t.run).cloned(), wait) {
-            (Some(Verdict::Granted { threads, memory }), _) => {
+        wait.check(&t.run)?;
+        match plan.verdict(&t.run).cloned() {
+            Some(Verdict::Granted { threads, memory }) => {
                 let t = ticket
                     .take()
                     .ok_or_else(|| internal("a ticket was granted twice"))?;
@@ -304,15 +294,17 @@ impl Queue {
                 let lease = self.grant(a, (t, threads, memory), floor, started, file.take())?;
                 Ok(Step::Granted(Box::new(lease)))
             }
-            (Some(v @ Verdict::Waits { .. }), Wait::No) => Err(would_wait(&t.run, &v)),
-            (Some(v @ Verdict::Waits { .. }), Wait::Yes { poll }) => {
+            Some(v @ Verdict::Waits { .. }) => {
+                let Some(poll) = wait.poll() else {
+                    return Err(would_wait(&t.run, &v));
+                };
                 match file {
                     None => *file = Some(self.store.write_ticket(a, t)?),
                     Some(f) => f.touch()?,
                 }
                 Ok(Step::Waits(v, poll))
             }
-            (None, _) => Err(internal("the plan left out the run that asked")),
+            None => Err(internal("the plan left out the run that asked")),
         }
     }
 

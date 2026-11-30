@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 pub enum StartWait {
     No,
     For(Duration),
+    /// The absolute deadline of a job already waiting on admission.
+    Until(Instant),
     Unlimited,
 }
 
@@ -26,6 +28,9 @@ impl StartWait {
         match self {
             Self::No => StartWindow::No,
             Self::For(cap) => StartWindow::Until(monotonic().saturating_add(cap)),
+            Self::Until(at) => StartWindow::Until(
+                monotonic().saturating_add(at.saturating_duration_since(Instant::now())),
+            ),
             Self::Unlimited => StartWindow::Unlimited,
         }
     }

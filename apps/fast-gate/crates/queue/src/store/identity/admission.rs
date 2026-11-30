@@ -23,7 +23,7 @@ impl Store {
         self.admission_until(end.map_or(limit, |end| end.min(limit)))
     }
 
-    pub(super) fn admission_until(&self, end: Instant) -> fast_gate_diag::Result<Admission> {
+    pub(crate) fn admission_until(&self, end: Instant) -> fast_gate_diag::Result<Admission> {
         let file = self.lock_file(end)?;
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let dir = rustix::fs::open(&self.root, flags, rustix::fs::Mode::empty())
