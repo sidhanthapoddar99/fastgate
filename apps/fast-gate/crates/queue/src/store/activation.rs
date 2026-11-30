@@ -205,11 +205,11 @@ impl Store {
     }
 }
 
-fn encode(path: &Path, record: &impl Serialize) -> Result<Vec<u8>> {
+pub(super) fn encode(path: &Path, record: &impl Serialize) -> Result<Vec<u8>> {
     serde_json::to_vec(record).map_err(|e| io(path, "encoded", &e.into()))
 }
 
-fn publish_new(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn publish_new(path: &Path, bytes: &[u8]) -> Result<()> {
     let (created, written) = atomic::create_new(path, bytes)?;
     if !created {
         return Err(uncertain(
@@ -219,7 +219,7 @@ fn publish_new(path: &Path, bytes: &[u8]) -> Result<()> {
     durable(path, written)
 }
 
-fn durable(path: &Path, written: Written) -> Result<()> {
+pub(super) fn durable(path: &Path, written: Written) -> Result<()> {
     match written {
         Written::Durable => Ok(()),
         Written::DurabilityUnknown(e) => Err(io(path, "made durable", &e)),

@@ -1,0 +1,224 @@
+//! A job's grant remains attached to its exact registration until verified retirement.
+
+use crate::model::{Grant, Registration, RunId};
+use crate::{Ended, Finished};
+use serde::{Deserialize, Serialize};
+
+/// One job in a frozen invocation. The identity belongs to the immutable input view.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Job {
+    id: RunId,
+    invocation: Registration,
+    input: String,
+    boot: String,
+    deadline_ms: u64,
+    phase: Phase,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "phase", content = "detail", rename_all = "kebab-case")]
+pub enum Phase {
+    Blocked,
+    Waiting,
+    Admitted { lease: OwnedGrant, handoff: Handoff },
+    Running(OwnedGrant),
+    Ending { lease: OwnedGrant, report: Verdict },
+    Done(Verdict),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnedGrant {
+    pub registration: Registration,
+    pub grant: Grant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Handoff {
+    Pending,
+    Consumed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "verdict", content = "reason", rename_all = "kebab-case")]
+pub enum Verdict {
+    Pass,
+    Fail,
+    Unjudged(String),
+}
+
+/// Transactions deliver evidence for the exact grant. Retirement comes from the starter after
+/// verifying the result and that the whole owned tree is gone.
+pub enum Move<'a> {
+    Ready,
+    Grant(OwnedGrant),
+    Authorize(&'a Registration, &'a str),
+    Started(&'a Registration),
+    Report(&'a Registration, Verdict),
+    Close(String),
+    Retired(&'a Registration, &'a Finished),
+}
+
+impl Job {
+    pub(crate) fn new(
+        id: RunId,
+        invocation: Registration,
+        input: String,
+        boot: String,
+        deadline_ms: u64,
+    ) -> Self {
+        Self {
+            id,
+            invocation,
+            input,
+            boot,
+            deadline_ms,
+            phase: Phase::Blocked,
+        }
+    }
+
+    pub fn id(&self) -> &RunId {
+        &self.id
+    }
+
+    pub fn invocation(&self) -> &Registration {
+        &self.invocation
+    }
+
+    pub fn input(&self) -> &str {
+        &self.input
+    }
+
+    pub(crate) fn on_boot(&self, boot: &str) -> bool {
+        self.boot == boot
+    }
+
+    pub fn phase(&self) -> &Phase {
+        &self.phase
+    }
+
+    pub fn result(&self) -> Option<&Verdict> {
+        match &self.phase {
+            Phase::Done(result) => Some(result),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn advance(&mut self, event: Move<'_>, now_ms: u64) -> bool {
+        let next = match event {
+            Move::Ready if self.in_time(now_ms) && self.phase == Phase::Blocked => {
+                Some(Phase::Waiting)
+            }
+            Move::Grant(lease) => self.accept_grant(lease, now_ms),
+            Move::Authorize(registration, input) => self.authorize(registration, input, now_ms),
+            Move::Started(registration) => self.started(registration),
+            Move::Report(registration, report) => self.report(registration, report),
+            Move::Close(reason) => self.close(reason),
+            Move::Retired(registration, proof) => self.retired(registration, proof),
+            _ => None,
+        };
+        let Some(next) = next else {
+            return false;
+        };
+        self.phase = next;
+        true
+    }
+
+    fn in_time(&self, now_ms: u64) -> bool {
+        now_ms < self.deadline_ms
+    }
+
+    fn accept_grant(&self, lease: OwnedGrant, now_ms: u64) -> Option<Phase> {
+        (self.phase == Phase::Waiting
+            && self.in_time(now_ms)
+            && lease.registration.run == self.id
+            && lease.registration.seq != 0)
+            .then_some(Phase::Admitted {
+                lease,
+                handoff: Handoff::Pending,
+            })
+    }
+
+    fn authorize(&self, registration: &Registration, input: &str, now_ms: u64) -> Option<Phase> {
+        let Phase::Admitted {
+            lease,
+            handoff: Handoff::Pending,
+        } = &self.phase
+        else {
+            return None;
+        };
+        (self.in_time(now_ms) && lease.registration == *registration && self.input == input).then(
+            || Phase::Admitted {
+                lease: lease.clone(),
+                handoff: Handoff::Consumed,
+            },
+        )
+    }
+
+    fn started(&self, registration: &Registration) -> Option<Phase> {
+        let Phase::Admitted {
+            lease,
+            handoff: Handoff::Consumed,
+        } = &self.phase
+        else {
+            return None;
+        };
+        (lease.registration == *registration).then(|| Phase::Running(lease.clone()))
+    }
+
+    fn report(&self, registration: &Registration, report: Verdict) -> Option<Phase> {
+        let Phase::Running(lease) = &self.phase else {
+            return None;
+        };
+        (lease.registration == *registration).then(|| Phase::Ending {
+            lease: lease.clone(),
+            report,
+        })
+    }
+
+    fn close(&self, reason: String) -> Option<Phase> {
+        let report = Verdict::Unjudged(reason);
+        match &self.phase {
+            Phase::Blocked | Phase::Waiting => Some(Phase::Done(report)),
+            Phase::Admitted { lease, .. } | Phase::Running(lease) | Phase::Ending { lease, .. } => {
+                Some(Phase::Ending {
+                    lease: lease.clone(),
+                    report,
+                })
+            }
+            Phase::Done(_) => None,
+        }
+    }
+
+    fn retired(&self, registration: &Registration, proof: &Finished) -> Option<Phase> {
+        let Phase::Ending { lease, report } = &self.phase else {
+            return None;
+        };
+        (lease.registration == *registration).then(|| Phase::Done(judge(report, proof)))
+    }
+}
+
+fn judge(report: &Verdict, proof: &Finished) -> Verdict {
+    if let Verdict::Unjudged(_) = report {
+        return report.clone();
+    }
+    match &proof.ended {
+        Ended::NotRun(why) | Ended::Retired(why) => Verdict::Unjudged(why.clone()),
+        Ended::Cancelled(_) => Verdict::Unjudged("the job was cancelled".into()),
+        Ended::Exited(exit) if exit.success() && proof.left == 0 && *report == Verdict::Pass => {
+            Verdict::Pass
+        }
+        Ended::Exited(exit)
+            if exit.code() == Some(1) && proof.left == 0 && *report == Verdict::Fail =>
+        {
+            Verdict::Fail
+        }
+        Ended::Exited(_) => {
+            Verdict::Unjudged("the worker verdict and retirement evidence disagree".into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

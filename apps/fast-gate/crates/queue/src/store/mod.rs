@@ -35,6 +35,7 @@ mod cpu;
 mod entries;
 mod files;
 mod identity;
+mod job_record;
 mod launch;
 mod marks;
 mod memory;
