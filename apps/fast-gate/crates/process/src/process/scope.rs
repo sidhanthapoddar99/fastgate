@@ -7,7 +7,7 @@
 //! A target's slice gives the peak memory of its whole process tree, tells when the tree has
 //! retired, and kills it. Stopping the run's slice stops every slice below it.
 
-use super::manager;
+use super::manager::{self, command as manager_command};
 use crate::client::{self, Capture};
 use rustix::fd::OwnedFd;
 use std::path::{Path, PathBuf};
@@ -51,15 +51,17 @@ impl RunSlice {
         parent: Option<&Path>,
         record: impl Fn(&SliceClaim) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
-        let mut slice = Self::prepared(
-            run_id,
-            parent,
-            || {
-                manager::available()?;
-                manager::manager_dir()
-            },
-            &record,
-        )?;
+        let manager = manager::guarded().map_err(StartFailure::Unsubmitted)?;
+        Self::start_guarded(run_id, parent, manager, record)
+    }
+
+    pub(super) fn start_guarded(
+        run_id: &str,
+        parent: Option<&Path>,
+        manager: manager::GuardedManager,
+        record: impl Fn(&SliceClaim) -> Result<(), String>,
+    ) -> Result<Self, StartFailure> {
+        let mut slice = Self::prepared(run_id, parent, || Ok(manager.dir()), &record)?;
         start_transient(&slice.claim)?;
         let confirmed = slice.confirm().and_then(|identity| {
             slice.claim.bind(identity);
@@ -413,20 +415,6 @@ fn recover_with(
     }
     dir.push(format!("{parent}.slice"));
     claim.recover(&dir.join(name), stop)
-}
-
-fn manager_command(program: &str) -> Command {
-    let mut cmd = Command::new(program);
-    let runtime = manager::runtime_dir();
-    let bus = runtime.join("bus");
-    if bus.exists() {
-        // Recovery can run from a login with a different environment from the creator.
-        cmd.env("XDG_RUNTIME_DIR", runtime).env(
-            "DBUS_SESSION_BUS_ADDRESS",
-            format!("unix:path={}", bus.display()),
-        );
-    }
-    cmd
 }
 
 fn missing(dir: &Path) -> bool {

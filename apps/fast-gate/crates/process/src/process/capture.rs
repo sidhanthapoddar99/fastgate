@@ -58,12 +58,7 @@ impl Session {
         );
         owned::install().map_err(Failed::Start)?;
         let scratch = Scratch::for_capture(&id).map_err(|d| Failed::Start(d.cause))?;
-        let slice = if manager::available().is_ok() {
-            Some(owned::launching(|| open_slice(&id, &scratch))?)
-        } else {
-            guard::verify_no_swap().map_err(|d| Failed::Start(d.cause))?;
-            None
-        };
+        let slice = guarded_slice(&id, &scratch)?;
         Ok(Self {
             scratch,
             slice,
@@ -260,8 +255,20 @@ impl Drop for Session {
     }
 }
 
-fn open_slice(id: &str, scratch: &Scratch) -> Result<scope::RunSlice, Failed> {
-    let slice = scope::RunSlice::start(id, None, |name| {
+fn guarded_slice(id: &str, scratch: &Scratch) -> Result<Option<scope::RunSlice>, Failed> {
+    let Ok(manager) = manager::guarded() else {
+        guard::verify_no_swap().map_err(|d| Failed::Start(d.cause))?;
+        return Ok(None);
+    };
+    owned::launching(|| open_slice(id, scratch, manager)).map(Some)
+}
+
+fn open_slice(
+    id: &str,
+    scratch: &Scratch,
+    manager: manager::GuardedManager,
+) -> Result<scope::RunSlice, Failed> {
+    let slice = scope::RunSlice::start_guarded(id, None, manager, |name| {
         scratch.record_slice(name).map_err(|d| d.cause)
     })
     .map_err(|failure| match failure {
@@ -394,21 +401,4 @@ fn incomplete(error: io::Error) -> Failed {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_capture_cap_before_or_after_exec_is_a_timeout() {
-        let limit = Duration::from_millis(100);
-        for termination in [
-            drain::Termination::StartupCap,
-            drain::Termination::WorkloadCap,
-        ] {
-            let result = complete_within_limit(termination, limit);
-            assert!(
-                matches!(result, Err(Failed::Timeout(actual)) if actual == limit),
-                "{result:?}"
-            );
-        }
-    }
-}
+mod tests;
