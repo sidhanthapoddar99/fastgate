@@ -27,7 +27,8 @@ pub(super) fn persist_scope(
 ) -> io::Result<()> {
     #[cfg(test)]
     let stall = crate::bounded_io::stalls::take(crate::bounded_io::stalls::Point::ScopeFlush);
-    crate::bounded_io::with_deadline(move || {
+    let deadline = crate::bounded_io::call_deadline().ok_or(Errno::INVAL)?;
+    crate::bounded_io::write_before(deadline, move || {
         let mut journal = try_lock(&journal)?;
         let owner = journal
             .active()

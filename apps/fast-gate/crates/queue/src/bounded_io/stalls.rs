@@ -55,8 +55,7 @@ impl Resume {
     }
 }
 
-pub(crate) fn with<T>(point: Point, operation: impl FnOnce() -> T) -> (T, Resume) {
-    let serial = serial();
+fn arm(point: Point) -> (Receiver<()>, Sender<()>) {
     let (entered, seen) = mpsc::channel();
     let (resume, release) = mpsc::channel();
     assert!(
@@ -68,8 +67,33 @@ pub(crate) fn with<T>(point: Point, operation: impl FnOnce() -> T) -> (T, Resume
             }))
             .is_none()
     );
+    (seen, resume)
+}
+
+pub(crate) fn with<T>(point: Point, operation: impl FnOnce() -> T) -> (T, Resume) {
+    let serial = serial();
+    let (seen, resume) = arm(point);
     let result = operation();
     assert!(STALL.take().is_none(), "the operation attempted the write");
     seen.try_recv().expect("the worker entered the write");
     (result, Resume(resume, serial))
+}
+
+pub(crate) fn release_after<T>(
+    point: Point,
+    elapsed: Duration,
+    operation: impl FnOnce() -> T,
+) -> T {
+    let _serial = serial();
+    let (seen, resume) = arm(point);
+    let release = std::thread::spawn(move || {
+        seen.recv_timeout(Duration::from_secs(3))
+            .expect("the worker entered the write");
+        std::thread::sleep(elapsed);
+        resume.send(()).expect("release the write");
+    });
+    let result = operation();
+    assert!(STALL.take().is_none(), "the operation attempted the write");
+    release.join().expect("timer joined");
+    result
 }

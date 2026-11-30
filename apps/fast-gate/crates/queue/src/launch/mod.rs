@@ -238,6 +238,11 @@ impl Lease {
         gate: Option<&mut LaneGate<'_>>,
     ) -> fast_gate_diag::Result<Launch> {
         let wait = wait.begin()?;
+        let wait = if gate.is_some() {
+            wait.for_lane()?
+        } else {
+            wait
+        };
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
@@ -339,7 +344,7 @@ impl Lease {
             return Err(not_started(&program, &error));
         }
         if let Err(e) = crate::bounded_io::within(deadline, || {
-            AckFile::authorize(ack, self.record().ticket.seq)
+            AckFile::authorize(ack, self.record().ticket.seq, wait.is_lane())
         }) {
             fast_gate_process::client::stop(child);
             return Err(crate::store::io(ack, "authorized", &e));
