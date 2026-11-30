@@ -2,11 +2,12 @@
 
 use crate::bounded_io;
 use crate::lanes::RootIdentity;
-use rustix::fd::AsFd;
+use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, Dir, FileType, Mode, OFlags, ResolveFlags};
 use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const SAMPLE_LIMIT: Duration = Duration::from_millis(500);
@@ -22,13 +23,13 @@ const CONFINED: ResolveFlags = ResolveFlags::BENEATH
 
 /// For an over-budget result, the returned lower bound is enough. A usable result counts the
 /// whole tree. Neither branch follows a symlink or opens a regular file for reading.
-pub(super) fn allocated(path: &Path, identity: RootIdentity, cap: u64) -> io::Result<u64> {
-    allocated_with_provider(path, identity, cap, None)
+pub(super) fn allocated(root: Arc<OwnedFd>, path: &Path, cap: u64) -> io::Result<u64> {
+    allocated_with_provider(root, path, cap, None)
 }
 
 pub(super) fn allocated_with_provider(
+    root: Arc<OwnedFd>,
     path: &Path,
-    identity: RootIdentity,
     cap: u64,
     provider: Option<(std::path::PathBuf, RootIdentity)>,
 ) -> io::Result<u64> {
@@ -36,16 +37,6 @@ pub(super) fn allocated_with_provider(
     let end = Instant::now() + bounded_io::remaining(SAMPLE_LIMIT);
     bounded_io::within(Some(end), || {
         bounded_io::with_deadline(move || {
-            let root = fs::openat2(
-                fs::CWD,
-                &path,
-                DIRECTORY,
-                Mode::empty(),
-                ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-            )?;
-            if RootIdentity::durable(&root)? != identity {
-                return Err(io::Error::other("the output root changed identity"));
-            }
             let mut scan = Scan {
                 end,
                 cap,
@@ -54,7 +45,7 @@ pub(super) fn allocated_with_provider(
                 inodes: BTreeSet::new(),
                 provider,
             };
-            scan.visit(root, 0, &mut path.clone())?;
+            scan.visit(&*root, 0, &mut path.clone())?;
             Ok(scan.bytes)
         })
     })

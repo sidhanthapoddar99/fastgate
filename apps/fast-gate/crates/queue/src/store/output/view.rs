@@ -60,7 +60,7 @@ impl Store {
             (Phase::Filling { allocation, root }, OutputRole::Producer)
                 if allocation.producer == *registration =>
             {
-                backing::verify_bound(run, &record.boot, allocation, *root)?;
+                backing::open_bound(run, &record.boot, allocation, *root)?;
                 Ok(OutputView::Producer {
                     generation: record.id,
                     root: allocation.path(),
@@ -293,26 +293,23 @@ impl Store {
                 &format!("its protected output view could not be verified: {error}"),
             )
         })?;
-        backing::verify_bound(run, &record.boot, &allocation, root)?;
+        if RootIdentity::durable(&*writer.fd).ok() != Some(root) {
+            return Err(refused(run, "its output directory changed identity"));
+        }
         let (_, job) = self
             .granted_job(registration)?
             .ok_or_else(|| refused(run, "its producer grant is missing"))?;
         let deadline = output_deadline(&job)?;
         let logical = record.manifest.logical_root;
         let cap = record.manifest.cap.bytes();
-        let content = super::fingerprint::staged_digest(
-            writer.path.clone(),
-            root,
-            logical.clone(),
-            cap,
-            deadline,
-        )
-        .map_err(|error| {
-            refused(
-                run,
-                &format!("its staged output could not be verified: {error}"),
-            )
-        })?;
+        let content =
+            super::fingerprint::staged_digest(writer.fd.clone(), logical.clone(), cap, deadline)
+                .map_err(|error| {
+                    refused(
+                        run,
+                        &format!("its staged output could not be verified: {error}"),
+                    )
+                })?;
         if content != seal {
             return Err(refused(
                 run,
@@ -332,8 +329,8 @@ impl Store {
             )
         })?;
         let combined = super::measure::allocated_with_provider(
+            writer.fd.clone(),
             &writer.path,
-            root,
             record.manifest.cap.bytes(),
             Some((view.path.clone(), view.identity)),
         )

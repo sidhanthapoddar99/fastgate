@@ -6,10 +6,11 @@ use fast_gate_diag::Result;
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Mode, OFlags, ResolveFlags};
 use rustix::io::Errno;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const OPEN: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 const NO_LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_MAGICLINKS);
 
@@ -17,7 +18,7 @@ pub(super) fn prepare(
     cap: &OutputCap,
     registration: &Registration,
     who: &Who,
-) -> Result<Allocation> {
+) -> Result<(Allocation, OwnedFd)> {
     let parent = match cap {
         OutputCap::Ram { .. } => crate::launch::output_ram_root()
             .map_err(|error| io(Path::new("/tmp"), "opened for shared output", &error))?,
@@ -31,7 +32,7 @@ pub(super) fn prepare(
     let handle = open(&parent)?;
     crate::store::check_dir(&parent)?;
     let stat = fs::fstat(&handle).map_err(|error| io(&parent, "read", &error.into()))?;
-    if stat.st_uid != rustix::process::geteuid().as_raw() || stat.st_mode & 0o077 != 0 {
+    if stat.st_uid != rustix::process::geteuid().as_raw() || stat.st_mode & 0o7777 != 0o700 {
         return Err(super::refused(
             &registration.run,
             "its output parent is not private",
@@ -44,15 +45,18 @@ pub(super) fn prepare(
     let nonce = crate::RunId::new(nonce.trim())?;
     let parent_id =
         RootIdentity::durable(&handle).map_err(|error| io(&parent, "identified", &error.into()))?;
-    Ok(Allocation {
-        producer: registration.clone(),
-        project: who.project.clone(),
-        checkout: who.worktree.clone(),
-        filesystem: identity::backing(&parent)?,
-        parent,
-        nonce,
-        parent_id,
-    })
+    Ok((
+        Allocation {
+            producer: registration.clone(),
+            project: who.project.clone(),
+            checkout: who.worktree.clone(),
+            filesystem: identity::backing(&parent)?,
+            parent,
+            nonce,
+            parent_id,
+        },
+        handle,
+    ))
 }
 
 pub(super) fn open(path: &Path) -> Result<OwnedFd> {
@@ -75,40 +79,60 @@ fn require_outside_checkout(parent: &Path, checkout: &Path) -> Result<()> {
 }
 
 pub(super) enum Created {
-    Bound(PathBuf, RootIdentity),
+    Bound(OwnedFd, RootIdentity),
     Foreign,
 }
 
-pub(super) fn create(allocation: &Allocation) -> Result<Created> {
+pub(super) fn create(allocation: &Allocation, parent: &OwnedFd) -> Result<Created> {
+    create_with(allocation, parent, || {})
+}
+
+fn create_with(
+    allocation: &Allocation,
+    parent: &OwnedFd,
+    after_mkdir: impl FnOnce(),
+) -> Result<Created> {
     let run = &allocation.producer.run;
-    let parent = pinned_parent(run, allocation, true)?;
+    check_parent(run, allocation, parent, true)?;
     let path = allocation.path();
     let name = path.file_name().expect("generation directory name");
-    match fs::mkdirat(&parent, name, Mode::RWXU) {
+    match fs::mkdirat(parent, name, Mode::RWXU) {
         Ok(()) => {}
         Err(Errno::EXIST) => return Ok(Created::Foreign),
         Err(error) => return Err(io(&path, "created", &error.into())),
     }
-    let (_, identity) = pinned_child(&parent, &path)?
+    after_mkdir();
+    let (root, identity) = pinned_child(parent, &path)?
         .ok_or_else(|| super::refused(run, "its created output directory disappeared"))?;
-    sync_parent(&parent, &allocation.parent)?;
-    Ok(Created::Bound(path, identity))
+    let stat = fs::fstat(&root).map_err(|error| io(&path, "read", &error.into()))?;
+    let entries = fs::Dir::read_from(&root).map_err(|error| io(&path, "read", &error.into()))?;
+    if stat.st_uid != rustix::process::geteuid().as_raw()
+        || stat.st_mode & 0o7777 != 0o700
+        || entries
+            .into_iter()
+            .any(|entry| !entry.is_ok_and(|e| matches!(e.file_name().to_bytes(), b"." | b"..")))
+    {
+        return Err(super::refused(
+            run,
+            "its new output root is not an empty private directory",
+        ));
+    }
+    sync_parent(parent, &allocation.parent)?;
+    Ok(Created::Bound(root, identity))
 }
 
-pub(super) fn verify_bound(
+pub(super) fn open_bound(
     run: &crate::RunId,
     boot: &str,
     allocation: &Allocation,
     expected: RootIdentity,
-) -> Result<()> {
+) -> Result<OwnedFd> {
     let same_boot = boot == crate::store::boot_id()?;
-    if !same_boot && matches!(allocation.filesystem, identity::Filesystem::Tmpfs { .. }) {
-        return Ok(());
-    }
     let parent = pinned_parent(run, allocation, same_boot)?;
-    let (_, found) = pinned_child(&parent, &allocation.path())?
+    let (fd, found) = pinned_child(&parent, &allocation.path())?
         .ok_or_else(|| super::refused(run, "its exact output backing could not be found"))?;
-    check_root(run, expected, found, same_boot)
+    check_root(run, expected, found, same_boot)?;
+    Ok(fd)
 }
 
 pub(super) fn recover_provider(
@@ -120,11 +144,20 @@ pub(super) fn recover_provider(
 ) -> Result<()> {
     // Mounts from a previous boot are gone. The backing still needs normal removal proof.
     if boot == crate::store::boot_id()? {
-        verify_bound(run, boot, allocation, root)?;
-        let parent = allocation.path().join(super::provider::NAME);
-        let path = parent.join("control");
+        let fd = open_bound(run, boot, allocation, root)?;
+        let relative = Path::new(super::provider::NAME).join("control");
+        let path = allocation.path().join(&relative);
+        let control_fd = fs::openat2(
+            &fd,
+            relative,
+            OPEN,
+            Mode::empty(),
+            NO_LINKS | ResolveFlags::NO_XDEV | ResolveFlags::BENEATH,
+        )
+        .map_err(|error| io(&path, "opened", &error.into()))?;
+        let parent = path.parent().expect("provider parent");
         crate::lanes::LaneJournal::recover_shared_output(
-            &path,
+            control_fd,
             &parent.join(super::provider::PAYLOAD),
             control,
             &allocation.producer,
@@ -179,6 +212,7 @@ fn remove_with(
     sync: impl FnOnce(&OwnedFd, &Path) -> Result<()>,
 ) -> Result<()> {
     let Some((parent, same_boot)) = removal_parent(run, boot, allocation)? else {
+        // This private tmpfs was destroyed at reboot. No disk backing can survive there.
         return Ok(());
     };
     if pinned_child(&parent, &allocation.path())?.is_some() {
@@ -199,7 +233,18 @@ fn remove_with(
             fs::unlinkat(&parent, name, fs::AtFlags::REMOVEDIR)
                 .map_err(|error| io(&path, "removed", &error.into()))?;
         }
-        (super::Removal::Clearing(_) | super::Removal::Unbound, None) => {}
+        (super::Removal::Unbound, None) => {
+            return Err(super::refused(
+                run,
+                "its unbound output has no removal proof and stays charged",
+            ));
+        }
+        (super::Removal::Clearing(_), None) => {
+            return Err(super::refused(
+                run,
+                "its quarantined output vanished without verified removal and stays charged",
+            ));
+        }
         _ => {
             return Err(super::refused(
                 run,
@@ -207,7 +252,7 @@ fn remove_with(
             ));
         }
     }
-    // Replay also flushes the parent if an earlier cleaner stopped after unlink.
+    // A successful unlink only becomes removal proof after flushing this pinned parent.
     sync(&parent, &allocation.parent)
 }
 
@@ -225,9 +270,22 @@ fn removal_parent(
 
 fn pinned_parent(run: &crate::RunId, allocation: &Allocation, same_boot: bool) -> Result<OwnedFd> {
     let parent = open(&allocation.parent)?;
-    let found = RootIdentity::durable(&parent)
+    check_parent(run, allocation, &parent, same_boot)?;
+    Ok(parent)
+}
+
+fn check_parent(
+    run: &crate::RunId,
+    allocation: &Allocation,
+    parent: &OwnedFd,
+    same_boot: bool,
+) -> Result<()> {
+    let stat = fs::fstat(parent).map_err(|error| io(&allocation.parent, "read", &error.into()))?;
+    let found = RootIdentity::durable(parent)
         .map_err(|error| io(&allocation.parent, "identified", &error.into()))?;
-    if !same_root(allocation.parent_id, found, same_boot)
+    if stat.st_uid != rustix::process::geteuid().as_raw()
+        || stat.st_mode & 0o7777 != 0o700
+        || !same_root(allocation.parent_id, found, same_boot)
         || (!same_boot && identity::backing(&allocation.parent)? != allocation.filesystem)
     {
         return Err(super::refused(
@@ -235,7 +293,7 @@ fn pinned_parent(run: &crate::RunId, allocation: &Allocation, same_boot: bool) -
             "its output parent no longer matches the claim",
         ));
     }
-    Ok(parent)
+    Ok(())
 }
 
 fn pinned_child(parent: &OwnedFd, path: &Path) -> Result<Option<(OwnedFd, RootIdentity)>> {

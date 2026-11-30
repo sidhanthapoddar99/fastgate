@@ -1,4 +1,4 @@
-use super::{Move, OutputWriter, Phase, RootIdentity, Store, backing, io, refused};
+use super::{Move, OutputWriter, Phase, RootIdentity, Store, io, refused};
 use crate::jobs::output::OutputProviderRoot;
 use crate::model::Registration;
 use fast_gate_diag::Result;
@@ -32,13 +32,15 @@ impl Store {
         if allocation.producer != *registration {
             return Err(refused(run, "another registration owns the output backing"));
         }
-        backing::verify_bound(run, &claim.boot, &allocation, root)?;
+        if RootIdentity::durable(&*writer.fd).ok() != Some(root) {
+            return Err(refused(run, "its output directory changed identity"));
+        }
         let limit = provider_limit(claim.manifest.provider_ram)
             .ok_or_else(|| refused(run, "its provider cannot fit a bounded snapshot"))?;
-        let fd = backing::open(writer.path())?;
+        let fd = &*writer.fd;
         let path = writer.path().join(NAME);
-        fs::mkdirat(&fd, NAME, Mode::RWXU).map_err(|error| io(&path, "created", &error.into()))?;
-        let parent = child(&fd, NAME, &path)?;
+        fs::mkdirat(fd, NAME, Mode::RWXU).map_err(|error| io(&path, "created", &error.into()))?;
+        let parent = child(fd, NAME, &path)?;
         for name in ["control", PAYLOAD] {
             fs::mkdirat(&parent, name, Mode::RWXU)
                 .map_err(|error| io(&path.join(name), "created", &error.into()))?;
@@ -48,7 +50,7 @@ impl Store {
         let identity = RootIdentity::durable(control_fd)
             .map_err(|error| io(&control, "identified", &error.into()))?;
         fs::fsync(&parent)
-            .and_then(|()| fs::fsync(&fd))
+            .and_then(|()| fs::fsync(fd))
             .map_err(|error| io(&path, "synced", &error.into()))?;
         let end = self.job_deadline(registration)?;
         crate::bounded_io::within(Some(end), || {

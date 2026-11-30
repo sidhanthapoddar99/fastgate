@@ -10,7 +10,9 @@ use crate::jobs::output::{
 use crate::lanes::RootIdentity;
 use crate::model::{Registration, RunId};
 use fast_gate_diag::Result;
+use rustix::fd::OwnedFd;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 mod backing;
 mod debit;
@@ -34,6 +36,7 @@ pub(crate) use watch::OutputWatch;
 pub struct OutputWriter {
     id: GenerationId,
     path: PathBuf,
+    fd: Arc<OwnedFd>,
 }
 
 impl OutputWriter {
@@ -234,8 +237,10 @@ impl Store {
             .read_lease(&self.lease_path(run))?
             .filter(|lease| lease.ticket.registration() == *registration)
             .ok_or_else(|| refused(run, "the producer's output grant is missing"))?;
-        let allocation = backing::prepare(&claim.manifest.cap, registration, &lease.ticket.who)?;
-        let disk = self.output_disk_space(registration, &allocation, &claim.manifest.cap)?;
+        let (allocation, parent) =
+            backing::prepare(&claim.manifest.cap, registration, &lease.ticket.who)?;
+        let disk =
+            self.output_disk_space(registration, &allocation, &parent, &claim.manifest.cap)?;
         let (ledger, job) = self
             .granted_job(registration)?
             .filter(|(_, job)| job.invocation() == id.invocation())
@@ -251,8 +256,8 @@ impl Store {
                 }
                 Ok(())
             })?;
-            let created = backing::create(&allocation)?;
-            let backing::Created::Bound(path, root) = created else {
+            let created = backing::create(&allocation, &parent)?;
+            let backing::Created::Bound(fd, root) = created else {
                 self.change_output(id, Move::Collision(registration.clone()))?;
                 return Err(refused(
                     run,
@@ -262,7 +267,8 @@ impl Store {
             self.change_output(id, Move::Bind(registration.clone(), root))?;
             Ok(OutputWriter {
                 id: id.clone(),
-                path,
+                path: allocation.path(),
+                fd: Arc::new(fd),
             })
         })
     }
@@ -295,6 +301,7 @@ impl Store {
         &self,
         registration: &Registration,
         allocation: &Allocation,
+        parent: &OwnedFd,
         cap: &OutputCap,
     ) -> Result<Option<crate::disk::Space>> {
         if !matches!(cap, OutputCap::Disk { .. }) {
@@ -310,7 +317,14 @@ impl Store {
             .disk
             .as_ref()
             .map_or(crate::model::Amount::Count(0), crate::disk::Policy::floor);
-        let space = crate::disk::Space::read(&allocation.parent, floor)
+        let fd = rustix::io::dup(parent).map_err(|error| {
+            io(
+                &allocation.parent,
+                "pinned for disk measurement",
+                &error.into(),
+            )
+        })?;
+        let space = crate::disk::Space::read_pinned(Arc::new(fd), allocation.parent.clone(), floor)
             .map_err(|error| io(&allocation.parent, "measured for output charge", &error))?
             .filter(|space| space.filesystem_device == allocation.parent_id.device)
             .ok_or_else(|| refused(run, "its output disk did not match the planned backing"))?;
@@ -372,7 +386,7 @@ impl Store {
                 Ok(Some(OutputWatch {
                     id: claim.id,
                     path: allocation.path(),
-                    root,
+                    fd: Arc::new(backing::open_bound(run, &claim.boot, &allocation, root)?),
                     logical: claim.manifest.logical_root,
                     cap: claim.manifest.cap.bytes(),
                     floor: match claim.manifest.cap {

@@ -1,5 +1,5 @@
 use crate::bounded_io;
-use rustix::fd::AsFd;
+use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, Dir, FileType, Mode, OFlags, ResolveFlags};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 const READ_DIR: OFlags = OFlags::RDONLY
@@ -18,20 +19,13 @@ const WITHIN: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_MAGICLINKS);
 
 pub(super) fn staged_digest(
-    path: PathBuf,
-    expected: crate::lanes::RootIdentity,
+    root: Arc<OwnedFd>,
     logical: PathBuf,
     bytes: u64,
     deadline: Instant,
 ) -> io::Result<[u8; 32]> {
     bounded_io::read_before(bounded_io::Deadline::Local(deadline), move || {
-        let root = super::backing::open(&path).map_err(io::Error::other)?;
-        if crate::lanes::RootIdentity::durable(&root)? != expected {
-            return Err(io::Error::other(
-                "the shared output backing changed identity",
-            ));
-        }
-        hash_entered(&root, &logical, bytes, deadline)
+        hash_entered(&*root, &logical, bytes, deadline)
     })
 }
 
