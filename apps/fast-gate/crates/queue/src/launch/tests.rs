@@ -161,6 +161,7 @@ fn a_launcher_that_uses_its_start_budget_defers_monitor_stop() {
         .launch_with_creator(
             &["true".into()],
             StartWait::For(timeout),
+            None,
             |_| std::thread::sleep(timeout),
             |planned, ack, cap, weight| {
                 pending = Some(check_claim(&store, &id, planned, ack));
