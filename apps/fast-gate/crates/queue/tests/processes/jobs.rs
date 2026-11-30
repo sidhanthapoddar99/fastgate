@@ -260,3 +260,4 @@ fn a_closed_invocation_cannot_grant_a_stalled_job_or_block_its_peer() {
 }
 
 mod handoff;
+mod ready;

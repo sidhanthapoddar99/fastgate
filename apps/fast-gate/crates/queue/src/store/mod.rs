@@ -37,6 +37,7 @@ mod files;
 mod identity;
 mod invocation;
 mod job_record;
+mod job_ticket;
 mod launch;
 mod marks;
 mod memory;
