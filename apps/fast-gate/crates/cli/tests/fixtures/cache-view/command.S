@@ -11,10 +11,20 @@ _start:
         movq 40(%rsp), %rsi             /* first environment entry */
         testq %rsi, %rsi
         jz error
-        cmpq $0, 48(%rsp)               /* exact scrubbed environment */
+        cmpq $0, 64(%rsp)               /* exact scrubbed environment */
         jne error
         leaq test_env(%rip), %rdi
         movl $test_env_end-test_env, %ecx
+        repe cmpsb
+        jne error
+        movq 48(%rsp), %rsi
+        leaq test_locale(%rip), %rdi
+        movl $test_locale_end-test_locale, %ecx
+        repe cmpsb
+        jne error
+        movq 56(%rsp), %rsi
+        leaq test_zone(%rip), %rdi
+        movl $test_zone_end-test_zone, %ecx
         repe cmpsb
         jne error
         subq $16, %rsp
@@ -77,3 +87,9 @@ cwd:
 test_env:
         .asciz "FAST_GATE_TEST_VALUE=bound"
 test_env_end:
+test_locale:
+        .asciz "LC_ALL=C"
+test_locale_end:
+test_zone:
+        .asciz "TZ=UTC0"
+test_zone_end:

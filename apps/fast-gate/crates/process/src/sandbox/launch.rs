@@ -1,8 +1,10 @@
 //! Enter a provider's source mount and authorize one payload through a private socket.
 
+mod ambient;
 mod entry;
 mod environment;
 
+pub use ambient::DeclaredFacts;
 pub use entry::dispatch;
 
 use entry::{DISPATCH, EXECUTE, READY, Setup};
@@ -31,6 +33,7 @@ pub struct Command<'a> {
     pub program: &'a Path,
     pub args: &'a [OsString],
     pub environment: &'a Variables,
+    pub machine: Option<&'a DeclaredFacts>,
     pub trace_pipe: Option<(&'a Path, &'a Path)>,
 }
 
@@ -40,6 +43,7 @@ pub struct Pending {
     supervisor: UnixStream,
     environment: Environment,
     helper_digest: [u8; 32],
+    machine: [u8; 32],
 }
 
 /// In-memory proof from the helper executing inside the verified source view.
@@ -59,11 +63,15 @@ impl Authorized {
 impl Pending {
     /// The tracer, if requested, runs inside the namespace and outside the restricted payload.
     pub fn new(command: &Command<'_>, trace: &[String]) -> io::Result<Self> {
+        if let Some(machine) = command.machine {
+            machine.verify_env(command.environment)?;
+        }
         let environment = Environment::encode(command.environment)?;
         let config = serde_json::to_string(&Setup {
             root: command.logical_root.to_owned(),
             shm: SharedMemoryBaseline::capture()?,
             shm_limit: command.private_shm_bytes,
+            declare_machine: command.machine.is_some(),
         })?;
         let mut argv: Vec<OsString> = [
             "/usr/bin/bwrap",
@@ -109,6 +117,19 @@ impl Pending {
             command.helper.as_os_str().into(),
             MOUNTED_HELPER.into(),
         ]);
+        if let Some(machine) = command.machine {
+            argv.extend(
+                [
+                    "--unshare-uts",
+                    "--hostname",
+                    machine.hostname(),
+                    "--ro-bind",
+                    "/sys/fs/cgroup",
+                    "/sys/fs/cgroup",
+                ]
+                .map(OsString::from),
+            );
+        }
         if let Some((from, to)) = command.trace_pipe {
             if !to.is_absolute()
                 || to.starts_with(command.logical_root)
@@ -142,6 +163,7 @@ impl Pending {
             supervisor,
             environment,
             helper_digest: command.helper_digest,
+            machine: command.machine.map_or([0; 32], DeclaredFacts::machine),
         })
     }
 
@@ -169,9 +191,14 @@ impl Pending {
             return Err(io::ErrorKind::TimedOut.into());
         }
         self.supervisor.set_read_timeout(Some(left))?;
-        let (root, helper) = receive_root(&self.supervisor)?;
+        let (root, helper, machine) = receive_root(&self.supervisor)?;
         if helper != self.helper_digest {
             return Err(io::Error::other("the protected helper image changed"));
+        }
+        if machine != self.machine {
+            return Err(io::Error::other(
+                "the entered machine facts differ from the declaration",
+            ));
         }
         check(&root)?;
         let left = deadline.saturating_duration_since(Instant::now());
@@ -189,10 +216,10 @@ impl Pending {
     }
 }
 
-fn receive_root(controller: &UnixStream) -> io::Result<(OwnedFd, [u8; 32])> {
+fn receive_root(controller: &UnixStream) -> io::Result<(OwnedFd, [u8; 32], [u8; 32])> {
     let mut capacity = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut control = RecvAncillaryBuffer::new(&mut capacity);
-    let mut bytes = [0; 33];
+    let mut bytes = [0; 65];
     let message = recvmsg(
         controller,
         &mut [IoSliceMut::new(&mut bytes)],
@@ -216,5 +243,9 @@ fn receive_root(controller: &UnixStream) -> io::Result<(OwnedFd, [u8; 32])> {
     }
     let [root] = <[OwnedFd; 1]>::try_from(files)
         .map_err(|_| io::Error::other("expected one mounted root descriptor"))?;
-    Ok((root, bytes[1..].try_into().expect("32-byte digest")))
+    Ok((
+        root,
+        bytes[1..33].try_into().expect("32-byte helper digest"),
+        bytes[33..].try_into().expect("32-byte machine digest"),
+    ))
 }

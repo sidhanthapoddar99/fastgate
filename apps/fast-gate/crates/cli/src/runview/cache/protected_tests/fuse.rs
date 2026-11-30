@@ -1,6 +1,6 @@
 use super::*;
 use fast_gate_cache::{CommandRecipe, LaneSource};
-use fast_gate_process::sandbox::launch::{Command, Pending};
+use fast_gate_process::sandbox::launch::{Command, DeclaredFacts, Pending};
 use fast_gate_queue::{
     Lease,
     lanes::{BuildKey, LanePins, LanePool, LaneStatus, Mirror, Snapshot, Source, SourceGrant},
@@ -28,6 +28,7 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     let metadata = identity("fuse-metadata");
     let duplex = identity("fuse-duplex");
     let held = identity("fuse-stalled-ready");
+    let changed_machine = identity("fuse-changed-machine");
     let mut writer = reserve(&queue, &f, &first);
     let second_id = RunId::new(&second.run_id).unwrap();
     let lane = LanePool::new(f.project.clone(), NonZeroU16::new(1).unwrap())
@@ -58,7 +59,12 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
         path: ".".into(),
         kind: InputKind::WorkingDirectory,
     });
-    let environment = BTreeMap::from([("FAST_GATE_TEST_VALUE".into(), "bound".into())]);
+    let environment = BTreeMap::from([
+        ("FAST_GATE_TEST_VALUE".into(), "bound".into()),
+        ("LC_ALL".into(), "C".into()),
+        ("TZ".into(), "UTC0".into()),
+    ]);
+    let machine = DeclaredFacts::capture("fast-gate-fixture", &environment, None).unwrap();
     let mut context = context("input");
     context.environment = &environment;
     context.fast_gate_binary = Sha256::digest(fs::read(&helper).unwrap()).into();
@@ -69,16 +75,17 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
         &publication.claim(&pins, &registration).unwrap(),
         &first,
         &keyed_inputs,
-        &recipe(&context, &helper, &argv()),
+        &recipe(&context, &helper, &argv(), &machine),
         evaluated_at,
     );
     let duplex_id = RunId::new(&duplex.run_id).unwrap();
     let held_id = RunId::new(&held.run_id).unwrap();
     let meta_id = RunId::new(&metadata.run_id).unwrap();
+    let changed_id = RunId::new(&changed_machine.run_id).unwrap();
     pins.publish(
         &generation,
         &registration,
-        [second_id, duplex_id, held_id, meta_id],
+        [second_id, duplex_id, held_id, meta_id, changed_id],
     )
     .unwrap();
     let mut reader = reserve(&queue, &f, &second);
@@ -90,7 +97,7 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
         &publication.claim(&pins, &reader_id).unwrap(),
         &second,
         &keyed_inputs,
-        &recipe(&context, &helper, &argv()),
+        &recipe(&context, &helper, &argv(), &machine),
         evaluated_at + Duration::from_secs(60),
     );
     assert!(!f.home.path(fast_gate_home::Area::Store).exists());
@@ -117,6 +124,7 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
             &context,
             &helper,
             &["input".into(), "statx".into(), "mount-id".into()],
+            &machine,
         ),
     );
     drop(reader);
@@ -127,7 +135,7 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     deny_duplex(
         &mut reader,
         &publication.claim(&pins, &reader_id).unwrap(),
-        &recipe(&context, &helper, &argv()),
+        &recipe(&context, &helper, &argv(), &machine),
     );
     drop(reader);
     pins.reader_retired(&generation, &reader_id).unwrap();
@@ -137,7 +145,19 @@ fn a_real_registered_publication_runs_again_with_unbound_ambient_inputs() {
     deny_stalled_authorization(
         &mut reader,
         &publication.claim(&pins, &reader_id).unwrap(),
-        &recipe(&context, &helper, &argv()),
+        &recipe(&context, &helper, &argv(), &machine),
+    );
+    drop(reader);
+    pins.reader_retired(&generation, &reader_id).unwrap();
+    let mut reader = reserve(&queue, &f, &changed_machine);
+    let reader_id = reader.registration();
+    pins.start_reader(&generation, reader_id.clone()).unwrap();
+    let wrong_machine = DeclaredFacts::capture("fast-gate-fixture", &environment, Some(1)).unwrap();
+    assert_ne!(machine.digest(), wrong_machine.digest());
+    deny_wrong_machine(
+        &mut reader,
+        &publication.claim(&pins, &reader_id).unwrap(),
+        &recipe(&context, &helper, &argv(), &wrong_machine),
     );
     drop(reader);
     pins.reader_retired(&generation, &reader_id).unwrap();
@@ -184,12 +204,14 @@ fn recipe<'a>(
     context: &'a Context<'a>,
     helper: &'a Path,
     args: &'a [OsString],
+    machine: &'a DeclaredFacts,
 ) -> CommandRecipe<'a> {
     CommandRecipe {
         context,
         helper,
         program: Path::new("command"),
         args,
+        machine: Some(machine),
     }
 }
 
@@ -261,7 +283,10 @@ fn reject_wrong_target(
         unit: &wrong.target,
         ..*command.context
     };
-    let command = recipe(&context, command.helper, command.args);
+    let command = CommandRecipe {
+        context: &context,
+        ..*command
+    };
     let prepared = source
         .prepare_command(
             &wrong,
@@ -341,23 +366,43 @@ fn probe_mount_id(provider: &Path) -> Vec<u8> {
 
 fn deny_duplex(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) {
     let mut launch = pending_without_trace(grant, recipe);
-    let stdin = launch.take_stdin().unwrap();
     let (_other, duplex) = UnixStream::pair().unwrap();
+    let started = start_fixture(lease, &mut launch, Stdio::from(OwnedFd::from(duplex)));
+    let proof = grant.authorize_launch(launch, Instant::now() + Duration::from_secs(15));
+    let finished = started.wait().unwrap();
+    assert!(proof.is_err(), "a duplex descriptor must fail before READY");
+    assert!(matches!(finished.ended, Ended::Exited(status) if !status.success()));
+}
+
+fn deny_wrong_machine(lease: &mut Lease, grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) {
+    let mut launch = pending_without_trace(grant, recipe);
+    let started = start_fixture(lease, &mut launch, Stdio::null());
+    let proof = launch.authorize(Instant::now() + Duration::from_secs(10), |_| {
+        panic!("differing machine facts must stop authorization before the root check")
+    });
+    let why = proof.err().expect("the entered memory limit differs");
+    assert!(why.to_string().contains("entered machine facts"), "{why:?}");
+    assert!(matches!(started.wait().unwrap().ended, Ended::Exited(status) if !status.success()));
+}
+
+fn start_fixture(
+    lease: &mut Lease,
+    launch: &mut Pending,
+    stdout: Stdio,
+) -> Box<fast_gate_queue::Started> {
+    let stdin = launch.take_stdin().unwrap();
     let Launch::Started(started) = lease
         .launch(launch.argv(), |cmd| {
             cmd.env_clear()
                 .stdin(stdin)
-                .stdout(Stdio::from(OwnedFd::from(duplex)))
+                .stdout(stdout)
                 .stderr(Stdio::null());
         })
         .unwrap()
     else {
         panic!("the fixture never launched")
     };
-    let proof = grant.authorize_launch(launch, Instant::now() + Duration::from_secs(15));
-    let finished = started.wait().unwrap();
-    assert!(proof.is_err(), "a duplex descriptor must fail before READY");
-    assert!(matches!(finished.ended, Ended::Exited(status) if !status.success()));
+    started
 }
 
 fn pending_without_trace(grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) -> Pending {
@@ -372,6 +417,7 @@ fn pending_without_trace(grant: &SourceGrant<'_>, recipe: &CommandRecipe<'_>) ->
             program: &mount.logical_root().join(recipe.program),
             args: recipe.args,
             environment: recipe.context.environment,
+            machine: recipe.machine,
             trace_pipe: None,
         },
         &[],
@@ -385,18 +431,7 @@ fn deny_stalled_authorization(
     recipe: &CommandRecipe<'_>,
 ) {
     let mut launch = pending_without_trace(grant, recipe);
-    let stdin = launch.take_stdin().unwrap();
-    let Launch::Started(started) = lease
-        .launch(launch.argv(), |cmd| {
-            cmd.env_clear()
-                .stdin(stdin)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-        })
-        .unwrap()
-    else {
-        panic!("the fixture never launched")
-    };
+    let started = start_fixture(lease, &mut launch, Stdio::null());
     let (release, held) = std::sync::mpsc::sync_channel(1);
     let mut ready = false;
     let deadline = Instant::now() + Duration::from_secs(3);

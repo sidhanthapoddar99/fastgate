@@ -3,7 +3,7 @@
 use super::{LaneSource, unavailable};
 use crate::{Cache, Candidate, Context, Input, Lookup, Prepared, Unkeyable, key::feed};
 use fast_gate_observe::{MOUNTED_TRACE, Recorder, RunIdentity};
-use fast_gate_process::sandbox::launch::{Command, MOUNTED_HELPER, Pending};
+use fast_gate_process::sandbox::launch::{Command, DeclaredFacts, MOUNTED_HELPER, Pending};
 use fast_gate_queue::{Ended, Launch, Lease};
 use sha2::{Digest, Sha256};
 use std::{
@@ -19,6 +19,7 @@ pub struct CommandRecipe<'a> {
     pub helper: &'a Path,
     pub program: &'a Path,
     pub args: &'a [OsString],
+    pub machine: Option<&'a DeclaredFacts>,
 }
 
 impl CommandRecipe<'_> {
@@ -40,6 +41,9 @@ impl CommandRecipe<'_> {
         }
         let mut hash = Sha256::new();
         feed(&mut hash, b"result store domain", cache.domain());
+        if let Some(machine) = self.machine {
+            feed(&mut hash, b"declared machine inputs", &machine.digest());
+        }
         feed(
             &mut hash,
             b"program",
@@ -207,6 +211,7 @@ impl PreparedCommand<'_> {
                 program,
                 args: self.recipe.args,
                 environment: self.recipe.context.environment,
+                machine: self.recipe.machine,
                 trace_pipe: trace
                     .mount_from()
                     .map(|from| (from, Path::new(MOUNTED_TRACE))),

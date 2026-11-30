@@ -1,6 +1,6 @@
 //! The trusted child entered by the namespace launcher before it authorizes the payload.
 
-use super::environment;
+use super::{ambient, environment};
 use crate::sandbox::{self, AccessMode, Grant, SharedMemoryBaseline};
 use rustix::fs::{self, Dir, FileType, OFlags};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
@@ -27,6 +27,7 @@ pub(super) struct Setup {
     pub root: PathBuf,
     pub shm: SharedMemoryBaseline,
     pub shm_limit: NonZeroU64,
+    pub declare_machine: bool,
 }
 
 pub fn dispatch() -> Option<ExitCode> {
@@ -66,6 +67,11 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
     let null = File::open("/dev/null")?;
     let descriptors = Dir::new(File::open("/proc/self/fd")?)?;
     let digest = current_image()?;
+    let machine = if setup.declare_machine {
+        ambient::current_machine()?
+    } else {
+        [0; 32]
+    };
     sandbox::enforce(&[
         Grant {
             fd: root.as_fd(),
@@ -80,7 +86,7 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
             access: AccessMode::Null,
         },
     ])?;
-    report_root(&controller, &root, digest)?;
+    report_root(&controller, &root, digest, machine)?;
     let mut reply = [0];
     controller.read_exact(&mut reply)?;
     if reply != [EXECUTE] {
@@ -113,12 +119,18 @@ fn current_image() -> io::Result<[u8; 32]> {
     }
 }
 
-fn report_root(controller: &UnixStream, root: &File, helper: [u8; 32]) -> io::Result<()> {
+fn report_root(
+    controller: &UnixStream,
+    root: &File,
+    helper: [u8; 32],
+    machine: [u8; 32],
+) -> io::Result<()> {
     let mut bytes = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut message = SendAncillaryBuffer::new(&mut bytes);
     let fds = [root.as_fd()];
-    let mut ready = [READY; 33];
-    ready[1..].copy_from_slice(&helper);
+    let mut ready = [READY; 65];
+    ready[1..33].copy_from_slice(&helper);
+    ready[33..].copy_from_slice(&machine);
     if !message.push(SendAncillaryMessage::ScmRights(&fds))
         || sendmsg(
             controller,
