@@ -113,15 +113,22 @@ impl Fixture {
         let mut queue = Queue::new(store, limits);
         queue.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
         queue.scopes = false;
-        queue.launcher = Some(helper_argv());
+        queue.launcher = Some(helper_argv(self.dir.path()));
         queue
     }
 }
 
-fn helper_argv() -> Vec<OsString> {
-    [std::env::current_exe()
-        .expect("test executable")
-        .into_os_string()]
+fn helper_argv(runtime: &Path) -> Vec<OsString> {
+    let mut private_probe = OsString::from(fast_gate_queue::store::PRIVATE_QUEUE_ENV);
+    private_probe.push("=");
+    private_probe.push(runtime.as_os_str());
+    [
+        "/usr/bin/env".into(),
+        private_probe,
+        std::env::current_exe()
+            .expect("test executable")
+            .into_os_string(),
+    ]
     .into_iter()
     .chain(
         [

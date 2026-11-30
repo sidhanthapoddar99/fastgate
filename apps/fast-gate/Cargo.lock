@@ -476,6 +476,7 @@ dependencies = [
  "fast-gate-home",
  "fast-gate-observe",
  "fast-gate-process",
+ "fast-gate-queue",
  "fuser",
  "rustix",
  "serde",

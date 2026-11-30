@@ -26,7 +26,15 @@ pub fn queue(root: &Path) -> Queue {
     };
     let mut q = Queue::new(Store::at(&root.join("queue")).expect("store"), limits);
     q.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
-    q.launcher = Some(launcher());
+    let mut private_probe = OsString::from(fast_gate_queue::store::PRIVATE_QUEUE_ENV);
+    private_probe.push("=");
+    private_probe.push(root.as_os_str());
+    q.launcher = Some(
+        [OsString::from("/usr/bin/env"), private_probe]
+            .into_iter()
+            .chain(launcher())
+            .collect(),
+    );
     // A helper reads the test's own memory reading when the test wrote one, and runs without
     // systemd when the test asks.
     if root.join("meminfo").exists() {

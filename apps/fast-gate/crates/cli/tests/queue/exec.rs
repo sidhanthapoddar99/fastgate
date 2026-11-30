@@ -730,20 +730,23 @@ fn a_repository_with_no_config_is_a_project_too() {
 #[test]
 fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
     let s = sample();
-    let pinned = |args: &[&str]| {
-        std::process::Command::new("taskset")
+    let pinned = || {
+        let mut command = std::process::Command::new("taskset");
+        command
             .args(["-c", "0", env!("CARGO_BIN_EXE_fast-gate")])
-            .args(args)
             .current_dir(s.dir.path())
             .env("HOME", s.home.path())
             .env("FASTGATE_HOME", s.home.path().join("fastgate"))
             .env("XDG_RUNTIME_DIR", s.runtime())
-            .env("FASTGATE_PRIVATE_QUEUE", "1")
-            .env("FG_TEST_LIVE_MACHINE", "1")
-            .output()
-            .expect("taskset runs")
+            .env("FASTGATE_PRIVATE_QUEUE", "1");
+        command
     };
-    let out = pinned(&["queue", "--json"]);
+    // Only the display assertion compares against the live machine.
+    let out = pinned()
+        .env("FG_TEST_LIVE_MACHINE", "1")
+        .args(["queue", "--json"])
+        .output()
+        .expect("taskset runs");
     let doc = assert_json_exit(&out, 0);
     let host = std::fs::read_to_string("/proc/stat")
         .expect("stat")
@@ -754,7 +757,8 @@ fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
         doc["queue"]["machine"]["threads"], host,
         "every caller sees the same machine\n{doc}"
     );
-    let out = pinned(&[
+    let exec = |args: &[&str]| pinned().args(args).output().expect("taskset runs");
+    let out = exec(&[
         "queue",
         "exec",
         "--json",
@@ -771,7 +775,7 @@ fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
         doc["exec"]["threads"], 1,
         "the caller may run on one CPU\n{doc}"
     );
-    let out = pinned(&[
+    let out = exec(&[
         "queue",
         "exec",
         "--json",
