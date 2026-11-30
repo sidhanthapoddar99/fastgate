@@ -17,7 +17,8 @@ pub(super) fn read(path: &Path) -> io::Result<Option<CgroupMemory>> {
         return Ok(None);
     };
     let before = current(&dir)?;
-    let stats = field(&dir, "memory.stat")?;
+    let stats = field(&dir, "memory.stat")?
+        .ok_or_else(|| io::Error::other("missing memory.stat beside finite memory.max"))?;
     let after = current(&dir)?;
     let protection = protected(&dir, "memory.min")?.max(protected(&dir, "memory.low")?);
     if maximum(&dir)? != Some(max) || identity(&dir)? != identity(&open(path)?)? {
@@ -27,7 +28,7 @@ pub(super) fn read(path: &Path) -> io::Result<Option<CgroupMemory>> {
     }
 
     let raw = before.max(after);
-    let cache = stats.as_deref().and_then(clean_inactive).unwrap_or(0);
+    let cache = clean_inactive(&stats).unwrap_or(0);
     let credit = cache.min(raw.saturating_sub(protection));
     Ok(Some(CgroupMemory {
         max,

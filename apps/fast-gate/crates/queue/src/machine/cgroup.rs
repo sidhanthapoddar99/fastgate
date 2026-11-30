@@ -180,8 +180,14 @@ mod tests {
             "memory.current is missing"
         );
         let no_stat = group(&[("memory.max", "1000\n"), ("memory.current", "9\n")]);
-        let m = memory(no_stat.path()).expect("reads").expect("a limit");
-        assert_eq!(m.used, 9, "missing cache statistics earn no credit");
+        assert!(memory(no_stat.path()).is_err(), "memory.stat is missing");
+        let partial = group(&[
+            ("memory.max", "1000\n"),
+            ("memory.current", "9\n"),
+            ("memory.stat", "inactive_file 8\n"),
+        ]);
+        let m = memory(partial.path()).expect("reads").expect("a limit");
+        assert_eq!(m.used, 9, "partial cache statistics earn no credit");
     }
 
     #[test]
