@@ -357,6 +357,7 @@ fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
     let submitted = retire_unit::retire_object_with(
         &object,
         deadline,
+        &|| false,
         |address, deadline| {
             // Wrong-activation dispatch fails even though this activation can still be collected.
             assert!(

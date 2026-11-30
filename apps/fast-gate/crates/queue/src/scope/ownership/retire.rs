@@ -2,7 +2,7 @@
 
 use crate::bounded_io;
 use fast_gate_process::process::scope::{
-    RetirementError, RetirementStage, StopSubmitted, retire_invocation,
+    RetirementError, RetirementStage, StopSubmitted, retire_invocation_unless,
 };
 use rustix::fd::OwnedFd;
 use std::sync::Arc;
@@ -39,7 +39,7 @@ pub(super) fn pinned_unless(
         deadline,
         wait,
         stopped,
-        retire_invocation,
+        |invocation, cutoff| retire_invocation_unless(invocation, cutoff, &|| !wait || stopped()),
         unlinked,
     )
 }
