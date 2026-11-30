@@ -1,4 +1,5 @@
 use super::*;
+use std::cell::Cell;
 
 const START_CONFLICT: &str = concat!(
     "Call failed: Transaction for app-parent.slice/stop is destructive ",
@@ -70,7 +71,7 @@ fn a_child_start_conflict_does_not_retry_after_cancellation_or_cutoff() {
     let now = Instant::now();
     for (deadline, stopped) in [(now, false), (now + Duration::from_secs(5), true)] {
         let mut stops = 0;
-        let error = retry_stop(deadline, &|| stopped, || {
+        let error = retry_stop(deadline, &|| stopped, |_| {
             stops += 1;
             stop_outcome(failed(1, START_CONFLICT))
         })
@@ -82,6 +83,87 @@ fn a_child_start_conflict_does_not_retry_after_cancellation_or_cutoff() {
 }
 
 #[test]
+fn a_persistent_child_start_conflict_uses_a_short_retry_window() {
+    let began = Instant::now();
+    let deadline = began + Duration::from_secs(30);
+    let mut refused = 0;
+    let error = retry_stop(deadline, &|| false, |cutoff| {
+        if refused == 0 {
+            assert_eq!(cutoff, deadline);
+        } else {
+            assert!(cutoff < deadline - STOP_RETRY_WINDOW);
+        }
+        refused += 1;
+        stop_outcome(failed(1, START_CONFLICT))
+    })
+    .expect_err("the manager continued refusing Stop");
+    let elapsed = began.elapsed();
+    assert!(elapsed >= STOP_RETRY_WINDOW - STOP_RETRY - MIN_STOP_CALL);
+    assert!(elapsed < STOP_RETRY_WINDOW + Duration::from_secs(2));
+    assert!(refused > 1);
+    assert_eq!(error.stage, RetirementStage::StopChildStarting);
+    assert!(!error.stop_may_be_queued());
+    assert!(
+        error
+            .detail
+            .contains(&format!("after {refused} refused attempts")),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_tight_cutoff_keeps_the_last_refusal_before_starting_another_call() {
+    let deadline = Instant::now() + STOP_RETRY * 2;
+    let mut stops = 0;
+    let error = retry_stop(deadline, &|| false, |cutoff| {
+        assert_eq!(cutoff, deadline);
+        stops += 1;
+        stop_outcome(failed(1, START_CONFLICT))
+    })
+    .expect_err("the manager refused Stop");
+    assert_eq!(stops, 1);
+    assert_eq!(error.stage, RetirementStage::StopChildStarting);
+    assert!(error.detail.contains("after 1 refused attempts"), "{error}");
+}
+
+#[test]
+fn a_cancellation_seen_after_the_retry_pause_suppresses_the_stop() {
+    let checks = Cell::new(0);
+    let stopped = || {
+        let prior = checks.get();
+        checks.set(prior + 1);
+        prior > 0
+    };
+    let mut stops = 0;
+    let error = retry_stop(Instant::now() + Duration::from_secs(2), &stopped, |_| {
+        stops += 1;
+        stop_outcome(failed(1, START_CONFLICT))
+    })
+    .expect_err("the Stop remains refused");
+    assert_eq!(checks.get(), 2);
+    assert_eq!(stops, 1);
+    assert_eq!(error.stage, RetirementStage::StopChildStarting);
+}
+
+#[test]
+fn a_lost_reply_to_a_retry_can_still_have_queued_stop() {
+    let mut stops = 0;
+    let error = retry_stop(Instant::now() + Duration::from_secs(2), &|| false, |_| {
+        stops += 1;
+        if stops == 1 {
+            stop_outcome(failed(1, START_CONFLICT))
+        } else {
+            stop_outcome(Err(RunError::Unconfirmed(std::io::Error::other(
+                "lost Stop reply",
+            ))))
+        }
+    })
+    .expect_err("the second request may have gone through");
+    assert_eq!(stops, 2);
+    assert!(error.stop_may_be_queued(), "{error}");
+}
+
+#[test]
 fn only_a_confirmed_child_slice_start_conflict_is_retryable() {
     assert_eq!(
         stop_stage(failed(1, START_CONFLICT)),
@@ -89,6 +171,10 @@ fn only_a_confirmed_child_slice_start_conflict_is_retryable() {
     );
     for message in [
         START_CONFLICT.replace("app-parent-child.slice", "app-peer.slice"),
+        START_CONFLICT.replace("app-parent-child.slice", "app-parent.slice"),
+        START_CONFLICT.replace("app-parent-child.slice", "app-parent-child.scope"),
+        START_CONFLICT.replace("app-parent.slice/stop", "app-parent.scope/stop"),
+        START_CONFLICT.replace("app-parent-child.slice", "app-parentx-child.slice"),
         START_CONFLICT.replace("'start' job queued", "'restart' job queued"),
         format!("{START_CONFLICT}Lost the reply\n"),
     ] {
@@ -98,6 +184,10 @@ fn only_a_confirmed_child_slice_start_conflict_is_retryable() {
             "{message}"
         );
     }
+    assert_eq!(
+        stop_stage(failed(42, START_CONFLICT)),
+        RetirementStage::StopUnconfirmed
+    );
 }
 
 #[test]

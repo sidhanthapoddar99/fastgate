@@ -13,6 +13,8 @@ const ROOT: &str = "/org/freedesktop/systemd1";
 const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const UNIT: &str = "org.freedesktop.systemd1.Unit";
 const STOP_RETRY: Duration = Duration::from_millis(50);
+const STOP_RETRY_WINDOW: Duration = Duration::from_secs(2);
+const MIN_STOP_CALL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetirementStage {
@@ -210,7 +212,7 @@ pub(super) fn retire_object_with(
             ));
         }
     };
-    if let Err(mut error) = retry_stop(deadline, stopped, || stop(object, deadline)) {
+    if let Err(mut error) = retry_stop(deadline, stopped, |cutoff| stop(object, cutoff)) {
         if let Some(kill) = kill_error {
             error.detail = format!("{}. Earlier {kill}", error.detail);
         }
@@ -224,21 +226,32 @@ pub(super) fn retire_object_with(
 fn retry_stop(
     deadline: Instant,
     stopped: &dyn Fn() -> bool,
-    mut stop: impl FnMut() -> Result<(), RetirementError>,
+    mut stop: impl FnMut(Instant) -> Result<(), RetirementError>,
 ) -> Result<(), RetirementError> {
-    loop {
-        let result = stop();
-        if !matches!(&result, Err(e) if e.stage == RetirementStage::StopChildStarting)
-            || stopped()
-            || deadline.saturating_duration_since(Instant::now()) <= STOP_RETRY
-        {
-            return result;
-        }
+    let mut refusal = match stop(deadline) {
+        Err(error) if error.stage == RetirementStage::StopChildStarting => error,
+        result => return result,
+    };
+    // Signal and Drop paths share this cap even when they have no cancellation predicate.
+    let cutoff = deadline.min(Instant::now() + STOP_RETRY_WINDOW);
+    let mut refused = 1;
+    while cutoff.saturating_duration_since(Instant::now()) >= STOP_RETRY + MIN_STOP_CALL
+        && !stopped()
+    {
         std::thread::sleep(STOP_RETRY);
-        if Instant::now() >= deadline || stopped() {
-            return result;
+        if stopped() || cutoff.saturating_duration_since(Instant::now()) < MIN_STOP_CALL {
+            break;
+        }
+        match stop(cutoff) {
+            Err(error) if error.stage == RetirementStage::StopChildStarting => {
+                refusal = error;
+                refused += 1;
+            }
+            result => return result,
         }
     }
+    refusal.detail = format!("{} (after {refused} refused attempts)", refusal.detail);
+    Err(refusal)
 }
 
 fn request_kill(object: &str, deadline: Instant) -> KillAttempt {

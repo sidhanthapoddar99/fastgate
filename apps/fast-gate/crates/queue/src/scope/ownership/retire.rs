@@ -147,6 +147,9 @@ fn linked() -> RetirementError {
 }
 
 #[cfg(test)]
+mod wiring_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs::{self, File};
