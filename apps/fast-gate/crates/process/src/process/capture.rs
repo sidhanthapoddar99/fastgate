@@ -46,6 +46,7 @@ enum Placement<'a> {
 /// The enclosing lease authorizes each producer, including at the payload gate.
 pub type WorkCheck<'a> = &'a (
         dyn Fn(
+    owned::WorkPhase,
     Option<Instant>,
     &mut dyn FnMut() -> fast_gate_diag::Result<()>,
 ) -> fast_gate_diag::Result<()>
@@ -189,14 +190,14 @@ impl Session {
                 format!("could not start the launcher: {error}"),
             ))
         };
-        let authorize = |allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
+        let authorize = |phase, allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
             if let Some(check) = check {
-                check(Some(deadline), allow)
+                check(phase, Some(deadline), allow)
             } else {
                 allow()
             }
         };
-        authorize(&mut || Ok(()))
+        authorize(owned::WorkPhase::Preflight, &mut || Ok(()))
             .and_then(|()| {
                 owned::launch_in(
                     || {
@@ -207,7 +208,8 @@ impl Session {
                     },
                     Some(self.scratch.path()),
                     Some(deadline),
-                    |_, allow| authorize(allow),
+                    |_| Ok(()),
+                    |allow| authorize(owned::WorkPhase::Handoff, allow),
                     fault,
                 )
             })

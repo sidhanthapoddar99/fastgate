@@ -192,11 +192,12 @@ fn a_second_capture_can_lose_admission_after_preflight() {
             capture(&session, r#": > "$1""#, &[&first]).expect("first payload");
             let checks = Mutex::new(Vec::new());
             let check =
-                |deadline: Option<Instant>,
+                |phase: fast_gate_process::process::owned::WorkPhase,
+                 deadline: Option<Instant>,
                  allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
                     assert!(first.is_file() && !later.exists());
                     let mut seen = checks.lock().unwrap();
-                    seen.push(deadline.expect("one producer deadline"));
+                    seen.push((phase, deadline.expect("one producer deadline")));
                     if seen.len() == 1 {
                         allow()
                     } else {
@@ -221,7 +222,15 @@ fn a_second_capture_can_lose_admission_after_preflight() {
             );
             let seen = checks.into_inner().unwrap();
             assert_eq!(seen.len(), 2);
-            assert_eq!(seen[0], seen[1]);
+            assert_eq!(seen[0].1, seen[1].1);
+            assert_eq!(
+                seen[0].0,
+                fast_gate_process::process::owned::WorkPhase::Preflight
+            );
+            assert_eq!(
+                seen[1].0,
+                fast_gate_process::process::owned::WorkPhase::Handoff
+            );
             assert!(!later.exists(), "a refused producer reached its payload");
         },
     );

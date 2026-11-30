@@ -11,6 +11,7 @@ use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_lint::{Control, Mode, ReportBudget, run_jobs};
 use fast_gate_process::process::capture::Session;
+use fast_gate_process::process::owned::WorkPhase;
 use fast_gate_queue::launch::{Interrupt, StartWait};
 use fast_gate_queue::{
     Ask, Class, Ended, Finished, Launch, Lease, Priority, Queue, Request, RunId, Wait,
@@ -80,7 +81,10 @@ fn check(
         lease.register_scratch(path).map_err(|d| d.cause)
     })
     .map_err(|error| fault(format!("the lint supervisor could not start: {error:?}")))?;
-    let work_check = lease.work_check();
+    let check = lease.work_check();
+    let work_check = |phase, deadline, allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
+        check(phase == WorkPhase::Preflight, deadline, allow)
+    };
     let report_budget = ReportBudget::new(NATIVE_BYTES, NATIVE_FINDINGS);
     let threads = lease.threads() as usize;
     let ctx = fast_gate_lint::Ctx {

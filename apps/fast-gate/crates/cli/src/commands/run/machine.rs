@@ -63,10 +63,14 @@ struct ShareOf {
 
 impl Machine for Reserved {
     fn reserve(&self, need: &Need) -> fast_gate_diag::Result<Box<dyn Share>> {
+        use fast_gate_process::process::owned::WorkPhase;
+        let check = self.lease.work_check();
         Ok(Box::new(ShareOf {
             width: self.lease.threads().min(need.threads),
             slice: self.slice.clone(),
-            work_check: std::rc::Rc::new(self.lease.work_check()),
+            work_check: std::rc::Rc::new(move |phase, deadline, allow| {
+                check(phase == WorkPhase::Preflight, deadline, allow)
+            }),
         }))
     }
 }
