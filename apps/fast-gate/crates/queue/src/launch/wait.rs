@@ -780,6 +780,7 @@ mod tests {
             kills: 7,
             local_oom: 0,
             local_max: 0,
+            max: 0,
             cpu_usec: None,
         };
         Replaced {

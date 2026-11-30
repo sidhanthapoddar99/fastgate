@@ -34,7 +34,7 @@ from pathlib import Path
 
 path = Path("/sys/fs/cgroup" + Path("/proc/self/cgroup").read_text().split("::", 1)[1].strip())
 for group in (path, *path.parents):
-    if group.name.endswith(".slice") and "fastgate" in group.name:
+    if group.name.endswith(".slice"):
         limit = (group / "memory.max").read_text().strip()
         if limit != "max":
             with Path("grants").open("a") as receipt:
