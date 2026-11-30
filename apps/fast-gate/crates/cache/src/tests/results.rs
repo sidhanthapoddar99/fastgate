@@ -123,6 +123,46 @@ fn a_pass_is_shared_by_worktrees_and_its_key_can_be_reused_after_a_revert() {
 }
 
 #[test]
+fn equal_inputs_cannot_cross_a_project_or_home_boundary() {
+    let f = Fixture::new();
+    let root = f.slot("slot", "A");
+    let ctx = context();
+    let candidate = || stage(f.snap(&root, &ctx), f.snap(&root, &ctx)).unwrap();
+    let correct = f.cache();
+    let other_project = ProjectId::explicit("another-project").unwrap();
+    let other_cache = Cache::open(&f.home, &other_project).unwrap();
+    let another_home = Home::open(&Located {
+        path: f.folder.path().join("another-home"),
+        source: Source::Variable,
+    })
+    .unwrap();
+    let other_home_cache = Cache::open(&another_home, &f.project).unwrap();
+    for wrong in [&other_cache, &other_home_cache] {
+        assert!(wrong.publish(candidate().bind(&correct), later()).is_err());
+    }
+    correct
+        .publish(candidate().bind(&correct), later())
+        .unwrap();
+    let key = f.snap(&root, &ctx).key().clone();
+    let entry = |home: &Home, project: &ProjectId| {
+        let (dir, _) = home
+            .cache_dir(fast_gate_home::CacheShare::Results, project)
+            .unwrap();
+        dir.join(key.hex())
+    };
+    let original = entry(&f.home, &f.project);
+    fs::copy(&original, entry(&f.home, &other_project)).unwrap();
+    fs::copy(&original, entry(&another_home, &f.project)).unwrap();
+    assert!(matches!(correct.find(&key, later()), Lookup::Hit(_)));
+    for wrong in [&other_cache, &other_home_cache] {
+        assert_eq!(
+            wrong.find(&key, later()),
+            Lookup::Miss("the passing result has the wrong identity")
+        );
+    }
+}
+
+#[test]
 fn tool_environment_effective_config_lane_binary_and_mode_are_inputs() {
     let f = Fixture::new();
     let slot = f.slot("slot-a", "A");

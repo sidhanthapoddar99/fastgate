@@ -167,16 +167,15 @@ fn certify(
     recipe: &CommandRecipe<'_>,
 ) -> u64 {
     let source = LaneSource::from_grant(grant, CAP).expect("registered read-only source");
-    let keys = f.home.case_keys().expect("pass keys");
+    let cache = f.cache();
     let now = SystemTime::now() + Duration::from_secs(3);
     let prepare = || {
         source
-            .prepare_command(run, recipe, inputs, &keys, now)
+            .prepare_command(run, recipe, inputs, &cache, now)
             .expect("prepare key")
     };
-    let cache = f.cache();
     assert!(matches!(
-        prepare().lookup(&cache, now, true).unwrap(),
+        prepare().lookup(now, true).unwrap(),
         Lookup::Miss(_)
     ));
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -186,7 +185,7 @@ fn certify(
         .execute(&mut unrelated, &fifo, deadline)
         .unwrap_err();
     assert!(why.0.contains("another queue lease"), "{why:?}");
-    reject_wrong_target(&source, lease, run, recipe, inputs, &keys, &fifo);
+    reject_wrong_target(&source, lease, run, recipe, inputs, &cache, &fifo);
     let candidate = prepare()
         .execute(lease, &fifo, deadline)
         .expect("retired sealed command");
@@ -202,7 +201,7 @@ fn reject_wrong_target(
     run: &RunIdentity,
     command: &CommandRecipe<'_>,
     inputs: &BTreeSet<Input>,
-    keys: &fast_gate_home::CaseKeys,
+    cache: &Cache,
     fifo: &Path,
 ) {
     let wrong = RunIdentity {
@@ -219,7 +218,7 @@ fn reject_wrong_target(
             &wrong,
             &command,
             inputs,
-            keys,
+            cache,
             SystemTime::now() + Duration::from_secs(3),
         )
         .unwrap();
@@ -238,10 +237,16 @@ fn check_hit(
     command: &CommandRecipe<'_>,
 ) {
     let source = LaneSource::from_grant(grant, CAP).unwrap();
-    let keys = f.home.case_keys().unwrap();
+    let cache = f.cache();
     let now = SystemTime::now();
+    let foreign = Cache::open(&f.home, &ProjectId::explicit("another-project").unwrap()).unwrap();
+    let rejected = source
+        .prepare_command(run, command, inputs, &foreign, now)
+        .err()
+        .expect("a grant in the other project cannot use this store");
+    assert!(rejected.0.contains("another cache project"));
     let ready = source
-        .prepare_command(run, command, inputs, &keys, now)
+        .prepare_command(run, command, inputs, &cache, now)
         .unwrap();
     for args in [
         ["other".into(), "check-environment".into()],
@@ -249,12 +254,9 @@ fn check_hit(
     ] {
         let altered = recipe(command.context, command.helper, &args);
         let other = source
-            .prepare_command(run, &altered, inputs, &keys, now)
+            .prepare_command(run, &altered, inputs, &cache, now)
             .unwrap();
-        assert!(matches!(
-            other.lookup(&f.cache(), now, true).unwrap(),
-            Lookup::Miss(_)
-        ));
+        assert!(matches!(other.lookup(now, true).unwrap(), Lookup::Miss(_)));
     }
     let wrong_environment = BTreeMap::new();
     let altered = Context {
@@ -263,20 +265,16 @@ fn check_hit(
     };
     let altered = recipe(&altered, command.helper, command.args);
     let other = source
-        .prepare_command(run, &altered, inputs, &keys, now)
+        .prepare_command(run, &altered, inputs, &cache, now)
         .unwrap();
+    assert!(matches!(other.lookup(now, true).unwrap(), Lookup::Miss(_)));
     assert!(matches!(
-        other.lookup(&f.cache(), now, true).unwrap(),
-        Lookup::Miss(_)
-    ));
-    let cache = f.cache();
-    assert!(matches!(
-        ready.credit_hit(&cache, now, false).unwrap(),
+        ready.credit_hit(now, false).unwrap(),
         Lookup::Miss(_)
     ));
     for _ in 0..2 {
         assert!(matches!(
-            ready.credit_hit(&cache, now, true).unwrap(),
+            ready.credit_hit(now, true).unwrap(),
             Lookup::Hit(pass) if pass.run_id == owner.run_id
         ));
     }
@@ -316,11 +314,11 @@ fn deny_namespace_metadata(
         probe_mount_id(mount.provider())
     );
     let source = LaneSource::from_grant(grant, CAP).unwrap();
-    let keys = f.home.case_keys().unwrap();
+    let cache = f.cache();
     let now = SystemTime::now() + Duration::from_secs(3);
     let prepare = || {
         source
-            .prepare_command(run, recipe, paths, &keys, now)
+            .prepare_command(run, recipe, paths, &cache, now)
             .unwrap()
     };
     let why = prepare()
@@ -332,7 +330,7 @@ fn deny_namespace_metadata(
         .unwrap_err();
     assert!(why.0.contains("metadata from the entered view"), "{why:?}");
     assert!(matches!(
-        prepare().lookup(&f.cache(), now, true).unwrap(),
+        prepare().lookup(now, true).unwrap(),
         Lookup::Miss(_)
     ));
 }

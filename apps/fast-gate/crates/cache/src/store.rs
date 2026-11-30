@@ -1,8 +1,10 @@
-use crate::key::{Key, Snapshot};
+use crate::key::{Key, Snapshot, feed};
 use crate::{Observation, Unkeyable, evidence};
-use fast_gate_home::{CacheShare, Home, ProjectId, Store, atomic, regular};
+use fast_gate_home::{CacheShare, CaseKeys, Home, ProjectId, Store, atomic, regular};
 use fast_gate_observe::{Evidence, RunIdentity};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -13,6 +15,34 @@ pub struct Cache {
     directory: PathBuf,
     home: Home,
     project: ProjectId,
+    home_identity: HomeIdentity,
+    domain: [u8; 32],
+    keys: CaseKeys,
+}
+
+#[derive(Eq, PartialEq)]
+struct HomeIdentity(u64, u64);
+
+impl HomeIdentity {
+    fn get(home: &Home) -> Result<Self, Unkeyable> {
+        let stat = std::fs::symlink_metadata(home.root())
+            .ok()
+            .filter(|stat| stat.is_dir())
+            .ok_or_else(|| Unkeyable("the cache home could not be identified".into()))?;
+        Ok(Self(stat.dev(), stat.ino()))
+    }
+
+    fn domain(&self, project: &ProjectId, keys: &CaseKeys) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        feed(
+            &mut hash,
+            b"cache project domain",
+            project.as_str().as_bytes(),
+        );
+        feed(&mut hash, b"home device", &self.0.to_le_bytes());
+        feed(&mut hash, b"home inode", &self.1.to_le_bytes());
+        keys.for_result(&hash.finalize().into())
+    }
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -34,6 +64,7 @@ pub enum Lookup {
 #[serde(deny_unknown_fields)]
 struct Receipt {
     key: String,
+    domain: [u8; 32],
     pass: Pass,
 }
 
@@ -47,6 +78,7 @@ pub struct Candidate {
     key: Key,
     run_id: String,
     wall_ms: u64,
+    domain: Option<[u8; 32]>,
 }
 
 impl Candidate {
@@ -107,26 +139,62 @@ impl Candidate {
             key,
             run_id: run.run_id.clone(),
             wall_ms,
+            domain: None,
         })
     }
 
     pub fn wall_ms(&self) -> u64 {
         self.wall_ms
     }
+
+    pub(crate) fn bind(mut self, cache: &Cache) -> Self {
+        self.domain = Some(cache.domain);
+        self
+    }
 }
 
 impl Cache {
     pub fn open(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
+        let home_identity = HomeIdentity::get(home)?;
+        let keys = home
+            .case_keys()
+            .map_err(|_| Unkeyable("the cache home's key could not be opened".into()))?;
+        let domain = home_identity.domain(project, &keys);
         home.cache_dir(CacheShare::Results, project)
             .map(|(directory, _)| Self {
                 directory,
                 home: home.clone(),
                 project: project.clone(),
+                home_identity,
+                domain,
+                keys,
             })
             .map_err(|_| Unkeyable("the project results store could not be opened".into()))
     }
 
+    pub(crate) fn project(&self) -> &ProjectId {
+        &self.project
+    }
+
+    pub(crate) fn keys(&self) -> &CaseKeys {
+        &self.keys
+    }
+
+    pub(crate) fn domain(&self) -> &[u8; 32] {
+        &self.domain
+    }
+
+    fn recheck_home(&self) -> Result<(), Unkeyable> {
+        if HomeIdentity::get(&self.home)? != self.home_identity {
+            return Err(Unkeyable("the cache home changed".into()));
+        }
+        Ok(())
+    }
+
     pub fn find(&self, key: &Key, now: SystemTime) -> Lookup {
+        if self.recheck_home().is_err() {
+            return Lookup::Miss("the cache home changed");
+        }
         let key = key.hex();
         let bytes = match regular::read(&self.directory.join(&key), MAX_RECEIPT) {
             Ok(Some(bytes)) => bytes,
@@ -136,7 +204,10 @@ impl Cache {
         let Ok(receipt) = serde_json::from_slice::<Receipt>(&bytes) else {
             return Lookup::Miss("the passing result is malformed");
         };
-        if receipt.key != key || !valid_run_id(&receipt.pass.run_id) {
+        if receipt.key != key
+            || receipt.domain != self.domain
+            || !valid_run_id(&receipt.pass.run_id)
+        {
             return Lookup::Miss("the passing result has the wrong identity");
         }
         let Some(when) = UNIX_EPOCH.checked_add(Duration::from_secs(receipt.pass.passed_at_unix))
@@ -155,6 +226,12 @@ impl Cache {
 
     /// The supervisor publishes only after the recorded worker and its whole tree ended cleanly.
     pub fn publish(&self, candidate: Candidate, now: SystemTime) -> Result<Pass, Unkeyable> {
+        self.recheck_home()?;
+        if candidate.domain != Some(self.domain) && !(cfg!(test) && candidate.domain.is_none()) {
+            return Err(Unkeyable(
+                "the pass belongs to another project or cache home".into(),
+            ));
+        }
         let key = candidate.key.hex();
         let passed_at_unix = now
             .duration_since(UNIX_EPOCH)
@@ -165,7 +242,11 @@ impl Cache {
             passed_at_unix,
             wall_ms: Some(candidate.wall_ms),
         };
-        let receipt = Receipt { key, pass };
+        let receipt = Receipt {
+            key,
+            domain: self.domain,
+            pass,
+        };
         let bytes = serde_json::to_vec(&receipt)
             .map_err(|_| Unkeyable("the passing result could not be encoded".into()))?;
         let _ = atomic::write(&self.directory.join(&receipt.key), &bytes)
@@ -174,6 +255,7 @@ impl Cache {
     }
 
     pub(crate) fn record_hit(&self, run: &RunIdentity, pass: &Pass) -> Result<(), Unkeyable> {
+        self.recheck_home()?;
         let wall_ms = pass
             .wall_ms
             .ok_or_else(|| Unkeyable("the passing result has no measured wall time".into()))?;

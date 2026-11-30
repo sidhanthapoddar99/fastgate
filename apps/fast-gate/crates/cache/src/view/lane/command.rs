@@ -2,7 +2,6 @@
 
 use super::{LaneSource, unavailable};
 use crate::{Cache, Candidate, Context, Input, Lookup, Prepared, Unkeyable, key::feed};
-use fast_gate_home::CaseKeys;
 use fast_gate_observe::{MOUNTED_TRACE, Recorder, RunIdentity};
 use fast_gate_process::sandbox::launch::{Command, MOUNTED_HELPER, Pending};
 use fast_gate_queue::{Ended, Launch, Lease};
@@ -23,7 +22,7 @@ pub struct CommandRecipe<'a> {
 }
 
 impl CommandRecipe<'_> {
-    fn identity(&self) -> Result<[u8; 32], Unkeyable> {
+    fn identity(&self, cache: &Cache) -> Result<[u8; 32], Unkeyable> {
         if self.program.as_os_str().is_empty()
             || fast_gate_observe::forbidden(self.program)
             || self
@@ -40,6 +39,7 @@ impl CommandRecipe<'_> {
             ));
         }
         let mut hash = Sha256::new();
+        feed(&mut hash, b"result store domain", cache.domain());
         feed(
             &mut hash,
             b"program",
@@ -54,6 +54,7 @@ impl CommandRecipe<'_> {
 
 pub struct PreparedCommand<'a> {
     source: &'a LaneSource<'a>,
+    cache: &'a Cache,
     checked: Prepared<'a>,
     recipe: &'a CommandRecipe<'a>,
 }
@@ -64,14 +65,27 @@ impl LaneSource<'_> {
         run: &'a RunIdentity,
         recipe: &'a CommandRecipe<'a>,
         inputs: &'a BTreeSet<Input>,
-        keys: &'a CaseKeys,
+        cache: &'a Cache,
         now: SystemTime,
     ) -> Result<PreparedCommand<'a>, Unkeyable> {
-        let digest = recipe.identity()?;
-        let checked =
-            Prepared::prepare(self, run, recipe.context, inputs, keys, now, Some(digest))?;
+        if self.grant.generation().lane().project() != cache.project() {
+            return Err(Unkeyable(
+                "the source grant belongs to another cache project".into(),
+            ));
+        }
+        let digest = recipe.identity(cache)?;
+        let checked = Prepared::prepare(
+            self,
+            run,
+            recipe.context,
+            inputs,
+            cache.keys(),
+            now,
+            Some(digest),
+        )?;
         Ok(PreparedCommand {
             source: self,
+            cache,
             checked,
             recipe,
         })
@@ -79,17 +93,12 @@ impl LaneSource<'_> {
 }
 
 impl PreparedCommand<'_> {
-    pub fn lookup(&self, cache: &Cache, now: SystemTime, reuse: bool) -> Result<Lookup, Unkeyable> {
-        self.checked.lookup(cache, now, reuse)
+    pub fn lookup(&self, now: SystemTime, reuse: bool) -> Result<Lookup, Unkeyable> {
+        self.checked.lookup(self.cache, now, reuse)
     }
 
-    pub fn credit_hit(
-        &self,
-        cache: &Cache,
-        now: SystemTime,
-        reuse: bool,
-    ) -> Result<Lookup, Unkeyable> {
-        self.checked.credit_hit(cache, now, reuse)
+    pub fn credit_hit(&self, now: SystemTime, reuse: bool) -> Result<Lookup, Unkeyable> {
+        self.checked.credit_hit(self.cache, now, reuse)
     }
 
     /// A whole command without a report passes on a clean exit and a complete live trace.
@@ -110,6 +119,11 @@ impl PreparedCommand<'_> {
         if target != self.checked.run.target {
             return Err(Unkeyable(
                 "the prepared command names another queue target".into(),
+            ));
+        }
+        if lease.record().ticket.who.project != self.cache.project().as_str() {
+            return Err(Unkeyable(
+                "the queue lease belongs to another cache project".into(),
             ));
         }
         let program = self.source.logical.join(self.recipe.program);
@@ -155,6 +169,7 @@ impl PreparedCommand<'_> {
         }
         self.checked
             .stage(&recorder.finish(), finished.wall_ms, SystemTime::now())
+            .map(|candidate| candidate.bind(self.cache))
     }
 
     fn launch(
