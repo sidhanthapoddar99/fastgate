@@ -29,20 +29,12 @@ impl ScopePin {
     }
 
     pub fn require_retired(&self) -> io::Result<()> {
-        let Some(dir) = self.ownership.pin_if_present(&self.path)? else {
-            return Ok(());
-        };
-        let Some(events) = fast_gate_process::cgroup::retirement_file(&dir, "cgroup.events")?
-        else {
-            return Ok(());
-        };
-        match events
-            .lines()
-            .find_map(|line| line.strip_prefix("populated "))
-        {
-            Some("0") => Ok(()),
-            Some("1") => Err(Errno::BUSY.into()),
-            _ => Err(Errno::STALE.into()),
+        match crate::store::owned_presence(&self.path, &self.ownership) {
+            crate::store::Presence::Absent => Ok(()),
+            crate::store::Presence::Present | crate::store::Presence::Retiring => {
+                Err(Errno::BUSY.into())
+            }
+            crate::store::Presence::Unknown(reason) => Err(io::Error::other(reason)),
         }
     }
 }

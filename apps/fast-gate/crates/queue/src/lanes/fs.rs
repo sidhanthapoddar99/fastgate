@@ -44,23 +44,41 @@ pub(super) fn mtime(stat: &fs::Stat) -> Result<SystemTime> {
 pub struct RootIdentity {
     pub device: u64,
     pub inode: u64,
+    /// Kernel-unique mount ID from STATX_MNT_ID_UNIQUE.
     pub mount: u64,
     #[serde(default)]
     pub birth: Option<(i64, u32)>,
 }
 
+// linux/stat.h. The pinned rustix does not yet name this statx flag.
+const MNT_ID_UNIQUE: StatxFlags = StatxFlags::from_bits_retain(0x4000);
+
+pub(super) fn unique_mount(fd: impl AsFd) -> Result<u64> {
+    Ok(mount_stat(fd, MNT_ID_UNIQUE, StatxFlags::empty())?.stx_mnt_id)
+}
+
+/// Only for joining the kernel's mountinfo topology. Never used as an ownership identity.
+pub(super) fn mountinfo_id(fd: impl AsFd) -> Result<u64> {
+    Ok(mount_stat(fd, StatxFlags::MNT_ID, StatxFlags::empty())?.stx_mnt_id)
+}
+
+fn mount_stat(fd: impl AsFd, id: StatxFlags, extras: StatxFlags) -> Result<fs::Statx> {
+    let stat = fs::statx(
+        fd,
+        c"",
+        AtFlags::EMPTY_PATH | AtFlags::STATX_DONT_SYNC,
+        id | extras,
+    )?;
+    if stat.stx_mask & id.bits() == 0 {
+        return Err(Errno::OPNOTSUPP);
+    }
+    Ok(stat)
+}
+
 impl RootIdentity {
     pub(super) fn read(fd: impl AsFd) -> Result<Self> {
         let stat = fs::fstat(&fd)?;
-        let mount = fs::statx(
-            fd,
-            c"",
-            AtFlags::EMPTY_PATH,
-            StatxFlags::MNT_ID | StatxFlags::BTIME,
-        )?;
-        if mount.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
-            return Err(Errno::OPNOTSUPP);
-        }
+        let mount = mount_stat(fd, MNT_ID_UNIQUE, StatxFlags::BTIME)?;
         Ok(Self {
             device: stat.st_dev,
             inode: stat.st_ino,
@@ -68,6 +86,17 @@ impl RootIdentity {
             birth: (mount.stx_mask & StatxFlags::BTIME.bits() != 0)
                 .then_some((mount.stx_btime.tv_sec, mount.stx_btime.tv_nsec)),
         })
+    }
+
+    pub(super) fn durable(fd: impl AsFd) -> Result<Self> {
+        Self::read(fd)?.require_birth()
+    }
+
+    pub(super) fn require_birth(self) -> Result<Self> {
+        if self.birth.is_none() {
+            return Err(Errno::OPNOTSUPP);
+        }
+        Ok(self)
     }
 }
 
@@ -87,9 +116,10 @@ impl OwnedRoot {
             return Err(Errno::INVAL);
         }
         let parent = rustix::io::fcntl_dupfd_cloexec(parent, 0)?;
+        RootIdentity::durable(&parent)?;
         fs::mkdirat(&parent, name, Mode::RWXU)?;
         let fd = directory(&parent, path)?;
-        let identity = RootIdentity::read(&fd)?;
+        let identity = RootIdentity::durable(&fd)?;
         Ok(Self {
             parent,
             name: name.to_owned(),
@@ -100,7 +130,7 @@ impl OwnedRoot {
 
     pub fn verify_name(&self) -> Result<()> {
         let current = directory(&self.parent, Path::new(&self.name))?;
-        if RootIdentity::read(current)? != self.identity {
+        if RootIdentity::durable(current)? != self.identity {
             return Err(Errno::STALE);
         }
         Ok(())

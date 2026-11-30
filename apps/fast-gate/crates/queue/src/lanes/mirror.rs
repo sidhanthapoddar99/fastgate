@@ -138,4 +138,4 @@ fn pin_error(error: super::PinError) -> Errno {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

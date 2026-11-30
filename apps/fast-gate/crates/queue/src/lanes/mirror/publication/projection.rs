@@ -1,3 +1,6 @@
+use crate::lanes::fs::{mountinfo_id, unique_mount};
+use rustix::fd::AsFd;
+use rustix::fs::{self, Mode, OFlags, ResolveFlags};
 use rustix::io::Errno;
 use std::fs::File;
 use std::io::{self, Read};
@@ -5,8 +8,8 @@ use std::path::Path;
 
 const MAX_MOUNTINFO_BYTES: u64 = 1024 * 1024;
 
-pub(super) fn without_submounts(mount: u64) -> io::Result<()> {
-    check(&mountinfo()?, mount)
+pub(super) fn without_submounts(root: impl AsFd) -> io::Result<()> {
+    check(&mountinfo()?, mountinfo_id(root)?)
 }
 
 fn mountinfo() -> io::Result<Vec<u8>> {
@@ -21,13 +24,35 @@ fn mountinfo() -> io::Result<Vec<u8>> {
 
 /// Find the mount named by the broker before helper startup. A different mount at that name,
 /// stacked mounts or a changed backing mount all leave the ownership claim outstanding.
-pub(super) fn publication_mount(path: &Path, parent: u64, label: &str) -> io::Result<Option<u64>> {
-    publication_in(
+pub(super) fn publication_mount(
+    path: &Path,
+    parent: impl AsFd,
+    label: &str,
+) -> io::Result<Option<u64>> {
+    let name = path.file_name().ok_or(Errno::INVAL)?;
+    let topology = publication_in(
         &mountinfo()?,
         path.as_os_str().as_encoded_bytes(),
-        parent,
+        mountinfo_id(&parent)?,
         label.as_bytes(),
-    )
+    )?;
+    let current = match fs::openat2(
+        &parent,
+        name,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    ) {
+        Ok(fd) => fd,
+        Err(Errno::NOENT) if topology.is_none() => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mount = unique_mount(&current)?;
+    match topology {
+        None if mount == unique_mount(parent)? => Ok(None),
+        Some(id) if id == mountinfo_id(&current)? => Ok(Some(mount)),
+        _ => Err(Errno::STALE.into()),
+    }
 }
 
 fn publication_in(bytes: &[u8], path: &[u8], parent: u64, label: &[u8]) -> io::Result<Option<u64>> {

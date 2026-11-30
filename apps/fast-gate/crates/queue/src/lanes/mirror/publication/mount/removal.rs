@@ -52,9 +52,7 @@ impl Removal {
         let Some(active) = observe(location)? else {
             return Ok(());
         };
-        if expected.is_some_and(|mount| mount != active) {
-            return Err(Errno::STALE.into());
-        }
+        super::verify_detach_identity(expected, active)?;
         *self = Self::Inspect(Some(active));
         let detached = detach(&location.path);
         match observe(location)? {

@@ -24,6 +24,27 @@ fn retirement_reconciles_a_detached_mount_and_retries_a_transient_observation() 
     let tree = mirror
         .freeze_source(&generation, NonZeroU64::new(32).unwrap())
         .unwrap();
+    let plan = MountIntent::plan(temp.path()).unwrap();
+    let mut first = Mount::publish(ReadOnlySource::new(tree.clone()), &plan).unwrap();
+    let mut retired = plan.claim().unwrap();
+    retired.provider = Some(first.identity().mount);
+    first.retire().unwrap();
+    drop(first);
+
+    let mut replacement = Mount::publish(ReadOnlySource::new(tree.clone()), &plan).unwrap();
+    assert_ne!(retired.provider, Some(replacement.identity().mount));
+    assert_eq!(
+        recover_mount(&retired, plan.label())
+            .unwrap_err()
+            .raw_os_error(),
+        Some(Errno::STALE.raw_os_error())
+    );
+    assert_eq!(
+        std::fs::read(plan.path().join("input")).unwrap(),
+        b"fixture"
+    );
+    replacement.retire().unwrap();
+
     for detached in [true, false] {
         let plan = MountIntent::plan(temp.path()).unwrap();
         let mut mount = Mount::publish(ReadOnlySource::new(tree.clone()), &plan).unwrap();

@@ -43,6 +43,7 @@ impl RetiredCargo {
             generation: generation.clone(),
             owner: owner.clone(),
             source,
+            read_scope: CargoReadScope::Verified,
             route: invocation.route.clone(),
             roots: invocation
                 .route
@@ -53,12 +54,29 @@ impl RetiredCargo {
     }
 }
 
+enum CargoReadScope {
+    Unconfined,
+    #[cfg(test)]
+    Verified,
+}
+
+impl CargoReadScope {
+    fn certifies_sources(&self) -> bool {
+        match self {
+            Self::Unconfined => false,
+            #[cfg(test)]
+            Self::Verified => true,
+        }
+    }
+}
+
 pub(super) struct CargoExecution {
     pub generation: Generation,
     pub owner: Registration,
     pub source: [u8; 32],
     pub route: OutputRoute,
     pub roots: [RootIdentity; 2],
+    read_scope: CargoReadScope,
 }
 
 impl ManagedCargo {
@@ -86,19 +104,17 @@ impl ManagedCargo {
             .map_err(|error| issue(error.into()))?;
         let opened = self.route.open().map_err(|error| issue(error.into()))?;
         let roots = [opened[0].1, opened[1].1];
-        if let Some(warm) = pins
+        // A pinned cwd cannot constrain reads by Cargo, rustc or build scripts. This
+        // launcher may build fresh outputs, but only a confined launcher can reuse them.
+        if pins
             .cargo_reuse(generation)
             .map_err(|_| issue(Errno::STALE.into()))?
+            .is_some()
         {
-            if warm.manifest != source.manifest_digest() {
-                return Err(issue(Errno::STALE.into()));
-            }
-            warm.verify_route(&self.route, roots)
-                .map_err(|error| issue(error.into()))?;
-        } else {
-            for (fd, _) in &opened {
-                require_empty(fd).map_err(|error| issue(error.into()))?;
-            }
+            return Err(issue(Errno::OPNOTSUPP.into()));
+        }
+        for (fd, _) in &opened {
+            require_empty(fd).map_err(|error| issue(error.into()))?;
         }
         self.argv[0] = tool.exec_path().into_os_string();
         let launch = pins.launch_pinned(generation, lease, &self.argv, |command| {
@@ -113,16 +129,27 @@ impl ManagedCargo {
         };
         Ok(Some(StartedCargo {
             started,
-            execution: CargoExecution {
-                generation: generation.clone(),
-                owner,
-                source: source.manifest_digest(),
-                route: self.route,
-                roots,
-            },
+            execution: self.unconfined_execution(generation, owner, source, roots),
             _source: source,
             _tool: tool,
         }))
+    }
+
+    fn unconfined_execution(
+        self,
+        generation: &Generation,
+        owner: Registration,
+        source: &SourceGrant<'_>,
+        roots: [RootIdentity; 2],
+    ) -> CargoExecution {
+        CargoExecution {
+            generation: generation.clone(),
+            owner,
+            source: source.manifest_digest(),
+            route: self.route,
+            roots,
+            read_scope: CargoReadScope::Unconfined,
+        }
     }
 
     pub(in crate::lanes) fn verify_source_paths(
@@ -185,10 +212,7 @@ impl ManagedCargo {
 impl StartedCargo<'_> {
     pub fn wait(self) -> Result<(Finished, Option<RetiredCargo>)> {
         let finished = self.started.wait()?;
-        let receipt = (matches!(&finished.ended, Ended::Exited(exit) if exit.success())
-            && finished.left == 0
-            && self.execution.verify_roots())
-        .then_some(RetiredCargo(self.execution));
+        let receipt = self.execution.certify(&finished);
         Ok((finished, receipt))
     }
 }
@@ -203,6 +227,14 @@ fn require_empty(fd: &rustix::fd::OwnedFd) -> rustix::io::Result<()> {
 }
 
 impl CargoExecution {
+    fn certify(self, finished: &Finished) -> Option<RetiredCargo> {
+        (self.read_scope.certifies_sources()
+            && matches!(&finished.ended, Ended::Exited(exit) if exit.success())
+            && finished.left == 0
+            && self.verify_roots())
+        .then_some(RetiredCargo(self))
+    }
+
     fn verify_roots(&self) -> bool {
         self.route
             .open()
@@ -211,16 +243,4 @@ impl CargoExecution {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unanchored_output_backing_must_be_empty() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path();
-        let fd = fs::open(path, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty()).unwrap();
-        assert!(require_empty(&fd).is_ok());
-        std::fs::write(path.join("old-output"), b"B").unwrap();
-        assert_eq!(require_empty(&fd), Err(Errno::EXIST));
-    }
-}
+mod tests;

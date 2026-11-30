@@ -33,7 +33,7 @@ impl MountIntent {
         let id = crate::lanes::journal::fresh_nonce()?;
         Ok(Self {
             path: parent.join(format!(".source-{id}")),
-            parent: RootIdentity::read(open_mount(parent)?)?,
+            parent: RootIdentity::durable(open_mount(parent)?)?,
             label: format!("fast-gate-source-{id}"),
             nonce: id,
         })
@@ -80,13 +80,9 @@ impl MountIntent {
             .zip(self.path.file_name())
             .ok_or(Errno::INVAL)?;
         let parent = open_mount(parent)?;
-        if RootIdentity::read(&parent)? != self.parent
-            || super::super::projection::publication_mount(
-                &self.path,
-                self.parent.mount,
-                &self.label,
-            )?
-            .is_some()
+        if RootIdentity::durable(&parent)? != self.parent
+            || super::super::projection::publication_mount(&self.path, &parent, &self.label)?
+                .is_some()
         {
             return Err(Errno::STALE.into());
         }
@@ -152,9 +148,9 @@ impl Startup {
     ) -> io::Result<(OwnedFd, RootIdentity)> {
         self.location.base.verify_name()?;
         let device = helper::mount(&self.location.path, &self.location.label)?;
-        cut(Cut::HelperReturned)?;
         let observed = self.location.observe()?.ok_or(Errno::STALE)?;
         self.removal = Removal::Inspect(Some(observed));
+        cut(Cut::HelperReturned)?;
         let connection = rustix::io::fcntl_dupfd_cloexec(&device, 0)?;
         let session =
             Session::from_fd(source, device, SessionACL::Owner, Config::default())?.spawn()?;
@@ -284,12 +280,8 @@ mod tests {
                 recoverable.recover().unwrap();
             }
             assert_eq!(
-                super::super::projection::publication_mount(
-                    intent.path(),
-                    intent.parent_identity().mount,
-                    intent.label()
-                )
-                .unwrap(),
+                super::super::projection::publication_mount(intent.path(), &parent, intent.label())
+                    .unwrap(),
                 None
             );
             assert!(!intent.path().exists());

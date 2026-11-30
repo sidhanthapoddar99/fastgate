@@ -154,19 +154,33 @@ fn bind_lane_scope(
 ) -> std::io::Result<()> {
     let slice =
         slice.ok_or_else(|| std::io::Error::other("lane launch requires an owned slice"))?;
-    let path = slice.dir();
-    while Instant::now() < deadline {
-        if let Ok(owned) = slice.bind_ownership(owned) {
-            let dir = owned.pin(&path).map_err(std::io::Error::other)?;
-            let events = fast_gate_process::cgroup::retirement_file(&dir, "cgroup.events")?;
-            if events.is_some_and(|text| text.lines().any(|line| line == "populated 1")) {
-                return gate(slice, &owned);
+    crate::bounded_io::within(Some(deadline), || {
+        let path = slice.dir();
+        while Instant::now() < deadline {
+            if let Ok(owned) = slice.bind_ownership(owned)
+                && bound_lane_scope(&path, &owned)?
+            {
+                gate(slice, &owned)?;
+                if Instant::now() >= deadline {
+                    return Err(rustix::io::Errno::TIMEDOUT.into());
+                }
+                return Ok(());
             }
+            // The manager places the launcher before it waits at the ack gate.
+            let pause = deadline.saturating_duration_since(Instant::now());
+            std::thread::sleep(pause.min(Duration::from_millis(5)));
         }
-        // The manager starts the launcher in the slice before it waits at the ack gate.
-        std::thread::sleep(Duration::from_millis(5));
+        Err(rustix::io::Errno::TIMEDOUT.into())
+    })
+}
+
+fn bound_lane_scope(path: &std::path::Path, owned: &SliceOwnership) -> std::io::Result<bool> {
+    use crate::store::Presence;
+    match crate::store::owned_presence(path, owned) {
+        Presence::Present => Ok(true),
+        Presence::Retiring | Presence::Absent => Ok(false),
+        Presence::Unknown(reason) => Err(std::io::Error::other(reason)),
     }
-    Err(std::io::Error::from(rustix::io::Errno::TIMEDOUT))
 }
 
 impl Lease {

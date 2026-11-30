@@ -116,7 +116,7 @@ impl Mountpoint {
         let (parent, name) = (intent.path().parent(), intent.path().file_name());
         let (parent, name) = parent.zip(name).ok_or(Errno::INVAL)?;
         let parent_fd = open_mount(parent)?;
-        if RootIdentity::read(&parent_fd)? != intent.parent_identity() {
+        if RootIdentity::durable(&parent_fd)? != intent.parent_identity() {
             return Err(Errno::STALE.into());
         }
         let base = OwnedRoot::create(parent_fd, name)?;
@@ -128,7 +128,7 @@ impl Mountpoint {
     }
 
     fn observe(&self) -> io::Result<Option<u64>> {
-        projection::publication_mount(&self.path, self.base.identity.mount, &self.label)
+        projection::publication_mount(&self.path, &self.base.parent, &self.label)
     }
 
     fn open_bound(&self) -> io::Result<OwnedFd> {
@@ -172,21 +172,25 @@ pub(in crate::lanes) fn recover_mount(
     label: &str,
 ) -> io::Result<()> {
     let path = intent.parent.join(&intent.name);
-    let observed = projection::publication_mount(&path, intent.parent_identity.mount, label)?;
+    let parent = intent.open_parent()?;
+    let observed = projection::publication_mount(&path, &parent, label)?;
     let Some(active) = observed else {
         return Ok(());
     };
-    if intent
-        .provider
-        .is_none_or(|provider| provider.mount != active)
-    {
-        return Err(Errno::STALE.into());
-    }
+    verify_detach_identity(intent.provider, active)?;
     let result = helper::unmount(&path);
-    if projection::publication_mount(&path, intent.parent_identity.mount, label)?.is_some() {
+    if projection::publication_mount(&path, &parent, label)?.is_some() {
         return Err(result.err().unwrap_or_else(|| Errno::BUSY.into()));
     }
     Ok(())
+}
+
+fn verify_detach_identity(expected: Option<u64>, active: u64) -> io::Result<()> {
+    if expected == Some(active) {
+        Ok(())
+    } else {
+        Err(Errno::STALE.into())
+    }
 }
 
 pub(super) fn read_only_identity(fd: impl AsFd) -> io::Result<RootIdentity> {
