@@ -666,23 +666,269 @@ touch reader-b.ok
         );
     }
     std::fs::write(root.join("exceed-scratch"), []).unwrap();
+    assert_learned_scratch_stop(&sample);
+    for marker in [
+        "prepare.live",
+        "independent.live",
+        "reader-a.ok",
+        "reader-b.ok",
+    ] {
+        let _ = std::fs::remove_file(root.join(marker));
+    }
+    let (doc, out) = sample.json(&["run", "bundle"]);
+    assert_eq!(common::code(&out), 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+    assert!(root.join("reader-a.ok").exists(), "{doc}");
+}
+
+fn assert_learned_scratch_stop(sample: &common::Sample) {
     let (doc, out) = sample.json(&["run", "bundle"]);
     assert_eq!(common::code(&out), 3, "{doc}");
     assert_eq!(doc["cases"]["failed"], 0, "{doc}");
-    let diagnostic = doc["diagnostics"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|diagnostic| {
-            diagnostic["cause"]
-                .as_str()
-                .is_some_and(|cause| cause.contains("runner scratch memory cap exceeded"))
-        });
-    assert!(diagnostic.is_some(), "{doc}");
+    assert!(
+        doc["diagnostics"]
+            .to_string()
+            .contains("runner scratch memory cap exceeded"),
+        "{doc}"
+    );
     assert_eq!(
-        std::fs::read_dir(root.join(".fastgate-outputs"))
+        std::fs::read_dir(sample.dir.path().join(".fastgate-outputs"))
             .unwrap()
             .count(),
         0
     );
+}
+
+#[test]
+fn declared_checkout_prepare_writes_keep_the_producer_and_reader_serial() {
+    let sample = common::Sample::new();
+    let root = sample.dir.path();
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        r#"
+[target.bundle]
+runner = "parts"
+parts = ["reader"]
+prepare-output = { root = "studio", bytes = 4194304 }
+
+[step.prepare]
+outputs = ["shared/value"]
+command = ["sh", "-ec", '''
+mkdir -p shared "$FASTGATE_RUN_DIR/studio"
+printf '%s' "$FIXTURE_SIDE" > shared/value
+printf '%s' "$FIXTURE_SIDE" > "$FASTGATE_RUN_DIR/studio/value"
+touch "$FIXTURE_SIDE.wrote"
+''']
+
+[target.reader]
+runner = "command"
+selection = "opt-in"
+needs = ["prepare"]
+timeout = "15s"
+command = ["sh", "-ec", '''
+touch "$FIXTURE_SIDE.reading"
+if test "$FIXTURE_SIDE" = first; then
+    until test -f release; do sleep .02; done
+fi
+test "$(cat shared/value)" = "$FIXTURE_SIDE"
+''']
+"#,
+    )
+    .unwrap();
+    let start = |side| {
+        sample
+            .command()
+            .args(["run", "bundle", "--json"])
+            .env("FIXTURE_SIDE", side)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let first = start("first");
+    wait_until(|| root.join("first.reading").exists());
+    let held = std::fs::File::open(
+        common::scratch_runtime(sample.home.path()).join("fastgate/scratch/.shared-outputs.lock"),
+    );
+    let locked = held
+        .as_ref()
+        .is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+    drop(held);
+    let second = start("second");
+    // Release the first reader regardless of the assertion so the fixture drains.
+    std::thread::sleep(Duration::from_millis(750));
+    let replaced = root.join("second.wrote").exists();
+    std::fs::write(root.join("release"), []).unwrap();
+    assert!(locked, "the serial reader must hold the shared output lock");
+    assert!(
+        !replaced,
+        "a second prepare replaced a live reader's output"
+    );
+    assert_serial_prepare_outcome(first.wait_with_output().unwrap());
+    let out = second.wait_with_output().unwrap();
+    if common::stdout(&out).contains("shared step outputs could not be locked") {
+        assert_eq!(common::code(&out), 3);
+        assert_serial_prepare_outcome(start("second").wait_with_output().unwrap());
+    } else {
+        assert_serial_prepare_outcome(out);
+    }
+    assert!(root.join("second.wrote").exists());
+}
+
+fn assert_serial_prepare_outcome(out: std::process::Output) {
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(common::code(&out), 0, "{doc}");
+    let diagnostics = doc["diagnostics"].to_string();
+    assert!(
+        diagnostics.contains("outside the generation") && diagnostics.contains("shared/value"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn a_parts_parents_external_declaration_keeps_both_routes_serial() {
+    let sample = common::Sample::new();
+    std::fs::create_dir(sample.dir.path().join("outside")).unwrap();
+    for prepare in [
+        "",
+        r#"prepare-output = { root = "studio", bytes = 4194304 }"#,
+    ] {
+        let source = format!(
+            r#"
+[external.shared]
+root = "outside"
+targets = ["bundle"]
+
+[target.bundle]
+runner = "parts"
+parts = ["reader"]
+{prepare}
+
+[step.prepare]
+command = ["true"]
+
+[target.reader]
+runner = "command"
+selection = "opt-in"
+needs = ["prepare"]
+command = ["true"]
+"#
+        );
+        std::fs::write(sample.dir.path().join("fast-gate.toml"), source).unwrap();
+        let (doc, out) = sample.json(&["run", "bundle"]);
+        assert_eq!(common::code(&out), 0, "{doc}");
+        assert!(
+            doc["diagnostics"]
+                .to_string()
+                .contains("shared external resources"),
+            "{doc}"
+        );
+    }
+}
+
+#[test]
+fn a_prepare_refuses_a_private_inode_under_an_ordinary_output_name() {
+    let mut sample = common::Sample::new();
+    sample.dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    common::git(sample.dir.path(), &["init", "-q", "-b", "main"]);
+    let root = sample.dir.path();
+    std::fs::write(root.join("private-fixture"), "harmless private fixture").unwrap();
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        r#"
+[target.bundle]
+runner = "parts"
+parts = ["reader"]
+prepare-output = { root = "studio", bytes = 4194304 }
+
+[step.prepare]
+command = ["sh", "-ec", '''
+mkdir "$FASTGATE_RUN_DIR/studio"
+if test -f move-old; then
+    mv private-fixture "$FASTGATE_RUN_DIR/studio/generated"
+else
+    ln private-fixture "$FASTGATE_RUN_DIR/studio/generated"
+fi
+''']
+
+[target.reader]
+runner = "command"
+selection = "opt-in"
+needs = ["prepare"]
+command = ["touch", "read"]
+"#,
+    )
+    .unwrap();
+    for (marker, reason) in [(false, "exactly one link"), (true, "predates the producer")] {
+        if marker {
+            std::fs::write(root.join("move-old"), []).unwrap();
+        }
+        let (doc, out) = sample.json(&["run", "bundle"]);
+        assert_eq!(common::code(&out), 3, "{doc}");
+        let diagnostics = doc["diagnostics"].to_string();
+        assert!(
+            diagnostics.contains("studio/generated") && diagnostics.contains(reason),
+            "{doc}"
+        );
+        assert!(!root.join("read").exists(), "{doc}");
+    }
+}
+
+#[test]
+#[ignore = "requires a locally approved unprivileged FUSE mount"]
+fn a_filtered_prepare_cannot_fund_a_larger_full_prepare() {
+    let mut sample = common::Sample::new();
+    sample.dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    common::git(sample.dir.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(sample.dir.path().join("fast-gate.toml"), r#"
+[target.bundle]
+runner = "parts"
+parts = ["small", "large"]
+prepare-output = { root = "studio", bytes = 16777216 }
+
+[step.small]
+command = ["sh", "-ec", 'mkdir -p "$FASTGATE_RUN_DIR/studio"; printf x > "$FASTGATE_RUN_DIR/studio/small"']
+
+[step.large]
+command = ["sh", "-ec", '''
+mkdir -p "$FASTGATE_RUN_DIR/studio"
+count=2
+if test -f grow; then count=4; fi
+dd if=/dev/zero of="$FASTGATE_RUN_DIR/studio/large" bs=1M count="$count" status=none
+''']
+
+[target.small]
+runner = "command"
+selection = "opt-in"
+needs = ["small"]
+command = ["sh", "-ec", 'test -f "$FASTGATE_RUN_DIR/studio/small"']
+
+[target.large]
+runner = "command"
+selection = "opt-in"
+needs = ["large"]
+command = ["sh", "-ec", '''
+bytes=2097152
+if test -f grow; then bytes=4194304; fi
+test "$(wc -c < "$FASTGATE_RUN_DIR/studio/large")" = "$bytes"
+''']
+"#).unwrap();
+    for (args, cases) in [
+        (&["run", "bundle", "--case", "small::small"][..], 1),
+        (&["run", "bundle", "--case", "large::large"][..], 1),
+        (&["run", "bundle"][..], 2),
+    ] {
+        let (doc, out) = sample.json(args);
+        assert_eq!(common::code(&out), 0, "{doc}");
+        assert_eq!(doc["cases"]["passed"], cases, "{doc}");
+    }
+    std::fs::write(sample.dir.path().join("grow"), []).unwrap();
+    let (stopped, out) = sample.json(&["run", "bundle"]);
+    assert_eq!(common::code(&out), 3, "{stopped}");
+    assert!(
+        stopped["diagnostics"].to_string().contains("funded limit"),
+        "{stopped}"
+    );
+    let (retried, out) = sample.json(&["run", "bundle"]);
+    assert_eq!(common::code(&out), 0, "{retried}");
+    assert_eq!(retried["cases"]["passed"], 2, "{retried}");
 }

@@ -34,10 +34,105 @@ pub struct Measured {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Peaks {
     format: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    output: Option<(u64, u64)>,
     /// Each run as it was written, so a field this version does not know is kept.
     runs: Vec<Sample>,
     #[serde(flatten)]
     rest: Map<String, Value>,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+/// Observation awaiting verification of the worker's complete result.
+pub struct MeasuredRun(Sample);
+
+impl MeasuredRun {
+    pub fn exited(finished: &Finished) -> Option<Self> {
+        let Ended::Exited(status) = finished.ended else {
+            return None;
+        };
+        if !status.success() || finished.left != 0 {
+            return None;
+        }
+        Some(Self(Sample {
+            measured: finished.measured?,
+            temp_peaks: finished.temp.map(|usage| TempLimits {
+                tmpdir: usage.tmpdir_peak_bytes,
+                scratch: usage.scratch_peak_bytes,
+            }),
+            rest: Map::new(),
+        }))
+    }
+}
+
+/// A frozen read of one exact workload's history. A limit stop clears the
+/// samples and advances the revision, fencing observations from earlier grants.
+pub struct WorkloadHistory {
+    path: PathBuf,
+    peaks: Peaks,
+}
+
+impl WorkloadHistory {
+    pub fn record_pass(
+        &self,
+        measured: MeasuredRun,
+        output: Option<(u64, u64)>,
+    ) -> fast_gate_diag::Result<()> {
+        self.update(|peaks| {
+            push_sample(peaks, measured.0);
+            if let Some((disk, ram)) = output {
+                let (old_disk, old_ram) = peaks.output.unwrap_or_default();
+                peaks.output = Some((old_disk.max(disk), old_ram.max(ram)));
+            }
+            Ok(())
+        })
+    }
+
+    pub fn invalidate(&self) -> fast_gate_diag::Result<()> {
+        if self.peaks.runs.is_empty() && self.peaks.output.is_none() {
+            return Ok(());
+        }
+        self.update(|peaks| {
+            peaks.revision = peaks.revision.checked_add(1).ok_or_else(|| {
+                io(
+                    &self.path,
+                    "invalidated",
+                    &std::io::Error::other("history revision exhausted"),
+                )
+            })?;
+            peaks.runs.clear();
+            peaks.output = None;
+            Ok(())
+        })
+    }
+
+    pub fn output_budgets(&self, cold: std::num::NonZeroU64) -> (std::num::NonZeroU64, u64) {
+        let (disk, ram) = self.peaks.output.unwrap_or_default();
+        (
+            std::num::NonZeroU64::new(with_headroom(disk)).unwrap_or(cold),
+            std::num::NonZeroU64::new(with_headroom(ram))
+                .unwrap_or(cold)
+                .get(),
+        )
+    }
+
+    fn update(
+        &self,
+        change: impl FnOnce(&mut Peaks) -> fast_gate_diag::Result<()>,
+    ) -> fast_gate_diag::Result<()> {
+        update_peaks(&self.path, |peaks| {
+            if peaks.revision != self.peaks.revision {
+                return Ok(false);
+            }
+            change(peaks)?;
+            Ok(true)
+        })
+    }
 }
 
 /// Validate the v1 fields even when a writer has added fields we need to preserve.
@@ -111,22 +206,28 @@ impl Store {
                 &std::io::Error::other("zero is not a measured peak"),
             ));
         }
-        let dir = path.parent().unwrap_or(&path).to_path_buf();
-        make_dir(&dir)?;
-        let _lock = lock(&path.with_extension("lock"))?;
-        let mut peaks = read(&path)?.unwrap_or_default();
-        peaks.format = FORMAT;
-        peaks.runs.push(Sample {
-            measured: m,
-            temp_peaks,
-            rest: Map::new(),
-        });
-        let excess = peaks.runs.len().saturating_sub(KEEP);
-        peaks.runs.drain(..excess);
-        let tmp = temp_beside(&path);
-        let text = encode(&path, &mut peaks)?;
-        std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
-        std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
+        update_peaks(&path, |peaks| {
+            push_sample(
+                peaks,
+                Sample {
+                    measured: m,
+                    temp_peaks,
+                    rest: Map::new(),
+                },
+            );
+            Ok(true)
+        })
+    }
+
+    pub fn workload_history(
+        &self,
+        project: &str,
+        target: &str,
+        class: Class,
+    ) -> fast_gate_diag::Result<WorkloadHistory> {
+        let path = self.peaks_file(project, target, class);
+        let peaks = read(&path)?.unwrap_or_default();
+        Ok(WorkloadHistory { path, peaks })
     }
 
     /// The estimate for the next run of `target` of `class`, or `None` before its first measured
@@ -153,26 +254,9 @@ impl Store {
         class: Class,
         cold_memory: u64,
     ) -> fast_gate_diag::Result<(u64, TempLimits)> {
-        let cold = TempLimits::for_memory(cold_memory);
-        let Some(peaks) = read(&self.peaks_file(project, target, class))? else {
-            return Ok((cold_memory, cold));
-        };
-        let measured: Vec<_> = peaks.runs.iter().map(|s| s.measured).collect();
-        let memory = estimate(&measured).map_or(cold_memory, |e| e.memory);
-        let temp = peaks
-            .runs
-            .into_iter()
-            .filter_map(|s| s.temp_peaks)
-            .reduce(|a, b| TempLimits {
-                tmpdir: a.tmpdir.max(b.tmpdir),
-                scratch: a.scratch.max(b.scratch),
-            })
-            .map_or(cold, |peak| TempLimits {
-                // Short-lived compiler and rustdoc files can fall between samples.
-                tmpdir: learned_temp_limit(peak.tmpdir, cold.tmpdir, 8 << 20),
-                scratch: learned_temp_limit(peak.scratch, cold.scratch, 1 << 20),
-            });
-        Ok((memory.max(temp.tmpdir.saturating_add(temp.scratch)), temp))
+        Ok(self
+            .workload_history(project, target, class)?
+            .resources(cold_memory))
     }
 
     fn peaks_file(&self, project: &str, target: &str, class: Class) -> PathBuf {
@@ -184,6 +268,52 @@ impl Store {
             .join(safe(project))
             .join(format!("{}.{class}.json", safe(target)))
     }
+}
+
+impl WorkloadHistory {
+    pub fn resources(&self, cold_memory: u64) -> (u64, TempLimits) {
+        let cold = TempLimits::for_memory(cold_memory);
+        let measured: Vec<_> = self.peaks.runs.iter().map(|s| s.measured).collect();
+        let memory = estimate(&measured).map_or(cold_memory, |e| e.memory);
+        let temp = self
+            .peaks
+            .runs
+            .iter()
+            .filter_map(|s| s.temp_peaks)
+            .reduce(|a, b| TempLimits {
+                tmpdir: a.tmpdir.max(b.tmpdir),
+                scratch: a.scratch.max(b.scratch),
+            })
+            .map_or(cold, |peak| TempLimits {
+                // Short-lived compiler and rustdoc files can fall between samples.
+                tmpdir: learned_temp_limit(peak.tmpdir, cold.tmpdir, 8 << 20),
+                scratch: learned_temp_limit(peak.scratch, cold.scratch, 1 << 20),
+            });
+        (memory.max(temp.tmpdir.saturating_add(temp.scratch)), temp)
+    }
+}
+
+fn push_sample(peaks: &mut Peaks, sample: Sample) {
+    peaks.runs.push(sample);
+    let excess = peaks.runs.len().saturating_sub(KEEP);
+    peaks.runs.drain(..excess);
+}
+
+fn update_peaks(
+    path: &Path,
+    change: impl FnOnce(&mut Peaks) -> fast_gate_diag::Result<bool>,
+) -> fast_gate_diag::Result<()> {
+    make_dir(path.parent().unwrap_or(path))?;
+    let _lock = lock(&path.with_extension("lock"))?;
+    let mut peaks = read(path)?.unwrap_or_default();
+    if !change(&mut peaks)? {
+        return Ok(());
+    }
+    peaks.format = FORMAT;
+    let tmp = temp_beside(path);
+    let text = encode(path, &mut peaks)?;
+    std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
+    std::fs::rename(&tmp, path).map_err(|e| io(&tmp, "written", &e))
 }
 
 fn learned_temp_limit(peak: u64, cold: u64, margin: u64) -> u64 {
@@ -203,7 +333,7 @@ fn encode(path: &Path, peaks: &mut Peaks) -> fast_gate_diag::Result<Vec<u8>> {
         if bytes.len() <= MAX_BYTES {
             return Ok(bytes);
         }
-        if peaks.runs.len() == 1 {
+        if peaks.runs.len() <= 1 {
             return Err(io(
                 path,
                 "written",
@@ -375,6 +505,41 @@ mod tests {
                 .unwrap(),
             (COLD, TempLimits::COLD)
         );
+    }
+
+    #[test]
+    fn an_invalidated_grant_cannot_restore_its_limits_with_a_late_observation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let load = || {
+            store
+                .workload_history("p", "prepare", Class::Suite)
+                .unwrap()
+        };
+        let measured = || {
+            MeasuredRun(Sample {
+                measured: m(100, 1),
+                temp_peaks: None,
+                rest: Map::new(),
+            })
+        };
+        let cold = std::num::NonZeroU64::new(4096).unwrap();
+        load().record_pass(measured(), Some((512, 768))).unwrap();
+        let old = load();
+        let late = load();
+        assert_ne!(old.output_budgets(cold), (cold, cold.get()));
+        old.invalidate().unwrap();
+        late.record_pass(measured(), Some((512, 768))).unwrap();
+        assert_eq!(load().output_budgets(cold), (cold, cold.get()));
+        assert_eq!(load().resources(4 << 30).0, 4 << 30);
+        assert!(
+            store
+                .estimate("p", "prepare", Class::Suite)
+                .unwrap()
+                .is_none()
+        );
+        load().record_pass(measured(), Some((1024, 1536))).unwrap();
+        assert_eq!(load().output_budgets(cold).0.get(), 1280);
     }
 
     #[test]

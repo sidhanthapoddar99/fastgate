@@ -169,7 +169,7 @@ pub(super) fn launch(
             why,
         ));
     }
-    let mut request = request(queue, &work, None, &mut warnings)?;
+    let (mut request, _) = request(queue, &work, None, None, &mut warnings)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
     if queue
         .disk_policy(&request.worktree)?
@@ -177,11 +177,6 @@ pub(super) fn launch(
     {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
-    let (project, target, class) = (
-        request.project.clone(),
-        request.target.clone(),
-        request.class,
-    );
     let mut lease = queue
         .admit(request, Wait::yes(), &mut |_| {})
         .map_err(queue_fault)?;
@@ -201,12 +196,6 @@ pub(super) fn launch(
             )));
         }
     };
-    if let Err(d) = queue.store.record_finished_run(&project, &target, class, &finished.0) {
-        warnings.push(Diagnostic {
-            severity: fast_gate_diag::Severity::Warning,
-            ..*d
-        });
-    }
     if matches!(finished.0.ended, Ended::Retired(_)) {
         fast_gate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
@@ -223,8 +212,9 @@ fn request(
     queue: &Queue,
     work: &Work<'_>,
     timing_key: Option<String>,
+    workload: Option<String>,
     warnings: &mut Vec<Diagnostic>,
-) -> Result<Request, Failure> {
+) -> Result<(Request, Option<fast_gate_queue::history::WorkloadHistory>), Failure> {
     let project = work.project.as_str().to_owned();
     let (cap, checkout_cap) = project::caps(queue, work.loaded, warnings).map_err(|failure| {
         if let Some(diag) = failure.0.iter().find(|d| d.code.id == code::NO_BUDGET.id) {
@@ -249,17 +239,26 @@ fn request(
             _ => {}
         }
     }
+    let history = workload
+        .map(|digest| {
+            target.push(':');
+            target.push_str(&digest);
+            queue.store.workload_history(&project, &target, class)
+        })
+        .transpose()?;
     let budget = queue
         .limits
         .budget(&queue.machine()?)
         .map_err(queue_fault)?;
     let limit = cap.strictest(checkout_cap).resolved(&budget);
     let ceiling = limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX);
-    let (memory, temp) = queue
-        .store
-        .run_resources(&project, &target, class, FIRST_MEMORY.min(ceiling))?;
+    let cold = FIRST_MEMORY.min(ceiling);
+    let (memory, temp) = history.as_ref().map_or(
+        (cold, fast_gate_queue::model::TempLimits::for_memory(cold)),
+        |history| history.resources(cold),
+    );
     let memory = memory.max(256 << 20).min(ceiling);
-    Ok(Request {
+    Ok((Request {
         run: RunId::new(work.run_id)?,
         project,
         target,
@@ -277,7 +276,7 @@ fn request(
         },
         cap,
         checkout_cap,
-    })
+    }, history))
 }
 
 enum Supervised {

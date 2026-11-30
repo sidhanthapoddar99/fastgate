@@ -8,6 +8,7 @@ use crate::frame::emit::{JOB_REPORT_LIMIT, JobPacket};
 use crate::frame::worker::StagingJob;
 use fast_gate_config::PrepareOutput;
 use fast_gate_config::{Config, JobId, RunKind};
+use fast_gate_queue::history::MeasuredRun;
 use fast_gate_queue::jobs::lifecycle::Verdict;
 use fast_gate_queue::jobs::output::{
     GenerationId, JobOutputs, OutputCap, OutputManifest, ReaderRoom,
@@ -22,6 +23,21 @@ use std::collections::BTreeSet;
 use std::io::{Read, Seek};
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
+use std::time::SystemTime;
+
+pub(super) fn plan_digest(work: &Work<'_>, parent: &str, selected: &[String]) -> Option<String> {
+    let config = &work.loaded.config;
+    let output = config.runs[parent].prepare_output.as_ref()?;
+    let steps: Vec<_> = selected
+        .iter()
+        .map(|name| {
+            let step = &config.steps[name];
+            let paths: Vec<_> = step.inputs.iter().chain(&step.outputs).map(|p| &p.glob).collect();
+            (name, &step.argv, &step.wrap, &step.env, step.timeout, paths)
+        })
+        .collect();
+    super::digest(work, &(&output.root, output.bytes, steps))
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Plan {
@@ -164,17 +180,12 @@ impl Group {
             .max()
             .and_then(NonZeroU32::new)
             .ok_or_else(|| fault("the generated stage has no funded reader threads"))?;
-        let request = &mut plans.get_mut(&JobId::Prepare).expect("frozen stage").0;
-        let bytes = driver.queue.store.output_budget(
-            &request.project,
-            &request.target,
-            Some(self.output.bytes),
-        )?;
-        let provider_ram = driver.queue.store.output_provider_budget(
-            &request.project,
-            &request.target,
-            Some(self.output.bytes),
-        )?;
+        let (request, prepared) = &plans[&JobId::Prepare];
+        let cold = self.output.bytes;
+        let (bytes, provider_ram) = prepared.history.as_ref().map_or(
+            (cold, cold.get()),
+            |history| history.output_budgets(cold),
+        );
         let id = driver.ledger.declare_output(
             driver.invocation,
             OutputManifest {
@@ -186,7 +197,7 @@ impl Group {
                     backing: request.worktree.clone(),
                 },
                 reader: ReaderRoom { threads, memory },
-                provider_ram: provider_ram.get(),
+                provider_ram,
             },
         )?;
         if id != self.generation {
@@ -285,30 +296,47 @@ impl WriterPlan {
         registration: &Registration,
         driver: &Driver<'_, '_>,
     ) -> Result<Published, Failure> {
-        let steps = match self.steps(&leaf) {
+        let (steps, started) = match self.steps(&leaf) {
             Ok(steps) => steps,
             Err(failure) => {
                 leaf.retired.finish(Verdict::Unjudged(
                     "the prepare worker did not prove a pass".into(),
                 ))?;
+                if let Some(history) = &leaf.history {
+                    history.invalidate()?;
+                }
                 return Err(failure);
             }
         };
-        let provider = Provider::publish(
+        let measured = MeasuredRun::exited(leaf.retired.finished());
+        let publication = Provider::publish(
             leaf.retired,
             output,
             registration,
             driver.work.project,
             self.readers,
             &self.root,
-        )?;
+            started,
+        );
+        let (provider, output) = match publication {
+            Ok(result) => result,
+            Err(failure) => {
+                if let Some(history) = &leaf.history {
+                    history.invalidate()?;
+                }
+                return Err(failure);
+            }
+        };
+        if let (Some(history), Some(measured)) = (leaf.history, measured) {
+            let _ = history.record_pass(measured, Some(output));
+        }
         Ok(Published {
             provider: Box::new(provider),
             steps,
         })
     }
 
-    fn steps(&self, leaf: &Leaf) -> Result<Vec<Value>, Failure> {
+    fn steps(&self, leaf: &Leaf) -> Result<(Vec<Value>, SystemTime), Failure> {
         let finish = leaf.retired.finished();
         if !matches!(finish.ended, Ended::Exited(status) if status.success()) || finish.left != 0 {
             return Err(fault(
@@ -346,7 +374,9 @@ impl WriterPlan {
                 "the producer did not prove its exact prepare selection",
             ));
         }
-        Ok(steps)
+        let started = serde_json::from_value(doc["producer_started"].clone())
+            .map_err(output_fault)?;
+        Ok((steps, started))
     }
 }
 

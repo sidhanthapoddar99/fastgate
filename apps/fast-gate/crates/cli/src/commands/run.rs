@@ -254,6 +254,8 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         None
     };
     let staging = entered_staging.as_ref().map(|proof| proof.assignment());
+    let producer_started = matches!(staging, Some(session::Staging::Produce { .. }))
+        .then(std::time::SystemTime::now);
     if matches!(staging, Some(session::Staging::Produce { .. })) {
         picked.targets.clear();
     }
@@ -334,10 +336,22 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
         quiet,
         rerun: &rerun,
     };
-    let mut outcome = output::outcome(&shown)
+    let outcome = output::outcome(&shown)
         .field("root", &loaded.root)
         .diagnostics(diags)
         .exit(worst(&report));
+    Ok(worker_evidence(outcome, target_job, &report, producer_started))
+}
+
+fn worker_evidence(
+    mut outcome: Outcome,
+    target_job: Option<&crate::frame::TargetJob>,
+    report: &Report,
+    producer_started: Option<std::time::SystemTime>,
+) -> Outcome {
+    if let Some(started) = producer_started {
+        outcome = outcome.field("producer_started", started);
+    }
     if let Some(job) = target_job
         && let [target] = report.targets.as_slice()
     {
@@ -349,12 +363,12 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
             reason,
             filter_missed: target.filter_missed,
             cases: match job.part {
-                Some(_) => record::case_rows(&report),
+                Some(_) => record::case_rows(report),
                 None => Vec::new(),
             },
         });
     }
-    Ok(outcome)
+    outcome
 }
 
 fn mask_scratch_warnings(diags: &mut [Diagnostic], loaded: &Loaded, filter: Option<&Filter>) {

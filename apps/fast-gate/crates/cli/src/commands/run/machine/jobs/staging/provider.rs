@@ -16,6 +16,7 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::num::NonZeroU16;
 use std::path::Path;
+use std::time::SystemTime;
 
 const POLICY: [u8; 32] = [1; 32];
 const VIEW: &str = "/fast-gate-generated";
@@ -35,10 +36,11 @@ impl Provider {
         project: &ProjectId,
         readers: impl IntoIterator<Item = RunId>,
         logical: &Path,
-    ) -> Result<Self, Failure> {
+        started: SystemTime,
+    ) -> Result<(Self, (u64, u64)), Failure> {
         let sealed = (|| {
             let backing = retired.output_provider_root(&writer)?;
-            Self::seal(&backing, registration, project, writer.path(), logical)
+            Self::seal(&backing, registration, project, writer.path(), logical, started)
         })();
         let mut provider = match sealed {
             Ok(provider) => provider,
@@ -53,12 +55,15 @@ impl Provider {
             .source
             .claim(&provider.pins, registration)
             .map_err(provider_fault)?;
-        retired.finish_output(writer, &grant)?;
+        let (job, measured) = retired.finish_output_measured(writer, &grant)?;
+        if job.result() != Some(&Verdict::Pass) {
+            return Err(fault("the queue did not verify the producer's pass"));
+        }
         provider
             .pins
             .publish(&provider.generation, registration, readers)
             .map_err(provider_fault)?;
-        Ok(provider)
+        Ok((provider, measured))
     }
 
     fn seal(
@@ -67,6 +72,7 @@ impl Provider {
         project: &ProjectId,
         writer: &Path,
         logical: &Path,
+        started: SystemTime,
     ) -> Result<Self, Failure> {
         let lane = LanePool::new(project.clone(), NonZeroU16::MIN)
             .choose(BuildKey(POLICY), &[LaneStatus::Empty])
@@ -88,7 +94,7 @@ impl Provider {
         let mut mirror = Mirror::create(&mut pins, owner, parent, OsStr::new("mirror"))
             .map_err(provider_fault)?;
         let manifest = {
-            let capture = Capture::generated(writer, logical, backing.snapshot_limit())
+            let capture = Capture::generated(writer, logical, backing.snapshot_limit(), started)
                 .map_err(provider_fault)?;
             let snapshot = capture.snapshot().map_err(provider_fault)?;
             mirror

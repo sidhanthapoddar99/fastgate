@@ -81,7 +81,7 @@ impl Packet {
         self.worker.document["targets"].is_array()
     }
 
-    fn filter_missed(&self) -> bool {
+    pub(super) fn filter_missed(&self) -> bool {
         self.exit == 2
             && self
                 .worker

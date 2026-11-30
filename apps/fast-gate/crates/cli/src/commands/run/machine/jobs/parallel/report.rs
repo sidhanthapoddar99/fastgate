@@ -245,14 +245,19 @@ impl Merge {
     }
 
     fn judged(&mut self, mut packet: reports::Packet) -> Result<Value, Failure> {
+        let missed = packet.filter_missed();
         let evidence = packet
             .worker
             .evidence
             .take()
             .ok_or_else(|| fault("the part supplied no case evidence"))?;
-        let row = packet.worker.document["targets"][0]["parts"][0].clone();
-        if evidence.filter_missed {
+        let mut row = packet.worker.document["targets"][0]["parts"][0].clone();
+        if missed {
             return Ok(row);
+        }
+        if packet.exit == 3 && evidence.filter_missed {
+            row["status"] = json!("unjudged");
+            row["reason"] = json!("could_not_run");
         }
         self.exit = self.exit.max(packet.exit);
         self.bytes = self
@@ -359,5 +364,54 @@ fn record_stop(
             &code::CANNOT_START,
             format!("part `{name}`: {why}"),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(exit: u8, missed: bool, passed: u64) -> reports::Packet {
+        reports::Packet {
+            exit,
+            bytes: 1,
+            temp: None,
+            worker: JobPacket {
+                text: String::new(),
+                diagnostics: String::new(),
+                document: json!({
+                    "targets": [{"parts": [{"status": if missed { "filtered" } else { "passed" }}]}],
+                    "cases": {
+                        "selected": passed, "passed": passed, "failed": 0,
+                        "not_run": 0, "unjudged": 0, "skipped": 0,
+                    },
+                    "diagnostics": if exit == 3 {
+                        json!([{"cause": "the part's scope did not prove retirement"}])
+                    } else { json!([]) },
+                }),
+                evidence: Some(crate::frame::worker::JobEvidence {
+                    reason: None,
+                    filter_missed: missed,
+                    cases: Vec::new(),
+                }),
+            },
+        }
+    }
+
+    #[test]
+    fn a_scope_fault_after_a_filter_miss_dominates_a_passing_sibling() {
+        let mut merged = Merge::default();
+        merged.judged(part(0, false, 1)).unwrap();
+        let missed = Settled::Judged(Box::new(part(3, true, 0)));
+        assert_eq!(missed.completion(), fast_gate_run::session::graph::Completion::Unjudged);
+        let Settled::Judged(packet) = missed else { unreachable!() };
+        let row = merged.judged(*packet).unwrap();
+        assert_eq!(row["status"], "unjudged");
+        assert_eq!(merged.exit, 3);
+        assert_eq!(reports::counts(&merged.packets).unwrap()["passed"], 1);
+        assert_eq!(
+            reports::collect(&merged.packets, "diagnostics").unwrap()[0]["cause"],
+            "the part's scope did not prove retirement",
+        );
     }
 }

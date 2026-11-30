@@ -45,8 +45,8 @@ impl Settled {
         match self {
             Self::Prepared(_) | Self::StageComplete => Completion::Passed,
             Self::Judged(packet) if packet.exit == 0 => Completion::Passed,
+            Self::Judged(packet) if packet.filter_missed() => Completion::Filtered,
             Self::Judged(packet) => match &packet.worker.evidence {
-                Some(evidence) if evidence.filter_missed => Completion::Filtered,
                 Some(evidence) if packet.exit == 1 => {
                     Completion::Failed(evidence.reason.unwrap_or(StopReason::CouldNotRun))
                 }
@@ -429,8 +429,11 @@ impl Leaf {
                     }
                     Ok(packet)
                 });
-                self.retired.finish(reports::verdict(&packet))?;
-                return packet.map(|packet| Settled::Judged(Box::new(packet)));
+                let measured = fast_gate_queue::history::MeasuredRun::exited(self.retired.finished());
+                let job = self.retired.finish(reports::verdict(&packet))?;
+                let packet = packet?;
+                super::record_verified(self.history, measured, &job, &packet);
+                return Ok(Settled::Judged(Box::new(packet)));
             }
             Ended::Cancelled(None) => Settled::NotRun("cancelled before payload exec".into()),
             Ended::Cancelled(Some(_)) => Settled::Stopped("cancelled after payload exec".into()),

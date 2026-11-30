@@ -10,6 +10,7 @@ use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use crate::frame::{emit, worker::Recipe};
 use fast_gate_config::{JobId, RunKind};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_queue::history::{MeasuredRun, WorkloadHistory};
 use fast_gate_queue::jobs::invocation::Close;
 use fast_gate_queue::jobs::lifecycle::Verdict;
 use fast_gate_queue::launch::{Interrupt, RetiredJob, StartWait};
@@ -17,6 +18,48 @@ use fast_gate_queue::model::Registration;
 use fast_gate_queue::store::JobLedger;
 use fast_gate_run::session::graph::Graph;
 use std::fs::File;
+use sha2::{Digest, Sha256};
+
+fn digest(work: &Work<'_>, value: &impl serde::Serialize) -> Option<String> {
+    let value = serde_json::to_value(value).ok()?;
+    let redactor = fast_gate_run::session::run_redactor(&work.loaded.config, work.filter);
+    let hidden = |text: &str| redactor.apply(text) != text;
+    if contains_secret(&value, &hidden) {
+        return None;
+    }
+    serde_json::to_vec(&value).ok().map(|bytes| {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    })
+}
+
+fn contains_secret(value: &serde_json::Value, hidden: &impl Fn(&str) -> bool) -> bool {
+    match value {
+        serde_json::Value::String(text) => hidden(text),
+        serde_json::Value::Array(items) => items.iter().any(|item| contains_secret(item, hidden)),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .any(|(name, item)| hidden(name) || contains_secret(item, hidden)),
+        _ => false,
+    }
+}
+
+fn workload(work: &Work<'_>, name: &str, plan: &TargetJob) -> Option<String> {
+    if let Some(crate::frame::worker::StagingJob::Produce { steps, .. }) = plan.staging.as_deref() {
+        return staging::plan_digest(work, &plan.target, steps);
+    }
+    let case = match &work.loaded.config.runs[name].kind {
+        RunKind::Command { junit: false, .. } => name,
+        RunKind::Nextest(_) | RunKind::CargoTest(_) => match work.filter {
+            Some(fast_gate_run::contract::Filter::Case(case)) => &case.0,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    digest(work, &[case])
+}
 
 pub(super) fn independent(ctx: &Ctx<'_>, work: &Work<'_>) -> bool {
     ctx.path.as_slice() == ["run"]
@@ -37,22 +80,37 @@ fn staged<'a>(work: &'a Work<'a>) -> Option<&'a fast_gate_config::PrepareOutput>
         work.fail_fast,
     )
     .ok()?;
-    if has_external(config, &graph) || staging::Plan::select(work, &graph).is_none() {
+    let plan = staging::Plan::select(work, &graph)?;
+    if has_external(config, &work.picked.targets, &graph)
+        || shared_step_write(config, &plan).is_some()
+    {
         return None;
     }
     Some(output)
 }
 
-fn has_external(config: &fast_gate_config::Config, graph: &Graph<Registration>) -> bool {
-    graph.nodes().any(|id| {
-        let name = match id {
-            JobId::Part { name, .. } | JobId::Target(name) => name,
-            JobId::Step(_) | JobId::Prepare => return false,
-        };
+fn has_external(
+    config: &fast_gate_config::Config,
+    selected: &[String],
+    graph: &Graph<Registration>,
+) -> bool {
+    selected.iter().chain(graph.nodes().filter_map(|id| match id {
+        JobId::Part { name, .. } | JobId::Target(name) => Some(name),
+        JobId::Step(_) | JobId::Prepare => None,
+    })).any(|name| {
         config
             .external
             .iter()
             .any(|external| external.targets.contains(name))
+    })
+}
+
+fn shared_step_write(config: &fast_gate_config::Config, plan: &staging::Plan) -> Option<String> {
+    // Step outputs are resolved relative to the checkout or its external roots.
+    // The funded root is separately declared and has no StepPath spelling.
+    plan.steps.iter().find_map(|name| {
+        let output = config.steps[name].outputs.first()?;
+        Some(format!("serial execution preserves prepare step `{name}` output `{}` outside the generation", output.glob))
     })
 }
 
@@ -61,14 +119,17 @@ pub(super) fn serial_reason(work: &Work<'_>) -> Option<String> {
     let config = &work.loaded.config;
     let graph =
         Graph::<Registration>::select(&config.graph, selected, work.filter, work.fail_fast).ok()?;
+    if has_external(config, selected, &graph) {
+        return Some("serial execution preserves the shared external resources".into());
+    }
     if let Some(plan) = staging::Plan::select(work, &graph) {
+        if let Some(reason) = shared_step_write(config, &plan) {
+            return Some(reason);
+        }
         return Some(format!(
             "serial execution preserves the shared preparation for {}",
             plan.steps.join(", ")
         ));
-    }
-    if has_external(config, &graph) {
-        return Some("serial execution preserves the shared external resources".into());
     }
     None
 }
@@ -301,7 +362,8 @@ impl Driver<'_, '_> {
             }
             _ => None,
         };
-        let mut request = request(self.queue, &work, timing_key, &mut warnings)?;
+        let (mut request, history) =
+            request(self.queue, &work, timing_key, workload(&work, name, &plan), &mut warnings)?;
         if plan.part.is_some() {
             request.ask.threads_max = part_width(&work.loaded.config.runs[name]);
         } else if matches!(
@@ -335,9 +397,7 @@ impl Driver<'_, '_> {
             run,
             report,
             input,
-            project: request.project.clone(),
-            timing: request.target.clone(),
-            class: request.class,
+            history,
             warnings,
         };
         Ok((request, prepared))
@@ -396,18 +456,10 @@ impl Driver<'_, '_> {
             sample_peaks(slice, &work, &mut peaks);
         })?;
         let receipt = retired.finished();
-        if let Err(d) = self.queue.store.record_finished_run(
-            &prepared.project,
-            &prepared.timing,
-            prepared.class,
-            receipt,
-        ) {
-            prepared.warnings.push(Diagnostic {
-                severity: fast_gate_diag::Severity::Warning,
-                ..*d
-            });
-        }
         if matches!(receipt.ended, Ended::Retired(_)) {
+            if let Some(history) = &prepared.history {
+                history.invalidate()?;
+            }
             fast_gate_run::folder::Scratch::sweep_only(self.home.root(), &mut prepared.warnings);
         }
         Ok(Leaf {
@@ -415,6 +467,7 @@ impl Driver<'_, '_> {
             target: prepared.plan.target,
             part: prepared.plan.part,
             report: prepared.report,
+            history: prepared.history,
             retired,
             interrupted: self.interrupt.requested(),
             warnings: prepared.warnings,
@@ -438,9 +491,7 @@ struct Prepared {
     run: RunId,
     report: File,
     input: String,
-    project: String,
-    timing: String,
-    class: super::Class,
+    history: Option<WorkloadHistory>,
     warnings: Vec<Diagnostic>,
 }
 
@@ -465,6 +516,7 @@ struct Leaf {
     target: String,
     part: Option<String>,
     report: File,
+    history: Option<WorkloadHistory>,
     retired: RetiredJob,
     interrupted: bool,
     warnings: Vec<Diagnostic>,
@@ -509,12 +561,28 @@ impl Leaf {
             self.warnings,
             receipt.temp,
         );
-        self.retired.finish(reports::verdict(&result))?;
+        let measured = MeasuredRun::exited(receipt);
+        let job = self.retired.finish(reports::verdict(&result))?;
         let packet = result?;
+        record_verified(self.history, measured, &job, &packet);
         if packet.has_target() {
             Ok(LeafOutcome::Report(packet))
         } else {
             packet.render(ctx.json).map(LeafOutcome::Abort)
         }
+    }
+}
+
+fn record_verified(
+    history: Option<WorkloadHistory>,
+    measured: Option<MeasuredRun>,
+    job: &fast_gate_queue::jobs::lifecycle::Job,
+    packet: &reports::Packet,
+) {
+    if let (Some(history), Some(measured), Some(Verdict::Pass)) = (history, measured, job.result())
+        && packet.exit == 0
+        && packet.worker.document["cases"]["selected"] == 1
+    {
+        let _ = history.record_pass(measured, None);
     }
 }

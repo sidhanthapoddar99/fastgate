@@ -293,10 +293,12 @@ fn uses_shared_paths(req: &Request<'_>) -> bool {
                     .into_iter()
                     .flat_map(|run| &run.needs)
                     .filter_map(|step| req.config.steps.get(step))
-                    .flat_map(|step| step.inputs.iter().chain(&step.outputs))
-                    .any(|path| {
-                        Path::new(&path.glob).is_absolute()
-                            || path.glob.contains(['*', '?', '[', '{'])
+                    .any(|step| {
+                        !step.outputs.is_empty()
+                            || step.inputs.iter().any(|path| {
+                                Path::new(&path.glob).is_absolute()
+                                    || path.glob.contains(['*', '?', '[', '{'])
+                            })
                     })
         })
 }

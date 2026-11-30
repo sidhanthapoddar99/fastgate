@@ -141,6 +141,19 @@ impl RetiredJob {
         writer: crate::store::OutputWriter,
         source: &crate::lanes::SourceGrant<'_>,
     ) -> Result<Job> {
+        let store = self.job.0.store.clone();
+        let who = self.job.0.record().ticket.who.clone();
+        let (result, (peak, provider_ram)) = self.finish_output_measured(writer, source)?;
+        let _ = store.remember_output_peaks(&who.project, &who.target, peak, provider_ram);
+        Ok(result)
+    }
+
+    /// Return the verified output measurements to the caller that froze its workload history.
+    pub fn finish_output_measured(
+        self,
+        writer: crate::store::OutputWriter,
+        source: &crate::lanes::SourceGrant<'_>,
+    ) -> Result<(Job, (u64, u64))> {
         let registration = self.job.grant().registration;
         let store = &self.job.0.store;
         let result = if matches!(self.finished.ended, Ended::Exited(status) if status.success())
@@ -165,10 +178,8 @@ impl RetiredJob {
         let peak = prepared.peak;
         let provider_ram = prepared.provider_ram;
         store.publish_prepared_output(&registration, prepared)?;
-        let who = &self.job.0.record().ticket.who;
-        let _ = store.remember_output_peaks(&who.project, &who.target, peak, provider_ram);
         super::wait::remove_receipt(&self.receipt, self.group);
-        self.job.release_after(result)
+        Ok((self.job.release_after(result)?, (peak, provider_ram)))
     }
 
     /// Record the judged worker report before returning the work grant to the queue.
