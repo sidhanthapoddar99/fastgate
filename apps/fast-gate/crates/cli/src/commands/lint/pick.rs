@@ -5,7 +5,7 @@ use fast_gate_config::{EXTRA_FILE, Loaded};
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 use fast_gate_git::{Changed, Repo};
 use fast_gate_lint::{Job, Scope};
-use fast_gate_select::{Changes, Rung, for_rung_with_configs, select_checks};
+use fast_gate_select::{Changes, Rung, Why, for_rung_with_configs, select_checks};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,6 +36,17 @@ enum UnitScope {
     Changed,
 }
 
+impl UnitPick {
+    fn new(name: String, full: bool) -> Self {
+        let scope = if full {
+            UnitScope::Full
+        } else {
+            UnitScope::Changed
+        };
+        Self { name, scope }
+    }
+}
+
 pub(super) fn pick(
     loaded: &Loaded,
     repo: &Repo,
@@ -49,20 +60,13 @@ pub(super) fn pick(
     };
     let configs = changed_configs(loaded, repo, &changed, &project_files)?;
     let units = match target {
-        Some(target) => named(loaded, target)?,
+        Some(target) => {
+            let name = named(loaded, target)?;
+            let full = !changed.outside.is_empty() || configs.changed.contains_key(&name);
+            vec![UnitPick::new(name, full)]
+        }
         None => selected(loaded, &changed, &configs.changed)?,
     };
-    let units: Vec<_> = units
-        .into_iter()
-        .map(|name| {
-            let scope = if !changed.outside.is_empty() || configs.changed.contains_key(&name) {
-                UnitScope::Full
-            } else {
-                UnitScope::Changed
-            };
-            UnitPick { name, scope }
-        })
-        .collect();
     let tracked = if units.is_empty() {
         Vec::new()
     } else {
@@ -116,7 +120,7 @@ impl Pick {
     }
 }
 
-fn named(loaded: &Loaded, target: &str) -> Result<Vec<String>, Failure> {
+fn named(loaded: &Loaded, target: &str) -> Result<String, Failure> {
     if !is_lint(loaded, target) || !loaded.config.checks.contains_key(target) {
         return Err(Diagnostic::error(
             &fast_gate_diag::codes::run::UNKNOWN_TARGET,
@@ -124,14 +128,14 @@ fn named(loaded: &Loaded, target: &str) -> Result<Vec<String>, Failure> {
         )
         .into());
     }
-    Ok(vec![target.to_owned()])
+    Ok(target.to_owned())
 }
 
 fn selected(
     loaded: &Loaded,
     changed: &Changed,
     whole: &BTreeMap<String, BTreeSet<String>>,
-) -> Result<Vec<String>, Failure> {
+) -> Result<Vec<UnitPick>, Failure> {
     if !loaded
         .config
         .checks
@@ -157,13 +161,26 @@ fn selected(
             continue;
         }
         let lane = for_rung_with_configs(compiled, plan.clone(), rung, whole)?;
-        for name in lane.run_names() {
-            if !loaded.config.checks.contains_key(name) {
+        for unit in lane.run {
+            if !loaded.config.checks.contains_key(&unit.name) {
                 return Err(failure(format!(
-                    "selected target `{name}` has no native lint runner"
+                    "selected target `{}` has no native lint runner",
+                    unit.name
                 )));
             }
-            selected.push(name.to_owned());
+            let full = !changed.outside.is_empty()
+                || unit.reasons.iter().any(|r| match r.why {
+                    Why::Unowned
+                    | Why::OutsideRoot
+                    | Why::NoTargetReached { .. }
+                    | Why::ToolConfig
+                    | Why::FullRun => true,
+                    Why::Reads { .. }
+                    | Why::Owner { .. }
+                    | Why::Selects { .. }
+                    | Why::Follows { .. } => false,
+                });
+            selected.push(UnitPick::new(unit.name, full));
         }
     }
     Ok(selected)

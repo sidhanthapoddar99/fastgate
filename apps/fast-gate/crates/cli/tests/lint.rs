@@ -34,7 +34,13 @@ fn fixture() -> Sample {
     let root = sample.dir.path();
     fs::write(
         root.join("fast-gate.toml"),
-        r#"[target.python]
+        r#"[target.app-tests]
+runner = "command"
+command = ["true"]
+[[rule]]
+paths = ["app/*.py"]
+owner = "app-tests"
+[target.python]
 runner = "ruff"
 rung = "lint"
 version = "0.17.6"
@@ -160,7 +166,7 @@ fn oxlint_suppression_writers_are_refused_before_any_child() {
 }
 
 #[test]
-fn an_outside_root_fallback_checks_full_units_with_or_without_inside_edits() {
+fn a_fallback_checks_full_units_for_unowned_paths_inside_or_outside_the_project() {
     let sample = fixture();
     let root = sample.dir.path();
     let package = root.join("package");
@@ -168,20 +174,27 @@ fn an_outside_root_fallback_checks_full_units_with_or_without_inside_edits() {
     for name in ["app", "fast-gate.toml"] {
         fs::rename(root.join(name), package.join(name)).unwrap();
     }
-    fs::write(root.join("shared.txt"), "before\n").unwrap();
+    let outside = root.join("shared.txt");
+    let inside = package.join("README.md");
+    for file in [&outside, &inside] {
+        fs::write(file, "before\n").unwrap();
+    }
     git(root, &["add", "-A"]);
     git(
         root,
         &["commit", "-qm", "lint a package inside a repository"],
     );
-    fs::write(root.join("shared.txt"), "changed\n").unwrap();
-    for source in ["original\n", "changed\n"] {
-        fs::write(package.join("app/a.py"), source).unwrap();
-        let output = sample.run_in(&package, &["lint", "--json"], &[]);
-        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(code(&output), 1, "{doc}");
-        assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
-        assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
+    for file in [outside, inside] {
+        fs::write(&file, "changed\n").unwrap();
+        for source in ["original\n", "changed\n"] {
+            fs::write(package.join("app/a.py"), source).unwrap();
+            let output = sample.run_in(&package, &["lint", "--json"], &[]);
+            let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(code(&output), 1, "{file:?}: {doc}");
+            assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
+            assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
+        }
+        fs::write(file, "before\n").unwrap();
     }
 }
 
