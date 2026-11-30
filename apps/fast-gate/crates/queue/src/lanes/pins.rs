@@ -198,13 +198,14 @@ impl LanePins {
             .journal
             .clone()
             .expect("a pinned launch requires a journal");
-        lease.launch_lane(argv, setup, &mut |slice, owned| {
+        lease.launch_lane(argv, setup, &mut |slice, owned, cutoff| {
             super::journal::enroll_scope(
                 journal.clone(),
                 generation.clone(),
                 registration.clone(),
                 slice,
                 owned,
+                cutoff,
             )
         })
     }

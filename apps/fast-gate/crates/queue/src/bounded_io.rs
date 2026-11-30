@@ -9,6 +9,9 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
+mod clock;
+pub(crate) use clock::{Deadline, MonotonicDeadline, monotonic_now};
+
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const MAX_BYTES: usize = 1 << 20;
 const POOL_THREADS: usize = 2;
@@ -115,30 +118,37 @@ pub(crate) fn with_deadline<T: Send + 'static>(
 ) -> io::Result<T> {
     let end = Instant::now() + READ_TIMEOUT;
     let deadline = call_deadline().map_or(end, |at| at.min(end));
+    read_before(Deadline::Local(deadline), read)
+}
+
+pub(crate) fn read_before<T: Send + 'static>(
+    deadline: Deadline,
+    read: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
     run(readers()?, &QUEUE_SPACE, deadline, read)
 }
 
 /// A wedged lane write cannot occupy the workers that keep queue reads healthy. Use the caller's
 /// shared startup cutoff all the way through completion, including a queued or in-flight append.
 pub(crate) fn write_before<T: Send + 'static>(
-    deadline: Instant,
+    deadline: MonotonicDeadline,
     write: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
     static WRITERS: OnceLock<io::Result<Workers>> = OnceLock::new();
     static SPACE: Space = (Mutex::new(()), Condvar::new());
     let writers = pool(&WRITERS, "fast-gate-lane-write", Some(&SPACE))?;
-    run(writers, &SPACE, deadline, write)
+    run(writers, &SPACE, Deadline::Monotonic(deadline), write)
 }
 
 fn run<T: Send + 'static>(
     workers: &Workers,
     space: &Space,
-    deadline: Instant,
+    deadline: Deadline,
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
     let (send, receive) = mpsc::sync_channel(1);
     let job = Box::new(move || {
-        if Instant::now() < deadline {
+        if !deadline.remaining().is_zero() {
             let _ = send.send(work());
         }
     });
@@ -151,7 +161,7 @@ fn run<T: Send + 'static>(
 }
 
 /// Wait for a worker slot using the same deadline as the operation itself.
-fn submit(workers: &Workers, space: &Space, mut job: Job, deadline: Instant) -> io::Result<()> {
+fn submit(workers: &Workers, space: &Space, mut job: Job, deadline: Deadline) -> io::Result<()> {
     let (lock, available) = space;
     let mut space = lock
         .lock()
@@ -175,8 +185,8 @@ fn submit(workers: &Workers, space: &Space, mut job: Job, deadline: Instant) -> 
     }
 }
 
-fn time_left(deadline: Instant) -> io::Result<Duration> {
-    let left = deadline.saturating_duration_since(Instant::now());
+fn time_left(deadline: Deadline) -> io::Result<Duration> {
+    let left = deadline.remaining();
     if left.is_zero() {
         Err(read_timeout())
     } else {
@@ -390,11 +400,14 @@ mod tests {
         let (entered, seen) = mpsc::channel();
         let (release, held) = mpsc::channel();
         let caller = std::thread::spawn(move || {
-            write_before(Instant::now() + Duration::from_millis(450), move || {
-                entered.send(()).unwrap();
-                held.recv_timeout(Duration::from_secs(5))
-                    .map_err(io::Error::other)
-            })
+            write_before(
+                MonotonicDeadline::after(Duration::from_millis(450)).unwrap(),
+                move || {
+                    entered.send(()).unwrap();
+                    held.recv_timeout(Duration::from_secs(5))
+                        .map_err(io::Error::other)
+                },
+            )
         });
         (seen, caller, release)
     }
