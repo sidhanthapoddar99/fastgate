@@ -156,7 +156,7 @@ fn one_queue_lease_covers_build_and_test() {
 cpu = "2"
 
 [step.build]
-command = ["sh", "-c", 'printf "%s\n%s\n" "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" > build-lease; test -f "$LEDGER/$FASTGATE_LEASE.json"']
+command = ["sh", "-ec", 'printf "build-lease:%s\nbuild-lease:%s\n" "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS"']
 
 [target.t]
 runner = "command"
@@ -171,12 +171,16 @@ needs = ["build"]
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let receipt: Value = serde_json::from_slice(&out.stdout).expect("report");
-    let built = std::fs::read_to_string(s.dir.path().join("build-lease")).expect("build");
+    let build_log = receipt["steps"][0]["log"].as_str().expect("build log");
+    let build_log = std::fs::read_to_string(build_log).expect("build log contents");
     let tested = std::fs::read_to_string(s.dir.path().join("test-lease")).expect("test");
-    assert_eq!(built, tested);
-    let fields: Vec<_> = built.lines().collect();
+    let fields: Vec<_> = build_log
+        .lines()
+        .filter_map(|line| line.strip_prefix("build-lease:"))
+        .collect();
+    assert_eq!(fields, tested.lines().collect::<Vec<_>>(), "{build_log}");
     assert_eq!(fields[0], receipt["run_id"]);
-    assert!(matches!(fields[1], "1" | "2"), "{built}");
+    assert!(matches!(fields[1], "1" | "2"), "{build_log}");
     let root = live
         .parent()
         .and_then(std::path::Path::parent)

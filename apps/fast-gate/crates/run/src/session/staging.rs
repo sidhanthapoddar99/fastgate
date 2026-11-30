@@ -7,7 +7,7 @@ use crate::machine::Share;
 use crate::process::WriteProfile;
 use fast_gate_config::{Config, JobId};
 use fast_gate_diag::{Diagnostic, codes::run as code};
-use fast_gate_process::sandbox::launch::writes::{self, Root};
+use fast_gate_process::sandbox::launch::writes::{self, QueryBinding, Root};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -25,6 +25,7 @@ pub enum Staging<'a> {
     Produce {
         path: &'a Path,
         lookup: &'a str,
+        binding: &'a QueryBinding,
         steps: &'a [String],
         root: &'a Path,
         private: &'a [PathBuf],
@@ -34,6 +35,7 @@ pub enum Staging<'a> {
     Read {
         path: &'a Path,
         lookup: &'a str,
+        binding: &'a QueryBinding,
         completed: &'a BTreeSet<String>,
     },
 }
@@ -82,9 +84,9 @@ pub(super) fn constrain(
     req: &Request<'_>,
     run: &fast_gate_config::Run,
 ) -> fast_gate_diag::Result<crate::process::Launcher> {
-    if !matches!(req.staging, Some(Staging::Read { .. })) {
+    let Some(Staging::Read { binding, .. }) = req.staging else {
         return Ok(launcher);
-    }
+    };
     let (mut roots, temporary) = write_roots(req)?;
     for relative in &run.reader_build_cache {
         roots.push(Root::Directory(writable(
@@ -93,7 +95,13 @@ pub(super) fn constrain(
             writes::directory,
         )?));
     }
-    Ok(launcher.with_write_boundary(WriteProfile::Reader, roots, temporary, req.dir, false))
+    Ok(launcher.with_write_boundary(
+        WriteProfile::Reader(binding.clone()),
+        roots,
+        temporary,
+        req.dir,
+        false,
+    ))
 }
 
 pub(super) fn constrain_prepare(
@@ -123,7 +131,7 @@ pub(super) fn constrain_prepare(
         WriteProfile::Prepare {
             declared,
             producer: match req.staging {
-                Some(Staging::Produce { lookup, .. }) => Some(lookup.to_owned()),
+                Some(Staging::Produce { binding, .. }) => Some(binding.clone()),
                 _ => None,
             },
         },

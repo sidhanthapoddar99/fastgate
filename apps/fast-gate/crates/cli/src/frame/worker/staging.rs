@@ -2,6 +2,7 @@
 
 use crate::frame::spec::Failure;
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_process::sandbox::launch::writes::QueryBinding;
 use fast_gate_queue::Lease;
 use fast_gate_queue::jobs::output::{GenerationId, OutputRole, OutputView};
 use fast_gate_run::session::{PrepareMode, Staging};
@@ -42,9 +43,16 @@ impl Assignment {
                 "the verified output generation cannot be serialised",
             )
         })?;
+        let registration = serde_json::to_string(&lease.registration()).map_err(|_| {
+            Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "the output job registration cannot be serialised",
+            )
+        })?;
         Ok(Entered {
             assignment: self,
             view,
+            binding: QueryBinding::new(registration, lookup.clone()),
             lookup,
         })
     }
@@ -53,6 +61,7 @@ impl Assignment {
 pub struct Entered<'a> {
     assignment: &'a Assignment,
     view: OutputView,
+    binding: QueryBinding,
     lookup: String,
 }
 
@@ -60,6 +69,7 @@ impl Entered<'_> {
     pub fn assignment(&self) -> Staging<'_> {
         let path = self.view.root();
         let lookup = &self.lookup;
+        let binding = &self.binding;
         match self.assignment {
             Assignment::Produce {
                 steps,
@@ -71,6 +81,7 @@ impl Entered<'_> {
             } => Staging::Produce {
                 path,
                 lookup,
+                binding,
                 steps,
                 root,
                 private,
@@ -80,6 +91,7 @@ impl Entered<'_> {
             Assignment::Read { completed, .. } => Staging::Read {
                 path,
                 lookup,
+                binding,
                 completed,
             },
         }

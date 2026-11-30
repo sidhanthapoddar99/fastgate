@@ -2,22 +2,43 @@
 
 use super::{Failure, Outcome, observe};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
+use fast_gate_process::sandbox::launch::writes::{self, QueryRole};
 use fast_gate_queue::jobs::output::{GenerationId, OutputRole};
+use fast_gate_queue::model::Registration;
 use std::ffi::OsString;
 
 pub(crate) const NAME: &str = "__output-view";
+pub(crate) const VERIFY: &str = "__verify-output-view";
 
 pub(crate) fn run(args: &[OsString]) -> Result<Outcome, Failure> {
     let (role, generation) = parse(args)?;
-    if role == OutputRole::Producer {
-        let exact = serde_json::to_string(&generation)
-            .map_err(|_| refused("the output generation could not be encoded"))?;
-        if let Some(root) = fast_gate_process::sandbox::launch::writes::producer_query(&exact)
-            .map_err(|why| refused(&why.to_string()))?
-        {
-            return show(root.trim_end_matches('\n'));
-        }
+    let query = match role {
+        OutputRole::Producer => QueryRole::Producer,
+        OutputRole::Reader => QueryRole::Reader,
+    };
+    let exact = serde_json::to_string(&generation)
+        .map_err(|_| refused("the output generation could not be encoded"))?;
+    if let Some(root) = writes::output_query(query, &exact).map_err(|why| refused(&why.to_string()))? {
+        return show(root.trim_end_matches('\n'));
     }
+    resolve(role, &generation, None)
+}
+
+pub(crate) fn verify(args: &[OsString]) -> Result<Outcome, Failure> {
+    let [role, generation, registration] = args else {
+        return Err(refused("the output verifier needs an exact job registration"));
+    };
+    let registration = registration
+        .to_str()
+        .and_then(|value| serde_json::from_str::<Registration>(value).ok())
+        .ok_or_else(|| refused("the output job registration is unreadable"))?;
+    let (role, generation) = parse(&[role.clone(), generation.clone()])?;
+    resolve(role, &generation, Some(&registration))
+}
+
+fn resolve(
+    role: OutputRole, generation: &GenerationId, registration: Option<&Registration>,
+) -> Result<Outcome, Failure> {
     let (queue, _, _) = observe()?;
     let lease = queue
         .as_ref()
@@ -25,7 +46,10 @@ pub(crate) fn run(args: &[OsString]) -> Result<Outcome, Failure> {
         .transpose()?
         .flatten()
         .ok_or_else(|| refused("the output view requires a verified enclosing job"))?;
-    let view = lease.verify_output_view(&generation, role)?;
+    if registration.is_some_and(|expected| *expected != lease.registration()) {
+        return Err(refused("the enclosing job does not match the output query registration"));
+    }
+    let view = lease.verify_output_view(generation, role)?;
     show(view.root().to_str().unwrap_or(""))
 }
 

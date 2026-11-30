@@ -1,8 +1,14 @@
 //! Enter the sealed launcher's write profile while preserving ordinary checkout reads.
 
 mod mounts;
+mod query;
+mod reader;
+
+pub(in crate::sandbox::launch) use query::READER_LOCATION;
+pub use query::{QueryBinding, QueryRole};
 
 use super::entry;
+use crate::deadline::MonotonicDeadline;
 use crate::sandbox::{self, AccessMode, Grant};
 use rustix::fs::{self, Dir, Mode, OFlags, ResolveFlags};
 use std::{
@@ -10,15 +16,16 @@ use std::{
     io,
     os::{
         fd::{AsFd, OwnedFd},
-        unix::process::CommandExt,
+        unix::process::{CommandExt, ExitStatusExt},
     },
     path::{Component, Path, PathBuf},
-    process::{Command, ExitCode},
+    process::{Command, ExitCode, ExitStatus},
 };
 
 pub(super) const DISPATCH: &str = "__protected_write_exec";
 pub(super) const PREPARE: &str = "__protected_prepare";
 pub(super) const PREPARE_EXEC: &str = "__protected_prepare_exec";
+pub(super) const READER: &str = "__protected_reader";
 
 const DIR: OFlags = OFlags::PATH.union(OFlags::DIRECTORY).union(OFlags::CLOEXEC);
 const NO_LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_MAGICLINKS);
@@ -67,8 +74,23 @@ impl Root {
     }
 }
 
-pub fn prefix(roots: &[Root], env: &mut [(String, String)]) -> io::Result<Vec<String>> {
-    protected_prefix(DISPATCH, roots, env)
+pub fn reader_prefix(
+    roots: &[Root],
+    env: &mut [(String, String)],
+    cutoff: MonotonicDeadline,
+    folder: (PathBuf, (u64, u64)),
+    reader: &QueryBinding,
+) -> io::Result<Vec<String>> {
+    let mut prefix = protected_prefix(READER, roots, env)?;
+    prefix.splice(
+        2..2,
+        [
+            serde_json::to_string(&cutoff)?,
+            serde_json::to_string(&folder)?,
+            serde_json::to_string(reader)?,
+        ],
+    );
+    Ok(prefix)
 }
 
 pub fn prepare_prefix(
@@ -77,7 +99,7 @@ pub fn prepare_prefix(
     cutoff: crate::deadline::MonotonicDeadline,
     receipt: (PathBuf, (u64, u64), String),
     declared: &[PathBuf],
-    producer: Option<&str>,
+    producer: Option<&QueryBinding>,
 ) -> io::Result<Vec<String>> {
     let mut prefix = protected_prefix(PREPARE, roots, env)?;
     prefix.insert(4, serde_json::to_string(&cutoff)?);
@@ -87,14 +109,14 @@ pub fn prepare_prefix(
     Ok(prefix)
 }
 
-/// A sandboxed producer's queue lookup is served by its outer launcher.
-pub fn producer_query(generation: &str) -> io::Result<Option<String>> {
-    mounts::producer_query(generation)
+/// A sandboxed job's queue lookup is served by its outer launcher.
+pub fn output_query(role: QueryRole, generation: &str) -> io::Result<Option<String>> {
+    query::request(role, generation)
 }
 
 /// Remove a query name left by a launcher whose process tree has retired.
-pub fn retire_producer_query(path: &Path, identity: (u64, u64)) -> io::Result<()> {
-    mounts::retire_producer_query(path, identity)
+pub fn retire_output_query(path: &Path, identity: (u64, u64), role: QueryRole) -> io::Result<()> {
+    query::retire(path, identity, role)
 }
 
 fn protected_prefix(
@@ -171,6 +193,8 @@ fn open_dir(path: &Path) -> io::Result<OwnedFd> {
 pub(super) fn enter(role: &OsStr, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
     let result = if role == PREPARE_EXEC {
         mounts::execute(&mut args)
+    } else if role == READER {
+        reader::launch(&mut args)
     } else {
         execute(&mut args, role == PREPARE)
     };
@@ -194,7 +218,7 @@ fn execute(
             serde_json::from_str(&take_text(args)?)?,
             serde_json::from_str(&take_text(args)?)?,
             serde_json::from_str::<Vec<PathBuf>>(&take_text(args)?)?,
-            serde_json::from_str::<Option<String>>(&take_text(args)?)?,
+            serde_json::from_str::<Option<QueryBinding>>(&take_text(args)?)?,
         ))
     } else {
         None
@@ -210,6 +234,15 @@ fn execute(
     let mut command = Command::new(program);
     command.args(args);
     super::environment::restore(&mut command, &keys)?;
+    verify_launcher_io()?;
+    if let Some((cutoff, receipt, declared, producer)) = cutoff {
+        return mounts::launch(roots, command, cutoff, receipt, &declared, producer);
+    }
+    enforce_writes(roots)?;
+    Err(command.exec())
+}
+
+fn verify_launcher_io() -> io::Result<()> {
     entry::clean_descriptors(Dir::new(std::fs::File::open("/proc/self/fd")?)?)
         .map_err(|why| io::Error::other(format!("verify launcher descriptors: {why}")))?;
     for (fd, access, name) in [
@@ -220,9 +253,10 @@ fn execute(
         verify_pipe_or_null(fd, access)
             .map_err(|why| io::Error::other(format!("verify launcher {name}: {why}")))?;
     }
-    if let Some((cutoff, receipt, declared, producer)) = cutoff {
-        return mounts::launch(roots, command, cutoff, receipt, &declared, producer);
-    }
+    Ok(())
+}
+
+fn enforce_writes(roots: Vec<Root>) -> io::Result<()> {
     let handles = roots
         .iter()
         .map(Root::open)
@@ -239,9 +273,42 @@ fn execute(
             access: AccessMode::Null,
         }])
         .collect::<Vec<_>>();
-    sandbox::enforce_writes(&grants)?;
-    drop((handles, null));
-    Err(command.exec())
+    sandbox::enforce_writes(&grants)
+}
+
+fn notice_folder(path: &Path, identity: (u64, u64), name: &str) -> io::Result<OwnedFd> {
+    let folder = open_dir(path)?;
+    let stat = fs::fstat(&folder)?;
+    if (stat.st_dev, stat.st_ino) != identity
+        || stat.st_uid != rustix::process::geteuid().as_raw()
+        || stat.st_mode & 0o077 != 0
+        || !matches!(
+            Path::new(name).components().collect::<Vec<_>>().as_slice(),
+            [Component::Normal(_)]
+        )
+    {
+        return Err(io::Error::other("the launcher receipt directory changed"));
+    }
+    Ok(folder)
+}
+
+fn payload_exit(status: ExitStatus) -> io::Result<ExitCode> {
+    if let Some(signal) = status.signal() {
+        let signal = nix::sys::signal::Signal::try_from(signal)?;
+        nix::sys::signal::raise(signal)?;
+        return Err(io::Error::other(
+            "the signal did not terminate the launcher",
+        ));
+    }
+    Ok(ExitCode::from(shell_code(status)))
+}
+
+fn shell_code(status: ExitStatus) -> u8 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+        .try_into()
+        .unwrap_or(3)
 }
 
 fn take_text(args: &mut impl Iterator<Item = std::ffi::OsString>) -> io::Result<String> {

@@ -83,6 +83,9 @@ fn invoke(args: &[OsString], run_worker: Option<WorkerPlan>) -> Printed {
     if run_worker.is_none() && args.get(1).is_some_and(|arg| arg == output_view::NAME) {
         return emit::result(false, output_view::NAME, output_view::run(&args[2..]));
     }
+    if run_worker.is_none() && args.get(1).is_some_and(|arg| arg == output_view::VERIFY) {
+        return emit::result(false, output_view::VERIFY, output_view::verify(&args[2..]));
+    }
     let root = tree::tree();
     let words: Vec<String> = args
         .iter()

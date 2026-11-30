@@ -1,4 +1,4 @@
-//! A prepare can ask for its exact producer view without seeing the host queue's writable files.
+//! A sandboxed job can verify its assigned view without seeing the host queue's writable files.
 
 use super::notice_folder;
 use crate::deadline::MonotonicDeadline;
@@ -12,6 +12,7 @@ use rustix::fs::{
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
     io::{self, Read, Write},
@@ -22,8 +23,8 @@ use std::{
 };
 
 pub(super) const PATH: &str = "/dev/fast-gate-producer.sock";
+pub(in crate::sandbox::launch) const READER_LOCATION: &str = "FASTGATE_READER_VIEW_SOCKET_DIR";
 const LIMIT: usize = 8192;
-const NAME: &str = "prepare-output-view.sock";
 const REPLY_BUDGET: Duration = Duration::from_secs(2);
 const PIN: OFlags = OFlags::PATH.union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 const DIR: OFlags = PIN.union(OFlags::DIRECTORY);
@@ -32,11 +33,49 @@ const WITHIN: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_MAGICLINKS)
     .union(ResolveFlags::NO_XDEV);
 
+#[derive(Clone, Copy, Debug)]
+pub enum QueryRole {
+    Producer,
+    Reader,
+}
+
+impl QueryRole {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Producer => "producer",
+            Self::Reader => "reader",
+        }
+    }
+
+    fn socket_name(self) -> &'static str {
+        match self {
+            Self::Producer => "prepare-output-view.sock",
+            Self::Reader => "reader-output-view.sock",
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct QueryBinding {
+    registration: String,
+    generation: String,
+}
+
+impl QueryBinding {
+    pub fn new(registration: String, generation: String) -> Self {
+        Self {
+            registration,
+            generation,
+        }
+    }
+}
+
 pub(super) struct Server {
     listener: UnixListener,
     directory: OwnedFd,
     socket: OwnedFd,
-    assigned: String,
+    role: QueryRole,
+    assigned: QueryBinding,
     group: Cgroup,
 }
 
@@ -44,18 +83,20 @@ impl Server {
     pub(super) fn bind(
         directory: &Path,
         identity: (u64, u64),
-        assigned: String,
+        role: QueryRole,
+        assigned: QueryBinding,
     ) -> io::Result<Self> {
-        let directory = notice_folder(directory, identity, NAME)?;
+        let name = role.socket_name();
+        let directory = notice_folder(directory, identity, name)?;
         let group = Cgroup::current()?;
         // The actual retained path can exceed sockaddr_un's limit. The freshly
         // created socket is still anchored to this opened private run directory.
-        let path = format!("/proc/self/fd/{}/{NAME}", directory.as_raw_fd());
+        let path = format!("/proc/self/fd/{}/{name}", directory.as_raw_fd());
         let listener = UnixListener::bind(&path)?;
-        let socket = match fs::openat2(&directory, NAME, PIN, Mode::empty(), WITHIN) {
+        let socket = match fs::openat2(&directory, name, PIN, Mode::empty(), WITHIN) {
             Ok(socket) => socket,
             Err(why) => {
-                let _ = fs::unlinkat(&directory, NAME, AtFlags::empty());
+                let _ = fs::unlinkat(&directory, name, AtFlags::empty());
                 return Err(why.into());
             }
         };
@@ -63,6 +104,7 @@ impl Server {
             listener,
             directory,
             socket,
+            role,
             assigned,
             group,
         };
@@ -96,7 +138,7 @@ impl Server {
                 }
                 Err(Errno::INTR) => {}
                 Err(e) => return Err(e.into()),
-                Ok(_) => return Err(io::Error::other("the prepare query socket failed")),
+                Ok(_) => return Err(io::Error::other("the output query socket failed")),
             }
         }
     }
@@ -134,10 +176,15 @@ impl Server {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         io.write_all(&[1])?;
-        if receive(io)? != self.assigned || ready(supervisor, Duration::ZERO)? {
+        let role = receive(io)?;
+        let generation = receive(io)?;
+        if role != self.role.name()
+            || generation != self.assigned.generation
+            || ready(supervisor, Duration::ZERO)?
+        {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let root = host_view(&self.assigned, io.cutoff)?;
+        let root = host_view(self.role, &self.assigned, io.cutoff)?;
         if ready(supervisor, Duration::ZERO)? || !self.group.contains(creds.pid(), &task)? {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -147,18 +194,20 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let current = fs::statat(&self.directory, NAME, AtFlags::SYMLINK_NOFOLLOW);
+        let name = self.role.socket_name();
+        let current = fs::statat(&self.directory, name, AtFlags::SYMLINK_NOFOLLOW);
         if let (Ok(found), Ok(owned)) = (current, fs::fstat(&self.socket))
             && (found.st_dev, found.st_ino) == (owned.st_dev, owned.st_ino)
         {
-            let _ = fs::unlinkat(&self.directory, NAME, AtFlags::empty());
+            let _ = fs::unlinkat(&self.directory, name, AtFlags::empty());
         }
     }
 }
 
-pub(super) fn retire(path: &Path, identity: (u64, u64)) -> io::Result<()> {
-    let directory = notice_folder(path, identity, NAME)?;
-    match fs::statat(&directory, NAME, AtFlags::SYMLINK_NOFOLLOW) {
+pub(super) fn retire(path: &Path, identity: (u64, u64), role: QueryRole) -> io::Result<()> {
+    let name = role.socket_name();
+    let directory = notice_folder(path, identity, name)?;
+    match fs::statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW) {
         Err(Errno::NOENT) => Ok(()),
         Err(why) => Err(why.into()),
         Ok(socket)
@@ -166,28 +215,22 @@ pub(super) fn retire(path: &Path, identity: (u64, u64)) -> io::Result<()> {
                 && socket.st_uid == rustix::process::geteuid().as_raw()
                 && socket.st_nlink == 1 =>
         {
-            fs::unlinkat(&directory, NAME, AtFlags::empty()).map_err(Into::into)
+            fs::unlinkat(&directory, name, AtFlags::empty()).map_err(Into::into)
         }
-        Ok(_) => Err(io::Error::other(
-            "the retired prepare producer query socket changed",
-        )),
+        Ok(_) => Err(io::Error::other("the retired output query socket changed")),
     }
 }
 
-pub(in crate::sandbox::launch::writes) fn request(generation: &str) -> io::Result<Option<String>> {
-    let socket = match fs::open(PATH, PIN, Mode::empty()) {
-        Ok(fd) => fd,
-        Err(Errno::NOENT) => return Ok(None),
-        Err(why) => return Err(why.into()),
+pub(super) fn request(role: QueryRole, generation: &str) -> io::Result<Option<String>> {
+    let Some(socket) = open_socket()? else {
+        return Ok(None);
     };
-    if FileType::from_raw_mode(fs::fstat(&socket)?.st_mode) != FileType::Socket
-        || !fs::fstatvfs(&socket)?
-            .f_flag
-            .contains(StatVfsMountFlags::RDONLY)
+    let stat = fs::fstat(&socket)?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::Socket
+        || stat.st_uid != rustix::process::geteuid().as_raw()
+        || stat.st_mode & 0o777 != 0o600
     {
-        return Err(io::Error::other(
-            "the prepare producer query socket changed",
-        ));
+        return Err(io::Error::other("the output query socket changed"));
     }
     let cutoff = MonotonicDeadline::after(REPLY_BUDGET).ok_or(io::ErrorKind::TimedOut)?;
     let fd = socket_with(
@@ -196,7 +239,8 @@ pub(in crate::sandbox::launch::writes) fn request(generation: &str) -> io::Resul
         SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
         None,
     )?;
-    connect(&fd, &SocketAddrUnix::new(PATH)?)?;
+    let pinned = format!("/proc/self/fd/{}", socket.as_raw_fd());
+    connect(&fd, &SocketAddrUnix::new(pinned)?)?;
     let stream = UnixStream::from(fd);
     stream.set_nonblocking(false)?;
     let mut io = Control {
@@ -204,16 +248,45 @@ pub(in crate::sandbox::launch::writes) fn request(generation: &str) -> io::Resul
         cutoff,
     };
     accepted(&mut io)?;
+    send(&mut io, role.name().as_bytes())?;
     send(&mut io, generation.as_bytes())?;
     accepted(&mut io)?;
     receive(&mut io).map(Some)
+}
+
+fn open_socket() -> io::Result<Option<OwnedFd>> {
+    match fs::open(PATH, PIN, Mode::empty()) {
+        Ok(fd) => {
+            if !fs::fstatvfs(&fd)?
+                .f_flag
+                .contains(StatVfsMountFlags::RDONLY)
+            {
+                return Err(io::Error::other("the producer query socket is writable"));
+            }
+            return Ok(Some(fd));
+        }
+        Err(Errno::NOENT) => {}
+        Err(why) => return Err(why.into()),
+    }
+    let Some(directory) = std::env::var_os(READER_LOCATION) else {
+        return Ok(None);
+    };
+    // The reader's Landlock profile gives no write access to the retained directory.
+    let directory = super::open_dir(Path::new(&directory))?;
+    Ok(Some(fs::openat2(
+        directory,
+        QueryRole::Reader.socket_name(),
+        PIN,
+        Mode::empty(),
+        WITHIN,
+    )?))
 }
 
 fn accepted(io: &mut Control<'_>) -> io::Result<()> {
     let mut reply = [0];
     io.read_exact(&mut reply)?;
     if reply != [1] {
-        return Err(io::Error::other("the prepare producer query was refused"));
+        return Err(io::Error::other("the output query was refused"));
     }
     Ok(())
 }
@@ -239,14 +312,24 @@ fn receive(io: &mut Control<'_>) -> io::Result<String> {
     String::from_utf8(bytes).map_err(io::Error::other)
 }
 
-fn host_view(generation: &str, cutoff: MonotonicDeadline) -> io::Result<String> {
+fn host_view(
+    role: QueryRole,
+    assigned: &QueryBinding,
+    cutoff: MonotonicDeadline,
+) -> io::Result<String> {
     let output = File::from(fs::memfd_create(
-        c"fast-gate-producer-query",
+        c"fast-gate-output-query",
         MemfdFlags::CLOEXEC,
     )?);
     let mut child = crate::process::reaper::spawn(
         Command::new("/proc/self/exe")
-            .args(["__output-view", "producer", generation])
+            .args([
+                "__verify-output-view",
+                role.name(),
+                &assigned.generation,
+                &assigned.registration,
+            ])
+            .env_remove(READER_LOCATION)
             .stdin(Stdio::null())
             .stdout(output.try_clone()?),
     )?;
@@ -260,7 +343,7 @@ fn host_view(generation: &str, cutoff: MonotonicDeadline) -> io::Result<String> 
     }
     if !child.wait()?.success() {
         return Err(io::Error::other(
-            "the enclosing producer could not be verified",
+            "the enclosing output job could not be verified",
         ));
     }
     use std::os::unix::fs::FileExt;

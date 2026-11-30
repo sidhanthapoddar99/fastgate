@@ -191,34 +191,45 @@ echo done"#,
 }
 
 #[test]
-fn a_leftover_in_fast_gates_own_group_is_never_clean_for_a_target_or_a_step() {
+fn a_leftover_in_fast_gates_own_group_is_never_clean_for_a_target() {
     let s = Sample::new();
-    for which in ["target", "step"] {
-        let pid_file = s.dir.path().join(format!("joined-{which}"));
-        let script =
-            serde_json::to_string(&joins_fast_gates_group(&pid_file)).expect("quote the command");
-        let text = match which {
-            "target" => format!(
-                "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {script}]\nbudget = \"1m\"\n"
-            ),
-            _ => format!(
-                "[step.s]\ncommand = [\"sh\", \"-c\", {script}]\n\n\
-                 [target.e]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"s\"]\n"
-            ),
-        };
-        let path = s.dir.path().join(format!("joined-{which}.toml"));
-        std::fs::write(&path, text).expect("write");
-        let out = s.run_env(
-            &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
-            &[("FASTGATE_GUARD", "off"), SHORT_RETIREMENT],
-        );
-        let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
-        let pid = read_pid(&pid_file);
-        let survived = alive(pid);
-        tidy(pid);
-        assert_eq!(code(&out), 3, "{which}: {doc}");
-        assert!(!survived, "{which}: the leftover still runs");
-    }
+    let pid_file = s.dir.path().join("joined-target");
+    let (doc, exit, _) = run(
+        &s,
+        &joins_fast_gates_group(&pid_file),
+        "off",
+        &[SHORT_RETIREMENT],
+    );
+    let pid = read_pid(&pid_file);
+    let survived = alive(pid);
+    tidy(pid);
+    assert_eq!(exit, 3, "{doc}");
+    assert!(!survived, "the leftover still runs");
+}
+
+#[test]
+fn a_prepare_is_never_clean_when_namespace_teardown_kills_a_descendant() {
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[step.s]
+command = ["sh", "-ec", 'sleep 300 </dev/null >/dev/null 2>&1 & echo child-started']
+
+[target.e]
+runner = "command"
+needs = ["s"]
+command = ["touch", "consumer-started"]
+"#,
+    )
+    .unwrap();
+    let (doc, out) = s.json(&["run", "e"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    let log = std::fs::read_to_string(doc["steps"][0]["log"].as_str().unwrap()).unwrap();
+    assert!(log.contains("child-started"), "{log}");
+    assert!(log.contains("left descendants running"), "{log}");
+    assert_eq!(doc["steps"][0]["passed"], false, "{doc}");
+    assert!(!s.dir.path().join("consumer-started").exists());
 }
 
 #[test]

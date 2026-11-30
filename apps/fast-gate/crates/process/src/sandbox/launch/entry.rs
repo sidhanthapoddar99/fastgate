@@ -78,6 +78,7 @@ pub fn dispatch() -> Option<ExitCode> {
         super::writes::DISPATCH,
         super::writes::PREPARE,
         super::writes::PREPARE_EXEC,
+        super::writes::READER,
     ]
     .iter()
     .any(|value| role == *value)

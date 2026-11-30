@@ -1,12 +1,14 @@
 //! The kernel resolves writes against this mount tree for every prepare.
 
-use super::{PREPARE_EXEC, Root, entry, take_text, verify_pipe_or_null};
+use super::{
+    PREPARE_EXEC, QueryBinding, QueryRole, Root, entry, notice_folder, payload_exit, query,
+    shell_code, take_text, verify_pipe_or_null,
+};
 use crate::deadline::MonotonicDeadline;
 use crate::sandbox::launch::{Control, EXECUTE, namespace_prefix, receive_descriptors};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
 mod exclude;
-mod query;
 mod watch;
 use exclude::ExcludedViews;
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, StatxFlags};
@@ -126,7 +128,7 @@ pub(super) fn launch(
     cutoff: MonotonicDeadline,
     receipt: (PathBuf, (u64, u64), String),
     declared: &[PathBuf],
-    producer: Option<String>,
+    producer: Option<QueryBinding>,
 ) -> io::Result<ExitCode> {
     let started = now()?;
     let mut env: BTreeMap<_, _> = std::env::vars_os().collect();
@@ -183,7 +185,7 @@ pub(super) fn launch(
         descriptors.push(fd);
     }
     let producer = producer
-        .map(|generation| query::Server::bind(&receipt.0, receipt.1, generation))
+        .map(|binding| query::Server::bind(&receipt.0, receipt.1, QueryRole::Producer, binding))
         .transpose()?;
     if let Some(producer) = &producer {
         let socket = rxio::fcntl_dupfd_cloexec(producer.socket(), 0)?;
@@ -254,15 +256,7 @@ pub(super) fn launch(
     if let Some(detail) = status.as_ref().err().and_then(MountChanged::detail) {
         record_change(receipt, detail)?;
     }
-    let payload = status?;
-    if let Some(signal) = payload.signal() {
-        let signal = nix::sys::signal::Signal::try_from(signal)?;
-        nix::sys::signal::raise(signal)?;
-        return Err(io::Error::other(
-            "the prepare signal did not terminate the launcher",
-        ));
-    }
-    Ok(ExitCode::from(shell_code(payload)))
+    payload_exit(status?)
 }
 
 fn record_change(
@@ -277,32 +271,6 @@ fn record_change(
         Mode::RUSR | Mode::WUSR,
     )?;
     writeln!(File::from(file), "{detail}")
-}
-
-pub(super) fn producer_query(generation: &str) -> io::Result<Option<String>> {
-    query::request(generation)
-}
-
-pub(super) fn retire_producer_query(path: &Path, identity: (u64, u64)) -> io::Result<()> {
-    query::retire(path, identity)
-}
-
-fn notice_folder(path: &Path, identity: (u64, u64), name: &str) -> io::Result<OwnedFd> {
-    let folder = super::open_dir(path)?;
-    let stat = fs::fstat(&folder)?;
-    if (stat.st_dev, stat.st_ino) != identity
-        || stat.st_uid != rustix::process::geteuid().as_raw()
-        || stat.st_mode & 0o077 != 0
-        || !matches!(
-            Path::new(name).components().collect::<Vec<_>>().as_slice(),
-            [Component::Normal(_)]
-        )
-    {
-        return Err(io::Error::other(
-            "the prepare mount receipt directory changed",
-        ));
-    }
-    Ok(folder)
 }
 
 fn supervise(
@@ -383,14 +351,6 @@ fn observe(
     Ok(ExitStatus::from_raw(i32::from_le_bytes(receipt)))
 }
 
-fn shell_code(status: ExitStatus) -> u8 {
-    status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
-        .try_into()
-        .unwrap_or(3)
-}
-
 fn clean_path(path: &Path) -> bool {
     path.is_absolute()
         && path != Path::new("/")
@@ -418,6 +378,7 @@ pub(super) fn execute(args: &mut impl Iterator<Item = OsString>) -> io::Result<E
     verify_pipe_or_null(std::io::stderr(), OFlags::WRONLY)
         .map_err(|e| at("check prepare stderr", e))?;
     let socket = authorize(&setup)?;
+    crate::process::tree::become_subreaper().map_err(io::Error::other)?;
     super::super::super::enforce_namespace().map_err(|e| at("restrict prepare syscalls", e))?;
     eprintln!(
         "fast-gate prepare namespace setup: {} us",
@@ -437,6 +398,13 @@ pub(super) fn execute(args: &mut impl Iterator<Item = OsString>) -> io::Result<E
     let status = command
         .status()
         .map_err(|e| at("exec prepare payload", e))?;
+    // The namespace will kill survivors on exit. Check first so that forced
+    // teardown cannot turn a producer with live descendants into a pass.
+    if status.success() && !crate::process::tree::no_children().map_err(io::Error::other)? {
+        return Err(io::Error::other(
+            "the prepare exited with status 0 but left descendants running",
+        ));
+    }
     let mut control = Control {
         stream: &socket,
         cutoff: setup.cutoff,

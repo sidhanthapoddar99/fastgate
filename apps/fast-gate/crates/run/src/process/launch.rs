@@ -4,7 +4,7 @@ use super::{Ended, Launcher, lock, owned, scope};
 use crate::folder::Folder;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_observe::{Evidence, Recorder, Trace, Unkeyable};
-use fast_gate_process::sandbox::launch::writes::{self, Root};
+use fast_gate_process::sandbox::launch::writes::{self, QueryBinding, QueryRole, Root};
 use std::{
     os::unix::process::CommandExt,
     path::PathBuf,
@@ -18,9 +18,9 @@ type ChildArgs = (Vec<String>, PathBuf, Vec<(String, String)>);
 pub(crate) enum WriteProfile {
     Prepare {
         declared: Vec<PathBuf>,
-        producer: Option<String>,
+        producer: Option<QueryBinding>,
     },
-    Reader,
+    Reader(QueryBinding),
 }
 
 pub(super) struct WriteBoundary {
@@ -86,20 +86,53 @@ impl Launcher {
             .is_some())
     }
 
-    pub(super) fn retire_prepare_query(&self) {
+    pub(super) fn retire_output_query(&self) {
         let Some(boundary) = &self.writes else {
             return;
         };
-        if matches!(
-            &boundary.profile,
+        let role = match &boundary.profile {
             WriteProfile::Prepare {
-                producer: Some(_),
-                ..
-            }
-        ) && let Err(why) =
-            writes::retire_producer_query(boundary.receipts.path(), boundary.receipts.identity())
-        {
+                producer: Some(_), ..
+            } => QueryRole::Producer,
+            WriteProfile::Reader(_) => QueryRole::Reader,
+            WriteProfile::Prepare { producer: None, .. } => return,
+        };
+        if let Err(why) = writes::retire_output_query(
+            boundary.receipts.path(),
+            boundary.receipts.identity(),
+            role,
+        ) {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why.to_string()));
+        }
+    }
+
+    fn write_prefix(
+        &self,
+        boundary: &WriteBoundary,
+        deadline: Option<Instant>,
+        env: &mut [(String, String)],
+    ) -> std::io::Result<Vec<String>> {
+        let cutoff = deadline
+            .and_then(fast_gate_process::deadline::MonotonicDeadline::from_instant)
+            .ok_or_else(|| std::io::Error::other("the protected job has no startup deadline"))?;
+        let path = boundary.receipts.path().to_owned();
+        let identity = boundary.receipts.identity();
+        let scoped = lock(&self.slice).is_some();
+        match &boundary.profile {
+            WriteProfile::Prepare { declared, producer } => writes::prepare_prefix(
+                &boundary.roots,
+                env,
+                cutoff,
+                (path, identity, self.mount_receipt_name()),
+                declared,
+                producer.as_ref().filter(|_| scoped),
+            ),
+            WriteProfile::Reader(binding) if scoped => {
+                writes::reader_prefix(&boundary.roots, env, cutoff, (path, identity), binding)
+            }
+            WriteProfile::Reader(_) => Err(std::io::Error::other(
+                "the output reader requires a verified cgroup scope",
+            )),
         }
     }
 
@@ -247,30 +280,10 @@ impl Launcher {
             .writes
             .as_ref()
             .map(|boundary| {
-                let prefix = match &boundary.profile {
-                    WriteProfile::Prepare { declared, producer } => deadline
-                        .and_then(fast_gate_process::deadline::MonotonicDeadline::from_instant)
-                        .ok_or_else(|| std::io::Error::other("the prepare has no startup deadline"))
-                        .and_then(|cutoff| {
-                            let receipt = (
-                                boundary.receipts.path().to_owned(),
-                                boundary.receipts.identity(),
-                                self.mount_receipt_name(),
-                            );
-                            writes::prepare_prefix(
-                                &boundary.roots,
-                                &mut env,
-                                cutoff,
-                                receipt,
-                                declared,
-                                lock(&self.slice).as_ref().and(producer.as_deref()),
-                            )
-                        }),
-                    WriteProfile::Reader => writes::prefix(&boundary.roots, &mut env),
-                };
-                prefix.map_err(|why| {
-                    Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string()))
-                })
+                self.write_prefix(boundary, deadline, &mut env)
+                    .map_err(|why| {
+                        Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string()))
+                    })
             })
             .transpose()?;
         let explicit = self

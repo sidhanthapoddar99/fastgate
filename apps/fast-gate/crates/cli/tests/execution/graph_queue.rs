@@ -1448,7 +1448,7 @@ view=$("{helper}" __output-view producer "$FASTGATE_OUTPUT_GENERATION")
 test "$view" = "$FASTGATE_RUN_DIR"
 wrong=$(/usr/bin/python3 -I -B -c 'import json, os; generation=json.loads(os.environ["FASTGATE_OUTPUT_GENERATION"]); generation["producer"]="wrong-producer"; print(json.dumps(generation))')
 if refusal=$("{helper}" __output-view producer "$wrong" 2>&1); then exit 27; else test "$?" -eq 3; fi
-printf '%s\n' "$refusal" | grep -q 'the prepare producer query was refused'
+printf '%s\n' "$refusal" | grep -q 'the output query was refused'
 echo producer-query-ready
 while ! test -f release-query; do sleep .02; done
 "#
@@ -1492,6 +1492,70 @@ while ! test -f release-query; do sleep .02; done
     );
     let err = std::os::unix::net::UnixStream::connect(&socket).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[test]
+#[ignore = "requires Landlock, unprivileged FUSE and a systemd guard"]
+fn a_sandboxed_reader_can_only_query_its_own_generation_as_a_reader() {
+    let sample = common::Sample::new();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let helper = env!("CARGO_BIN_EXE_fast-gate");
+    single_prepare(&sample, "");
+    let config = sample.dir.path().join("fast-gate.toml");
+    let body = format!(
+        r#"
+refuse() {{
+  if failure=$("{helper}" __output-view "$1" "$2" 2>&1); then exit 31; else test "$?" -eq 3; fi
+  printf '%s\n' "$failure" | grep -q 'the output query was refused'
+}}
+verified=$("{helper}" __output-view reader "$FASTGATE_OUTPUT_GENERATION")
+test "$verified" = "$FASTGATE_RUN_DIR"
+refuse producer "$FASTGATE_OUTPUT_GENERATION"
+if test -f other-generation; then
+  other=$(cat other-generation)
+  test "$other" != "$FASTGATE_OUTPUT_GENERATION"
+  refuse reader "$other"
+fi
+printf 'reader-generation %s\n' "$FASTGATE_OUTPUT_GENERATION"
+printf 'reader-query-directory %s\n' "$FASTGATE_READER_VIEW_SOCKET_DIR"
+"#
+    );
+    let original = std::fs::read_to_string(&config).unwrap();
+    let reader = serde_json::json!(["sh", "-ec", body]);
+    std::fs::write(
+        config,
+        original.replace(r#"command = ["true"]"#, &format!("command = {reader}")),
+    )
+    .unwrap();
+    let (audit, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "bundle", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 0, "{audit}");
+    for _ in 0..2 {
+        let (report, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+        let log = report["targets"][0]["parts"][0]["log"]
+            .as_str()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .unwrap_or_default();
+        assert_eq!(code, 0, "{report}\n{log}");
+        assert_eq!(report["cases"]["passed"], 1, "{report}");
+        let field = |prefix| {
+            log.lines()
+                .find_map(|line| line.strip_prefix(prefix))
+                .unwrap()
+        };
+        let generation = field("reader-generation ");
+        let directory = field("reader-query-directory ");
+        let dir = std::fs::File::open(directory).unwrap();
+        use std::os::fd::AsRawFd;
+        let socket = format!("/proc/self/fd/{}/reader-output-view.sock", dir.as_raw_fd());
+        let denied = std::os::unix::net::UnixStream::connect(socket).unwrap_err();
+        assert_eq!(denied.kind(), std::io::ErrorKind::NotFound);
+        std::fs::write(sample.dir.path().join("other-generation"), generation).unwrap();
+    }
 }
 
 pub(super) fn await_prepare_log(
