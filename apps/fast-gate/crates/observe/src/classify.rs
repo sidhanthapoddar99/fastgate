@@ -38,7 +38,12 @@ impl Policy {
     }
 
     pub fn protected(root: ReadOnlyRoot) -> Self {
-        let mut policy = Self::project(root.path().to_owned());
+        let logical = root.path().to_owned();
+        Self::projected(root, logical)
+    }
+
+    pub fn projected(root: ReadOnlyRoot, logical: PathBuf) -> Self {
+        let mut policy = Self::project(logical);
         policy.protected = Some(root);
         policy
     }
@@ -51,7 +56,7 @@ impl Policy {
         let sealed = || {
             self.protected
                 .as_ref()
-                .is_some_and(|root| root.binds(&access.path, access.presence))
+                .is_some_and(|root| root.binds(&self.root, &access.path, access.presence))
                 .then(|| access.path.clone())
         };
         let Some(path) = access.resolved.or_else(sealed) else {
@@ -79,7 +84,12 @@ impl Policy {
             evidence.unkeyable.insert(Unkeyable::IncompleteTrace);
             return;
         }
-        match executable::interpreter(path) {
+        let file = self.protected.as_ref().and_then(|root| {
+            let relative = path.strip_prefix(&self.root).ok()?;
+            root.binds(&self.root, path, Presence::Present)
+                .then(|| root.path().join(relative))
+        });
+        match executable::interpreter(file.as_deref().unwrap_or(path)) {
             Ok(Some(interpreter)) => self.record_access(
                 evidence,
                 Access {

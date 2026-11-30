@@ -1,5 +1,7 @@
 //! The protected cache path with a real mount, tracer and retired queue producer.
 
+mod fuse;
+
 use super::publication::{Owner, Staged};
 use fast_gate_cache::{
     Cache, Context, Input, InputKind, Lookup, Prepared, ProtectedView, Provider, Unkeyable,

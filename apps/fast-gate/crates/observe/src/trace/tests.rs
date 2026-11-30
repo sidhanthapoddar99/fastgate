@@ -6,6 +6,36 @@ fn parse(trace: &str) -> Parsed {
 }
 
 #[test]
+fn protected_tracing_requires_the_exact_payload_transition() {
+    let read = |input: &str| {
+        read_payload(
+            Cursor::new(input),
+            Path::new("/p"),
+            None,
+            Some(("/helper".into(), "/p/program".into())),
+        )
+    };
+    let setup = "1 execve(\"/helper\", [...], 0x0) = 0\n\
+                 1 seccomp(0, 0, 0) = 0\n";
+    let payload = "1 execve(\"/p/program\", [...], 0x0) = 0\n";
+    let end = "1 +++ exited with 0 +++\n";
+    let okay = read(&format!("{setup}{payload}{end}"));
+    assert!(okay.faults.is_empty());
+    assert!(
+        okay.accesses
+            .iter()
+            .any(|seen| seen.path == Path::new("/p/program"))
+    );
+    for event in ["", "1 execve(\"/p/other\", [...], 0x0) = 0\n"] {
+        assert!(
+            read(&format!("{setup}{event}{end}"))
+                .faults
+                .contains(&Unkeyable::IncompleteTrace)
+        );
+    }
+}
+
+#[test]
 fn children_and_resumed_syscalls_keep_each_kind() {
     let parsed = parse(concat!(
         "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n",

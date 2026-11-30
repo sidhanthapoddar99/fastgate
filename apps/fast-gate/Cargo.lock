@@ -327,6 +327,7 @@ dependencies = [
  "fast-gate-git",
  "fast-gate-home",
  "fast-gate-observe",
+ "fast-gate-process",
  "fast-gate-queue",
  "fast-gate-run",
  "fast-gate-select",
@@ -349,6 +350,7 @@ dependencies = [
  "fast-gate-git",
  "fast-gate-home",
  "fast-gate-observe",
+ "fast-gate-queue",
  "fast-gate-select",
  "rustix",
  "serde",
@@ -433,7 +435,7 @@ dependencies = [
 name = "fast-gate-observe"
 version = "0.1.16"
 dependencies = [
- "nix",
+ "nix 0.32.0",
  "rustix",
  "serde",
 ]

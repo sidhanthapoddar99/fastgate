@@ -6,7 +6,7 @@ mod publication;
 mod tree;
 
 pub use manifest::{MirrorManifest, Snapshot, Source};
-pub use publication::{EnteredSource, PublishedSource, SourceGrant, SourceMount};
+pub use publication::{EnteredSource, PublishedSource, SourceExecution, SourceGrant, SourceMount};
 
 use super::fs::{OwnedRoot, RootIdentity};
 use super::{Generation, LaneId};

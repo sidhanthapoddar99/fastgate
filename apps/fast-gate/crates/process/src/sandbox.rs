@@ -1,6 +1,7 @@
 //! Kernel restrictions for the trusted producer launcher after it enters its execution view.
 
 mod ipc;
+pub mod launch;
 mod shm;
 
 pub use shm::SharedMemoryBaseline;
@@ -13,6 +14,10 @@ use rustix::fs::{FileType, fstat, makedev};
 use std::{io, os::fd::BorrowedFd};
 
 const ABI: ABI = ABI::V9;
+
+pub fn replace_stdin(device: BorrowedFd<'_>) -> io::Result<()> {
+    Ok(nix::unistd::dup2_stdin(device)?)
+}
 
 /// The launcher opens and verifies rules inside the exact protected view before granting access.
 pub struct Grant<'a> {

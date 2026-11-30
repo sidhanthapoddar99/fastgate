@@ -64,11 +64,11 @@ impl ReadOnlyRoot {
         Ok(())
     }
 
-    pub(crate) fn binds(&self, path: &Path, presence: Presence) -> bool {
+    pub(crate) fn binds(&self, root: &Path, path: &Path, presence: Presence) -> bool {
         if forbidden(path) || path.components().any(|c| c == Component::ParentDir) {
             return false;
         }
-        let Ok(relative) = path.strip_prefix(&self.path) else {
+        let Ok(relative) = path.strip_prefix(root) else {
             return false;
         };
         let suffix = if relative.as_os_str().is_empty() {

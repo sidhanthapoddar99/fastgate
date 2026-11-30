@@ -1,5 +1,9 @@
 //! The provider owns the generation pin. The cache owns the key and execution checks.
 
+mod lane;
+
+pub use lane::LaneSource;
+
 use crate::{Cache, Candidate, Context, Input, Lookup, Snapshot, Unkeyable};
 use fast_gate_home::CaseKeys;
 use fast_gate_observe::{Evidence, Policy, ReadOnlyRoot, RootIdentity, RunIdentity};
@@ -57,6 +61,10 @@ impl ProtectedView {
 
     pub fn observation_policy(&self) -> Policy {
         Policy::protected(self.root.clone())
+    }
+
+    pub fn observation_projection(&self, logical_root: &Path) -> Policy {
+        Policy::projected(self.root.clone(), logical_root.to_owned())
     }
 
     pub fn binding(&self) -> &ViewBinding {

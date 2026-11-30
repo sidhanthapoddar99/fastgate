@@ -17,6 +17,14 @@ impl Generation {
         &self.lane
     }
 
+    pub fn epoch(&self) -> &RunId {
+        &self.epoch
+    }
+
+    pub fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
     pub(super) fn follows(&self, previous: &Self) -> bool {
         self.lane == previous.lane
             && self.epoch == previous.epoch

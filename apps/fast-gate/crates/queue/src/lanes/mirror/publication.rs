@@ -11,11 +11,12 @@ use crate::lanes::{Generation, LanePins};
 use crate::model::Registration;
 use freeze::FrozenTree;
 use mount::{Mount, read_only_identity};
-use rustix::fd::AsFd;
+use rustix::fd::{AsFd, OwnedFd};
 use rustix::io::Errno;
 use std::io;
 use std::num::NonZeroU64;
 use std::path::{Component, Path, PathBuf};
+use std::time::Instant;
 
 /// An enforced read-only publication of a verified mirror generation.
 #[must_use = "the source provider must stay live through the generation's consumers"]
@@ -149,6 +150,36 @@ impl SourceGrant<'_> {
             identity: actual,
             grant: self,
         })
+    }
+
+    /// Authorize exec only after this registered grant has verified the descriptor the
+    /// restricted helper opened from inside the entered namespace.
+    pub fn authorize_launch(
+        &self,
+        launch: fast_gate_process::sandbox::launch::Pending,
+        deadline: Instant,
+    ) -> io::Result<SourceExecution<'_>> {
+        let mut entered = None;
+        let root = launch.authorize(deadline, |root| {
+            entered = Some(self.verify_entered(root)?);
+            Ok(())
+        })?;
+        Ok(SourceExecution {
+            entered: entered.ok_or(Errno::STALE)?,
+            _root: root,
+        })
+    }
+}
+
+/// Live source proof from the protected launcher. Hold it until verified retirement.
+pub struct SourceExecution<'a> {
+    entered: EnteredSource<'a>,
+    _root: OwnedFd,
+}
+
+impl SourceExecution<'_> {
+    pub fn entered(&self) -> &EnteredSource<'_> {
+        &self.entered
     }
 }
 

@@ -2,6 +2,7 @@ use rustix::fs::{self, Dir, Mode, OFlags, StatVfsMountFlags};
 use std::{fs::metadata, io, num::NonZeroU64, os::fd::OwnedFd, os::unix::fs::MetadataExt};
 
 /// Captured by the launcher before asking the view provider to enter a fresh mount namespace.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SharedMemoryBaseline {
     namespace: u64,
     device: u64,

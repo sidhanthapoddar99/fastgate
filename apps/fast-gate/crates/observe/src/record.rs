@@ -10,12 +10,13 @@ use std::{
     collections::BTreeMap,
     io,
     os::fd::{AsRawFd, OwnedFd},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 const FINALIZATION_BUDGET: Duration = Duration::from_secs(2);
 const STRACE: &str = "/usr/bin/strace";
+pub const MOUNTED_TRACE: &str = "/fast-gate-trace";
 const SYSCALLS: &str = concat!(
     "%file,%process,mmap,mmap2,getdents,getdents64,pipe,pipe2,read,readv,pread64,preadv,preadv2,",
     "%network,%ipc,mq_open,mq_unlink,mq_timedsend,mq_timedreceive,mq_notify,mq_getsetattr,",
@@ -32,6 +33,7 @@ pub struct Recorder {
     passed: usize,
     scratch: Option<PathBuf>,
     working_dir: Option<PathBuf>,
+    payload: Option<(PathBuf, PathBuf)>,
 }
 
 impl Recorder {
@@ -43,6 +45,7 @@ impl Recorder {
             passed: 0,
             scratch: None,
             working_dir: None,
+            payload: None,
             evidence: Evidence::new(identity),
         }
     }
@@ -53,6 +56,11 @@ impl Recorder {
 
     pub fn working_dir(&mut self, cwd: PathBuf) {
         self.working_dir = Some(cwd);
+    }
+
+    /// The launcher must authenticate the helper before allowing it to exec the workload.
+    pub fn protected_payload(&mut self, helper: PathBuf, payload: PathBuf) {
+        self.payload = Some((helper, payload));
     }
 
     pub fn cargo_workspace(&mut self, root: PathBuf) {
@@ -69,6 +77,23 @@ impl Recorder {
 
     /// A missing tracer can leave the normal workload runnable, but the result cannot get a key.
     pub fn begin(&mut self, deadline: Option<Instant>) -> io::Result<Option<Trace>> {
+        self.begin_with_pipe(deadline, None)
+    }
+
+    /// Use a kernel pipe with a mountable name in the supervisor's private scratch.
+    pub fn begin_mounted(
+        &mut self,
+        deadline: Option<Instant>,
+        fifo: &Path,
+    ) -> io::Result<Option<Trace>> {
+        self.begin_with_pipe(deadline, Some(fifo))
+    }
+
+    fn begin_with_pipe(
+        &mut self,
+        deadline: Option<Instant>,
+        fifo: Option<&Path>,
+    ) -> io::Result<Option<Trace>> {
         if self
             .evidence
             .unkeyable
@@ -91,7 +116,12 @@ impl Recorder {
             .working_dir
             .as_ref()
             .unwrap_or(&self.classifier.policy.root);
-        match Trace::start(cwd.clone(), self.scratch.clone()) {
+        match Trace::start(
+            cwd.clone(),
+            self.scratch.clone(),
+            self.payload.clone(),
+            fifo,
+        ) {
             Ok(trace) => {
                 self.started += 1;
                 Ok(Some(trace))
@@ -189,20 +219,40 @@ fn contradictory_presence(evidence: &Evidence) -> bool {
 pub struct Trace {
     writer: OwnedFd,
     reader: bounded::TraceReader,
+    fifo: Option<NamedPipe>,
 }
 
 impl Trace {
-    fn start(root: PathBuf, scratch: Option<PathBuf>) -> io::Result<Self> {
-        let (writer, reader) = bounded::TraceReader::start(root, scratch)?;
-        Ok(Self { writer, reader })
+    fn start(
+        root: PathBuf,
+        scratch: Option<PathBuf>,
+        payload: Option<(PathBuf, PathBuf)>,
+        fifo: Option<&Path>,
+    ) -> io::Result<Self> {
+        let fifo = fifo.map(NamedPipe::create).transpose()?;
+        let (writer, reader) = bounded::TraceReader::start(
+            root,
+            scratch,
+            payload,
+            fifo.as_ref().map(|pipe| pipe.0.as_path()),
+        )?;
+        Ok(Self {
+            writer,
+            reader,
+            fifo,
+        })
     }
 
     pub fn prefix(&self) -> Vec<String> {
-        let output = format!(
-            "/proc/{}/fd/{}",
-            std::process::id(),
-            self.writer.as_raw_fd()
-        );
+        let output = if self.fifo.is_some() {
+            MOUNTED_TRACE.to_owned()
+        } else {
+            format!(
+                "/proc/{}/fd/{}",
+                std::process::id(),
+                self.writer.as_raw_fd()
+            )
+        };
         [
             STRACE,
             "-f",
@@ -223,10 +273,36 @@ impl Trace {
         .collect()
     }
 
+    pub fn mount_from(&self) -> Option<&Path> {
+        self.fifo.as_ref().map(|pipe| pipe.0.as_path())
+    }
+
     fn finish(self, until: Instant) -> io::Result<trace::Parsed> {
-        let Self { writer, reader } = self;
+        let Self {
+            writer,
+            reader,
+            fifo: _fifo,
+        } = self;
         drop(writer);
         reader.finish(until)
+    }
+}
+
+struct NamedPipe(PathBuf);
+
+impl NamedPipe {
+    fn create(path: &Path) -> io::Result<Self> {
+        nix::unistd::mkfifo(
+            path,
+            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+        )?;
+        Ok(Self(path.to_owned()))
+    }
+}
+
+impl Drop for NamedPipe {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 
