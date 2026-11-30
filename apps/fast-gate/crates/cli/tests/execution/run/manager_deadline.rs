@@ -68,14 +68,26 @@ timeout = "30s"
         &shim,
         r#"#!/bin/sh
 case " $* " in
-    *' -p InvocationID '*_0_0.scope' ')
-        if [ ! -f "$FG_FIRST_PROBE" ]; then
-            touch "$FG_FIRST_PROBE"
-            "$FG_SYSTEMCTL" "$@" | sed 's/^InvocationID=.*/InvocationID=/'
-            exit $?
-        fi
-        touch "$FG_SCOPE_VERIFIED"
-        ;;
+    *' -p ControlGroup -p ControlGroupId -p InvocationID -- '*.scope' ')
+        for unit do :; done
+        owner=$("$FG_SYSTEMCTL" --user show --value -p Description -- "$unit") || exit "$?"
+        case "$owner" in
+            'fast-gate '*'/0')
+                reply=$("$FG_SYSTEMCTL" "$@") || exit "$?"
+                invocation=$(printf '%s\n' "$reply" | sed -n 's/^InvocationID=//p')
+                case "$invocation" in
+                    ''|00000000000000000000000000000000) ;;
+                    *)
+                        if [ ! -f "$FG_FIRST_PROBE" ]; then
+                            touch "$FG_FIRST_PROBE"
+                            printf '%s\n' "$reply" | sed 's/^InvocationID=.*/InvocationID=/'
+                            exit "$?"
+                        fi
+                        touch "$FG_SCOPE_VERIFIED" ;;
+                esac
+                printf '%s\n' "$reply"
+                exit "$?" ;;
+        esac ;;
 esac
 exec "$FG_SYSTEMCTL" "$@"
 "#,
@@ -125,10 +137,15 @@ fn a_spawned_launcher_with_an_expired_ownership_probe_keeps_its_claim() {
     std::fs::write(
         &shim,
         r#"#!/bin/sh
-case "$*" in
-  *' -p ControlGroupId '*'fastgate_'*)
-    echo "$$" >> "$FG_PROBES"
-    exec /bin/sleep 10 ;;
+case " $* " in
+  *' -p ControlGroup -p ControlGroupId -p InvocationID -- '*.scope' ')
+    for unit do :; done
+    owner=$(PATH="$FG_REAL_PATH" systemctl --user show --value -p Description -- "$unit") || exit "$?"
+    case "$owner" in
+        'fast-gate launch '*)
+            echo "$$" >> "$FG_PROBES"
+            exec /bin/sleep 10 ;;
+    esac ;;
 esac
 PATH="$FG_REAL_PATH" exec systemctl "$@"
 "#,

@@ -1198,14 +1198,13 @@ fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
 #[test]
 fn a_successful_run_needs_the_scope_policy_at_start_and_can_finish_with_a_plain_slice() {
     let s = sample();
-    let script = r#"
-d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
-case "$d" in */*fastgate_*.scope) ;; *) exit 5;; esac
-test "$(cat "$d/memory.oom.group")" = 1
-test "$(cat "${d%/*}/memory.oom.group")" = 0
+    let script = OWNED_EXEC_SCOPE.to_owned()
+        + r#"
+test "$(cat "$own/memory.oom.group")" = 1
+test "$(cat "$group/memory.oom.group")" = 0
 "#;
     let out = s.run(&[
-        "queue", "exec", "--edit", "--memory", "64MiB", "--", "sh", "-ec", script,
+        "queue", "exec", "--edit", "--memory", "64MiB", "--", "sh", "-ec", &script,
     ]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
 }
