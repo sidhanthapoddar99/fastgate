@@ -74,43 +74,59 @@ enum Preparation<'a> {
     Shared(staging::Candidate<'a>, staging::proof::Verified),
 }
 
-pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a>, String> {
-    let selected = &work.picked.targets;
+pub(super) enum Refusal {
+    Serial(String),
+    Local(String),
+}
+
+pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a>, Refusal> {
     let config = &work.loaded.config;
-    let graph = Graph::select(&config.graph, selected, work.filter, work.fail_fast)
-        .map_err(|target| format!("the selected target `{target}` has no graph"))?;
-    if has_external(config, selected, &graph) {
-        return Err("serial execution preserves the shared external resources".into());
+    let graph = selected_graph(work).map_err(Refusal::Serial)?;
+    if has_external(config, &work.picked.targets, &graph) {
+        return Err(Refusal::Serial(
+            "serial execution preserves the shared external resources".into(),
+        ));
     }
-    let candidates = staging::Candidate::select(config, &graph)?;
+    let candidates = staging::Candidate::select(config, &graph).map_err(Refusal::Serial)?;
+    for candidate in &candidates {
+        if let Some(reason) = shared_step_write(config, &candidate.plan) {
+            return Err(Refusal::Serial(reason));
+        }
+    }
+    let without_proof = |why| {
+        if staging::recipe_clash(config, &graph).is_some() {
+            Refusal::Local(why)
+        } else {
+            Refusal::Serial(why)
+        }
+    };
     if !candidates.is_empty() && !fast_gate_process::sandbox::pathname_socket_rules() {
-        return Err(
-            "Landlock RESOLVE_UNIX is unavailable, so the parts will prepare separately".into(),
-        );
+        return Err(without_proof(
+            "shared preparation requires Landlock RESOLVE_UNIX".into(),
+        ));
     }
     let prepare = candidates
         .into_iter()
         .map(|candidate| {
-            if let Some(reason) = shared_step_write(config, &candidate.plan) {
-                return Err(reason);
-            }
             if work.prepare_audit {
                 let proof =
                     staging::proof::Audit::begin(home, work, &candidate).map_err(|failure| {
-                        failure
-                            .0
-                            .iter()
-                            .map(|diag| diag.cause.as_str())
-                            .collect::<Vec<_>>()
-                            .join(". ")
+                        Refusal::Serial(
+                            failure
+                                .0
+                                .iter()
+                                .map(|diag| diag.cause.as_str())
+                                .collect::<Vec<_>>()
+                                .join(". "),
+                        )
                     })?;
                 return Ok(Preparation::Audit(candidate, proof));
             }
             let proof = staging::proof::verified(home, work, &candidate).ok_or_else(|| {
-                format!(
-                    "serial execution until `{}` verifies this producer plan",
+                without_proof(format!(
+                    "shared preparation needs `{}` to verify this producer plan",
                     audit_command(work)
-                )
+                ))
             })?;
             Ok(Preparation::Shared(candidate, proof))
         })
@@ -118,14 +134,28 @@ pub(super) fn select<'a>(home: &Home, work: &'a Work<'_>) -> Result<Selection<'a
     Ok(Selection { graph, prepare })
 }
 
-pub(super) fn local_prepares(work: &Work<'_>) -> Result<Selection<'static>, Failure> {
-    let mut graph = Graph::select(
+fn selected_graph(work: &Work<'_>) -> Result<Graph<Registration>, String> {
+    Graph::select(
         &work.loaded.config.graph,
         &work.picked.targets,
         work.filter,
         work.fail_fast,
     )
-    .map_err(|target| fault(format!("the selected target `{target}` has no graph")))?;
+    .map_err(|target| format!("the selected target `{target}` has no graph"))
+}
+
+pub(super) fn verify_serial_recipe(work: &Work<'_>) -> Result<(), Failure> {
+    let graph = selected_graph(work).map_err(fault)?;
+    if let Some(clash) = staging::recipe_clash(&work.loaded.config, &graph) {
+        return Err(fault(format!(
+            "one serial lease cannot preserve these prepare recipes: {clash}"
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn local_prepares(work: &Work<'_>) -> Result<Selection<'static>, Failure> {
+    let mut graph = selected_graph(work).map_err(fault)?;
     graph
         .prepare_in_leaves()
         .map_err(|_| fault("the selection could not prepare locally"))?;

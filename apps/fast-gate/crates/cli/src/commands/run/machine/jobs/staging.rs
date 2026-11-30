@@ -67,26 +67,51 @@ pub(super) struct Candidate<'a> {
     pub output: &'a PrepareOutput,
 }
 
+fn selected_leaves<'a, H: Eq>(
+    config: &'a Config,
+    graph: &'a Graph<H>,
+) -> impl Iterator<Item = (&'a str, &'a fast_gate_config::build::graph::Leaf)> {
+    graph.nodes().filter_map(|id| {
+        let parent = match id {
+            JobId::Target(parent) | JobId::Part { parent, .. } => parent,
+            JobId::Step(_) | JobId::Prepare(_) => return None,
+        };
+        let leaf = config
+            .graph
+            .leaves(parent)
+            .and_then(|leaves| leaves.iter().find(|leaf| leaf.id == *id))
+            .expect("a selected leaf");
+        (!leaf.prepares.is_empty()).then_some((parent.as_str(), leaf))
+    })
+}
+
+pub(super) fn recipe_clash<H: Eq>(config: &Config, graph: &Graph<H>) -> Option<String> {
+    let mut leaves = selected_leaves(config, graph).map(|(_, leaf)| leaf);
+    let first = leaves.next()?;
+    let different = leaves.find(|leaf| leaf.prepares != first.prepares)?;
+    let name = |id: &JobId| match id {
+        JobId::Target(target) => target.clone(),
+        JobId::Part { parent, name } => format!("{parent}::{name}"),
+        _ => unreachable!("a selected leaf"),
+    };
+    Some(format!(
+        "`{}` needs [{}] and `{}` needs [{}]",
+        name(&first.id),
+        first.prepares.join(", "),
+        name(&different.id),
+        different.prepares.join(", "),
+    ))
+}
+
 impl<'a> Candidate<'a> {
     pub fn select<H: Eq>(config: &'a Config, graph: &Graph<H>) -> Result<Vec<Self>, String> {
         let mut candidates: Vec<Self> = Vec::new();
-        for id in graph.nodes() {
-            let parent = match id {
-                JobId::Target(parent) | JobId::Part { parent, .. } => parent,
-                JobId::Step(_) | JobId::Prepare(_) => continue,
-            };
+        for (parent, leaf) in selected_leaves(config, graph) {
+            let id = &leaf.id;
             let (target, run) = config
                 .runs
                 .get_key_value(parent)
                 .expect("a selected target");
-            let leaf = config
-                .graph
-                .leaves(parent)
-                .and_then(|leaves| leaves.iter().find(|leaf| leaf.id == *id))
-                .expect("a selected leaf");
-            if leaf.prepares.is_empty() {
-                continue;
-            }
             let output = run.prepare_output.as_ref().ok_or_else(|| {
                 format!(
                     "serial execution preserves the shared preparation for {}; target `{target}` has no prepare-output contract",

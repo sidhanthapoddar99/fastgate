@@ -193,8 +193,17 @@ pub(super) fn launch(
                     warnings = reasons;
                 }
             },
-            Err(why) if work.prepare_audit => return Err(fault(why)),
-            Err(why) => warnings.push(Diagnostic::warning(
+            Err(jobs::Refusal::Serial(why) | jobs::Refusal::Local(why)) if work.prepare_audit => {
+                return Err(fault(why));
+            }
+            Err(jobs::Refusal::Local(why)) => {
+                warnings.push(Diagnostic::warning(
+                    &fast_gate_diag::codes::run::SERIAL_PARTS,
+                    format!("{why}. Each leaf will prepare separately"),
+                ));
+                retry = Some(RunId::new(work.run_id)?);
+            }
+            Err(jobs::Refusal::Serial(why)) => warnings.push(Diagnostic::warning(
                 &fast_gate_diag::codes::run::SERIAL_PARTS,
                 why,
             )),
@@ -223,6 +232,7 @@ fn serial(
     mut warnings: Vec<Diagnostic>,
     work: &Work<'_>,
 ) -> Result<Outcome, Failure> {
+    jobs::verify_serial_recipe(work)?;
     let (mut request, _) = request(queue, work, None, None, &mut warnings)?;
     reserve_prepare_cache(&mut request, work, &work.picked.targets)?;
     warnings.extend(

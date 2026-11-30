@@ -2457,14 +2457,25 @@ command = ["sh", "-ec", 'test -n "${FASTGATE_OUTPUT_GENERATION:-}" || test -f al
         false,
     );
     assert_eq!(code, 0, "{proof}");
+    std::fs::write(root.join("allow-local"), []).unwrap();
     let (serial, code) = stage_command(&sample, disk.path(), &["run", "forward", "reverse"], false);
-    assert_eq!(code, 1, "{serial}");
+    assert_eq!(code, 0, "{serial}");
+    assert_eq!(serial["cases"]["passed"], 2, "{serial}");
     assert!(
         serial["diagnostics"]
-            .to_string()
-            .contains("audit forward reverse --prepare"),
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| {
+                diagnostic["severity"] == "warning"
+                    && diagnostic["cause"].as_str().is_some_and(|cause| {
+                        cause.contains("audit forward reverse --prepare")
+                            && cause.contains("Each leaf will prepare separately")
+                    })
+            }),
         "{serial}"
     );
+    std::fs::remove_file(root.join("allow-local")).unwrap();
     let (proof, code) = stage_command(
         &sample,
         disk.path(),
@@ -2513,6 +2524,72 @@ command = ["sh", "-ec", 'test -n "${FASTGATE_OUTPUT_GENERATION:-}" || test -f al
         "{local}"
     );
     assert!(output_backing_empty(disk.path()));
+}
+
+#[test]
+fn unaudited_recipes_never_read_another_leafs_generated_bytes() {
+    let sample = common::Sample::on_disk();
+    let config = r#"
+[step.a]
+command = ["sh", "-ec", 'printf a > "$FASTGATE_RUN_DIR/value"']
+[step.b]
+command = ["sh", "-ec", 'printf b > "$FASTGATE_RUN_DIR/value"; touch "$FASTGATE_RUN_DIR/b-only"']
+
+[target.both]
+runner = "command"
+needs = ["a", "b"]
+prepare-output = { root = "studio", bytes = 4194304 }
+command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/value")" = b; test -f "$FASTGATE_RUN_DIR/b-only"']
+
+[target.first]
+runner = "command"
+needs = ["a"]
+prepare-output = { root = "studio", bytes = 4194304 }
+command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/value")" = a; test ! -e "$FASTGATE_RUN_DIR/b-only"']
+
+[target.second]
+runner = "command"
+needs = ["b"]
+prepare-output = { root = "studio", bytes = 4194304 }
+command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/value")" = b']
+
+[target.third]
+runner = "command"
+needs = ["a"]
+prepare-output = { root = "studio", bytes = 4194304 }
+command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/value")" = a; test ! -e "$FASTGATE_RUN_DIR/b-only"']
+"#;
+    let file = sample.dir.path().join("fast-gate.toml");
+    std::fs::write(&file, config).unwrap();
+    for targets in [&["both", "first"][..], &["first", "second", "third"][..]] {
+        let args = std::iter::once("run")
+            .chain(targets.iter().copied())
+            .collect::<Vec<_>>();
+        let (doc, out) = sample.json(&args);
+        assert_eq!(common::code(&out), 0, "{doc}");
+        assert_eq!(doc["cases"]["passed"], targets.len(), "{doc}");
+        assert!(
+            doc["diagnostics"]
+                .to_string()
+                .contains("Each leaf will prepare separately"),
+            "{doc}"
+        );
+    }
+
+    let legacy = config.replace(
+        "prepare-output = { root = \"studio\", bytes = 4194304 }\n",
+        "",
+    );
+    std::fs::write(file, legacy).unwrap();
+    let (doc, out) = sample.json(&["run", "both", "first"]);
+    assert_eq!(common::code(&out), 3, "{doc}");
+    assert!(
+        doc["diagnostics"]
+            .to_string()
+            .contains("`both` needs [a, b] and `first` needs [a]"),
+        "{doc}"
+    );
+    assert!(doc["steps"].as_array().is_none_or(Vec::is_empty), "{doc}");
 }
 
 #[test]
