@@ -1,11 +1,13 @@
 //! Owned native build targets under the queue's machine-wide RAM budget.
 
+mod budget;
 mod disk;
 mod journal;
 pub mod prune;
 mod reclaim;
 mod tree;
 
+pub use budget::Budget;
 pub(crate) use reclaim::idle_for_admission;
 
 use crate::Lease;
@@ -223,10 +225,9 @@ fn claim_locked(
         if fits(&root, used, pending, growth, budget)? {
             break;
         }
-        if let Ok(pin) = disk::pin(&path) {
-            disk::evict(&path, &entry, pin)?;
-            used = used.saturating_sub(size);
-        }
+        let pin = disk::pin(&path)?;
+        disk::evict(&path, &entry, pin)?;
+        used = used.saturating_sub(size);
     }
     if !fits(&root, used, pending, growth, budget)? {
         return Err(io::Error::other(
@@ -321,10 +322,19 @@ fn scan_caches(
     })
 }
 
-/// Read-only inputs for a doctor budget proposal.
+/// A verified checkout's retained bytes and any extra room held for an active writer.
+#[derive(Debug, Serialize)]
+pub struct Holding {
+    pub checkout: PathBuf,
+    pub retained_bytes: u64,
+    pub reserved_growth_bytes: u64,
+}
+
+/// Read-only inventory for doctor and its budget proposal.
 #[derive(Debug, Default)]
 pub struct Inventory {
     pub occupied_bytes: u64,
+    pub checkouts: Vec<Holding>,
     pub tmpfs_free_bytes: u64,
     pub recent_retained_bytes: Option<u64>,
     pub recent_peak_bytes: Option<u64>,
@@ -358,15 +368,17 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
                 continue;
             }
         };
-        match state(store, &path, &entry)? {
-            State::Active(_) => {
-                outstanding = sum(outstanding, entry.growth)?;
-                view.occupied_bytes = sum(view.occupied_bytes, entry.retained)?;
-            }
-            State::Idle(actual) => {
-                view.occupied_bytes = sum(view.occupied_bytes, actual)?;
-            }
-        }
+        let (retained_bytes, reserved_growth_bytes) = match state(store, &path, &entry)? {
+            State::Active(_) => (entry.retained, entry.growth),
+            State::Idle(actual) => (actual, 0),
+        };
+        outstanding = sum(outstanding, reserved_growth_bytes)?;
+        view.occupied_bytes = sum(view.occupied_bytes, retained_bytes)?;
+        view.checkouts.push(Holding {
+            checkout: entry.checkout,
+            retained_bytes,
+            reserved_growth_bytes,
+        });
         if let Some(sample) = entry.measured
             && now_ms()
                 .checked_sub(sample.when)
@@ -376,6 +388,8 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
             view.recent_peak_bytes = view.recent_peak_bytes.max(Some(sample.peak));
         }
     }
+    view.checkouts
+        .sort_unstable_by(|a, b| a.checkout.cmp(&b.checkout));
     view.tmpfs_free_bytes = view.tmpfs_free_bytes.saturating_sub(outstanding);
     Ok(view)
 }
@@ -518,6 +532,44 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_budget_evicts_the_oldest_retained_checkout_first() {
+        let temp = fixture_tmpfs();
+        let store = Store::at(&temp.path().join("queue")).expect("shared store");
+        let boot = crate::store::boot_id().expect("boot");
+        let seed = |name, used_at| {
+            let checkout = temp.path().join(name);
+            fs::create_dir(&checkout).expect("checkout");
+            let cache = claim(&store, 8192, 4096, &checkout, None).expect("cache");
+            let bucket = cache.dir.parent().expect("cache bucket");
+            let mut entry = disk::entry(bucket, boot).expect("cache entry");
+            entry.used_at = used_at;
+            disk::save(bucket, &entry).expect("record last use");
+            fs::write(cache.dir.join("artifact"), [1; 4096]).expect("retained output");
+            cache.dir.clone()
+        };
+        let recent = seed("recent", 2);
+        let oldest = seed("oldest", 1);
+        let next = temp.path().join("next");
+        fs::create_dir(&next).expect("next checkout");
+        let admitted =
+            claim(&store, 8192, 4096, &next, None).expect("one idle eviction makes room");
+        assert!(!oldest.exists());
+        assert!(recent.join("artifact").is_file());
+
+        let view = inventory(Some(&store)).expect("inventory");
+        let [active, idle] = view.checkouts.as_slice() else {
+            panic!("expected one active and one idle cache: {view:?}");
+        };
+        assert_eq!(
+            (active.checkout.as_path(), active.reserved_growth_bytes),
+            (next.as_path(), 4096)
+        );
+        assert_eq!((idle.retained_bytes, idle.reserved_growth_bytes), (4096, 0));
+        assert_eq!(view.occupied_bytes, 4096);
+        assert!(admitted.dir.is_dir());
+    }
+
+    #[test]
     fn interrupted_create_and_retire_keep_other_checkouts_available() {
         let temp = fixture_tmpfs();
         let store = Store::at(&temp.path().join("queue")).expect("queue");
@@ -578,11 +630,20 @@ mod tests {
         let sessions = previous.parent().expect("sessions");
         fs::write(sessions.join("s-a-1.lock"), []).expect("previous lock");
         fs::write(sessions.join("s-b-2.lock"), []).expect("current lock");
+        let next = temp.path().join("another-checkout");
+        fs::create_dir(&next).expect("next checkout");
         drop(cache);
         let boot = crate::store::boot_id().expect("boot");
         let entry = disk::entry(bucket, boot).expect("owned cache");
         // Simulate the kernel's same-device bind-mount rejection without making a mount.
         tree::with_mount_boundary(Path::new("mounted"), || {
+            let refusal = claim(&store, 8192, 4096, &next, None)
+                .err()
+                .expect("no RAM placement when a retained target cannot be reclaimed");
+            assert_eq!(
+                refusal.raw_os_error(),
+                Some(rustix::io::Errno::XDEV.raw_os_error())
+            );
             let pin = disk::pin(bucket).expect("pin");
             let error = disk::evict(bucket, &entry, pin).expect_err("refuse mounted target");
             assert_eq!(

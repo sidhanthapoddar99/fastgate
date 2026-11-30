@@ -128,11 +128,11 @@
       "properties": {
         "ram-budget": {
           "type": "string",
-          "description": "Total RAM cache budget. An absent or zero value keeps native targets on disk.",
+          "description": "Machine-wide RAM cache budget. If unset, use one eighth of host RAM, limited by\nthe memory reserve and floor and rounded down to whole GiB. Use \"0GiB\" to disable.",
           "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
         }
       },
-      "description": "`[builds]`: optional capacity for verified RAM-backed native build targets."
+      "description": "`[builds]`: capacity for verified RAM-backed native build targets."
     }
   }
 }
