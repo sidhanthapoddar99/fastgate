@@ -1,9 +1,10 @@
 //! Observe executable resolution for the fresh version probe and for each native invocation.
 
 mod package;
+mod python;
 
-use super::{Ctx, invoke};
-use crate::inputs::receipt::FileReceipt;
+use super::{Ctx, Watch, invoke};
+use crate::inputs::{Roots, receipt::FileReceipt};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 use fast_gate_process::process::owned::WorkPhase;
@@ -31,16 +32,21 @@ impl Inputs {
         })?;
         let bind = || -> io::Result<FileReceipt> {
             let cwd = unit.cwd(ctx.root);
-            let paths = InputPaths::collect(&entries, unit, &cwd, ctx.root)?;
+            // Library callers without a foreground scanner retain their package file receipts.
+            let standalone = ctx.control.receipts.is_none();
+            let paths = InputPaths::collect(&entries, unit, &cwd, ctx.root, standalone)?;
             let receipt = FileReceipt::take_paths(
                 paths.files.iter().map(String::as_str),
                 paths.dirs.iter().map(String::as_str),
                 paths.missing.iter().map(String::as_str),
             )?;
-            if paths != InputPaths::collect(&entries, unit, &cwd, ctx.root)? {
+            if paths != InputPaths::collect(&entries, unit, &cwd, ctx.root, standalone)? {
                 return Err(invalid());
             }
             receipt.verify()?;
+            if let Some(sink) = ctx.control.receipts {
+                sink.observe_roots(paths.roots(unit, &entries, ctx.root, &cwd)?)?;
+            }
             Ok(receipt)
         };
         let receipt = bind().map_err(|_| {
@@ -71,6 +77,7 @@ pub(super) fn guard<'a>(
     inputs: &'a Inputs,
     unit: &'a Unit,
     ctx: &'a Ctx<'a>,
+    watch: &'a Watch,
 ) -> impl Fn(
     WorkPhase,
     Option<Instant>,
@@ -81,6 +88,7 @@ pub(super) fn guard<'a>(
     move |phase, deadline, allow| {
         if phase == WorkPhase::Handoff {
             inputs.verify(unit, ctx)?;
+            watch.verify_mypy_config(unit, ctx)?;
         }
         if let Some(check) = ctx.control.before_child {
             check(phase, deadline, allow)
@@ -108,24 +116,51 @@ struct InputPaths {
 }
 
 impl InputPaths {
-    fn collect(entries: &Entries, unit: &Unit, cwd: &Path, root: &Path) -> io::Result<Self> {
+    fn collect(
+        entries: &Entries,
+        unit: &Unit,
+        cwd: &Path,
+        root: &Path,
+        standalone: bool,
+    ) -> io::Result<Self> {
         let mut paths = Self::default();
         let bun = if let Some(launcher) = &entries.launcher {
             program_inputs(launcher, cwd, false, &mut paths.files)?;
-            package::inputs(launcher, &mut paths)?;
+            if standalone {
+                package::inputs(launcher, &mut paths)?;
+            }
             launcher.file_name().is_some_and(|name| name == "bun")
         } else {
             false
         };
         let bun_replaces_node = bun && unit.launcher.iter().any(|flag| flag == "--bun");
         program_inputs(&entries.tool, cwd, bun_replaces_node, &mut paths.files)?;
-        package::inputs(&entries.tool, &mut paths)?;
+        if standalone {
+            package::inputs(&entries.tool, &mut paths)?;
+        }
         if bun {
             let tool = unit.executable.as_deref().unwrap_or(unit.tool.name());
             package::bun_inputs(cwd, root, tool, &mut paths)?;
         }
         package::lockfiles(cwd, root, &mut paths)?;
         Ok(paths)
+    }
+
+    fn roots(&self, unit: &Unit, entries: &Entries, root: &Path, cwd: &Path) -> io::Result<Roots> {
+        let mut roots = Roots::default();
+        for entry in entries.launcher.iter().chain([&entries.tool]) {
+            let physical = entry.canonicalize()?;
+            package::roots(&mut roots, root, entry, &physical)?;
+            if !entry.starts_with(root)
+                && let Some(parent) = entry.parent()
+            {
+                roots.entry(parent.to_owned());
+            }
+        }
+        if unit.tool == crate::Tool::Mypy {
+            python::observe(&mut roots, self, &entries.tool, cwd)?;
+        }
+        Ok(roots)
     }
 }
 
@@ -206,6 +241,9 @@ fn program_inputs(
             continue;
         }
         let physical = path.canonicalize()?;
+        if fast_gate_observe::forbidden(&physical) {
+            return Err(invalid());
+        }
         let file = fast_gate_home::regular::open(&physical)
             .map_err(|_| invalid())?
             .ok_or_else(invalid)?;

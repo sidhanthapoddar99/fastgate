@@ -11,6 +11,7 @@ mod chains;
 pub mod configs;
 mod listed;
 pub mod receipt;
+mod recent;
 pub mod snapshot;
 pub mod writes;
 
@@ -20,6 +21,7 @@ use fast_gate_findings::input;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 pub use listed::listed;
 pub(crate) use listed::{diagnostic_paths, listed_matching, listed_records, tsc_inventory};
+pub(crate) use recent::Roots;
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 

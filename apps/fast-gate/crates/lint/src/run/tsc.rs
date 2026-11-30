@@ -109,6 +109,15 @@ fn checked_program(
     watch.require(unit, ctx, &files)?;
     let dependencies = FileReceipt::take(before.files.iter().map(String::as_str))
         .map_err(|_| invoke::unreadable(unit, "could not bind every TypeScript inventory input"))?;
+    if let Some(receipts) = ctx.control.receipts {
+        let mut roots = inputs::Roots::default();
+        for file in &before.files {
+            roots.dependency(ctx.root, std::path::Path::new(file));
+        }
+        receipts
+            .observe_roots(roots)
+            .map_err(|_| invoke::unreadable(unit, "could not record the TypeScript input roots"))?;
+    }
     let files = coverage::checked_sources(unit, ctx, argv, files)?;
     if files.is_empty() {
         return Err(invoke::error(

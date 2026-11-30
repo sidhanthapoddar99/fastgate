@@ -131,6 +131,10 @@ fn check(
             receipts: Some(&observed.receipts),
         },
     };
+    observed
+        .receipts
+        .start_scan(&loaded.root, threads)
+        .map_err(|_| super::probe::drift("the native input scan could not be started"))?;
     let mut results = Vec::new();
     let mut skipped = Vec::new();
     for (picked, result) in pick

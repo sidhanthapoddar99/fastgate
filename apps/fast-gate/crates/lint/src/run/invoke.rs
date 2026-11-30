@@ -52,9 +52,13 @@ pub fn call(
             .into(),
     );
     argv.extend(words.iter().cloned());
+    let mut environment = env.to_vec();
+    if unit.tool == crate::Tool::Mypy {
+        environment.push(("PYTHONDONTWRITEBYTECODE".into(), "1".into()));
+    }
     process::run(
         &argv,
-        env,
+        &environment,
         &unit.cwd(ctx.root),
         ctx.threads,
         ctx.limit,

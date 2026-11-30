@@ -149,7 +149,7 @@ fn checked(
     let mut result = result.clone();
     let launch = launch::Inputs::take(unit, ctx)?;
     let measured = {
-        let check = launch::guard(&launch, unit, ctx);
+        let check = launch::guard(&launch, unit, ctx, &watched);
         let guarded = Ctx {
             control: Control {
                 before_child: Some(&check),
@@ -294,6 +294,24 @@ impl Watch {
         } else {
             BTreeSet::new()
         };
+        if let Some(receipts) = ctx.control.receipts {
+            let mut roots = inputs::Roots::default();
+            for name in &configs {
+                let path = ctx.root.join(name);
+                if !path.starts_with(ctx.root) && before.has_file(name) {
+                    roots.entry(path);
+                }
+            }
+            for directory in
+                inputs::configs::external_typescript_namespaces(unit, ctx.root, &typescript_project)
+                    .map_err(|why| invoke::unreadable(unit, &why))?
+            {
+                roots.entry(directory);
+            }
+            receipts
+                .observe_roots(roots)
+                .map_err(|_| invoke::unreadable(unit, "could not record native config roots"))?;
+        }
         Ok(Self {
             before,
             namespaces,
@@ -301,6 +319,24 @@ impl Watch {
             configs,
             typescript_project,
         })
+    }
+
+    fn verify_mypy_config(&self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {
+        if unit.tool != Tool::Mypy {
+            return Ok(());
+        }
+        let after = Snapshot::take(ctx.root, &self.configs)
+            .map_err(|why| invoke::unreadable(unit, &why))?;
+        if after.changed_since(&self.before).is_empty() {
+            return Ok(());
+        }
+        Err(invoke::error(
+            &code::INPUT_CHANGED,
+            format!(
+                "{}: mypy's verified config changed before launch",
+                unit.name
+            ),
+        ))
     }
 
     fn native_source(&self, file: &str) -> bool {

@@ -6,7 +6,7 @@ use common::{Sample, code, git};
 use std::fs;
 
 const RUFF: &str = r#"
-printf '%s %s\n' "$FASTGATE_LEASE" "$*" >> ../calls.log
+if [ -d ../.git ]; then printf '%s %s\n' "$FASTGATE_LEASE" "$*" >> ../.git/calls.log; fi
 case "$1" in --version) echo 'ruff 0.17.6'; exit 0 ;; esac
 case "$*" in *--show-files*) printf '%s\n' a.py b.py; exit 0 ;; esac
 out='[]'
@@ -79,7 +79,7 @@ fn a_working_tree_change_checks_only_its_file_under_the_lease() {
     assert_eq!(doc["outcome"], "checked", "{doc}");
     assert_eq!(doc["units"][0]["checked"], 1, "{doc}");
     let lease = doc["lease"].as_str().unwrap();
-    let calls = fs::read_to_string(root.join("calls.log")).unwrap();
+    let calls = fs::read_to_string(root.join(".git/calls.log")).unwrap();
     assert!(
         calls
             .lines()
@@ -96,10 +96,10 @@ fn a_one_file_capture_uses_the_lease_and_retires_a_detached_child() {
     let root = sample.dir.path();
     fs::create_dir(root.join(".git-fixture-home")).unwrap();
     let record_scope = r#"
-cat /proc/self/cgroup > ../.git-fixture-home/cgroup
+cat /proc/self/cgroup > ../.git/cgroup
 if [ -e ../.git-fixture-home/detach ]; then
-    setsid sh -c 'echo "$$" > ../.git-fixture-home/helper; exec sleep 30' </dev/null >/dev/null 2>&1 &
-    while [ ! -s ../.git-fixture-home/helper ]; do sleep 0.01; done
+    setsid sh -c 'echo "$$" > ../.git/helper; exec sleep 30' </dev/null >/dev/null 2>&1 &
+    while [ ! -s ../.git/helper ]; do sleep 0.01; done
 fi
 "#;
     fs::write(root.join("app/ruff"), format!("{record_scope}{RUFF}")).unwrap();
@@ -108,13 +108,13 @@ fi
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
     let (doc, out) = sample.json(&["lint"]);
     assert_eq!(code(&out), 0, "{doc}");
-    let scope = fs::read_to_string(root.join(".git-fixture-home/cgroup")).unwrap();
+    let scope = fs::read_to_string(root.join(".git/cgroup")).unwrap();
     assert!(!scope.contains("fastgate_tool_"), "{scope}");
 
     fs::write(root.join(".git-fixture-home/detach"), "").unwrap();
     let (doc, out) = sample.json(&["lint"]);
     assert_eq!(code(&out), 3, "{doc}");
-    let pid = fs::read_to_string(root.join(".git-fixture-home/helper")).unwrap();
+    let pid = fs::read_to_string(root.join(".git/helper")).unwrap();
     assert!(!std::path::Path::new("/proc").join(pid.trim()).exists());
 }
 
@@ -127,7 +127,7 @@ fn a_committed_change_uses_the_requested_base_and_returns_its_findings() {
     let (clean, output) = sample.json(&["lint"]);
     assert_eq!(code(&output), 0, "{clean}");
     assert_eq!(clean["outcome"], "no-work", "{clean}");
-    assert!(!root.join("calls.log").exists());
+    assert!(!root.join(".git/calls.log").exists());
     let (doc, output) = sample.json(&["lint", "--changed", "HEAD~1"]);
     assert_eq!(code(&output), 1, "{doc}");
     assert_eq!(doc["base_ref"], "HEAD~1");
@@ -179,7 +179,7 @@ fn oxlint_suppression_writers_are_refused_before_any_child() {
         .replace("0.17.6", "1.95.0");
     fs::write(
         root.join("app/oxlint"),
-        "touch ../calls.log oxlint-suppressions.json",
+        "touch ../.git/calls.log oxlint-suppressions.json",
     )
     .unwrap();
     for flag in ["--suppress-all", "--prune-suppressions"] {
@@ -188,7 +188,7 @@ fn oxlint_suppression_writers_are_refused_before_any_child() {
         assert_eq!(code(&out), 2, "{doc}");
         assert_eq!(doc["diagnostics"][0]["code"], "FG9008", "{doc}");
         assert_eq!(doc["diagnostics"][0]["location"]["file"], "fast-gate.toml");
-        assert!(!root.join("calls.log").exists());
+        assert!(!root.join(".git/calls.log").exists());
         assert!(!root.join("app/oxlint-suppressions.json").exists());
     }
 }
@@ -579,7 +579,7 @@ reads = ["side/*.py"]
     fs::write(root.join("app/b.py"), "clean native-only input\n").unwrap();
     let marker = RUFF.replace(
         "printf '%s\\n' \"$out\"",
-        "test \"$files\" = 2 && touch ../checked-first\nprintf '%s\\n' \"$out\"",
+        "test \"$files\" = 2 && touch ../.git/checked-first\nprintf '%s\\n' \"$out\"",
     );
     fs::write(root.join("app/ruff"), marker).unwrap();
     fs::create_dir(root.join("side")).unwrap();
@@ -587,7 +587,7 @@ reads = ["side/*.py"]
     fs::write(root.join("side/ruff.toml"), "").unwrap();
     let second = RUFF
         .replace("a.py b.py; exit 0", "a.py; exit 0")
-        .replace("echo 'ruff 0.17.6'", "test -f ../checked-first || exit 4; printf 'late edit\\n' > ../app/b.py; echo 'ruff 0.17.6'");
+        .replace("echo 'ruff 0.17.6'", "test -f ../.git/checked-first || exit 4; printf 'late edit\\n' > ../app/b.py; echo 'ruff 0.17.6'");
     fs::write(root.join("side/ruff"), second).unwrap();
     git(root, &["add", "-A"]);
     git(
@@ -599,7 +599,7 @@ reads = ["side/*.py"]
     }
 
     let (doc, out) = sample.json(&["lint"]);
-    assert!(root.join("checked-first").is_file(), "{doc}");
+    assert!(root.join(".git/checked-first").is_file(), "{doc}");
     assert_eq!(
         fs::read_to_string(root.join("app/b.py")).unwrap(),
         "late edit\n"
@@ -672,7 +672,7 @@ fn the_launcher_cannot_change_between_its_version_probe_and_first_check() {
     let replacement = outside.path().join("replacement");
     executable(
         &replacement,
-        "#!/bin/sh\nprintf 'new launcher used' > ../calls.log\nexec sh \"$@\"\n",
+        "#!/bin/sh\nprintf 'new launcher used' > ../.git/calls.log\nexec sh \"$@\"\n",
     );
     executable(
         &launcher,
@@ -700,7 +700,7 @@ exec sh "$@"
     let (report, out) = sample.json(&["lint"]);
     assert_eq!(code(&out), 3, "{report}");
     assert!(report.to_string().contains("FG9013"), "{report}");
-    let calls = fs::read_to_string(root.join("calls.log")).unwrap();
+    let calls = fs::read_to_string(root.join(".git/calls.log")).unwrap();
     assert_eq!(calls.lines().count(), 1, "{calls}");
     assert!(calls.ends_with(" --version\n"), "{calls}");
 }
@@ -709,4 +709,92 @@ fn executable(path: &std::path::Path, contents: &str) {
     use std::os::unix::fs::PermissionsExt;
     fs::write(path, contents).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
+fn a_linked_package_payload_is_bound_even_when_realpath_leaves_node_modules() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let package = outside.path();
+    let payload = package.join("payload");
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"fixture-tool","bin":{"ruff":"./ruff"}}"#,
+    )
+    .unwrap();
+    fs::write(&payload, "original\n").unwrap();
+    let native = RUFF.replace(
+        "echo 'ruff 0.17.6'",
+        &format!("echo changed > '{}'; echo 'ruff 0.17.6'", payload.display()),
+    );
+    fs::write(package.join("ruff"), native).unwrap();
+    let installed = root.join("app/node_modules/.bin");
+    fs::create_dir_all(&installed).unwrap();
+    std::os::unix::fs::symlink(package.join("ruff"), installed.join("ruff")).unwrap();
+    fs::write(
+        root.join(".git/info/exclude"),
+        ".fastgate-settings/\nnode_modules/\n",
+    )
+    .unwrap();
+    let config = root.join("fast-gate.toml");
+    let text = fs::read_to_string(&config)
+        .unwrap()
+        .replace("./ruff", "./node_modules/.bin/ruff");
+    fs::write(config, text).unwrap();
+    fs::write(root.join("app/a.py"), "edited\n").unwrap();
+
+    let (doc, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG9013"), "{doc}");
+    assert_eq!(fs::read_to_string(payload).unwrap(), "changed\n");
+}
+
+#[test]
+fn a_restored_launcher_directory_invalidates_the_check() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let home = outside.path();
+    for (dir, text) in [("launcher", "old"), ("alternate", "changed")] {
+        fs::create_dir(home.join(dir)).unwrap();
+        fs::write(home.join(dir).join("policy"), text).unwrap();
+    }
+    let launcher = home.join("launcher/run");
+    executable(
+        &launcher,
+        &format!(
+            r#"#!/bin/sh
+case " $* " in
+  *" --show-files "*)
+    mv '{home}/launcher' '{home}/saved'
+    mv '{home}/alternate' '{home}/launcher'
+    grep -q changed '{home}/launcher/policy' || exit 9
+    mv '{home}/launcher' '{home}/alternate'
+    mv '{home}/saved' '{home}/launcher'
+    touch ../.git/launcher.used
+    ;;
+esac
+exec sh "$@"
+"#,
+            home = home.display(),
+        ),
+    );
+    let config = root.join("fast-gate.toml");
+    let text = fs::read_to_string(&config).unwrap().replace(
+        "launcher = [\"sh\"]",
+        &format!("launcher = [{:?}]", launcher.to_str().unwrap()),
+    );
+    fs::write(config, text).unwrap();
+    fs::write(root.join("app/a.py"), "edited\n").unwrap();
+    fs::write(root.join("app/b.py"), "clean\n").unwrap();
+
+    let (doc, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG9013"), "{doc}");
+    assert!(root.join(".git/launcher.used").exists());
+    assert_eq!(
+        fs::read_to_string(home.join("launcher/policy")).unwrap(),
+        "old"
+    );
 }

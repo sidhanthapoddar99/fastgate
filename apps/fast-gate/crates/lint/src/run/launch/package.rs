@@ -18,19 +18,38 @@ struct Manifest {
     peer_dependencies: BTreeMap<String, serde::de::IgnoredAny>,
 }
 
-pub(super) fn inputs(entry: &Path, paths: &mut InputPaths) -> io::Result<()> {
-    let physical = entry.canonicalize()?;
-    if !physical
-        .components()
-        .any(|part| part.as_os_str() == "node_modules")
-    {
-        return Ok(());
+pub(super) fn roots(
+    roots: &mut crate::inputs::Roots,
+    project: &Path,
+    entry: &Path,
+    physical: &Path,
+) -> io::Result<()> {
+    if in_node_modules(physical) {
+        roots.dependency(project, physical);
+    } else if in_node_modules(entry) && !physical.starts_with(project) {
+        let package = package_directory(physical).ok_or_else(invalid)?;
+        roots.tree(package.to_owned());
     }
-    let package = physical
-        .ancestors()
+    Ok(())
+}
+
+fn in_node_modules(path: &Path) -> bool {
+    path.components()
+        .any(|part| part.as_os_str() == "node_modules")
+}
+
+fn package_directory(path: &Path) -> Option<&Path> {
+    path.ancestors()
         .skip(1)
         .find(|dir| dir.join("package.json").is_file())
-        .ok_or_else(invalid)?;
+}
+
+pub(super) fn inputs(entry: &Path, paths: &mut InputPaths) -> io::Result<()> {
+    let physical = entry.canonicalize()?;
+    if !in_node_modules(&physical) {
+        return Ok(());
+    }
+    let package = package_directory(&physical).ok_or_else(invalid)?;
     let mut pending = vec![package.to_owned()];
     let mut visited = BTreeSet::new();
     while let Some(package) = pending.pop() {
@@ -46,6 +65,9 @@ pub(super) fn inputs(entry: &Path, paths: &mut InputPaths) -> io::Result<()> {
 
 fn manifest(path: &Path) -> io::Result<Manifest> {
     let path = path.canonicalize()?;
+    if fast_gate_observe::forbidden(&path) {
+        return Err(invalid());
+    }
     let bytes = fast_gate_home::regular::read(&path, MAX_MANIFEST)
         .map_err(|_| invalid())?
         .ok_or_else(invalid)?;

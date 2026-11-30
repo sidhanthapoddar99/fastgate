@@ -1,5 +1,6 @@
 //! Bind native inventory paths to the identity of the file and every link used to reach it.
 
+use super::recent::{Roots, Window};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
@@ -15,7 +16,11 @@ const MAX_PATH_BYTES: usize = 4 * 1024 * 1024;
 const MAX_LINKS: usize = 40;
 
 #[derive(Debug, Default, Deserialize, Serialize)]
-pub struct FileReceipt(BTreeMap<String, Stamp>);
+pub struct FileReceipt {
+    files: BTreeMap<String, Stamp>,
+    roots: Roots,
+    window: Option<Window>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 enum Kind {
@@ -49,24 +54,26 @@ impl FileReceipt {
             .chain(missing.into_iter().map(|name| (name, Kind::Missing)))
         {
             bytes += name.len();
-            if bytes > MAX_PATH_BYTES || receipt.0.len() >= MAX_FILES {
+            if bytes > MAX_PATH_BYTES || receipt.files.len() >= MAX_FILES {
                 return Err(invalid("too many native inputs to verify"));
             }
-            if !receipt.0.contains_key(name) {
+            if !receipt.files.contains_key(name) {
                 let digest = identify(Path::new(name), kind)?;
-                receipt.0.insert(name.to_owned(), Stamp { kind, digest });
+                receipt
+                    .files
+                    .insert(name.to_owned(), Stamp { kind, digest });
             }
         }
         Ok(receipt)
     }
 
     pub fn verify(&self) -> io::Result<()> {
-        if self.0.len() > MAX_FILES
-            || self.0.keys().map(String::len).sum::<usize>() > MAX_PATH_BYTES
+        if self.files.len() > MAX_FILES
+            || self.files.keys().map(String::len).sum::<usize>() > MAX_PATH_BYTES
         {
             return Err(invalid("too many native inputs to verify"));
         }
-        for (name, stamp) in &self.0 {
+        for (name, stamp) in &self.files {
             if identify(Path::new(name), stamp.kind)? != stamp.digest {
                 return Err(invalid("a native input changed after it was observed"));
             }
@@ -74,8 +81,16 @@ impl FileReceipt {
         Ok(())
     }
 
+    pub fn verify_publication(&self) -> io::Result<()> {
+        self.verify()?;
+        if let Some(window) = &self.window {
+            window.verify(&self.roots)?;
+        }
+        Ok(())
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.files.is_empty() && self.window.is_none()
     }
 }
 
@@ -84,32 +99,56 @@ impl FileReceipt {
 pub struct FileReceipts(Mutex<FileReceipt>);
 
 impl FileReceipts {
+    pub fn start_scan(&self, root: &Path, threads: usize) -> io::Result<()> {
+        let mut roots = Roots::default();
+        roots.tree(root.to_owned());
+        self.add(FileReceipt {
+            roots,
+            window: Some(Window::start(threads)),
+            ..FileReceipt::default()
+        })
+    }
+
+    pub(crate) fn observe_roots(&self, roots: Roots) -> io::Result<()> {
+        self.add(FileReceipt {
+            roots,
+            ..FileReceipt::default()
+        })
+    }
+
     pub fn add(&self, receipt: FileReceipt) -> io::Result<()> {
         let mut all = self
             .0
             .lock()
             .map_err(|_| invalid("native input receipts were interrupted"))?;
         if receipt
-            .0
+            .files
             .iter()
-            .any(|(name, stamp)| all.0.get(name).is_some_and(|first| first != stamp))
+            .any(|(name, stamp)| all.files.get(name).is_some_and(|first| first != stamp))
         {
             return Err(invalid(
                 "native checks observed different versions of one input",
             ));
         }
-        if all.0.len().saturating_add(receipt.0.len()) > MAX_FILES
+        if all.files.len().saturating_add(receipt.files.len()) > MAX_FILES
             || all
-                .0
+                .files
                 .keys()
-                .chain(receipt.0.keys())
+                .chain(receipt.files.keys())
                 .map(String::len)
                 .sum::<usize>()
                 > MAX_PATH_BYTES
         {
             return Err(invalid("too many native inputs to verify"));
         }
-        all.0.extend(receipt.0);
+        if all.window.is_some() && receipt.window.is_some() {
+            return Err(invalid("native checks supplied two scan windows"));
+        }
+        if let Some(window) = receipt.window {
+            all.window = Some(window);
+        }
+        all.roots.add(receipt.roots);
+        all.files.extend(receipt.files);
         Ok(())
     }
 

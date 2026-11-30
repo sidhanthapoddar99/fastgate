@@ -193,19 +193,18 @@ reads = ["app/pkg/*.py"]
     std::fs::write(root.join("app/pkg/a.py"), "value: int = 1\n").expect("typecheck source");
     std::fs::write(
         root.join("app/mypy"),
-        include_str!("../../lint/tests/fakes/mypy.sh"),
+        include_str!("../../lint/tests/fakes/mypy.sh")
+            .replace(">> calls.log", ">> ../.git/calls.log"),
     )
     .expect("pinned mypy fixture");
     std::fs::write(
         root.join("app/ruff"),
-        include_str!("../../lint/tests/fakes/ruff.sh"),
+        include_str!("../../lint/tests/fakes/ruff.sh")
+            .replace(">> calls.log", ">> ../.git/calls.log"),
     )
     .expect("pinned Ruff fixture");
-    std::fs::write(
-        root.join(".git/info/exclude"),
-        ".fastgate-settings/\napp/calls.log\n",
-    )
-    .expect("ignore only generated fixture files");
+    std::fs::write(root.join(".git/info/exclude"), ".fastgate-settings/\n")
+        .expect("ignore only generated fixture files");
     common::git(root, &["add", "-A"]);
     common::git(root, &["commit", "-qm", "configure Python lint"]);
     // Run the examples through a real worker and verify the unit fields, too.

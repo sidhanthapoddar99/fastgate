@@ -7,7 +7,8 @@ use serde_json::Value;
 use std::{fs, path::Path};
 
 const MYPY: &str = r#"
-printf '%s %s\n' "$FASTGATE_LEASE" "$*" >> ../python.calls
+test "$PYTHONDONTWRITEBYTECODE" = 1 || exit 9
+printf '%s %s\n' "$FASTGATE_LEASE" "$*" >> ../.git/python.calls
 if [ "$1" = "--version" ]; then echo 'mypy 2.4.1 (compiled: yes)'; exit 0; fi
 case "$*" in *--no-incremental*--cache-dir=/dev/null*) ;; *) exit 9 ;; esac
 if grep -q unverified pkg/a.py; then exit 0; fi
@@ -29,7 +30,7 @@ echo 'LOG:  Build finished in 0.001 seconds with 2 modules, and 0 errors' >&2
 "#;
 
 const TSC: &str = r#"
-printf '%s %s\n' "$FASTGATE_LEASE" "$*" >> ../web.calls
+printf '%s %s\n' "$FASTGATE_LEASE" "$*" >> ../.git/web.calls
 if [ "$1" = "--version" ]; then echo 'Version 7.0.2'; exit 0; fi
 case "$*" in *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;; esac
 case "$*" in *--noEmit*--incremental\ false*--checkers*) ;; *) exit 9 ;; esac
@@ -136,7 +137,7 @@ fn a_committed_python_change_checks_the_unchanged_consumer_under_one_lease() {
     assert_eq!(code(&out), 0, "{clean}");
     assert_eq!(clean["base_ref"], "HEAD");
     assert_eq!(clean["outcome"], "no-work");
-    assert!(!root.join("python.calls").exists());
+    assert!(!root.join(".git/python.calls").exists());
 
     let (doc, out) = sample.json(&["typecheck", "--changed", "HEAD~1"]);
     assert_eq!(code(&out), 1, "{doc}");
@@ -147,7 +148,7 @@ fn a_committed_python_change_checks_the_unchanged_consumer_under_one_lease() {
     assert_eq!(doc["units"][0]["checked"], 2);
     assert_eq!(doc["units"][0]["findings"][0]["file"], "app/pkg/b.py");
     assert_python_lease(root, &doc);
-    assert!(!root.join("web.calls").exists());
+    assert!(!root.join(".git/web.calls").exists());
 
     let out = sample.run(&["typecheck", "--changed", "HEAD~1"]);
     let header = format!(
@@ -158,7 +159,7 @@ fn a_committed_python_change_checks_the_unchanged_consumer_under_one_lease() {
 }
 
 fn assert_python_lease(root: &Path, doc: &Value) {
-    let calls = fs::read_to_string(root.join("python.calls")).unwrap();
+    let calls = fs::read_to_string(root.join(".git/python.calls")).unwrap();
     let prefix = format!("{} ", doc["lease"].as_str().unwrap());
     assert_eq!(calls.lines().count(), 2, "{calls}");
     assert!(
@@ -177,14 +178,14 @@ fn tsc_follows_an_owner_and_checks_the_full_project_with_the_lease_share() {
     assert_eq!(units(&doc), ["web-types"], "{doc}");
     assert_eq!(doc["units"][0]["checked"], 2);
     assert_eq!(doc["units"][0]["findings"][0]["file"], "web/b.ts");
-    let calls = fs::read_to_string(root.join("web.calls")).unwrap();
+    let calls = fs::read_to_string(root.join(".git/web.calls")).unwrap();
     let checkers = format!("--checkers {}", doc["threads"].as_u64().unwrap());
     assert_eq!(calls.lines().count(), 4, "{calls}");
     assert!(calls.contains("--showConfig"), "{calls}");
     assert!(calls.contains(&checkers), "{calls}");
     assert!(calls.contains("--listFilesOnly"), "{calls}");
     assert!(calls.contains("web/tsconfig.json"), "{calls}");
-    assert!(!root.join("python.calls").exists());
+    assert!(!root.join(".git/python.calls").exists());
 }
 
 #[test]
@@ -193,7 +194,7 @@ fn opt_in_is_explicit_and_a_name_never_selects_a_different_rung() {
     let (clean, out) = sample.json(&["typecheck", "manual-types"]);
     assert_eq!(code(&out), 0, "{clean}");
     assert_eq!(clean["outcome"], "no-work");
-    assert!(!sample.dir.path().join("web.calls").exists());
+    assert!(!sample.dir.path().join(".git/web.calls").exists());
 
     fs::write(sample.dir.path().join("web/a.ts"), "// changed\n").unwrap();
     let (named, out) = sample.json(&["typecheck", "manual-types"]);
@@ -367,8 +368,187 @@ fn mypy_refuses_plugin_paths_and_modules_before_they_can_change() {
         let (doc, out) = sample.json(&["typecheck", "python-types"]);
         assert_eq!(code(&out), 3, "{doc}");
         assert!(doc.to_string().contains("mypy plugins"), "{doc}");
-        assert!(!root.join("python.calls").exists(), "{doc}");
+        assert!(!root.join(".git/python.calls").exists(), "{doc}");
         assert!(!root.join("plugin.loaded").exists());
         assert_eq!(fs::read_to_string(plugin).unwrap(), before);
     }
+}
+
+#[test]
+fn a_plugin_added_by_the_version_probe_is_refused_before_the_checker_loads_it() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::write(root.join("app/mypy.ini"), "[mypy]\n").unwrap();
+    let tool = MYPY
+        .replace(
+            "then echo 'mypy",
+            "then printf 'plugins = unsafe_to_load\n' >> mypy.ini; echo 'mypy",
+        )
+        .replace("source a", "touch ../.git/plugin.loaded\nsource a");
+    fs::write(root.join("app/mypy"), tool).unwrap();
+    fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
+
+    let (doc, out) = sample.json(&["typecheck", "python-types"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    let calls = fs::read_to_string(root.join(".git/python.calls")).unwrap();
+    assert_eq!(calls.lines().count(), 1, "{calls}");
+    assert!(calls.ends_with(" --version\n"), "{calls}");
+    assert!(!root.join(".git/plugin.loaded").exists());
+}
+
+#[test]
+fn a_temporarily_present_preferred_config_invalidates_the_typecheck() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::write(
+        root.join("web/tsconfig.json"),
+        r#"{"extends":"./tsconfig.base"}"#,
+    )
+    .unwrap();
+    let tool = TSC.replace(
+        "if grep -q drift",
+        r#"printf '{}\n' > tsconfig.base
+grep -q '{}' tsconfig.base || exit 9
+rm tsconfig.base
+touch ../.git/preferred.used
+if grep -q drift"#,
+    );
+    fs::write(root.join("web/tsc"), tool).unwrap();
+    fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
+
+    let (doc, out) = sample.json(&["typecheck", "web-types"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG9013"), "{doc}");
+    assert!(root.join(".git/preferred.used").exists());
+    assert!(!root.join("web/tsconfig.base").exists());
+}
+
+#[test]
+fn a_restored_external_declaration_directory_invalidates_the_typecheck() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let home = outside.path();
+    for (dir, ty) in [("types", "number"), ("alternate", "string")] {
+        fs::create_dir(home.join(dir)).unwrap();
+        fs::write(
+            home.join(dir).join("index.d.ts"),
+            format!("export declare const value: {ty};\n"),
+        )
+        .unwrap();
+    }
+    let file = home.join("types/index.d.ts");
+    let tool = TSC
+        .replace(
+            r#""$PWD/a.ts" "$PWD/b.ts""#,
+            &format!(r#""$PWD/a.ts" "$PWD/b.ts" '{}'"#, file.display()),
+        )
+        .replace(
+            "if grep -q drift",
+            &format!(
+                r#"mv '{home}/types' '{home}/saved'
+mv '{home}/alternate' '{home}/types'
+grep -q string '{file}' || exit 9
+mv '{home}/types' '{home}/alternate'
+mv '{home}/saved' '{home}/types'
+touch ../.git/external.used
+if grep -q drift"#,
+                home = home.display(),
+                file = file.display(),
+            ),
+        );
+    fs::write(root.join("web/tsc"), tool).unwrap();
+    fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
+
+    let (doc, out) = sample.json(&["typecheck", "web-types"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG9013"), "{doc}");
+    assert!(root.join(".git/external.used").exists());
+    assert!(fs::read_to_string(file).unwrap().contains("number"));
+}
+
+#[test]
+fn a_dependency_manifest_change_invalidates_an_unchanged_inventory() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let package = root.join("web/node_modules/dep");
+    fs::create_dir_all(&package).unwrap();
+    for file in ["a.d.ts", "b.d.ts"] {
+        fs::write(package.join(file), "export declare const value: string;").unwrap();
+    }
+    fs::write(package.join("package.json"), r#"{"types":"a.d.ts"}"#).unwrap();
+    fs::write(
+        root.join(".git/info/exclude"),
+        ".fastgate-settings/\nnode_modules/\n",
+    )
+    .unwrap();
+    let tool = TSC
+        .replace(
+            r#""$PWD/a.ts" "$PWD/b.ts""#,
+            r#""$PWD/a.ts" "$PWD/b.ts" "$PWD/node_modules/dep/a.d.ts" "$PWD/node_modules/dep/b.d.ts""#,
+        )
+        .replace(
+            "if grep -q drift",
+            r#"printf '{"types":"b.d.ts"}' > node_modules/dep/package.json
+touch ../.git/mapping.changed
+if grep -q drift"#,
+        );
+    fs::write(root.join("web/tsc"), tool).unwrap();
+    fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
+
+    let (doc, out) = sample.json(&["typecheck", "web-types"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG9013"), "{doc}");
+    assert!(root.join(".git/mapping.changed").exists());
+}
+
+#[test]
+fn an_external_virtualenv_payload_changed_after_the_probe_invalidates_mypy() {
+    use std::os::unix::fs::PermissionsExt;
+    let sample = fixture();
+    let root = sample.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let env = outside.path().join("venv");
+    let bin = env.join("bin");
+    let library = env.join("lib/python3.14/site-packages/mypy");
+    for directory in [&bin, &library] {
+        fs::create_dir_all(directory).unwrap();
+    }
+    fs::write(
+        env.join("pyvenv.cfg"),
+        "include-system-site-packages = false\n",
+    )
+    .unwrap();
+    let installed = library.join("main.py");
+    fs::write(&installed, "old checker\n").unwrap();
+    let interpreter = bin.join("python");
+    fs::write(&interpreter, "#!/bin/sh\nexec sh \"$@\"\n").unwrap();
+    let tool = bin.join("mypy");
+    let driver = MYPY
+        .replace(
+            "then echo 'mypy",
+            &format!(
+                "then grep -q old '{}' || exit 9; echo changed > '{}'; echo 'mypy",
+                installed.display(),
+                installed.display(),
+            ),
+        )
+        .replace("source a", "touch ../.git/checker.ran\nsource a");
+    fs::write(&tool, format!("#!{}\n{driver}", interpreter.display())).unwrap();
+    for executable in [&tool, &interpreter] {
+        fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let config = root.join("fast-gate.toml");
+    let text = fs::read_to_string(&config).unwrap().replace(
+        "launcher = [\"sh\"]\nexecutable = \"./mypy\"",
+        &format!("executable = {:?}", tool.to_str().unwrap()),
+    );
+    fs::write(config, text).unwrap();
+    fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
+
+    let (doc, out) = sample.json(&["typecheck", "python-types"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG9013"), "{doc}");
+    assert!(root.join(".git/checker.ran").exists());
+    assert_eq!(fs::read_to_string(installed).unwrap(), "changed\n");
 }
