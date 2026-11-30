@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub(super) const BUILD: &str = "CARGO_BUILD_BUILD_DIR";
 pub(super) const TARGET: &str = "CARGO_TARGET_DIR";
 pub(super) const TARGET_CONFIG: &str = "CARGO_BUILD_TARGET_DIR";
+pub(super) const TEMP: &str = "TMPDIR";
 pub(super) const PLATFORM: &str = "CARGO_BUILD_TARGET";
 
 #[derive(Default)]
@@ -18,12 +19,87 @@ pub(super) struct Config {
     target: Option<Setting>,
     build: Option<Setting>,
     platform: bool,
+    temporary: Option<Temporary>,
     pub(super) home: Option<PathBuf>,
 }
 
 struct Setting {
     base: PathBuf,
     value: OsString,
+}
+
+enum Temporary {
+    Plain(Setting),
+    Options {
+        value: Option<Setting>,
+        relative: bool,
+        force: bool,
+    },
+}
+
+impl Temporary {
+    fn apply(current: &mut Option<Self>, base: &Path, value: &toml::Value) -> Result<(), String> {
+        let different_types = "Cargo env.TMPDIR mixes a string and a table";
+        if value.is_str() {
+            if matches!(current, Some(Self::Options { .. })) {
+                return Err(different_types.into());
+            }
+            *current = Some(Self::Plain(config_setting(base, value, "env.TMPDIR")?));
+            return Ok(());
+        }
+        let table = value
+            .as_table()
+            .ok_or("Cargo env.TMPDIR must be a string or table")?;
+        let Self::Options {
+            value,
+            relative,
+            force,
+        } = current.get_or_insert(Self::Options {
+            value: None,
+            relative: false,
+            force: false,
+        })
+        else {
+            return Err(different_types.into());
+        };
+        if let Some(dir) = table.get("value") {
+            *value = Some(config_setting(base, dir, "env.TMPDIR")?);
+        }
+        for (name, flag) in [("relative", relative), ("force", force)] {
+            if let Some(field) = table.get(name) {
+                *flag = field
+                    .as_bool()
+                    .ok_or_else(|| format!("Cargo env.TMPDIR.{name} must be a boolean"))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn output(self, inherited: bool) -> Result<Option<PathBuf>, String> {
+        let (value, relative, force) = match self {
+            Self::Plain(value) => (value, false, false),
+            Self::Options {
+                value,
+                relative,
+                force,
+            } => (
+                value.ok_or("Cargo env.TMPDIR has no value")?,
+                relative,
+                force,
+            ),
+        };
+        if inherited && !force {
+            return Ok(None);
+        }
+        if relative {
+            return Ok(Some(value.literal()));
+        }
+        let path = PathBuf::from(value.value);
+        if !path.is_absolute() {
+            return Err("Cargo env.TMPDIR is relative to an unverified producer working directory; use an absolute value or relative = true".into());
+        }
+        Ok(Some(path))
+    }
 }
 
 impl Setting {
@@ -77,10 +153,10 @@ impl Config {
         }
         config.platform |= env(values, PLATFORM).is_some();
         if let Some(value) = env(values, TARGET).or_else(|| env(values, TARGET_CONFIG)) {
-            config.target = Some(setting(cwd, value, "target-dir")?);
+            config.target = Some(setting(cwd, value, "build.target-dir")?);
         }
         if let Some(value) = env(values, BUILD) {
-            config.build = Some(setting(cwd, value, "build-dir")?);
+            config.build = Some(setting(cwd, value, "build.build-dir")?);
         }
         Ok(config)
     }
@@ -107,6 +183,15 @@ impl Config {
         paths.extend(build);
         paths.extend(self.home);
         Ok(paths)
+    }
+
+    pub(super) fn temporary_path(
+        &mut self,
+        inherits_tmpdir: bool,
+    ) -> Result<Option<PathBuf>, String> {
+        self.temporary
+            .take()
+            .map_or(Ok(None), |value| value.output(inherits_tmpdir))
     }
 
     fn load_folder(&mut self, folder: &Path) -> Result<(), String> {
@@ -150,26 +235,31 @@ impl Config {
                 }
             }
         }
-        self.apply_build(path, &doc)?;
-        stack.remove(&normalized);
-        Ok(())
-    }
-
-    fn apply_build(&mut self, path: &Path, doc: &toml::Value) -> Result<(), String> {
-        let Some(build) = doc.get("build") else {
-            return Ok(());
-        };
         let base = path
             .parent()
             .and_then(Path::parent)
             .unwrap_or(Path::new("."));
+        if let Some(temp) = doc.get("env").and_then(|env| env.get(TEMP)) {
+            Temporary::apply(&mut self.temporary, base, temp).map_err(|e| path_fault(path, e))?;
+        }
+        self.apply_build(path, base, &doc)?;
+        stack.remove(&normalized);
+        Ok(())
+    }
+
+    fn apply_build(&mut self, path: &Path, base: &Path, doc: &toml::Value) -> Result<(), String> {
+        let Some(build) = doc.get("build") else {
+            return Ok(());
+        };
         if let Some(dir) = build.get("target-dir") {
-            self.target =
-                Some(config_setting(base, dir, "target-dir").map_err(|e| path_fault(path, e))?);
+            self.target = Some(
+                config_setting(base, dir, "build.target-dir").map_err(|e| path_fault(path, e))?,
+            );
         }
         if let Some(dir) = build.get("build-dir") {
-            self.build =
-                Some(config_setting(base, dir, "build-dir").map_err(|e| path_fault(path, e))?);
+            self.build = Some(
+                config_setting(base, dir, "build.build-dir").map_err(|e| path_fault(path, e))?,
+            );
         }
         self.platform |= build.get("target").is_some();
         Ok(())
@@ -221,13 +311,13 @@ fn include(value: &toml::Value) -> Result<(&str, bool), &'static str> {
 fn config_setting(base: &Path, value: &toml::Value, key: &str) -> Result<Setting, String> {
     let value = value
         .as_str()
-        .ok_or_else(|| format!("Cargo build.{key} must be a path"))?;
+        .ok_or_else(|| format!("Cargo {key} must be a path"))?;
     setting(base, value.into(), key)
 }
 
 fn setting(base: &Path, value: OsString, key: &str) -> Result<Setting, String> {
     if value.is_empty() {
-        return Err(format!("Cargo build.{key} is empty"));
+        return Err(format!("Cargo {key} is empty"));
     }
     Ok(Setting {
         base: base.to_path_buf(),

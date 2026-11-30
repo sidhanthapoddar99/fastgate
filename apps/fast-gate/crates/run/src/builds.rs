@@ -66,18 +66,25 @@ pub fn disk_paths(root: &Path, run: &Run) -> Result<Vec<PathBuf>, String> {
         // Let the runner report a missing or invalid manifest through its usual result.
         let workspace = workspace(root, manifest)
             .unwrap_or_else(|_| root.join(manifest).parent().unwrap_or(root).to_path_buf());
-        let mut paths = Config::read(root, &run.env)?.paths(root, &workspace, explicit)?;
+        let inherited = cargo_config::env(&run.env, cargo_config::TEMP);
+        let mut config = Config::read(root, &run.env)?;
+        let configured_temp = config.temporary_path(inherited.is_some() && run.wrap.is_empty())?;
+        let mut paths = config.paths(root, &workspace, explicit)?;
         paths.extend(
-            cargo_config::env(&run.env, "TMPDIR")
+            inherited
                 .filter(|value| !value.is_empty())
                 .map(|value| root.join(value)),
         );
+        paths.extend(configured_temp);
         paths.push(workspace);
         return Ok(paths);
     }
     let mut paths = output_env(root, |key| run.env.get(key).map(std::ffi::OsString::from));
     if let Some((workspace, expected)) = studio::disk_path(root, run) {
-        paths.extend(Config::read(root, &run.env)?.paths(root, &workspace, None)?);
+        let mut config = Config::read(root, &run.env)?;
+        // The Studio shell can replace its environment before it reaches Cargo.
+        paths.extend(config.temporary_path(false)?);
+        paths.extend(config.paths(root, &workspace, None)?);
         paths.push(expected);
     }
     Ok(paths)
@@ -252,6 +259,50 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
             placement(root, &run, Ok(&ram)),
             Placement::Disk(_)
         ));
+    }
+
+    #[test]
+    fn cargo_tmpdir_options_use_the_values_config_location_and_force() {
+        let tree = tempfile::tempdir().expect("checkout");
+        let root = tree.path();
+        let config = root.join(".cargo");
+        fs::create_dir_all(config.join("includes")).expect("Cargo config");
+        fs::write(root.join("Cargo.toml"), "[package]\nname = 'fixture'\n").expect("manifest");
+        fs::write(
+            config.join("includes/temp.toml"),
+            "[env.TMPDIR]\nvalue = 'compiler-tmp'\nrelative = true\n",
+        )
+        .expect("lower priority value");
+        let main = config.join("config.toml");
+        let write_config = |force| {
+            fs::write(
+                &main,
+                format!("include = ['includes/temp.toml']\n[env.TMPDIR]\nforce = {force}\n",),
+            )
+            .expect("Cargo config")
+        };
+        let mut run = runner();
+        let inherited = root.join("ordinary-tmp");
+        run.env
+            .insert("TMPDIR".into(), inherited.to_string_lossy().into());
+        let configured = config.join("compiler-tmp");
+        write_config(false);
+        assert!(
+            !disk_paths(root, &run)
+                .expect("optional override")
+                .contains(&configured)
+        );
+        write_config(true);
+        let paths = disk_paths(root, &run).expect("forced override");
+        assert!(paths.contains(&inherited));
+        assert!(paths.contains(&configured));
+        fs::write(&main, "[env.TMPDIR]\nvalue = 'from-cwd'\nforce = true\n")
+            .expect("uncertain path");
+        assert!(
+            disk_paths(root, &run)
+                .expect_err("unknown producer cwd")
+                .contains("unverified")
+        );
     }
 
     #[test]

@@ -217,3 +217,65 @@ env = {{ PATH = {:?} }}
     );
     assert!(!root.join("cargo-producer-started").exists());
 }
+
+#[test]
+fn a_native_build_checks_cargos_forced_tmpdir_before_starting_cargo() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let s = sample();
+    let root = s.dir.path();
+    fs::write(
+        s.home.path().join("fastgate/config.toml"),
+        format!("{GLOBAL}disk-floor = '1MiB'\n"),
+    )
+    .expect("disk floor");
+    fs::create_dir(root.join(".cargo")).expect("Cargo config");
+    fs::create_dir(root.join("src")).expect("native source");
+    fs::write(root.join("src/lib.rs"), "#[test] fn example() {}\n").expect("native test");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = 'tmpdir-fixture'\nedition = '2024'\n",
+    )
+    .expect("manifest");
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "[env.TMPDIR]\nvalue = '/proc'\nforce = true\n",
+    )
+    .expect("destination with no usable bytes");
+    let path = std::env::join_paths(std::iter::once(root.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
+    ))
+    .expect("tool path");
+    let tool = root.join("cargo");
+    fs::write(
+        &tool,
+        format!(
+            "#!/bin/sh\n/usr/bin/touch cargo-producer-started\nexec \"{}\" \"$@\"\n",
+            env!("CARGO")
+        ),
+    )
+    .expect("Cargo start marker");
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).expect("executable");
+    fs::write(
+        root.join("fast-gate.toml"),
+        format!(
+            r#"
+[target.rust-fixture]
+runner = "cargo-test"
+manifest = "Cargo.toml"
+env = {{ PATH = {:?}, TMPDIR = "/tmp" }}
+"#,
+            path.to_str().expect("UTF-8 path")
+        ),
+    )
+    .expect("native runner");
+    let (doc, out) = s.json(&["run", "rust-fixture"]);
+    assert_eq!(code(&out), 3, "{doc:#}");
+    let diagnosis = doc["diagnostics"].to_string();
+    assert!(
+        diagnosis.contains("/proc") && diagnosis.contains("disk floor"),
+        "{doc:#}"
+    );
+    assert!(!root.join("cargo-producer-started").exists());
+}
