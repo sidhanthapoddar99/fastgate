@@ -2,6 +2,7 @@
 
 use super::{InputPaths, invalid};
 use crate::inputs::Roots;
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -11,37 +12,45 @@ pub(super) fn observe(
     executable: &Path,
     cwd: &Path,
 ) -> io::Result<()> {
+    let mut sites = BTreeSet::new();
     if let Some(environment) = executable
         .parent()
         .and_then(Path::parent)
         .filter(|path| path.join("pyvenv.cfg").is_file())
     {
-        roots.tree(environment.to_owned());
+        virtualenv(roots, &mut sites, environment)?;
     }
     for input in &inputs.files {
         let interpreter = Path::new(input);
         if python_name(interpreter).is_some() {
-            interpreter_roots(roots, interpreter)?;
+            interpreter_roots(roots, &mut sites, interpreter)?;
         }
     }
     for name in ["PYTHONPATH", "MYPYPATH"] {
         if let Some(paths) = std::env::var_os(name) {
             for path in std::env::split_paths(&paths) {
-                existing_tree(roots, cwd.join(path))?;
+                roots.import_path(cwd.join(path))?;
             }
         }
+    }
+    for site in sites {
+        observe_site(roots, &site)?;
     }
     Ok(())
 }
 
-fn interpreter_roots(roots: &mut Roots, interpreter: &Path) -> io::Result<()> {
+fn interpreter_roots(
+    roots: &mut Roots,
+    sites: &mut BTreeSet<PathBuf>,
+    interpreter: &Path,
+) -> io::Result<()> {
     let installed = interpreter.canonicalize()?;
     let prefix = interpreter
         .parent()
         .and_then(Path::parent)
         .ok_or_else(invalid)?;
     if prefix.join("pyvenv.cfg").is_file() {
-        roots.tree(prefix.to_owned());
+        virtualenv(roots, sites, prefix)?;
     }
     let version = python_name(&installed).and_then(|name| name.strip_prefix("python"));
     let Some(version) = version.filter(|name| name.starts_with(char::is_numeric)) else {
@@ -53,20 +62,87 @@ fn interpreter_roots(roots: &mut Roots, interpreter: &Path) -> io::Result<()> {
         .ok_or_else(invalid)?;
     for prefix in [prefix, Path::new("/usr/local")] {
         for library in ["lib", "lib64"] {
-            existing_tree(roots, prefix.join(library).join(format!("python{version}")))?;
+            let stdlib = prefix.join(library).join(format!("python{version}"));
+            existing_tree(roots, stdlib.clone())?;
+            sites.insert(stdlib.join("site-packages"));
+        }
+        if prefix == Path::new("/usr") || prefix == Path::new("/usr/local") {
+            sites.insert(prefix.join(format!("lib/python{version}/dist-packages")));
+            sites.insert(prefix.join("lib/python3/dist-packages"));
         }
     }
     if let Some(home) = std::env::var_os("PYTHONUSERBASE")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local")))
     {
-        existing_tree(
-            roots,
-            home.join("lib")
-                .join(format!("python{version}/site-packages")),
-        )?;
+        sites.insert(home.join(format!("lib/python{version}/site-packages")));
     }
     Ok(())
+}
+
+fn virtualenv(roots: &mut Roots, sites: &mut BTreeSet<PathBuf>, prefix: &Path) -> io::Result<()> {
+    roots.tree(prefix.to_owned());
+    for library in [prefix.join("lib"), prefix.join("lib64")] {
+        for entry in read_dir(&library)?.into_iter().flatten() {
+            let path = entry?.path();
+            if python_name(&path).is_some() && path.is_dir() {
+                sites.insert(path.join("site-packages"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn observe_site(roots: &mut Roots, site: &Path) -> io::Result<()> {
+    let Some(entries) = read_dir(site)? else {
+        return Ok(());
+    };
+    roots.tree(site.to_owned());
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "pth")
+            && !path
+                .file_name()
+                .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
+        {
+            observe_pth(roots, site, &path)?;
+        }
+    }
+    Ok(())
+}
+
+fn observe_pth(roots: &mut Roots, site: &Path, path: &Path) -> io::Result<()> {
+    let physical = path.canonicalize()?;
+    if fast_gate_observe::forbidden(&physical) {
+        return Err(invalid());
+    }
+    let bytes = fast_gate_home::regular::read(&physical, 4 * 1024 * 1024)
+        .map_err(|_| invalid())?
+        .ok_or_else(invalid)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
+    roots.entry(path.to_owned());
+    for line in text.lines().map(str::trim_end) {
+        if line.is_empty()
+            || line.starts_with('#')
+            || line.starts_with("import ")
+            || line.starts_with("import\t")
+        {
+            continue;
+        }
+        roots.import_path(site.join(line))?;
+    }
+    Ok(())
+}
+
+fn read_dir(path: &Path) -> io::Result<Option<std::fs::ReadDir>> {
+    if fast_gate_observe::forbidden(path) {
+        return Err(invalid());
+    }
+    match path.read_dir() {
+        Ok(entries) => Ok(Some(entries)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn existing_tree(roots: &mut Roots, path: PathBuf) -> io::Result<()> {

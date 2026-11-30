@@ -751,27 +751,28 @@ fn a_linked_package_payload_is_bound_even_when_realpath_leaves_node_modules() {
 }
 
 #[test]
-fn a_restored_launcher_directory_invalidates_the_check() {
+fn a_replaced_launcher_ancestor_invalidates_the_check() {
     let sample = fixture();
     let root = sample.dir.path();
     let outside = tempfile::tempdir().unwrap();
     let home = outside.path();
-    for (dir, text) in [("launcher", "old"), ("alternate", "changed")] {
-        fs::create_dir(home.join(dir)).unwrap();
+    for (dir, text) in [
+        ("active/launcher", "old"),
+        ("alternate/launcher", "changed"),
+    ] {
+        fs::create_dir_all(home.join(dir)).unwrap();
         fs::write(home.join(dir).join("policy"), text).unwrap();
     }
-    let launcher = home.join("launcher/run");
+    let launcher = home.join("active/launcher/run");
     executable(
         &launcher,
         &format!(
             r#"#!/bin/sh
 case " $* " in
   *" --show-files "*)
-    mv '{home}/launcher' '{home}/saved'
-    mv '{home}/alternate' '{home}/launcher'
-    grep -q changed '{home}/launcher/policy' || exit 9
-    mv '{home}/launcher' '{home}/alternate'
-    mv '{home}/saved' '{home}/launcher'
+    mv '{home}/active' '{home}/retired'
+    mv '{home}/alternate' '{home}/active'
+    grep -q changed '{home}/active/launcher/policy' || exit 9
     touch ../.git/launcher.used
     ;;
 esac
@@ -794,7 +795,36 @@ exec sh "$@"
     assert!(doc.to_string().contains("FG9013"), "{doc}");
     assert!(root.join(".git/launcher.used").exists());
     assert_eq!(
-        fs::read_to_string(home.join("launcher/policy")).unwrap(),
-        "old"
+        fs::read_to_string(home.join("active/launcher/policy")).unwrap(),
+        "changed"
     );
+}
+
+#[test]
+fn a_stably_unreadable_regular_file_or_link_target_refuses_publication() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for linked in [false, true] {
+        let sample = fixture();
+        let root = sample.dir.path();
+        let outside = tempfile::tempdir().unwrap();
+        let input = root.join("unreadable.txt");
+        let target = if linked {
+            let file = outside.path().join("target.txt");
+            std::os::unix::fs::symlink(&file, &input).unwrap();
+            file
+        } else {
+            input
+        };
+        fs::write(&target, "a fixture input\n").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o000)).unwrap();
+        fs::write(root.join("app/a.py"), "edited\n").unwrap();
+        let (doc, out) = sample.json(&["lint", "python"]);
+        assert_eq!(code(&out), 3, "{doc}");
+        assert!(
+            doc.to_string()
+                .contains("mode denies the worker read access"),
+            "{doc}"
+        );
+    }
 }

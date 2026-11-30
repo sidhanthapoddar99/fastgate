@@ -114,26 +114,24 @@ pub(crate) fn typescript_project(
     Ok(configs)
 }
 
-/// A preferred path used by an external TypeScript config can appear and vanish during checking.
-pub(crate) fn external_typescript_namespaces(
+/// The absent preferred spellings for explicit external TypeScript extends.
+pub(crate) fn external_typescript_candidates(
     unit: &Unit,
     root: &Path,
     project: &BTreeSet<String>,
 ) -> Result<BTreeSet<PathBuf>, String> {
-    let mut dirs = BTreeSet::new();
+    let mut candidates = BTreeSet::new();
     for name in project {
-        let file = root.join(name);
         let mut chain = chains::Chain::default();
-        chains::extended(unit.tool, &file, true, &mut chain)?;
-        for path in std::iter::once(&file).chain(&chain.missing) {
-            if !path.starts_with(root)
-                && let Some(directory) = path.parent()
-            {
-                dirs.insert(directory.to_owned());
-            }
-        }
+        chains::extended(unit.tool, &root.join(name), true, &mut chain)?;
+        candidates.extend(
+            chain
+                .missing
+                .into_iter()
+                .filter(|path| !path.starts_with(root)),
+        );
     }
-    Ok(dirs)
+    Ok(candidates)
 }
 
 /// Every folder from each file's own up to the filesystem root, and from the tool's folder up.

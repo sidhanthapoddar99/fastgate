@@ -90,10 +90,16 @@ pub(super) fn guard<'a>(
             inputs.verify(unit, ctx)?;
             watch.verify_mypy_config(unit, ctx)?;
         }
-        if let Some(check) = ctx.control.before_child {
-            check(phase, deadline, allow)
-        } else {
+        let mut authorized = || {
+            if phase == WorkPhase::Handoff {
+                watch.verify_mypy_config(unit, ctx)?;
+            }
             allow()
+        };
+        if let Some(check) = ctx.control.before_child {
+            check(phase, deadline, &mut authorized)
+        } else {
+            authorized()
         }
     }
 }
@@ -151,11 +157,11 @@ impl InputPaths {
         for entry in entries.launcher.iter().chain([&entries.tool]) {
             let physical = entry.canonicalize()?;
             package::roots(&mut roots, root, entry, &physical)?;
-            if !entry.starts_with(root)
-                && let Some(parent) = entry.parent()
-            {
-                roots.entry(parent.to_owned());
-            }
+            roots.anchor(entry.to_owned());
+            roots.anchor(physical);
+        }
+        for file in &self.files {
+            roots.anchor(PathBuf::from(file));
         }
         if unit.tool == crate::Tool::Mypy {
             python::observe(&mut roots, self, &entries.tool, cwd)?;

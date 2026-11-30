@@ -197,3 +197,46 @@ fn a_source_created_by_the_version_probe_cannot_be_credited() {
     assert_eq!(codes(&result), ["FG9004", "FG9013"]);
     assert!(result.problems()[1].cause.contains("candidate appeared"));
 }
+
+#[test]
+fn mypy_config_is_checked_inside_the_final_authorization() {
+    use fast_gate_lint::{Control, Ctx, Mode, run::run};
+    use fast_gate_process::process::owned::WorkPhase;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "")]);
+    p.set("mypy.ini", "[mypy]\n");
+    p.set(
+        "fake.sh",
+        &common::fake(Tool::Mypy).replace(
+            "if [ -f pkg/a.py ]; then",
+            "touch plugin.loaded\nif [ -f pkg/a.py ]; then",
+        ),
+    );
+    let handoffs = AtomicUsize::new(0);
+    let authorize = |phase, _, allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
+        if phase == WorkPhase::Handoff && handoffs.fetch_add(1, Ordering::Relaxed) == 1 {
+            p.set("mypy.ini", "[mypy]\nplugins = late_plugin\n");
+        }
+        allow()
+    };
+    let result = run(
+        &p.unit(Tool::Mypy, &["pkg"], &[]),
+        Ctx {
+            root: p.root(),
+            project_files: &p.files,
+            tracked_files: &p.files,
+            mode: Mode::Check,
+            threads: 1,
+            limit: std::time::Duration::from_secs(30),
+            control: Control {
+                before_child: Some(&authorize),
+                ..Control::default()
+            },
+        },
+    );
+    assert_eq!(codes(&result), ["FG9013"]);
+    assert_eq!(handoffs.into_inner(), 2);
+    assert_eq!(p.calls(), "argv: --version\n");
+    assert!(!p.root().join("app/plugin.loaded").exists());
+}

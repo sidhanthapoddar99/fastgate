@@ -262,15 +262,19 @@ impl Watch {
                 ),
             ));
         }
-        if unit.tool == Tool::Mypy {
+        let mypy_paths = if unit.tool == Tool::Mypy {
             use inputs::writes::MypyFault;
-            inputs::writes::check_mypy(ctx.root, &configs).map_err(|fault| match fault {
-                MypyFault::Report(why) => {
-                    invoke::error(&code::BAD_UNIT, format!("{}: {why}", unit.name))
-                }
-                MypyFault::Unverified(why) => invoke::unreadable(unit, &why),
-            })?;
-        }
+            inputs::writes::check_mypy(ctx.root, &unit.cwd(ctx.root), &configs).map_err(
+                |fault| match fault {
+                    MypyFault::Report(why) => {
+                        invoke::error(&code::BAD_UNIT, format!("{}: {why}", unit.name))
+                    }
+                    MypyFault::Unverified(why) => invoke::unreadable(unit, &why),
+                },
+            )?
+        } else {
+            BTreeSet::new()
+        };
         if candidates.iter().any(|path| !before.has_file(path)) {
             return Err(invoke::unreadable(
                 unit,
@@ -296,17 +300,22 @@ impl Watch {
         };
         if let Some(receipts) = ctx.control.receipts {
             let mut roots = inputs::Roots::default();
+            for path in mypy_paths {
+                roots.import_path(path).map_err(|_| {
+                    invoke::unreadable(unit, "a mypy import root could not be bound")
+                })?;
+            }
             for name in &configs {
                 let path = ctx.root.join(name);
                 if !path.starts_with(ctx.root) && before.has_file(name) {
                     roots.entry(path);
                 }
             }
-            for directory in
-                inputs::configs::external_typescript_namespaces(unit, ctx.root, &typescript_project)
+            for candidate in
+                inputs::configs::external_typescript_candidates(unit, ctx.root, &typescript_project)
                     .map_err(|why| invoke::unreadable(unit, &why))?
             {
-                roots.entry(directory);
+                roots.candidate(candidate);
             }
             receipts
                 .observe_roots(roots)

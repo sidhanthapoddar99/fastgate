@@ -1,95 +1,53 @@
 //! Reject filesystem changes during a native check, including changes later undone by a rename.
 
+mod access;
+mod ancestors;
+mod roots;
+
+use access::Reader;
+pub(crate) use ancestors::Ancestors;
+pub(crate) use roots::{Roots, nearest_package};
 use rustix::fs::{
     AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat,
 };
 use rustix::time::{ClockId, clock_getres, clock_gettime};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
-#[derive(Debug, Default, Deserialize, Serialize)]
-pub(crate) struct Roots {
-    trees: BTreeSet<PathBuf>,
-    entries: BTreeSet<PathBuf>,
-}
-
-impl Roots {
-    pub(crate) fn tree(&mut self, path: PathBuf) {
-        self.trees.insert(path);
-    }
-
-    pub(crate) fn entry(&mut self, path: PathBuf) {
-        self.entries.insert(path);
-    }
-
-    pub(crate) fn dependency(&mut self, project: &Path, file: &Path) -> io::Result<()> {
-        if file.starts_with(project) {
-            return Ok(());
-        }
-        let namespace = file
-            .ancestors()
-            .find(|path| path.file_name().is_some_and(|name| name == "node_modules"));
-        let root = match namespace {
-            Some(root) => root,
-            None => nearest_package(file)?
-                .or_else(|| file.parent())
-                .ok_or_else(invalid)?,
-        };
-        self.tree(root.to_owned());
-        Ok(())
-    }
-
-    pub(crate) fn add(&mut self, other: Self) {
-        self.trees.extend(other.trees);
-        self.entries.extend(other.entries);
-    }
-}
-
-/// A linked package or a custom type root can resolve outside the node_modules namespace.
-pub(crate) fn nearest_package(entry: &Path) -> io::Result<Option<&Path>> {
-    for dir in entry.ancestors().skip(1) {
-        match dir.join("package.json").metadata() {
-            Ok(meta) if meta.is_file() => return Ok(Some(dir)),
-            Ok(_) => return Err(invalid()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(None)
-}
-
 /// A worker starts one window. The foreground scans only after the worker's tree is retired.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Window {
     not_before: (i64, i64),
     threads: usize,
+    reader: Reader,
 }
 
 impl Window {
-    pub(crate) fn start(threads: usize) -> Self {
+    pub(crate) fn start(threads: usize) -> io::Result<Self> {
         let clock = ClockId::RealtimeCoarse;
         let now = clock_gettime(clock);
         let tick = clock_getres(clock);
         let nanos = now.tv_nsec - tick.tv_nsec;
-        Self {
+        Ok(Self {
             not_before: (
                 now.tv_sec - tick.tv_sec + nanos.div_euclid(1_000_000_000),
                 nanos.rem_euclid(1_000_000_000),
             ),
             threads,
-        }
+            reader: Reader::current()?,
+        })
     }
 
     pub(crate) fn verify(&self, roots: &Roots) -> io::Result<()> {
         let available = std::thread::available_parallelism().map_or(1, usize::from);
         let lanes = self.threads.clamp(1, available.min(4));
         let scanner = Scanner {
-            threshold: self.not_before,
+            window: self,
             visited: Mutex::new(HashSet::new()),
         };
         let mut tasks = Vec::new();
@@ -98,7 +56,7 @@ impl Window {
         }
         for entry in &roots.entries {
             let entry = scanner.resolve(entry, 0)?.ok_or_else(invalid)?;
-            scanner.stamp(&statat(CWD, entry, AtFlags::SYMLINK_NOFOLLOW)?)?;
+            self.check(&statat(CWD, entry, AtFlags::SYMLINK_NOFOLLOW)?)?;
         }
         // Open the first few levels once so a large project or package can occupy several lanes.
         for _ in 0..3 {
@@ -117,12 +75,12 @@ impl Window {
     }
 }
 
-struct Scanner {
-    threshold: (i64, i64),
+struct Scanner<'a> {
+    window: &'a Window,
     visited: Mutex<HashSet<(u64, u64)>>,
 }
 
-impl Scanner {
+impl Scanner<'_> {
     fn walk(&self, root: &Path) -> io::Result<()> {
         let mut todo = vec![root.to_owned()];
         while let Some(path) = todo.pop() {
@@ -144,7 +102,7 @@ impl Scanner {
             ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
         )?;
         let meta = fstat(&fd)?;
-        self.stamp(&meta)?;
+        self.window.check(&meta)?;
         if !self
             .visited
             .lock()
@@ -164,7 +122,7 @@ impl Scanner {
             }
             let child = path.join(OsStr::from_bytes(name.to_bytes()));
             let meta = statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW)?;
-            self.stamp(&meta)?;
+            self.window.check(&meta)?;
             match FileType::from_raw_mode(meta.st_mode) {
                 FileType::Directory => todo.push(child),
                 FileType::Symlink => self.link(&child, todo)?,
@@ -172,7 +130,7 @@ impl Scanner {
                 _ => return Err(invalid()),
             }
         }
-        self.stamp(&fstat(&fd)?)
+        self.window.check(&fstat(&fd)?)
     }
 
     fn link(&self, path: &Path, todo: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -180,7 +138,7 @@ impl Scanner {
             return Ok(());
         };
         let meta = statat(CWD, &target, AtFlags::SYMLINK_NOFOLLOW)?;
-        self.stamp(&meta)?;
+        self.window.check(&meta)?;
         match FileType::from_raw_mode(meta.st_mode) {
             FileType::Directory => todo.push(target),
             FileType::RegularFile => {}
@@ -204,18 +162,14 @@ impl Scanner {
                     resolved.push(name);
                     let meta = match statat(CWD, &resolved, AtFlags::SYMLINK_NOFOLLOW) {
                         Ok(meta) => meta,
-                        Err(rustix::io::Errno::NOENT) => {
-                            resolved.pop();
-                            self.stamp(&statat(CWD, &resolved, AtFlags::SYMLINK_NOFOLLOW)?)?;
-                            return Ok(None);
-                        }
+                        Err(rustix::io::Errno::NOENT) => return Ok(None),
                         Err(error) => return Err(error.into()),
                     };
                     if FileType::from_raw_mode(meta.st_mode) == FileType::Symlink {
-                        self.stamp(&meta)?;
+                        self.window.check(&meta)?;
                         let target = resolved.read_link()?;
                         let now = statat(CWD, &resolved, AtFlags::SYMLINK_NOFOLLOW)?;
-                        self.stamp(&now)?;
+                        self.window.check(&now)?;
                         if (meta.st_dev, meta.st_ino) != (now.st_dev, now.st_ino) {
                             return Err(invalid());
                         }
@@ -231,14 +185,16 @@ impl Scanner {
         }
         Ok(Some(resolved))
     }
+}
 
-    fn stamp(&self, meta: &Stat) -> io::Result<()> {
-        if (meta.st_ctime, meta.st_ctime_nsec as i64) >= self.threshold
-            || (meta.st_mtime, meta.st_mtime_nsec as i64) >= self.threshold
+impl Window {
+    fn check(&self, meta: &Stat) -> io::Result<()> {
+        if (meta.st_ctime, meta.st_ctime_nsec as i64) >= self.not_before
+            || (meta.st_mtime, meta.st_mtime_nsec as i64) >= self.not_before
         {
             return Err(io::Error::other("a native input changed during the check"));
         }
-        Ok(())
+        self.reader.check(meta)
     }
 }
 
@@ -260,6 +216,7 @@ mod tests {
         let window = Window {
             not_before: (i64::MAX, 0),
             threads: 2,
+            reader: Reader::current().unwrap(),
         };
         window.verify(&roots).unwrap();
         roots.tree(link);
@@ -267,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn a_temporary_creation_beside_a_dangling_link_changes_the_namespace() {
+    fn a_temporary_creation_beside_a_dangling_link_changes_its_scanned_namespace() {
         let project = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         let target = outside.path().join("missing");
@@ -291,9 +248,11 @@ mod tests {
         std::fs::remove_file(&target).unwrap();
         let mut roots = Roots::default();
         roots.tree(project.path().to_owned());
+        roots.tree(outside.path().to_owned());
         let window = Window {
             not_before: threshold,
             threads: 2,
+            reader: Reader::current().unwrap(),
         };
         assert!(window.verify(&roots).is_err());
     }

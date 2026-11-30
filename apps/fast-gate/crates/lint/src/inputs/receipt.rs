@@ -1,6 +1,6 @@
 //! Bind native inventory paths to the identity of the file and every link used to reach it.
 
-use super::recent::{Roots, Window};
+use super::recent::{Ancestors, Roots, Window};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
@@ -19,6 +19,7 @@ const MAX_LINKS: usize = 40;
 pub struct FileReceipt {
     files: BTreeMap<String, Stamp>,
     roots: Roots,
+    ancestors: Ancestors,
     window: Option<Window>,
 }
 
@@ -84,6 +85,7 @@ impl FileReceipt {
     pub fn verify_publication(&self) -> io::Result<()> {
         self.verify()?;
         if let Some(window) = &self.window {
+            self.ancestors.verify(window)?;
             window.verify(&self.roots)?;
         }
         Ok(())
@@ -102,18 +104,24 @@ impl FileReceipts {
     pub fn start_scan(&self, root: &Path, threads: usize) -> io::Result<()> {
         let mut roots = Roots::default();
         roots.tree(root.to_owned());
+        let mut ancestors = Ancestors::default();
+        ancestors.record(&roots)?;
         self.add(FileReceipt {
             roots,
-            window: Some(Window::start(threads)),
+            ancestors,
+            window: Some(Window::start(threads)?),
             ..FileReceipt::default()
         })
     }
 
     pub(crate) fn observe_roots(&self, roots: Roots) -> io::Result<()> {
-        self.add(FileReceipt {
-            roots,
-            ..FileReceipt::default()
-        })
+        let mut all = self
+            .0
+            .lock()
+            .map_err(|_| invalid("native input receipts were interrupted"))?;
+        all.ancestors.record(&roots)?;
+        all.roots.add(roots);
+        Ok(())
     }
 
     pub fn add(&self, receipt: FileReceipt) -> io::Result<()> {
@@ -147,6 +155,7 @@ impl FileReceipts {
         if let Some(window) = receipt.window {
             all.window = Some(window);
         }
+        all.ancestors.add(receipt.ancestors)?;
         all.roots.add(receipt.roots);
         all.files.extend(receipt.files);
         Ok(())

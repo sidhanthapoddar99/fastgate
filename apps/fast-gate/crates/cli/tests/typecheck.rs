@@ -568,6 +568,7 @@ fn an_external_package_manifest_above_its_declarations_is_checked() {
         )
         .unwrap();
     }
+    fs::write(declarations.join("package.json"), r#"{"name":"inner"}"#).unwrap();
     let manifest = package.join("package.json");
     fs::write(&manifest, r#"{"types":"lib/a.d.ts"}"#).unwrap();
     let tool = TSC
@@ -594,4 +595,133 @@ if grep -q drift"#,
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc.to_string().contains("FG9013"), "{doc}");
     assert!(root.join(".git/mapping.changed").exists());
+}
+
+#[test]
+fn a_replaced_external_config_ancestor_cannot_supply_a_preferred_extends_file() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let home = outside.path();
+    for dir in ["active/config", "alternate/config"] {
+        fs::create_dir_all(home.join(dir)).unwrap();
+        fs::write(home.join(dir).join("base.json"), "{}").unwrap();
+    }
+    fs::write(
+        home.join("alternate/config/base"),
+        r#"{"compilerOptions":{"strict":false}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("web/tsconfig.json"),
+        serde_json::json!({"extends":home.join("active/config/base")}).to_string(),
+    )
+    .unwrap();
+    let tool = TSC.replace(
+        "if grep -q drift",
+        &format!(
+            r#"mv '{home}/active' '{home}/retired'
+mv '{home}/alternate' '{home}/active'
+grep -q strict '{home}/active/config/base' || exit 9
+touch ../.git/preferred.used
+if grep -q drift"#,
+            home = home.display()
+        ),
+    );
+    fs::write(root.join("web/tsc"), tool).unwrap();
+    fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
+
+    let (doc, out) = sample.json(&["typecheck", "web-types"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG9013"), "{doc}");
+    assert!(root.join(".git/preferred.used").exists());
+}
+
+#[test]
+fn an_external_mypy_path_and_literal_pth_import_are_scanned() {
+    for source in ["ini", "toml", "pth"] {
+        let sample = fixture();
+        let root = sample.dir.path();
+        let outside = tempfile::tempdir().unwrap();
+        let stub = outside.path().join("external.pyi");
+        fs::write(&stub, "old stub\n").unwrap();
+        let driver = MYPY
+            .replace(
+                "then echo 'mypy",
+                &format!("then echo changed > '{}'; echo 'mypy", stub.display()),
+            )
+            .replace(
+                "source a",
+                &format!(
+                    "grep -q changed '{}' || exit 9\ntouch ../.git/stub.read\nsource a",
+                    stub.display()
+                ),
+            );
+        match source {
+            "ini" => {
+                fs::write(
+                    root.join("app/mypy.ini"),
+                    format!("[mypy]\nmypy_path = {}\n", outside.path().display()),
+                )
+                .unwrap();
+                fs::write(root.join("app/mypy"), driver).unwrap();
+            }
+            "toml" => {
+                fs::write(
+                    root.join("app/pyproject.toml"),
+                    format!(
+                        "[tool.mypy]\nmypy_path = [{:?}]\n",
+                        outside.path().to_str().unwrap()
+                    ),
+                )
+                .unwrap();
+                fs::write(root.join("app/mypy"), driver).unwrap();
+            }
+            _ => pth_fixture(root, outside.path(), &driver),
+        }
+        fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
+
+        let (doc, out) = sample.json(&["typecheck", "python-types"]);
+        assert_eq!(code(&out), 3, "{source}: {doc}");
+        assert!(doc.to_string().contains("FG9013"), "{source}: {doc}");
+        assert!(root.join(".git/stub.read").exists(), "{source}: {doc}");
+    }
+}
+
+fn pth_fixture(root: &Path, imports: &Path, driver: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = root.join("app/.venv");
+    let bin = env.join("bin");
+    let site = env.join("lib/python3.14/site-packages");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&site).unwrap();
+    fs::write(
+        env.join("pyvenv.cfg"),
+        "include-system-site-packages = false\n",
+    )
+    .unwrap();
+    fs::write(
+        site.join("external.pth"),
+        format!("# path configuration\n{}\n", imports.display()),
+    )
+    .unwrap();
+    let python = bin.join("python");
+    fs::write(&python, "#!/bin/sh\nexec sh \"$@\"\n").unwrap();
+    let mypy = bin.join("mypy");
+    fs::write(&mypy, format!("#!{}\n{driver}", python.display())).unwrap();
+    for entry in [python, mypy] {
+        fs::set_permissions(entry, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let config = root.join("fast-gate.toml");
+    let text = fs::read_to_string(&config).unwrap().replace(
+        "launcher = [\"sh\"]\nexecutable = \"./mypy\"",
+        "executable = \"./.venv/bin/mypy\"",
+    );
+    fs::write(config, text).unwrap();
+    fs::write(
+        root.join(".git/info/exclude"),
+        ".fastgate-settings/\n.venv/\n",
+    )
+    .unwrap();
 }

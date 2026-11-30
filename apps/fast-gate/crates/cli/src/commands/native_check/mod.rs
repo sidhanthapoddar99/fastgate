@@ -144,9 +144,11 @@ fn execute(
     }
     let receipt = observed.finish()?;
     if ctx.run_worker.is_none() {
-        receipt
-            .verify_publication()
-            .map_err(|_| probe::drift("a native input could not be verified at publication"))?;
+        receipt.verify_publication().map_err(|why| {
+            probe::drift(format!(
+                "the native inputs could not be verified at publication. {why}"
+            ))
+        })?;
     }
     Ok((report, receipt))
 }
