@@ -5,8 +5,9 @@
 use super::{CGROUP_ROOT, cgroup_dir, parse, unreadable};
 use std::path::{Path, PathBuf};
 
-/// A cgroup's memory limit and its raw current use. Independent cache readings cannot
-/// safely free admission room, since they may describe a different allocation.
+mod memory_sample;
+
+/// A cgroup's hard limit and its current use after crediting observed reclaimable file cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CgroupMemory {
     pub max: u64,
@@ -23,24 +24,9 @@ impl CgroupMemory {
 /// The memory limit of the cgroup at `dir` and its use now. `None` when it sets no limit, has no
 /// memory controller, or is gone.
 pub fn memory(dir: &Path) -> fast_gate_diag::Result<Option<CgroupMemory>> {
-    let max_file = dir.join("memory.max");
-    let Some(text) = read_opt(&max_file)? else {
-        return Ok(None);
-    };
-    let Some(max) = parse::limit(&text).ok_or_else(|| unreadable(&max_file, "not a limit"))? else {
-        return Ok(None);
-    };
-    // Once a finite limit is read, its use must be read too: a limit whose use is unknown is not
-    // "no limit".
-    let current_file = dir.join("memory.current");
-    let current = read_needed(&current_file)?;
-    let current =
-        parse::count(&current).ok_or_else(|| unreadable(&current_file, "not a byte count"))?;
-    let stat_file = dir.join("memory.stat");
-    let stat = read_needed(&stat_file)?;
-    parse::keyed(&stat, "inactive_file")
-        .ok_or_else(|| unreadable(&stat_file, "no `inactive_file`"))?;
-    Ok(Some(CgroupMemory { max, used: current }))
+    let path = dir.to_owned();
+    crate::bounded_io::with_deadline(move || memory_sample::read(&path))
+        .map_err(|why| unreadable(dir, &why.to_string()))
 }
 
 /// Reject a grant that no longer fits the current maximum of a recorded ancestor.
@@ -118,11 +104,6 @@ pub fn limit_outside(own: &Path, slice: &Path) -> fast_gate_diag::Result<Option<
     Ok(None)
 }
 
-/// A file's text, which must be there.
-fn read_needed(file: &Path) -> fast_gate_diag::Result<String> {
-    read_opt(file)?.ok_or_else(|| unreadable(file, "it is missing beside a finite `memory.max`"))
-}
-
 /// A file's text, or `None` when it is not there.
 fn read_opt(file: &Path) -> fast_gate_diag::Result<Option<String>> {
     match crate::bounded_io::text(file) {
@@ -145,14 +126,25 @@ mod tests {
     }
 
     #[test]
-    fn admission_does_not_credit_a_separately_read_cache_sample() {
+    fn admission_credits_clean_inactive_cache_without_changing_the_hard_limit() {
         let g = group(&[
             ("memory.max", "1000\n"),
             ("memory.current", "900\n"),
-            ("memory.stat", "anon 300\ninactive_file 500\n"),
+            ("memory.min", "0\n"),
+            ("memory.low", "0\n"),
+            (
+                "memory.stat",
+                "file 650\nshmem 100\ninactive_file 500\nfile_dirty 20\nfile_writeback 30\n",
+            ),
         ]);
         let m = memory(g.path()).expect("reads").expect("a limit");
-        assert_eq!((m.max, m.used, m.room()), (1000, 900, 100));
+        assert_eq!((m.max, m.used, m.room()), (1000, 450, 550));
+        std::fs::write(g.path().join("memory.low"), "800\n").expect("protect memory");
+        let protected = memory(g.path()).expect("reads").expect("a limit");
+        assert_eq!(
+            (protected.max, protected.used, protected.room()),
+            (1000, 800, 200)
+        );
         let free = group(&[("memory.max", "max\n")]);
         assert_eq!(memory(free.path()).expect("reads"), None);
         assert_eq!(memory(&g.path().join("gone")).expect("reads"), None);
@@ -173,7 +165,8 @@ mod tests {
             ("memory.current", "900\n"),
             ("memory.stat", "anon 300\n"),
         ]);
-        assert!(memory(no_stat.path()).is_err());
+        let m = memory(no_stat.path()).expect("reads").expect("a limit");
+        assert_eq!(m.room(), 100, "unknown cache fields earn no credit");
     }
 
     #[test]
@@ -187,7 +180,8 @@ mod tests {
             "memory.current is missing"
         );
         let no_stat = group(&[("memory.max", "1000\n"), ("memory.current", "9\n")]);
-        assert!(memory(no_stat.path()).is_err(), "memory.stat is missing");
+        let m = memory(no_stat.path()).expect("reads").expect("a limit");
+        assert_eq!(m.used, 9, "missing cache statistics earn no credit");
     }
 
     #[test]
