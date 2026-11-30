@@ -1,8 +1,6 @@
 //! Unit runs against stand-in tools, including repeat runs and launch failures.
 
-mod common;
-
-use common::{Project, codes};
+use crate::common::{Project, codes};
 use fast_gate_lint::{Status, Tool};
 
 fn formatter() -> Project {

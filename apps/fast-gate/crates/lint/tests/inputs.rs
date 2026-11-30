@@ -1,8 +1,6 @@
 //! A unit uses its tool's eligible files and names any empty path entry.
 
-mod common;
-
-use common::{Project, codes};
+use crate::common::{Project, codes};
 use fast_gate_lint::{Control, Ctx, Mode, ReportBudget, Status, Tool};
 
 #[test]

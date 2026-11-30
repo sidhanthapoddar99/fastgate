@@ -1,8 +1,6 @@
 //! A TypeScript diagnostic on the project config is evidence of a failed check.
 
-mod common;
-
-use common::{Project, codes};
+use crate::common::{Project, codes};
 use fast_gate_lint::{Status, Tool, Unit};
 
 const SCRIPT: &str = r#"

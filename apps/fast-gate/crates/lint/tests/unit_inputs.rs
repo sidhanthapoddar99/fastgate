@@ -1,8 +1,7 @@
 //! Run boundaries for unit operands and pre-launch input evidence.
 
-mod common;
-
-use common::{Project, codes};
+use crate::common;
+use crate::common::{Project, codes};
 use fast_gate_lint::{Status, Tool};
 
 #[test]
