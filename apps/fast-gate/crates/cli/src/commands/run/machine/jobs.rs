@@ -89,14 +89,16 @@ impl Driver<'_, '_> {
     fn run(&self, warnings: Vec<Diagnostic>) -> Result<Outcome, Failure> {
         let targets = &self.work.picked.targets;
         if let [target] = targets.as_slice() {
-            return self
-                .leaf(
-                    target,
-                    self.invocation.run.clone(),
-                    LogDirectory::Private,
-                    warnings,
-                )?
-                .render(self.ctx, target);
+            let leaf = self.leaf(
+                target,
+                self.invocation.run.clone(),
+                LogDirectory::Private,
+                warnings,
+            )?;
+            return match leaf.packet(self.ctx, target)? {
+                LeafOutcome::Report(packet) => packet.render(self.ctx.json),
+                LeafOutcome::Abort(outcome) => Ok(outcome),
+            };
         }
         let root = super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
         let mut reports = reports::Reports::new(self.work);
@@ -239,35 +241,30 @@ struct Leaf {
 }
 
 impl Leaf {
-    fn render(self, ctx: &Ctx<'_>, target: &str) -> Result<Outcome, Failure> {
-        let receipt = self.retired.finished();
+    fn render_aborted(self, ctx: &Ctx<'_>, target: &str) -> Result<Outcome, Failure> {
         let outcome = finish(
             ctx,
             self.report,
-            (receipt, self.interrupted),
+            (self.retired.finished(), self.interrupted),
             self.warnings,
             std::iter::once((&target.to_owned(), self.peak)),
         );
-        let verdict = match (&receipt.ended, &outcome) {
-            (Ended::Exited(exit), Ok(_)) if !self.interrupted && exit.success() => Verdict::Pass,
-            (Ended::Exited(exit), Ok(_)) if exit.code() == Some(1) => Verdict::Fail,
-            _ => Verdict::Unjudged("no matching judged worker report".into()),
-        };
-        self.retired.finish(verdict)?;
+        self.retired
+            .finish(Verdict::Unjudged("no matching judged worker report".into()))?;
         outcome
     }
 
     fn packet(self, ctx: &Ctx<'_>, target: &str) -> Result<LeafOutcome, Failure> {
         let receipt = self.retired.finished();
         let Ended::Exited(status) = receipt.ended else {
-            return self.render(ctx, target).map(LeafOutcome::Abort);
+            return self.render_aborted(ctx, target).map(LeafOutcome::Abort);
         };
         if self.interrupted
             || receipt.left != 0
             || status.code() == Some(130)
             || status.code().is_none()
         {
-            return self.render(ctx, target).map(LeafOutcome::Abort);
+            return self.render_aborted(ctx, target).map(LeafOutcome::Abort);
         }
         let exit = status
             .code()
@@ -281,12 +278,12 @@ impl Leaf {
             self.warnings,
             receipt.temp,
         );
-        let verdict = match (&result, exit) {
-            (Ok(_), 0) => Verdict::Pass,
-            (Ok(_), 1) => Verdict::Fail,
-            _ => Verdict::Unjudged("no matching judged worker report".into()),
-        };
-        self.retired.finish(verdict)?;
-        result.map(LeafOutcome::Report)
+        self.retired.finish(reports::verdict(&result))?;
+        let packet = result?;
+        if packet.has_target() {
+            Ok(LeafOutcome::Report(packet))
+        } else {
+            packet.render(ctx.json).map(LeafOutcome::Abort)
+        }
     }
 }

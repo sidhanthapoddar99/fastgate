@@ -610,7 +610,7 @@ fn a_leaf_worker_requires_its_own_verified_job_grant() {
     let out = s.run_env(&["__run", &plan, "run", "t", "--json"], &[]);
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(doc["ok"], false);
+    assert_eq!(doc["document"]["ok"], false);
 }
 
 #[test]

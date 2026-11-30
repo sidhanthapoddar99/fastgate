@@ -2,6 +2,7 @@
 
 use super::{Ctx, Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, Printed};
+use fast_gate_queue::jobs::lifecycle::Verdict;
 use fast_gate_queue::launch::TempUsage;
 use serde_json::{Value, json};
 use std::fs::File;
@@ -12,6 +13,7 @@ pub(super) struct Packet {
     worker: JobPacket,
     exit: u8,
     bytes: usize,
+    temp: Option<TempUsage>,
 }
 
 impl Packet {
@@ -37,11 +39,17 @@ impl Packet {
         if doc["command"] != "run" || doc["ok"] != (exit == 0) || doc["exit_code"] != exit {
             return Err(fault("the leaf report contradicts the verified exit"));
         }
+        // A command-level refusal can have no target row. Any execution claims in a
+        // report, including a zero exit, require the exact job.
+        let refused = exit >= 2
+            && doc["run_id"].is_null()
+            && doc["targets"].is_null()
+            && doc["cases"].is_null();
         let expected = doc["run_id"] == run.as_str()
             && doc["targets"]
                 .as_array()
                 .is_some_and(|rows| rows.len() == 1 && rows[0]["name"] == target);
-        if !expected {
+        if !expected && !refused {
             return Err(fault(format!(
                 "the worker did not report its exact job for {target}"
             )));
@@ -62,14 +70,50 @@ impl Packet {
             worker,
             exit,
             bytes: bytes.len(),
+            temp,
         })
+    }
+
+    pub(super) fn has_target(&self) -> bool {
+        self.worker.document["targets"].is_array()
+    }
+
+    pub(super) fn render(mut self, json: bool) -> Result<Outcome, Failure> {
+        if json {
+            return Ok(Outcome::supervised(Printed {
+                stdout: emit::bounded_json(&self.worker.document, JOB_REPORT_LIMIT)
+                    .map_err(output_fault)?,
+                stderr: String::new(),
+                exit: self.exit,
+            }));
+        }
+        if let Some(usage) = self.temp {
+            self.worker.text.push_str(&usage.summary());
+            self.worker.text.push('\n');
+        }
+        Ok(Outcome::supervised(Printed {
+            stdout: self.worker.text,
+            stderr: self.worker.diagnostics,
+            exit: self.exit,
+        }))
+    }
+}
+
+pub(super) fn verdict(packet: &Result<Packet, Failure>) -> Verdict {
+    match packet.as_ref().map(|report| report.exit) {
+        Ok(0) => Verdict::Pass,
+        Ok(1) => Verdict::Fail,
+        _ => Verdict::Unjudged("no matching judged worker report".into()),
     }
 }
 
 fn valid_pass(doc: &Value) -> bool {
     let counts = &doc["cases"];
     doc["targets"][0]["status"] == "passed"
+        && doc["targets"][0]["cases"] == *counts
         && doc["stopped"].is_null()
+        && doc["failures"].as_array().is_some_and(Vec::is_empty)
+        && counts["skipped"].is_u64()
         && counts["passed"]
             .as_u64()
             .is_some_and(|n| n > 0 && counts["selected"] == n)
@@ -298,4 +342,56 @@ fn bound_failures(doc: &mut Value, packets: &[Packet]) -> Result<(), Failure> {
     failures.truncate(crate::runview::failures::MAX_FAILURES);
     doc["truncated"] = json!(truncated);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn a_single_text_target_cannot_pass_with_another_jobs_receipt() {
+        let mut doc = passing_document();
+        doc["run_id"] = json!("another-job");
+        assert_refused(doc, false);
+    }
+
+    #[test]
+    fn a_single_json_target_cannot_pass_with_a_mismatched_row_or_count() {
+        let mut foreign = passing_document();
+        foreign["targets"][0]["name"] = json!("another-target");
+        assert_refused(foreign, true);
+
+        let mut counts = passing_document();
+        counts["targets"][0]["cases"]["selected"] = json!(2);
+        assert_refused(counts, true);
+    }
+
+    fn passing_document() -> Value {
+        let counts = json!({
+            "selected": 1, "passed": 1, "failed": 0, "not_run": 0, "unjudged": 0, "skipped": 0,
+        });
+        json!({
+            "command": "run", "ok": true, "exit_code": 0, "run_id": "job",
+            "targets": [{"name": "target", "status": "passed", "cases": counts}],
+            "cases": counts,
+            "failures": [],
+            "diagnostics": [],
+        })
+    }
+
+    fn assert_refused(document: Value, json: bool) {
+        let mut file = tempfile::tempfile().unwrap();
+        let worker = JobPacket {
+            document,
+            text: "summary: passed\n".into(),
+            diagnostics: String::new(),
+        };
+        file.write_all(&serde_json::to_vec(&worker).unwrap())
+            .unwrap();
+        let checked = Packet::read(file, &RunId::new("job").unwrap(), "target", 0, vec![], None);
+        assert!(matches!(verdict(&checked), Verdict::Unjudged(_)));
+        let result = checked.and_then(|report| report.render(json));
+        assert!(matches!(result, Err(refusal) if refusal.exit_code() == 3));
+    }
 }

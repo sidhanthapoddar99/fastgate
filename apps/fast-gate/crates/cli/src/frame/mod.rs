@@ -130,7 +130,7 @@ fn dispatch(
         .run_worker
         .as_ref()
         .and_then(WorkerPlan::target)
-        .is_some_and(TargetJob::needs_packet)
+        .is_some()
     {
         emit::job_result(&command, result)
     } else {

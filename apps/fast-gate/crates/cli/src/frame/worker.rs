@@ -51,10 +51,6 @@ impl WorkerPlan {
 }
 
 impl TargetJob {
-    pub fn needs_packet(&self) -> bool {
-        self.selection.len() > 1
-    }
-
     /// The ordinary checkout's existing selection seal, restricted to this job.
     pub fn input(&self) -> serde_json::Result<String> {
         serde_json::to_string(&(&self.selection, &self.target, &self.logs))
