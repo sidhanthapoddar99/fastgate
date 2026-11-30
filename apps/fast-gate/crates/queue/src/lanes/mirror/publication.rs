@@ -2,6 +2,7 @@
 //! the account-wide admission lock, against a caller-funded grant and an owned mount parent.
 
 mod claims;
+mod directory;
 mod filesystem;
 mod freeze;
 mod mount;
@@ -13,6 +14,7 @@ use crate::lanes::fs::{RootIdentity, entry};
 use crate::lanes::{Generation, LanePins, SourceIntent};
 use crate::model::Registration;
 use claims::{Claims, Controller, same_controller};
+pub use directory::DirectoryProjection;
 use freeze::FrozenTree;
 pub(in crate::lanes) use mount::recover_mount;
 use mount::{Bind, Mount, read_only_identity};
@@ -35,6 +37,7 @@ pub struct PublishedSource {
     intent: SourceIntent,
     tree: Option<Arc<SourceTree>>,
     controller: Option<Controller>,
+    directory_projection: DirectoryProjection,
 }
 
 impl Mirror {
@@ -218,6 +221,7 @@ impl PublishedSource {
             },
             tree: Some(tree),
             controller: None,
+            directory_projection: DirectoryProjection::current(),
         })
     }
 
@@ -311,6 +315,10 @@ impl SourceGrant<'_> {
         self.source.intent.policy
     }
 
+    pub fn directory_projection(&self) -> Option<DirectoryProjection> {
+        Some(self.source.directory_projection)
+    }
+
     pub fn provider_root(&self) -> RootIdentity {
         self.mount.identity()
     }
@@ -393,6 +401,10 @@ pub struct EnteredSource<'a> {
 }
 
 impl EnteredSource<'_> {
+    pub fn directory_projection(&self) -> Option<DirectoryProjection> {
+        self.grant.directory_projection()
+    }
+
     pub fn identity(&self) -> RootIdentity {
         self.identity
     }
