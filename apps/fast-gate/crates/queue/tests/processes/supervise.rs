@@ -705,10 +705,23 @@ fn a_cancel_during_leftover_cleanup_cannot_report_success() {
             &mut |_| {},
         )
         .expect("lease");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(dir.path().join("armed"))
+            .status()
+            .expect("make trap-readiness pipe")
+            .success()
+    );
     let command = [
         "sh".into(),
         "-c".into(),
-        r#"sh -c 'trap "echo cleaning > cleaning" TERM; while :; do sleep 0.1; done' & exit 0"#
+        r#"(
+    trap 'echo cleaning > cleaning' TERM
+    printf 'armed\n' > armed
+    while :; do sleep infinity; done
+) &
+IFS= read -r ready < armed
+[ "$ready" = armed ]"#
             .into(),
     ];
     let Launch::Started(started) = lease
