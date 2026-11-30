@@ -617,30 +617,46 @@ impl Lease {
         deadline: Option<Instant>,
         job_input: Option<&str>,
     ) -> fast_gate_diag::Result<bool> {
+        let previous = self.store.registered_launch(registration)?;
+        if self.is_inherited() {
+            let _a = self.store.admission_for_start(deadline)?;
+            return Ok(!self.store.cancelled(registration)?);
+        }
+        if previous.stage != Stage::Admitted {
+            return Err(launched_already(self.run(), previous.stage));
+        }
+        let end = start_write_deadline(deadline);
+        let job = self
+            .store
+            .stage_job_launch(registration, job_input, ack, end)?;
+        let mut record = previous.clone();
+        record.stage = Stage::Launching;
+        record.ack = Some(ack.to_owned());
+        let launch = self.store.stage_launch(self.run(), &record, end)?;
         let a = self.store.admission_for_start(deadline)?;
         check_time(deadline, None)?;
-        self.store.check_pinned()?;
-        let mut record = self.store.registered_launch(registration)?;
         if self.store.cancelled(registration)? {
             return Ok(false);
         }
-        if self.is_inherited() {
-            return Ok(true);
+        let job = job
+            .map(|job| self.store.commit_open_handoff(&a, job))
+            .transpose()?;
+        let launch = self
+            .store
+            .commit_launch(&a, registration, &previous, launch)?;
+        unlock_start(a, &self.store)?;
+        launch.sync()?;
+        if let Some(job) = job {
+            job.sync()?;
         }
-        if record.stage != Stage::Admitted {
-            return Err(launched_already(self.run(), record.stage));
-        }
-        self.store
-            .reserve_job_launch(&a, registration, job_input, ack)?;
-        record.stage = Stage::Launching;
-        record.ack = Some(ack.to_owned());
-        self.store.write_launch(&a, self.run(), &record)?;
         if let Some(slice) = slice {
+            let a = self.store.admission_for_start(deadline)?;
+            if self.store.cancelled(registration)? {
+                return Ok(false);
+            }
             self.store
                 .claim_monitor(&a, registration, ack, slice, SliceOwnership::claim(ack))?;
         }
-        a.release()
-            .map_err(|e| crate::store::io(self.store.root(), "unlocked", &e))?;
         Ok(true)
     }
 
@@ -652,26 +668,47 @@ impl Lease {
         owned: &SliceOwnership,
         deadline: Option<Instant>,
     ) -> fast_gate_diag::Result<bool> {
-        let a = self.store.admission_for_start(deadline)?;
-        check_time(deadline, None)?;
-        let mut record = self.store.registered_launch(registration)?;
-        if self.store.cancelled(registration)? {
-            return Ok(false);
+        let previous = self.store.registered_launch(registration)?;
+        if previous.stage != Stage::Launching || previous.ack.as_deref() != Some(ack) {
+            return Err(launched_already(self.run(), previous.stage));
         }
-        if record.stage != Stage::Launching || record.ack.as_deref() != Some(ack) {
-            return Err(launched_already(self.run(), record.stage));
-        }
+        let mut record = previous.clone();
         record.slice = Some(slice.name.clone());
         record.slice_dir = Some(slice.dir());
         record.scope = Some(slice.scope.clone());
         record.slice_ownership = owned.clone();
-        self.store.write_launch(&a, self.run(), &record)?;
+        let launch =
+            self.store
+                .stage_launch(self.run(), &record, start_write_deadline(deadline))?;
+        let a = self.store.admission_for_start(deadline)?;
+        check_time(deadline, None)?;
+        if self.store.cancelled(registration)? {
+            return Ok(false);
+        }
+        let launch = self
+            .store
+            .commit_launch(&a, registration, &previous, launch)?;
         self.store
             .claim_monitor(&a, registration, ack, slice, owned.clone())?;
-        a.release()
-            .map_err(|e| crate::store::io(self.store.root(), "unlocked", &e))?;
+        unlock_start(a, &self.store)?;
+        launch.sync()?;
         Ok(true)
     }
+}
+
+fn start_write_deadline(deadline: Option<Instant>) -> Instant {
+    let bound = crate::store::staged::deadline();
+    deadline.map_or(bound, |end| {
+        crate::bounded_io::call_deadline().map_or(end, |cap| end.min(cap))
+    })
+}
+
+fn unlock_start(
+    a: crate::store::Admission,
+    store: &crate::store::Store,
+) -> fast_gate_diag::Result<()> {
+    a.release()
+        .map_err(|e| crate::store::io(store.root(), "unlocked", &e))
 }
 
 /// Use a start receipt as an identity only when it belongs to this registration.

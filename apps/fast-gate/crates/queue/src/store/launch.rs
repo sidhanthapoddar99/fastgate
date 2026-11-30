@@ -3,7 +3,7 @@
 //! liveness reads it to follow the run's slice. It changes only under the admission lock.
 
 use super::open::read_small;
-use super::{Admission, Store, io};
+use super::{Admission, Store, io, staged};
 use crate::model::{FORMAT, Registration, RunId};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use rustix::fd::OwnedFd;
@@ -288,6 +288,36 @@ impl Store {
             Ok(None) => Presence::Unknown(format!("run {run} has a lease but no launch record")),
             Err(d) => Presence::Unknown(d.cause.clone()),
         }
+    }
+
+    pub(crate) fn stage_launch(
+        &self,
+        run: &RunId,
+        record: &LaunchRecord,
+        end: std::time::Instant,
+    ) -> fast_gate_diag::Result<staged::Prepared> {
+        let path = self.launch_path(run);
+        let mut record = record.clone();
+        record.boot_id = Some(super::boot_id()?.to_owned());
+        let bytes = super::activation::encode(&path, &record)?;
+        staged::Prepared::new(path, bytes, end, false)
+    }
+
+    pub(crate) fn commit_launch(
+        &self,
+        _: &Admission,
+        registration: &Registration,
+        before: &LaunchRecord,
+        prepared: staged::Prepared,
+    ) -> fast_gate_diag::Result<staged::Installed> {
+        if self.registered_launch(registration)? != *before {
+            return Err(super::job_record::refused(
+                &registration.run,
+                "its launch changed during staging",
+            ));
+        }
+        prepared.check_parent(self.pinned("leases"))?;
+        prepared.install(true)
     }
 
     /// Writes `run`'s launch record, under the admission lock.

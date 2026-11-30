@@ -98,7 +98,15 @@ impl Store {
 
     /// The liveness of a lease no one holds the lock of: what its run's processes show.
     fn unlocked(&self, path: &Path) -> Liveness {
-        match self.presence_of(path) {
+        let presence = self.presence_of(path);
+        if matches!(presence, Presence::Absent | Presence::Unknown(_)) {
+            match self.grant_needs_sync(path) {
+                Ok(true) => return Liveness::Retiring,
+                Ok(false) => {}
+                Err(error) => return Liveness::Unknown(error.cause),
+            }
+        }
+        match presence {
             Presence::Present => Liveness::Alive,
             Presence::Retiring => Liveness::Retiring,
             Presence::Absent => Liveness::Dead,

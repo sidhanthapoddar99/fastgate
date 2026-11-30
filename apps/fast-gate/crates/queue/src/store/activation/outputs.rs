@@ -192,3 +192,79 @@ fn a_ready_tickets_stalled_flush_does_not_hold_admission() {
     held.release();
     assert!(queue.store.state(stalled.id()).unwrap().is_none());
 }
+
+#[test]
+fn a_ready_grant_does_not_hold_admission_while_its_file_flush_stalls() {
+    ready_grant_flush(crate::bounded_io::stalls::Point::GrantFlush, false);
+}
+
+#[test]
+fn an_unproved_grant_stays_charged_until_recovery_flushes_its_renames() {
+    ready_grant_flush(crate::bounded_io::stalls::Point::GrantDirFlush, true);
+}
+
+fn ready_grant_flush(point: crate::bounded_io::stalls::Point, installed: bool) {
+    use crate::bounded_io::stalls;
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Store::at(dir.path()).unwrap().activate_jobs().unwrap();
+    let mut queue = super::tests::legacy_queue(&ledger.store().unwrap());
+    queue.limits.disk_floor = Amount::Count(0);
+    let invocation = ledger
+        .register_invocation(RunId::new("grant-flush-proof").unwrap(), dir.path())
+        .unwrap();
+    let submit = |name, duration| {
+        let run = RunId::new(name).unwrap();
+        let ask = super::tests::request(run.clone(), dir.path());
+        ledger
+            .register_job(
+                run.clone(),
+                invocation.clone(),
+                "proof".into(),
+                Instant::now() + duration,
+            )
+            .unwrap();
+        let ready = ledger.ready_job(&run, &invocation).unwrap();
+        queue.submit_job(ask, &ready).unwrap()
+    };
+
+    let ((result, path, other), held) = stalls::with(point, || {
+        let stalled = submit("stalled", Duration::from_secs(2));
+        let other = submit("other", Duration::from_secs(20));
+        let path = queue.store.lease_path(&stalled.registration().run);
+        (stalled.poll(), path, other)
+    });
+    match result {
+        Err(fault) if installed => {
+            assert!(fault.cause.contains("synced after admission"), "{fault}")
+        }
+        Ok(crate::JobAdmission::NotRun(job)) if !installed => {
+            assert!(
+                matches!(job.result(), Some(crate::jobs::lifecycle::Verdict::NotRun(reason)) if reason.contains("staged durably"))
+            );
+        }
+        other => panic!("a grant cannot escape without verified storage: {other:?}"),
+    }
+    if installed {
+        assert_eq!(queue.store.lease_liveness(&path), Liveness::Retiring);
+        let scan = queue.store.scan().unwrap();
+        assert!(scan.retiring.contains(&path));
+        assert!(
+            scan.leases
+                .iter()
+                .any(|lease| lease.lease.run().as_str() == "stalled")
+        );
+    } else {
+        assert!(!path.exists());
+    }
+    let crate::JobAdmission::Granted(grant) = other.poll().unwrap() else {
+        panic!("another job must acquire a physical lease while the first flush is held");
+    };
+    grant.finish_unstarted("fixture finished".into()).unwrap();
+    held.release();
+    if installed {
+        queue.store.recover_uncommitted_grants();
+        assert_eq!(queue.store.lease_liveness(&path), Liveness::Dead);
+    }
+}

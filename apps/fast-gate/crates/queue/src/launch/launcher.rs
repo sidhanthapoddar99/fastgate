@@ -517,10 +517,21 @@ impl Call {
                 store.verify_output_inputs(&self.registration, crate::store::InputCheck::Handoff)
             })?;
         }
+        let Some(previous) = self.start_registration(store, asked)? else {
+            return Ok(None);
+        };
+        let end = super::start_write_deadline(deadline);
+        let launch = self.stage_attachment(store, &previous, scope_owner, end)?;
+        let gate = store.stage_job_gate(&self.registration, ack_name(&self.ack), end)?;
         let a = store.admission_for_start(deadline)?;
         let Some(record) = self.start_registration(store, asked)? else {
             return Ok(None);
         };
+        if record != previous {
+            return Err(start_fault(
+                "the launch changed before authorization".into(),
+            ));
+        }
         let inherited_watch = self.inherited_watch(store, &record).map_err(start_fault)?;
         let read = || {
             if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref()) {
@@ -529,19 +540,34 @@ impl Call {
             Ok(())
         };
         read()?;
+        notes.publish(StartNote::Authorizing)?;
+        if launch.is_none() && gate.is_none() {
+            return Ok(Some(a));
+        }
+
+        let launch = launch
+            .map(|file| store.commit_launch(&a, &self.registration, &previous, file))
+            .transpose()?;
+        let gate = gate
+            .map(|job| store.commit_open_handoff(&a, job))
+            .transpose()?;
+        super::unlock_start(a, store)?;
         after_attachment(
             || {
-                notes.publish(StartNote::Authorizing)?;
-                if self.tree != Tree::Child && record.stage == Stage::Launching {
-                    self.attach(store, &a, record, scope_owner)
-                        .map_err(start_fault)?;
+                for record in launch.iter().chain(&gate) {
+                    record.sync()?;
                 }
-                store.arm_job_gate(&a, &self.registration, ack_name(&self.ack))?;
-                Ok(a)
+                let a = store.admission_for_start(deadline)?;
+                if self.start_registration(store, asked)?.is_none() {
+                    return Ok(None);
+                }
+                if launch.is_some() && matches!(&self.tree, Tree::Slice(_)) {
+                    store.confirm_monitor(&a, ack_name(&self.ack))?;
+                }
+                Ok(Some(a))
             },
             read,
         )
-        .map(Some)
     }
 
     fn start_registration(
@@ -629,35 +655,32 @@ impl Call {
         Ok(())
     }
 
-    fn attach(
+    fn stage_attachment(
         &self,
         store: &Store,
-        a: &Admission,
-        mut record: LaunchRecord,
+        previous: &LaunchRecord,
         scope_owner: &crate::scope::SliceOwnership,
-    ) -> Result<(), String> {
-        self.check_starter(store, &record)?;
-        let supervisor = procs::this_process().map_err(|d| d.cause)?;
+        deadline: Instant,
+    ) -> fast_gate_diag::Result<Option<crate::store::staged::Prepared>> {
+        if self.tree == Tree::Child || previous.stage != Stage::Launching {
+            return Ok(None);
+        }
+        let mut record = previous.clone();
+        let supervisor = procs::this_process()?;
         record.supervisor = Some(supervisor);
         match &self.tree {
             Tree::Slice(dir) if record.slice_dir.as_ref() == Some(dir) => {
-                let _owned = scope_owner.pin(dir)?;
+                let _owned = scope_owner.pin(dir).map_err(start_fault)?;
                 record.slice_ownership = scope_owner.clone();
             }
             Tree::Group if record.slice_dir.is_none() => record.group = Some(supervisor),
-            _ => return Err("the launch record names another tree".into()),
+            _ => return Err(start_fault("the launch record names another tree".into())),
         }
         // Publish the verified tree before the gated child can start its command.
         record.stage = Stage::Running;
         store
-            .write_launch(a, &self.registration.run, &record)
-            .map_err(|d| d.cause)?;
-        if matches!(&self.tree, Tree::Slice(_)) {
-            store
-                .confirm_monitor(a, ack_name(&self.ack))
-                .map_err(|d| d.cause)?;
-        }
-        Ok(())
+            .stage_launch(&self.registration.run, &record, deadline)
+            .map(Some)
     }
 
     fn spawn_gate(
@@ -703,11 +726,13 @@ impl Call {
 
 /// Keep the admission guard while checking a fresh sample after any attachment and receipt I/O.
 fn after_attachment<T>(
-    attach: impl FnOnce() -> fast_gate_diag::Result<T>,
+    attach: impl FnOnce() -> fast_gate_diag::Result<Option<T>>,
     sample: impl FnOnce() -> fast_gate_diag::Result<()>,
-) -> fast_gate_diag::Result<T> {
+) -> fast_gate_diag::Result<Option<T>> {
     let attached = attach()?;
-    sample()?;
+    if attached.is_some() {
+        sample()?;
+    }
     Ok(attached)
 }
 
@@ -736,7 +761,7 @@ mod tests {
         let result = after_attachment(
             || {
                 available.set(5 << 30);
-                Ok("attached gate")
+                Ok(Some("attached gate"))
             },
             sample,
         );

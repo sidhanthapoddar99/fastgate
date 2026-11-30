@@ -22,7 +22,7 @@ pub(crate) use within::uncovered;
 use crate::jobs::lifecycle::Job;
 use crate::lease::{self, Lease};
 use crate::machine::{self, Machine};
-use crate::model::{self, Ask, Cap, Class, Grant, Limits, Priority, RunId, Ticket, Who, now_ms};
+use crate::model::{self, Ask, Cap, Class, Limits, Priority, RunId, Ticket, Who, now_ms};
 use crate::schedule::{Bound, HoldBy, Plan, Verdict, Waiter};
 use crate::store::{Admission, Scan, Store};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
@@ -382,31 +382,14 @@ impl Queue {
         Ok((scan, plan))
     }
 
-    /// Grants `ticket` its threads and memory. `floor` is the strictest floor of the live leases,
-    /// which the run keeps while it works, with its own.
+    /// Grant the ordinary queue entry. Ready jobs use the staged transaction in pending.rs.
     fn grant(
         &self,
         admission: &Admission,
-        (ticket, threads, memory): (Ticket, u32, u64),
+        record: model::Lease,
         floor: u64,
         started: Instant,
-        job: Option<&Job>,
     ) -> fast_gate_diag::Result<Lease> {
-        let kept = self.limits.budget(&self.machine()?)?.kept();
-        let ticket_kept = ticket.parent.is_none().then_some(kept);
-        let record = model::Lease {
-            ticket,
-            grant: Grant {
-                threads,
-                memory,
-                at_ms: now_ms(),
-                order: Some(self.store.next_seq(admission)?),
-            },
-            kept: ticket_kept,
-        };
-        let pending = job
-            .map(|job| self.store.prepare_job_grant(admission, job, &record))
-            .transpose()?;
         let held = if let Some(parent) = &record.ticket.parent {
             let mut launch = self.store.registered_launch(parent)?;
             launch.registered = Some(record.ticket.seq);
@@ -419,13 +402,6 @@ impl Queue {
         if !record.ticket.ask.claims_only() {
             self.store.serve(admission, &record.ticket.who.project)?;
         }
-        if let Some((job, pending)) = job.zip(pending.as_ref())
-            && let Err(d) = self.store.publish_job_grant(admission, job, pending)
-        {
-            let _ = held.release();
-            return Err(d);
-        }
-        let floor = floor.max(kept.floor);
         Ok(Lease::held(self, record, held, started.elapsed(), floor))
     }
 }

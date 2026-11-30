@@ -105,10 +105,44 @@ impl JobLedger {
 
     /// Drain the old planner before enabling durable output accounting.
     pub fn activate_outputs(&self) -> Result<JobLedger> {
-        let a = self.admission()?;
         let Activation::Active(jobs) = &self.active else {
+            self.verify_active()?;
             return Ok(self.clone());
         };
+        self.verify_active()?;
+        let paths = Paths::for_store(&self.legacy);
+        let outputs = prepare_layout(&self.legacy, &paths.v3)?;
+        let ledger = self.legacy.job_ledger(
+            &paths,
+            Activation::Outputs(OutputBinding {
+                jobs: jobs.clone(),
+                outputs,
+            }),
+        )?;
+        let end = super::staged::deadline();
+        let bytes = encode(&paths.manifest, &ledger.active)?;
+        let transition = super::staged::Prepared::new(paths.manifest.clone(), bytes, end, false)?;
+        let a = self.admission_until(end)?;
+        self.require_idle_output_upgrade(&a)?;
+        if Live::read(&self.legacy, ledger.root())? != ledger.live {
+            return Err(uncertain("the staged output ledger was replaced"));
+        }
+        let parent = paths
+            .manifest
+            .parent()
+            .expect("the activation has a parent");
+        transition.check_parent(Some(super::identity(parent)?))?;
+        // Old v2 binaries reject the new manifest variant while still holding the common
+        // admission lock. Their existing handles also require the original exact manifest.
+        let installed = transition.install(true)?;
+        a.release()
+            .map_err(|e| io(&paths.manifest, "unlocked before flush", &e))?;
+        installed.sync()?;
+        ledger.verify_active()?;
+        Ok(ledger)
+    }
+
+    fn require_idle_output_upgrade(&self, _: &Admission) -> Result<()> {
         let current = self.store()?;
         let scan = current.scan()?;
         if let Some(run) = scan.leases.first() {
@@ -120,21 +154,8 @@ impl JobLedger {
         if !scan.retiring.is_empty() || scan.damaged.iter().any(|entry| entry.lease) {
             return Err(uncertain("format 2 has a retiring or ambiguous lease"));
         }
-        current.reclaim(&a, &scan.dead)?;
-        let paths = Paths::for_store(&self.legacy);
-        let outputs = prepare_layout(&self.legacy, &paths.v3)?;
-        let ledger = self.legacy.job_ledger(
-            &paths,
-            Activation::Outputs(OutputBinding {
-                jobs: jobs.clone(),
-                outputs,
-            }),
-        )?;
-        // Old v2 binaries reject the new manifest variant while still holding the common
-        // admission lock. Their existing handles also require the original exact manifest.
-        paths.publish(&ledger.active)?;
-        ledger.verify_active()?;
-        Ok(ledger)
+        // Dead entries stay in the old fenced layout.
+        Ok(())
     }
 
     pub(super) fn open_active(legacy: &Store) -> Result<Option<Self>> {
@@ -248,7 +269,9 @@ impl Paths {
     }
 
     fn flush(&self) -> Result<()> {
-        sync_directory(self.manifest.parent().expect("a manifest has a parent"))
+        let parent = self.manifest.parent().expect("a manifest has a parent");
+        let dir = File::open(parent).map_err(|e| io(parent, "pinned for flush", &e))?;
+        super::staged::sync(&dir, parent, super::staged::deadline())
     }
 }
 
@@ -304,7 +327,11 @@ impl Store {
         let paths = Paths::for_store(self);
         let binding = match paths.read()? {
             Some(active @ (Activation::Active(_) | Activation::Outputs(_))) => {
-                paths.flush()?;
+                a.release()
+                    .map_err(|e| io(&paths.manifest, "unlocked before flush", &e))?;
+                if matches!(&active, Activation::Active(_)) {
+                    paths.flush()?;
+                }
                 return self.open_ledger(&paths, active);
             }
             Some(Activation::Installing(binding)) => binding,

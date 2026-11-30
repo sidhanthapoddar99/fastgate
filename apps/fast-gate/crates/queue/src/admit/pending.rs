@@ -3,7 +3,7 @@
 use super::above_bound;
 use super::{Queue, Request, WaitFor, cancelled, internal, replan_after_cache, within, would_wait};
 use crate::lease::Lease;
-use crate::model::{self, Registration, Ticket, now_ms};
+use crate::model::{self, Grant, Registration, Ticket, now_ms};
 use crate::schedule::Verdict;
 use crate::store::{Admission, TicketFile};
 use fast_gate_diag::{Diagnostic, Result, codes::queue as code};
@@ -20,6 +20,36 @@ pub(super) struct Pending {
 pub(super) enum Step {
     Granted(Box<Lease>),
     Waits(Verdict, Duration),
+}
+
+enum Planned {
+    Grant(Box<Offer>),
+    Wait(Verdict, Duration),
+}
+
+#[derive(PartialEq, Eq)]
+struct Offer {
+    ticket: Ticket,
+    threads: u32,
+    memory: u64,
+    kept: model::Kept,
+    floor: u64,
+    newest_grant: Option<u64>,
+}
+
+impl Offer {
+    fn record(&self, order: u64) -> model::Lease {
+        model::Lease {
+            kept: self.ticket.parent.is_none().then_some(self.kept),
+            ticket: self.ticket.clone(),
+            grant: Grant {
+                threads: self.threads,
+                memory: self.memory,
+                at_ms: now_ms(),
+                order: Some(order),
+            },
+        }
+    }
 }
 
 impl Queue {
@@ -123,28 +153,11 @@ impl Queue {
         let deadline = waiting_for.mode().deadline();
         // Probe disk outside the admission transaction.
         waiting_for.check(run)?;
-        let disk = crate::bounded_io::within(deadline, || -> Result<_> {
-            let outside = self.store.scan()?;
-            let disk = crate::disk::ProbeSet::for_waiter(
-                &pending.disk_reader,
-                pending.ticket.disk.as_ref(),
-                outside.tickets.iter().filter_map(|peer| peer.disk.as_ref()),
-            );
-            Ok((
-                disk,
-                !outside.retiring.is_empty() || outside.output_recovery_due,
-            ))
-        });
+        let (disk, recovery_due) =
+            crate::bounded_io::within(deadline, || self.probe_waiter(pending))?;
         waiting_for.check(run)?;
-        let (disk, recovery_due) = disk?;
-        let a = waiting_for.admission(&self.store, run)?;
         let step =
-            crate::bounded_io::within(deadline, || self.step(&a, pending, waiting_for, &disk));
-        // A granted lease outlives the ticket. The latter is unlinked under the admission lock.
-        if matches!(&step, Ok(Step::Granted(_))) {
-            pending.file.remove();
-        }
-        drop(a);
+            crate::bounded_io::within(deadline, || self.commit_offer(pending, waiting_for, &disk));
         if recovery_due || matches!(&step, Ok(Step::Granted(_))) {
             let store = self.store.clone();
             let _ = std::thread::Builder::new().spawn(move || store.cleanup());
@@ -152,13 +165,77 @@ impl Queue {
         step
     }
 
-    fn step(
+    fn probe_waiter(&self, pending: &Pending) -> Result<(crate::disk::ProbeSet, bool)> {
+        let outside = self.store.scan()?;
+        let disk = crate::disk::ProbeSet::for_waiter(
+            &pending.disk_reader,
+            pending.ticket.disk.as_ref(),
+            outside.tickets.iter().filter_map(|peer| peer.disk.as_ref()),
+        );
+        Ok((
+            disk,
+            !outside.retiring.is_empty() || outside.output_recovery_due,
+        ))
+    }
+
+    fn commit_offer(
+        &self,
+        pending: &Pending,
+        waiting_for: WaitFor<'_>,
+        disk: &crate::disk::ProbeSet,
+    ) -> Result<Step> {
+        let run = &pending.ticket.run;
+        loop {
+            let a = waiting_for.admission(&self.store, run)?;
+            let offer = match self.plan_step(&a, pending, waiting_for, disk)? {
+                Planned::Grant(offer) => offer,
+                Planned::Wait(reason, poll) => return Ok(Step::Waits(reason, poll)),
+            };
+            let order = self.store.next_seq(&a)?;
+            let record = offer.record(order);
+            let mut lease = match waiting_for.job() {
+                None => {
+                    let lease = self.grant(&a, record, offer.floor, pending.started)?;
+                    pending.file.remove();
+                    lease
+                }
+                Some(job) => {
+                    a.release().map_err(|error| internal(&error.to_string()))?;
+                    let end = waiting_for
+                        .mode()
+                        .deadline()
+                        .expect("every job has a deadline");
+                    let prepared = self.store.stage_grant(&record, job, end)?;
+                    let disk = self.probe_waiter(pending)?.0;
+                    let a = waiting_for.admission(&self.store, run)?;
+                    match self.plan_step(&a, pending, waiting_for, &disk)? {
+                        Planned::Wait(reason, poll) => return Ok(Step::Waits(reason, poll)),
+                        Planned::Grant(current) if current != offer => continue,
+                        Planned::Grant(_) => {}
+                    }
+                    if !self.store.matches_staged_grant(&prepared)? {
+                        continue;
+                    }
+                    waiting_for.check(run)?;
+                    let committed = self.store.install_grant(&a, prepared)?;
+                    pending.file.remove();
+                    a.release().map_err(|error| internal(&error.to_string()))?;
+                    let held = self.store.finish_grant(run, committed, end)?;
+                    Lease::held(self, record, held, pending.started.elapsed(), offer.floor)
+                }
+            };
+            lease.slice = pending.slice.clone();
+            return Ok(Step::Granted(Box::new(lease)));
+        }
+    }
+
+    fn plan_step(
         &self,
         a: &Admission,
         pending: &Pending,
         waiting_for: WaitFor<'_>,
         disk: &crate::disk::ProbeSet,
-    ) -> Result<Step> {
+    ) -> Result<Planned> {
         let t = &pending.ticket;
         self.store
             .check_job_wait(a, &t.run, &t.who.worktree, waiting_for.job())?;
@@ -183,28 +260,35 @@ impl Queue {
         waiting_for.check(&t.run)?;
         match plan.verdict(&t.run).cloned() {
             Some(Verdict::Granted { threads, memory }) => {
-                let t = within::project_claim(t.clone(), &scan)?;
+                let ticket = within::project_claim(t.clone(), &scan)?;
+                let kept = self.limits.budget(&self.machine()?)?.kept();
                 let floor = scan
                     .leases
                     .iter()
                     .filter_map(|l| l.lease.kept)
-                    .map(|k| k.floor);
-                let mut lease = self.grant(
-                    a,
-                    (t, threads, memory),
-                    floor.max().unwrap_or(0),
-                    pending.started,
-                    waiting_for.job(),
-                )?;
-                lease.slice = pending.slice.clone();
-                Ok(Step::Granted(Box::new(lease)))
+                    .map(|k| k.floor)
+                    .max()
+                    .unwrap_or(0)
+                    .max(kept.floor);
+                Ok(Planned::Grant(Box::new(Offer {
+                    ticket,
+                    threads,
+                    memory,
+                    kept,
+                    floor,
+                    newest_grant: scan
+                        .leases
+                        .iter()
+                        .filter_map(|lease| lease.lease.grant.order)
+                        .max(),
+                })))
             }
             Some(v @ Verdict::Waits { .. }) => {
                 let Some(poll) = waiting_for.mode().poll() else {
                     return Err(would_wait(&t.run, &v));
                 };
                 pending.file.touch()?;
-                Ok(Step::Waits(v, poll))
+                Ok(Planned::Wait(v, poll))
             }
             None => Err(internal("the plan left out the run that asked")),
         }

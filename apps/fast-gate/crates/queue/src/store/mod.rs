@@ -36,9 +36,10 @@ mod entries;
 mod files;
 mod identity;
 mod invocation;
-mod staged;
+pub(crate) mod staged;
 #[cfg(test)]
 pub(crate) use invocation::checkout_test;
+mod job_grant;
 mod job_record;
 mod job_ticket;
 mod launch;

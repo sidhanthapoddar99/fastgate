@@ -57,8 +57,8 @@ impl Drop for TicketFile {
 /// the run's slice or group keeps the lease while anything of the run is left.
 #[derive(Debug)]
 pub struct LeaseFile {
-    path: PathBuf,
-    file: File,
+    pub(super) path: PathBuf,
+    pub(super) file: File,
 }
 
 impl LeaseFile {
@@ -148,7 +148,7 @@ impl Store {
         Ok(LeaseFile { path, file })
     }
 
-    fn entry_dir(&self, name: &str) -> fast_gate_diag::Result<File> {
+    pub(super) fn entry_dir(&self, name: &str) -> fast_gate_diag::Result<File> {
         let path = self.dir(name);
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let dir = File::from(

@@ -25,6 +25,23 @@ impl Prepared {
         deadline: Instant,
         lock: bool,
     ) -> Result<Self> {
+        Self::new_with(
+            path,
+            bytes,
+            deadline,
+            lock,
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    pub(super) fn new_with(
+        path: PathBuf,
+        bytes: Vec<u8>,
+        deadline: Instant,
+        lock: bool,
+        #[cfg(test)] stall: Option<bounded_io::stalls::Stall>,
+    ) -> Result<Self> {
         if bytes.len() > bounded_io::MAX_BYTES {
             return Err(fault(
                 &path,
@@ -34,7 +51,8 @@ impl Prepared {
         }
         let name = path.clone();
         #[cfg(test)]
-        let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StageFlush);
+        let stall =
+            stall.or_else(|| bounded_io::stalls::take(bounded_io::stalls::Point::StageFlush));
         bounded_io::write_until(deadline, move || {
             let folder = name
                 .parent()
@@ -111,7 +129,7 @@ impl Prepared {
     }
 }
 
-pub(super) struct Installed {
+pub(crate) struct Installed {
     pub(super) file: File,
     pub(super) parent: File,
     path: PathBuf,
@@ -119,7 +137,7 @@ pub(super) struct Installed {
 }
 
 impl Installed {
-    pub(super) fn sync(&self) -> Result<()> {
+    pub(crate) fn sync(&self) -> Result<()> {
         sync(&self.parent, &self.path, self.deadline)
     }
 }
@@ -128,10 +146,22 @@ pub(super) fn sync(dir: &File, path: &Path, deadline: Instant) -> Result<()> {
     let dir = dir
         .try_clone()
         .map_err(|e| fault(path, "pinned for flush", &e))?;
-    bounded_io::write_until(deadline, move || dir.sync_all())
-        .map_err(|e| fault(path, "synced after admission", &e))
+    #[cfg(test)]
+    let stall = if path.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("leases"))
+        && path.extension() == Some(std::ffi::OsStr::new("json"))
+    {
+        bounded_io::stalls::take(bounded_io::stalls::Point::GrantDirFlush)
+    } else {
+        None
+    };
+    bounded_io::write_until(deadline, move || {
+        #[cfg(test)]
+        bounded_io::stalls::hold(stall);
+        dir.sync_all()
+    })
+    .map_err(|e| fault(path, "synced after admission", &e))
 }
 
-pub(super) fn deadline() -> Instant {
+pub(crate) fn deadline() -> Instant {
     bounded_io::call_deadline().unwrap_or_else(|| Instant::now() + Duration::from_secs(3))
 }

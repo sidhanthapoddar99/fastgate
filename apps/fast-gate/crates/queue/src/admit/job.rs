@@ -70,9 +70,8 @@ impl QueuedJob {
             }),
             Err(fault) => {
                 let store = &self.state.queue.store;
-                let a = store.admission()?;
                 let job = store
-                    .finish_waiting_job(&a, &self.registration, &fault.cause)
+                    .finish_waiting_job(&self.registration, &fault.cause)
                     .map_err(|proof| Box::new((*fault).note(proof.cause)))?;
                 Ok(JobAdmission::NotRun(job))
             }

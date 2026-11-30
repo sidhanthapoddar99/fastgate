@@ -71,6 +71,9 @@ impl Store {
         paths: &[PathBuf],
     ) -> fast_gate_diag::Result<()> {
         for path in paths {
+            if self.grant_needs_sync(path)? {
+                continue;
+            }
             if let Some(lease) = self.read_lease(path)? {
                 let registration = lease.ticket.registration();
                 let record = self.registered_launch(&registration)?;
@@ -288,6 +291,7 @@ impl Store {
         }
         state.write(&stamp);
         if let Some(ledger) = self.jobs() {
+            self.recover_uncommitted_grants();
             ledger.recover_closed();
             ledger.recover_outputs(None);
         }

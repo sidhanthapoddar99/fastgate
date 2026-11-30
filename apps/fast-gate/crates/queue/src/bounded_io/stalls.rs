@@ -10,6 +10,8 @@ pub(crate) enum Point {
     OutputProbe,
     ProducerProbe,
     StageFlush,
+    GrantFlush,
+    GrantDirFlush,
 }
 
 pub(crate) struct Stall {
@@ -36,7 +38,7 @@ pub(crate) fn hold(stall: Option<Stall>) {
     if let Some(stall) = stall {
         stall.entered.send(()).expect("report the blocked write");
         let fixture_limit = match stall.point {
-            Point::StageFlush => Duration::from_secs(10),
+            Point::StageFlush | Point::GrantFlush | Point::GrantDirFlush => Duration::from_secs(10),
             _ => Duration::from_secs(3),
         };
         stall
