@@ -6,6 +6,7 @@
       "$ref": "#/$defs/Defaults",
       "description": "This machine's defaults for every project. A project's own `[defaults]` win over them.",
       "default": {
+        "rust-runner": "nextest",
         "tier": "fast",
         "budget": "30s",
         "fail_fast": true
@@ -37,6 +38,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "rust-runner": {
+          "$ref": "#/$defs/RustRunner",
+          "description": "Which runner every Rust target uses. Set `cargo-test` to use Cargo’s test harness.",
+          "default": "nextest"
+        },
         "tier": {
           "$ref": "#/$defs/Tier",
           "description": "The tier a target runs in when it sets none.",
@@ -55,6 +61,14 @@
           "default": true
         }
       }
+    },
+    "RustRunner": {
+      "type": "string",
+      "enum": [
+        "nextest",
+        "cargo-test"
+      ],
+      "description": "The engine for all Rust targets in a project."
     },
     "Tier": {
       "type": "string",

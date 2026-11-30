@@ -5,8 +5,10 @@ mod common;
 use common::{Sample, code, fixture, stdout};
 use serde_json::Value;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
-const CONFIG: &str = "[target.rust]\nrunner = 'cargo-test'\n";
+const CONFIG: &str = "[defaults]\nrust-runner = 'cargo-test'\n[target.rust]\nrunner = 'rust'\n";
+const NEXTEST: &str = "[target.rust]\nrunner = 'rust'\n";
 
 fn project() -> Sample {
     let sample = Sample::new();
@@ -28,7 +30,9 @@ fn project() -> Sample {
     fs::write(
         folder.join("build.rs"),
         r#"fn main() {
-    println!("cargo:rerun-if-env-changed=RUSTC_BOOTSTRAP");
+    for key in ["RUSTC_BOOTSTRAP", "RUSTDOC", "NO_COLOR", "NEXTEST_EXPERIMENTAL_LIBTEST_JSON"] {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
     assert!(std::env::var_os("RUSTC_BOOTSTRAP").is_none());
 }
 "#,
@@ -345,5 +349,417 @@ fi
         );
         let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
         assert!(log.contains("--locked"), "{stage}: {log}");
+    }
+}
+
+#[test]
+fn nextest_runs_and_judges_doc_cases_including_compile_fail() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::write(root.join("fast-gate.toml"), NEXTEST).unwrap();
+    let (doc, exit) = run(&sample, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(
+        doc["cases"]["passed"], 5,
+        "two doctests and three binary tests: {doc}"
+    );
+    let (doc, exit) = run(&sample, &["--filter", "src/lib.rs"], &[]);
+    assert_eq!(exit, 0, "doc-only name filter: {doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+
+    fs::write(root.join("src/lib.rs"), LIB.replace("4, 2 + 2", "5, 2 + 2")).unwrap();
+    let (doc, exit) = run(&sample, &[], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 4, "{doc}");
+    let case = doc["failures"][0]["case"].as_str().expect("doc ID");
+    assert!(case.starts_with("rustdoc/cargo-fixture "), "{doc}");
+    let (doc, exit) = run(&sample, &["--filter", "src/lib.rs"], &[]);
+    assert_eq!(exit, 1, "the name filter also keeps the failure: {doc}");
+    assert_eq!(doc["cases"]["selected"], 2, "{doc}");
+}
+
+#[test]
+fn a_doc_failure_cannot_explain_a_contradictory_nextest_exit() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::write(root.join("fast-gate.toml"), NEXTEST).unwrap();
+    fs::write(root.join("src/lib.rs"), LIB.replace("4, 2 + 2", "5, 2 + 2")).unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let path = fixture::cargo_shim(
+        tools.path(),
+        r#"
+if [ "$1 $2" = 'nextest run' ]; then
+    "$real" "$@"
+    result=$?
+    [ "$result" -ne 100 ] || exit 0
+    exit "$result"
+fi
+"#,
+    );
+    let (doc, exit) = run(
+        &sample,
+        &["--no-fail-fast"],
+        &[("PATH", &path), ("FIXTURE_BIN_FAIL", "1")],
+    );
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(
+        doc["cases"]["failed"], 2,
+        "both case failures remain visible: {doc}"
+    );
+    assert!(doc.to_string().contains("nextest exited Some(0)"), "{doc}");
+}
+
+#[test]
+fn nextest_exactly_reruns_a_native_case_in_a_binary_named_doctest() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::write(root.join("fast-gate.toml"), NEXTEST).unwrap();
+    fs::write(
+        root.join("tests/doctest.rs"),
+        "#[test] fn native_failure() { panic!(\"native doctest binary\"); }\n",
+    )
+    .unwrap();
+    let (doc, exit) = run(&sample, &["--no-fail-fast"], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 5, "the doctests also ran: {doc}");
+    let case = doc["failures"][0]["case"].as_str().unwrap();
+    assert_eq!(case, "cargo-fixture::doctest native_failure");
+
+    let (rerun, exit) = run(&sample, &["--case", case], &[]);
+    assert_eq!(exit, 1, "{rerun}");
+    assert_eq!(rerun["cases"]["selected"], 1, "{rerun}");
+    assert_eq!(rerun["failures"][0]["case"], case, "{rerun}");
+}
+
+#[test]
+fn the_nextest_skip_report_accounts_for_ignored_starts_in_each_policy() {
+    let sample = project();
+    let root = sample.dir.path();
+    for (policy, passed) in [("default", 5), ("only", 1), ("all", 6)] {
+        fs::write(
+            root.join("fast-gate.toml"),
+            format!("{NEXTEST}run-ignored = '{policy}'\n"),
+        )
+        .unwrap();
+        let (doc, exit) = run(&sample, &[], &[]);
+        assert_eq!(exit, 0, "{policy}: {doc}");
+        assert_eq!(doc["cases"]["passed"], passed, "{policy}: {doc}");
+        assert_eq!(
+            doc["cases"]["skipped"],
+            u32::from(policy == "default"),
+            "{policy}: {doc}"
+        );
+    }
+}
+
+#[test]
+fn nextest_refuses_a_report_missing_a_streamed_ignore_even_with_doctests() {
+    let sample = project();
+    fs::write(sample.dir.path().join("fast-gate.toml"), NEXTEST).unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let path = fixture::cargo_shim(
+        tools.path(),
+        r#"
+if [ "$1 $2" = 'nextest run' ]; then
+    for arg in "$@"; do
+        case "$arg" in fast-gate:*) dir=$(dirname "${arg#fast-gate:}");; esac
+    done
+    cat <<'EVENTS'
+{"type":"suite","event":"started","test_count":2,"nextest":{"crate":"cargo-fixture","test_binary":"cargo_fixture","kind":"lib"}}
+{"type":"test","event":"ok","name":"cargo-fixture::cargo_fixture$duplicate","exec_time":0.01}
+{"type":"test","event":"ignored","name":"cargo-fixture::cargo_fixture$ignored_case"}
+{"type":"suite","event":"ok","passed":1,"failed":0,"ignored":1,"nextest":{"crate":"cargo-fixture","test_binary":"cargo_fixture","kind":"lib"}}
+EVENTS
+    if [ "${FIXTURE_OMIT_SKIP:-}" = 1 ]; then
+        printf '%s\n' '<testsuite tests="1"><testcase classname="cargo-fixture" name="duplicate" time="0.01"/></testsuite>' > "$dir/junit.xml"
+    else
+        printf '%s\n' '<testsuite tests="2" skipped="1"><testcase classname="cargo-fixture" name="duplicate" time="0.01"/><testcase classname="cargo-fixture" name="ignored_case"><skipped/></testcase></testsuite>' > "$dir/junit.xml"
+    fi
+    exit 0
+fi
+"#,
+    );
+    let (healthy, exit) = run(&sample, &[], &[("PATH", &path)]);
+    assert_eq!(exit, 0, "{healthy}");
+    assert_eq!(healthy["cases"]["passed"], 3, "{healthy}");
+    assert_eq!(healthy["cases"]["skipped"], 1, "{healthy}");
+
+    let (broken, exit) = run(&sample, &[], &[("PATH", &path), ("FIXTURE_OMIT_SKIP", "1")]);
+    assert_eq!(exit, 3, "{broken}");
+    assert!(
+        broken
+            .to_string()
+            .contains("a streamed test end has no report row"),
+        "{broken}"
+    );
+}
+
+#[test]
+fn nextest_does_not_execute_doc_cases_after_a_native_fail_fast_stop() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::write(root.join("fast-gate.toml"), NEXTEST).unwrap();
+    let source = LIB.replace(
+        "assert_eq!(4, 2 + 2);",
+        "std::fs::write(\"doc-ran\", \"yes\").unwrap();",
+    );
+    fs::write(root.join("src/lib.rs"), source).unwrap();
+    let (doc, exit) = run(&sample, &[], &[("FIXTURE_BIN_FAIL", "1")]);
+    assert_eq!(exit, 1, "{doc}");
+    assert!(!root.join("doc-ran").exists(), "{doc}");
+    assert_eq!(
+        doc["stopped"]["not_run"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|id| id.as_str().unwrap().starts_with("rustdoc/cargo-fixture "))
+            .count(),
+        2,
+        "{doc}"
+    );
+    let (doc, exit) = run(&sample, &["--no-fail-fast"], &[("FIXTURE_BIN_FAIL", "1")]);
+    assert_eq!(exit, 1, "{doc}");
+    assert!(root.join("doc-ran").exists(), "{doc}");
+}
+
+#[test]
+fn nextest_runs_no_doc_harness_for_a_package_with_no_cases_or_disabled_docs() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::write(root.join("fast-gate.toml"), NEXTEST).unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let path = fixture::cargo_shim(
+        tools.path(),
+        r#"
+if [ "$1" = test ]; then
+    for arg in "$@"; do
+        [ "$arg" != --report-time ] || { echo 'unexpected doctest execution' >&2; exit 9; }
+    done
+fi
+"#,
+    );
+    let manifest = root.join("Cargo.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, format!("{original}\n[lib]\ndoctest = false\n")).unwrap();
+    let (doc, exit) = run(&sample, &[], &[("PATH", &path)]);
+    assert_eq!(exit, 0, "disabled docs: {doc}");
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+
+    fs::write(manifest, original).unwrap();
+    fs::write(root.join("src/lib.rs"), "#[test] fn unit() {}\n").unwrap();
+    let (doc, exit) = run(&sample, &[], &[("PATH", &path)]);
+    assert_eq!(exit, 0, "empty rustdoc list: {doc}");
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+}
+
+#[test]
+fn nextest_requires_package_evidence_to_accept_an_empty_doctest_selection() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::write(root.join("fast-gate.toml"), NEXTEST).unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let path = fixture::cargo_shim(
+        tools.path(),
+        r#"
+if [ "$1" = test ]; then
+    for arg in "$@"; do
+        if [ "$arg" = --doc ]; then
+            echo 'error: no library targets found in package `cargo-fixture`' >&2
+            exit 101
+        fi
+    done
+fi
+"#,
+    );
+    let (doc, exit) = run(&sample, &[], &[("PATH", &path)]);
+    assert_eq!(exit, 3, "discovery failed with a real library: {doc}");
+    assert!(
+        doc.to_string()
+            .contains("Cargo did not finish listing its tests"),
+        "{doc}"
+    );
+
+    fs::remove_file(root.join("src/lib.rs")).unwrap();
+    for selection in [
+        "",
+        "packages = ['cargo-fixture']\n",
+        "packages = ['cargo-*']\n",
+    ] {
+        fs::write(root.join("fast-gate.toml"), format!("{NEXTEST}{selection}")).unwrap();
+        let (doc, exit) = run(&sample, &[], &[]);
+        assert_eq!(exit, 0, "binary-only selection {selection:?}: {doc}");
+        assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    }
+}
+
+#[test]
+fn nextest_checks_cargos_actual_package_selection_after_failed_doctest_discovery() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let glob = format!("{NEXTEST}packages = ['[^ab]*']\n");
+    fs::write(root.join("fast-gate.toml"), &glob).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver = '3'\nmembers = ['amber', 'core']\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = 'amber'\nversion = '0.1.0'\n\n[[package]]\nname = 'core'\nversion = '0.1.0'\n",
+    )
+    .unwrap();
+    for name in ["amber", "core"] {
+        let member = root.join(name);
+        fs::create_dir_all(member.join("src")).unwrap();
+        fs::write(
+            member.join("Cargo.toml"),
+            format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n"),
+        )
+        .unwrap();
+    }
+    let amber = root.join("amber/src");
+    let core = root.join("core/src");
+    fs::write(amber.join("lib.rs"), LIB).unwrap();
+    fs::write(
+        core.join("main.rs"),
+        "fn main() {}\n#[test] fn wrong_package() { panic!(\"wrong package\"); }\n",
+    )
+    .unwrap();
+
+    let (doc, exit) = run(&sample, &[], &[]);
+    assert_eq!(exit, 0, "Cargo selected the amber library: {doc}");
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+
+    let tools = tempfile::tempdir().unwrap();
+    let path = fixture::cargo_shim(
+        tools.path(),
+        r#"
+if [ "$1" = test ]; then
+    for arg in "$@"; do
+        if [ "$arg" = --doc ]; then
+            echo 'error: no library targets found in package `amber`' >&2
+            exit 101
+        fi
+    done
+fi
+"#,
+    );
+    let (doc, exit) = run(&sample, &[], &[("PATH", &path)]);
+    assert_eq!(exit, 3, "the selected library failed discovery: {doc}");
+    assert!(
+        doc.to_string()
+            .contains("Cargo did not finish listing its tests"),
+        "{doc}"
+    );
+
+    fs::remove_file(amber.join("lib.rs")).unwrap();
+    fs::remove_file(core.join("main.rs")).unwrap();
+    fs::write(
+        amber.join("main.rs"),
+        "fn main() {}\n#[test] fn unit() {}\n",
+    )
+    .unwrap();
+    fs::write(core.join("lib.rs"), LIB).unwrap();
+    for config in [format!("{NEXTEST}packages = ['amber']\n"), glob] {
+        fs::write(root.join("fast-gate.toml"), &config).unwrap();
+        let (doc, exit) = run(&sample, &[], &[]);
+        assert_eq!(
+            exit, 0,
+            "Cargo selected the amber binary with {config}: {doc}"
+        );
+        assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+    }
+}
+
+#[test]
+fn both_rust_runners_use_the_rustdoc_program_from_cargo_config() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::create_dir(root.join(".cargo")).unwrap();
+    fs::create_dir(root.join("tools")).unwrap();
+    fs::create_dir(root.join("runner")).unwrap();
+    let rustdoc = root.join("tools/configured rustdoc");
+    fs::write(
+        &rustdoc,
+        r#"#!/bin/sh
+for arg in "$@"; do
+    if [ "$arg" = --test ]; then
+        printf '%s\n' called >> "$CARGO_MANIFEST_DIR/rustdoc-calls"
+        [ "${FIXTURE_RUSTDOC_FAIL:-}" != 1 ] || exit 47
+        break
+    fi
+done
+exec rustdoc "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(rustdoc, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "[build]\nrustdoc = './tools/configured rustdoc'\n",
+    )
+    .unwrap();
+
+    let calls = root.join("rustdoc-calls");
+    for (runner, config) in [("nextest", NEXTEST), ("cargo-test", CONFIG)] {
+        fs::write(
+            root.join("fast-gate.toml"),
+            format!("{config}cwd = 'runner'\n"),
+        )
+        .unwrap();
+        fs::write(&calls, "").unwrap();
+        let (doc, exit) = run(&sample, &[], &[]);
+        assert_eq!(exit, 0, "{runner}: {doc}");
+        assert_eq!(doc["cases"]["passed"], 5, "{runner}: {doc}");
+        assert!(
+            !fs::read_to_string(&calls).unwrap().is_empty(),
+            "{runner} bypassed rustdoc"
+        );
+
+        fs::write(&calls, "").unwrap();
+        let (doc, exit) = run(&sample, &[], &[("FIXTURE_RUSTDOC_FAIL", "1")]);
+        assert_eq!(exit, 3, "{runner}: {doc}");
+        assert!(
+            !fs::read_to_string(&calls).unwrap().is_empty(),
+            "{runner} bypassed failing rustdoc"
+        );
+    }
+}
+
+#[test]
+fn switching_rust_runner_reuses_every_cargo_build_unit_in_both_directions() {
+    let sample = project();
+    let root = sample.dir.path();
+    let manifest = root.join("Cargo.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        manifest,
+        format!(
+            "{original}\n[features]\nfixture = []\n[profile.verification]\ninherits = 'test'\n"
+        ),
+    )
+    .unwrap();
+    let shared = "profile = 'verification'\nthreads = 2\nfeatures = ['fixture']\ntarget-dir = 'shared-build'\n";
+    for (i, config) in [NEXTEST, CONFIG, NEXTEST].iter().enumerate() {
+        fs::write(root.join("fast-gate.toml"), format!("{config}{shared}")).unwrap();
+        let (doc, exit) = run(
+            &sample,
+            &[],
+            &[("CARGO_TERM_VERBOSE", "true"), ("RUSTDOC", "rustdoc")],
+        );
+        assert_eq!(exit, 0, "{doc}");
+        assert_eq!(doc["cases"]["passed"], 5, "{doc}");
+        if i != 0 {
+            let path = doc["targets"][0]["log"].as_str().expect("target log");
+            let log = fs::read_to_string(path).unwrap();
+            assert!(
+                log.contains("Fresh cargo-fixture"),
+                "missing freshness evidence: {log}"
+            );
+            assert!(
+                !log.contains("Compiling ") && !log.contains("Dirty "),
+                "rebuilt after switch: {log}"
+            );
+        }
     }
 }

@@ -277,7 +277,14 @@ fn report_fault(e: &Evidence, diags: &mut Vec<Diagnostic>) {
 /// A miss or a failed build ran no case, so any case the runner reported contradicts it.
 fn no_rows(e: &Evidence, diags: &mut Vec<Diagnostic>) {
     let reported = e.end.as_ref().and_then(|end| end.report.rows());
-    if !e.streamed.is_empty() || reported.is_some_and(|r| !r.is_empty()) {
+    let ran = |row: &crate::CaseResult| {
+        row.reported != Reported::Skipped || !matches!(e.selection, Listing::Missed(_))
+    };
+    if e.streamed
+        .iter()
+        .chain(reported.into_iter().flatten())
+        .any(ran)
+    {
         diags.push(Diagnostic::error(
             &code::REPORT_DISAGREES,
             format!(
