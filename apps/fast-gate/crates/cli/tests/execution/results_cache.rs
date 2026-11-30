@@ -123,6 +123,16 @@ fn a_real_run_reuses_no_result_after_the_sealed_runtime_cap() {
 
 #[test]
 #[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
+fn a_real_run_reuses_no_pass_for_a_command_exiting_two() {
+    let fixture = LiveCommand::new(", \"exit-two\"", "15s");
+    let (status, doc) = fixture.run();
+    assert_eq!(status, 1, "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "failed");
+    assert_eq!(doc["cache"][0]["decision"], "unkeyable");
+}
+
+#[test]
+#[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
 fn a_real_run_reuses_no_pass_when_an_untracked_name_changes_the_verdict() {
     for ignored in [false, true] {
         let fixture = LiveCommand::new(", \"visible\"", "15s");

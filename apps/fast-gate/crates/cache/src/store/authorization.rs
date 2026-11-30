@@ -60,7 +60,7 @@ fn a_hit_check_held_past_the_clock_allowance_cannot_credit_the_pass() {
     let result = f
         .cache
         .authorize_at(
-            &f.key,
+            (&f.key, None),
             pass,
             f.policy,
             probe::deadline(None),
@@ -86,7 +86,7 @@ fn final_credit_cannot_hide_a_wall_clock_rollback() {
     assert!(matches!(
         f.cache
             .authorize_at(
-                &f.key,
+                (&f.key, None),
                 pass,
                 f.policy,
                 probe::deadline(None),
@@ -117,8 +117,43 @@ fn a_quarantine_between_candidate_lookup_and_credit_blocks_the_hit() {
     });
     assert!(matches!(
         f.cache
-            .authorize_before(&f.key, pass, f.policy, probe::deadline(None), || Ok(()))
+            .authorize_before(
+                (&f.key, None),
+                pass,
+                f.policy,
+                probe::deadline(None),
+                || Ok(())
+            )
             .unwrap(),
         Lookup::Miss("this result key recorded a failure")
     ));
+}
+
+#[test]
+fn a_failed_marker_write_leaves_a_durable_refusal_after_reopening_the_cache() {
+    let f = Probe::new();
+    let deadline = probe::deadline(None);
+    let family = "attempt-fixture";
+    let pending = f.cache.reserve_attempt(family.into(), deadline).unwrap();
+    let lock = f.cache.directory.lock_key(family).unwrap();
+    let failure = VerifiedFailure {
+        key: f.key.clone(),
+        domain: Some(f.cache.domain),
+    };
+    assert!(pending.refuse(failure, deadline).is_err());
+    drop(lock);
+    let store = Cache::open(&f.cache.home, &f.cache.project).unwrap();
+    assert!(store.reserve_attempt(family.into(), deadline).is_err());
+    assert_eq!(
+        store
+            .authorize_before(
+                (&f.key, Some(family.into())),
+                f.candidate(),
+                f.policy,
+                deadline,
+                || Ok(()),
+            )
+            .unwrap(),
+        Lookup::Miss("this execution family is in refusal")
+    );
 }

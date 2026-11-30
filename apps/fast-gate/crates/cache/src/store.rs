@@ -32,6 +32,50 @@ pub struct Cache {
     keys: CaseKeys,
 }
 
+/// Durable before exec. An interrupted or unprovable refusal is never cleared by Drop.
+pub(crate) struct ResultAttempt {
+    directory: Arc<disk::Results>,
+    family: String,
+    pending: rustix::fd::OwnedFd,
+    domain: [u8; 32],
+}
+
+impl ResultAttempt {
+    pub(crate) fn clear(self, deadline: Instant) -> Result<(), Unkeyable> {
+        conflict_io(deadline, move || {
+            self.directory.clear_attempt(&self.family, &self.pending)
+        })
+    }
+
+    pub(crate) fn refuse(
+        self,
+        failure: VerifiedFailure,
+        deadline: Instant,
+    ) -> Result<(), Unkeyable> {
+        if failure.domain != Some(self.domain) {
+            return Err(Unkeyable(
+                "the verified failure belongs to another cache".into(),
+            ));
+        }
+        conflict_io(deadline, move || {
+            // The family covers a first trace that extends its key with a new input kind.
+            // Keep the pending marker until both receipts have been flushed.
+            self.directory.mark_failure(&self.family)?;
+            self.directory.mark_failure(&failure.key.hex())?;
+            self.directory.clear_attempt(&self.family, &self.pending)
+        })
+    }
+}
+
+fn conflict_io<T: Send + 'static>(
+    deadline: Instant,
+    operation: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> Result<T, Unkeyable> {
+    probe::within(deadline, operation)
+        .and_then(|answer| answer)
+        .map_err(|_| Unkeyable("the result's conflict evidence could not be proved".into()))
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct HomeIdentity(u64, u64);
 
@@ -277,18 +321,18 @@ impl Cache {
 
     pub(crate) fn authorize_before(
         &self,
-        key: &Key,
+        keys: (&Key, Option<String>),
         pass: Pass,
         policy: NativePolicy,
         deadline: Instant,
         live: impl FnOnce() -> Result<(), Unkeyable> + Send + 'static,
     ) -> Result<Lookup, Unkeyable> {
-        self.authorize_at(key, pass, policy, deadline, live, SystemTime::now)
+        self.authorize_at(keys, pass, policy, deadline, live, SystemTime::now)
     }
 
     fn authorize_at(
         &self,
-        key: &Key,
+        (key, family): (&Key, Option<String>),
         pass: Pass,
         policy: NativePolicy,
         deadline: Instant,
@@ -299,8 +343,17 @@ impl Cache {
         let directory = Arc::clone(&self.directory);
         probe::within(deadline, move || {
             let fault = |_| Unkeyable("the result key could not be locked and checked".into());
-            let _lock = directory.lock_key(&key).map_err(fault)?;
-            if directory.failed(&key).map_err(fault)? {
+            let family = family
+                .map(|key| directory.lock_key(&key))
+                .transpose()
+                .map_err(fault)?;
+            if let Some(lock) = &family
+                && directory.refuses_attempt(lock).map_err(fault)?
+            {
+                return Ok(Lookup::Miss("this execution family is in refusal"));
+            }
+            let lock = directory.lock_key(&key).map_err(fault)?;
+            if lock.failed().map_err(fault)? {
                 return Ok(Lookup::Miss("this result key recorded a failure"));
             }
             live()?;
@@ -312,6 +365,24 @@ impl Cache {
             Ok(Lookup::Hit(pass))
         })
         .map_err(|_| Unkeyable("the hit could not be authorized before the deadline".into()))?
+    }
+
+    pub(crate) fn reserve_attempt(
+        &self,
+        family: String,
+        deadline: Instant,
+    ) -> Result<ResultAttempt, Unkeyable> {
+        let directory = Arc::clone(&self.directory);
+        let domain = self.domain;
+        conflict_io(deadline, move || {
+            let pending = directory.reserve_attempt(&family)?;
+            Ok(ResultAttempt {
+                directory,
+                family,
+                pending,
+                domain,
+            })
+        })
     }
 
     fn refuses_key(&self, key: &str, deadline: Instant) -> Result<bool, Unkeyable> {

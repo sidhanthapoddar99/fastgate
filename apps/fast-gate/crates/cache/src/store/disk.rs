@@ -22,10 +22,17 @@ const INSIDE: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_XDEV);
 const MAX_FILES: usize = 4096;
 const FAILED: &str = "failed";
+const PENDING: &str = "pending";
 
 pub(super) struct Results(OwnedFd);
 
 pub(super) struct KeyLock(OwnedFd);
+
+impl KeyLock {
+    pub(super) fn failed(&self) -> io::Result<bool> {
+        present(&self.0, FAILED)
+    }
+}
 
 impl Drop for KeyLock {
     fn drop(&mut self) {
@@ -66,11 +73,38 @@ impl Results {
             Err(Errno::NOENT) => return Ok(false),
             other => other?,
         };
-        match fs::statat(&directory, FAILED, fs::AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(_) => Ok(true),
-            Err(Errno::NOENT) => Ok(false),
-            Err(why) => Err(why.into()),
+        present(&directory, FAILED)
+    }
+
+    pub(super) fn refuses_attempt(&self, lock: &KeyLock) -> io::Result<bool> {
+        Ok(lock.failed()? || present(&lock.0, PENDING)?)
+    }
+
+    pub(super) fn reserve_attempt(&self, family: &str) -> io::Result<OwnedFd> {
+        let lock = self.lock_key(family)?;
+        if self.refuses_attempt(&lock)? {
+            return Err(io::Error::other(
+                "a prior execution left this result in refusal",
+            ));
         }
+        let fd = &lock.0;
+        fs::mkdirat(fd, PENDING, Mode::RWXU)?;
+        fs::fsync(fd)?;
+        fs::fsync(&self.0)?;
+        Ok(fs::openat2(fd, PENDING, DIRECTORY, Mode::empty(), INSIDE)?)
+    }
+
+    pub(super) fn clear_attempt(&self, family: &str, pending: &OwnedFd) -> io::Result<()> {
+        let lock = self.lock_key(family)?;
+        let fd = &lock.0;
+        let current = fs::openat2(fd, PENDING, DIRECTORY, Mode::empty(), INSIDE)?;
+        let id = |fd: &OwnedFd| fs::fstat(fd).map(|stat| (stat.st_dev, stat.st_ino));
+        if id(&current)? != id(pending)? {
+            return Err(Errno::STALE.into());
+        }
+        fs::unlinkat(fd, PENDING, fs::AtFlags::REMOVEDIR)?;
+        fs::fsync(fd)?;
+        Ok(())
     }
 
     pub(super) fn mark_failure(&self, key: &str) -> io::Result<()> {
@@ -101,6 +135,14 @@ impl Results {
 
     fn leaf(&self, key: &str) -> Result<OwnedFd, Errno> {
         fs::openat2(&self.0, key, DIRECTORY, Mode::empty(), INSIDE)
+    }
+}
+
+fn present(directory: &OwnedFd, name: &str) -> io::Result<bool> {
+    match fs::statat(directory, name, fs::AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => Ok(true),
+        Err(Errno::NOENT) => Ok(false),
+        Err(why) => Err(why.into()),
     }
 }
 

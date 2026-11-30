@@ -362,7 +362,9 @@ fn judge(report: &Verdict, proof: &Finished) -> Verdict {
             Verdict::Pass
         }
         Ended::Exited(exit)
-            if exit.code() == Some(1) && proof.left == 0 && *report == Verdict::Fail =>
+            if exit.code().is_some_and(|code| code != 0)
+                && proof.left == 0
+                && *report == Verdict::Fail =>
         {
             Verdict::Fail
         }

@@ -121,6 +121,7 @@ pub struct CommandRecording<'a, 'view> {
     prepared: &'a PreparedCommand<'view>,
     launch: Pending,
     proof: TraceProof,
+    refusal: Option<crate::store::ResultAttempt>,
 }
 
 struct TraceProof {
@@ -226,12 +227,27 @@ impl PreparedCommand<'_> {
         };
         let (policy, _) = self.native_policy().map_err(|why| Unkeyable(why.into()))?;
         self.cache.authorize_before(
-            self.checked.before.key(),
+            (self.checked.before.key(), Some(self.family())),
             pass,
             policy,
             self.source.deadline,
             live,
         )
+    }
+
+    fn family(&self) -> String {
+        let mut hash = Sha256::new();
+        feed(
+            &mut hash,
+            b"execution family",
+            self.checked.selector.hex().as_bytes(),
+        );
+        feed(
+            &mut hash,
+            b"source manifest",
+            &self.checked.view().stamp.manifest,
+        );
+        format!("attempt-{}", crate::Key(hash.finalize().into()).hex())
     }
 
     pub fn record_hit(&self, pass: &crate::Pass) -> Result<(), Unkeyable> {
@@ -314,6 +330,7 @@ impl PreparedCommand<'_> {
         Ok(CommandRecording {
             prepared: self,
             launch,
+            refusal: None,
             proof: TraceProof {
                 recorder,
                 trace,
@@ -321,6 +338,15 @@ impl PreparedCommand<'_> {
                 until: deadline,
             },
         })
+    }
+
+    pub fn begin_job(&self, deadline: Instant) -> Result<CommandRecording<'_, '_>, Unkeyable> {
+        let mut recording = self.begin(deadline)?;
+        recording.refusal = Some(
+            self.cache
+                .reserve_attempt(self.family(), recording.proof.until)?,
+        );
+        Ok(recording)
     }
 
     fn certify(
@@ -350,7 +376,7 @@ impl PreparedCommand<'_> {
             ));
         };
         recorder.ended_before(trace, status.code(), finished.left != 0, deadline);
-        if finished.left != 0 || !matches!(status.code(), Some(0 | 1)) {
+        if finished.left != 0 || status.code().is_none() {
             return Err(Unkeyable(
                 "the protected command did not pass in full".into(),
             ));
@@ -419,6 +445,12 @@ impl CommandRecording<'_, '_> {
         verify: impl FnOnce(&fast_gate_observe::Evidence) -> Result<(), Unkeyable>,
     ) -> fast_gate_diag::Result<CommandResult> {
         let grant = self.prepared.source.grant;
+        let refusal = self.refusal.take().ok_or_else(|| {
+            job_fault(std::io::Error::other(
+                "the admitted job has no durable refusal",
+            ))
+        })?;
+        let deadline = self.proof.until;
         if !job.matches_target(
             self.prepared.cache.project(),
             &self.prepared.checked.run.target,
@@ -440,6 +472,7 @@ impl CommandRecording<'_, '_> {
         )?;
         let Launch::Started(started) = started else {
             job.finish_unstarted("the protected job was cancelled".into())?;
+            let _ = refusal.clear(deadline);
             return Ok(CommandResult {
                 exit: 3,
                 wall_ms: 0,
@@ -468,6 +501,15 @@ impl CommandRecording<'_, '_> {
                 "the sealed execution could not prove ordinary checkout semantics".into(),
             );
         }
+        let (candidate, refusal) = match candidate {
+            Some(Certified::Fail(failure)) => {
+                // If the marker cannot be committed, the pre-exec refusal stays in place.
+                let _ = refusal.refuse(failure, deadline);
+                (None, None)
+            }
+            Some(Certified::Pass(candidate)) => (Some(candidate), Some(refusal)),
+            None => (None, None),
+        };
         let settled = retired.finish(verdict)?;
         let exit = match settled.result() {
             Some(Verdict::Pass) if exit == 0 => 0,
@@ -475,15 +517,15 @@ impl CommandRecording<'_, '_> {
             _ if exit == 130 => 130,
             _ => 3,
         };
-        let published = match (exit, candidate) {
-            (0, Some(Certified::Pass(candidate))) if source_old_enough => self
-                .prepared
-                .cache
-                .publish(candidate, SystemTime::now())
-                .is_ok(),
-            (1, Some(Certified::Fail(failure))) => {
-                let _ = self.prepared.cache.record_failure(failure);
-                false
+        let published = match (exit, candidate, refusal) {
+            (0, Some(candidate), Some(refusal)) => {
+                refusal.clear(deadline).is_ok()
+                    && source_old_enough
+                    && self
+                        .prepared
+                        .cache
+                        .publish(candidate, SystemTime::now())
+                        .is_ok()
             }
             _ => false,
         };
@@ -513,7 +555,7 @@ fn command_verdict(
     {
         match status.code() {
             Some(0) => return (0, Verdict::Pass),
-            Some(1) => return (1, Verdict::Fail),
+            Some(_) => return (1, Verdict::Fail),
             _ => {}
         }
     }

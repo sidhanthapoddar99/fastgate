@@ -19,6 +19,8 @@ _start:
         je wait_for_retirement
         cmpb $118, (%rsi)              /* check a working-tree name */
         je visible_probe
+        cmpb $101, (%rsi)              /* normal command failure with exit 2 */
+        je error
         movq 40(%rsp), %rsi             /* first environment entry */
         testq %rsi, %rsi
         jz error

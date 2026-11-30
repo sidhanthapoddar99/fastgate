@@ -257,7 +257,7 @@ impl Prepared {
             }
             Ok(Lookup::Miss(_)) => {}
         }
-        let Ok(recording) = prepared.begin(deadline) else {
+        let Ok(recording) = prepared.begin_job(deadline) else {
             return Ok(None);
         };
         let job = take_job(admitted);

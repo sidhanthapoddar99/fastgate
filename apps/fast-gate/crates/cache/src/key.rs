@@ -30,7 +30,7 @@ pub struct Context<'a> {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Key(Hash);
+pub struct Key(pub(crate) Hash);
 
 impl Key {
     pub(crate) fn hex(&self) -> String {
