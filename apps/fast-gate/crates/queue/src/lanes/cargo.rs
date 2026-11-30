@@ -10,9 +10,11 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 mod execution;
 mod route;
+mod tool;
 pub use execution::{RetiredCargo, StartedCargo};
 pub use route::ManagedCargo;
 use route::OutputRoute;
+pub use tool::ApprovedCargo;
 
 /// An upper mtime bound from a verified idle output tree. Capture under exclusive ownership,
 /// outside account admission. Launch must still verify the same output identities.
@@ -28,6 +30,9 @@ impl CargoAnchor {
     pub fn capture(pins: &LanePins, generation: &Generation, deadline: Instant) -> Result<Self> {
         let manifest = pins.retired_source_manifest(generation)?;
         let cargo = pins.retired_cargo(generation)?;
+        if cargo.0.source != manifest {
+            return Err(Errno::STALE);
+        }
         let [(target, first), (build, second)] = cargo.0.route.open()?;
         if cargo.0.roots != [first, second] {
             return Err(Errno::STALE);
@@ -40,7 +45,7 @@ impl CargoAnchor {
         };
         Ok(Self {
             generation: generation.clone(),
-            manifest,
+            manifest: cargo.0.source,
             newest,
             route: cargo.0.route.clone(),
             roots: cargo.0.roots,

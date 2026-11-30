@@ -175,6 +175,37 @@ impl LanePins {
         self.journal.clone()
     }
 
+    /// Enroll the supervisor's verified cgroup in the lane journal before the payload can exec.
+    pub fn launch_pinned(
+        &self,
+        generation: &Generation,
+        lease: &mut crate::Lease,
+        argv: &[std::ffi::OsString],
+        setup: impl FnOnce(&mut std::process::Command),
+    ) -> fast_gate_diag::Result<crate::Launch> {
+        let registration = lease.record().ticket.registration();
+        if self.journal.is_none()
+            || lease.is_inherited()
+            || !self.holds_source(generation, &registration)
+        {
+            return Err(crate::store::io(
+                std::path::Path::new("lane"),
+                "authorized for launch",
+                &Errno::STALE.into(),
+            ));
+        }
+        lease.launch_lane(argv, setup, &mut |slice, owned| {
+            self.write_ahead(|journal| {
+                let owner = journal
+                    .active()
+                    .filter(|owner| generation.matches_journal(owner))
+                    .cloned()
+                    .ok_or(Errno::STALE)?;
+                journal.pin_scope(&owner, &registration, slice, owned)
+            })
+        })
+    }
+
     pub(super) fn claim_object(&self, key: String, intent: Object) -> std::io::Result<()> {
         self.write_ahead(|journal| {
             let owner = journal.active().cloned().ok_or(Errno::STALE)?;
@@ -201,11 +232,12 @@ impl LanePins {
         &mut self,
         writer: Registration,
         anchor: CargoAnchor,
+        expected_source: [u8; 32],
     ) -> Result<Generation, PinError> {
         let current = self
             .retired_source_manifest(&anchor.generation)
             .map_err(|_| PinError::Stale)?;
-        if current != anchor.manifest {
+        if current != anchor.manifest || expected_source != anchor.manifest {
             return Err(PinError::Stale);
         }
         let next = self.begin_write(writer)?;
@@ -238,6 +270,11 @@ impl LanePins {
     /// Bind the managed producer's exact outcome before transferring its clean outputs.
     pub fn record_cargo(&mut self, receipt: RetiredCargo) -> Result<(), PinError> {
         self.check_writer(receipt.generation(), receipt.owner())?;
+        if !self.source.as_ref().is_some_and(|binding| {
+            binding.ready().is_some() && binding.expected.manifest == receipt.source()
+        }) {
+            return Err(PinError::Stale);
+        }
         if self.cargo.is_some() {
             return Err(PinError::Busy);
         }
@@ -290,6 +327,7 @@ impl LanePins {
         consumers: impl IntoIterator<Item = RunId>,
     ) -> Result<(), PinError> {
         self.check_writer(generation, retired)?;
+        self.verify_scope_retirement()?;
         let mut readers = BTreeMap::new();
         if self
             .source
@@ -314,8 +352,20 @@ impl LanePins {
         retired: &Registration,
     ) -> Result<(), PinError> {
         self.check_writer(generation, retired)?;
+        self.verify_scope_retirement()?;
         self.state = State::Dirty;
         Ok(())
+    }
+
+    fn verify_scope_retirement(&self) -> Result<(), PinError> {
+        self.write_ahead(|journal| journal.check_scopes(None))
+            .map_err(|error| {
+                if error.raw_os_error() == Some(Errno::BUSY.raw_os_error()) {
+                    PinError::Busy
+                } else {
+                    PinError::Journal
+                }
+            })
     }
 
     fn check_writer(

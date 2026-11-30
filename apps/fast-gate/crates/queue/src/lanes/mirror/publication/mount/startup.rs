@@ -16,6 +16,7 @@ pub struct MountIntent {
     path: PathBuf,
     parent: RootIdentity,
     label: String,
+    nonce: RunId,
 }
 
 impl MountIntent {
@@ -29,11 +30,12 @@ impl MountIntent {
         {
             return Err(Errno::INVAL.into());
         }
-        let id = RunId::generate();
+        let id = crate::lanes::journal::fresh_nonce()?;
         Ok(Self {
             path: parent.join(format!(".source-{id}")),
             parent: RootIdentity::read(open_mount(parent)?)?,
             label: format!("fast-gate-source-{id}"),
+            nonce: id,
         })
     }
 
@@ -57,7 +59,7 @@ impl MountIntent {
             .zip(self.path.file_name())
             .ok_or(Errno::INVAL)?;
         Ok(Object {
-            nonce: RunId::generate(),
+            nonce: self.nonce.clone(),
             parent: parent.to_path_buf(),
             parent_identity: self.parent,
             name: filename.to_str().ok_or(Errno::INVAL)?.into(),

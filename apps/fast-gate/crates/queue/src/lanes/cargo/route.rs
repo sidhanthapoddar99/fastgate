@@ -11,6 +11,7 @@ pub struct ManagedCargo {
     pub(super) argv: Vec<OsString>,
     pub(super) cwd: PathBuf,
     pub(super) route: OutputRoute,
+    pub(super) manifest: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,8 +39,13 @@ impl ManagedCargo {
             Some("build") => "dev",
             _ => return Err(Errno::OPNOTSUPP),
         };
-        let route = OutputRoute::parse(args, default_profile)?;
-        Ok(Self { argv, cwd, route })
+        let (route, manifest) = OutputRoute::parse(args, default_profile)?;
+        Ok(Self {
+            argv,
+            cwd,
+            route,
+            manifest,
+        })
     }
 }
 
@@ -48,10 +54,11 @@ struct Parsed {
     target: Option<PathBuf>,
     build: Option<PathBuf>,
     profile: Option<String>,
+    manifest: Option<PathBuf>,
 }
 
 impl OutputRoute {
-    fn parse(args: &[OsString], default_profile: &str) -> Result<Self> {
+    fn parse(args: &[OsString], default_profile: &str) -> Result<(Self, PathBuf)> {
         let mut parsed = Parsed::default();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -70,9 +77,13 @@ impl OutputRoute {
                     profile(args.next().and_then(|s| s.to_str()).ok_or(Errno::INVAL)?)?,
                 )?,
                 Some("--release" | "-r") => once(&mut parsed.profile, "release".into())?,
+                Some("--manifest-path") => once(
+                    &mut parsed.manifest,
+                    PathBuf::from(args.next().ok_or(Errno::INVAL)?),
+                )?,
                 Some(
-                    "--manifest-path" | "-p" | "--package" | "--test" | "--features"
-                    | "--message-format" | "--bin" | "--example" | "--jobs" | "-j",
+                    "-p" | "--package" | "--test" | "--features" | "--message-format" | "--bin"
+                    | "--example" | "--jobs" | "-j",
                 ) => {
                     args.next().ok_or(Errno::INVAL)?;
                 }
@@ -105,11 +116,14 @@ impl OutputRoute {
         if target != build && (target.starts_with(&build) || build.starts_with(&target)) {
             return Err(Errno::OPNOTSUPP);
         }
-        Ok(Self {
-            target,
-            build,
-            profile: parsed.profile.unwrap_or_else(|| default_profile.into()),
-        })
+        Ok((
+            Self {
+                target,
+                build,
+                profile: parsed.profile.unwrap_or_else(|| default_profile.into()),
+            },
+            parsed.manifest.unwrap_or_else(|| "Cargo.toml".into()),
+        ))
     }
 
     pub fn open(&self) -> Result<[(OwnedFd, RootIdentity); 2]> {

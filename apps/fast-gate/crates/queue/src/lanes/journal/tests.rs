@@ -1,6 +1,6 @@
 use super::*;
 use crate::lanes::{LaneId, LanePins, Mirror, MountIntent, Snapshot, Source, SourceIntent};
-use crate::store::{LaunchRecord, Stage, Store};
+use crate::store::{LeaseFile, Store};
 use fast_gate_home::ProjectId;
 use std::ffi::OsStr;
 use std::num::NonZeroU64;
@@ -36,14 +36,115 @@ fn journal(control: &Path) -> LaneJournal {
     LaneJournal::open(control, identity, &lane()).unwrap()
 }
 
-fn launch(store: &Store, writer: &Registration, stage: Stage) {
-    let admission = store.admission().unwrap();
-    let mut record = LaunchRecord::admitted();
-    record.registered = Some(writer.seq);
-    record.stage = stage;
+fn queue_lease(store: &Store, writer: &Registration) -> LeaseFile {
+    use crate::model::{Ask, Class, FORMAT, Grant, Lease, Priority, Ticket, Who};
+    let ticket = Ticket {
+        format: FORMAT,
+        run: writer.run.clone(),
+        who: Who {
+            project: "fixture".into(),
+            worktree: "/fixture".into(),
+            target: "target".into(),
+            class: Class::Edit,
+            priority: Priority::Normal,
+            pid: 1,
+            pid_start: 1,
+            boot_id: None,
+        },
+        ask: Ask {
+            threads_min: 1,
+            threads_max: 1,
+            memory: 16,
+            slots: Default::default(),
+            locks: Default::default(),
+            alone: false,
+        },
+        cap: Default::default(),
+        checkout_cap: Default::default(),
+        bounds: Vec::new(),
+        disk: None,
+        asked_at_ms: 0,
+        seq: writer.seq,
+        registered_tick: None,
+        policy: None,
+        parent: None,
+        needs: Vec::new(),
+    };
+    let lease = Lease {
+        ticket,
+        grant: Grant {
+            threads: 1,
+            memory: 16,
+            at_ms: 0,
+            order: None,
+        },
+        kept: None,
+    };
     store
-        .write_launch(&admission, &writer.run, &record)
-        .unwrap();
+        .write_lease(&store.admission().unwrap(), &lease)
+        .unwrap()
+}
+
+fn archived_successor(store: &Store, writer: &Registration) -> LeaseFile {
+    let lease = queue_lease(store, writer);
+    let path = lease.path().to_owned();
+    lease.release().unwrap();
+    let lock = store.admission().unwrap();
+    let dead = store.scan().unwrap().dead;
+    assert!(dead.contains(&path));
+    store.reclaim(&lock, &dead).unwrap();
+    drop(lock);
+    assert!(store.launch_record(&writer.run).unwrap().is_none());
+    queue_lease(
+        store,
+        &Registration {
+            run: writer.run.clone(),
+            seq: writer.seq + 1,
+        },
+    )
+}
+
+#[test]
+fn replay_stays_pinned_after_archive_and_run_name_reuse() {
+    let directory = private_tempdir();
+    let control = private_tempdir();
+    let store = Store::at(&directory.path().join("queue")).unwrap();
+    let owner = owner();
+    let reader = Registration {
+        run: RunId::new("actual-reader").unwrap(),
+        seq: 8,
+    };
+    let _new_writer = archived_successor(&store, &owner.writer);
+    let _new_reader = archived_successor(&store, &reader);
+    let mut live = journal(control.path());
+    live.begin(None, owner.clone()).unwrap();
+    live.reader(&owner, &reader, true).unwrap();
+    let path = directory.path().join("owned-cgroup");
+    std::fs::create_dir(&path).unwrap();
+    let identity = RootIdentity::read(File::open(&path).unwrap()).unwrap();
+    std::fs::write(path.join("cgroup.events"), "populated 1\n").unwrap();
+    live.change(|record| {
+        record.scopes.push(liveness::ScopePin {
+            registration: reader,
+            path: path.clone(),
+            ownership: crate::scope::SliceOwnership::Owned {
+                device: identity.device,
+                inode: identity.inode,
+                invocation: "fixture".into(),
+            },
+        });
+        Ok(())
+    })
+    .unwrap();
+    drop(live);
+    let mut replay = journal(control.path());
+    assert_eq!(
+        replay.recover().unwrap_err().raw_os_error(),
+        Some(Errno::BUSY.raw_os_error())
+    );
+    std::fs::write(path.join("cgroup.events"), "populated 0\n").unwrap();
+    replay.recover().unwrap();
+    assert!(replay.active().is_none());
 }
 
 fn stage(root: &Path, name: &str) -> Object {
@@ -112,100 +213,151 @@ fn generation_and_mount_writes_do_not_scale_with_staging_inventory() {
 }
 
 #[test]
-fn mount_base_replays_creation_before_capture_and_cleanup_before_ack() {
-    let control = tempfile::tempdir().unwrap();
+fn mount_replay_requires_an_exact_bound_base_and_retries_absence() {
+    let control = private_tempdir();
     let payload = private_tempdir();
-    let queue = tempfile::tempdir().unwrap();
-    let store = Store::at(queue.path()).unwrap();
     let owner = owner();
-    launch(&store, &owner.writer, Stage::Admitted);
-    let reader = Registration {
-        run: RunId::new("lane-reader").unwrap(),
-        seq: 8,
-    };
-    launch(&store, &reader, Stage::Running);
     let mut before = journal(control.path());
     before.begin(None, owner.clone()).unwrap();
-    before.reader(&owner, &reader, true).unwrap();
-    let live = MountIntent::plan(payload.path()).unwrap();
-    let cleaned = MountIntent::plan(payload.path()).unwrap();
+    let owned = MountIntent::plan(payload.path()).unwrap();
+    let collision = MountIntent::plan(payload.path()).unwrap();
+    let removed = MountIntent::plan(payload.path()).unwrap();
+    let plans = [&owned, &collision, &removed];
     before
         .reserve(
             &owner,
-            [
-                (&live, live.claim().unwrap()),
-                (&cleaned, cleaned.claim().unwrap()),
-            ]
-            .map(|(mount, intent)| (mount.label().into(), intent)),
+            plans.map(|mount| (mount.label().into(), mount.claim().unwrap())),
         )
         .unwrap();
-    std::fs::create_dir(live.path()).unwrap();
-    std::fs::create_dir(cleaned.path()).unwrap();
-    std::fs::remove_dir(cleaned.path()).unwrap();
+    std::fs::create_dir(owned.path()).unwrap();
+    before
+        .bind(
+            &owner,
+            owned.label(),
+            RootIdentity::read(File::open(owned.path()).unwrap()).unwrap(),
+        )
+        .unwrap();
+    std::fs::create_dir(collision.path()).unwrap();
+    std::fs::create_dir(removed.path()).unwrap();
+    std::fs::remove_dir(removed.path()).unwrap();
     drop(before);
+
     let mut recovery = journal(control.path());
+    assert!(recovery.recover().is_err());
+    assert!(collision.path().is_dir());
     assert_eq!(recovery.active(), Some(&owner));
-    assert_eq!(
-        recovery.recover(&store).unwrap_err().raw_os_error(),
-        Some(Errno::BUSY.raw_os_error())
-    );
-    assert!(live.path().exists());
-    launch(&store, &reader, Stage::Ended);
-    recovery.recover(&store).unwrap();
+    let foreign = payload.path().join("foreign");
+    std::fs::rename(collision.path(), &foreign).unwrap();
+    recovery.recover().unwrap();
+    assert!(foreign.is_dir());
+    assert!(!owned.path().exists());
+    assert!(!removed.path().exists());
     assert!(recovery.active().is_none());
-    assert!(!live.path().exists());
-    assert!(!cleaned.path().exists());
 }
 
 #[test]
-fn stage_root_and_child_prepare_cuts_are_owned_after_reopen() {
-    let control = tempfile::tempdir().unwrap();
+fn stage_root_with_a_reserved_name_is_not_adopted() {
+    let control = private_tempdir();
     let payload = private_tempdir();
-    let queue = tempfile::tempdir().unwrap();
-    let store = Store::at(queue.path()).unwrap();
     let owner = owner();
-    launch(&store, &owner.writer, Stage::Admitted);
-    for child_created in [true, false] {
-        let mut before = journal(control.path());
-        before.begin(None, owner.clone()).unwrap();
-        before
-            .reserve(&owner, [("stage".into(), stage(payload.path(), "stage"))])
-            .unwrap();
-        let root = payload.path().join("stage");
-        std::fs::create_dir(&root).unwrap();
-        if child_created {
-            let physical = RootIdentity::read(File::open(&root).unwrap()).unwrap();
-            before.bind(&owner, "stage", physical).unwrap();
-            before
-                .stage(
-                    &owner,
-                    [(
-                        "pending".into(),
-                        Child {
-                            previous: None,
-                            create: Some(Kind::File),
-                        },
-                    )]
-                    .into(),
-                )
-                .unwrap();
-            std::fs::write(root.join("pending"), b"partial").unwrap();
-        }
-        drop(before);
-        let mut recovery = journal(control.path());
-        prove_foreign_survives(&mut recovery, &store, &root);
-        recovery.recover(&store).unwrap();
-        assert!(!root.exists());
-        assert!(recovery.active().is_none());
+    let mut before = journal(control.path());
+    before.begin(None, owner.clone()).unwrap();
+    let name = format!(".stage-{}", fresh_nonce().unwrap());
+    before
+        .reserve(&owner, [("stage".into(), stage(payload.path(), &name))])
+        .unwrap();
+    let root = payload.path().join(name);
+    std::fs::create_dir(&root).unwrap();
+    drop(before);
+    let mut recovery = journal(control.path());
+    assert!(recovery.recover().is_err());
+    assert!(root.is_dir());
+    assert_eq!(recovery.active(), Some(&owner));
+}
+
+#[test]
+fn staged_child_replay_uses_bound_nonce_or_final_identity() {
+    for (initial, kind) in [
+        (true, "file"),
+        (true, "dir"),
+        (true, "link"),
+        (false, "file"),
+        (false, "dir"),
+        (false, "link"),
+    ] {
+        staged_child_cut(initial, kind);
     }
 }
 
-fn prove_foreign_survives(journal: &mut LaneJournal, store: &Store, root: &Path) {
-    let foreign = root.join("foreign");
-    std::fs::write(&foreign, b"sentinel").unwrap();
-    assert!(journal.recover(store).is_err());
-    assert_eq!(std::fs::read(&foreign).unwrap(), b"sentinel");
-    std::fs::remove_file(foreign).unwrap();
+fn staged_child_cut(initial: bool, kind: &str) {
+    let control = private_tempdir();
+    let payload = private_tempdir();
+    let owner = owner();
+    let mut before = journal(control.path());
+    before.begin(None, owner.clone()).unwrap();
+    let root = payload.path().join("stage");
+    before
+        .reserve(&owner, [("stage".into(), stage(payload.path(), "stage"))])
+        .unwrap();
+    std::fs::create_dir(&root).unwrap();
+    before
+        .bind(
+            &owner,
+            "stage",
+            RootIdentity::read(File::open(&root).unwrap()).unwrap(),
+        )
+        .unwrap();
+    let next = root.join("item");
+    let old = if initial {
+        None
+    } else {
+        create_fixture_entry(&next, kind);
+        let fd = crate::lanes::fs::entry(File::open(&root).unwrap(), OsStr::new("item")).unwrap();
+        let id = RootIdentity::read(fd).unwrap();
+        std::fs::rename(&next, payload.path().join("predecessor")).unwrap();
+        Some(id)
+    };
+    let name = PathBuf::from(format!(".lane-child-{}", fresh_nonce().unwrap()));
+    let pending = root.join(&name);
+    let entry = |identity| {
+        [(
+            "item".into(),
+            Child {
+                previous: old,
+                create: Some(ChildClaim {
+                    name: name.clone(),
+                    identity,
+                }),
+            },
+        )]
+        .into()
+    };
+    before.stage(&owner, entry(None)).unwrap();
+    create_fixture_entry(&pending, kind);
+    create_fixture_entry(&next, kind);
+    drop(before);
+    let mut recovery = journal(control.path());
+    assert!(recovery.recover().is_err());
+    assert!(pending.symlink_metadata().is_ok() && next.symlink_metadata().is_ok());
+    let pending_id = RootIdentity::read(
+        crate::lanes::fs::entry(File::open(&root).unwrap(), name.as_os_str()).unwrap(),
+    )
+    .unwrap();
+    recovery.stage(&owner, entry(Some(pending_id))).unwrap();
+    assert!(recovery.recover().is_err());
+    assert!(pending.symlink_metadata().is_ok());
+    std::fs::rename(&next, payload.path().join("foreign")).unwrap();
+    recovery.recover().unwrap();
+    assert!(!root.exists());
+    assert!(payload.path().join("foreign").symlink_metadata().is_ok());
+}
+
+fn create_fixture_entry(path: &Path, kind: &str) {
+    match kind {
+        "dir" => std::fs::create_dir(path).unwrap(),
+        "link" => std::os::unix::fs::symlink("missing", path).unwrap(),
+        _ => std::fs::write(path, b"fixture").unwrap(),
+    }
 }
 
 #[test]
@@ -224,7 +376,7 @@ fn abandoned_published_mount_is_recovered_from_another_process() {
         .unwrap();
     let store = Store::at(&root.path().join("queue")).unwrap();
     let owner = owner();
-    launch(&store, &owner.writer, Stage::Running);
+    let _new_queue_lease = archived_successor(&store, &owner.writer);
     let status = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -242,12 +394,7 @@ fn abandoned_published_mount_is_recovered_from_another_process() {
     let mut recovery = journal(&control);
     assert_eq!(recovery.active(), Some(&owner));
     assert_eq!(std::fs::read_dir(&payload).unwrap().count(), 2);
-    assert_eq!(
-        recovery.recover(&store).unwrap_err().raw_os_error(),
-        Some(Errno::BUSY.raw_os_error())
-    );
-    launch(&store, &owner.writer, Stage::Ended);
-    recovery.recover(&store).unwrap();
+    recovery.recover().unwrap();
     assert!(recovery.active().is_none());
     assert_eq!(std::fs::read_dir(&payload).unwrap().count(), 0);
     drop(recovery);

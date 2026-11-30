@@ -54,8 +54,8 @@ impl Mirror {
         let (generation, registration) = owner;
         pins.available_stage(generation, registration)
             .map_err(pin_error)?;
-        ownership::claim_root(pins, &parent, name)?;
-        let mut mirror = Self::create_unclaimed(generation.lane().clone(), parent, name)?;
+        let name = ownership::claim_root(pins, &parent, name)?;
+        let mut mirror = Self::create_unclaimed(generation.lane().clone(), parent, &name)?;
         pins.bind_object("stage", mirror.root.identity)
             .map_err(ownership::errno)?;
         let claim = pins
@@ -106,14 +106,7 @@ impl Mirror {
         self.contents = Contents::Preparing(generation.clone());
         self.root.verify_name()?;
         tree::verify(&self.root.fd, &old, &self.inventory)?;
-        self.plan_children(generation, &old, snapshot.manifest())?;
-        tree::reconcile(
-            &self.root.fd,
-            &old,
-            snapshot,
-            &mut self.inventory,
-            before_finish,
-        )?;
+        self.reconcile_claimed(generation, &old, snapshot, before_finish)?;
         tree::verify(&self.root.fd, snapshot.manifest(), &self.inventory)?;
         self.root.verify_name()?;
         self.bind_children(generation)?;

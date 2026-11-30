@@ -33,6 +33,7 @@ fn source_intent_accepts_only_one_exact_provider() {
         device: 1,
         inode: 2,
         mount: 3,
+        birth: None,
     };
     let other = RootIdentity {
         mount: 4,

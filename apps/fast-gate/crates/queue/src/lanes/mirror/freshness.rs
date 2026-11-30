@@ -32,6 +32,9 @@ impl Mirror {
         let Some(anchor) = pins.cargo_reuse(generation).map_err(|_| Errno::STALE)? else {
             return Ok(());
         };
+        if manifest.digest() != anchor.manifest {
+            return Err(Errno::STALE);
+        }
         let (previous, old) = self.previous.as_ref().ok_or(Errno::STALE)?;
         if previous != &anchor.generation || old.digest() != anchor.manifest {
             return Err(Errno::STALE);

@@ -58,7 +58,11 @@ fn retained_cargo_anchors_fence_delta_and_full_capture() {
     };
     assert!(managed(None, "test").is_err());
     let exact = managed(Some(&build), "test").unwrap();
-    pins.record_cargo(RetiredCargo::fixture(&a, &owner, &exact))
+    assert!(
+        pins.record_cargo(RetiredCargo::fixture(&a, &owner, &exact, [3; 32]))
+            .is_err()
+    );
+    pins.record_cargo(RetiredCargo::fixture(&a, &owner, &exact, intent.manifest))
         .unwrap();
     pins.publish(&a, &owner, []).unwrap();
     pins.retire_publication(&a, &intent, mirror.root_identity())
@@ -69,7 +73,15 @@ fn retained_cargo_anchors_fence_delta_and_full_capture() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let anchor = check_placement(&pins, &a, deadline, temp.path(), (&target, &build), &exact);
     owner.seq += 1;
-    let b = pins.begin_warm_write(owner.clone(), anchor).unwrap();
+    let changed = Snapshot::new([file("change", b"B")]).unwrap();
+    assert!(
+        pins.begin_warm_write(owner.clone(), anchor, changed.manifest().digest())
+            .is_err()
+    );
+    let anchor = CargoAnchor::capture(&pins, &a, deadline).unwrap();
+    let b = pins
+        .begin_warm_write(owner.clone(), anchor, intent.manifest)
+        .unwrap();
 
     let too_old = now - Duration::from_secs(5);
     let base = cache.manifest_digest().unwrap();
@@ -97,15 +109,12 @@ fn retained_cargo_anchors_fence_delta_and_full_capture() {
             .is_err()
     );
     set_stamp(&root.join("change"), now);
-    assert!(mirror.verify_for_cargo(&pins, &b).is_ok());
-    assert!(
-        mirror
-            .capture_cache_source(eligible(), &pins, (&b, &owner), CAP)
-            .is_ok()
-    );
+    assert!(mirror.verify_for_cargo(&pins, &b).is_err());
     let fresh = SourceDelta::from_verified_changes(base, now, changes()).unwrap();
-    cache.advance(&pins, (&b, &owner), &fresh, CAP).unwrap();
-    assert_eq!(cache.manifest_digest().unwrap(), new.manifest().digest());
+    assert!(cache.advance(&pins, (&b, &owner), &fresh, CAP).is_err());
+    let unchanged = SourceDelta::from_verified_changes(base, now, []).unwrap();
+    cache.advance(&pins, (&b, &owner), &unchanged, CAP).unwrap();
+    assert_eq!(cache.manifest_digest().unwrap(), old.manifest().digest());
 
     pins.discard_writer(&b, &owner).unwrap();
     assert_eq!(

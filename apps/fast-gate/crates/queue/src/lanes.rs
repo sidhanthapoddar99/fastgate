@@ -6,7 +6,7 @@ mod journal;
 mod mirror;
 mod pins;
 
-pub use cargo::{CargoAnchor, ManagedCargo, RetiredCargo, StartedCargo};
+pub use cargo::{ApprovedCargo, CargoAnchor, ManagedCargo, RetiredCargo, StartedCargo};
 pub use fs::RootIdentity;
 pub use journal::LaneJournal;
 pub use mirror::{

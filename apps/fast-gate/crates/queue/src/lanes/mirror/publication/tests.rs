@@ -240,6 +240,75 @@ fn next_writer_waits_for_provider_retirement_and_reuses_the_sealed_pack() {
     advance_and_evict(&mut mirror, cached, &mut pins, (&b, &next), temp.path());
 }
 
+#[test]
+#[ignore = "requires an approved unprivileged FUSE mount"]
+fn managed_cargo_binds_the_cwd_and_manifest_to_its_granted_source() {
+    use crate::lanes::ManagedCargo;
+    use std::ffi::OsString;
+
+    let (temp, lane, mut pins, owner) = fixture();
+    let parent = File::open(temp.path()).unwrap();
+    let mut mirror = Mirror::create_unclaimed(lane, &parent, OsStr::new("stage")).unwrap();
+    let generation = pins.begin_write(owner.clone()).unwrap();
+    let a = Snapshot::new([file(
+        "Cargo.toml",
+        b"[package]\nname='a'\nversion='0.1.0'\n",
+    )])
+    .unwrap();
+    mirror.prepare(&generation, &a).unwrap();
+    expect_snapshot(&mut pins, &generation, &owner, &a);
+    let plan = MountIntent::plan(temp.path()).unwrap();
+    let mut published = mirror
+        .publish(
+            &mut pins,
+            (&generation, &owner),
+            &plan,
+            Path::new(VIEW),
+            [11; 32],
+            CAP,
+        )
+        .unwrap();
+    let other = temp.path().join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(
+        other.join("Cargo.toml"),
+        b"[package]\nname='b'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let build = |cwd: &Path, manifest: &Path| {
+        let argv = [
+            OsString::from("/managed/bin/cargo"),
+            "test".into(),
+            "--target-dir".into(),
+            temp.path().join("output").into(),
+            "--config".into(),
+            format!("build.build-dir={:?}", temp.path().join("intermediate")).into(),
+            "--manifest-path".into(),
+            manifest.into(),
+        ];
+        ManagedCargo::from_argv(argv.to_vec(), cwd.into()).unwrap()
+    };
+    let grant = published.claim(&pins, &owner).unwrap();
+    assert!(
+        build(plan.path(), Path::new("Cargo.toml"))
+            .verify_source_paths(&grant)
+            .is_ok()
+    );
+    assert!(
+        build(&other, Path::new("Cargo.toml"))
+            .verify_source_paths(&grant)
+            .is_err()
+    );
+    assert!(
+        build(plan.path(), &other.join("Cargo.toml"))
+            .verify_source_paths(&grant)
+            .is_err()
+    );
+    drop(grant);
+    pins.publish(&generation, &owner, []).unwrap();
+    published.retire(&mut pins).unwrap();
+}
+
 fn advance_and_evict(
     mirror: &mut Mirror,
     mut cached: CachedSource,
@@ -465,6 +534,7 @@ fn check_source_in_entered_namespace() {
             .parse()
             .unwrap(),
         mount: 0,
+        birth: None,
     };
     let root = Path::new(VIEW);
     let file = File::open(root).unwrap();

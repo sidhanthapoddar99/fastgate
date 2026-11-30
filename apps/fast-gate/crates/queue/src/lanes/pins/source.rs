@@ -100,6 +100,13 @@ impl LanePins {
         if self.source.is_some() {
             return Err(PinError::Busy);
         }
+        if self
+            .warm
+            .as_ref()
+            .is_some_and(|anchor| anchor.manifest != expected.manifest)
+        {
+            return Err(PinError::Stale);
+        }
         self.write_ahead(|journal| {
             let owner = journal.active().cloned().ok_or(Errno::STALE)?;
             journal.expect_source(&owner, expected.clone())
@@ -185,6 +192,7 @@ impl LanePins {
         provider: RootIdentity,
     ) -> Result<(), PinError> {
         self.check_generation(generation)?;
+        self.verify_scope_retirement()?;
         match &self.state {
             State::Dirty | State::Retiring => {}
             State::Published(readers) if readers.is_empty() => {}

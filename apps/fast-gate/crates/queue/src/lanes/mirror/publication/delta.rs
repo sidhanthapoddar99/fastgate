@@ -171,6 +171,7 @@ impl<'a> SourceDelta<'a> {
         if &anchor.generation != prior
             || anchor.manifest != self.base_manifest
             || self.stamp <= anchor.newest
+            || !self.changes.is_empty()
         {
             return Err(Errno::STALE.into());
         }

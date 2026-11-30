@@ -1,8 +1,6 @@
 use super::{Child, Kind, Object};
 use crate::lanes::RootIdentity;
 use crate::lanes::fs::{directory, entry};
-use crate::model::Registration;
-use crate::store::{Liveness, Presence};
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{self, AtFlags, Dir, FileType};
 use rustix::io::Errno;
@@ -11,24 +9,6 @@ use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
-
-pub(super) fn retired(store: &crate::Store, owner: &Registration, boot: &str) -> io::Result<()> {
-    let launch = store
-        .launch_record(&owner.run)
-        .map_err(io::Error::other)?
-        .ok_or(Errno::STALE)?;
-    if launch.boot_id.as_deref() != Some(boot) || launch.registered != Some(owner.seq) {
-        return Err(Errno::STALE.into());
-    }
-    let lock_in_use = !matches!(
-        store.lease_liveness(&store.lease_path(&owner.run)),
-        Liveness::Dead | Liveness::Gone
-    );
-    if lock_in_use || launch.presence() != Presence::Absent {
-        return Err(Errno::BUSY.into());
-    }
-    Ok(())
-}
 
 pub(super) fn object(intent: &Object, inventory: &BTreeMap<PathBuf, Child>) -> io::Result<()> {
     intent.validate()?;
@@ -59,9 +39,7 @@ fn remove_root(
     };
     let identity = RootIdentity::read(&root)?;
     let stat = fs::fstat(&root)?;
-    if intent.bound.is_some_and(|bound| bound != identity)
-        || stat.st_uid != rustix::process::geteuid().as_raw()
-    {
+    if intent.bound != Some(identity) || stat.st_uid != rustix::process::geteuid().as_raw() {
         return Err(Errno::STALE.into());
     }
     let files = inspect(&root, inventory)?;
@@ -88,6 +66,15 @@ fn inspect(
     inventory: &BTreeMap<PathBuf, Child>,
 ) -> io::Result<BTreeMap<PathBuf, RootIdentity>> {
     let mut files = BTreeMap::new();
+    let pending: BTreeMap<_, _> = inventory
+        .values()
+        .filter_map(|child| {
+            child
+                .create
+                .as_ref()
+                .map(|claim| (claim.name.clone(), claim.identity))
+        })
+        .collect();
     let mut dirs = vec![PathBuf::new()];
     while let Some(path) = dirs.pop() {
         let at = directory(
@@ -106,7 +93,6 @@ fn inspect(
             }
             let name = OsStr::from_bytes(name);
             let next = path.join(name);
-            let expected = inventory.get(&next).ok_or(Errno::STALE)?;
             if next
                 .components()
                 .any(|part| !matches!(part, Component::Normal(_)))
@@ -115,10 +101,14 @@ fn inspect(
             }
             let fd = entry(&at, name)?;
             let identity = RootIdentity::read(&fd)?;
-            let stat = fs::fstat(fd)?;
-            let file_type = FileType::from_raw_mode(stat.st_mode);
-            if expected.previous != Some(identity)
-                && !legal_creation(expected.create.as_ref(), &stat, file_type)
+            let file_type = FileType::from_raw_mode(fs::fstat(fd)?.st_mode);
+            if !inventory.get(&next).is_some_and(|expected| {
+                expected.previous == Some(identity)
+                    || expected
+                        .create
+                        .as_ref()
+                        .is_some_and(|claim| claim.identity == Some(identity))
+            }) && pending.get(&next) != Some(&Some(identity))
             {
                 return Err(Errno::STALE.into());
             }
@@ -129,14 +119,4 @@ fn inspect(
         }
     }
     Ok(files)
-}
-
-fn legal_creation(kind: Option<&Kind>, stat: &fs::Stat, actual: FileType) -> bool {
-    stat.st_uid == rustix::process::geteuid().as_raw()
-        && match (kind, actual) {
-            (Some(Kind::Directory), FileType::Directory) => true,
-            (Some(Kind::File), FileType::RegularFile)
-            | (Some(Kind::Symlink), FileType::Symlink) => stat.st_nlink == 1,
-            _ => false,
-        }
 }

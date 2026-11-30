@@ -14,6 +14,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
+mod liveness;
 mod recovery;
 #[cfg(test)]
 mod tests;
@@ -54,7 +55,21 @@ struct StageInventory {
 #[serde(deny_unknown_fields)]
 pub(super) struct Child {
     pub previous: Option<RootIdentity>,
-    pub create: Option<Kind>,
+    pub create: Option<ChildClaim>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ChildClaim {
+    pub name: PathBuf,
+    pub identity: Option<RootIdentity>,
+}
+
+/// A nonce comes from the kernel rather than a predictable PID or generation sequence.
+pub(super) fn fresh_nonce() -> io::Result<RunId> {
+    let mut bytes = [0; 16];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    RunId::new(&format!("{:032x}", u128::from_be_bytes(bytes))).map_err(io::Error::other)
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -62,9 +77,6 @@ pub(super) struct Child {
 pub(super) enum Kind {
     Stage,
     Mount { label: String },
-    File,
-    Directory,
-    Symlink,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -79,6 +91,7 @@ struct Record {
     source: Option<super::SourceIntent>,
     claims: BTreeMap<String, Object>,
     readers: BTreeSet<Registration>,
+    scopes: Vec<liveness::ScopePin>,
 }
 
 /// An exclusive controller handle for the queue-funded lane. Opening never creates a lane or
@@ -100,7 +113,7 @@ impl LaneJournal {
         let project = lane.project().to_string();
         let slot = lane.slot();
         let record = read(&root, RECORD)?.unwrap_or_else(|| Record {
-            version: 1,
+            version: 2,
             boot: boot.into(),
             project: project.clone(),
             slot,
@@ -109,8 +122,9 @@ impl LaneJournal {
             source: None,
             claims: BTreeMap::new(),
             readers: BTreeSet::new(),
+            scopes: Vec::new(),
         });
-        if record.version != 1
+        if record.version != 2
             || record.boot != boot
             || record.project != project
             || record.slot != slot
@@ -129,19 +143,17 @@ impl LaneJournal {
         self.record.owner.as_ref()
     }
 
-    /// Reconcile an abandoned controller after fencing its exact queue producer and readers.
+    /// Reconcile after acquiring the controller lock and checking the lane's own launch pins.
     /// Use this before opening the slot for a new controller epoch.
-    pub fn recover(&mut self, store: &crate::Store) -> io::Result<()> {
+    pub fn recover(&mut self) -> io::Result<()> {
         let Some(owner) = self.active().cloned() else {
             return Ok(());
         };
-        recovery::retired(store, &owner.writer, &self.record.boot)?;
-        for reader in &self.record.readers {
-            recovery::retired(store, reader, &self.record.boot)?;
-        }
-        if !self.record.readers.is_empty() {
+        self.check_scopes(None)?;
+        if !self.record.readers.is_empty() || !self.record.scopes.is_empty() {
             self.change(|record| {
                 record.readers.clear();
+                record.scopes.clear();
                 Ok(())
             })?;
         }
@@ -177,9 +189,11 @@ impl LaneJournal {
         if self.active() != previous || !self.record.readers.is_empty() {
             return Err(Errno::STALE.into());
         }
+        self.check_scopes(None)?;
         self.change(|record| {
             record.owner = Some(owner);
             record.source = None;
+            record.scopes.clear();
             Ok(())
         })
     }
@@ -206,6 +220,9 @@ impl LaneJournal {
         active: bool,
     ) -> io::Result<()> {
         self.check(owner)?;
+        if !active {
+            self.check_scopes(Some(reader))?;
+        }
         self.change(|record| {
             let changed = if active {
                 record.readers.insert(reader.clone())
@@ -214,6 +231,9 @@ impl LaneJournal {
             };
             if !changed {
                 return Err(Errno::STALE.into());
+            }
+            if !active {
+                record.scopes.retain(|scope| &scope.registration != reader);
             }
             Ok(())
         })
@@ -256,6 +276,10 @@ impl LaneJournal {
         identity: RootIdentity,
     ) -> io::Result<()> {
         self.check(owner)?;
+        if identity.birth.is_none() {
+            return Err(Errno::OPNOTSUPP.into());
+        }
+
         self.change(|record| {
             let object = record.claims.get_mut(id).ok_or(Errno::STALE)?;
             if object.bound.is_some_and(|known| known != identity) {
@@ -300,6 +324,17 @@ impl LaneJournal {
         children: BTreeMap<PathBuf, Child>,
     ) -> io::Result<()> {
         self.check(owner)?;
+        if children.values().any(|child| {
+            child.previous.is_some_and(|id| id.birth.is_none())
+                || child
+                    .create
+                    .as_ref()
+                    .and_then(|claim| claim.identity)
+                    .is_some_and(|id| id.birth.is_none())
+        }) {
+            return Err(Errno::OPNOTSUPP.into());
+        }
+
         let stage = self.object(owner, "stage")?;
         if stage.kind != Kind::Stage || stage.bound.is_none() || stage.temporary_name.is_some() {
             return Err(Errno::STALE.into());
@@ -337,11 +372,51 @@ impl LaneJournal {
         if !self.record.claims.is_empty() || !self.record.readers.is_empty() {
             return Err(Errno::BUSY.into());
         }
+        self.check_scopes(None)?;
         self.change(|record| {
             record.owner = None;
             record.source = None;
+            record.scopes.clear();
             Ok(())
         })
+    }
+
+    pub(super) fn pin_scope(
+        &mut self,
+        owner: &Owner,
+        registration: &Registration,
+        slice: &crate::scope::Slice,
+        owned: &crate::scope::SliceOwnership,
+    ) -> io::Result<()> {
+        self.check(owner)?;
+        if &owner.writer != registration && !self.record.readers.contains(registration) {
+            return Err(Errno::STALE.into());
+        }
+        if self
+            .record
+            .scopes
+            .iter()
+            .any(|scope| &scope.registration == registration)
+        {
+            return Err(Errno::BUSY.into());
+        }
+        let pin = liveness::ScopePin::capture(registration.clone(), slice, owned)?;
+        self.change(|record| {
+            record.scopes.push(pin);
+            Ok(())
+        })
+    }
+
+    pub(super) fn check_scopes(&self, registration: Option<&Registration>) -> io::Result<()> {
+        for pin in self
+            .record
+            .scopes
+            .iter()
+            .filter(|scope| registration.is_none_or(|r| r == &scope.registration))
+        {
+            pin.require_retired()?;
+        }
+        Ok(())
     }
 
     fn check(&self, owner: &Owner) -> io::Result<()> {

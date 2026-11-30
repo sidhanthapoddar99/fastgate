@@ -156,7 +156,7 @@ pub(in crate::lanes) fn recover_mount(
     };
     if intent
         .provider
-        .is_some_and(|provider| provider.mount != active)
+        .is_none_or(|provider| provider.mount != active)
     {
         return Err(Errno::STALE.into());
     }

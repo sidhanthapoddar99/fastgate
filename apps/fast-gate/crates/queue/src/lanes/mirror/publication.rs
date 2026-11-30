@@ -240,6 +240,15 @@ pub struct SourceGrant<'a> {
 }
 
 impl SourceGrant<'_> {
+    pub(in crate::lanes) fn belongs_to(&self, pins: &LanePins) -> bool {
+        std::ptr::eq(self._pins, pins)
+    }
+
+    pub(in crate::lanes) fn provider_path(&self) -> io::Result<&Path> {
+        self.mount.verify_name()?;
+        Ok(self.mount.path())
+    }
+
     pub fn generation(&self) -> &Generation {
         &self.source.generation
     }

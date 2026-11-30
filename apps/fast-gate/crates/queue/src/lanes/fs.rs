@@ -45,12 +45,19 @@ pub struct RootIdentity {
     pub device: u64,
     pub inode: u64,
     pub mount: u64,
+    #[serde(default)]
+    pub birth: Option<(i64, u32)>,
 }
 
 impl RootIdentity {
     pub(super) fn read(fd: impl AsFd) -> Result<Self> {
         let stat = fs::fstat(&fd)?;
-        let mount = fs::statx(fd, c"", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)?;
+        let mount = fs::statx(
+            fd,
+            c"",
+            AtFlags::EMPTY_PATH,
+            StatxFlags::MNT_ID | StatxFlags::BTIME,
+        )?;
         if mount.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
             return Err(Errno::OPNOTSUPP);
         }
@@ -58,6 +65,8 @@ impl RootIdentity {
             device: stat.st_dev,
             inode: stat.st_ino,
             mount: mount.stx_mnt_id,
+            birth: (mount.stx_mask & StatxFlags::BTIME.bits() != 0)
+                .then_some((mount.stx_btime.tv_sec, mount.stx_btime.tv_nsec)),
         })
     }
 }
