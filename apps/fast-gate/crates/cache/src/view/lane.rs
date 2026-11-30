@@ -91,7 +91,7 @@ impl<'a> LaneSource<'a> {
                 "the passing execution belongs to another source grant".into(),
             ));
         }
-        prepared.stage(full_verdict && retired, evidence, now)
+        prepared.stage(full_verdict && retired, evidence, finished.wall_ms, now)
     }
 }
 

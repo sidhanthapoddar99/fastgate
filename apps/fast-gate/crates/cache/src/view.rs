@@ -139,6 +139,20 @@ impl<'a> Prepared<'a> {
         Ok(decision)
     }
 
+    /// Commit accounting when the caller has decided to skip on this protected result.
+    pub fn credit_hit(
+        &self,
+        cache: &Cache,
+        now: SystemTime,
+        reuse: bool,
+    ) -> Result<Lookup, Unkeyable> {
+        let decision = self.lookup(cache, now, reuse)?;
+        if let Lookup::Hit(pass) = &decision {
+            cache.record_hit(self.run, pass)?;
+        }
+        Ok(decision)
+    }
+
     pub fn view(&self) -> &ProtectedView {
         self.pin.entered()
     }
@@ -152,6 +166,7 @@ impl<'a> Prepared<'a> {
         &self,
         complete_pass: bool,
         evidence: Option<&Evidence>,
+        wall_ms: u64,
         now: SystemTime,
     ) -> Result<Candidate, Unkeyable> {
         if !complete_pass {
@@ -160,7 +175,7 @@ impl<'a> Prepared<'a> {
         let recording =
             evidence.ok_or_else(|| Unkeyable("the live recording is missing".into()))?;
         let after = self.again(now)?;
-        Candidate::stage_in(&self.before, &after, self.run, recording)
+        Candidate::stage_in(&self.before, &after, self.run, recording, wall_ms)
     }
 
     fn again(&self, now: SystemTime) -> Result<Snapshot, Unkeyable> {

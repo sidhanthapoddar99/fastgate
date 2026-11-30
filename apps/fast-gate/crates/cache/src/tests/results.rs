@@ -186,7 +186,7 @@ fn a_mismatched_or_unkeyed_recording_leaves_no_pass() {
     let mut wrong = run.clone();
     wrong.run_id = "wrong-run".into();
     let check =
-        |expected| Candidate::stage(f.snap(&slot, &ctx), f.snap(&slot, &ctx), expected, &live);
+        |expected| Candidate::stage(f.snap(&slot, &ctx), f.snap(&slot, &ctx), expected, &live, 0);
     assert!(check(&wrong).unwrap_err().0.contains("another run"));
     assert!(check(&run).unwrap_err().0.contains("incomplete"));
 

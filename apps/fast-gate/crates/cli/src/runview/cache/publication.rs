@@ -136,6 +136,7 @@ mod tests {
             "run_id": run_id,
             "unit": "test",
             "lane": WHOLE,
+            "wall_ms": 13,
         }))
         .expect("fixture candidate packet");
         Staged::from_run(project, vec![candidate]).expect("batch")

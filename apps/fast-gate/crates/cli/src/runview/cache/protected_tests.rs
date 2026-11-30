@@ -269,10 +269,14 @@ fn a_protected_command_passes_only_on_matching_live_evidence() {
     ));
     let (record, finished) = trace(&f, &stable, &ready, &run, "input");
     assert!(matches!(finished.ended, Ended::Exited(exit) if exit.success()));
-    assert!(ready.stage(false, Some(&record), f.now).is_err());
-    assert!(ready.stage(true, None, f.now).is_err());
+    assert!(
+        ready
+            .stage(false, Some(&record), finished.wall_ms, f.now)
+            .is_err()
+    );
+    assert!(ready.stage(true, None, finished.wall_ms, f.now).is_err());
     let candidate = ready
-        .stage(true, Some(&record), f.now)
+        .stage(true, Some(&record), finished.wall_ms, f.now)
         .unwrap_or_else(|why| panic!("{why:?}: {record:?}"));
     assert!(matches!(
         ready.lookup(&f.cache(), f.now, true).unwrap(),
@@ -301,7 +305,7 @@ fn prove_reuse(f: &Fixture, mount: &Mount, keys: &fast_gate_home::CaseKeys, reco
     );
     assert!(
         ready
-            .stage(true, Some(record), f.now)
+            .stage(true, Some(record), 0, f.now)
             .unwrap_err()
             .0
             .contains("another run")
@@ -318,7 +322,9 @@ fn prove_changed(f: &Fixture, mount: &Mount, keys: &fast_gate_home::CaseKeys) {
     ));
     let (failed, finished) = trace(f, mount, &changed_view, &run, "input");
     assert!(matches!(finished.ended, Ended::Exited(exit) if !exit.success()));
-    let why = changed_view.stage(true, Some(&failed), f.now).unwrap_err();
+    let why = changed_view
+        .stage(true, Some(&failed), finished.wall_ms, f.now)
+        .unwrap_err();
     assert!(
         why.0.contains("producer did not pass"),
         "{why:?}: {failed:?}"
@@ -331,6 +337,8 @@ fn prove_hidden(f: &Fixture, mount: &Mount, keys: &fast_gate_home::CaseKeys) {
     let ready = Prepared::start(mount, &hidden, &hidden_config, &f.inputs, keys, f.now).unwrap();
     let (record, finished) = trace(f, mount, &ready, &hidden, "hidden");
     assert!(matches!(finished.ended, Ended::Exited(exit) if exit.success()));
-    let why = ready.stage(true, Some(&record), f.now).unwrap_err();
+    let why = ready
+        .stage(true, Some(&record), finished.wall_ms, f.now)
+        .unwrap_err();
     assert!(why.0.contains("absent from its key"), "{why:?}: {record:?}");
 }

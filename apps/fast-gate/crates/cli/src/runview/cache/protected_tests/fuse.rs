@@ -1,5 +1,6 @@
 use super::*;
 use fast_gate_cache::LaneSource;
+use fast_gate_home::{Area, Reader, store::MIGRATIONS};
 use fast_gate_process::sandbox::launch::{Command, MOUNTED_HELPER, Pending};
 use fast_gate_queue::{
     Lease,
@@ -56,7 +57,7 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
     });
     let mut context = context("input");
     context.fast_gate_binary = Sha256::digest(fs::read(&helper).unwrap()).into();
-    certify(
+    let wall_ms = certify(
         &f,
         &mut writer,
         &publication.claim(&pins, &registration).unwrap(),
@@ -78,6 +79,7 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
         &keyed_inputs,
         &context,
     );
+    check_accounting(&f, &second, wall_ms);
     drop(reader);
     pins.reader_retired(&generation, &reader_id).unwrap();
     pins.begin_retirement(&generation).unwrap();
@@ -127,7 +129,7 @@ fn certify(
     inputs: &BTreeSet<Input>,
     context: &Context<'_>,
     helper: &Path,
-) {
+) -> u64 {
     let source = LaneSource::from_grant(grant, CAP).expect("registered read-only source");
     let keys = f.home.case_keys().expect("pass keys");
     let now = SystemTime::now() + Duration::from_secs(3);
@@ -195,8 +197,9 @@ fn certify(
     );
     assert!(matches!(
         ready.lookup(&cache, now, true).unwrap(),
-        Lookup::Hit(_)
+        Lookup::Hit(pass) if pass.wall_ms == Some(finished.wall_ms)
     ));
+    finished.wall_ms
 }
 
 fn check_hit(
@@ -211,9 +214,35 @@ fn check_hit(
     let keys = f.home.case_keys().unwrap();
     let now = SystemTime::now();
     let ready = Prepared::start(&source, run, context, inputs, &keys, now).unwrap();
+    let cache = f.cache();
     assert!(matches!(
-        ready.lookup(&f.cache(), now, true).unwrap(),
-        Lookup::Hit(pass) if pass.run_id == owner.run_id
+        ready.credit_hit(&cache, now, false).unwrap(),
+        Lookup::Miss(_)
     ));
+    for _ in 0..2 {
+        assert!(matches!(
+            ready.credit_hit(&cache, now, true).unwrap(),
+            Lookup::Hit(pass) if pass.run_id == owner.run_id
+        ));
+    }
     println!("a second registered FUSE reader reused the retired traced pass");
+}
+
+fn check_accounting(f: &Fixture, hit: &RunIdentity, wall_ms: u64) {
+    let reader = Reader::open(&f.home.path(Area::Store), MIGRATIONS).expect("home hit store");
+    let mut query = reader
+        .connection()
+        .prepare("SELECT project, run_id, target, lane, wall_ms FROM cache_hit")
+        .unwrap();
+    let mut rows = query.query([]).unwrap();
+    let row = rows.next().unwrap().expect("one credited hit");
+    assert_eq!(row.get::<_, String>(0).unwrap(), f.project.as_str());
+    assert_eq!(row.get::<_, String>(1).unwrap(), hit.run_id);
+    assert_eq!(row.get::<_, String>(2).unwrap(), hit.target);
+    assert_eq!(row.get::<_, String>(3).unwrap(), hit.lane);
+    assert_eq!(
+        row.get::<_, i64>(4).unwrap(),
+        i64::try_from(wall_ms).unwrap()
+    );
+    assert!(rows.next().unwrap().is_none());
 }

@@ -110,7 +110,7 @@ fn target_completion_migration_refuses_pre_completion_readers_and_writers() {
     let mut stale = Store::open_at(&path, older).expect("pre-completion writer");
     Reader::open(&path, older).expect("pre-completion reader");
 
-    let writer = Store::open_at(&path, MIGRATIONS).expect("migrated store");
+    let writer = Store::open_at(&path, &MIGRATIONS[..4]).expect("migrated store");
     let schema = writer.schema().expect("migrated schema");
     assert_eq!((schema.written, schema.oldest), (4, 4));
     assert_eq!(

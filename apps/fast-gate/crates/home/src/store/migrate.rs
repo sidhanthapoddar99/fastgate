@@ -48,6 +48,11 @@ pub const MIGRATIONS: &[Migration] = &[
               CHECK (completion IN ('complete', 'stopped'));",
         oldest_usable: 4,
     },
+    Migration {
+        version: 5,
+        sql: CACHE_HITS,
+        oldest_usable: 4,
+    },
 ];
 
 /// Step 2: the time of every run, every target in it and every test case in it, which
@@ -111,6 +116,17 @@ CREATE TABLE keyed_case_run (
   PRIMARY KEY (run_id, target, whole, case_key, attempt)
 ) STRICT;
 CREATE INDEX keyed_case_run_by_key ON keyed_case_run (target, whole, case_key);
+";
+
+const CACHE_HITS: &str = "
+CREATE TABLE cache_hit (
+  project TEXT NOT NULL,
+  target TEXT NOT NULL,
+  lane TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  wall_ms INTEGER NOT NULL CHECK (wall_ms >= 0),
+  PRIMARY KEY (project, run_id, target, lane)
+) STRICT;
 ";
 
 /// The two numbers of a store.
