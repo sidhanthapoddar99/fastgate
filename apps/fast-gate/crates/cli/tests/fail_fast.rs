@@ -305,6 +305,11 @@ command = ["touch", "later-ran"]
         serde_json::json!(["b"])
     );
     assert!(!dir.join("later-ran").exists());
+    assert_eq!(stopped["next"][0], stopped["stopped"]["rerun"]);
+    assert_eq!(
+        stopped["stopped"]["rerun"],
+        "fast-gate run --no-fail-fast b"
+    );
 }
 
 #[test]

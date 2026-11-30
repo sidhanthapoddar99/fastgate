@@ -595,3 +595,301 @@ command = ["sh", "-c", 'dd if=/dev/zero of="$FASTGATE_JUNIT" bs=1M count=8 statu
         "{doc}"
     );
 }
+
+#[test]
+fn a_leaf_worker_requires_its_own_verified_job_grant() {
+    let s = Sample::new();
+    let plan = serde_json::json!({
+        "selection": ["t"],
+        "target": "t",
+        "registration": {"run": "not-a-grant", "seq": 1},
+        "invocation": {"run": "not-a-grant", "seq": 2},
+        "logs": "private"
+    })
+    .to_string();
+    let out = s.run_env(&["__run", &plan, "run", "t", "--json"], &[]);
+    assert_eq!(code(&out), 3, "{}", stdout(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["document"]["ok"], false);
+}
+
+#[test]
+fn a_direct_target_holds_one_registered_job_through_its_result() {
+    let s = Sample::new();
+    let root = s.runtime().join("fastgate/queue");
+    let live = root.join("v2/leases");
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[target.t]
+runner = "command"
+command = ["sh", "-c", 'test -f "$LEDGER/$FASTGATE_LEASE.json"']
+"#,
+    )
+    .unwrap();
+    let out = s.run_env(
+        &["run", "t", "--json"],
+        &[("LEDGER", live.to_str().unwrap())],
+    );
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let run = report["run_id"].as_str().unwrap();
+    let job: Value =
+        serde_json::from_slice(&std::fs::read(root.join(format!("v2/job-{run}.json"))).unwrap())
+            .unwrap();
+    let parent: Value = serde_json::from_slice(
+        &std::fs::read(root.join(format!("v2/invocation-{run}.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(job["phase"]["phase"], "done");
+    assert_eq!(job["phase"]["detail"]["verdict"], "pass");
+    assert_eq!(parent["phase"]["phase"], "drained");
+}
+
+#[test]
+fn independent_targets_retire_distinct_leases_and_combine_their_results() {
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[target.first]
+runner = "command"
+command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > first-lease']
+
+[target.second]
+runner = "command"
+command = ["sh", "-c", 'test -s first-lease && printf "%s" "$FASTGATE_LEASE" > second-lease']
+"#,
+    )
+    .unwrap();
+    let (doc, out) = s.json(&["run", "first", "second"]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    assert_eq!(doc["targets"][0]["name"], "first");
+    assert_eq!(doc["targets"][1]["name"], "second");
+    assert_eq!(doc["cases"]["passed"], 2);
+    let first = std::fs::read_to_string(s.dir.path().join("first-lease")).unwrap();
+    let second = std::fs::read_to_string(s.dir.path().join("second-lease")).unwrap();
+    assert_ne!(first, second);
+    let run_dir = std::path::Path::new(doc["run_dir"].as_str().unwrap());
+    for target in doc["targets"].as_array().unwrap() {
+        let log = std::path::Path::new(target["log"].as_str().unwrap());
+        assert!(
+            log.starts_with(run_dir) && log.is_file(),
+            "{}",
+            log.display()
+        );
+    }
+}
+
+#[test]
+fn selecting_two_consumers_does_not_repeat_their_shared_prepare() {
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[step.seed]
+command = ["sh", "-c", 'printf good > seed']
+
+[target.first]
+runner = "command"
+needs = ["seed"]
+command = ["sh", "-c", 'printf broken > seed']
+
+[target.second]
+runner = "command"
+needs = ["seed"]
+command = ["sh", "-c", 'test "$(cat seed)" = good']
+"#,
+    )
+    .unwrap();
+    let (doc, out) = s.json(&["run", "first", "second"]);
+    assert_eq!(code(&out), 1, "{}", stdout(&out));
+    assert_eq!(doc["steps"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["targets"][1]["status"], "failed");
+}
+
+#[test]
+fn independent_leaves_refuse_a_changed_command_under_the_same_names() {
+    changed_recipe(
+        "[target.second]\nrunner = \"command\"\ncommand = [\"touch\", \"ran-changed\"]\n",
+    );
+}
+
+#[test]
+fn independent_leaves_refuse_a_new_shared_prepare_under_the_same_names() {
+    changed_recipe(
+        r#"
+[step.seed]
+command = ["touch", "ran-changed"]
+
+[target.second]
+runner = "command"
+needs = ["seed"]
+command = ["true"]
+"#,
+    );
+}
+
+fn changed_recipe(replacement: &str) {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let s = Sample::new();
+    let root = s.dir.path();
+    let config = root.join("fast-gate.toml");
+    let first = r#"
+[target.first]
+runner = "command"
+timeout = "30s"
+command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.01; done']
+"#;
+    std::fs::write(
+        &config,
+        format!("{first}\n[target.second]\nrunner = \"command\"\ncommand = [\"false\"]\n"),
+    )
+    .unwrap();
+    let mut child = s
+        .command()
+        .args(["run", "first", "second", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    while s.queue_entries("leases").next().is_none() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "first leaf exited before admission"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !root.join("first-started").exists() {
+        assert!(child.try_wait().unwrap().is_none(), "first leaf exited");
+        assert!(
+            Instant::now() < deadline,
+            "first leaf did not reach its barrier"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let first = if replacement.contains("[step.seed]") {
+        first.replace("runner = ", "needs = [\"seed\"]\nrunner = ")
+    } else {
+        first.to_owned()
+    };
+    std::fs::write(&config, format!("{first}\n{replacement}")).unwrap();
+    std::fs::write(root.join("continue"), "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(code(&out), 3, "{}", stdout(&out));
+    assert!(!root.join("ran-changed").exists());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["targets"].as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(report["targets"][0]["name"], "first");
+    assert_eq!(report["targets"][0]["status"], "passed");
+    assert_eq!(report["next"][0], "fast-gate run second");
+}
+
+#[test]
+fn interrupting_a_queued_leaf_stops_it_while_the_holder_stays() {
+    use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let s = Sample::new();
+    let root = s.dir.path();
+    std::fs::write(
+        root.join("fast-gate.toml"),
+        r#"
+[share]
+cpu = "1"
+
+[target.t]
+runner = "command"
+command = ["touch", "leaf-ran"]
+timeout = "30s"
+"#,
+    )
+    .unwrap();
+    let live = s.runtime().join("fastgate/queue");
+    std::fs::create_dir_all(live.parent().unwrap()).unwrap();
+    let ledger = fast_gate_queue::Store::at(&live)
+        .unwrap()
+        .activate_jobs()
+        .unwrap();
+    let mut holder = s
+        .command()
+        .args([
+            "queue", "exec", "--threads", "1", "--memory", "256MiB", "--run", "holder", "--",
+            "sh", "-c",
+            "touch holder-ready; until test -e holder-go; do test -d \"$PWD\" || exit 88; sleep 0.01; done",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let holder_lease = ledger
+        .store()
+        .unwrap()
+        .lease_path(&fast_gate_queue::RunId::new("holder").unwrap());
+    while !holder_lease.exists() {
+        assert!(
+            holder.try_wait().unwrap().is_none(),
+            "holder exited before admission"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let admitted = Instant::now();
+    while !root.join("holder-ready").exists() {
+        assert!(
+            admitted.elapsed() < Duration::from_secs(20),
+            "holder payload"
+        );
+        assert!(holder.try_wait().unwrap().is_none(), "holder exited early");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut queued = s
+        .command()
+        .args(["run", "t", "--json"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let run = loop {
+        assert!(
+            queued.try_wait().unwrap().is_none(),
+            "the leaf never queued"
+        );
+        if let Some(entry) = s.queue_entries("tickets").next()
+            && let Some(id) = entry
+                .path()
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(str::to_owned)
+        {
+            break id;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let pidfd = pidfd_open(Pid::from_child(&queued), PidfdFlags::empty()).unwrap();
+    pidfd_send_signal(pidfd, Signal::INT).unwrap();
+    let sent = Instant::now();
+    while queued.try_wait().unwrap().is_none() && sent.elapsed() < Duration::from_secs(4) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let was_prompt = queued.try_wait().unwrap().is_some() && holder.try_wait().unwrap().is_none();
+    std::fs::write(root.join("holder-go"), "").unwrap();
+    assert!(holder.wait().unwrap().success());
+    let out = queued.wait_with_output().unwrap();
+    assert!(was_prompt, "interrupt was deferred until the holder left");
+    assert_eq!(code(&out), 130, "{}", stdout(&out));
+    assert!(!root.join("leaf-ran").exists());
+    let invocation: Value = serde_json::from_slice(
+        &std::fs::read(ledger.root().join(format!("invocation-{run}.json"))).unwrap(),
+    )
+    .unwrap();
+    let job: Value = serde_json::from_slice(
+        &std::fs::read(ledger.root().join(format!("job-{run}.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(invocation["phase"]["phase"], "drained");
+    assert_eq!(job["phase"]["detail"]["verdict"], "not-run");
+}

@@ -14,16 +14,19 @@ pub mod spec;
 pub mod suggest;
 pub mod tree;
 pub mod usage_error;
+pub(crate) mod worker;
 
 use clap::ArgMatches;
 use clap::error::ErrorKind;
 use emit::Printed;
 use fast_gate_diag::{Diagnostic, codes::cli as code};
+pub use worker::{LogDirectory, TargetJob, WorkerPlan};
+
 use spec::{Ctx, Failure};
 use std::ffi::OsString;
 
 /// Replay this invocation with the plan the queue admitted.
-pub fn worker_args(plan: &[String]) -> std::io::Result<Vec<OsString>> {
+pub fn worker_args(plan: &(impl serde::Serialize + ?Sized)) -> std::io::Result<Vec<OsString>> {
     let exe = std::env::current_exe()?;
     let selected = serde_json::to_string(plan)?;
     Ok(std::iter::once(exe.into_os_string())
@@ -74,7 +77,7 @@ fn wants_json(args: &[OsString]) -> bool {
         .any(|a| a == "--json")
 }
 
-fn invoke(args: &[OsString], run_worker: Option<Vec<String>>) -> Printed {
+fn invoke(args: &[OsString], run_worker: Option<WorkerPlan>) -> Printed {
     let root = tree::tree();
     let words: Vec<String> = args
         .iter()
@@ -97,7 +100,7 @@ fn dispatch(
     root: &clap::Command,
     m: &ArgMatches,
     json: bool,
-    run_worker: Option<Vec<String>>,
+    run_worker: Option<WorkerPlan>,
 ) -> Printed {
     let Some((name, sub)) = m.subcommand() else {
         return bare(root, json);
@@ -122,7 +125,17 @@ fn dispatch(
         root,
     };
     let command = ctx.path.join(" ");
-    emit::result(json, &command, (spec.run)(&ctx, sub))
+    let result = (spec.run)(&ctx, sub);
+    if ctx
+        .run_worker
+        .as_ref()
+        .and_then(WorkerPlan::target)
+        .is_some()
+    {
+        emit::job_result(&command, result)
+    } else {
+        emit::result(json, &command, result)
+    }
 }
 
 /// The matches of the deepest subcommand.

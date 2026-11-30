@@ -98,7 +98,7 @@ fn execute(
     let observed = probe::Observation::take(&loaded, &repo, &pick, !no_work)?;
     let seal = observed.seal(&loaded, &pick)?;
     if let Some(expected) = &ctx.run_worker
-        && expected.as_slice() != [seal.as_str()]
+        && (!expected.matches(std::slice::from_ref(&seal)) || expected.target().is_some())
     {
         return Err(probe::drift(
             "the lint plan or its input baseline changed while it waited for a lease",

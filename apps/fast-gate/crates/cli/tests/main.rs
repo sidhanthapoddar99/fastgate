@@ -7,6 +7,7 @@ mod check_tree;
 mod cli;
 mod common;
 mod config;
+mod dispatch;
 mod doctor;
 mod ending;
 mod evidence;
