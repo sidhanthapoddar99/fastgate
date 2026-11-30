@@ -669,8 +669,7 @@ impl Leaf {
             Ended::Cancelled(Some(_)) => Settled::Stopped("cancelled after payload exec".into()),
             Ended::NotRun(reason) => Settled::without_exec(reason.clone()),
             Ended::Retired(reason) => {
-                let mut fault =
-                    Diagnostic::error(&fast_gate_diag::codes::queue::COMMAND_NOT_RUN, reason);
+                let mut fault = Diagnostic::error(&code::COMMAND_NOT_RUN, reason);
                 if let Some(usage) = &receipt.temp {
                     fault.notes.push(usage.summary());
                 }

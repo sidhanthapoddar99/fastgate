@@ -399,7 +399,7 @@ impl<'a> Reports<'a> {
             "stopped": null,
             "next": [],
         });
-        if let Some(usage) = self.packets.iter().filter_map(|p| p.temp).next() {
+        if let Some(usage) = self.packets.iter().find_map(|packet| packet.temp.as_ref()) {
             doc["tmpfs"] = json!(usage);
         }
         merge_measurements(&mut doc, &self.packets)?;
