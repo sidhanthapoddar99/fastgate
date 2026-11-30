@@ -1,7 +1,7 @@
 //! Connections claimed inside `queue exec`, and processes a command leaves behind.
 
+use super::*;
 use crate::common::{code, stderr};
-use crate::*;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -98,7 +98,7 @@ fn connections_claimed_inside_queue_exec_wait_for_the_pool_and_end_with_the_run(
             "--",
             me,
             "--exact",
-            "claims::claim_helper",
+            "queue::claims::claim_helper",
             "--nocapture",
             "--test-threads=1",
         ]

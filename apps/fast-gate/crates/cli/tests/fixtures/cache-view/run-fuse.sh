@@ -15,7 +15,8 @@ if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
                         lanes:: -- --ignored --nocapture \
                         --skip publish_and_exit_fixture --skip check_source_in_entered_namespace ;;
                 *)
-                    env -u BASH_ENV "$compiler" test "$@" -p fast-gate --bin fast-gate --test results_cache \
+                    # The integration target also builds the real CLI used as the sealed helper.
+                    env -u BASH_ENV "$compiler" test "$@" -p fast-gate --bin fast-gate --test integration \
                         protected_tests::fuse:: -- --ignored --nocapture ;;
             esac
         else

@@ -1,8 +1,6 @@
 //! Selection, one test per step of the algorithm, on small models built in code.
 
-mod common;
-
-use common::{M, changes, plan, run};
+use crate::common::{M, changes, plan, run};
 use fast_gate_select::{Changes, Fate, Outcome, Place, SelectionKind, Why, explain, full, select};
 
 /// The shape of Studio's map in small: docs ignored first, ordered owners, a group that reaches,

@@ -1,8 +1,8 @@
 //! A caller under a cgroup limit: its run's slice is capped at the run's own grant, and a limit
 //! lowered below a waiting run's ask ends the wait.
 
+use super::*;
 use crate::common::{Sample, stderr};
-use crate::*;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
