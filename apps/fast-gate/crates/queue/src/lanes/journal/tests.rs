@@ -7,6 +7,7 @@ use std::num::NonZeroU64;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
 mod birth;
+mod startup;
 
 fn private_tempdir() -> tempfile::TempDir {
     tempfile::Builder::new()

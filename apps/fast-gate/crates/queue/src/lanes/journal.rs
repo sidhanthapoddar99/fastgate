@@ -15,6 +15,8 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 mod liveness;
+mod startup;
+pub(super) use startup::{enroll_scope, try_lock};
 mod recovery;
 #[cfg(test)]
 mod tests;
@@ -97,16 +99,24 @@ struct Record {
 /// An exclusive controller handle for the queue-funded lane. Opening never creates a lane or
 /// adopts a directory. The caller supplies the control root identity from the funded envelope.
 pub struct LaneJournal {
-    root: File,
+    root: LockedRoot,
     record: Record,
     fenced: bool,
 }
 
-impl Drop for LaneJournal {
+struct LockedRoot(File);
+
+impl LockedRoot {
+    fn take(root: File) -> io::Result<Self> {
+        fs::flock(&root, FlockOperation::NonBlockingLockExclusive)?;
+        Ok(Self(root))
+    }
+}
+
+impl Drop for LockedRoot {
     fn drop(&mut self) {
-        // An unrelated child can still be between fork and exec with a CLOEXEC alias.
-        // Release the controller's lock explicitly when its last handle retires.
-        let _ = fs::flock(&self.root, FlockOperation::Unlock);
+        // A concurrent fork can briefly hold a CLOEXEC alias of the same file description.
+        let _ = fs::flock(&self.0, FlockOperation::Unlock);
     }
 }
 
@@ -116,11 +126,14 @@ impl LaneJournal {
         if RootIdentity::durable(&root)? != expected {
             return Err(Errno::STALE.into());
         }
-        fs::flock(&root, FlockOperation::NonBlockingLockExclusive)?;
+        Self::load(LockedRoot::take(root)?, expected, lane)
+    }
+
+    fn load(root: LockedRoot, expected: RootIdentity, lane: &super::LaneId) -> io::Result<Self> {
         let boot = crate::store::boot_id().map_err(io::Error::other)?;
         let project = lane.project().to_string();
         let slot = lane.slot();
-        let record = read(&root, RECORD)?.unwrap_or_else(|| Record {
+        let record = read(&root.0, RECORD)?.unwrap_or_else(|| Record {
             version: 3,
             boot: boot.into(),
             project: project.clone(),
@@ -186,7 +199,7 @@ impl LaneJournal {
         if object.kind != Kind::Stage {
             return Ok(BTreeMap::new());
         }
-        let inventory = read::<StageInventory>(&self.root, STAGE_INVENTORY)?;
+        let inventory = read::<StageInventory>(&self.root.0, STAGE_INVENTORY)?;
         let children = inventory
             .filter(|stored| stored.claim == object.nonce)
             .map(|stored| stored.children)
@@ -380,14 +393,9 @@ impl LaneJournal {
         })
     }
 
-    pub(super) fn pin_scope(
-        &mut self,
-        owner: &Owner,
-        registration: &Registration,
-        slice: &crate::scope::Slice,
-        owned: &crate::scope::SliceOwnership,
-    ) -> io::Result<()> {
+    fn pin_scope(&mut self, owner: &Owner, pin: liveness::ScopePin) -> io::Result<()> {
         self.check(owner)?;
+        let registration = &pin.registration;
         if &owner.writer != registration && !self.record.readers.contains(registration) {
             return Err(Errno::STALE.into());
         }
@@ -399,7 +407,6 @@ impl LaneJournal {
         {
             return Err(Errno::BUSY.into());
         }
-        let pin = liveness::ScopePin::capture(registration.clone(), slice, owned)?;
         self.change(|record| {
             record.scopes.push(pin);
             Ok(())
@@ -441,7 +448,7 @@ impl LaneJournal {
         if bytes.len() as u64 > MAX_BYTES {
             return Err(Errno::FBIG.into());
         }
-        let path = PathBuf::from(format!("/proc/self/fd/{}", self.root.as_raw_fd())).join(name);
+        let path = PathBuf::from(format!("/proc/self/fd/{}", self.root.0.as_raw_fd())).join(name);
         match atomic::write(&path, &bytes) {
             Ok(Written::Durable) => {}
             Ok(Written::DurabilityUnknown(error)) => {

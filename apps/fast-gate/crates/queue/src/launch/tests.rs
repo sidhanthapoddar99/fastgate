@@ -226,12 +226,13 @@ fn a_stalled_pin_leaves_queue_liveness_and_settlement_unproved() {
 }
 
 fn with_blocked_pin<T>(work: impl FnOnce(Instant) -> T) -> T {
-    let began = Instant::now();
-    let end = began + Duration::from_millis(350);
-    let result =
-        crate::scope::with_stalled_pin(|| crate::bounded_io::within(Some(end), || work(end)));
-    assert!(began.elapsed() < Duration::from_secs(2));
-    result
+    crate::scope::with_stalled_pin(|| {
+        let began = Instant::now();
+        let end = began + Duration::from_millis(350);
+        let result = crate::bounded_io::within(Some(end), || work(end));
+        assert!(began.elapsed() < Duration::from_secs(2));
+        result
+    })
 }
 
 #[test]
@@ -342,11 +343,12 @@ fn stalled_lane_counter_refuses_startup() {
         inode: stat.st_ino,
         invocation: "fixture".into(),
     };
-    let started = Instant::now();
-    let result = with_stalled_counter(|| {
-        crate::bounded_io::within(Some(started + Duration::from_millis(200)), || {
+    let (result, elapsed) = with_stalled_counter(|| {
+        let started = Instant::now();
+        let result = crate::bounded_io::within(Some(started + Duration::from_millis(200)), || {
             bound_lane_scope(dir, &owned)
-        })
+        });
+        (result, started.elapsed())
     });
     assert!(
         result
@@ -354,5 +356,5 @@ fn stalled_lane_counter_refuses_startup() {
             .to_string()
             .contains("read deadline elapsed")
     );
-    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(elapsed < Duration::from_secs(2));
 }

@@ -217,7 +217,12 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     }
-    let Ok(mut ack) = AckFile::claim(&call.ack, call.registration.seq) else {
+    let Ok(deadline) = call.wait.deadline() else {
+        return 3;
+    };
+    let Ok(mut ack) = crate::bounded_io::within(deadline, || {
+        AckFile::claim(&call.ack, call.registration.seq)
+    }) else {
         return 3;
     };
     let Some(root) = call.ack.parent().and_then(Path::parent) else {

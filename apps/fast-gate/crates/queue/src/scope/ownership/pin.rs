@@ -70,6 +70,7 @@ mod test_hook {
     }
 
     fn with_stall<T>(counter: bool, work: impl FnOnce() -> T) -> T {
+        let _serial = crate::bounded_io::stalls::serial();
         let (entered, seen) = mpsc::channel();
         let (release, released) = mpsc::channel();
         if counter {

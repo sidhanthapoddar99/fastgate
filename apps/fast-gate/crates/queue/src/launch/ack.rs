@@ -101,19 +101,31 @@ impl AckFile {
     /// Publish startup permission only after the starter has a child handle.
     pub(super) fn authorize(path: &Path, seq: u64) -> std::io::Result<()> {
         let mut file = Self::wait_reserved(path, seq, StartupPhase::Reserved)?;
-        file.line("authorized")
+        #[cfg(test)]
+        let stall = crate::bounded_io::stalls::take(crate::bounded_io::stalls::Point::StartupAck);
+        crate::bounded_io::with_deadline(move || {
+            #[cfg(test)]
+            crate::bounded_io::stalls::hold(stall);
+            file.line("authorized")
+        })
     }
 
     pub(super) fn claim(path: &Path, seq: u64) -> std::io::Result<Self> {
         let mut file = Self::wait_reserved(path, seq, StartupPhase::Authorized)?;
-        file.line("ready")?;
-        Ok(file)
+        crate::bounded_io::with_deadline(move || {
+            file.line("ready")?;
+            Ok(file)
+        })
     }
 
     fn wait_reserved(path: &Path, seq: u64, phase: StartupPhase) -> std::io::Result<Self> {
-        poll_receipt(Instant::now() + AUTHORIZATION_TIMEOUT, || {
-            let owned = path.to_path_buf();
-            crate::bounded_io::with_deadline(move || Self::open_reserved(&owned, seq, phase))
+        let local = Instant::now() + AUTHORIZATION_TIMEOUT;
+        let deadline = crate::bounded_io::call_deadline().map_or(local, |end| end.min(local));
+        crate::bounded_io::within(Some(deadline), || {
+            poll_receipt(deadline, || {
+                let owned = path.to_path_buf();
+                crate::bounded_io::with_deadline(move || Self::open_reserved(&owned, seq, phase))
+            })
         })
     }
 
@@ -292,6 +304,9 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
     }
     Ok(Some(ack))
 }
+
+#[cfg(test)]
+mod deadline_tests;
 
 #[cfg(test)]
 mod tests {

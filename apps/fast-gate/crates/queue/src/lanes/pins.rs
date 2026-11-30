@@ -165,7 +165,7 @@ impl LanePins {
         update: impl FnOnce(&mut LaneJournal) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         if let Some(journal) = &self.journal {
-            let mut locked = journal.lock().map_err(|_| Errno::IO)?;
+            let mut locked = super::journal::try_lock(journal)?;
             update(&mut locked)?;
         }
         Ok(())
@@ -194,15 +194,18 @@ impl LanePins {
                 &Errno::STALE.into(),
             ));
         }
+        let journal = self
+            .journal
+            .clone()
+            .expect("a pinned launch requires a journal");
         lease.launch_lane(argv, setup, &mut |slice, owned| {
-            self.write_ahead(|journal| {
-                let owner = journal
-                    .active()
-                    .filter(|owner| generation.matches_journal(owner))
-                    .cloned()
-                    .ok_or(Errno::STALE)?;
-                journal.pin_scope(&owner, &registration, slice, owned)
-            })
+            super::journal::enroll_scope(
+                journal.clone(),
+                generation.clone(),
+                registration.clone(),
+                slice,
+                owned,
+            )
         })
     }
 
