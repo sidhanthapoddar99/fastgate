@@ -309,11 +309,11 @@ impl Slice {
 }
 
 fn inactive_without_job(output: &str) -> bool {
-    property(output, "LoadState") == Some("not-found")
-        || (property(output, "ActiveState") == Some("inactive")
-            && property(output, "Job") == Some("")
-            && property(output, "InvocationID") == Some("")
-            && property(output, "ControlGroupId") == Some("0"))
+    property(output, "Job") == Some("")
+        && (property(output, "LoadState") == Some("not-found")
+            || (property(output, "ActiveState") == Some("inactive")
+                && property(output, "InvocationID") == Some("")
+                && property(output, "ControlGroupId") == Some("0")))
 }
 
 fn pressure_scale() -> u32 {

@@ -6,7 +6,7 @@
 
 use super::entries::{is_json, remove};
 use super::{Admission, Store, io};
-use crate::model::{RunId, now_ms};
+use crate::model::{Registration, RunId, now_ms};
 use crate::scope::Slice;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ const RETIRED_KEEP_MS: u64 = 7 * 24 * 3_600_000;
 const LEFTOVER_KEEP_MS: u64 = 3_600_000;
 
 /// A slice to stop, `cleanup/<slice>.json`.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Pending {
     slice: String,
     dir: PathBuf,
@@ -34,7 +34,7 @@ struct Pending {
 /// ordinary launch record remains readable and can be reclaimed by either version.
 #[derive(Debug, Serialize, Deserialize)]
 struct MonitorClaim {
-    registration: crate::model::Registration,
+    registration: Registration,
     pending: Pending,
 }
 
@@ -64,17 +64,49 @@ impl Store {
         Ok(())
     }
 
-    /// Give the cleaner verified empty slices while retaining their active lease files.
+    /// Schedule unfinished slice cleanup while retaining the active leases.
     pub(crate) fn schedule_retirement(
         &self,
-        _: &Admission,
+        a: &Admission,
         paths: &[PathBuf],
     ) -> fast_gate_diag::Result<()> {
         for path in paths {
             if let Some(lease) = self.read_lease(path)? {
-                let record = self.registered_launch(&lease.ticket.registration())?;
-                self.pend_record(record)?;
+                let registration = lease.ticket.registration();
+                let record = self.registered_launch(&registration)?;
+                if record.pending_creation() {
+                    self.ensure_pending_monitor(a, &registration, &record)?;
+                } else {
+                    self.pend_record(record)?;
+                }
             }
+        }
+        Ok(())
+    }
+
+    fn ensure_pending_monitor(
+        &self,
+        a: &Admission,
+        registration: &Registration,
+        record: &super::LaunchRecord,
+    ) -> fast_gate_diag::Result<()> {
+        let Some(ack) = record
+            .ack
+            .as_deref()
+            .filter(|ack| valid_monitor_ack(&registration.run, ack))
+        else {
+            return Ok(());
+        };
+        if self.has_pending_monitor(&registration.run, record)? {
+            return Ok(());
+        }
+        if let Some(slice) = record
+            .slice_dir
+            .as_deref()
+            .and_then(Slice::from_dir)
+            .filter(|slice| record.slice.as_deref() == Some(&slice.name))
+        {
+            self.claim_monitor(a, registration, ack, &slice, record.slice_ownership.clone())?;
         }
         Ok(())
     }
@@ -114,7 +146,7 @@ impl Store {
     pub(crate) fn claim_monitor(
         &self,
         _: &Admission,
-        registration: &crate::model::Registration,
+        registration: &Registration,
         ack: &str,
         slice: &Slice,
         ownership: crate::scope::SliceOwnership,
@@ -135,6 +167,35 @@ impl Store {
 
     pub(crate) fn confirm_monitor(&self, _: &Admission, ack: &str) -> fast_gate_diag::Result<()> {
         remove(&self.monitor_claim_path(ack))
+    }
+
+    pub(super) fn has_pending_monitor(
+        &self,
+        run: &RunId,
+        record: &super::LaunchRecord,
+    ) -> fast_gate_diag::Result<bool> {
+        let (Some(seq), Some(ack)) = (record.registered, record.ack.as_deref()) else {
+            return Ok(false);
+        };
+        if !valid_monitor_ack(run, ack) {
+            return Err(super::unknown(
+                run,
+                "its monitor acknowledgement is invalid",
+            ));
+        }
+        let path = self.monitor_claim_path(ack);
+        let Some(bytes) = super::open::read_small(&path)? else {
+            return Ok(false);
+        };
+        let claim: MonitorClaim =
+            serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
+        if claim.registration.run != *run || claim.registration.seq != seq {
+            return Err(super::unknown(
+                run,
+                "its monitor claim belongs to another registration",
+            ));
+        }
+        Ok(true)
     }
 
     fn monitor_claim_path(&self, ack: &str) -> PathBuf {
@@ -211,53 +272,129 @@ impl Store {
     }
 
     fn cleanup_monitor(&self, path: &Path, claim: &MonitorClaim) {
-        let lease_path = self.lease_path(&claim.registration.run);
-        match self.read_lease(&lease_path) {
-            Ok(None) => {}
-            Ok(Some(lease)) if lease.ticket.registration() != claim.registration => {}
-            Ok(Some(_)) => {
-                // The launcher cannot attach without the starter's lock. A pending, unbound
-                // monitor does not prove tree liveness and cannot hold its own cleanup back.
-                if !matches!(
-                    super::liveness(&lease_path),
-                    super::Liveness::Dead | super::Liveness::Gone
-                ) {
-                    return;
-                }
-                match self.launch_record(&claim.registration.run) {
-                    Ok(Some(record))
-                        if record.registered == Some(claim.registration.seq)
-                            && matches!(
-                                record.slice_ownership,
-                                crate::scope::SliceOwnership::Owned { .. }
-                            ) =>
-                    {
-                        // Attachment published the verified tree but did not unlink the claim.
-                        let _ = std::fs::remove_file(path);
-                        return;
-                    }
-                    Ok(_) => {}
-                    Err(_) => return,
-                }
+        let Some(ack) = path
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .filter(|ack| valid_monitor_ack(&claim.registration.run, ack))
+        else {
+            return;
+        };
+        let Ok(record) = self.unlocked_monitor(&claim.registration, ack) else {
+            return;
+        };
+        let mut pending = &claim.pending;
+        let confirmed;
+        if let Some(record) = record {
+            if matches!(
+                record.slice_ownership,
+                crate::scope::SliceOwnership::Owned { .. }
+            ) {
+                // Attachment published the verified tree but did not unlink the claim.
+                let _ = remove(path);
+                return;
             }
-            Err(_) => return,
+            if record.pending_creation()
+                && !matches!(
+                    pending.ownership,
+                    crate::scope::SliceOwnership::Owned { .. }
+                )
+                && record.slice.as_deref() == Some(&pending.slice)
+                && record.slice_dir.as_ref() == Some(&pending.dir)
+            {
+                confirmed = Pending {
+                    ownership: record.slice_ownership,
+                    ..claim.pending.clone()
+                };
+                pending = &confirmed;
+            }
         }
-        self.retire_pending(path, &claim.pending);
+        if self.monitor_retired(path, &claim.registration, pending) {
+            self.finish_monitor_cleanup(path, &claim.registration, ack);
+        }
+    }
+
+    fn monitor_retired(&self, path: &Path, registration: &Registration, pending: &Pending) -> bool {
+        use crate::scope::SliceOwnership;
+
+        let Ok(boot) = super::boot_id() else {
+            return false;
+        };
+        if pending.boot_id != boot {
+            return true;
+        }
+        let Some(slice) = Slice::from_dir(&pending.dir).filter(|slice| slice.name == pending.slice)
+        else {
+            return false;
+        };
+        if !matches!(pending.ownership, SliceOwnership::Claimed { .. }) {
+            return slice.stop_owned(&pending.ownership, true);
+        }
+        // An uncertain submission with no unit can still arrive. Once bound, save that proof
+        // before trying to retire it, so a lost Stop reply can be checked on the next sweep.
+        let Ok(owned) = slice.bind_ownership(&pending.ownership) else {
+            return false;
+        };
+        let claim = MonitorClaim {
+            registration: registration.clone(),
+            pending: Pending {
+                ownership: owned,
+                ..pending.clone()
+            },
+        };
+        self.write_cleanup(path, &claim).is_ok() && slice.stop_owned(&claim.pending.ownership, true)
+    }
+
+    fn unlocked_monitor(
+        &self,
+        registration: &Registration,
+        ack: &str,
+    ) -> fast_gate_diag::Result<Option<super::LaunchRecord>> {
+        let path = self.lease_path(&registration.run);
+        let Some(lease) = self.read_lease(&path)? else {
+            return Ok(None);
+        };
+        if lease.ticket.registration() != *registration {
+            return Ok(None);
+        }
+        // The launcher's gate cannot attach once the starter gives up its flock.
+        if super::liveness(&path) != super::Liveness::Dead {
+            return Err(super::unknown(
+                &registration.run,
+                "its starter may still be running",
+            ));
+        }
+        self.launch_for_ack(registration, ack).map(Some)
+    }
+
+    fn finish_monitor_cleanup(&self, path: &Path, registration: &Registration, ack: &str) {
+        let Ok(a) = self.admission() else {
+            return;
+        };
+        match self.unlocked_monitor(registration, ack) {
+            Ok(Some(record)) if record.supervisor.is_none() && record.group.is_none() => {
+                let _ = self.finish_unstarted(&a, registration, ack);
+            }
+            Ok(None) => {
+                let _ = remove(path);
+            }
+            _ => {}
+        }
     }
 
     fn retire_pending(&self, path: &Path, pending: &Pending) {
+        if self.pending_retired(pending) {
+            let _ = remove(path);
+        }
+    }
+
+    fn pending_retired(&self, pending: &Pending) -> bool {
         let Ok(boot) = super::boot_id() else {
-            return;
+            return false;
         };
-        if pending.boot_id != boot {
-            let _ = std::fs::remove_file(path);
-            return;
-        }
-        if let Some(slice) = Slice::from_dir(&pending.dir).filter(|s| s.name == pending.slice)
-            && slice.stop_owned(&pending.ownership, true)
-        {
-            let _ = std::fs::remove_file(path);
-        }
+        pending.boot_id != boot
+            || Slice::from_dir(&pending.dir)
+                .filter(|slice| slice.name == pending.slice)
+                .is_some_and(|slice| slice.stop_owned(&pending.ownership, true))
     }
 
     /// Try the verified retention cleanup once before a disk-blocked run queues.
@@ -334,6 +471,12 @@ impl Store {
             let _ = prune_folders(&fd);
         }
     }
+}
+
+fn valid_monitor_ack(run: &RunId, ack: &str) -> bool {
+    ack.strip_prefix(run.as_str())
+        .is_some_and(|suffix| suffix.starts_with('+'))
+        && Path::new(ack).file_name().and_then(|name| name.to_str()) == Some(ack)
 }
 
 fn is_monitor(path: &Path) -> bool {

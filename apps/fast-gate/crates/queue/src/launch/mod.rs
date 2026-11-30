@@ -344,8 +344,8 @@ impl Lease {
                     self.retire_unstarted_slice(slice, registration, ownership)?;
                 }
                 let a = self.store.admission()?;
-                self.store.end_launch(&a, registration, ack_name(ack))?;
-                self.store.confirm_monitor(&a, ack_name(ack))?;
+                self.store
+                    .finish_unstarted(&a, registration, ack_name(ack))?;
                 Ok::<(), Box<Diagnostic>>(())
             })?;
         }

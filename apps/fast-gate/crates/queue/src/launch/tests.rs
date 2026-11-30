@@ -1,6 +1,6 @@
 use super::*;
 use crate::machine::Machine;
-use crate::store::{Presence, liveness};
+use crate::store::{Liveness, liveness};
 use crate::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, Wait};
 
 fn planned(root: &Path) -> (Store, Lease, Slice) {
@@ -12,38 +12,52 @@ fn planned(root: &Path) -> (Store, Lease, Slice) {
         .create(&private)
         .expect("private runtime");
     let store = Store::at(&private.join("queue")).expect("store");
-    let limits = Limits::from_config(&Default::default()).expect("limits");
-    let mut queue = Queue::new(store.clone(), limits);
-    queue.scopes = false;
-    queue.probe = Probe::Fixed(Machine::fixed(16, 128 << 30, 128 << 30));
+    let queue = fixture_queue(&store);
     let run = RunId::new("pending-monitor").expect("id");
     let mut lease = queue
-        .admit(
-            Request {
-                run: run.clone(),
-                project: "fixture".into(),
-                worktree: root.to_owned(),
-                target: "fixture".into(),
-                class: Class::Edit,
-                priority: Priority::Normal,
-                ask: Ask {
-                    threads_min: 1,
-                    threads_max: 1,
-                    memory: 256 << 20,
-                    slots: Default::default(),
-                    locks: Default::default(),
-                    alone: false,
-                },
-                cap: Cap::default(),
-                checkout_cap: Cap::default(),
-            },
-            Wait::No,
-            &mut |_| {},
-        )
+        .admit(fixture_request(root, run.clone(), 1), Wait::No, &mut |_| {})
         .expect("lease");
     let slice = Slice::for_run(&run);
     lease.slice = Some(slice.clone());
     (store, lease, slice)
+}
+
+fn fixture_queue(store: &Store) -> Queue {
+    use fast_gate_config::amount::Amount;
+
+    let mut limits = Limits::from_config(&Default::default()).expect("limits");
+    limits.reserve_cpu = Amount::Count(0);
+    limits.edit_lane = 0;
+    let mut queue = Queue::new(store.clone(), limits);
+    queue.scopes = false;
+    queue.probe = Probe::Fixed(Machine::fixed(2, 128 << 30, 128 << 30));
+    queue
+}
+
+fn fixture_request(root: &Path, run: RunId, threads: u32) -> Request {
+    Request {
+        run,
+        project: "fixture".into(),
+        worktree: root.to_owned(),
+        target: "fixture".into(),
+        class: Class::Suite,
+        priority: Priority::Normal,
+        ask: Ask {
+            threads_min: threads,
+            threads_max: threads,
+            memory: 256 << 20,
+            slots: Default::default(),
+            locks: Default::default(),
+            alone: false,
+        },
+        cap: Cap::default(),
+        checkout_cap: Cap::default(),
+    }
+}
+
+fn full_width(store: &Store, root: &Path) -> fast_gate_diag::Result<Lease> {
+    let run = RunId::new("full-width").expect("id");
+    fixture_queue(store).admit(fixture_request(root, run, 2), Wait::No, &mut |_| {})
 }
 
 struct Monitor<'a> {
@@ -96,22 +110,25 @@ fn check_claim(store: &Store, id: &RunId, slice: &Slice, ack: &str) -> PathBuf {
     path
 }
 
-fn reclaim(store: &Store, lease: Lease, pending: &Path) {
+fn assert_pending_charge(store: &Store, lease: Lease, pending: &Path) {
     let run = lease.run().clone();
     let path = store.lease_path(&run);
-    lease.release().expect("retire starter");
-    assert_ne!(liveness(&path), crate::store::Liveness::Alive);
-    let lock = store.admission().expect("admission");
-    let record = store.launch_record(&run).expect("read").expect("record");
-    assert_eq!(record.presence(), Presence::Absent);
+    lease.release().expect("release the starter");
+    assert_ne!(liveness(&path), Liveness::Alive);
+    assert_eq!(store.lease_liveness(&path), Liveness::Retiring);
     let scan = store.scan().expect("scan");
-    assert!(
-        scan.dead.contains(&path),
-        "the pending claim holds no grant"
+    assert!(!scan.dead.contains(&path));
+    assert_eq!(
+        scan.leases
+            .iter()
+            .find(|live| live.lease.run() == &run)
+            .expect("live grant")
+            .lease
+            .grant
+            .threads,
+        1
     );
-    store.reclaim(&lock, &scan.dead).expect("retire the lease");
-    lock.release().expect("release admission");
-    assert!(pending.is_file(), "reclaim must keep the cleanup claim");
+    assert!(pending.is_file(), "keep the exact cleanup claim");
 }
 
 fn removed(store: &Store, slice: &Slice, pending: &Path) {
@@ -144,9 +161,176 @@ fn a_lost_create_reply_leaves_a_recoverable_monitor_claim() {
     let fault = result.expect_err("the unconfirmed create cannot start work");
     assert!(fault.cause.contains("reply was lost"));
     let pending = pending.expect("claim");
-    reclaim(&store, lease, &pending);
+    assert_pending_charge(&store, lease, &pending);
     removed(&store, &slice, &pending);
+    assert_eq!(
+        full_width(&store, root.path())
+            .expect("the grant was freed")
+            .threads(),
+        2
+    );
     drop(monitor);
+}
+
+/// Keep a real systemd start job ahead of the slice's job until this fixture opens its gate.
+struct HeldStart {
+    release: PathBuf,
+    unit: String,
+}
+
+impl HeldStart {
+    fn new(root: &Path, slice: &Slice) -> Self {
+        let release = root.join("manager-release");
+        let ready = root.join("manager-ready");
+        let unit = format!("{}-fixture.service", slice.name.trim_end_matches(".slice"));
+        let result = Command::new("systemd-run")
+            .args([
+                "--user",
+                "--quiet",
+                "--collect",
+                "--no-block",
+                "--unit",
+                &unit,
+            ])
+            .args(["--property=Type=oneshot", "--property=TimeoutStartSec=30s"])
+            .args([
+                "--",
+                "/bin/sh",
+                "-c",
+                r#"touch "$1"; until test -e "$2"; do /bin/sleep .02; done"#,
+                "fixture",
+            ])
+            .arg(&ready)
+            .arg(&release)
+            .status()
+            .expect("start the dependency");
+        assert!(result.success());
+        let held = Self { release, unit };
+        let end = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() {
+            assert!(Instant::now() < end, "the dependency did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        held
+    }
+
+    fn submit(&self, slice: &Slice, ack: &str) -> SliceOwnership {
+        let claim = scope::description(ack);
+        let output = Command::new("busctl")
+            .args([
+                "--user",
+                "--timeout=3s",
+                "call",
+                "org.freedesktop.systemd1",
+                "/org/freedesktop/systemd1",
+                "org.freedesktop.systemd1.Manager",
+                "StartTransientUnit",
+                "ssa(sv)a(sa(sv))",
+                &slice.name,
+                "fail",
+                "2",
+                "Description",
+                "s",
+                &claim,
+                "After",
+                "as",
+                "1",
+                &self.unit,
+                "0",
+            ])
+            .output()
+            .expect("submit the slice");
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            !slice.dir().exists(),
+            "the job is queued before cgroup creation"
+        );
+        SliceOwnership::Created { claim }
+    }
+
+    fn release(&self) {
+        std::fs::write(&self.release, b"").expect("release the dependency");
+    }
+}
+
+impl Drop for HeldStart {
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.release, b"");
+    }
+}
+
+#[test]
+fn an_interrupted_accepted_job_holds_its_grant_until_the_exact_slice_retires() {
+    check_held_create(true);
+}
+
+#[test]
+fn a_lost_reply_to_a_held_start_job_holds_its_grant_until_the_exact_slice_retires() {
+    check_held_create(false);
+}
+
+fn check_held_create(replied: bool) {
+    let root = tempfile::tempdir().expect("private store");
+    let (store, mut lease, slice) = planned(root.path());
+    let id = lease.run().clone();
+    let held = HeldStart::new(root.path(), &slice);
+    let interrupt = Interrupt {
+        asked: Default::default(),
+        signals: Vec::new(),
+    };
+    let marker = root.path().join("unexpected-payload");
+    let mut pending = None;
+    let fault = lease
+        .launch_configured(
+            &["touch".into(), marker.clone().into_os_string()],
+            StartWait::For(Duration::from_secs(4)),
+            |_| {
+                interrupt
+                    .asked
+                    .store(true, std::sync::atomic::Ordering::Relaxed)
+            },
+            |planned, ack, _, _| {
+                pending = Some(check_claim(&store, &id, planned, ack));
+                let owner = held.submit(planned, ack);
+                if replied {
+                    Ok(owner)
+                } else {
+                    Err("systemd's reply was lost".into())
+                }
+            },
+            Some(&interrupt),
+        )
+        .expect_err("the binding deadline cannot prove the queued slice retired");
+    assert_eq!(interrupt.requested(), replied);
+    if replied {
+        assert!(
+            format!("{fault:?}").contains("retirement was not proved"),
+            "{fault:?}"
+        );
+    } else {
+        assert!(fault.cause.contains("reply was lost"), "{fault:?}");
+    }
+    let pending = pending.expect("claim");
+    assert_pending_charge(&store, lease, &pending);
+    let fault = full_width(&store, root.path()).expect_err("the accepted job keeps its grant");
+    assert_eq!(fault.code.id, code::WOULD_WAIT.id, "{fault:?}");
+    store.cleanup();
+    assert!(
+        pending.is_file(),
+        "no manager retirement proof before the job can run"
+    );
+    assert!(!slice.dir().exists());
+    assert!(!marker.exists());
+
+    held.release();
+    removed(&store, &slice, &pending);
+    assert_eq!(
+        full_width(&store, root.path())
+            .expect("the grant was freed")
+            .threads(),
+        2
+    );
+    assert!(!marker.exists());
 }
 
 #[test]
@@ -179,9 +363,10 @@ fn a_launcher_that_uses_its_start_budget_defers_monitor_stop() {
     lease.release().expect("release starter's lock");
     assert_eq!(
         store.lease_liveness(&store.lease_path(&id)),
-        crate::store::Liveness::Dead
+        Liveness::Retiring
     );
     removed(&store, &slice, &pending);
+    assert_eq!(store.lease_liveness(&store.lease_path(&id)), Liveness::Dead);
 }
 
 #[test]
@@ -255,11 +440,19 @@ fn a_dead_starters_claim_waits_for_delayed_manager_creation() {
     }));
     assert!(died.is_err());
     let (ack, cap, weight, pending) = submitted.expect("a claim preceded submission");
-    reclaim(&store, lease, &pending);
+    assert_pending_charge(&store, lease, &pending);
     store.cleanup();
     assert!(pending.is_file(), "a late create is still possible");
+    let fault = full_width(&store, root.path()).expect_err("the pending grant must still count");
+    assert_eq!(fault.code.id, code::WOULD_WAIT.id, "{fault:?}");
     let _monitor = Monitor::accepted(&slice, &ack, cap, weight);
     removed(&store, &slice, &pending);
+    assert_eq!(
+        full_width(&store, root.path())
+            .expect("the grant was freed")
+            .threads(),
+        2
+    );
 }
 
 #[test]

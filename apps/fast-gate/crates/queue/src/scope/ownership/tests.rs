@@ -8,6 +8,15 @@ fn an_inactive_slice_placeholder_proves_no_unit_only_without_a_job_or_cgroup() {
     assert!(!inactive_without_job(&format!("{inactive}Job=813\n")));
     assert!(!inactive_without_job(inactive));
     assert!(!inactive_without_job(
+        "LoadState=not-found
+Job=813
+"
+    ));
+    assert!(!inactive_without_job(
+        "LoadState=not-found
+"
+    ));
+    assert!(!inactive_without_job(
         &format!("{inactive}Job=\n").replace("ControlGroupId=0", "ControlGroupId=90")
     ));
 }
@@ -52,7 +61,7 @@ fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
     assert!(slice.stop_owned(&second_bound, false), "retire replacement");
 
     assert!(matches!(result, Err(why) if why.contains("changed before pinning")));
-    assert!(matches!(before_first_bind, Presence::Unknown(_)));
+    assert_eq!(before_first_bind, Presence::Retiring);
     assert!(matches!(after_first_bind, Presence::Unknown(_)));
 }
 
