@@ -17,6 +17,7 @@
       "$ref": "#/$defs/Defaults",
       "description": "Settings every target takes unless it sets its own.",
       "default": {
+        "rust-runner": "nextest",
         "tier": "fast",
         "budget": "30s",
         "fail_fast": true
@@ -122,6 +123,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "rust-runner": {
+          "$ref": "#/$defs/RustRunner",
+          "description": "Which runner every Rust target uses. Set `cargo-test` to use Cargo’s test harness.",
+          "default": "nextest"
+        },
         "tier": {
           "$ref": "#/$defs/Tier",
           "description": "The tier a target runs in when it sets none.",
@@ -140,6 +146,14 @@
           "default": true
         }
       }
+    },
+    "RustRunner": {
+      "type": "string",
+      "enum": [
+        "nextest",
+        "cargo-test"
+      ],
+      "description": "The engine for all Rust targets in a project."
     },
     "Tier": {
       "type": "string",
@@ -359,7 +373,7 @@
         },
         "runner": {
           "$ref": "#/$defs/Runner",
-          "description": "How the target runs."
+          "description": "How the target runs. `rust` uses the project’s `defaults.rust-runner`."
         },
         "root": {
           "type": "string",
@@ -461,7 +475,7 @@
         },
         "filter": {
           "type": "string",
-          "description": "For `runner = \"nextest\"`: a nextest filterset that picks this target's cases, such as\n`not test(/slow/)`.",
+          "description": "With `defaults.rust-runner = \"nextest\"`: a filterset that picks native cases, such as\n`not test(/slow/)`.",
           "minLength": 1
         },
         "run-ignored": {
@@ -474,38 +488,38 @@
         },
         "lib": {
           "type": "boolean",
-          "description": "For `runner = \"cargo-test\"`: select library tests."
+          "description": "For a Rust target: select library tests."
         },
         "bins": {
           "type": "boolean",
-          "description": "For `runner = \"cargo-test\"`: select all binary targets."
+          "description": "For a Rust target: select all binary targets."
         },
         "tests": {
           "type": "boolean",
-          "description": "For `runner = \"cargo-test\"`: select all test targets."
+          "description": "For a Rust target: select all test targets."
         },
         "test": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "For `runner = \"cargo-test\"`: select named integration test targets.",
+          "description": "For a Rust target: select named integration test targets.",
           "default": []
         },
         "doc": {
           "type": "boolean",
-          "description": "For `runner = \"cargo-test\"`: select only documentation tests."
+          "description": "For a Rust target: select only documentation tests."
         },
         "profile": {
           "type": "string",
-          "description": "For `runner = \"cargo-test\"`: the Cargo build profile.",
+          "description": "For a Rust target: the Cargo build profile.",
           "minLength": 1
         },
         "threads": {
           "type": "integer",
           "format": "uint32",
           "minimum": 1,
-          "description": "For `runner = \"cargo-test\"`: the most libtest threads in one test binary."
+          "description": "For a Rust target: the maximum number of test threads."
         },
         "wrap": {
           "type": "array",
@@ -698,13 +712,8 @@
         },
         {
           "type": "string",
-          "const": "nextest",
-          "description": "Runs Rust tests with `cargo nextest`, one result per test case."
-        },
-        {
-          "type": "string",
-          "const": "cargo-test",
-          "description": "Runs Rust tests with `cargo test`, including documentation tests."
+          "const": "rust",
+          "description": "Runs Rust tests with the project's `defaults.rust-runner`."
         },
         {
           "type": "string",

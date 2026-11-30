@@ -93,11 +93,12 @@ pub fn disk_paths(root: &Path, run: &Run) -> Result<Vec<PathBuf>, String> {
 }
 
 fn native_settings(run: &Run) -> Option<(&str, Option<&str>)> {
-    match &run.kind {
-        RunKind::Nextest(n) => Some((&n.manifest, n.target_dir.as_deref())),
-        RunKind::CargoTest(c) => Some((&c.manifest, c.target_dir.as_deref())),
-        _ => None,
-    }
+    let build = match &run.kind {
+        RunKind::Nextest(n) => &n.build,
+        RunKind::CargoTest(c) => &c.build,
+        _ => return None,
+    };
+    Some((&build.manifest, build.target_dir.as_deref()))
 }
 
 fn workspace(root: &Path, manifest: &str) -> Result<PathBuf, String> {
@@ -188,22 +189,25 @@ pub(crate) fn namespace(root: &Path, workspace: &Path, output: &Path) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fast_gate_config::CargoTest;
+    use fast_gate_config::{CargoTest, CargoTestScope, RustBuild};
     use std::collections::BTreeMap;
     use std::fs;
 
     fn runner() -> Run {
         Run {
             kind: RunKind::CargoTest(CargoTest {
-                manifest: "Cargo.toml".into(),
-                manifest_declared: "Cargo.toml".into(),
-                packages: vec![],
-                features: vec![],
+                build: RustBuild {
+                    manifest: "Cargo.toml".into(),
+                    manifest_declared: "Cargo.toml".into(),
+                    packages: vec![],
+                    features: vec![],
+                    target_dir: None,
+                    profile: None,
+                    targets: Default::default(),
+                },
                 run_ignored: Default::default(),
-                target_dir: None,
-                profile: None,
                 threads: None,
-                selection: fast_gate_config::CargoTestSelection::Doc,
+                scope: CargoTestScope::Doc,
             }),
             cwd: None,
             wrap: vec![],
@@ -328,8 +332,8 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
         let RunKind::CargoTest(cargo) = &mut run.kind else {
             unreachable!()
         };
-        cargo.manifest = manifest.to_str().expect("manifest path").to_owned();
-        cargo.manifest_declared = manifest;
+        cargo.build.manifest = manifest.to_str().expect("manifest path").to_owned();
+        cargo.build.manifest_declared = manifest;
         let paths = disk_paths(root, &run).expect("disk paths");
         assert!(paths.contains(&cwd));
         assert!(paths.contains(&cwd.join("artifacts")));
@@ -366,7 +370,7 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
         let RunKind::CargoTest(settings) = &mut run.kind else {
             unreachable!()
         };
-        settings.target_dir = Some("final".into());
+        settings.build.target_dir = Some("final".into());
         let command = placement(root, &run, Ok(&cache)).cargo_command(args());
         assert_eq!(command[2], "--config");
         assert!(command[3].starts_with("build.build-dir="));

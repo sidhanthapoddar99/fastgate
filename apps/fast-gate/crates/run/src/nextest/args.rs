@@ -39,12 +39,9 @@ pub fn case_args(n: &Nextest) -> Vec<String> {
 
 /// The arguments that build: the manifest, packages, features and build folder.
 pub fn build_args(n: &Nextest) -> Vec<String> {
-    crate::cargo_args(
-        &n.manifest,
-        &n.packages,
-        &n.features,
-        n.target_dir.as_deref(),
-    )
+    let mut args = crate::cargo_args(&n.build, "--cargo-profile");
+    args.extend(crate::cargo_target_args(&n.build.targets));
+    args
 }
 
 /// `cargo nextest list`: builds the test programs and lists every case with whether the target
@@ -81,7 +78,7 @@ pub(crate) fn run_command(
             "--no-tests",
             "fail",
             "--test-threads",
-            &width.to_string(),
+            &crate::test_width(n.threads, width).to_string(),
             "--message-format",
             "libtest-json-plus",
         ]
@@ -206,7 +203,7 @@ pub fn tool_config(
         period.as_millis().max(1)
     ));
     t.push_str(&format!(
-        "\n[profile.{PROFILE}.junit]\npath = {}\nstore-success-output = false\nstore-failure-output = true\n",
+        "\n[profile.{PROFILE}.junit]\npath = {}\nstore-success-output = false\nstore-failure-output = true\nreport-skipped = \"ignored\"\n",
         toml_string(&path(junit))
     ));
     for (id, priority) in priorities {

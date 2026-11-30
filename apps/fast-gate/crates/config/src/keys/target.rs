@@ -3,7 +3,8 @@
 
 use crate::de::Sourced;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::de::{EnumAccess, Error, VariantAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
@@ -25,7 +26,7 @@ pub struct TargetDef {
     /// The gate rung this target belongs to.
     #[serde(default)]
     pub rung: Rung,
-    /// How the target runs.
+    /// How the target runs. `rust` uses the project’s `defaults.rust-runner`.
     pub runner: Runner,
     /// For a tool runner: the working folder relative to the project root.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -79,7 +80,7 @@ pub struct TargetDef {
     /// For a Rust runner: Cargo features to turn on.
     #[serde(default)]
     pub features: Vec<Sourced<String>>,
-    /// For `runner = "nextest"`: a nextest filterset that picks this target's cases, such as
+    /// With `defaults.rust-runner = "nextest"`: a filterset that picks native cases, such as
     /// `not test(/slow/)`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
@@ -91,26 +92,26 @@ pub struct TargetDef {
     /// what Cargo picks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_dir: Option<Sourced<String>>,
-    /// For `runner = "cargo-test"`: select library tests.
+    /// For a Rust target: select library tests.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lib: Option<Sourced<bool>>,
-    /// For `runner = "cargo-test"`: select all binary targets.
+    /// For a Rust target: select all binary targets.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bins: Option<Sourced<bool>>,
-    /// For `runner = "cargo-test"`: select all test targets.
+    /// For a Rust target: select all test targets.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tests: Option<Sourced<bool>>,
-    /// For `runner = "cargo-test"`: select named integration test targets.
+    /// For a Rust target: select named integration test targets.
     #[serde(default)]
     pub test: Vec<Sourced<String>>,
-    /// For `runner = "cargo-test"`: select only documentation tests.
+    /// For a Rust target: select only documentation tests.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub doc: Option<Sourced<bool>>,
-    /// For `runner = "cargo-test"`: the Cargo build profile.
+    /// For a Rust target: the Cargo build profile.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
     pub profile: Option<Sourced<String>>,
-    /// For `runner = "cargo-test"`: the most libtest threads in one test binary.
+    /// For a Rust target: the maximum number of test threads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threads: Option<Sourced<NonZeroU32>>,
     /// A command prefix every child of this target runs under, such as a memory guard:
@@ -203,15 +204,13 @@ pub enum Rung {
 }
 
 /// How a target runs. Each runner arrives with the stage that builds it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Runner {
     /// Runs `command` and judges it by its exit code, or by the JUnit file it writes.
     Command,
-    /// Runs Rust tests with `cargo nextest`, one result per test case.
-    Nextest,
-    /// Runs Rust tests with `cargo test`, including documentation tests.
-    CargoTest,
+    /// Runs Rust tests with the project's `defaults.rust-runner`.
+    Rust,
     /// Runs named leaf targets in a fixed order as one target.
     Parts,
     Ruff,
@@ -230,8 +229,44 @@ impl Runner {
             Self::Oxfmt => Some(Tool::Oxfmt),
             Self::Mypy => Some(Tool::Mypy),
             Self::Tsc => Some(Tool::Tsc),
-            Self::Nextest | Self::CargoTest | Self::Command | Self::Parts => None,
+            Self::Rust | Self::Command | Self::Parts => None,
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for Runner {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        const NAMES: &[&str] = &[
+            "command", "rust", "parts", "ruff", "oxlint", "oxfmt", "mypy", "tsc",
+        ];
+        struct Choice;
+        impl<'de> Visitor<'de> for Choice {
+            type Value = Runner;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a target runner")
+            }
+
+            fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<Runner, A::Error> {
+                let (value, variant) = data.variant::<String>()?;
+                variant.unit_variant()?;
+                match value.as_str() {
+                    "command" => Ok(Runner::Command),
+                    "rust" => Ok(Runner::Rust),
+                    "parts" => Ok(Runner::Parts),
+                    "ruff" => Ok(Runner::Ruff),
+                    "oxlint" => Ok(Runner::Oxlint),
+                    "oxfmt" => Ok(Runner::Oxfmt),
+                    "mypy" => Ok(Runner::Mypy),
+                    "tsc" => Ok(Runner::Tsc),
+                    "nextest" | "cargo-test" => Err(A::Error::custom(format!(
+                        "`{value}` is no longer a target runner; use `runner = \"rust\"` here and set `[defaults] rust-runner` for the project or globally"
+                    ))),
+                    _ => Err(A::Error::unknown_variant(&value, NAMES)),
+                }
+            }
+        }
+        de.deserialize_enum("Runner", NAMES, Choice)
     }
 }
 

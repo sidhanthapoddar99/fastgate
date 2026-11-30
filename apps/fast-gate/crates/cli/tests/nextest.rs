@@ -273,7 +273,7 @@ fn a_project_nextest_config_that_lifts_the_cap_stops_the_run_before_it_starts() 
     let config = root.join("cap.toml");
     std::fs::write(
         &config,
-        "[target.m]\nrunner = \"nextest\"\nmanifest = \"m/Cargo.toml\"\nbudget = \"10s\"\n",
+        "[target.m]\nrunner = \"rust\"\nmanifest = \"m/Cargo.toml\"\nbudget = \"10s\"\n",
     )
     .expect("write");
     let (doc, out) = s.json(&["run", "--config", config.to_str().expect("UTF-8")]);
@@ -301,9 +301,9 @@ fn a_filtered_failure_whose_ids_are_masked_is_never_taken_for_a_miss() {
     let config = dir.join("target/masked-filter.toml");
     std::fs::write(
         &config,
-        "[target.all]\nrunner = \"nextest\"\nmanifest = \"../Cargo.toml\"\n\
+        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n\
          env = { FIXTURE_TOKEN = \"foo tests::works\" }\n\n\
-         [target.peer]\nrunner = \"nextest\"\nmanifest = \"../Cargo.toml\"\nfilter = \"binary_id(foo)\"\n",
+         [target.peer]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\nfilter = \"binary_id(foo)\"\n",
     )
     .expect("write");
     let out = fixture::run(
@@ -372,9 +372,10 @@ fn the_copy_of_a_project_nextest_config_is_kept_masked() {
     std::fs::create_dir_all(root.join(".config")).expect("mkdir");
     std::fs::write(
         root.join("m/Cargo.toml"),
-        "[package]\nname = \"m\"\nedition = \"2021\"\n",
+        "[package]\nname = \"m\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     )
     .expect("write");
+    fixture::lock(root, "m");
     std::fs::write(root.join("m/src/lib.rs"), "#[test]\nfn t() {}\n").expect("write");
     std::fs::write(
         root.join(".config/nextest.toml"),
@@ -384,7 +385,7 @@ fn the_copy_of_a_project_nextest_config_is_kept_masked() {
     let config = root.join("masked.toml");
     std::fs::write(
         &config,
-        "[target.m]\nrunner = \"nextest\"\nmanifest = \"m/Cargo.toml\"\n",
+        "[target.m]\nrunner = \"rust\"\nmanifest = \"m/Cargo.toml\"\n",
     )
     .expect("write");
     let home = tempfile::tempdir().expect("temp");
@@ -416,9 +417,10 @@ fn a_binarys_cases_keep_running_once_their_times_set_the_order() {
     std::fs::create_dir_all(root.join("src")).expect("mkdir");
     std::fs::write(
         root.join("Cargo.toml"),
-        "[package]\nname = \"p\"\nedition = \"2021\"\n\n[workspace]\n",
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
     )
     .expect("write");
+    fixture::lock(root, "p");
     std::fs::write(
         root.join("src/main.rs"),
         "fn main() {}\n\n#[cfg(test)]\nmod t {\n    #[test]\n    fn works() {}\n    #[test]\n    fn v1_2() {}\n}\n",
@@ -426,7 +428,7 @@ fn a_binarys_cases_keep_running_once_their_times_set_the_order() {
     .expect("write");
     std::fs::write(
         root.join("fast-gate.toml"),
-        "[target.p]\nrunner = \"nextest\"\nmanifest = \"Cargo.toml\"\n",
+        "[target.p]\nrunner = \"rust\"\nmanifest = \"Cargo.toml\"\n",
     )
     .expect("write");
     std::fs::write(root.join(".gitignore"), "/target\n/.git-fixture-home\n").expect("write");
