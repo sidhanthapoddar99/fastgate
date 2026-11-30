@@ -403,6 +403,20 @@ impl Store {
         self.change_output(id, Move::Measure(registration.clone(), peak, bytes, seal))
     }
 
+    pub(super) fn verify_output_commit(&self, commit: &OutputCommit) -> Result<()> {
+        let run = commit.id.producer();
+        let mut generation = self
+            .output_claim(run)?
+            .ok_or_else(|| refused(run, "its output claim disappeared before publication"))?;
+        if !generation.advance(Move::Publish(commit.clone())) {
+            return Err(refused(
+                run,
+                "its producer commit no longer matches the sealed output",
+            ));
+        }
+        Ok(())
+    }
+
     fn output_claim(&self, run: &RunId) -> Result<Option<Generation>> {
         match self.jobs() {
             Some(ledger) => ledger.read_output(run),

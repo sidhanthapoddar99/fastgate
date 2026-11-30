@@ -437,6 +437,7 @@ impl Store {
             registration,
             receipt,
             Move::Complete(registration, report, proof),
+            || Ok(()),
         )
     }
 
@@ -457,11 +458,15 @@ impl Store {
                 "its exact grant did not declare this publication",
             ));
         }
-        self.record_settled_job(
-            registration,
-            receipt,
-            Move::Publish(Box::new(commit), proof),
-        )
+        let end = self.job_deadline(registration)?;
+        crate::bounded_io::within(Some(end), || {
+            self.record_settled_job(
+                registration,
+                receipt,
+                Move::Publish(Box::new(commit.clone()), proof),
+                || self.verify_output_commit(&commit),
+            )
+        })
     }
 
     fn record_settled_job(
@@ -469,11 +474,12 @@ impl Store {
         registration: &Registration,
         receipt: &str,
         event: Move<'_>,
+        verify: impl FnOnce() -> Result<()>,
     ) -> Result<Job> {
         let (ledger, previous) = self.settling_job(registration, receipt)?;
         ledger.move_staged_job(previous, event, |_| {
             self.settling_job(registration, receipt)?;
-            Ok(())
+            verify()
         })
     }
 
