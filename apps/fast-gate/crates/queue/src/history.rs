@@ -480,13 +480,20 @@ fn output_budget(
     target: &str,
     configured: Option<std::num::NonZeroU64>,
 ) -> fast_gate_diag::Result<std::num::NonZeroU64> {
-    read_output_peak(path)?.or(configured).ok_or_else(|| {
-        Diagnostic::error(
-            &code::COMMAND_NOT_RUN,
-            format!("output for {target} needs a measured peak or a project-declared budget"),
-        )
-        .into()
-    })
+    read_output_peak(path)?
+        .and_then(|peak| {
+            // Filesystem allocation and archive lengths can drift between runs.
+            let bytes = peak.get();
+            std::num::NonZeroU64::new(bytes.saturating_add(bytes.div_ceil(4)))
+        })
+        .or(configured)
+        .ok_or_else(|| {
+            Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                format!("output for {target} needs a measured peak or a project-declared budget"),
+            )
+            .into()
+        })
 }
 
 fn remember_output_peak(path: &Path, peak: u64) -> fast_gate_diag::Result<()> {
@@ -536,7 +543,7 @@ mod output_peak_tests {
                 .output_budget("project", "prepare", Some(configured))
                 .unwrap()
                 .get(),
-            64 << 10
+            80 << 10
         );
         assert_eq!(
             store
