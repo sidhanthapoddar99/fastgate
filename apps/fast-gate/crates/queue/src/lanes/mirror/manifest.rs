@@ -1,0 +1,144 @@
+use rustix::io::{Errno, Result};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+/// Bytes supplied by the already-authorized snapshot capture for one allowlisted path.
+pub enum Source<'a> {
+    File { bytes: &'a [u8], executable: bool },
+    Symlink(&'a Path),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum Entry {
+    Directory,
+    File {
+        digest: [u8; 32],
+        size: u64,
+        mode: u32,
+    },
+    Symlink(PathBuf),
+}
+
+impl Entry {
+    pub(super) fn digest(&self) -> [u8; 32] {
+        match self {
+            Self::Directory => hash(b"directory", &[]),
+            Self::File { digest, size, mode } => {
+                hash(b"file", &[&mode.to_be_bytes(), &size.to_be_bytes(), digest])
+            }
+            Self::Symlink(target) => hash(b"symlink", &[target.as_os_str().as_encoded_bytes()]),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct MirrorManifest {
+    pub(super) entries: BTreeMap<PathBuf, Entry>,
+    digest: [u8; 32],
+}
+
+impl MirrorManifest {
+    pub(super) fn empty() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            digest: DigestIndex::default().digest(),
+        }
+    }
+
+    fn from_entries(entries: BTreeMap<PathBuf, Entry>) -> Result<Self> {
+        let mut index = DigestIndex::default();
+        for (path, entry) in &entries {
+            index.put(path, &entry.digest()).map_err(|_| Errno::STALE)?;
+        }
+        Ok(Self {
+            entries,
+            digest: index.digest(),
+        })
+    }
+
+    /// Digest the logical names, kinds, defined modes, link targets and regular content. It is
+    /// independent of the device, inode, generation and incidental filesystem timestamps.
+    pub fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+}
+
+/// An exact allowlist of tracked files and already-declared extras. The capture caller must
+/// resolve provenance and provider semantics before passing bytes here.
+pub struct Snapshot<'a> {
+    manifest: MirrorManifest,
+    pub(super) files: BTreeMap<PathBuf, &'a [u8]>,
+}
+
+impl<'a> Snapshot<'a> {
+    pub fn new(sources: impl IntoIterator<Item = (PathBuf, Source<'a>)>) -> Result<Self> {
+        let mut entries = BTreeMap::new();
+        let mut files = BTreeMap::new();
+        for (path, source) in sources {
+            validate_path(&path)?;
+            for parent in path
+                .ancestors()
+                .skip(1)
+                .filter(|p| !p.as_os_str().is_empty())
+            {
+                match entries
+                    .entry(parent.to_path_buf())
+                    .or_insert(Entry::Directory)
+                {
+                    Entry::Directory => {}
+                    _ => return Err(Errno::INVAL),
+                }
+            }
+            let entry = match source {
+                Source::File { bytes, executable } => {
+                    files.insert(path.clone(), bytes);
+                    Entry::File {
+                        digest: Sha256::digest(bytes).into(),
+                        size: bytes.len() as u64,
+                        mode: if executable { 0o755 } else { 0o644 },
+                    }
+                }
+                Source::Symlink(target) => {
+                    if target.is_absolute() || target.as_os_str().is_empty() {
+                        return Err(Errno::INVAL);
+                    }
+                    Entry::Symlink(target.to_path_buf())
+                }
+            };
+            if entries.insert(path, entry).is_some() {
+                return Err(Errno::INVAL);
+            }
+        }
+        Ok(Self {
+            manifest: MirrorManifest::from_entries(entries)?,
+            files,
+        })
+    }
+
+    pub fn manifest(&self) -> &MirrorManifest {
+        &self.manifest
+    }
+}
+
+pub(super) fn validate_path(path: &Path) -> Result<()> {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        let Component::Normal(name) = component else {
+            return Err(Errno::INVAL);
+        };
+        let bytes = name.as_encoded_bytes();
+        if bytes.contains(&0)
+            || matches!(bytes, b".git" | b".cswap" | b".env")
+            || (bytes.starts_with(b".env.") && bytes != b".env.template")
+        {
+            return Err(Errno::INVAL);
+        }
+        normalized.push(name);
+    }
+    if normalized.as_os_str().is_empty() || normalized.as_os_str() != path.as_os_str() {
+        return Err(Errno::INVAL);
+    }
+    Ok(())
+}
+use super::digest::{DigestIndex, hash};

@@ -114,6 +114,9 @@ pub(super) fn args(
         match wait {
             StartWindow::No => "-".into(),
             StartWindow::Until(cap) => format!("{}:{}", cap.as_secs(), cap.subsec_nanos()).into(),
+            StartWindow::LaneUntil(cap) => {
+                format!("lane@{}:{}", cap.as_secs(), cap.subsec_nanos()).into()
+            }
             StartWindow::Unlimited => "+".into(),
         },
     ]
@@ -183,12 +186,20 @@ fn start_wait(arg: &str) -> Option<StartWindow> {
         "-" => StartWindow::No,
         "+" => StartWindow::Unlimited,
         cap => {
-            let (seconds, nanos) = cap.split_once(':')?;
+            let (lane, time) = cap
+                .strip_prefix("lane@")
+                .map_or((false, cap), |time| (true, time));
+            let (seconds, nanos) = time.split_once(':')?;
             let nanos = nanos.parse().ok()?;
             if nanos >= 1_000_000_000 {
                 return None;
             }
-            StartWindow::Until(Duration::new(seconds.parse().ok()?, nanos))
+            let at = Duration::new(seconds.parse().ok()?, nanos);
+            if lane {
+                StartWindow::LaneUntil(at)
+            } else {
+                StartWindow::Until(at)
+            }
         }
     })
 }
@@ -217,7 +228,12 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     }
-    let Ok(mut ack) = AckFile::claim(&call.ack, call.registration.seq) else {
+    let Ok(deadline) = call.wait.deadline() else {
+        return 3;
+    };
+    let Ok(mut ack) = crate::bounded_io::within(deadline, || {
+        AckFile::claim(&call.ack, call.registration.seq, call.wait.lane_cutoff())
+    }) else {
         return 3;
     };
     let Some(root) = call.ack.parent().and_then(Path::parent) else {
@@ -315,6 +331,7 @@ impl Call {
         temp_root: Option<&Path>,
         ack: &mut AckFile,
     ) -> Result<Option<Attached>, String> {
+        self.wait.check_lane_cutoff().map_err(|d| d.cause)?;
         let deadline = self.wait.deadline().map_err(|d| d.cause)?;
         let prepared =
             crate::bounded_io::within(deadline, || self.prepare(store, asked, temp_root, deadline));
@@ -405,6 +422,7 @@ impl Call {
             return Ok(None);
         }
         // The final authorization byte and the memory/cancel decision share admission.
+        self.wait.check_lane_cutoff().map_err(|d| d.cause)?;
         let proof = pending.authorize().map_err(|e| e.to_string())?;
         a.release().map_err(|e| e.to_string())?;
         Ok(Some(proof))
