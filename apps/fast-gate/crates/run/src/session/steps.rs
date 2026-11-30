@@ -71,7 +71,7 @@ pub(super) fn run_one(
         && let Err(why) = req.config.verify_step_paths(req.root, step)
     {
         report.passed = false;
-        report.why = Some(why.to_string());
+        report.why = Some(format!("prepare step `{name}` exited with status 0. {why}"));
     }
     let passed = report.passed;
     done.reports.push(report);
@@ -154,19 +154,46 @@ fn one(
     {
         launcher.note(&d.to_string());
     }
-    StepReport {
-        name: name.to_owned(),
-        passed: verdict.status == TargetStatus::Passed,
-        wall,
-        log,
-        why: ended.err().map(|d| launcher.redact(&d.cause)).or_else(|| {
+    let passed = verdict.status == TargetStatus::Passed;
+    let detail = ended
+        .as_ref()
+        .err()
+        .map(|d| launcher.redact(&d.cause))
+        .or_else(|| {
             verdict
                 .diagnostics
                 .iter()
                 .find(|d| d.code == &code::AUDIT_INCOMPLETE)
                 .map(|d| launcher.redact(&d.cause))
-        }),
+        });
+    let why = if !passed && matches!(req.staging, Some(super::Staging::Produce { .. })) {
+        prepare_failure(name, ended.as_ref().ok(), detail)
+    } else {
+        detail
+    };
+    StepReport {
+        name: name.to_owned(),
+        passed,
+        wall,
+        log,
+        why,
     }
+}
+
+fn prepare_failure(name: &str, ended: Option<&Ended>, detail: Option<String>) -> Option<String> {
+    let Some(ended) = ended else {
+        return detail;
+    };
+    let status = match (ended.exit, ended.signal) {
+        (Some(code), _) => format!("exited with status {code}"),
+        (_, Some(signal)) => format!("was killed by signal {} ({signal})", signal as i32),
+        _ => "ended without a verified exit status".into(),
+    };
+    let summary = format!("prepare step `{name}` {status}");
+    Some(match detail {
+        Some(detail) => format!("{summary}. {detail}"),
+        None => summary,
+    })
 }
 
 /// The evidence of a step that ran: its one whole case.

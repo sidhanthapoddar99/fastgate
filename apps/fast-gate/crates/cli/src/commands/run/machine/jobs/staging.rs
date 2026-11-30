@@ -9,6 +9,7 @@ use crate::frame::emit::{JOB_REPORT_LIMIT, JobPacket};
 use crate::frame::worker::StagingJob;
 use fast_gate_config::PrepareOutput;
 use fast_gate_config::{Config, JobId, RunKind};
+use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::history::MeasuredRun;
 use fast_gate_queue::jobs::lifecycle::Verdict;
 use fast_gate_queue::jobs::output::{
@@ -364,21 +365,35 @@ impl WriterPlan {
 
     fn steps(&self, leaf: &Leaf) -> Result<(Vec<Value>, SystemTime), Failure> {
         let finish = leaf.retired.finished();
-        let cause = if self.mode == PrepareMode::Run {
-            "a write outside the declared paths may have been denied; run fast-gate audit to name it"
-        } else {
-            "the prepare write audit failed"
+        let worker = match &finish.ended {
+            Ended::Exited(status) => format!("the prepare worker ended with {status}"),
+            Ended::Retired(reason) => {
+                return Err(fault(format!(
+                    "the queue stopped the prepare producer. {reason}"
+                )));
+            }
+            Ended::NotRun(reason) => {
+                return Err(fault(format!("the prepare worker did not run. {reason}")));
+            }
+            Ended::Cancelled(Some(status)) => {
+                return Err(fault(format!(
+                    "the prepare worker was cancelled and ended with {status}"
+                )));
+            }
+            Ended::Cancelled(None) => {
+                return Err(fault("the prepare worker was cancelled before starting"));
+            }
         };
+        if finish.left != 0 {
+            return Err(fault(format!(
+                "{worker}. The producer did not retire cleanly. {} processes were left.",
+                finish.left
+            )));
+        }
         let expected_command = match self.mode {
             PrepareMode::Run => "run",
             PrepareMode::Audit => "audit",
         };
-        if !matches!(finish.ended, Ended::Exited(_)) || finish.left != 0 {
-            return Err(fault(format!(
-                "{cause}: the producer did not retire cleanly ({:?}, {} processes left)",
-                finish.ended, finish.left
-            )));
-        }
         let mut file = leaf.report.try_clone().map_err(output_fault)?;
         file.rewind().map_err(output_fault)?;
         let mut bytes = Vec::new();
@@ -389,36 +404,48 @@ impl WriterPlan {
             return Err(fault("the prepare report exceeded its memory limit"));
         }
         let packet: JobPacket = serde_json::from_slice(&bytes)
-            .map_err(|_| fault(format!("{cause}: the worker did not return its report")))?;
+            .map_err(|_| fault(format!("{worker}. The worker did not return its report.")))?;
         let doc = packet.document;
         if doc["command"] != expected_command {
             return Err(fault(format!(
-                "{cause}: the worker reported a different command"
+                "{worker}. The worker reported a different command."
             )));
         }
-        let refused = |detail: Option<&str>| {
-            fault(detail.map_or_else(|| cause.to_owned(), |detail| format!("{cause}: {detail}")))
-        };
         if doc["run_id"] != leaf.run.as_str() {
             // Worker refusal before the step report, including a nonempty assigned root.
             let detail = (doc["exit_code"] == 3)
                 .then(|| doc["diagnostics"][0]["cause"].as_str())
                 .flatten();
-            return Err(refused(detail));
+            return Err(fault(detail.map_or_else(
+                || worker.clone(),
+                |detail| format!("{worker}. {detail}"),
+            )));
         }
         let steps = doc["steps"]
             .as_array()
             .cloned()
-            .ok_or_else(|| fault(cause))?;
+            .ok_or_else(|| fault(format!("{worker}. The prepare step report is missing.")))?;
         if !matches!(finish.ended, Ended::Exited(status) if status.success())
             || doc["ok"] != true
             || doc["exit_code"] != 0
             || !doc["targets"].as_array().is_some_and(Vec::is_empty)
         {
-            let detail = doc["prepare_failure"].as_str();
-            return Err(refused(
-                detail.or_else(|| steps.first().and_then(|row| row["log"].as_str())),
-            ));
+            let reason = doc["prepare_failure"].as_str().unwrap_or(&worker);
+            let mut diagnostic = Diagnostic::error(&code::COMMAND_NOT_RUN, reason);
+            if self.mode == PrepareMode::Run {
+                diagnostic = diagnostic.note(format!(
+                    "A denied write is one possible cause. Run `fast-gate audit {} --prepare` to name the path.",
+                    leaf.target
+                ));
+            }
+            if let Some(log) = steps
+                .iter()
+                .find(|row| row["passed"] == false)
+                .and_then(|row| row["log"].as_str())
+            {
+                diagnostic = diagnostic.note(format!("See the step log at {log}"));
+            }
+            return Err(diagnostic.into());
         }
         if steps.len() != self.steps.len()
             || steps

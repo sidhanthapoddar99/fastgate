@@ -758,6 +758,7 @@ command = ["sh", "-ec", '''
 mkdir -p "$FASTGATE_RUN_DIR/studio"
 printf locked > permitted.lock
 printf verified > "$FASTGATE_RUN_DIR/studio/marker"
+if test -e signal-prepare; then kill -TERM "$$"; fi
 if [ "$FIXTURE_OUTSIDE_WRITE" = yes ]; then
     (printf blocked > outside) || true
     /usr/bin/chmod 600 outside
@@ -803,12 +804,17 @@ command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
     let (denied, code) = stage_command(&sample, disk.path(), &["run", "bundle"], true);
     assert_eq!(code, 3, "{denied}");
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "old");
-    assert!(
-        denied["diagnostics"]
-            .to_string()
-            .contains("run fast-gate audit to name it"),
-        "{denied}"
+    assert_prepare_failure(&denied, "prepare step `prepare` exited with status 9");
+
+    let marker = checkout.join("signal-prepare");
+    std::fs::write(&marker, []).unwrap();
+    let (signaled, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
+    assert_eq!(code, 3, "{signaled}");
+    assert_prepare_failure(
+        &signaled,
+        "prepare step `prepare` was killed by signal 15 (SIGTERM)",
     );
+    std::fs::remove_file(marker).unwrap();
     std::fs::write(&file, config.replace("printf verified", "printf different")).unwrap();
     let (changed, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
     assert_eq!(code, 0, "{changed}");
@@ -816,6 +822,18 @@ command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
         changed["diagnostics"].to_string().contains("--prepare"),
         "{changed}"
     );
+}
+
+fn assert_prepare_failure(doc: &serde_json::Value, cause: &str) {
+    let diagnostic = &doc["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "FG8011", "{doc}");
+    assert_eq!(diagnostic["cause"], cause, "{doc}");
+    let notes = diagnostic["notes"].to_string();
+    assert!(
+        notes.contains("A denied write is one possible cause"),
+        "{doc}"
+    );
+    assert!(notes.contains("fast-gate audit bundle --prepare"), "{doc}");
 }
 
 #[test]
@@ -1005,7 +1023,13 @@ command = ["touch", "read"]
         let diagnostics = doc["diagnostics"].to_string();
         assert!(
             diagnostics.contains("studio/generated") && diagnostics.contains(reason),
-            "{doc}"
+            "{marker}: {doc}\n{}",
+            doc["run_dir"]
+                .as_str()
+                .map(Path::new)
+                .filter(|dir| dir.starts_with(sample.home.path()))
+                .and_then(|dir| std::fs::read_to_string(dir.join("step.prepare.log")).ok())
+                .unwrap_or_default()
         );
         assert!(!root.join("read").exists(), "{doc}");
     }
