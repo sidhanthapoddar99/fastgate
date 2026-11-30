@@ -216,6 +216,10 @@ impl LanePins {
         Ok(())
     }
 
+    pub(super) fn is_retiring(&self, generation: &Generation) -> bool {
+        self.generation == *generation && matches!(self.state, State::Retiring)
+    }
+
     fn check_generation(&self, generation: &Generation) -> Result<(), PinError> {
         if self.generation == *generation {
             Ok(())

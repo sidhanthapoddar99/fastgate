@@ -1,5 +1,5 @@
 use rustix::fd::{AsFd, OwnedFd};
-use rustix::fs::{self, AtFlags, Mode, OFlags, ResolveFlags, StatxFlags};
+use rustix::fs::{self, AtFlags, Mode, OFlags, RenameFlags, ResolveFlags, StatxFlags};
 use rustix::io::{Errno, Result};
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path};
@@ -84,6 +84,26 @@ impl OwnedRoot {
             return Err(Errno::STALE);
         }
         Ok(())
+    }
+
+    /// Move the retired tree out of its published name without overwriting a foreign entry.
+    /// The parent must remain under the broker's exclusive mutation control.
+    pub fn quarantine(&mut self, name: &OsStr) -> Result<()> {
+        self.verify_name()?;
+        fs::renameat_with(
+            &self.parent,
+            &self.name,
+            &self.parent,
+            name,
+            RenameFlags::NOREPLACE,
+        )?;
+        self.name = name.to_owned();
+        self.verify_name()
+    }
+
+    pub fn remove_empty(&self) -> Result<()> {
+        self.verify_name()?;
+        fs::unlinkat(&self.parent, &self.name, AtFlags::REMOVEDIR)
     }
 }
 
