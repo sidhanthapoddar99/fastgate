@@ -5,6 +5,7 @@ mod suite;
 #[cfg(test)]
 mod tests;
 
+use super::{AUTOMATIC_DOCTEST_PREFIX, DocPolicy};
 use crate::case::{CaseId, CaseResult, rust_binary_id};
 use fast_gate_config::project::RunIgnored;
 use protocol::{Event, package, text};
@@ -76,6 +77,7 @@ pub(super) enum Line {
 
 pub(super) struct Trace {
     mode: Mode,
+    doc_policy: DocPolicy,
     phase: Phase,
     binaries: BTreeMap<String, String>,
     marked: BTreeSet<Program>,
@@ -85,9 +87,10 @@ pub(super) struct Trace {
 }
 
 impl Trace {
-    pub fn new(mode: Mode) -> Self {
+    pub fn new(mode: Mode, doc_policy: DocPolicy) -> Self {
         Self {
             mode,
+            doc_policy,
             phase: Phase::AwaitingVersion,
             binaries: BTreeMap::new(),
             marked: BTreeSet::new(),
@@ -317,7 +320,10 @@ impl Trace {
     fn case_id(&self, program: &Program, name: &str) -> CaseId {
         let group = match program {
             Program::Binary(path) => self.binaries[path].clone(),
-            Program::Doc(package) | Program::DisabledDoc(package) => format!("{package}::doctest"),
+            Program::Doc(package) | Program::DisabledDoc(package) => match self.doc_policy {
+                DocPolicy::Cargo => format!("{package}::doctest"),
+                DocPolicy::Automatic => format!("{AUTOMATIC_DOCTEST_PREFIX}{package}"),
+            },
         };
         CaseId(format!("{group} {name}"))
     }

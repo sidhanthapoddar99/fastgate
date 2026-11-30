@@ -17,7 +17,8 @@ pub(super) fn enabled(settings: &Nextest, filter: Option<&Filter>) -> bool {
 }
 
 pub(crate) fn is_doc(id: &crate::CaseId) -> bool {
-    id.group().is_some_and(|group| group.ends_with("::doctest"))
+    id.group()
+        .is_some_and(|group| group.starts_with(crate::cargo_test::AUTOMATIC_DOCTEST_PREFIX))
 }
 
 pub(super) fn run(

@@ -360,7 +360,7 @@ fn nextest_runs_and_judges_doc_cases_including_compile_fail() {
     assert_eq!(exit, 1, "{doc}");
     assert_eq!(doc["cases"]["passed"], 4, "{doc}");
     let case = doc["failures"][0]["case"].as_str().expect("doc ID");
-    assert!(case.starts_with("cargo-fixture::doctest "), "{doc}");
+    assert!(case.starts_with("rustdoc/cargo-fixture "), "{doc}");
     let (doc, exit) = run(&sample, &["--filter", "src/lib.rs"], &[]);
     assert_eq!(exit, 1, "the name filter also keeps the failure: {doc}");
     assert_eq!(doc["cases"]["selected"], 2, "{doc}");
@@ -395,6 +395,28 @@ fi
         "both case failures remain visible: {doc}"
     );
     assert!(doc.to_string().contains("nextest exited Some(0)"), "{doc}");
+}
+
+#[test]
+fn nextest_exactly_reruns_a_native_case_in_a_binary_named_doctest() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::write(root.join("fast-gate.toml"), NEXTEST).unwrap();
+    fs::write(
+        root.join("tests/doctest.rs"),
+        "#[test] fn native_failure() { panic!(\"native doctest binary\"); }\n",
+    )
+    .unwrap();
+    let (doc, exit) = run(&sample, &["--no-fail-fast"], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 5, "the doctests also ran: {doc}");
+    let case = doc["failures"][0]["case"].as_str().unwrap();
+    assert_eq!(case, "cargo-fixture::doctest native_failure");
+
+    let (rerun, exit) = run(&sample, &["--case", case], &[]);
+    assert_eq!(exit, 1, "{rerun}");
+    assert_eq!(rerun["cases"]["selected"], 1, "{rerun}");
+    assert_eq!(rerun["failures"][0]["case"], case, "{rerun}");
 }
 
 #[test]
@@ -436,7 +458,7 @@ fn nextest_does_not_execute_doc_cases_after_a_native_fail_fast_stop() {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|id| id.as_str().unwrap().contains("::doctest "))
+            .filter(|id| id.as_str().unwrap().starts_with("rustdoc/cargo-fixture "))
             .count(),
         2,
         "{doc}"

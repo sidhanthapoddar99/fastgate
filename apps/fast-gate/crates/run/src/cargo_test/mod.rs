@@ -17,6 +17,9 @@ use fast_gate_config::{CargoTest, CargoTestScope, Nextest, RunKind};
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use trace::{Line, Mode, Programs, Trace};
 
+/// Cargo package names cannot contain a slash, so no nextest binary ID has this prefix.
+pub(crate) const AUTOMATIC_DOCTEST_PREFIX: &str = "rustdoc/";
+
 pub struct CargoTestRunner<'a> {
     settings: &'a CargoTest,
     docs: DocPolicy,
@@ -179,7 +182,7 @@ impl CargoTestRunner<'_> {
             programs,
             self.docs,
         )?;
-        let mut trace = Trace::new(mode);
+        let mut trace = Trace::new(mode, self.docs);
         let mut no_library = false;
         let ended = ctx.launcher.run_observed(
             &argv,
