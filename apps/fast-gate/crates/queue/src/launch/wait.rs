@@ -27,7 +27,7 @@ impl Startup {
     fn observe(self, start: Option<&Start>, memory: Option<Instant>, now: Instant) -> Self {
         match (self, start) {
             (Self::Executed, _) | (_, Some(Start::Started(..))) => Self::Executed,
-            (Self::Opening(_) | Self::Memory(_), Some(Start::WaitingForMemory)) => {
+            (_, Some(Start::WaitingForMemory)) => {
                 Self::Memory(memory.and_then(|at| at.checked_add(HANDOFF_TIMEOUT)))
             }
             (Self::Opening(_) | Self::Memory(_), Some(_)) => {
@@ -347,7 +347,9 @@ mod tests {
                 .unwrap()
                 .contains("authorization")
         );
-        let started = authorizing.observe(Some(&Start::Started(7, 9)), Some(memory), memory);
+        let again = authorizing.observe(Some(&Start::WaitingForMemory), Some(memory), now);
+        assert!(again.overdue(now + START_TIMEOUT).is_none());
+        let started = again.observe(Some(&Start::Started(7, 9)), Some(memory), memory);
         assert!(started.overdue(memory + START_TIMEOUT).is_none());
     }
 
