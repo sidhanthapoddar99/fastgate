@@ -630,9 +630,13 @@ fn memory_outcome(ended: Ended, kills: u64) -> Ended {
     if kills == 0 || matches!(ended, Ended::Retired(_)) {
         return ended;
     }
-    Ended::Retired(format!(
-        "run memory limit exceeded: the kernel recorded {kills} OOM kill(s)"
-    ))
+    Ended::Retired(kernel_oom(kills))
+}
+
+fn kernel_oom(kills: u64) -> String {
+    format!(
+        "the kernel recorded {kills} OOM kill(s) in the run; the run limit, an enclosing cap, or host memory may have caused it"
+    )
 }
 
 /// The run's peak from its samples: only ever the sampled use less the cache the kernel can drop,
