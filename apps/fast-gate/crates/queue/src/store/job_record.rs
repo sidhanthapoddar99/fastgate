@@ -10,6 +10,8 @@ use fast_gate_home::atomic;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+type JobUpdate = (PathBuf, Vec<u8>);
+
 impl JobLedger {
     pub fn register_job(
         &self,
@@ -70,6 +72,12 @@ impl JobLedger {
     }
 
     pub(super) fn move_record(&self, _: &Admission, mut job: Job, event: Move<'_>) -> Result<Job> {
+        let (path, bytes) = self.plan_move(&mut job, event)?;
+        durable(&path, atomic::write(&path, &bytes)?)?;
+        Ok(job)
+    }
+
+    fn plan_move(&self, job: &mut Job, event: Move<'_>) -> Result<JobUpdate> {
         let id = job.id().clone();
         if !job.advance(event, boot_ms()) {
             return Err(refused(
@@ -78,9 +86,8 @@ impl JobLedger {
             ));
         }
         let path = self.job_path(&id);
-        let bytes = encode(&path, &job)?;
-        durable(&path, atomic::write(&path, &bytes)?)?;
-        Ok(job)
+        let bytes = encode(&path, job)?;
+        Ok((path, bytes))
     }
 
     /// Read the phase under admission to check the caller's exact invocation.
@@ -233,36 +240,36 @@ impl Store {
             .ok_or_else(|| refused(&registration.run, "its job deadline expired or is missing"))
     }
 
-    pub(crate) fn check_lane_registration(&self, registration: &Registration) -> Result<()> {
-        if self.granted_job(registration)?.is_some() {
-            return Err(refused(
-                &registration.run,
-                "the prepared job handoff is missing",
-            ));
-        }
-        Ok(())
-    }
-
     /// Pair the exact grant and prepared input with a unique, starter-owned launch receipt.
     pub(crate) fn reserve_job_launch(
         &self,
-        a: &Admission,
+        _: &Admission,
         registration: &Registration,
         input: Option<&str>,
         receipt: &str,
     ) -> Result<()> {
+        if let Some((path, bytes)) = self.job_launch_update(registration, input, receipt)? {
+            durable(&path, atomic::write(&path, &bytes)?)?;
+        }
+        Ok(())
+    }
+
+    /// Plan the reservation while the caller owns admission. The protected lane performs the
+    /// read on its bounded worker and commits these bytes with the launch and monitor records.
+    pub(crate) fn job_launch_update(
+        &self,
+        registration: &Registration,
+        input: Option<&str>,
+        receipt: &str,
+    ) -> Result<Option<JobUpdate>> {
         match (self.granted_job(registration)?, input) {
-            (Some((ledger, job)), Some(input)) => {
-                ledger.require_open(a, job.invocation())?;
-                ledger.advance_job(
-                    a,
-                    job.id(),
-                    job.invocation(),
-                    Move::Reserve(registration, input, receipt),
-                )?;
-                Ok(())
+            (Some((ledger, mut job)), Some(input)) => {
+                ledger.open_invocation(job.invocation())?;
+                ledger
+                    .plan_move(&mut job, Move::Reserve(registration, input, receipt))
+                    .map(Some)
             }
-            (None, None) => Ok(()),
+            (None, None) => Ok(None),
             _ => Err(refused(
                 &registration.run,
                 "the prepared job handoff is missing",
@@ -273,27 +280,36 @@ impl Store {
     /// Arm the private gate once. A new sample can retry the same gate while RAM is short.
     pub(crate) fn arm_job_gate(
         &self,
-        a: &Admission,
+        _: &Admission,
         registration: &Registration,
         receipt: &str,
     ) -> Result<()> {
-        let Some((ledger, job)) = self.granted_job(registration)? else {
-            return Ok(());
+        if let Some((path, bytes)) = self.job_gate_update(registration, receipt)? {
+            durable(&path, atomic::write(&path, &bytes)?)?;
+        }
+        Ok(())
+    }
+
+    /// A new memory sample may retry the already consumed private gate of this exact job.
+    pub(crate) fn job_gate_update(
+        &self,
+        registration: &Registration,
+        receipt: &str,
+    ) -> Result<Option<JobUpdate>> {
+        let Some((ledger, mut job)) = self.granted_job(registration)? else {
+            return Ok(None);
         };
-        ledger.require_open(a, job.invocation())?;
+        ledger.open_invocation(job.invocation())?;
         if !job.live() {
             return Err(refused(job.id(), "its job deadline expired"));
         }
-        if !matches!(job.phase(), Phase::Admitted { handoff: Handoff::Consumed(bound), .. } if bound == receipt)
+        if matches!(job.phase(), Phase::Admitted { handoff: Handoff::Consumed(bound), .. } if bound == receipt)
         {
-            ledger.advance_job(
-                a,
-                job.id(),
-                job.invocation(),
-                Move::Authorize(registration, receipt),
-            )?;
+            return Ok(None);
         }
-        Ok(())
+        ledger
+            .plan_move(&mut job, Move::Authorize(registration, receipt))
+            .map(Some)
     }
 
     /// The launcher alone can report the exec receipt for its own exact handoff.

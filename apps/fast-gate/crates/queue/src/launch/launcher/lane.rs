@@ -131,7 +131,7 @@ impl Call {
                 let Some(record) = this.start_registration(&snapshot, &asked)? else {
                     return Ok(None);
                 };
-                snapshot.check_lane_registration(&this.registration)?;
+                let job = snapshot.job_gate_update(&this.registration, ack_name(&this.ack))?;
                 if let Some(watch) = &this.watch {
                     snapshot.resources_allow_start(&this.registration, watch, &sample)?;
                 }
@@ -143,18 +143,28 @@ impl Call {
                 } else {
                     None
                 };
-                Ok(Some(attachment))
+                Ok(Some([attachment, job]))
             },
         )?;
-        let Some(attachment) = attempt else {
+        let Some(updates) = attempt else {
             return Ok(None);
         };
         notes.publish(StartNote::Authorizing)?;
-        let a = if let Some(update) = attachment {
+        let confirm = updates[0].is_some();
+        let a = if updates.iter().any(Option::is_some) {
             let (snapshot, ack) = (store.clone(), self.ack.clone());
-            lane_start::write_updates(store.root(), cutoff, [update], a, move |a| {
-                snapshot.confirm_monitor(a, ack_name(&ack))
-            })?
+            lane_start::write_updates(
+                store.root(),
+                cutoff,
+                updates.into_iter().flatten(),
+                a,
+                move |a| {
+                    if confirm {
+                        snapshot.confirm_monitor(a, ack_name(&ack))?;
+                    }
+                    Ok(())
+                },
+            )?
         } else {
             a
         };

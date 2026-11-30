@@ -191,7 +191,14 @@ impl LanePins {
         argv: &[std::ffi::OsString],
         setup: impl FnOnce(&mut std::process::Command),
     ) -> fast_gate_diag::Result<crate::Launch> {
-        self.launch_pinned_with_wait(generation, lease, argv, crate::launch::StartWait::No, setup)
+        self.launch_pinned_with_wait(
+            generation,
+            lease,
+            argv,
+            crate::launch::StartWait::No,
+            setup,
+            None,
+        )
     }
 
     pub(super) fn launch_pinned_with_wait(
@@ -201,6 +208,7 @@ impl LanePins {
         argv: &[std::ffi::OsString],
         wait: crate::launch::StartWait,
         setup: impl FnOnce(&mut std::process::Command),
+        job_input: Option<&str>,
     ) -> fast_gate_diag::Result<crate::Launch> {
         let registration = lease.record().ticket.registration();
         if self.journal.is_none()
@@ -217,16 +225,22 @@ impl LanePins {
             .journal
             .clone()
             .expect("a pinned launch requires a journal");
-        lease.launch_lane(argv, wait, setup, &mut |slice, owned, cutoff| {
-            super::journal::enroll_scope(
-                journal.clone(),
-                generation.clone(),
-                registration.clone(),
-                slice,
-                owned,
-                cutoff,
-            )
-        })
+        lease.launch_lane(
+            argv,
+            wait,
+            setup,
+            &mut |slice, owned, cutoff| {
+                super::journal::enroll_scope(
+                    journal.clone(),
+                    generation.clone(),
+                    registration.clone(),
+                    slice,
+                    owned,
+                    cutoff,
+                )
+            },
+            job_input,
+        )
     }
 
     pub(super) fn claim_object(&self, key: String, intent: Object) -> std::io::Result<()> {

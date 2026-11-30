@@ -42,6 +42,7 @@ pub(super) struct Update<'a> {
     pub ack: &'a str,
     pub slice: &'a Slice,
     pub cutoff: MonotonicDeadline,
+    pub job_input: Option<&'a str>,
 }
 
 pub(super) enum Phase {
@@ -58,6 +59,7 @@ impl Update<'_> {
             slice,
             ack,
             cutoff,
+            job_input,
         } = self;
         let a = store.lock_for_lane(cutoff)?;
         let (snapshot, reg, slice, ack) = (
@@ -66,6 +68,7 @@ impl Update<'_> {
             slice.clone(),
             ack.to_owned(),
         );
+        let job_input = job_input.map(str::to_owned);
         #[cfg(test)]
         let stall = bounded_io::stalls::take(match phase {
             Phase::Mark => bounded_io::stalls::Point::AdmissionCheck,
@@ -75,7 +78,7 @@ impl Update<'_> {
         let updates = read(store.root(), "checked under admission", cutoff, move || {
             #[cfg(test)]
             bounded_io::stalls::hold(stall);
-            build_updates(&snapshot, &reg, &slice, &ack, phase)
+            build_updates(&snapshot, &reg, &slice, &ack, phase, job_input.as_deref())
         })?;
         let Some(updates) = updates else {
             return Ok(false);
@@ -93,21 +96,25 @@ impl Update<'_> {
     }
 }
 
+type Updates = [Option<RecordBytes>; 3];
+
 fn build_updates(
     store: &Store,
     registration: &Registration,
     slice: &Slice,
     ack: &str,
     phase: Phase,
-) -> Result<Option<[Option<RecordBytes>; 2]>> {
+    job_input: Option<&str>,
+) -> Result<Option<Updates>> {
     let mut record = store.registered_launch(registration)?;
     if store.cancelled(registration)? {
         return Ok(None);
     }
     let registered = record.stage == Stage::Launching && record.ack.as_deref() == Some(ack);
+    let mut job = None;
     let (update, ownership) = match phase {
         Phase::Mark if record.stage == Stage::Admitted => {
-            store.check_lane_registration(registration)?;
+            job = store.job_launch_update(registration, job_input, ack)?;
             record.stage = Stage::Launching;
             record.ack = Some(ack.to_owned());
             (true, SliceOwnership::claim(ack))
@@ -126,7 +133,7 @@ fn build_updates(
         .then(|| store.launch_update(&registration.run, &record))
         .transpose()?;
     let monitor = store.monitor_update(registration, ack, slice, ownership)?;
-    Ok(Some([launch, Some(monitor)]))
+    Ok(Some([job, launch, Some(monitor)]))
 }
 
 pub(super) use crate::store::HeldAdmission;
