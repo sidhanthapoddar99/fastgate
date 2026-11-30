@@ -1,6 +1,6 @@
 //! Graph eligibility against real queue admission and supervised job retirement.
 
-mod common;
+use crate::common;
 
 use fast_gate_config::{Find, JobId, LoadOptions, amount::Amount};
 use fast_gate_queue::jobs::lifecycle::{AdmittedJob, Verdict};
