@@ -252,6 +252,14 @@ impl Store {
         &self.root
     }
 
+    /// The address of machine-wide state that does not change with the job protocol.
+    pub(crate) fn shared_root(&self) -> &Path {
+        match &self.kind {
+            StoreKind::Legacy => self.root(),
+            StoreKind::Jobs(ledger) => ledger.shared_root(),
+        }
+    }
+
     pub(crate) fn dir(&self, name: &str) -> PathBuf {
         if KEPT.contains(&name) {
             self.kept.join(name)

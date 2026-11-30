@@ -30,6 +30,10 @@ impl JobLedger {
         &self.root
     }
 
+    pub(super) fn shared_root(&self) -> &Path {
+        self.legacy.root()
+    }
+
     pub fn admission(&self) -> Result<Admission> {
         let a = self.legacy.admission()?;
         self.verify_active()?;

@@ -400,7 +400,7 @@ impl Store {
     }
 
     fn observe_pressure_from(&self, file: &std::path::Path, observed: Option<f64>) -> Result<()> {
-        let marker = self.root.join(PSI_SEEN);
+        let marker = self.shared_root().join(PSI_SEEN);
         let boot = super::boot_id()?.as_bytes();
         let current = match read_small(&marker)? {
             Some(stamp) if stamp == boot => PressureAvailability::Required,

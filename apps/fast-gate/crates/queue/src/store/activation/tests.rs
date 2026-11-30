@@ -376,3 +376,33 @@ fn activation_and_the_actual_old_planner_contend_on_one_admission_lock() {
         .release()
         .expect("unlock");
 }
+
+#[test]
+fn activation_keeps_project_holds_and_the_boots_required_pressure_reading() {
+    for cut in [Cut::Prepared, Cut::Launch, Cut::Lease, Cut::Active] {
+        let dir = tempfile::tempdir().unwrap();
+        let v1 = Store::at(dir.path()).unwrap();
+        let hold = crate::store::Mark::Project("fixture".into());
+        let legacy = legacy_queue(&v1);
+        legacy.hold(&hold).unwrap();
+        v1.observe_pressure(Some(0.0)).unwrap();
+        interrupted(&v1, cut);
+
+        let store = v1.activate_jobs().unwrap().store().unwrap();
+        let current = legacy_queue(&store);
+        let req = request(RunId::new("held").unwrap(), dir.path());
+        let refused = current
+            .admit(req.clone(), Wait::No, &mut |_| {})
+            .unwrap_err();
+        assert_eq!(refused.code.id, code::WOULD_WAIT.id, "{refused}");
+        assert!(store.holds().unwrap().projects.contains("fixture"));
+        assert!(current.release(&hold).unwrap());
+        assert!(!v1.holds().unwrap().projects.contains("fixture"));
+        let lease = current.admit(req, Wait::No, &mut |_| {}).unwrap();
+        lease.release().unwrap();
+
+        let missing = store.observe_pressure(None).unwrap_err();
+        assert!(missing.cause.contains("disappeared"), "{missing}");
+        store.observe_pressure(Some(0.0)).unwrap();
+    }
+}
