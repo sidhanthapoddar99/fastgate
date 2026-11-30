@@ -15,7 +15,6 @@
 
 mod ack;
 mod handoff;
-pub(crate) use handoff::spawn as spawn_bounded;
 mod launcher;
 mod supervise;
 pub(crate) mod temp;

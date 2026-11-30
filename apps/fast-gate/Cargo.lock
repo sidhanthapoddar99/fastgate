@@ -410,6 +410,7 @@ dependencies = [
  "fast-gate-config",
  "fast-gate-diag",
  "fast-gate-home",
+ "fast-gate-process",
  "rustix",
  "serde",
  "serde_json",

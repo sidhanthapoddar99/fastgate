@@ -8,8 +8,9 @@
 //! retired, and kills it. Stopping the run's slice stops every slice below it.
 
 use super::manager;
+use crate::client::{self, Capture};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -138,37 +139,39 @@ impl RunSlice {
 /// Starts the transient slice `name` with swap off, in one D-Bus call, which leaves no drop-in
 /// file behind and goes away when the slice stops.
 fn start_transient(name: &str) -> Result<(), StartFailure> {
-    let child = Command::new("busctl")
-        .args([
-            "--user",
-            "--timeout=10s",
-            "call",
-            "org.freedesktop.systemd1",
-            "/org/freedesktop/systemd1",
-            "org.freedesktop.systemd1.Manager",
-            "StartTransientUnit",
-            "ssa(sv)a(sa(sv))",
-            name,
-            "fail",
-            "1",
-            "MemorySwapMax",
-            "t",
-            "0",
-            "0",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| StartFailure::Unsubmitted(format!("`busctl` could not be started: {e}")))?;
-    let out = child.wait_with_output().map_err(|e| {
-        StartFailure::Uncertain(format!("could not read the slice start result: {e}"))
+    let mut cmd = Command::new("busctl");
+    cmd.args([
+        "--user",
+        "--timeout=10s",
+        "call",
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "StartTransientUnit",
+        "ssa(sv)a(sa(sv))",
+        name,
+        "fail",
+        "1",
+        "MemorySwapMax",
+        "t",
+        "0",
+        "0",
+    ]);
+    start_with(&mut cmd, name, Duration::from_secs(10))
+}
+
+fn start_with(cmd: &mut Command, name: &str, limit: Duration) -> Result<(), StartFailure> {
+    let (status, stderr) = client::run(cmd, Capture::Stderr, limit).map_err(|why| {
+        StartFailure::Uncertain(format!(
+            "could not read the slice {name} start result: {why}"
+        ))
     })?;
-    if out.status.success() {
+    if status.success() {
         Ok(())
     } else {
         Err(StartFailure::Uncertain(format!(
             "`busctl --user` could not start slice {name}: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+            String::from_utf8_lossy(&stderr).trim()
         )))
     }
 }
@@ -390,30 +393,13 @@ fn systemctl(args: &[&str], name: &str) -> Result<(), String> {
             format!("unix:path={}", bus.display()),
         );
     }
-    let mut child = cmd
-        .arg("--user")
-        .args(args)
-        .arg(name)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+    cmd.arg("--user").args(args).arg(name);
+    let (exit, _) = client::run(&mut cmd, Capture::None, Duration::from_secs(5))
         .map_err(|e| format!("systemctl for {name}: {e}"))?;
-    let mut status = Ok(None);
-    wait(Duration::from_secs(5), || {
-        status = child.try_wait();
-        !matches!(status, Ok(None))
-    });
-    match status {
-        Ok(Some(exit)) if exit.success() => Ok(()),
-        Ok(Some(exit)) => Err(format!("systemctl for {name} {exit}")),
-        Err(e) => Err(format!("systemctl for {name}: {e}")),
-        Ok(None) => {
-            let _ = child.kill();
-            wait(Duration::from_secs(1), || {
-                !matches!(child.try_wait(), Ok(None))
-            });
-            Err(format!("systemctl for {name} timed out"))
-        }
+    if exit.success() {
+        Ok(())
+    } else {
+        Err(format!("systemctl for {name} {exit}"))
     }
 }
 

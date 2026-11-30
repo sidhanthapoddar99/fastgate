@@ -39,6 +39,14 @@ impl HeldUnit {
     /// Pin an owned cgroup while the command is still gated. Scope group-kill policy is checked
     /// here, once, from the bit set by systemd's OOMPolicy property.
     pub fn hold(dir: &Path) -> Result<Self, String> {
+        Self::hold_until(dir, None)
+    }
+
+    pub fn hold_until(dir: &Path, deadline: Option<std::time::Instant>) -> Result<Self, String> {
+        crate::bounded_io::within(deadline, || Self::pin(dir))
+    }
+
+    fn pin(dir: &Path) -> Result<Self, String> {
         let unit = dir
             .file_name()
             .and_then(|u| u.to_str())

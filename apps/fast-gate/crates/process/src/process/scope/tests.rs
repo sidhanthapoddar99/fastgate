@@ -1,4 +1,5 @@
 use super::*;
+use std::process::Stdio;
 
 fn run_slice(id: &str) -> RunSlice {
     let name = format!("fastgate_{}.slice", clean(id));
@@ -225,4 +226,16 @@ fn a_missing_manager_leaves_no_pending_slice_record() {
         !record.exists(),
         "an unsubmitted start left an ownership record"
     );
+}
+
+#[test]
+fn a_slice_client_with_open_stderr_releases_startup_at_the_deadline() {
+    let mut client = Command::new("sh");
+    client.args(["-c", "sleep 1 >&2 & exit 0"]);
+    let error = start_with(&mut client, "fixture.slice", Duration::from_millis(100))
+        .expect_err("the helper's open stderr cannot keep the startup lock");
+    let StartFailure::Uncertain(why) = error else {
+        panic!("a submitted client may have created its slice");
+    };
+    assert!(why.contains("deadline elapsed"), "{why}");
 }

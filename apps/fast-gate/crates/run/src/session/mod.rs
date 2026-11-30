@@ -285,7 +285,11 @@ fn guarded(
                     }
                 })
             })?;
-            let evidence = match share.hold_unit().map(|hold| hold(&slice.dir)).transpose() {
+            let evidence = match share
+                .hold_unit()
+                .map(|hold| hold(&slice.dir, None))
+                .transpose()
+            {
                 Ok(evidence) => evidence,
                 Err(why) => {
                     if slice.stop().is_ok() {

@@ -75,8 +75,8 @@ impl Share for ShareOf {
 
     fn hold_unit(&self) -> Option<fast_gate_run::machine::HoldUnit> {
         self.slice.as_ref()?;
-        Some(|dir| {
-            let unit = fast_gate_queue::scope::HeldUnit::hold(dir)?;
+        Some(|dir, deadline| {
+            let unit = fast_gate_queue::scope::HeldUnit::hold_until(dir, deadline)?;
             let name = dir.display().to_string();
             Ok(Box::new(move || {
                 if unit.killed()? {
@@ -209,12 +209,13 @@ fn supervised(
         .first()
         .and_then(|name| work.loaded.config.runs.get(name))
         .map_or(fast_gate_config::DEFAULT_TIMEOUT, |run| run.timeout);
-    let Launch::Started(started) = lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
-        cmd.stdout(out);
-        if ctx.json {
-            cmd.stderr(std::process::Stdio::null());
-        }
-    })?
+    let Launch::Started(started) =
+        lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
+            cmd.stdout(out);
+            if ctx.json {
+                cmd.stderr(std::process::Stdio::null());
+            }
+        })?
     else {
         return Err(
             Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
