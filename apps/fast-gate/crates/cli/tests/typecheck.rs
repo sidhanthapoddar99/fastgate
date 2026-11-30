@@ -1,0 +1,285 @@
+//! Whole-unit typechecks through Git selection, the queue worker and native evidence.
+
+mod common;
+
+use common::{Sample, code, git};
+use serde_json::Value;
+use std::{fs, path::Path};
+
+const MYPY: &str = r#"
+printf '%s %s\n' "$FASTGATE_LEASE" "$*" >> ../python.calls
+if [ "$1" = "--version" ]; then echo 'mypy 2.4.1 (compiled: yes)'; exit 0; fi
+case "$*" in *--no-incremental*--cache-dir=/dev/null*) ;; *) exit 9 ;; esac
+if grep -q unverified pkg/a.py; then exit 0; fi
+source() {
+  printf "LOG:  Found source: BuildSource(path='pkg/%s.py', module='%s', has_text=False, base_dir='pkg', followed=False)\n" "$1" "$1" >&2
+}
+source a
+case "$*" in *' pkg/a.py')
+  echo 'LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors' >&2
+  exit 0 ;;
+esac
+source b
+if grep -q broken pkg/a.py; then
+  echo '{"file":"pkg/b.py","line":1,"column":0,"message":"imported value has the wrong type","code":"assignment","severity":"error"}'
+  echo 'LOG:  Build finished in 0.001 seconds with 2 modules, and 1 errors' >&2
+  exit 1
+fi
+echo 'LOG:  Build finished in 0.001 seconds with 2 modules, and 0 errors' >&2
+"#;
+
+const TSC: &str = r#"
+printf '%s %s\n' "$FASTGATE_LEASE" "$*" >> ../web.calls
+if [ "$1" = "--version" ]; then echo 'Version 7.0.2'; exit 0; fi
+case "$*" in *--noEmit*--incremental\ false*--checkers*) ;; *) exit 9 ;; esac
+case "$*" in *--listFilesOnly*) printf '%s\n' "$PWD/a.ts" "$PWD/b.ts"; exit 0 ;; esac
+if grep -q drift a.ts; then printf '// changed during check\n' >> b.ts; fi
+if grep -q broken a.ts; then
+  echo 'b.ts(1,1): error TS2322: imported value has the wrong type'
+  printf '%s\n' "$PWD/a.ts" "$PWD/b.ts"
+  exit 1
+fi
+printf '%s\n' "$PWD/a.ts" "$PWD/b.ts"
+"#;
+
+const PYTHON: &str = r#"rung = "typecheck"
+runner = "mypy"
+root = "app"
+paths = ["pkg"]
+launcher = ["sh"]
+executable = "./mypy"
+version = "2.4.1"
+reads = ["app/pkg/*.py", "shared/*.py"]
+"#;
+
+const WEB: &str = r#"rung = "typecheck"
+runner = "tsc"
+root = "web"
+launcher = ["sh"]
+executable = "./tsc"
+version = "7.0.2"
+project-file = "tsconfig.json"
+follows = ["web-tests"]
+"#;
+
+fn fixture() -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    for directory in ["app/pkg", "web", "shared"] {
+        fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    let config = format!(
+        r#"[target.web-tests]
+runner = "command"
+command = ["true"]
+owns = ["web/*.ts"]
+[target.python-types]
+{PYTHON}
+[target.web-types]
+{WEB}
+[target.manual-types]
+selection = "opt-in"
+{WEB}
+[target.python-lint]
+rung = "lint"
+runner = "ruff"
+root = "app"
+version = "0.17.6"
+executable = "./ruff"
+reads = ["app/pkg/*.py"]
+[[rule]]
+paths = ["app/pkg/*.py", "shared/*.py", "web/*.json"]
+ignore = true
+"#,
+    );
+    for (file, content) in [
+        ("fast-gate.toml", config.as_str()),
+        ("app/mypy", MYPY),
+        ("app/pkg/a.py", "value = 1\n"),
+        ("app/pkg/b.py", "from a import value\n"),
+        ("web/tsc", TSC),
+        ("web/a.ts", "export const value = 1;\n"),
+        ("web/b.ts", "import { value } from './a';\n"),
+        ("web/tsconfig.json", r#"{"extends":"./tsconfig.base.json"}"#),
+        ("web/tsconfig.base.json", "{}"),
+        ("shared/shapes.py", "value = 1\n"),
+        (".git/info/exclude", ".fastgate-settings/\n*.calls\n"),
+    ] {
+        fs::write(root.join(file), content).unwrap();
+    }
+    git(root, &["add", "fast-gate.toml", "app", "web", "shared"]);
+    git(root, &["commit", "-qm", "configure native typechecks"]);
+    sample
+}
+
+fn units(doc: &Value) -> Vec<&str> {
+    doc["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|unit| unit["name"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_committed_python_change_checks_the_unchanged_consumer_under_one_lease() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::write(root.join("app/pkg/a.py"), "value = 'broken'\n").unwrap();
+    git(
+        root,
+        &["commit", "-qam", "change the type of an imported value"],
+    );
+
+    let (clean, out) = sample.json(&["typecheck"]);
+    assert_eq!(code(&out), 0, "{clean}");
+    assert_eq!(clean["base_ref"], "HEAD");
+    assert_eq!(clean["outcome"], "no-work");
+    assert!(!root.join("python.calls").exists());
+
+    let (doc, out) = sample.json(&["typecheck", "--changed", "HEAD~1"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    assert_eq!(doc["command"], "typecheck");
+    assert_eq!(doc["base_ref"], "HEAD~1");
+    assert_ne!(doc["base"], clean["base"]);
+    assert_eq!(units(&doc), ["python-types"], "{doc}");
+    assert_eq!(doc["units"][0]["checked"], 2);
+    assert_eq!(doc["units"][0]["findings"][0]["file"], "app/pkg/b.py");
+    assert_python_lease(root, &doc);
+    assert!(!root.join("web.calls").exists());
+
+    let out = sample.run(&["typecheck", "--changed", "HEAD~1"]);
+    let header = format!(
+        "typecheck changes from HEAD~1 ({})",
+        doc["base"].as_str().unwrap()
+    );
+    assert!(common::stdout(&out).starts_with(&header));
+}
+
+fn assert_python_lease(root: &Path, doc: &Value) {
+    let calls = fs::read_to_string(root.join("python.calls")).unwrap();
+    let prefix = format!("{} ", doc["lease"].as_str().unwrap());
+    assert_eq!(calls.lines().count(), 2, "{calls}");
+    assert!(
+        calls.lines().all(|line| line.starts_with(&prefix)),
+        "{calls}"
+    );
+}
+
+#[test]
+fn tsc_follows_an_owner_and_checks_the_full_project_with_the_lease_share() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::write(root.join("web/a.ts"), "export const value = 'broken';\n").unwrap();
+    let (doc, out) = sample.json(&["typecheck"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    assert_eq!(units(&doc), ["web-types"], "{doc}");
+    assert_eq!(doc["units"][0]["checked"], 2);
+    assert_eq!(doc["units"][0]["findings"][0]["file"], "web/b.ts");
+    let calls = fs::read_to_string(root.join("web.calls")).unwrap();
+    let checkers = format!("--checkers {}", doc["threads"].as_u64().unwrap());
+    assert_eq!(calls.lines().count(), 3, "{calls}");
+    assert!(calls.contains(&checkers), "{calls}");
+    assert!(calls.contains("--listFilesOnly"), "{calls}");
+    assert!(calls.contains("web/tsconfig.json"), "{calls}");
+    assert!(!root.join("python.calls").exists());
+}
+
+#[test]
+fn opt_in_is_explicit_and_a_name_never_selects_a_different_rung() {
+    let sample = fixture();
+    let (clean, out) = sample.json(&["typecheck", "manual-types"]);
+    assert_eq!(code(&out), 0, "{clean}");
+    assert_eq!(clean["outcome"], "no-work");
+    assert!(!sample.dir.path().join("web.calls").exists());
+
+    fs::write(sample.dir.path().join("web/a.ts"), "// changed\n").unwrap();
+    let (named, out) = sample.json(&["typecheck", "manual-types"]);
+    assert_eq!(code(&out), 0, "{named}");
+    assert_eq!(units(&named), ["manual-types"], "{named}");
+    let (wrong, out) = sample.json(&["typecheck", "python-lint"]);
+    assert_eq!(code(&out), 2, "{wrong}");
+    assert_eq!(wrong["base_ref"], "HEAD");
+    let (wrong, out) = sample.json(&["lint", "manual-types"]);
+    assert_eq!(code(&out), 2, "{wrong}");
+}
+
+#[test]
+fn shared_sources_and_inherited_config_select_their_consumers() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::write(root.join("shared/shapes.py"), "value = 2\n").unwrap();
+    let (doc, out) = sample.json(&["typecheck"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(units(&doc), ["python-types"], "{doc}");
+
+    fs::write(root.join("web/tsconfig.base.json"), "{ \"strict\": true }").unwrap();
+    let (doc, out) = sample.json(&["typecheck"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(units(&doc), ["python-types", "web-types"], "{doc}");
+}
+
+#[test]
+fn a_whole_unit_cannot_be_covered_by_a_different_native_check() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let project = root.join("fast-gate.toml");
+    let config = fs::read_to_string(&project).unwrap();
+    let different = PYTHON.replace(r#"paths = ["pkg"]"#, r#"paths = ["pkg/a.py"]"#);
+    let configure = |cover: &str| {
+        fs::write(
+            &project,
+            format!(
+                "{}\n[target.narrow-types]\nselection = \"affected\"\n{cover}",
+                config.replace(
+                    "[target.python-types]\n",
+                    "[target.python-types]\ncovered-by = [\"narrow-types\"]\n",
+                )
+            ),
+        )
+        .unwrap();
+    };
+    configure(&different);
+    git(
+        root,
+        &["commit", "-qam", "declare a cover with narrower operands"],
+    );
+    fs::write(root.join("app/pkg/a.py"), "value = 'broken'\n").unwrap();
+    let (doc, out) = sample.json(&["typecheck"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    assert_eq!(units(&doc), ["narrow-types", "python-types"], "{doc}");
+    assert_eq!(doc["units"][1]["findings"][0]["file"], "app/pkg/b.py");
+
+    configure(PYTHON);
+    git(root, &["add", "fast-gate.toml"]);
+    git(root, &["commit", "-qm", "make the cover equivalent"]);
+    let (doc, out) = sample.json(&["typecheck"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    assert_eq!(units(&doc), ["narrow-types"], "{doc}");
+}
+
+#[test]
+fn missing_receipts_and_input_drift_fail_closed_with_the_base() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::write(root.join("app/pkg/a.py"), "# unverified\n").unwrap();
+    let (doc, out) = sample.json(&["typecheck"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(doc["command"], "typecheck");
+    assert_eq!(doc["base_ref"], "HEAD");
+    assert!(doc["base"].is_string());
+
+    fs::write(root.join("web/a.ts"), "// drift\n").unwrap();
+    let (doc, out) = sample.json(&["typecheck", "web-types"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(doc["base_ref"], "HEAD");
+    assert!(doc["base"].is_string());
+    assert!(
+        doc["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| { d["cause"].as_str().unwrap().contains("baseline") }),
+        "{doc}"
+    );
+}

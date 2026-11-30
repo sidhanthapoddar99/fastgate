@@ -1,12 +1,13 @@
 //! Select native units and keep the exact Git scope the queue worker must verify.
 
+use super::Kind;
 use crate::frame::spec::Failure;
 use fast_gate_config::{EXTRA_FILE, Loaded};
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 use fast_gate_git::{Changed, Repo};
 use fast_gate_lint::{Job, Scope};
 use fast_gate_select::{
-    Changes, Outcome, Plan, Planned, Rung, UnverifiedInput, Why, for_changed_link,
+    Changes, Outcome, Plan, Planned, UnverifiedInput, Why, for_changed_link,
     for_rung_with_inputs_and_configs, select_checks,
 };
 use serde::Serialize;
@@ -14,10 +15,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const RUNGS: [Rung; 2] = [Rung::Lint, Rung::Format];
-
 #[derive(Serialize)]
 pub(super) struct Pick {
+    pub kind: Kind,
     pub base: String,
     pub paths: BTreeSet<String>,
     pub files: Vec<String>,
@@ -51,6 +51,7 @@ impl UnitPick {
 }
 
 pub(super) fn pick(
+    kind: Kind,
     loaded: &Loaded,
     repo: &Repo,
     changed: Changed,
@@ -61,26 +62,24 @@ pub(super) fn pick(
     } else {
         repo.files()?
     };
-    let configs = changed_configs(loaded, repo, &changed, &project_files)?;
+    let configs = changed_configs(kind, loaded, repo, &changed, &project_files)?;
     let changes = Changes {
         paths: changed.paths.clone(),
         outside: changed.outside.clone(),
     };
     let unverified = crate::selection::inputs::unverified(loaded, repo, &changes);
     let units = match target {
-        Some(target) => {
-            let name = named(loaded, target)?;
-            let full = !changed.outside.is_empty()
-                || changed.tracked_link.is_some()
-                || configs.changed.contains_key(&name)
-                || unverified.iter().any(|input| input.targets.contains(&name))
-                || matches!(
-                    select_checks(&loaded.compiled, &changes)?.outcome,
-                    Outcome::Unowned | Outcome::NoTargetReached
-                );
-            vec![UnitPick::new(name, full)]
-        }
+        Some(target) => named(
+            kind,
+            loaded,
+            target,
+            &changes,
+            changed.tracked_link.is_some(),
+            &unverified,
+            &configs,
+        )?,
         None => selected(
+            kind,
             loaded,
             &changes,
             changed.tracked_link.as_deref(),
@@ -101,6 +100,7 @@ pub(super) fn pick(
         repo.tracked()?
     };
     Ok(Pick {
+        kind,
         base: changed.base,
         paths: changed.paths.into_iter().collect(),
         files: project_files,
@@ -140,9 +140,16 @@ impl Pick {
         &self,
         loaded: &Loaded,
         baseline: &fast_gate_lint::run::CommandBaseline,
+        reference: &str,
     ) -> Result<String, Failure> {
-        let content = serde_json::to_vec(&(&loaded.root, &loaded.project, self, baseline))
-            .map_err(|error| failure(format!("could not seal the lint selection: {error}")))?;
+        let content =
+            serde_json::to_vec(&(&loaded.root, &loaded.project, reference, self, baseline))
+                .map_err(|error| {
+                    failure(format!(
+                        "could not seal the {} selection: {error}",
+                        self.kind.name()
+                    ))
+                })?;
         use std::fmt::Write as _;
         let mut seal = String::with_capacity(64);
         for byte in Sha256::digest(content) {
@@ -152,18 +159,43 @@ impl Pick {
     }
 }
 
-fn named(loaded: &Loaded, target: &str) -> Result<String, Failure> {
-    if !is_lint(loaded, target) || !loaded.config.checks.contains_key(target) {
+fn named(
+    kind: Kind,
+    loaded: &Loaded,
+    target: &str,
+    changes: &Changes,
+    tracked_link: bool,
+    unverified: &[UnverifiedInput],
+    configs: &ConfigInputs,
+) -> Result<Vec<UnitPick>, Failure> {
+    if !on_rung(kind, loaded, target) || !loaded.config.checks.contains_key(target) {
         return Err(Diagnostic::error(
             &fast_gate_diag::codes::run::UNKNOWN_TARGET,
-            format!("no native lint or format unit is named `{target}`"),
+            format!("no native {} unit is named `{target}`", kind.label()),
         )
         .into());
     }
-    Ok(target.to_owned())
+    let full = !changes.outside.is_empty()
+        || tracked_link
+        || configs.changed.contains_key(target)
+        || unverified
+            .iter()
+            .any(|input| input.targets.contains(target))
+        || matches!(
+            select_checks(&loaded.compiled, changes)?.outcome,
+            Outcome::Unowned | Outcome::NoTargetReached
+        );
+    if kind.whole_unit() && !full && changes.paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![UnitPick::new(
+        target.to_owned(),
+        full || kind.whole_unit(),
+    )])
 }
 
 fn selected(
+    kind: Kind,
     loaded: &Loaded,
     changes: &Changes,
     link: Option<&str>,
@@ -174,9 +206,12 @@ fn selected(
         .config
         .checks
         .keys()
-        .any(|name| is_lint(loaded, name))
+        .any(|name| on_rung(kind, loaded, name))
     {
-        return Err(failure("the config declares no native lint or format unit"));
+        return Err(failure(format!(
+            "the config declares no native {} unit",
+            kind.label()
+        )));
     }
     let compiled = &loaded.compiled;
     let plan = link
@@ -184,7 +219,7 @@ fn selected(
         .then(|| select_checks(compiled, changes))
         .transpose()?;
     let mut selected = Vec::new();
-    for rung in RUNGS {
+    for &rung in kind.rungs() {
         if !compiled
             .model()
             .targets
@@ -200,22 +235,27 @@ fn selected(
             }
             (None, None) => return Err(failure("no project selection was verified")),
         };
-        selected.extend(runnable(loaded, lane, !changes.outside.is_empty())?);
+        selected.extend(runnable(kind, loaded, lane, !changes.outside.is_empty())?);
     }
     Ok(selected)
 }
 
-fn runnable(loaded: &Loaded, lane: Plan, outside: bool) -> Result<Vec<UnitPick>, Failure> {
+fn runnable(
+    kind: Kind,
+    loaded: &Loaded,
+    lane: Plan,
+    outside: bool,
+) -> Result<Vec<UnitPick>, Failure> {
     let mut run: BTreeMap<_, _> = lane
         .run
         .into_iter()
         .map(|unit| {
-            let pick = planned(loaded, unit, outside)?;
+            let pick = planned(kind, loaded, unit, outside)?;
             Ok((pick.name.clone(), pick))
         })
         .collect::<Result<_, Failure>>()?;
     for covered in lane.covered {
-        let pick = planned(loaded, covered.target, outside)?;
+        let pick = planned(kind, loaded, covered.target, outside)?;
         // A declared cover can only replace full native evidence when its own invocation
         // can establish the same check across the full set.
         if matches!(pick.scope, UnitScope::Full)
@@ -232,14 +272,16 @@ fn runnable(loaded: &Loaded, lane: Plan, outside: bool) -> Result<Vec<UnitPick>,
     Ok(run.into_values().collect())
 }
 
-fn planned(loaded: &Loaded, unit: Planned, outside: bool) -> Result<UnitPick, Failure> {
+fn planned(kind: Kind, loaded: &Loaded, unit: Planned, outside: bool) -> Result<UnitPick, Failure> {
     if !loaded.config.checks.contains_key(&unit.name) {
         return Err(failure(format!(
-            "selected target `{}` has no native lint runner",
-            unit.name
+            "selected target `{}` has no native {} runner",
+            unit.name,
+            kind.name()
         )));
     }
-    let full = outside
+    let full = kind.whole_unit()
+        || outside
         || unit.reasons.iter().any(|r| match r.why {
             Why::Unowned
             | Why::OutsideRoot
@@ -255,13 +297,13 @@ fn planned(loaded: &Loaded, unit: Planned, outside: bool) -> Result<UnitPick, Fa
     Ok(UnitPick::new(unit.name, full))
 }
 
-fn is_lint(loaded: &Loaded, name: &str) -> bool {
+fn on_rung(kind: Kind, loaded: &Loaded, name: &str) -> bool {
     loaded
         .config
         .model
         .targets
         .get(name)
-        .is_some_and(|target| RUNGS.contains(&target.rung))
+        .is_some_and(|target| kind.rungs().contains(&target.rung))
 }
 
 #[derive(Default)]
@@ -271,6 +313,7 @@ struct ConfigInputs {
 }
 
 fn changed_configs(
+    kind: Kind,
     loaded: &Loaded,
     repo: &Repo,
     changed: &Changed,
@@ -310,7 +353,7 @@ fn changed_configs(
         .config
         .checks
         .iter()
-        .filter(|(name, _)| is_lint(loaded, name))
+        .filter(|(name, _)| on_rung(kind, loaded, name))
     {
         let mut affected = all.clone();
         match native_configs(loaded, &check.unit, files, &changed.paths) {

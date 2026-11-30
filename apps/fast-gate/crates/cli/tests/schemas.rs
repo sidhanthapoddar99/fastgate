@@ -102,13 +102,13 @@ fn examples(c: &Value, key: &str) -> Vec<(String, String)> {
 #[test]
 fn every_example_exits_as_it_says_and_passes_its_commands_schema() {
     let sample = Sample::new();
-    let lint_sample = lint_sample();
+    let checks = native_check_sample();
     let catalog = common::catalog();
     let help = validator(&bundled("help.json"));
     for c in catalog["commands"].as_array().expect("commands") {
         let path = c["path"].as_str().expect("path");
-        let sample = if path == "lint" {
-            &lint_sample
+        let sample = if matches!(path, "lint" | "typecheck") {
+            &checks
         } else {
             &sample
         };
@@ -157,7 +157,7 @@ fn every_example_exits_as_it_says_and_passes_its_commands_schema() {
     }
 }
 
-fn lint_sample() -> Sample {
+fn native_check_sample() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     let file = root.join("fast-gate.toml");
@@ -175,11 +175,27 @@ paths = ["a.py"]
 launcher = ["sh"]
 executable = "./ruff"
 reads = ["app/*.py"]
+
+[target.python-types]
+runner = "mypy"
+rung = "typecheck"
+version = "2.4.1"
+root = "app"
+paths = ["pkg"]
+launcher = ["sh"]
+executable = "./mypy"
+reads = ["app/pkg/*.py"]
 "#,
     )
     .expect("lint sample config");
-    std::fs::create_dir(root.join("app")).expect("lint working folder");
+    std::fs::create_dir_all(root.join("app/pkg")).expect("native working folder");
     std::fs::write(root.join("app/a.py"), "value = 1\n").expect("lint source");
+    std::fs::write(root.join("app/pkg/a.py"), "value: int = 1\n").expect("typecheck source");
+    std::fs::write(
+        root.join("app/mypy"),
+        include_str!("../../lint/tests/fakes/mypy.sh"),
+    )
+    .expect("pinned mypy fixture");
     std::fs::write(
         root.join("app/ruff"),
         include_str!("../../lint/tests/fakes/ruff.sh"),
@@ -192,6 +208,8 @@ reads = ["app/*.py"]
     .expect("ignore only generated fixture files");
     common::git(root, &["add", "-A"]);
     common::git(root, &["commit", "-qm", "configure Python lint"]);
+    // Run the examples through a real worker and verify the unit fields, too.
+    std::fs::write(root.join("app/pkg/a.py"), "value: int = 2\n").expect("changed typecheck input");
     sample
 }
 

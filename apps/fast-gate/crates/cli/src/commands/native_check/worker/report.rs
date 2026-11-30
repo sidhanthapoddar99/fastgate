@@ -1,6 +1,6 @@
 //! Bound the report at the worker handoff, including what its file descriptors can hold.
 
-use super::super::comparison;
+use super::super::{Kind, comparison};
 use super::{fault, report_fault};
 use crate::frame::{
     emit,
@@ -15,33 +15,36 @@ use std::io::{Read, Seek};
 pub(super) const LIMIT: usize = MAX_OUTPUT;
 
 pub(in super::super) fn text(
+    kind: Kind,
     results: &[fast_gate_lint::UnitResult],
 ) -> fast_gate_diag::Result<String> {
     let mut writer = emit::Bounded::new(LIMIT);
-    fast_gate_lint::report::write_text(&mut writer, results, "lint")
+    fast_gate_lint::report::write_text(&mut writer, results, kind.name())
         .map_err(|_| Box::new(too_large()))?;
     writer.finish().map_err(|_| Box::new(too_large()))
 }
 
 pub(in super::super) fn publish(
+    kind: Kind,
     json: bool,
     reference: &str,
     base: Option<&str>,
     outcome: Outcome,
 ) -> Outcome {
-    publish_with_limit(json, reference, base, outcome, LIMIT)
+    publish_with_limit(kind, json, reference, base, outcome, LIMIT)
 }
 
 fn publish_with_limit(
+    kind: Kind,
     json: bool,
     reference: &str,
     base: Option<&str>,
     outcome: Outcome,
     limit: usize,
 ) -> Outcome {
-    let printed = emit::bounded_result(json, "lint", outcome, limit).unwrap_or_else(|_| {
-        let overflow = comparison(reference, base, "").diagnostic(too_large());
-        emit::result(json, "lint", Ok(overflow))
+    let printed = emit::bounded_result(json, kind.name(), outcome, limit).unwrap_or_else(|_| {
+        let overflow = comparison(kind, reference, base, "").diagnostic(too_large());
+        emit::result(json, kind.name(), Ok(overflow))
     });
     Outcome::supervised(printed)
 }
@@ -83,7 +86,7 @@ impl Capture {
             .map_err(report_fault)?;
         if contents.len() as u64 != length {
             return Err(fault(
-                "the lint worker's report ended before its recorded size",
+                "the native check worker's report ended before its recorded size",
             ));
         }
         Ok(contents)
@@ -93,7 +96,7 @@ impl Capture {
 pub(super) fn too_large() -> Diagnostic {
     Diagnostic::error(
         &code::REPORT_LIMIT,
-        "the lint worker's report exceeds the output limit",
+        "the native check worker's report exceeds the output limit",
     )
 }
 
@@ -130,7 +133,14 @@ mod tests {
         let out = emit::result(
             true,
             "lint",
-            Ok(publish_with_limit(true, "HEAD", Some("base"), report, 256)),
+            Ok(publish_with_limit(
+                Kind::Lint,
+                true,
+                "HEAD",
+                Some("base"),
+                report,
+                256,
+            )),
         );
         assert_eq!(out.exit, 3);
         let doc: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
@@ -142,7 +152,14 @@ mod tests {
         let out = emit::result(
             false,
             "lint",
-            Ok(publish_with_limit(false, "HEAD", Some("base"), report, 256)),
+            Ok(publish_with_limit(
+                Kind::Lint,
+                false,
+                "HEAD",
+                Some("base"),
+                report,
+                256,
+            )),
         );
         assert_eq!(out.exit, 3);
         assert!(out.stderr.contains("FG9015"));

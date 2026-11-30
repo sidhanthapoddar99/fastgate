@@ -1,6 +1,6 @@
 //! Verify the input set and its identities before publishing the selected check's verdict.
 
-use super::pick::Pick;
+use super::{Kind, pick::Pick};
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
 use fast_gate_config::Loaded;
@@ -44,24 +44,40 @@ impl Observation {
         &self.before
     }
 
-    pub(super) fn seal(&self, loaded: &Loaded, pick: &Pick) -> Result<String, Failure> {
-        pick.seal(loaded, &self.before)
+    pub(super) fn seal(
+        &self,
+        loaded: &Loaded,
+        pick: &Pick,
+        reference: &str,
+    ) -> Result<String, Failure> {
+        pick.seal(loaded, &self.before, reference)
     }
 
     pub(super) fn confirm(
+        kind: Kind,
         m: &ArgMatches,
         reference: &str,
         seal: &str,
         has_jobs: bool,
     ) -> Result<(), Failure> {
-        let (loaded, repo, current) = super::load_pick(m, reference, &mut None)
-            .map_err(|_| drift("the lint plan could not be verified after checking"))?;
-        let after = Self::take(&loaded, &repo, &current, has_jobs)
-            .map_err(|_| drift("the lint input baseline could not be verified after checking"))?;
-        if after.seal(&loaded, &current)? != seal {
-            return Err(drift(
-                "the changed files, configuration or native input baseline changed while lint was running",
-            ));
+        let (loaded, repo, current) =
+            super::load_pick(kind, m, reference, &mut None).map_err(|_| {
+                drift(format!(
+                    "the {} plan could not be verified after checking",
+                    kind.name()
+                ))
+            })?;
+        let after = Self::take(&loaded, &repo, &current, has_jobs).map_err(|_| {
+            drift(format!(
+                "the {} input baseline could not be verified after checking",
+                kind.name()
+            ))
+        })?;
+        if after.seal(&loaded, &current, reference)? != seal {
+            return Err(drift(format!(
+                "the changed files, configuration or native input baseline changed while {} was running",
+                kind.name()
+            )));
         }
         Ok(())
     }

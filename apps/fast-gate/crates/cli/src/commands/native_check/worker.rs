@@ -3,8 +3,8 @@
 pub(super) mod report;
 
 use super::super::queue;
-use super::pick::Pick;
 use super::probe::Observation;
+use super::{Kind, header, pick::Pick};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use fast_gate_config::Loaded;
@@ -42,7 +42,10 @@ pub(super) fn run(
                 .diagnostics(loaded.warnings.iter().cloned())
                 .diagnostics(warnings))
         }
-        None if ctx.run_worker.is_some() => Err(fault("the lint worker has no verified lease")),
+        None if ctx.run_worker.is_some() => Err(fault(format!(
+            "the {} worker has no verified lease",
+            pick.kind.name()
+        ))),
         None => {
             let budget = queue.limits.budget(&queue.machine()?)?;
             let limit = cap.strictest(checkout_cap).resolved(&budget);
@@ -50,7 +53,7 @@ pub(super) fn run(
                 run: RunId::generate(),
                 project: project.as_str().to_owned(),
                 worktree: checkout,
-                target: "lint".to_owned(),
+                target: pick.kind.name().to_owned(),
                 class: Class::Edit,
                 priority: Priority::Normal,
                 cap,
@@ -81,7 +84,12 @@ fn check(
     let session = Session::under(slice.as_deref(), |path| {
         lease.register_scratch(path).map_err(|d| d.cause)
     })
-    .map_err(|error| fault(format!("the lint supervisor could not start: {error:?}")))?;
+    .map_err(|error| {
+        fault(format!(
+            "the {} supervisor could not start: {error:?}",
+            pick.kind.name()
+        ))
+    })?;
     let check = lease.work_check();
     let work_check = |phase, deadline, allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
         check(phase == WorkPhase::Preflight, deadline, allow)
@@ -152,18 +160,21 @@ fn start(
             cmd.stdout(out).stderr(err);
         })?
     else {
-        return Err(
-            Diagnostic::error(&code::CANCELLED, "lint was cancelled before it started").into(),
-        );
+        return Err(Diagnostic::error(
+            &code::CANCELLED,
+            format!("{} was cancelled before it started", pick.kind.name()),
+        )
+        .into());
     };
     let finished = started.wait_observed(&interrupt, |_| {})?;
-    let exit = worker_exit(finished, interrupt.requested())?;
+    let exit = worker_exit(pick.kind, finished, interrupt.requested())?;
     let printed = Printed {
         exit,
         stdout: stdout.read()?,
         stderr: stderr.read()?,
     };
     relay(
+        pick.kind,
         ctx.json,
         reference,
         &pick.base,
@@ -173,25 +184,29 @@ fn start(
     .map(Outcome::supervised)
 }
 
-fn worker_exit(finished: Finished, interrupted: bool) -> Result<u8, Failure> {
+fn worker_exit(kind: Kind, finished: Finished, interrupted: bool) -> Result<u8, Failure> {
     match finished.ended {
         Ended::Exited(status) if finished.left == 0 && !interrupted => status
             .code()
             .and_then(|n| u8::try_from(n).ok())
             .filter(|n| *n <= 3)
-            .ok_or_else(|| fault(format!("the lint worker ended with {status}"))),
-        Ended::Exited(_) if !interrupted => Err(fault(
-            "the lint worker left processes that had to be stopped",
-        )),
-        Ended::Exited(_) | Ended::Cancelled(_) => {
-            Err(Diagnostic::error(&code::CANCELLED, "lint was cancelled").into())
-        }
+            .ok_or_else(|| fault(format!("the {} worker ended with {status}", kind.name()))),
+        Ended::Exited(_) if !interrupted => Err(fault(format!(
+            "the {} worker left processes that had to be stopped",
+            kind.name()
+        ))),
+        Ended::Exited(_) | Ended::Cancelled(_) => Err(Diagnostic::error(
+            &code::CANCELLED,
+            format!("{} was cancelled", kind.name()),
+        )
+        .into()),
         Ended::NotRun(why) => Err(fault(why)),
         Ended::Retired(why) => Err(Diagnostic::error(&code::FLOOR_BROKEN, why).into()),
     }
 }
 
 fn relay(
+    kind: Kind,
     json: bool,
     reference: &str,
     base: &str,
@@ -199,11 +214,12 @@ fn relay(
     warnings: &[Diagnostic],
 ) -> Result<Printed, Failure> {
     if !json {
-        let header = format!("lint changes from {reference} ({base})\n");
+        let header = header(kind, reference, base);
         if !printed.stdout.starts_with(&header) {
-            return Err(fault(
-                "the lint worker supplied no report for the admitted base",
-            ));
+            return Err(fault(format!(
+                "the {} worker supplied no report for the admitted base",
+                kind.name()
+            )));
         }
         for warning in warnings {
             let text = fast_gate_diag::render::text(warning);
@@ -215,21 +231,25 @@ fn relay(
         return Ok(printed);
     }
     let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(report_fault)?;
-    if doc["command"] != "lint"
+    if doc["command"] != kind.name()
         || doc["base_ref"] != reference
         || doc["base"] != base
         || doc["exit_code"] != printed.exit
         || doc["ok"] != (printed.exit == 0)
         || !printed.stderr.is_empty()
     {
-        return Err(fault(
-            "the lint worker's report contradicts the admitted base or the exit",
-        ));
+        return Err(fault(format!(
+            "the {} worker's report contradicts the admitted base or the exit",
+            kind.name()
+        )));
     }
     if !warnings.is_empty() {
-        let diagnostics = doc["diagnostics"]
-            .as_array_mut()
-            .ok_or_else(|| fault("the lint worker's report has no diagnostics"))?;
+        let diagnostics = doc["diagnostics"].as_array_mut().ok_or_else(|| {
+            fault(format!(
+                "the {} worker's report has no diagnostics",
+                kind.name()
+            ))
+        })?;
         for warning in warnings {
             diagnostics.push(
                 serde_json::to_value(fast_gate_diag::render::json(warning))
@@ -251,7 +271,9 @@ fn queue_fault(d: Box<Diagnostic>) -> Failure {
 }
 
 fn report_fault(error: impl std::fmt::Display) -> Failure {
-    fault(format!("could not relay the lint worker's report: {error}"))
+    fault(format!(
+        "could not relay the native check worker's report: {error}"
+    ))
 }
 
 fn fault(why: impl Into<String>) -> Failure {

@@ -26,6 +26,7 @@ commands! {
     check,
     audit,
     lint,
+    typecheck,
     lint_tests,
     config,
     home,
@@ -33,3 +34,4 @@ commands! {
 }
 
 pub(crate) mod load_args;
+mod native_check;

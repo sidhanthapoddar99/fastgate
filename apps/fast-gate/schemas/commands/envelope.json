@@ -176,6 +176,51 @@
         "files": { "$ref": "#/$defs/check-count", "description": "Files read." }
       }
     },
+    "native-check": {
+      "type": "object",
+      "required": ["base_ref", "base"],
+      "properties": {
+        "base_ref": { "type": "string" },
+        "base": { "type": ["string", "null"] },
+        "root": { "type": "string" },
+        "outcome": { "enum": ["checked", "no-work"] },
+        "summary": { "$ref": "#/$defs/check-summary" },
+        "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },
+        "skipped_units": { "type": "array", "items": { "type": "string" } },
+        "lease": { "type": "string" },
+        "threads": { "type": "integer", "minimum": 1 },
+        "memory_bytes": { "type": "integer", "minimum": 0 }
+      },
+      "if": { "properties": { "ok": { "const": true } } },
+      "then": { "required": ["root", "outcome", "summary", "units", "skipped_units"] }
+    },
+    "native-unit": {
+      "type": "object",
+      "required": ["name", "tool", "status", "version", "findings", "files", "checked", "millis"],
+      "properties": {
+        "name": { "type": "string" },
+        "tool": { "type": "string" },
+        "status": { "enum": ["passed", "failed", "not-run"] },
+        "version": { "type": ["string", "null"] },
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/native-finding" } },
+        "files": { "$ref": "#/$defs/check-count" },
+        "checked": { "$ref": "#/$defs/check-count" },
+        "millis": { "$ref": "#/$defs/check-count" }
+      }
+    },
+    "native-finding": {
+      "type": "object",
+      "required": ["file", "line", "column", "rule", "level", "message", "fix"],
+      "properties": {
+        "file": { "type": ["string", "null"] },
+        "line": { "type": ["integer", "null"], "minimum": 1 },
+        "column": { "type": ["integer", "null"], "minimum": 1 },
+        "rule": { "type": ["string", "null"] },
+        "level": { "enum": ["error", "warning", "note"] },
+        "message": { "type": "string" },
+        "fix": { "enum": ["safe", "unsafe", "none", "unknown"] }
+      }
+    },
     "source": {
       "description": "Where a value came from.",
       "oneOf": [

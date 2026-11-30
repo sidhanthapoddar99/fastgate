@@ -160,10 +160,12 @@ fn file_option(tool: Tool, flag: &str) -> bool {
 
 /// A path relative to the project root when it is inside it, else absolute.
 pub fn shown(root: &Path, path: &Path) -> String {
-    match path.strip_prefix(root) {
-        Ok(rel) => rel.to_string_lossy().into_owned(),
-        Err(_) => path.to_string_lossy().into_owned(),
-    }
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .collect::<PathBuf>()
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[cfg(test)]
