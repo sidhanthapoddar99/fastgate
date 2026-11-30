@@ -241,7 +241,7 @@ mod recovery {
         let a = store.admission().unwrap();
         let mut launch = store.launch_record(&f.id).unwrap().unwrap();
         launch.stage = crate::store::Stage::Ended;
-        launch.ack = Some("retired-receipt".into());
+        launch.ack = Some(format!("{}+retired.ack", f.id));
         store.write_launch(&a, &f.id, &launch).unwrap();
         a.release().unwrap();
         f.crash_coordinator();

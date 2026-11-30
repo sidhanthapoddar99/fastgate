@@ -11,11 +11,11 @@ use super::open;
 use super::project::{Project, project};
 use super::show::duration;
 use crate::commands::load_args::config_file_arg;
-use crate::frame::spec::{Ctx, Failure, Outcome};
+use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::history::Measured;
-use fast_gate_queue::launch::StartWait;
+use fast_gate_queue::launch::{Interrupt, StartWait};
 use fast_gate_queue::{Ask, Class, Ended, Finished, Launch, Priority, Request, RunId, Wait, bytes};
 use serde::Serialize;
 use std::ffi::OsString;
@@ -31,8 +31,8 @@ pub fn command() -> Command {
              CARGO_BUILD_JOBS, NEXTEST_TEST_THREADS, CMAKE_BUILD_PARALLEL_LEVEL and \
              CTEST_PARALLEL_LEVEL. The lease lasts until every process the command started has \
              exited. The command runs in a systemd user scope with swap off; processes it leaves \
-             behind are stopped a few seconds after it exits. Under --json its output goes to a \
-             log file the report names. The project is the one around the current folder.",
+             behind are stopped a few seconds after it exits. A foreground interrupt requests \
+             retirement and exits 130. Under --json its output goes to a log file the report names. The project is the one around the current folder.",
         )
         .arg(config_file_arg())
         .arg(Arg::new("threads").long("threads").value_name("N|MIN-MAX").default_value("1")
@@ -107,17 +107,38 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .cloned()
         .collect();
     let output = ctx.json.then(|| queue.store.output_path(lease.run()));
-    let finished = launch(
-        &mut lease,
-        &argv,
-        output.as_deref(),
-        if wait == Wait::No {
-            StartWait::No
-        } else {
-            StartWait::Unlimited
-        },
-        std::os::unix::net::UnixStream::try_clone,
-    )?;
+    let interrupt = Interrupt::catch().map_err(|error| {
+        Diagnostic::error(
+            &code::COMMAND_NOT_RUN,
+            format!("could not watch for a foreground interrupt: {error}"),
+        )
+    })?;
+    let mut log_created = false;
+    let finished = output
+        .as_deref()
+        .map(|path| {
+            log_file(path).map(|log| {
+                log_created = true;
+                (path, log)
+            })
+        })
+        .transpose()
+        .and_then(|log| {
+            launch(
+                &mut lease,
+                &argv,
+                log,
+                if wait == Wait::No {
+                    StartWait::No
+                } else {
+                    StartWait::Unlimited
+                },
+                &interrupt,
+                std::os::unix::net::UnixStream::try_clone,
+            )
+        });
+    let interrupted = interrupt.requested();
+    let output = output.filter(|_| log_created);
     // The log is kept for a week from now, when its run is known to have ended.
     if let Some(path) = &output {
         let _ = std::fs::File::options()
@@ -125,9 +146,32 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             .open(path)
             .and_then(|f| f.set_modified(std::time::SystemTime::now()));
     }
-    let ended = finished
-        .as_ref()
-        .map_or(Ended::Cancelled(None), |f| f.ended.clone());
+    let finished = match finished {
+        Err(fault) if interrupted => {
+            let mut report = Outcome::new()
+                .exit(Exit::Interrupted)
+                .diagnostics(warnings)
+                .diagnostics(fault.0);
+            let mut stopped = Diagnostic::error(
+                &code::CANCELLED,
+                format!("run {} was interrupted", lease.run()),
+            );
+            if let Some(path) = output {
+                stopped = stopped.note(format!("captured output is in {}", path.display()));
+                report = report.field("output", &path);
+            }
+            return Ok(report.diagnostic(stopped));
+        }
+        result => result?,
+    };
+    let ended = match finished.as_ref().map(|f| &f.ended) {
+        None | Some(Ended::Cancelled(None)) if interrupted => {
+            Ended::NotRun("interrupted before the command started".to_owned())
+        }
+        Some(Ended::Exited(status)) if interrupted => Ended::Cancelled(Some(*status)),
+        Some(ended) => ended.clone(),
+        None => Ended::Cancelled(None),
+    };
     warnings.extend(warn(&lease, &ended, finished.as_ref()));
     let status = match &ended {
         Ended::Exited(s) | Ended::Cancelled(Some(s)) => Some(*s),
@@ -156,7 +200,12 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         measured: finished.and_then(|f| f.measured),
         output,
     };
-    outcome(report, &ended, &argv, warnings)
+    let outcome = outcome(report, &ended, &argv, warnings)?;
+    Ok(if interrupted {
+        outcome.exit(Exit::Interrupted)
+    } else {
+        outcome
+    })
 }
 
 /// Starts the command under the lease, its output in the log at `output` when one is named, and
@@ -164,23 +213,24 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 fn launch(
     lease: &mut fast_gate_queue::Lease,
     argv: &[OsString],
-    output: Option<&std::path::Path>,
+    output: Option<(&std::path::Path, std::fs::File)>,
     memory_wait: StartWait,
+    interrupt: &Interrupt,
     duplicate: impl FnOnce(
         &std::os::unix::net::UnixStream,
     ) -> std::io::Result<std::os::unix::net::UnixStream>,
 ) -> Result<Option<Finished>, Failure> {
     let run = lease.run().clone();
     let failure = |e: std::io::Error| {
-        Failure::from(Diagnostic::error(
+        Diagnostic::error(
             &code::QUEUE_IO,
             format!("output for run {run} could not be recorded: {e}"),
-        ))
+        )
     };
     let (captures, streams) = match output {
-        Some(path) => {
-            let (capture, out, err) = capture::Capture::start(log_file(path)?, argv, duplicate)
-                .map_err(|e| {
+        Some((path, file)) => {
+            let (capture, out, err) =
+                capture::Capture::start(file, argv, duplicate).map_err(|e| {
                     Failure::from(Diagnostic::error(
                         &code::QUEUE_IO,
                         format!("{} could not capture output: {e}", path.display()),
@@ -194,19 +244,38 @@ fn launch(
         }
         None => (Vec::new(), None),
     };
-    let launched = lease.launch_with_memory_wait(argv, memory_wait, |cmd| {
+    let launched = lease.launch_observed(argv, memory_wait, interrupt, |cmd| {
         if let Some((out, err)) = streams {
             cmd.stdout(out).stderr(err).env(capture::INHERITED, "1");
         }
     });
     let finished = launched.and_then(|launched| match launched {
         Launch::Cancelled => Ok(None),
-        Launch::Started(started) => started.wait().map(Some),
+        Launch::Started(started) => {
+            started
+                .wait_observed(interrupt, |_| {})
+                .map(Some)
+                .map_err(|fault| {
+                    if interrupt.requested() {
+                        Box::new((*fault).note("retirement was not proved"))
+                    } else {
+                        fault
+                    }
+                })
+        }
     });
-    for capture in captures {
-        capture.finish().map_err(failure)?;
+    let mut capture_faults = capture::finish_all(captures)
+        .into_iter()
+        .map(failure)
+        .collect::<Vec<_>>();
+    match finished {
+        Err(fault) if interrupt.requested() => {
+            capture_faults.insert(0, *fault);
+            Err(capture_faults.into())
+        }
+        _ if !capture_faults.is_empty() => Err(capture_faults.into()),
+        result => Ok(result?),
     }
-    Ok(finished?)
 }
 
 /// The warnings a finished run earns: a run that could not be measured, and processes it left.
@@ -449,11 +518,13 @@ mod tests {
             .expect("admitted");
         let marker = dir.path().join("ran");
         let argv = ["touch".into(), marker.clone().into_os_string()];
+        let path = dir.path().join("out");
         let d = launch(
             &mut lease,
             &argv,
-            Some(&dir.path().join("out")),
+            Some((&path, log_file(&path).expect("fixture log"))),
             StartWait::No,
+            &Interrupt::catch().expect("foreground signal handler"),
             |_| Err(std::io::Error::other("duplicate descriptor failed")),
         )
         .expect_err("log duplication must fail before spawn");

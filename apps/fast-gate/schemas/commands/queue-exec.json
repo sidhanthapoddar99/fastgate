@@ -8,6 +8,10 @@
     {
       "type": "object",
       "properties": {
+        "output": {
+          "type": "string",
+          "description": "Captured output available when interrupted settlement could not supply an exec report."
+        },
         "exec": {
           "type": "object",
           "required": [
