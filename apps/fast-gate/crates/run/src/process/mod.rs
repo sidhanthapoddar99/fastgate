@@ -257,7 +257,7 @@ impl Launcher {
             },
             &mut || {
                 let workload_exec = scope::workload_observed(pid, &marker);
-                self.kill_tree(pid);
+                self.kill_tree();
                 workload_exec
             },
         );

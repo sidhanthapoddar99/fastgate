@@ -42,11 +42,10 @@ pub(crate) fn leader_reused(pid: u32, start: u64) -> Result<bool, String> {
 
 pub(crate) fn members(direct: u32) -> Result<BTreeMap<u32, u64>, String> {
     let me = std::process::id();
-    let group = rustix::process::getpgrp().as_raw_nonzero().get();
     let processes = processes()?;
     let mut out = BTreeMap::new();
     for (&pid, task) in &processes {
-        if pid == me || (task.group != group && !descends_from(task, me, &processes)) {
+        if pid == me || !descends_from(task, me, &processes) {
             continue;
         }
         if task.zombie {
@@ -92,15 +91,24 @@ fn reap_adopted(pid: u32) {
 }
 
 pub(crate) fn signal(direct: u32, sig: Signal) -> Result<(), String> {
-    for (pid, started) in members(direct)? {
+    signal_descendants(members(direct)?.into_keys(), sig)
+}
+
+/// A process list supplies candidates only. Read ancestry after opening the pidfd, so even
+/// a list from a replacement cgroup cannot authorize a signal to someone else's process.
+pub(crate) fn signal_descendants(
+    candidates: impl IntoIterator<Item = u32>,
+    sig: Signal,
+) -> Result<(), String> {
+    let me = std::process::id();
+    for pid in candidates.into_iter().filter(|&pid| pid != me) {
         let p = Pid::from_raw(pid as i32).ok_or("no process ID")?;
         let fd = match pidfd_open(p, PidfdFlags::empty()) {
             Ok(fd) => fd,
             Err(rustix::io::Errno::SRCH) => continue,
             Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
         };
-        let Some(task) = task_of(pid)? else { continue };
-        if task.started != started {
+        if !has_ancestor(pid, me)? {
             continue;
         }
         match pidfd_send_signal(&fd, sig) {
@@ -111,57 +119,30 @@ pub(crate) fn signal(direct: u32, sig: Signal) -> Result<(), String> {
     Ok(())
 }
 
+fn has_ancestor(mut pid: u32, root: u32) -> Result<bool, String> {
+    let mut birth = u64::MAX;
+    let mut seen = std::collections::BTreeSet::new();
+    while seen.insert(pid)
+        && let Some(task) = task_of(pid)?
+    {
+        if task.started > birth || task.parent < 2 {
+            break;
+        }
+        if task.parent == root {
+            return Ok(true);
+        }
+        birth = task.started;
+        pid = task.parent;
+    }
+    Ok(false)
+}
+
 /// A live acknowledged command can still anchor its group after its launcher dies. If the
 /// anchor is lost, do not signal a numeric group ID that may have been reused.
 pub(crate) fn anchor_alive(group: u32, anchor: (u32, u64)) -> Result<bool, String> {
     let (pid, start) = anchor;
     task_of(pid)
         .map(|t| t.is_some_and(|t| !t.zombie && t.group == group as i32 && t.started == start))
-}
-
-pub(crate) fn stop_anchored(group: u32, anchor: (u32, u64)) -> Result<bool, String> {
-    let still_owned = || anchor_alive(group, anchor);
-    let (anchor, _) = anchor;
-    if !still_owned()? {
-        return Ok(false);
-    }
-    let anchor_pid = Pid::from_raw(anchor as i32).ok_or("no group anchor PID")?;
-    let anchor_fd = match pidfd_open(anchor_pid, PidfdFlags::empty()) {
-        Ok(fd) => fd,
-        Err(rustix::io::Errno::SRCH) => return Ok(false),
-        Err(e) => return Err(format!("group anchor {anchor} cannot be pinned: {e}")),
-    };
-    for (pid, task) in processes()? {
-        if pid == anchor || task.zombie || task.group != group as i32 {
-            continue;
-        }
-        let Some(process) = Pid::from_raw(pid as i32) else {
-            continue;
-        };
-        let fd = match pidfd_open(process, PidfdFlags::empty()) {
-            Ok(fd) => fd,
-            Err(rustix::io::Errno::SRCH) => continue,
-            Err(e) => return Err(format!("group member {pid} cannot be pinned: {e}")),
-        };
-        if !still_owned()? {
-            return Ok(false);
-        }
-        if task_of(pid)?.is_some_and(|now| now.started == task.started && now.group == task.group) {
-            kill_pinned(&fd, pid)?;
-        }
-    }
-    if !still_owned()? {
-        return Ok(false);
-    }
-    kill_pinned(&anchor_fd, anchor)?;
-    Ok(true)
-}
-
-fn kill_pinned(fd: &rustix::fd::OwnedFd, pid: u32) -> Result<(), String> {
-    match pidfd_send_signal(fd, Signal::KILL) {
-        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-        Err(e) => Err(format!("process {pid} cannot be stopped: {e}")),
-    }
 }
 
 #[derive(Debug, Clone, Copy)]

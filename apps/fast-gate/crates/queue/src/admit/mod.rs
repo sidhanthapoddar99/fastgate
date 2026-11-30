@@ -290,15 +290,17 @@ impl Queue {
                 outside.tickets.iter().filter_map(|peer| peer.disk.as_ref()),
             );
             let a = self.store.admission()?;
-            let step = self.step(&a, &mut ticket, &mut file, wait, started, &disk)?;
+            let step = self.step(&a, &mut ticket, &mut file, wait, started, &disk);
             drop(a);
-            match step {
+            if !outside.retiring.is_empty() || matches!(step, Ok(Step::Granted(_))) {
+                let store = self.store.clone();
+                let _ = std::thread::Builder::new().spawn(move || store.cleanup());
+            }
+            match step? {
                 // The grant goes back at once; what dead runs left is set aside beside it, and a
                 // process that exits first leaves the rest to the next sweep.
                 Step::Granted(mut lease) => {
                     lease.slice = planned;
-                    let store = self.store.clone();
-                    let _ = std::thread::Builder::new().spawn(move || store.cleanup());
                     return Ok(*lease);
                 }
                 Step::Waits(v, poll) => {
@@ -468,6 +470,7 @@ impl Queue {
         self.store.recover_memory(a)?;
         let mut scan = self.store.scan()?;
         self.store.reclaim(a, &scan.dead)?;
+        self.store.schedule_retirement(a, &scan.retiring)?;
         // A stalled waiter, and an entry that cannot be read, are still in the queue: their
         // holds and cancels stay for when they check again.
         let mut present: std::collections::BTreeSet<RunId> = scan

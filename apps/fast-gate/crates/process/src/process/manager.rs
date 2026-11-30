@@ -1,10 +1,10 @@
 //! The user's systemd manager, which owns every slice and scope of a run: where its cgroup lies,
 //! and whether it can be reached and delegates what the slices need.
 
-use crate::client::{properties, property};
+use crate::client::{self, properties, property};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::Instant;
 
 /// The root of the cgroup v2 tree.
 const CGROUP_ROOT: &str = "/sys/fs/cgroup";
@@ -72,15 +72,16 @@ pub(super) fn command(program: &str) -> Command {
 }
 
 /// A user manager that can supply the cgroup identity used to retire a runner slice.
-pub(super) struct GuardedManager(PathBuf);
-
-impl GuardedManager {
-    pub(super) fn dir(self) -> PathBuf {
-        self.0
-    }
+pub(super) struct GuardedManager {
+    pub(super) dir: PathBuf,
+    pub(super) deadline: Instant,
 }
 
 pub(super) fn guarded() -> Result<GuardedManager, String> {
+    guarded_until(client::default_deadline())
+}
+
+pub(super) fn guarded_until(deadline: Instant) -> Result<GuardedManager, String> {
     let dir = manager_dir()?;
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     reachable(&dir, runtime.as_deref())?;
@@ -91,13 +92,13 @@ pub(super) fn guarded() -> Result<GuardedManager, String> {
         &mut command("systemctl"),
         "-.slice",
         &["ControlGroupId"],
-        Duration::from_secs(5),
+        deadline,
     )
     .map_err(|why| format!("{required}: {why}"))?;
     property(&reply, "ControlGroupId")
         .and_then(|value| value.parse::<u64>().ok())
         .ok_or_else(|| format!("{required}; the user manager did not supply the property"))?;
-    Ok(GuardedManager(dir))
+    Ok(GuardedManager { dir, deadline })
 }
 
 /// Whether the manager at `dir` can be reached through the bus in `runtime` and delegates the
