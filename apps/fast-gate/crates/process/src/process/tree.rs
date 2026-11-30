@@ -9,7 +9,6 @@
 //! empty tree.
 
 use nix::sys::wait::{Id, WaitPidFlag, waitid};
-use nix::unistd::Pid;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::RwLock;
 
@@ -141,19 +140,16 @@ pub(super) fn leftovers() -> (Vec<Live>, Option<String>) {
 /// Once known groups are signalled or seen to have ended, reap adopted children and
 /// confirm there is no live child with the kernel, including an unobserved daemon.
 pub fn no_children() -> Result<bool, String> {
-    super::owned::with_children(|tracked| {
-        for _ in 0..64 {
-            match super::writes::wait(Pid::from_raw(-1)) {
-                Err(nix::errno::Errno::ECHILD) => return Ok(true),
-                Err(e) => return Err(format!("the subreaper could not check for children: {e}")),
-                Ok(None) => return Ok(false),
-                Ok(Some(pid)) => {
-                    tracked.remove(&pid.as_raw());
-                }
-            }
-        }
-        Ok(false)
-    })
+    super::reaper::no_children()
+}
+
+pub(super) fn zombie_children() -> Vec<rustix::process::Pid> {
+    let scan = scan();
+    scan.procs
+        .into_iter()
+        .filter(|(_, task)| task.parent == scan.own && task.zombie)
+        .filter_map(|(pid, _)| rustix::process::Pid::from_raw(pid))
+        .collect()
 }
 
 pub(super) fn kill_seen(pids: &[Live], fault: &mut Option<String>) {
@@ -281,7 +277,7 @@ pub fn kill_all() -> Result<bool, String> {
     kill_passes(
         &mut || {
             super::owned::kill_children();
-            reap();
+            let _ = super::reaper::sweep();
             scan()
         },
         &mut signal,
@@ -311,23 +307,6 @@ fn kill_passes(
         scan.errors.is_empty() && left.is_empty()
     });
     first_error.map_or(Ok(gone), Err)
-}
-
-/// Reaps the targets' processes that ended as fast-gate's own children, so none stays a zombie:
-/// those left to fast-gate as their reaper. A child in fast-gate's own process group, such as a
-/// `systemctl` call, is left to the thread that waits for it, and a child fast-gate started for a
-/// target is left to the launcher, which keeps it unreaped until its tree retired, so its group's
-/// ID is never given to another process meanwhile. A zombie left this way has ended, so no scan
-/// counts it.
-pub fn reap() {
-    let scan = scan();
-    let started = super::owned::children();
-    let group = scan.procs.get(&scan.own).map_or(scan.own, |p| p.group);
-    for (pid, p) in &scan.procs {
-        if p.parent == scan.own && p.zombie && p.group != group && !started.contains(pid) {
-            let _ = super::writes::wait(Pid::from_raw(*pid));
-        }
-    }
 }
 
 /// Every process in `/proc`. A process that ended between the listing and the read is left out,

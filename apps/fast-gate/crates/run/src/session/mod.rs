@@ -28,7 +28,7 @@ use crate::driver::Event;
 use crate::folder::Folder;
 use crate::guard::{self, Guard};
 use crate::machine::{LoadWatch, Machine, Need, Seen, Share};
-use crate::process::{owned, scope, tree};
+use crate::process::{owned, scope};
 use crate::verdict::{Judged, TargetStatus};
 use fast_gate_config::Config;
 use fast_gate_diag::{Diagnostic, codes::run as code};
@@ -186,7 +186,8 @@ pub fn run(
         None
     };
     // Targets and their prepare steps are serialized in this supervisor.
-    tree::become_subreaper().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
+    let _reaper = fast_gate_process::process::reaper::Reaper::start()
+        .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     let share = req.machine.reserve(&Need {
         threads: req.threads,
         connections: 0,

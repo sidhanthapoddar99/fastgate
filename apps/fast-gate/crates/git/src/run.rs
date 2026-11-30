@@ -1,6 +1,7 @@
 //! Runs one git command and reads its output, with every failure as a diagnostic.
 
 use fast_gate_diag::{Diagnostic, codes};
+use fast_gate_process::process::reaper;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::OnceLock;
@@ -26,12 +27,13 @@ pub struct Ran {
 fn local_vars() -> fast_gate_diag::Result<&'static [String]> {
     static VARS: OnceLock<Result<Vec<String>, String>> = OnceLock::new();
     let vars = VARS.get_or_init(|| {
-        let out = Command::new("git")
-            .args(["rev-parse", "--local-env-vars"])
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .output()
-            .map_err(|e| format!("`git rev-parse --local-env-vars` could not start: {e}"))?;
+        let out = reaper::output(
+            Command::new("git")
+                .args(["rev-parse", "--local-env-vars"])
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE"),
+        )
+        .map_err(|e| format!("`git rev-parse --local-env-vars` could not start: {e}"))?;
         if !out.status.success() {
             return Err(format!(
                 "`git rev-parse --local-env-vars` failed: {}",
@@ -84,7 +86,7 @@ pub fn git_with(
     if let Some(index) = index {
         c.env("GIT_INDEX_FILE", index);
     }
-    let out: Output = c.args(args).output().map_err(|e| {
+    let out: Output = reaper::output(c.args(args)).map_err(|e| {
         fail(
             &codes::git::GIT_FAILED,
             format!("`{shown}` could not start: {e}"),
