@@ -9,6 +9,7 @@ mod within;
 use plan::above_bound;
 pub(crate) use plan::budget;
 pub use plan::plan;
+pub(crate) use plan::plan_observed;
 use validate::{check_ask, never_starts};
 pub(crate) use within::uncovered;
 
@@ -264,7 +265,6 @@ impl Queue {
         if let Some(policy) = &own.disk {
             policy.reclaim(&self.store);
         }
-        let mut file: Option<TicketFile> = None;
         let admission = self.store.admission()?;
         self.store.recover_memory(&admission)?;
         self.register(&admission, &own.run)?;
@@ -275,13 +275,19 @@ impl Queue {
         own.seq = self.store.next_seq(&admission)?;
         own.registered_tick = Some(model::boot_ms());
         own.asked_at_ms = now_ms();
-        let (mut ticket, mut admission) = (Some(own), Some(admission));
+        let mut file = Some(self.store.write_ticket(&admission, &own)?);
+        drop(admission);
+        let mut ticket = Some(own);
         loop {
-            let a = match admission.take() {
-                Some(a) => a,
-                None => self.store.admission()?,
-            };
-            let step = self.step(&a, &mut ticket, &mut file, wait, started)?;
+            // Publish the ticket first, then probe without holding the account lock.
+            let outside = self.store.scan()?;
+            let own_disk = ticket.as_ref().and_then(|own| own.disk.as_ref());
+            let disk = crate::disk::ProbeSet::for_waiter(
+                own_disk,
+                outside.tickets.iter().filter_map(|peer| peer.disk.as_ref()),
+            );
+            let a = self.store.admission()?;
+            let step = self.step(&a, &mut ticket, &mut file, wait, started, &disk)?;
             drop(a);
             match step {
                 // The grant goes back at once; what dead runs left is set aside beside it, and a
@@ -309,6 +315,7 @@ impl Queue {
         file: &mut Option<TicketFile>,
         wait: Wait,
         started: Instant,
+        disk: &crate::disk::ProbeSet,
     ) -> fast_gate_diag::Result<Step> {
         let t = ticket
             .as_ref()
@@ -322,7 +329,7 @@ impl Queue {
                 format!("run {}: {why}", t.run),
             )));
         }
-        let (scan, plan) = replan_after_cache(&self.store, a, t, || self.plan_with(a, t))?;
+        let (scan, plan) = replan_after_cache(&self.store, a, t, || self.plan_with(a, t, disk))?;
         if scan.cancels.contains(&t.run) {
             drop(file.take());
             self.store.clear_cancel(&t.run)?;
@@ -441,7 +448,12 @@ impl Queue {
     }
 
     /// Reads the queue, sets aside what died, and plans with `own` among the waiters.
-    fn plan_with(&self, a: &Admission, own: &Ticket) -> fast_gate_diag::Result<(Scan, Plan)> {
+    fn plan_with(
+        &self,
+        a: &Admission,
+        own: &Ticket,
+        disk: &crate::disk::ProbeSet,
+    ) -> fast_gate_diag::Result<(Scan, Plan)> {
         self.store.recover_memory(a)?;
         let mut scan = self.store.scan()?;
         self.store.reclaim(a, &scan.dead)?;
@@ -482,6 +494,7 @@ impl Queue {
             tickets,
             &served,
             Some(&own.run),
+            disk,
         )?;
         Ok((scan, plan))
     }

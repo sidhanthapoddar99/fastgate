@@ -160,10 +160,12 @@ impl Lease {
         use crate::bounded_io;
         let deadline = Some(Instant::now() + bounded_io::READ_TIMEOUT);
         bounded_io::within(deadline, || {
-            let admission = self.store.admission_for_start(deadline)?;
             let registration = self.record().ticket.registration();
+            let disk = self.store.disk_observation(&registration)?;
+            let admission = self.store.admission_for_start(deadline)?;
             self.store.registered_launch(&registration)?;
-            self.store.resources_allow_start(&registration, watch)?;
+            self.store
+                .resources_allow_start(&registration, watch, &disk)?;
             crate::launch::check_time(deadline, None)?;
             Ok(admission)
         })

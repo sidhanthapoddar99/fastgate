@@ -15,16 +15,18 @@ pub(crate) const MAX_BYTES: usize = 1 << 20;
 type Job = Box<dyn FnOnce() + Send>;
 type Readers = mpsc::SyncSender<Job>;
 
-fn readers() -> io::Result<&'static Readers> {
-    static READERS: OnceLock<io::Result<Readers>> = OnceLock::new();
-    READERS
+fn pool(
+    storage: &'static OnceLock<io::Result<Readers>>,
+    name: &str,
+) -> io::Result<&'static Readers> {
+    storage
         .get_or_init(|| {
             let (send, receive) = mpsc::sync_channel::<Job>(32);
             let receive = Arc::new(Mutex::new(receive));
             for _ in 0..2 {
                 let receive = Arc::clone(&receive);
                 std::thread::Builder::new()
-                    .name("fast-gate-read".into())
+                    .name(name.into())
                     .spawn(move || {
                         loop {
                             let next = receive.lock().ok().and_then(|rx| rx.recv().ok());
@@ -37,6 +39,23 @@ fn readers() -> io::Result<&'static Readers> {
         })
         .as_ref()
         .map_err(|e| io::Error::other(format!("queue readers could not be started: {e}")))
+}
+
+fn readers() -> io::Result<&'static Readers> {
+    static READERS: OnceLock<io::Result<Readers>> = OnceLock::new();
+    pool(&READERS, "fast-gate-read")
+}
+
+pub(crate) fn submit_disk(end: Instant, work: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    static READERS: OnceLock<io::Result<Readers>> = OnceLock::new();
+    let read = Box::new(move || {
+        if Instant::now() < end {
+            work();
+        }
+    });
+    pool(&READERS, "fast-gate-disk")?
+        .try_send(read)
+        .map_err(|_| io::Error::other("disk readers are busy"))
 }
 
 thread_local! {

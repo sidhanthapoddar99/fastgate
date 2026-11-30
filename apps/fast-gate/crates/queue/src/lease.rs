@@ -130,9 +130,10 @@ impl Lease {
                 deadline,
                 true,
                 |deadline| {
+                    let disk = store.disk_observation(&registration)?;
                     let admission = store.admission_for_start(deadline)?;
                     store.registered_launch(&registration)?;
-                    store.resources_allow_start(&registration, &watch)?;
+                    store.resources_allow_start(&registration, &watch, &disk)?;
                     Ok(admission)
                 },
                 || Ok(()),

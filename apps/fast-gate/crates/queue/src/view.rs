@@ -1,6 +1,6 @@
 //! What `fast-gate queue` shows: what runs, what waits and why, read without changing anything.
 
-use crate::admit::{Queue, plan};
+use crate::admit::{Queue, plan_observed};
 use crate::machine::{Machine, procs};
 use crate::model::{Budget, Class, Priority, RunId, now_ms};
 use crate::schedule::{HoldBy, Live, Reason, Verdict};
@@ -126,7 +126,20 @@ impl Queue {
         let served = self.store.served(&admission)?;
         drop(admission);
         let budget = crate::admit::budget(&self.limits, &machine, &scan.leases)?;
-        let mut plan = plan(&self.limits, &machine, &scan, scan.tickets.clone(), &served)?;
+        let disk = crate::disk::ProbeSet::observe(
+            scan.tickets
+                .iter()
+                .chain(scan.leases.iter().map(|live| &live.lease.ticket))
+                .filter_map(|ticket| ticket.disk.as_ref()),
+        );
+        let mut plan = plan_observed(
+            &self.limits,
+            &machine,
+            &scan,
+            scan.tickets.clone(),
+            &served,
+            &disk,
+        )?;
         if let Some(d) = scan.damaged.iter().find(|d| d.blocks_plan()) {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });
         }
@@ -134,7 +147,7 @@ impl Queue {
         let running: Vec<Running> = scan
             .leases
             .iter()
-            .map(|l| running(&self.store, l, now))
+            .map(|l| running(&self.store, l, now, &disk))
             .collect();
         let mut waiting: Vec<Waiting> = Vec::new();
         for (run, verdict) in &plan.entries {
@@ -179,7 +192,7 @@ impl Queue {
     }
 }
 
-fn running(store: &crate::Store, l: &Live, now: u64) -> Running {
+fn running(store: &crate::Store, l: &Live, now: u64, disk: &crate::disk::ProbeSet) -> Running {
     let t = &l.lease.ticket;
     Running {
         run: t.run.clone(),
@@ -198,7 +211,7 @@ fn running(store: &crate::Store, l: &Live, now: u64) -> Running {
         disk_start_block: t
             .disk
             .as_ref()
-            .and_then(crate::disk::Policy::blocked)
+            .and_then(|policy| disk.blocked(policy))
             .as_ref()
             .map(reason_text),
         group_uncertainty: group_uncertainty(store, t)

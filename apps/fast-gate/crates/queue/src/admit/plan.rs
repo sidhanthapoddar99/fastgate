@@ -66,7 +66,20 @@ pub fn plan(
     tickets: Vec<Ticket>,
     served: &BTreeMap<String, u64>,
 ) -> fast_gate_diag::Result<Plan> {
-    plan_for(limits, machine, scan, tickets, served, None)
+    let disk =
+        crate::disk::ProbeSet::observe(tickets.iter().filter_map(|ticket| ticket.disk.as_ref()));
+    plan_observed(limits, machine, scan, tickets, served, &disk)
+}
+
+pub(crate) fn plan_observed(
+    limits: &Limits,
+    machine: &Machine,
+    scan: &Scan,
+    tickets: Vec<Ticket>,
+    served: &BTreeMap<String, u64>,
+    disk: &crate::disk::ProbeSet,
+) -> fast_gate_diag::Result<Plan> {
+    plan_for(limits, machine, scan, tickets, served, None, disk)
 }
 
 /// As above, but the caller must know its own bounds even if its ticket is held.
@@ -77,6 +90,7 @@ pub(super) fn plan_for(
     tickets: Vec<Ticket>,
     served: &BTreeMap<String, u64>,
     caller: Option<&RunId>,
+    disk: &crate::disk::ProbeSet,
 ) -> fast_gate_diag::Result<Plan> {
     let budget = budget(limits, machine, &scan.leases)?;
     let bounds = read_bounds(&tickets);
@@ -108,7 +122,7 @@ pub(super) fn plan_for(
             None
         };
         if held.is_none()
-            && let Some(reason) = ticket.disk.as_ref().and_then(crate::disk::Policy::blocked)
+            && let Some(reason) = ticket.disk.as_ref().and_then(|policy| disk.blocked(policy))
         {
             if own && let Some(error) = crate::disk::unusable(&reason) {
                 return Err(error);
@@ -235,7 +249,7 @@ mod tests {
                 GIB + 8192
             };
             queue.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, room));
-            queue.plan_with(&admission, &ticket)
+            queue.plan_with(&admission, &ticket, &crate::disk::ProbeSet::default())
         })
         .expect("re-read MemAvailable");
         assert_eq!(reads, 2);
@@ -326,6 +340,60 @@ mod tests {
     }
 
     #[test]
+    fn a_stalled_disk_read_does_not_hold_account_admission() {
+        use std::sync::{Arc, Condvar, Mutex, mpsc};
+        use std::time::Instant;
+
+        let dir = tempfile::tempdir().expect("temp");
+        let mut slowness = queue(dir.path(), 0);
+        slowness.limits.disk_floor = Amount::Count(1);
+        let healthy = slowness.clone();
+        let mount = dir.path().join("stalled");
+        slowness.disk_paths.push(mount.clone());
+        let slow = request("slow", 1, dir.path());
+        let ticket = slowness.store.ticket_path(&slow.run);
+        let (started, saw) = mpsc::sync_channel(2);
+        let stopped = Arc::new((Mutex::new(false), Condvar::new()));
+        let end = Arc::clone(&stopped);
+        let _fixture = crate::disk::test_probe::install(mount, move || {
+            if ticket.exists() {
+                let _ = started.try_send(());
+                let _ = end
+                    .1
+                    .wait_timeout_while(
+                        end.0.lock().expect("test signal"),
+                        Duration::from_secs(5),
+                        |released| !*released,
+                    )
+                    .expect("temp fixture kept its notification");
+            }
+        });
+
+        std::thread::scope(|thread| {
+            let slow = thread.spawn(|| slowness.admit(slow, Wait::yes(), &mut |_| {}));
+            saw.recv_timeout(Duration::from_secs(3))
+                .expect("published ticket and stalled probe");
+            let a = healthy
+                .store
+                .admission_for_start(Some(Instant::now() + Duration::from_millis(400)))
+                .expect("the slow path did not pin admission");
+            drop(a);
+            let decision = crate::bounded_io::within(
+                Some(Instant::now() + Duration::from_millis(500)),
+                || healthy.admit(request("healthy", 1, dir.path()), Wait::No, &mut |_| {}),
+            );
+            let _lease = decision.expect("an independent checkout can get its grant");
+            let error = slow
+                .join()
+                .expect("slow caller")
+                .expect_err("unreadable path");
+            assert_eq!(error.code.id, code::MACHINE_UNREADABLE.id);
+            *stopped.0.lock().expect("signal") = true;
+            stopped.1.notify_all();
+        });
+    }
+
+    #[test]
     fn a_failed_planning_read_of_the_callers_bound_is_an_error_even_when_held() {
         use crate::model::Ticket;
         let dir = tempfile::tempdir().expect("temp");
@@ -352,6 +420,7 @@ mod tests {
             vec![ticket],
             &Default::default(),
             Some(&run),
+            &crate::disk::ProbeSet::default(),
         )
         .expect_err("a failed observation cannot turn into a wait");
         assert_eq!(diagnostic.code.id, code::MACHINE_UNREADABLE.id);

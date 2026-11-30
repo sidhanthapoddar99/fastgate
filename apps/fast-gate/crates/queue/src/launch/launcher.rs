@@ -414,13 +414,14 @@ impl Call {
         asked: &AtomicBool,
         deadline: Option<Instant>,
     ) -> fast_gate_diag::Result<Option<(Admission, LaunchRecord)>> {
+        let disk = store.disk_observation(&self.registration)?;
         let a = store.admission_for_start(deadline)?;
         let Some(record) = self.start_registration(store, asked)? else {
             return Ok(None);
         };
         let inherited_watch = self.inherited_watch(store, &record).map_err(start_fault)?;
         if let Some(watch) = inherited_watch.as_ref().or(self.watch.as_ref()) {
-            store.resources_allow_start(&self.registration, watch)?;
+            store.resources_allow_start(&self.registration, watch, &disk)?;
         }
         Ok(Some((a, record)))
     }
