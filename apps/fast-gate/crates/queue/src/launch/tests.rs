@@ -150,6 +150,41 @@ fn a_lost_create_reply_leaves_a_recoverable_monitor_claim() {
 }
 
 #[test]
+fn a_launcher_that_uses_its_start_budget_defers_monitor_stop() {
+    let root = tempfile::tempdir().expect("private store");
+    let (store, mut lease, slice) = planned(root.path());
+    let id = lease.run().clone();
+    let timeout = Duration::from_secs(2);
+    let mut pending = None;
+    let fault = lease
+        .launch_with_creator(
+            &["true".into()],
+            StartWait::For(timeout),
+            |_| std::thread::sleep(timeout),
+            |planned, ack, cap, weight| {
+                pending = Some(check_claim(&store, &id, planned, ack));
+                planned.create(ack, cap, weight)
+            },
+        )
+        .expect_err("expired launch cannot spawn");
+    assert!(fault.cause.contains("deadline"), "{fault:?}");
+    let pending = pending.expect("durable monitor claim");
+    assert!(
+        slice.dir().is_dir(),
+        "foreground cleanup used no new budget"
+    );
+    assert!(pending.is_file(), "the unbound monitor can be swept");
+    store.cleanup();
+    assert!(pending.is_file(), "the starter still owns its lock");
+    lease.release().expect("release starter's lock");
+    assert_eq!(
+        store.lease_liveness(&store.lease_path(&id)),
+        crate::store::Liveness::Dead
+    );
+    removed(&store, &slice, &pending);
+}
+
+#[test]
 fn a_dead_starters_claim_waits_for_delayed_manager_creation() {
     let root = tempfile::tempdir().expect("private store");
     let (store, mut lease, slice) = planned(root.path());

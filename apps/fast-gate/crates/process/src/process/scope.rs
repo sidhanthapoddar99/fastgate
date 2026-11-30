@@ -166,7 +166,11 @@ impl RunSlice {
         self.stop_until(client::default_deadline())
     }
 
-    fn stop_until(&self, deadline: Instant) -> Result<(), String> {
+    /// Try cleanup within the owning operation's deadline. On failure the claim remains valid.
+    pub fn stop_until(&self, deadline: Instant) -> Result<(), String> {
+        if Instant::now() >= deadline {
+            return Err("the runner slice stop deadline elapsed".into());
+        }
         self.stop_with(deadline, |object, pin| stop_object(object, pin, deadline))
     }
 

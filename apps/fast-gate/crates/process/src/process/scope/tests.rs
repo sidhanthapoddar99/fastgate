@@ -309,6 +309,21 @@ fn a_removed_owned_cgroup_retires_even_when_its_open_counter_returns_enodev() {
 }
 
 #[test]
+fn failed_start_cleanup_does_not_renew_an_expired_start_budget() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let id = fixture_name(root.path());
+    let owned = LiveRunner::create(pending_runner(root.path(), &id));
+    let result = owned.0.stop_until(Instant::now());
+    assert!(matches!(result, Err(why) if why.contains("deadline elapsed")));
+    assert!(owned.0.dir.is_dir(), "the expired start did not call stop");
+    assert!(root.path().join(id).join("scope").is_file(), "claim kept");
+    owned
+        .0
+        .stop()
+        .expect("later retirement has a separate budget");
+}
+
+#[test]
 fn a_runner_sweep_retains_an_absent_claim_and_recovers_the_late_slice() {
     let root = tempfile::tempdir().expect("scratch root");
     let root = root.path();

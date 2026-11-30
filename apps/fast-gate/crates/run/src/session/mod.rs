@@ -329,7 +329,7 @@ fn guarded(
             {
                 Ok(evidence) => evidence,
                 Err(why) => {
-                    if slice.stop().is_ok() {
+                    if slice.stop_until(deadline).is_ok() {
                         owned::release();
                     } else {
                         req.scratch.retain_for_recovery();

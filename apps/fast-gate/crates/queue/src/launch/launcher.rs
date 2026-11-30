@@ -549,7 +549,13 @@ impl Call {
         record.stage = Stage::Running;
         store
             .write_launch(a, &self.registration.run, &record)
-            .map_err(|d| d.cause)
+            .map_err(|d| d.cause)?;
+        if matches!(&self.tree, Tree::Slice(_)) {
+            store
+                .confirm_monitor(a, ack_name(&self.ack))
+                .map_err(|d| d.cause)?;
+        }
+        Ok(())
     }
 
     fn spawn_gate(
@@ -570,11 +576,7 @@ impl Call {
             rustix::process::set_child_subreaper(Some(pid))
                 .map_err(|e| format!("the launcher could not adopt orphaned descendants: {e}"))?;
         }
-        let timeout = super::handoff::SPAWN_TIMEOUT;
-        let remaining = deadline.map_or(timeout, |end| {
-            end.saturating_duration_since(Instant::now()).min(timeout)
-        });
-        let child = super::handoff::spawn(cmd, remaining).map_err(|e| timed_why(deadline, e))?;
+        let child = super::handoff::spawn(cmd, deadline).map_err(|e| timed_why(deadline, e))?;
         match handoff.peer(child.id(), deadline) {
             Ok(pending) => Ok((child, pending)),
             Err(e) => {

@@ -67,7 +67,7 @@ pub fn run_until(
         } else {
             Stdio::null()
         });
-    let mut child = spawn(command, end.saturating_duration_since(Instant::now()))?;
+    let mut child = spawn(command, end)?;
     let result = collect(&mut child, capture, end);
     if result.is_err() {
         stop(child);
@@ -122,17 +122,46 @@ fn elapsed() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "systemd client deadline elapsed")
 }
 
-pub fn spawn(mut cmd: Command, wait: Duration) -> io::Result<Child> {
+pub fn spawn(mut cmd: Command, deadline: Instant) -> io::Result<Child> {
+    spawn_with(
+        deadline,
+        |work| {
+            std::thread::Builder::new()
+                .name("fast-gate-spawn".into())
+                .spawn(work)
+                .map(drop)
+        },
+        move || cmd.spawn(),
+    )
+}
+
+fn spawn_with(
+    deadline: Instant,
+    dispatch: impl FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<()>,
+    launch: impl FnOnce() -> io::Result<Child> + Send + 'static,
+) -> io::Result<Child> {
+    if Instant::now() >= deadline {
+        return Err(elapsed());
+    }
     let (send, recv) = std::sync::mpsc::sync_channel(0);
-    std::thread::Builder::new()
-        .name("fast-gate-spawn".into())
-        .spawn(move || {
-            if let Err(std::sync::mpsc::SendError(Ok(child))) = send.send(cmd.spawn()) {
-                stop(child);
-            }
-        })?;
-    recv.recv_timeout(wait)
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "launch handoff deadline elapsed"))?
+    dispatch(Box::new(move || {
+        let child = if Instant::now() < deadline {
+            launch()
+        } else {
+            Err(elapsed())
+        };
+        if let Err(std::sync::mpsc::SendError(Ok(child))) = send.send(child) {
+            stop(child);
+        }
+    }))?;
+    let child = recv
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|_| elapsed())??;
+    if Instant::now() >= deadline {
+        stop(child);
+        return Err(elapsed());
+    }
+    Ok(child)
 }
 
 pub fn stop(mut child: Child) {
@@ -203,5 +232,29 @@ mod tests {
         let error = run_until(&mut impossible, Capture::None, Instant::now())
             .expect_err("expired calls are never spawned");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn a_delayed_spawn_worker_never_invokes_the_client_after_the_deadline() {
+        let (release, wait) = std::sync::mpsc::channel();
+        let mut worker = None;
+        let error = spawn_with(
+            Instant::now() + Duration::from_millis(50),
+            |launch| {
+                worker = Some(std::thread::spawn(move || {
+                    wait.recv().expect("caller returned");
+                    launch();
+                }));
+                Ok(())
+            },
+            || panic!("the expired manager client was invoked"),
+        )
+        .expect_err("the caller times out before the worker is released");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        release.send(()).expect("resume the delayed worker");
+        worker
+            .expect("worker dispatched")
+            .join()
+            .expect("no invocation");
     }
 }

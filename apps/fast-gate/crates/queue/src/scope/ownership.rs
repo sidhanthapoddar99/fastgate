@@ -180,11 +180,18 @@ impl Slice {
     fn stop_within(&self, owned: &SliceOwnership, now: bool) -> bool {
         let Ok(output) = super::oom::properties(
             &self.name,
-            &["LoadState", "ActiveState", "InvocationID", "Description"],
+            &[
+                "LoadState",
+                "ActiveState",
+                "Job",
+                "InvocationID",
+                "ControlGroupId",
+                "Description",
+            ],
         ) else {
             return false;
         };
-        if property(&output, "LoadState") == Some("not-found") {
+        if inactive_without_job(&output) {
             return !matches!(owned, SliceOwnership::Claimed { .. }) && super::missing(&self.dir);
         }
         let _held = match owned {
@@ -227,6 +234,14 @@ impl Slice {
     }
 }
 
+fn inactive_without_job(output: &str) -> bool {
+    property(output, "LoadState") == Some("not-found")
+        || (property(output, "ActiveState") == Some("inactive")
+            && property(output, "Job") == Some("")
+            && property(output, "InvocationID") == Some("")
+            && property(output, "ControlGroupId") == Some("0"))
+}
+
 fn pressure_scale() -> u32 {
     // systemd stores ManagedOOMMemoryPressureLimit on the full uint32 scale.
     (u64::from(u32::MAX) * 40 / 100) as u32
@@ -250,6 +265,17 @@ fn inode_of(fd: &OwnedFd) -> Result<(u64, u64), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_inactive_slice_placeholder_proves_no_unit_only_without_a_job_or_cgroup() {
+        let inactive = "LoadState=loaded\nActiveState=inactive\nInvocationID=\nControlGroupId=0\n";
+        assert!(inactive_without_job(&format!("{inactive}Job=\n")));
+        assert!(!inactive_without_job(&format!("{inactive}Job=813\n")));
+        assert!(!inactive_without_job(inactive));
+        assert!(!inactive_without_job(
+            &format!("{inactive}Job=\n").replace("ControlGroupId=0", "ControlGroupId=90")
+        ));
+    }
 
     fn bind_live(slice: &Slice, created: &SliceOwnership) -> SliceOwnership {
         let end = client::deadline();

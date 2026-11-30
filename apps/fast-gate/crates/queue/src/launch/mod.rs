@@ -226,22 +226,10 @@ impl Lease {
         {
             return Ok(Launch::Cancelled);
         }
-        let starter = self.start_launcher(slice.as_ref(), cap, &ack, argv, wait, setup);
-        let (child, warnings) = match starter {
-            Ok(launched) => launched,
-            Err(d) => {
-                // Nothing was spawned. Make this handoff recoverable even without a group.
-                if owns {
-                    let a = store.admission()?;
-                    store.end_launch(&a, &registration, ack_name)?;
-                }
-                if let Some(slice) = &slice {
-                    slice.stop_owned(&slice_ownership, true);
-                }
-                let _ = std::fs::remove_file(&ack);
-                return Err(d);
-            }
-        };
+        // If the launcher fails to start, the record and monitor claim let a later sweep
+        // retire the unattached launch after the starter's lock is gone.
+        let (child, warnings) =
+            self.start_launcher(slice.as_ref(), cap, &ack, argv, wait, setup)?;
         Ok(Launch::Started(Box::new(Started {
             child,
             store,
@@ -269,10 +257,7 @@ impl Lease {
         let mut cmd = self.command(slice, cap, ack, argv, wait)?;
         setup(&mut cmd);
         let program = cmd.get_program().to_owned();
-        let mut child = crate::bounded_io::within(deadline, || {
-            handoff::spawn(cmd, crate::bounded_io::remaining(handoff::SPAWN_TIMEOUT))
-        })
-        .map_err(|e| not_started(&program, &e))?;
+        let mut child = handoff::spawn(cmd, deadline).map_err(|e| not_started(&program, &e))?;
         if let Err(e) = AckFile::authorize(ack, self.record().ticket.seq) {
             let _ = child.kill();
             let _ = std::thread::Builder::new().spawn(move || child.wait());
@@ -345,7 +330,8 @@ impl Lease {
         record.ack = Some(ack.to_owned());
         self.store.write_launch(&a, self.run(), &record)?;
         if let Some(slice) = slice {
-            self.store.claim_monitor(&a, registration, ack, slice)?;
+            self.store
+                .claim_monitor(&a, registration, ack, slice, SliceOwnership::claim(ack))?;
         }
         a.release()
             .map_err(|e| crate::store::io(self.store.root(), "unlocked", &e))?;
@@ -374,7 +360,8 @@ impl Lease {
         record.scope = Some(slice.scope.clone());
         record.slice_ownership = owned.clone();
         self.store.write_launch(&a, self.run(), &record)?;
-        self.store.confirm_monitor(&a, ack)?;
+        self.store
+            .claim_monitor(&a, registration, ack, slice, owned.clone())?;
         a.release()
             .map_err(|e| crate::store::io(self.store.root(), "unlocked", &e))?;
         Ok(true)
