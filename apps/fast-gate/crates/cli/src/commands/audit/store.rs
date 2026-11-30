@@ -2,12 +2,12 @@
 
 use fast_gate_config::Loaded;
 use fast_gate_home::{Area, Home, ProjectId};
-use fast_gate_observe::{Evidence, Input, RunIdentity, Unkeyable, VERSION, forbidden};
+use fast_gate_observe::{Evidence, Input, RunIdentity, Unkeyable, VERSION, forbidden, probe};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     path::{Component, Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 const AREA: &str = "observed-v1";
@@ -90,9 +90,26 @@ pub(crate) fn save(
     home: &Home,
     project: &ProjectId,
     name: &str,
+    audit: Audit,
+    until: Instant,
+) -> Result<Audit, String> {
+    let (home, project, name) = (home.clone(), project.clone(), name.to_owned());
+    probe::within(until, move || {
+        publish(&home, &project, &name, &audit, until)?;
+        Ok(audit)
+    })
+    .map_err(|why| super::verification::fault("publication", &why))?
+}
+
+fn publish(
+    home: &Home,
+    project: &ProjectId,
+    name: &str,
     audit: &Audit,
+    until: Instant,
 ) -> Result<(), String> {
     let (dir, _) = home.project_dir(Area::Runs, project).map_err(|d| d.cause)?;
+    probe::remaining(until).map_err(|why| super::verification::fault("publication", &why))?;
     let dir = dir.join(AREA);
     let _ = fast_gate_home::entry_dir(&dir).map_err(|d| d.cause)?;
     let path = dir.join(format!("{name}.json"));
@@ -100,7 +117,8 @@ pub(crate) fn save(
     if bytes.len() > RECORD_LIMIT {
         return Err("the observed-input inventory exceeds its size limit".to_owned());
     }
-    let written = fast_gate_home::atomic::write(&path, &bytes).map_err(|d| d.cause)?;
+    let written =
+        fast_gate_home::atomic::write_before(&path, &bytes, until).map_err(|d| d.cause)?;
     if let fast_gate_home::atomic::Written::DurabilityUnknown(reason) = written {
         return Err(format!("the audit record could not be synced: {reason}"));
     }

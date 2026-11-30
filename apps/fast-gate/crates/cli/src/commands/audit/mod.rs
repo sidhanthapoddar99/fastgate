@@ -94,22 +94,22 @@ pub(super) fn finish(
     let verified = verification::read("post-run verification", until, move || {
         verification::inventory(&loaded, commit, clean_at_start, &report, until)
     })??;
-    store::save(home, project, &verified.target, &verified.audit)
+    let audit = store::save(home, project, &verified.target, verified.audit, until)
         .map_err(|why| Diagnostic::error(&code::AUDIT_INCOMPLETE, why))?;
-    let count: usize = verified.audit.runs.iter().map(|run| run.inputs.len()).sum();
+    let count: usize = audit.runs.iter().map(|run| run.inputs.len()).sum();
     let mut outcome = Outcome::new()
         .text(format!(
             "fast-gate audit {} recorded {count} input observations at {}\nlog: {}\n",
             verified.target,
-            verified.audit.commit,
+            audit.commit,
             verified.log.display()
         ))
         .field("target", &verified.target)
         .field("log", &verified.log)
-        .field("audit", &verified.audit)
+        .field("audit", &audit)
         .diagnostics(verified.findings)
         .exit(exit);
-    if !verified.audit.passed {
+    if !audit.passed {
         outcome = outcome.next("fast-gate check");
     }
     Ok(outcome)

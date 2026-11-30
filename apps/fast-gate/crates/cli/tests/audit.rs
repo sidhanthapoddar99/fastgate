@@ -633,3 +633,74 @@ environment = []
         "{queue:#}"
     );
 }
+
+#[test]
+fn a_stalled_audit_flush_returns_nonpass_and_releases_the_queue_lease() {
+    let sample = Sample::new();
+    let fixture = tempfile::tempdir().unwrap();
+    let source = fixture.path().join("hold-flush.c");
+    let library = fixture.path().join("hold-flush.so");
+    std::fs::write(&source, include_bytes!("fixtures/audit_hold_flush.c")).unwrap();
+    assert!(
+        std::process::Command::new("cc")
+            .args(["-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", "-o"])
+            .arg(&library)
+            .arg(&source)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let marker = sample.home.path().join("publication-entered");
+    let config = format!(
+        r#"{}
+[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", "exit 0"]
+[target.t.audit]
+environment = []
+"#,
+        common::audit_system_roots()
+    );
+    let root = sample.dir.path();
+    std::fs::write(root.join("fast-gate.toml"), config).unwrap();
+    common::git(root, &["commit", "-qam", "audit flush fixture"]);
+
+    let out = sample.run_env(
+        &["audit", "t", "--json"],
+        &[
+            ("LD_PRELOAD", library.to_str().unwrap()),
+            ("FG_TEST_AUDIT_FLUSH_MARKER", marker.to_str().unwrap()),
+        ],
+    );
+    let audit: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let held_at = marker
+        .metadata()
+        .expect("audit reached the temporary-file fsync")
+        .modified()
+        .unwrap();
+    assert!(
+        held_at.elapsed().unwrap() < std::time::Duration::from_secs(7),
+        "{audit:#}"
+    );
+    assert_eq!(out.status.code(), Some(3), "{audit:#}");
+    assert!(
+        audit["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| {
+                finding["code"] == "FG6050"
+                    && finding["cause"]
+                        .as_str()
+                        .is_some_and(|why| why.contains("audit publication timed out"))
+            }),
+        "{audit:#}"
+    );
+    let (queue, out) = sample.json(&["queue"]);
+    assert!(out.status.success(), "{queue:#}");
+    assert_eq!(
+        queue["queue"]["running"],
+        serde_json::json!([]),
+        "{queue:#}"
+    );
+}
