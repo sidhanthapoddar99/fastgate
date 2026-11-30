@@ -57,6 +57,37 @@ impl Warnings {
         }
     }
 
+    /// Oxlint prints the effective root policy after config inheritance and CLI overrides.
+    pub(crate) fn printed_oxlint(stdout: &str) -> Result<Self, String> {
+        use serde::Deserialize;
+
+        #[derive(Deserialize)]
+        struct Config {
+            #[serde(rename = "rules")]
+            _rules: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+            #[serde(default)]
+            options: Options,
+        }
+
+        #[derive(Default, Deserialize)]
+        #[serde(default, rename_all = "camelCase")]
+        struct Options {
+            deny_warnings: bool,
+            max_warnings: Option<usize>,
+        }
+
+        let options = serde_json::from_str::<Config>(stdout)
+            .map_err(json_error)?
+            .options;
+        Ok(Self {
+            limit: if options.deny_warnings {
+                Some(0)
+            } else {
+                options.max_warnings
+            },
+        })
+    }
+
     /// A run-wide error when `findings` hold more warnings than the limit allows, as the tool
     /// counts them over the whole run.
     pub fn over(self, findings: &[Finding]) -> Option<Finding> {

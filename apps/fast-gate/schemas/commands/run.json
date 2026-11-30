@@ -246,6 +246,11 @@
         "wall_ms",
         "peak_bytes",
         "peak_scope",
+        "write_bytes",
+        "write_source",
+        "write_reason",
+        "build_placement",
+        "build_placement_reason",
         "log",
         "cases"
       ],
@@ -288,6 +293,37 @@
             "none"
           ],
           "description": "What the peak covers; `none` when no cgroup measured it."
+        },
+        "write_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The target's kernel write charge, or null when it could not be measured."
+        },
+        "write_source": {
+          "enum": [
+            "io.stat",
+            "getrusage",
+            "unknown"
+          ],
+          "description": "The kernel counter that supplied the charge."
+        },
+        "write_reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the charge is unknown, or null when measured."
+        },
+        "build_placement": {
+          "enum": ["disk", "ram", "ram-build-dir", "mixed"],
+          "description": "Where the target kept its native build outputs."
+        },
+        "build_placement_reason": {
+          "type": ["string", "null"],
+          "description": "Why the outputs used disk or the split build directory."
         },
         "log": {
           "type": "string",

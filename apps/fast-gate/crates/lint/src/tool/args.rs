@@ -169,6 +169,8 @@ const MYPY_REPORTS: &[&str] = &[
 ];
 const MYPY_SHORT: &[char] = &['O', 'c', 'm', 'p', 'v'];
 const OXLINT_LONG: &[&str] = &[
+    "--suppress-all",
+    "--prune-suppressions",
     "--fix",
     "--fix-suggestions",
     "--fix-dangerously",

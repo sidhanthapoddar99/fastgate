@@ -12,14 +12,18 @@ pub(crate) fn candidates(
     paths: &Paths,
 ) -> Result<BTreeSet<String>, String> {
     let discovery = unit.tool.discovery();
+    let mut files = BTreeSet::new();
     let mut pending = match discovery {
-        Discovery::Lists(_) => vec![unit.cwd(root)],
+        Discovery::Lists(_) => listing_inputs(unit, root, paths, &mut files)?,
         Discovery::ProjectFile => vec![root.to_path_buf()],
         Discovery::Walks => directory_operands(unit, root, paths)?,
         Discovery::GivenFiles => Vec::new(),
     };
-    let mut files = BTreeSet::new();
+    let mut visited = BTreeSet::new();
     while let Some(dir) = pending.pop() {
+        if !visited.insert(dir.clone()) {
+            continue;
+        }
         let entries = dir
             .read_dir()
             .map_err(|_| "could not inspect a native input directory")?;
@@ -45,15 +49,50 @@ pub(crate) fn candidates(
                 let relative = path
                     .strip_prefix(root)
                     .ok()
-                    .and_then(Path::to_str)
+                    .filter(|relative| relative.to_str().is_some())
                     .ok_or("could not represent a native input candidate")?;
-                if paths.includes(unit, relative) {
-                    files.insert(relative.to_owned());
+                let relative = crate::finding::slashed(relative);
+                if paths.includes(unit, &relative) {
+                    files.insert(relative);
                 }
             }
         }
     }
     Ok(files)
+}
+
+fn listing_inputs(
+    unit: &Unit,
+    root: &Path,
+    paths: &Paths,
+    files: &mut BTreeSet<String>,
+) -> Result<Vec<PathBuf>, String> {
+    let cwd = unit.cwd(root);
+    let mut dirs = Vec::new();
+    for operand in paths.listing_operands() {
+        let absolute = cwd.join(&operand);
+        let relative = absolute
+            .strip_prefix(root)
+            .map_err(|_| "a native operand leaves the project")?;
+        if relative.as_os_str().is_empty() {
+            dirs.push(root.to_path_buf());
+            continue;
+        }
+        let entry = fast_gate_findings::input::metadata(root, relative)
+            .map_err(|_| "could not verify a native operand")?;
+        match entry {
+            Some(entry) if entry.is_dir() => dirs.push(absolute),
+            Some(entry) if entry.is_file() => {
+                files.insert(crate::finding::slashed(relative));
+            }
+            _ => {
+                return Err(
+                    "a native operand is missing or is not a regular file or directory".into(),
+                );
+            }
+        }
+    }
+    Ok(dirs)
 }
 
 /// Read file identities between two matching views of the native directory members.

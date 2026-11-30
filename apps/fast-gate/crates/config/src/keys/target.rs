@@ -15,14 +15,42 @@ use std::num::NonZeroU32;
     "allOf" = [
         {"if": {"properties": {"runner": {"const": "command"}}}, "then": {"required": ["command"]}},
         {"if": {"properties": {"runner": {"const": "parts"}}}, "then": {"required": ["parts"]}},
+        {"if": {"properties": {"runner": {"enum": ["ruff", "oxlint", "oxfmt", "mypy", "tsc"]}}}, "then": {"required": ["version"]}},
     ]
 ))]
 pub struct TargetDef {
+    /// Settings for capturing and checking this target's observed inputs.
+    #[serde(default)]
+    pub audit: super::audit::TargetAudit,
     /// The gate rung this target belongs to.
     #[serde(default)]
     pub rung: Rung,
     /// How the target runs.
     pub runner: Runner,
+    /// For a tool runner: the working folder relative to the project root.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<Sourced<String>>,
+    /// For a tool runner: files, directories or globs relative to its working folder.
+    #[serde(default)]
+    pub paths: Vec<Sourced<String>>,
+    /// For a tool runner: wrapper words before fast-gate appends the tool.
+    #[serde(default)]
+    pub launcher: Vec<Sourced<String>>,
+    /// For a tool runner: path to the tool binary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executable: Option<Sourced<String>>,
+    /// For a tool runner: the exact version the project accepts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<Sourced<String>>,
+    /// For tsc: the TypeScript project file, relative to the tool's working folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_file: Option<Sourced<String>>,
+    /// Extra options for tools that report per-file coverage.
+    #[serde(default)]
+    pub args: Vec<Sourced<String>>,
+    /// For a check rung: test targets, groups or check units whose selection selects this unit.
+    #[serde(default)]
+    pub follows: Vec<Sourced<String>>,
     /// Working directory for this target. Defaults to the project root.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<Sourced<String>>,
@@ -186,6 +214,25 @@ pub enum Runner {
     CargoTest,
     /// Runs named leaf targets in a fixed order as one target.
     Parts,
+    Ruff,
+    Oxlint,
+    Oxfmt,
+    Mypy,
+    Tsc,
+}
+
+impl Runner {
+    pub(crate) const fn tool(self) -> Option<fast_gate_lint::Tool> {
+        use fast_gate_lint::Tool;
+        match self {
+            Self::Ruff => Some(Tool::Ruff),
+            Self::Oxlint => Some(Tool::Oxlint),
+            Self::Oxfmt => Some(Tool::Oxfmt),
+            Self::Mypy => Some(Tool::Mypy),
+            Self::Tsc => Some(Tool::Tsc),
+            Self::Nextest | Self::CargoTest | Self::Command | Self::Parts => None,
+        }
+    }
 }
 
 /// Which cases marked `#[ignore]` a Rust target runs.

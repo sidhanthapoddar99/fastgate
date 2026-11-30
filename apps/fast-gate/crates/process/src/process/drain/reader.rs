@@ -1,5 +1,6 @@
 //! Read complete bounded bytes or stream lines to the monitor.
 
+use super::ByteBudget;
 use super::{Msg, Pipes, Spawner};
 use std::io::{self, BufRead, BufReader, Read};
 use std::sync::{Arc, Mutex, mpsc::Sender};
@@ -7,7 +8,7 @@ use std::time::Instant;
 
 pub(super) enum Reading {
     Lines(fn(String) -> Msg),
-    Bytes { index: usize, bytes: usize },
+    Bytes { index: usize, budget: ByteBudget },
 }
 
 pub(super) fn reader(
@@ -23,14 +24,10 @@ pub(super) fn reader(
         Box::new(move || {
             match mode {
                 Reading::Lines(wrap) => read_lines(stream, &tx, wrap),
-                Reading::Bytes { index, bytes } => {
-                    let mut output = Vec::new();
-                    let message = match stream.take(bytes as u64 + 1).read_to_end(&mut output) {
-                        Ok(_) if output.len() <= bytes => Msg::Captured(index, output),
-                        Ok(_) => Msg::CaptureFailed("tool output exceeded its byte limit".into()),
-                        Err(error) => {
-                            Msg::CaptureFailed(format!("tool output could not be read: {error}"))
-                        }
+                Reading::Bytes { index, budget } => {
+                    let message = match read_bytes(stream, &budget) {
+                        Ok(output) => Msg::Captured(index, output),
+                        Err(why) => Msg::CaptureFailed(why),
                     };
                     let _ = tx.send(message);
                 }
@@ -40,6 +37,26 @@ pub(super) fn reader(
             let _ = tx.send(Msg::Closed);
         }),
     )
+}
+
+fn read_bytes(mut stream: impl Read, budget: &ByteBudget) -> Result<Vec<u8>, String> {
+    let mut chunk = [0; 8192];
+    let mut output = Vec::new();
+    loop {
+        let bytes = match stream.read(&mut chunk) {
+            Ok(0) => return Ok(output),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("tool output could not be read: {e}")),
+        };
+        if !budget.charge(bytes) {
+            return Err("tool output exceeded the combined byte limit".into());
+        }
+        output
+            .try_reserve_exact(bytes)
+            .map_err(|_| "could not retain bounded tool output")?;
+        output.extend_from_slice(&chunk[..bytes]);
+    }
 }
 
 fn read_lines(stream: impl Read, tx: &Sender<Msg>, wrap: fn(String) -> Msg) {
@@ -62,5 +79,60 @@ fn read_lines(stream: impl Read, tx: &Sender<Msg>, wrap: fn(String) -> Msg) {
                 let _ = tx.send(wrap(String::from_utf8_lossy(&buf).into_owned()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::sync::Barrier;
+
+    #[test]
+    fn concurrent_producers_charge_the_same_budget_before_buffering() {
+        let budget = ByteBudget::new(10);
+        let ready = Barrier::new(2);
+        let (a, b) = std::thread::scope(|scope| {
+            let run = |source: &'static str| {
+                let budget = budget.clone();
+                let ready = &ready;
+                scope.spawn(move || {
+                    let mut producer = Command::new("sh")
+                        .args([
+                            "-c",
+                            "read -r gate && printf '%s' \"$1\"",
+                            "fixture",
+                            source,
+                        ])
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .spawn()
+                        .expect("producer");
+                    ready.wait();
+                    producer
+                        .stdin
+                        .take()
+                        .unwrap()
+                        .write_all(b"start\n")
+                        .unwrap();
+                    let captured = read_bytes(producer.stdout.take().unwrap(), &budget);
+                    assert!(producer.wait().unwrap().success());
+                    captured
+                })
+            };
+            let first = run("abcdef");
+            let second = run("123456");
+            (first.join().unwrap(), second.join().unwrap())
+        });
+        let results = [a, b];
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert!(results.iter().flatten().all(|bytes| bytes.len() == 6));
+        assert!(
+            results
+                .iter()
+                .filter_map(|r| r.as_ref().err())
+                .all(|why| why.contains("combined byte limit"))
+        );
     }
 }

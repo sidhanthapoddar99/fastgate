@@ -84,8 +84,10 @@ fn json_output_stays_one_document_and_the_commands_output_goes_to_its_log() {
 fn each_json_run_gets_a_log_of_its_own_with_a_repeated_id_and_inside_a_json_run() {
     let s = sample();
     let bin = env!("CARGO_BIN_EXE_fast-gate");
+    // The log fixture runs another coordinator and its probe workers inside the scope.
+    let memory = "32MiB";
     let args = [
-        "queue", "exec", "--json", "--edit", "--run", "again", "--memory", "8MiB", "--",
+        "queue", "exec", "--json", "--edit", "--run", "again", "--memory", memory, "--",
     ];
     let log = |out: &std::process::Output| -> String {
         let doc: Value = serde_json::Deserializer::from_slice(&out.stdout)
@@ -108,12 +110,12 @@ fn each_json_run_gets_a_log_of_its_own_with_a_repeated_id_and_inside_a_json_run(
         &[
             &args[..],
             &[
-                bin, "queue", "exec", "--json", "--memory", "8MiB", "--", "true",
+                bin, "queue", "exec", "--json", "--memory", memory, "--", "true",
             ],
         ]
         .concat(),
     );
-    assert_eq!(code(&nested), 0, "{}", stderr(&nested));
+    assert_eq!(code(&nested), 0, "{}{}", stderr(&nested), stdout(&nested));
     let outer_log = std::fs::read_to_string(log(&nested)).expect("the outer log");
     let inner: Value = serde_json::from_str(&outer_log).expect("the inner run's document");
     assert_eq!(inner["exec"]["run"], "again");

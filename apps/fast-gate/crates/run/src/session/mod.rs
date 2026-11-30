@@ -8,6 +8,8 @@
 
 mod around;
 mod fail_fast;
+mod observation;
+pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
 mod parts;
 mod steps;
 mod target;
@@ -41,6 +43,7 @@ pub struct Request<'a> {
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
     pub run_id: &'a str,
+    pub observation: Option<&'a Observations>,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
     /// Cases to start first, per target.
@@ -48,6 +51,7 @@ pub struct Request<'a> {
     pub machine: &'a dyn Machine,
     pub case_key: &'a dyn Fn(&str) -> Option<String>,
     pub scratch: &'a crate::folder::Scratch,
+    pub build_cache: Result<&'a Path, &'a str>,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,
     /// Stop admitting work after the first failure the runner can verify.
@@ -72,10 +76,14 @@ pub struct TargetReport {
     pub filterable: bool,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
+    pub build_placement: crate::builds::Placement,
+    pub writes: Result<fast_gate_process::process::writes::Usage, &'static str>,
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
     pub log: PathBuf,
     pub parts: Vec<PartReport>,
+    /// In-memory evidence from this exact workload, including failed executions.
+    pub observations: Vec<fast_gate_observe::Evidence>,
 }
 
 impl TargetReport {
@@ -161,6 +169,8 @@ pub fn run(
     } else {
         None
     };
+    // Targets and their prepare steps are serialized in this supervisor.
+    tree::become_subreaper().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     let share = req.machine.reserve(&Need {
         threads: req.threads,
         connections: 0,
@@ -341,7 +351,6 @@ fn guarded(
         }
         Guard::Off => {
             let verified = guard::verify_no_swap()?;
-            tree::become_subreaper().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
             owned::own(None);
             diagnostics.push(guard::off_warning(&verified));
             Ok(None)
@@ -477,9 +486,12 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         filterable: false,
         wall: Duration::ZERO,
         peak_bytes: None,
+        build_placement: crate::builds::Placement::Disk("no workload started".into()),
+        writes: Err("no workload started"),
         peak_scope: "none",
         log,
         parts: Vec::new(),
+        observations: Vec::new(),
     }
 }
 

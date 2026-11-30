@@ -3,6 +3,7 @@
 
 pub mod amount;
 pub mod check;
+pub(crate) mod checks;
 pub mod duration;
 mod names;
 mod paths;

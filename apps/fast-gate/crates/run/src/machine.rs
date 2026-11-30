@@ -26,6 +26,7 @@ pub trait Machine {
 /// Checks whether the queue can still start work for a held share.
 pub type WorkCheck = std::rc::Rc<
     dyn Fn(
+        fast_gate_process::process::owned::WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fast_gate_diag::Result<()>,
     ) -> fast_gate_diag::Result<()>,

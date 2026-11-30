@@ -79,10 +79,39 @@ const WAIT: &str = r#"acknowledge() {
 acknowledge || exit 125
 "#;
 
+// The final shell is single-threaded. Close the inherited table above stderr and verify it again
+// after replacing the acknowledgement pipe. The readiness marker attests to the resulting table.
+const RECORDED_DESCRIPTORS: &str = r#"
+close_inherited() {
+  local directory=/proc/$BASHPID/fd entry fd
+  [[ -r $directory && -x $directory ]] || return 1
+  for entry in "$directory"/*; do
+    fd=${entry##*/}
+    case $fd in
+      0|1|2) continue ;;
+      *[!0-9]*) return 1 ;;
+    esac
+    # The shell's glob can see its transient directory descriptor.
+    [[ -L $entry ]] || continue
+    exec {fd}>&- || return 1
+  done
+  exec </dev/null || return 1
+  [[ $directory/0 -ef /dev/null && -p $directory/1 && -p $directory/2 ]] || return 1
+  for entry in "$directory"/*; do
+    case ${entry##*/} in
+      0|1|2) ;;
+      *) [[ ! -L $entry ]] || return 1 ;;
+    esac
+  done
+}
+close_inherited || exit 125
+"#;
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Environment<'a> {
     pub isolated: bool,
     pub removed: &'a [&'a str],
+    pub recorded: bool,
 }
 
 pub(super) fn check_script(names: &[&str], environment: Environment<'_>) -> Result<String, String> {
@@ -113,7 +142,7 @@ shopt -s execfail || exit 125
 "#);
     for name in names {
         if !valid_name(name) {
-            return Err(format!("fast-gate cannot export target variable `{name}`"));
+            return Err("the child environment has an invalid variable name".into());
         }
         text.push_str(&format!("check_name {name} || exit 125\n"));
     }
@@ -125,6 +154,9 @@ shopt -s execfail || exit 125
             return Err("the child environment has an unsupported removal".into());
         }
         text.push_str(&format!("unset -v {name} || exit 125\n"));
+    }
+    if environment.recorded {
+        text.push_str(RECORDED_DESCRIPTORS);
     }
     text.push_str("printf ready > \"$1\" || exit 125\n");
     for (i, name) in names.iter().enumerate() {
@@ -163,8 +195,56 @@ pub fn workload_observed(pid: u32, marker: &std::path::Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader};
+    use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn a_recorded_start_closes_an_inherited_pipe_and_replaces_stdin() {
+        let folder = tempfile::tempdir().expect("temp");
+        let marker = folder.path().join("start");
+        let script = wait_script(
+            &[],
+            Environment {
+                recorded: true,
+                ..Environment::default()
+            },
+        )
+        .expect("recorded startup script");
+        let mut child = Command::new("/bin/bash")
+            .args([
+                "-p",
+                "-c",
+                r#"exec 9< <(printf outside); exec /bin/bash -p -c "$@""#,
+                "fixture",
+                &script,
+                "recorded-start",
+            ])
+            .arg(&marker)
+            .args([
+                "/bin/bash",
+                "-p",
+                "-c",
+                r#"[[ ! -L /proc/$BASHPID/fd/9 && /proc/$BASHPID/fd/0 -ef /dev/null ]] || exit 1
+printf out
+printf err >&2"#,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start guard");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"start\n")
+            .expect("acknowledge the guard");
+        let out = child.wait_with_output().expect("reap guard");
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"out");
+        assert_eq!(out.stderr, b"err");
+        assert_eq!(std::fs::read(marker).expect("guard marker"), b"ready");
+    }
 
     #[test]
     fn a_ready_marker_does_not_prove_the_workload_has_started() {

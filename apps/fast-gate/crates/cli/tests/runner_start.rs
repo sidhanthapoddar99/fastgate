@@ -125,3 +125,51 @@ fn a_cap_during_startup_is_not_a_timed_out_workload() {
             .contains("before workload exec could be confirmed")
     );
 }
+
+#[test]
+fn a_brief_adopted_helper_gets_the_remaining_scope_retirement_grace() {
+    use std::os::unix::fs::PermissionsExt;
+    if common::guard_off() {
+        return;
+    }
+    let s = Sample::new();
+    let shim = s.dir.path().join("systemd-run");
+    std::fs::write(
+        &shim,
+        r#"#!/bin/sh
+for argument do
+    if [ "$argument" = fast-gate-guard ]; then
+        # This helper starts before systemd moves the target into its own scope.
+        (
+            for retry in 1 2 3 4 5 6 7 8 9 10; do
+                test ! -f workload-done || break
+                sleep 0.05
+            done
+            sleep 1
+            test ! -f workload-done || touch scoped-helper-finished
+        ) </dev/null >/dev/null 2>&1 &
+        break
+    fi
+done
+exec /usr/bin/systemd-run "$@"
+"#,
+    )
+    .expect("scoped launcher fixture");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!(
+        "{}:{}",
+        s.dir.path().display(),
+        std::env::var("PATH").expect("PATH")
+    );
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        "[target.t]\nrunner='command'\ncommand=['touch','workload-done']\n",
+    )
+    .expect("config");
+    let out = s.run_env(
+        &["run", "--json"],
+        &[("PATH", &path), ("FASTGATE_GUARD", "required")],
+    );
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    assert!(s.dir.path().join("scoped-helper-finished").is_file());
+}

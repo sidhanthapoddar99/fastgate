@@ -5,7 +5,7 @@ use crate::finding::Place;
 use crate::parse::{self, Output, Report, Warnings};
 use crate::process::{self, Failed};
 use crate::result::InvocationExit;
-use crate::tool::{Argv, Exit, is_version, meaning, version_in};
+use crate::tool::{Argv, Exit, meaning, version_in};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 
@@ -13,12 +13,6 @@ pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
 /// The tool's version, which must be the one the unit pins.
 pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
-    if !is_version(&unit.version) {
-        return Err(error(
-            &code::TOOL_VERSION,
-            format!("{}: the configured tool version is invalid", unit.name),
-        ));
-    }
     let out = call(unit, ctx, &["--version".into()], &[])?;
 
     let found = match out.code {
@@ -58,8 +52,15 @@ pub fn call(
             .into(),
     );
     argv.extend(words.iter().cloned());
-    process::run(&argv, env, &unit.cwd(ctx.root), ctx.threads, ctx.limit)
-        .map_err(|f| failed(unit, f))
+    process::run(
+        &argv,
+        env,
+        &unit.cwd(ctx.root),
+        ctx.threads,
+        ctx.limit,
+        ctx.control,
+    )
+    .map_err(|f| failed(unit, f))
 }
 
 pub(super) struct Checked {
@@ -69,15 +70,27 @@ pub(super) struct Checked {
 
 /// The tool run over `paths` in the context's mode, its report read whole.
 pub(super) fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -> Result<Checked> {
+    check_with_warnings(unit, ctx, argv, paths, Warnings::of(unit.tool, &unit.args))
+}
+
+pub(super) fn check_with_warnings(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    paths: &[String],
+    warnings: Warnings,
+) -> Result<Checked> {
     let out = call(unit, ctx, &argv.words(&unit.args, paths), &argv.env)?;
     let cwd = unit.cwd(ctx.root);
     let place = Place {
         root: ctx.root,
         cwd: &cwd,
     };
-    let warnings = Warnings::of(unit.tool, &unit.args);
     let report = parse::read_with(unit.tool, ctx.mode, &out, place, warnings)
         .map_err(|why| unreadable(unit, &why))?;
+    if let Some(budget) = ctx.control.report_budget {
+        budget.charge(unit, report.findings.len())?;
+    }
     let exit = match out.code.map(|code| meaning(unit.tool, ctx.mode, code)) {
         Some(Exit::Clean) => InvocationExit::Clean,
         Some(Exit::Findings) => InvocationExit::Findings,
@@ -101,6 +114,10 @@ pub fn error(c: &'static fast_gate_diag::Code, cause: String) -> Box<Diagnostic>
 fn failed(unit: &Unit, f: Failed) -> Box<Diagnostic> {
     let tool = unit.tool.name();
     match f {
+        Failed::Refused(mut d) => {
+            d.cause = format!("{}: {}", unit.name, d.cause);
+            d
+        }
         Failed::Start(why) => error(&code::TOOL_MISSING, format!("{}: {why}", unit.name)),
         Failed::Timeout(limit) => error(
             &code::TOOL_TIMEOUT,

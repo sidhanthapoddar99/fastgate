@@ -62,7 +62,7 @@ esac"#,
         String::from_utf8_lossy(&out.stdout)
     );
     let probes = std::fs::read_to_string(root.join("probes")).expect("capability probes");
-    assert_eq!(probes.lines().count(), 4, "probe once per attempt");
+    assert_eq!(probes.lines().count(), 6, "probe once per guarded attempt");
 }
 
 fn write_client(root: &Path, name: &str, script: &str) {
@@ -94,19 +94,29 @@ fn assert_refusal(root: &Path) {
             "no required-guard claim"
         );
 
-        let fallback = guarded_slice(&id, &scratch);
-        match guard::verify_no_swap() {
-            Ok(_) => assert!(
-                matches!(fallback, Ok(None)),
-                "capture uses the no-swap fallback"
-            ),
-            Err(expected) => assert!(
-                matches!(fallback, Err(Failed::Start(why)) if why == expected.cause),
-                "capture refuses when no swap cannot be proved"
-            ),
-        }
+        let leased = guarded_slice(&id, &scratch, Placement::Leased(Some(root)));
+        assert!(
+            matches!(leased, Err(Failed::Start(why)) if why.contains("systemd 251 or newer")),
+            "a capture with an enclosing slice must use it or refuse"
+        );
+        assert_no_swap_fallback(&id, &scratch, Placement::Independent);
+        assert_no_swap_fallback(&id, &scratch, Placement::Leased(None));
         assert!(!scratch.path().join("scope").exists(), "no capture claim");
         drop(scratch);
         assert!(!dir.join(id).exists(), "no retained scratch");
+    }
+}
+
+fn assert_no_swap_fallback(id: &str, scratch: &Scratch, placement: Placement<'_>) {
+    let fallback = guarded_slice(id, scratch, placement);
+    match guard::verify_no_swap() {
+        Ok(_) => assert!(
+            matches!(fallback, Ok(None)),
+            "capture uses the no-swap fallback"
+        ),
+        Err(expected) => assert!(
+            matches!(fallback, Err(Failed::Start(why)) if why == expected.cause),
+            "capture refuses when no swap cannot be proved"
+        ),
     }
 }

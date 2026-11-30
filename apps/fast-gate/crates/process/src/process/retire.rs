@@ -9,9 +9,20 @@ const KILL_WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
 
 pub fn slice(slice: &Slice, grace: Duration) -> (Retire, Option<String>) {
+    slice_reaping(slice, grace, || Ok(()))
+}
+
+/// Drain adopted children before polling a guarded subtree. An unreaped process can keep a
+/// scope populated even after its own program has exited.
+pub fn slice_reaping(
+    slice: &Slice,
+    grace: Duration,
+    sweep: impl FnMut() -> Result<(), String>,
+) -> (Retire, Option<String>) {
     slice_with(
         grace,
         KILL_WAIT,
+        sweep,
         |end| slice.retired_until(end),
         |end| slice.kill_until(end),
     )
@@ -20,14 +31,19 @@ pub fn slice(slice: &Slice, grace: Duration) -> (Retire, Option<String>) {
 fn slice_with(
     grace: Duration,
     kill_wait: Duration,
+    mut sweep: impl FnMut() -> Result<(), String>,
     retired: impl Fn(Instant) -> io::Result<bool>,
     kill: impl Fn(Instant) -> io::Result<bool>,
 ) -> (Retire, Option<String>) {
     let mut fault = None;
     let graceful = Instant::now() + grace;
     let end = graceful + kill_wait;
-    let probe =
-        |at, fault: &mut Option<String>| observe(retired(at).map_err(|e| e.to_string()), fault);
+    let mut probe = |at, fault: &mut Option<String>| {
+        if let Err(why) = sweep() {
+            fault.get_or_insert(why);
+        }
+        observe(retired(at).map_err(|e| e.to_string()), fault)
+    };
     let clean = if grace.is_zero() {
         probe(end, &mut fault)
     } else {
@@ -166,6 +182,7 @@ mod tests {
             let result = slice_with(
                 Duration::ZERO,
                 Duration::from_millis(200),
+                || Ok(()),
                 |end| {
                     crate::io_pool::check_time(end)?;
                     if block_read { blocked(end) } else { Ok(false) }

@@ -2,11 +2,13 @@
 
 use super::{Retire, drain, guard, lock, manager, owned, retire, scope, tree};
 use crate::scratch::Scratch;
+use fast_gate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
@@ -15,9 +17,34 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 const GRACE: Duration = Duration::from_secs(2);
 
+/// A cumulative allowance charged before any reader retains a chunk.
+#[derive(Clone)]
+pub struct ByteBudget(Arc<AtomicUsize>);
+
+impl ByteBudget {
+    pub fn new(bytes: usize) -> Self {
+        Self(Arc::new(AtomicUsize::new(bytes.min(MAX_OUTPUT))))
+    }
+
+    pub(super) fn charge(&self, bytes: usize) -> bool {
+        self.0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(bytes)
+            })
+            .is_ok()
+    }
+}
+
+impl From<usize> for ByteBudget {
+    fn from(bytes: usize) -> Self {
+        Self::new(bytes)
+    }
+}
+
 #[derive(Debug)]
 pub enum Failed {
     Start(String),
+    Refused(Box<Diagnostic>),
     Timeout(Duration),
     Incomplete(String),
 }
@@ -36,16 +63,43 @@ pub struct Session {
     index: AtomicUsize,
 }
 
+enum Placement<'a> {
+    Independent,
+    Leased(Option<&'a Path>),
+}
+
+/// The enclosing lease authorizes each producer, including at the payload gate.
+pub type WorkCheck<'a> = &'a (
+        dyn Fn(
+    owned::WorkPhase,
+    Option<Instant>,
+    &mut dyn FnMut() -> fast_gate_diag::Result<()>,
+) -> fast_gate_diag::Result<()>
+            + Sync
+    );
+
 type InputWriter = JoinHandle<io::Result<()>>;
 
 static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
 
 impl Session {
     pub fn new() -> Result<Self, Failed> {
-        tree::with_parallel_children(Self::prepare).map_err(Failed::Start)?
+        tree::with_parallel_children(|| Self::prepare(Placement::Independent))
+            .map_err(Failed::Start)?
     }
 
-    fn prepare() -> Result<Self, Failed> {
+    /// Use a verified enclosing lease. A fallback lease keeps each capture in its tree.
+    pub fn under(
+        parent: Option<&Path>,
+        register: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<Self, Failed> {
+        let session = tree::with_parallel_children(|| Self::prepare(Placement::Leased(parent)))
+            .map_err(Failed::Start)??;
+        register(session.scratch.path()).map_err(Failed::Start)?;
+        Ok(session)
+    }
+
+    fn prepare(placement: Placement<'_>) -> Result<Self, Failed> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -58,7 +112,7 @@ impl Session {
         );
         owned::install().map_err(Failed::Start)?;
         let scratch = Scratch::for_capture(&id).map_err(|d| Failed::Start(d.cause))?;
-        let slice = guarded_slice(&id, &scratch)?;
+        let slice = guarded_slice(&id, &scratch, placement)?;
         Ok(Self {
             scratch,
             slice,
@@ -76,7 +130,19 @@ impl Session {
         limit: Duration,
         bytes: usize,
     ) -> Result<Output, Failed> {
-        let run = || self.run_owned(command, isolated, input, limit, bytes);
+        self.run_checked(command, isolated, input, limit, bytes, None)
+    }
+
+    pub fn run_checked(
+        &self,
+        command: &Command,
+        isolated: bool,
+        input: Vec<u8>,
+        limit: Duration,
+        bytes: impl Into<ByteBudget>,
+        check: Option<WorkCheck<'_>>,
+    ) -> Result<Output, Failed> {
+        let run = || self.run_owned(command, isolated, input, limit, bytes.into(), check);
         if self.slice.is_some() {
             tree::with_parallel_children(run).map_err(Failed::Start)?
         } else {
@@ -90,7 +156,8 @@ impl Session {
         isolated: bool,
         input: Vec<u8>,
         limit: Duration,
-        bytes: usize,
+        bytes: ByteBudget,
+        check: Option<WorkCheck<'_>>,
     ) -> Result<Output, Failed> {
         let limits = drain::Limits {
             cap: Some(limit),
@@ -103,22 +170,7 @@ impl Session {
         let mut command = wrapped(command, slice.as_ref(), &marker, isolated)?;
         let started = Instant::now();
         let deadline = started + limit;
-        let spawn = || {
-            if Instant::now() >= deadline {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            command.spawn()
-        };
-        let mut child = owned::launch_in(spawn, Some(self.scratch.path())).map_err(|error| {
-            if owned::launches_blocked() {
-                self.scratch.retain_for_recovery();
-                start(error)
-            } else if Instant::now() >= deadline {
-                Failed::Timeout(limit)
-            } else {
-                start(error)
-            }
-        })?;
+        let mut child = self.start(&mut command, check, deadline, limit)?;
         let pid = child.id() as i32;
         let writer = match write_input(&mut child, input, deadline) {
             Ok(writer) => writer,
@@ -127,7 +179,7 @@ impl Session {
                 return Err(incomplete(why));
             }
         };
-        let captured = drain::capture(child, &limits, started, bytes.min(MAX_OUTPUT), &mut || {
+        let captured = drain::capture(child, &limits, started, bytes, &mut || {
             let observed = scope::workload_observed(pid as u32, &marker);
             if let Some(slice) = &slice {
                 retire::kill_capture(pid, slice);
@@ -137,6 +189,56 @@ impl Session {
             observed
         });
         self.finish(captured, slice, &marker, writer, limit)
+    }
+
+    fn start(
+        &self,
+        command: &mut Command,
+        check: Option<WorkCheck<'_>>,
+        deadline: Instant,
+        limit: Duration,
+    ) -> Result<Child, Failed> {
+        let fault = |error: &io::Error| {
+            Box::new(Diagnostic::error(
+                &codes::run::CANNOT_START,
+                format!("could not start the launcher: {error}"),
+            ))
+        };
+        let authorize = |phase, allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
+            if let Some(check) = check {
+                check(phase, Some(deadline), allow)
+            } else {
+                allow()
+            }
+        };
+        authorize(owned::WorkPhase::Preflight, &mut || Ok(()))
+            .and_then(|()| {
+                owned::launch_in(
+                    || {
+                        if Instant::now() >= deadline {
+                            return Err(io::ErrorKind::TimedOut.into());
+                        }
+                        command.spawn()
+                    },
+                    Some(self.scratch.path()),
+                    Some(deadline),
+                    |_| Ok(()),
+                    |allow| authorize(owned::WorkPhase::Handoff, allow),
+                    fault,
+                )
+            })
+            .map_err(|error| {
+                if owned::launches_blocked() {
+                    self.scratch.retain_for_recovery();
+                    Failed::Start(error.cause)
+                } else if Instant::now() >= deadline {
+                    Failed::Timeout(limit)
+                } else if error.code.id == codes::run::CANNOT_START.id {
+                    Failed::Start(error.cause)
+                } else {
+                    Failed::Refused(error)
+                }
+            })
     }
 
     fn finish(
@@ -255,21 +357,37 @@ impl Drop for Session {
     }
 }
 
-fn guarded_slice(id: &str, scratch: &Scratch) -> Result<Option<scope::RunSlice>, Failed> {
-    let Ok(manager) = manager::guarded() else {
-        guard::verify_no_swap().map_err(|d| Failed::Start(d.cause))?;
-        return Ok(None);
+fn guarded_slice(
+    id: &str,
+    scratch: &Scratch,
+    placement: Placement<'_>,
+) -> Result<Option<scope::RunSlice>, Failed> {
+    let fallback = || {
+        guard::verify_no_swap()
+            .map(|_| None)
+            .map_err(|d| Failed::Start(d.cause))
     };
-    owned::launching(|| open_slice(id, scratch, manager)).map(Some)
+    let (parent, manager) = match placement {
+        Placement::Independent => match manager::guarded() {
+            Ok(manager) => (None, manager),
+            Err(_) => return fallback(),
+        },
+        Placement::Leased(Some(parent)) => {
+            (Some(parent), manager::guarded().map_err(Failed::Start)?)
+        }
+        Placement::Leased(None) => return fallback(),
+    };
+    owned::launching(|| open_slice(id, scratch, parent, manager)).map(Some)
 }
 
 fn open_slice(
     id: &str,
     scratch: &Scratch,
+    parent: Option<&Path>,
     manager: manager::GuardedManager,
 ) -> Result<scope::RunSlice, Failed> {
-    let slice = scope::RunSlice::start_guarded(id, None, manager, |name| {
-        scratch.record_slice(name).map_err(|d| d.cause)
+    let slice = scope::RunSlice::start_guarded(id, parent, manager, |claim| {
+        scratch.record_slice(claim).map_err(|d| d.cause)
     })
     .map_err(|failure| match failure {
         scope::StartFailure::Unsubmitted(why) | scope::StartFailure::Retired(why) => {

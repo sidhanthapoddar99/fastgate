@@ -110,6 +110,31 @@ selection = "opt-in"
 cpu = "50%"
 memory = "32GiB"
 
+[target.web-types]
+rung = "typecheck"
+runner = "tsc"
+root = "apps/web"
+paths = []
+launcher = ["bun", "run"]
+executable = "./node_modules/.bin/tsc"
+version = "7.0.2"
+project-file = "tsconfig.json"
+args = []
+follows = ["web-frontend"]
+
+[audit]
+max-age-seconds = 604800
+derived = { "logs/dev/test-build" = "stage-registry" }
+
+[audit.external.tools]
+root = "/usr"
+identity-file = "bin/sh"
+aliases = ["/bin", "/lib"]
+
+[target.platform-api.audit]
+strict = true
+environment = ["PATH"]
+
 [external.example]
 root = "."
 targets = ["platform-api"]

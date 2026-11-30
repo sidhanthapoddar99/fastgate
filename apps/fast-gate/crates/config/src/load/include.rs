@@ -171,9 +171,20 @@ fn matches(
             links: Vec::new(),
         });
     }
-    let prefix = parts[..literal].join("/");
+    let base = glob_base(root, home, &g.value, &parts[..literal], &bad)?;
+    match_glob(root, real_root, &base, &parts[literal..], &bad)
+}
+
+fn glob_base(
+    root: &Path,
+    home: Option<&Path>,
+    value: &str,
+    fixed: &[&str],
+    bad: &impl Fn(String) -> Box<Diagnostic>,
+) -> fast_gate_diag::Result<PathBuf> {
+    let prefix = fixed.join("/");
     let base = if prefix.is_empty() {
-        if g.value.starts_with('/') {
+        if value.starts_with('/') {
             PathBuf::from("/")
         } else {
             root.to_path_buf()
@@ -186,7 +197,7 @@ fn matches(
             "an external include glob needs a fixed folder below /".into()
         ));
     }
-    match_glob(root, real_root, &base, &parts[literal..], &bad)
+    Ok(base)
 }
 
 fn anchor(root: &Path, real_root: &Path, folder: &Path) -> fast_gate_diag::Result<PathBuf> {
@@ -204,12 +215,7 @@ fn match_glob(
     parts: &[&str],
     bad: &impl Fn(String) -> Box<Diagnostic>,
 ) -> fast_gate_diag::Result<Matches> {
-    let pattern = parts.join("/");
-    let matcher: GlobMatcher = GlobBuilder::new(&pattern)
-        .literal_separator(true)
-        .build()
-        .map_err(|e| bad(format!("`{pattern}` is not a valid glob: {}", e.kind())))?
-        .compile_matcher();
+    let matcher = matcher(parts, bad)?;
     let mut paths = Vec::new();
     let mut links = Vec::new();
     let check_from = if base.starts_with(root) {
@@ -239,6 +245,40 @@ fn match_glob(
         links,
         anchor,
     })
+}
+
+pub(crate) fn names_path(
+    root: &Path,
+    home: Option<&Path>,
+    declared: &Sourced<String>,
+    path: &Path,
+) -> fast_gate_diag::Result<bool> {
+    let bad = |why: String| Box::new(declared.diagnostic(&codes::config::BAD_INCLUDE, why));
+    let parts: Vec<_> = declared.value.split('/').collect();
+    let literal = parts.iter().take_while(|part| !path::is_glob(part)).count();
+    let path = root.join(path);
+    if literal == parts.len() {
+        return Ok(
+            path::expand(root, home, &declared.value).map_err(|why| bad(why.into()))? == path,
+        );
+    }
+    let base = glob_base(root, home, &declared.value, &parts[..literal], &bad)?;
+    let pattern = matcher(&parts[literal..], &bad)?;
+    Ok(path
+        .strip_prefix(base)
+        .is_ok_and(|rel| pattern.is_match(rel)))
+}
+
+fn matcher(
+    parts: &[&str],
+    bad: &impl Fn(String) -> Box<Diagnostic>,
+) -> fast_gate_diag::Result<GlobMatcher> {
+    let pattern = parts.join("/");
+    GlobBuilder::new(&pattern)
+        .literal_separator(true)
+        .build()
+        .map(|glob| glob.compile_matcher())
+        .map_err(|e| bad(format!("`{pattern}` is not a valid glob: {}", e.kind())))
 }
 
 /// The first of a glob's fixed folders that is a link to a folder. A glob enters no linked
