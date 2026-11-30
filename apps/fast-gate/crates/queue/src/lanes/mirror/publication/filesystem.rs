@@ -140,6 +140,14 @@ impl Filesystem for ReadOnlySource {
             reply.error(Errno::ENOTDIR);
             return;
         };
+        let Ok(index) = usize::try_from(offset) else {
+            reply.error(Errno::EINVAL);
+            return;
+        };
+        if index > node.children.len() + 2 {
+            reply.error(Errno::EINVAL);
+            return;
+        }
         let dots = [
             (ino, FileType::Directory, OsStr::new(".")),
             (INodeNo(node.parent), FileType::Directory, OsStr::new("..")),
@@ -154,7 +162,7 @@ impl Filesystem for ReadOnlySource {
             .map(Some)
             .chain(children)
             .enumerate()
-            .skip(offset as usize)
+            .skip(index)
         {
             let Some((ino, kind, name)) = entry else {
                 reply.error(Errno::EIO);

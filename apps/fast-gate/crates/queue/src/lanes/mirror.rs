@@ -11,8 +11,8 @@ mod tree;
 pub use manifest::{MirrorManifest, Snapshot, Source};
 pub(super) use publication::recover_mount;
 pub use publication::{
-    CacheSourceUse, CachedSource, EnteredSource, MountIntent, PublicationStartupError,
-    PublishedSource, SourceChange, SourceDelta, SourceGrant, SourceMount,
+    CacheSourceUse, CachedSource, DirectoryProjection, EnteredSource, MountIntent,
+    PublicationStartupError, PublishedSource, SourceChange, SourceDelta, SourceGrant, SourceMount,
 };
 pub(super) use tree::remove_entry as recover_unlink;
 
