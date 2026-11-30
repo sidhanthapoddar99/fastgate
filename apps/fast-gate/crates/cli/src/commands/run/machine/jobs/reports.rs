@@ -66,7 +66,7 @@ impl Packet {
             )));
         }
         append_warnings(doc, &mut worker.diagnostics, warnings)?;
-        if let Some(temp) = temp {
+        if let Some(temp) = &temp {
             doc["tmpfs"] = json!(temp);
         }
         Ok(Self {

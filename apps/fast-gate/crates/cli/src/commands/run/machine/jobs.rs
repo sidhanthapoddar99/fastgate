@@ -315,7 +315,7 @@ impl Leaf {
             target,
             exit,
             self.warnings,
-            receipt.temp,
+            receipt.temp.clone(),
         );
         self.retired.finish(reports::verdict(&result))?;
         let packet = result?;

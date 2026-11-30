@@ -421,17 +421,18 @@ impl Call {
         store: &Store,
         asked: &AtomicBool,
         record: LaunchRecord,
-        owner: Option<(Owner, u64)>,
+        owner: Option<(Owner, u64, Option<u64>)>,
         temp_root: Option<&Path>,
         opening: Instant,
     ) -> Result<Option<Resources>, String> {
         let output = self.prepare_output_watch(store)?;
         let temp = match (owner, temp_root) {
             (None, None) => None,
-            (Some((owner, budget)), Some(root)) => Some(
-                TempRun::start(root, self.registration.clone(), owner, budget).map_err(|e| {
-                    format!("private RAM temporary space could not be claimed: {e}")
-                })?,
+            (Some((owner, budget, memory_max)), Some(root)) => Some(
+                TempRun::start(root, self.registration.clone(), owner, budget, memory_max)
+                    .map_err(|e| {
+                        format!("private RAM temporary space could not be claimed: {e}")
+                    })?,
             ),
             _ => return Err("private RAM temporary space was not prepared".into()),
         };
@@ -642,7 +643,7 @@ impl Call {
         Ok(Some(Watch::for_lease(&parent)))
     }
 
-    fn prepare_owned(&self, store: &Store) -> Result<Option<(Owner, u64)>, String> {
+    fn prepare_owned(&self, store: &Store) -> Result<Option<(Owner, u64, Option<u64>)>, String> {
         let owner = match &self.tree {
             Tree::Child => return Ok(None),
             Tree::Group => {
@@ -657,10 +658,11 @@ impl Call {
             .ok_or_else(|| "the launch lease disappeared".to_owned())?;
         crate::machine::cgroup::verify_grant(&lease.ticket.bounds, lease.grant.memory)
             .map_err(|d| d.cause)?;
-        if let Tree::Slice(dir) = &self.tree {
-            crate::scope::verify_memory_cap(dir, lease.grant.memory)?;
-        }
-        Ok(Some((owner, lease.grant.memory)))
+        let memory_max = match &self.tree {
+            Tree::Slice(dir) => Some(crate::scope::verify_memory_cap(dir, lease.grant.memory)?),
+            _ => None,
+        };
+        Ok(Some((owner, lease.grant.memory, memory_max)))
     }
 
     fn check_starter(&self, store: &Store, record: &LaunchRecord) -> Result<(), String> {
