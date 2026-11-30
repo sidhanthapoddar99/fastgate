@@ -42,11 +42,9 @@ impl<'a> Paths<'a> {
         }
     }
 
-    /// The path as written, for matching changes to a link or an ancestor of a path.
+    /// The expanded spelling, retaining parent components that can follow a link.
     pub fn written(&self, key: &Sourced<String>) -> Result<PathBuf, String> {
-        expand(&self.root, self.home, &key.value)
-            .map(|path| by_spelling(&path))
-            .map_err(str::to_owned)
+        expand(&self.root, self.home, &key.value).map_err(str::to_owned)
     }
 
     pub fn literal(&self, key: &Sourced<String>) -> Result<PathBuf, String> {

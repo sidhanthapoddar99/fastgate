@@ -239,3 +239,58 @@ fn an_external_input_of_a_part_selects_the_target_that_runs_it() {
     assert_eq!(code(&output), 0, "{plan}");
     assert_eq!(names(&plan), ["joined"]);
 }
+
+#[test]
+fn a_changed_intermediate_input_link_reaches_its_consumer() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    fs::write(
+        root.join("fast-gate.toml"),
+        r#"[target.consumer]
+runner = "command"
+command = ["sh", "-c", "cat input.link > proof"]
+selection = "affected"
+needs = ["prepare"]
+[step.prepare]
+command = ["true"]
+inputs = ["input.link"]
+[[rule]]
+paths = ["alias.link"]
+ignore = true
+"#,
+    )
+    .expect("config");
+    fs::write(root.join("old.txt"), "old").unwrap();
+    fs::write(root.join("new.txt"), "new").unwrap();
+    symlink("alias.link", root.join("input.link")).unwrap();
+    let alias = root.join("alias.link");
+    symlink("old.txt", &alias).unwrap();
+    git(
+        root,
+        &[
+            "add",
+            "fast-gate.toml",
+            "old.txt",
+            "new.txt",
+            "input.link",
+            "alias.link",
+        ],
+    );
+    git(root, &["commit", "-qm", "tracked input link chain"]);
+
+    let (plan, output) = sample.json(&["plan", "--changed", "HEAD"]);
+    assert_eq!(code(&output), 0, "{plan}");
+    assert!(names(&plan).is_empty(), "{plan}");
+
+    fs::remove_file(&alias).unwrap();
+    symlink("new.txt", alias).unwrap();
+    let (plan, output) = sample.json(&["plan", "--changed", "HEAD"]);
+    assert_eq!(code(&output), 0, "{plan}");
+    assert_eq!(names(&plan), ["consumer"]);
+    let (run, output) = sample.json(&["run", "--changed", "HEAD"]);
+    assert_eq!(code(&output), 0, "{run}");
+    assert_eq!(fs::read_to_string(root.join("proof")).unwrap(), "new");
+}

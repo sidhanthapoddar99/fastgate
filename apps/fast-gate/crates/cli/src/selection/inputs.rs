@@ -3,8 +3,9 @@
 use fast_gate_config::{EXTRA_FILE, LOCAL_FILE, LayerKind, Loaded, RunKind};
 use fast_gate_git::Repo;
 use fast_gate_select::{Changes, SelectionKind, UnverifiedInput};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 pub(super) type Inputs = BTreeMap<String, BTreeSet<String>>;
 
@@ -59,16 +60,18 @@ fn config_unknown(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes
     let Some(tracked) = tracked else {
         return true;
     };
-    let known = |file: &Path| unchanged(&loaded.root, file, tracked, changes);
-    let member_unknown =
-        |file: &Path| !known(file) || file.canonicalize().ok().is_none_or(|real| !known(&real));
+    let member_unknown = |file: &Path| {
+        file.canonicalize().ok().is_none_or(|resolved| {
+            !accounted_for(&resolved, file, &loaded.root, Some(tracked), changes)
+        })
+    };
     let optional_changed = [LOCAL_FILE, EXTRA_FILE].into_iter().any(|name| {
         let file = loaded.file.with_file_name(name);
         repo_path(&loaded.root, &file)
             .is_some_and(|name| changes.paths.iter().any(|path| path == name))
     });
     optional_changed
-        || !known(&loaded.file)
+        || member_unknown(&loaded.file)
         || loaded.includes.iter().any(|file| member_unknown(file))
         || loaded.layers.iter().any(|layer| match layer.kind {
             LayerKind::Reserve => false,
@@ -79,12 +82,6 @@ fn config_unknown(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes
                 layer.file.as_deref().is_none_or(member_unknown)
             }
         })
-}
-
-fn unchanged(root: &Path, file: &Path, tracked: &[String], changes: &Changes) -> bool {
-    repo_path(root, file).is_some_and(|name| {
-        git_tracks(name, tracked) && !changes.paths.iter().any(|path| path == name)
-    })
 }
 
 fn git_tracks(path: &str, tracked: &[String]) -> bool {
@@ -171,31 +168,60 @@ fn accounted_for(
     let Some(tracked) = tracked else {
         return false;
     };
-    let (Some(resolved), Some(declared)) = (relative(root, resolved), relative(root, declared))
-    else {
-        return false;
-    };
-    if resolved.contains(['*', '?', '[', '{']) || !git_tracks(resolved, tracked) {
-        return false;
-    }
-    // Git records a symlink as its own path, including links used as an input directory.
-    let links_known = resolved == declared
-        || Path::new(declared)
-            .ancestors()
-            .filter_map(Path::to_str)
-            .any(|name| git_tracks(name, tracked));
-    links_known
-        && !changes.paths.iter().any(|changed| {
-            Path::new(resolved).starts_with(changed) || Path::new(declared).starts_with(changed)
+    let resolved = root.join(resolved);
+    let known = |path: &Path| {
+        repo_path(root, path).is_some_and(|name| {
+            !name.contains(['*', '?', '[', '{'])
+                && git_tracks(name, tracked)
+                && !changes
+                    .paths
+                    .iter()
+                    .any(|changed| Path::new(name).starts_with(changed))
         })
+    };
+    known(&resolved) && walk_links(root, declared, known).as_ref() == Some(&resolved)
 }
 
-fn relative<'a>(root: &Path, path: &'a Path) -> Option<&'a str> {
-    if path.is_absolute() {
-        repo_path(root, path)
-    } else {
-        path.to_str()
+/// Verify every link that contributes to reaching a fixed path. An untracked link or a hop
+/// outside the project leaves Git unable to account for the input.
+fn walk_links(root: &Path, declared: &Path, known: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let mut pending: VecDeque<_> = components(declared.strip_prefix(root).ok()?).collect();
+    let mut at = root.to_path_buf();
+    let mut hops = 0;
+    while let Some(next) = pending.pop_front() {
+        if next == ".." {
+            if at == root || !at.pop() {
+                return None;
+            }
+            continue;
+        }
+        at.push(next);
+        if !at.symlink_metadata().ok()?.is_symlink() {
+            continue;
+        }
+        hops += 1;
+        if hops > 40 || !known(&at) {
+            return None;
+        }
+        let target = at.read_link().ok()?;
+        at.pop();
+        let rest = if target.is_absolute() {
+            at = root.to_path_buf();
+            target.strip_prefix(root).ok()?
+        } else {
+            &target
+        };
+        for part in components(rest).rev() {
+            pending.push_front(part);
+        }
     }
+    Some(at)
+}
+
+fn components(path: &Path) -> impl DoubleEndedIterator<Item = OsString> + '_ {
+    path.components()
+        .filter(|part| !matches!(part, std::path::Component::CurDir))
+        .map(|part| part.as_os_str().to_owned())
 }
 
 fn external(path: &Path, root: &Path, target: &str, inputs: &mut Inputs) {
