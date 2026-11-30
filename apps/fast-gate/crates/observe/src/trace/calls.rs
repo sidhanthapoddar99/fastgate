@@ -151,11 +151,16 @@ impl Call<'_> {
     fn fd_read(&self, trace: &mut Parsed, kind: Kind, idx: usize) -> Option<()> {
         let fd = self.arg(idx)?;
         if let Some(path) = fd_path(fd) {
+            let presence = if self.success() {
+                Presence::Present
+            } else {
+                Presence::Unknown
+            };
             trace.access(Access {
                 kind,
                 path: path.clone(),
                 resolved: Some(path),
-                presence: Presence::Present,
+                presence,
             });
         } else if fd.contains("<TCP") || fd.contains("<UDP") || fd.contains("<UNIX") {
             trace.faults.insert(Unkeyable::Network);

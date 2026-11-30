@@ -93,6 +93,21 @@ fn children_and_resumed_syscalls_keep_each_kind() {
 }
 
 #[test]
+fn failed_descriptor_listing_has_an_unknown_outcome() {
+    let parsed = parse(concat!(
+        "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n",
+        "1 getdents64(4</p/assets>, 0x0, 4096) = -1 EIO (Input/output error)\n",
+        "1 +++ exited with 0 +++\n",
+    ));
+    assert!(parsed.accesses.contains(&Access {
+        kind: InputKind::DirectoryListing,
+        path: "/p/assets".into(),
+        resolved: Some("/p/assets".into()),
+        presence: Presence::Unknown,
+    }));
+}
+
+#[test]
 fn a_dropped_child_or_an_unparsed_line_cannot_certify() {
     let start = "1 execve(\"/usr/bin/example\", [...], 0x0) = 0\n";
     let end = "1 +++ exited with 0 +++\n";

@@ -197,10 +197,18 @@ fn file(hash: &mut Sha256, fd: &OwnedFd, meta: &Stat) -> Result<(), Unkeyable> {
 
 fn directory(hash: &mut Sha256, fd: &OwnedFd) -> Result<(), Unkeyable> {
     let unreadable = |_| Unkeyable("an input directory could not be listed".into());
-    for entry in Dir::read_from(fd).map_err(unreadable)? {
+    let opened = fs::openat(
+        fd,
+        c".",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOATIME,
+        Mode::empty(),
+    )
+    .map_err(unreadable)?;
+    for entry in Dir::new(opened).map_err(unreadable)? {
         let entry = entry.map_err(unreadable)?;
         feed(hash, b"name", entry.file_name().to_bytes());
         feed(hash, b"inode", &entry.ino().to_le_bytes());
+        feed(hash, b"offset", &entry.offset().to_le_bytes());
         feed(
             hash,
             b"type",

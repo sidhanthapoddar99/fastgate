@@ -13,6 +13,9 @@ use std::time::{Instant, SystemTime};
 
 type Hash = [u8; 32];
 
+/// Bump when the strong key changes meaning or representation.
+pub const KEY_VERSION: u32 = 4;
+
 /// Everything about the effective unit besides the project files. Tool and derived identities
 /// must name verified inputs. An unknown identity makes the caller decline to construct a key.
 pub struct Context<'a> {
@@ -208,7 +211,8 @@ impl Snapshot {
 impl Context<'_> {
     fn hash(&self) -> Sha256 {
         let mut sink = Sha256::new();
-        feed(&mut sink, b"format", b"fast-gate-results-v3");
+        feed(&mut sink, b"format", b"fast-gate-results");
+        feed(&mut sink, b"key format version", &KEY_VERSION.to_le_bytes());
         feed(
             &mut sink,
             b"observation-format",

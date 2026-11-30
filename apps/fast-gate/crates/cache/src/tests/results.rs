@@ -123,6 +123,48 @@ fn a_pass_is_shared_by_worktrees_and_its_key_can_be_reused_after_a_revert() {
 }
 
 #[test]
+fn an_absent_lookup_and_a_listing_each_invalidate_a_pass() {
+    let f = Fixture::new();
+    let root = f.slot("slot", "A");
+    fs::create_dir(root.join("assets")).unwrap();
+    let absent = Input {
+        path: "optional".into(),
+        kind: InputKind::Metadata,
+    };
+    let listing = Input {
+        path: "assets".into(),
+        kind: InputKind::Directory,
+    };
+    let paths = BTreeSet::from([absent.clone(), listing.clone()]);
+    let keys = f.home.case_keys().unwrap();
+    let snapshot = || Snapshot::take(&root, &context(), &paths, &keys, later()).unwrap();
+    let observed = [
+        Observation {
+            input: absent,
+            presence: Presence::Missing,
+        },
+        Observation {
+            input: listing,
+            presence: Presence::Present,
+        },
+    ];
+    let run = identity();
+    let candidate = Candidate::stage_checked(snapshot(), snapshot(), &run, &observed).unwrap();
+    let cache = f.cache();
+    cache.publish(candidate, later()).unwrap();
+    let lookup = || cache.find(snapshot().key(), later());
+    assert!(matches!(lookup(), Lookup::Hit(_)));
+
+    fs::write(root.join("optional"), b"").unwrap();
+    assert!(matches!(lookup(), Lookup::Miss(_)));
+    fs::remove_file(root.join("optional")).unwrap();
+    assert!(matches!(lookup(), Lookup::Hit(_)));
+
+    fs::write(root.join("assets/added"), b"").unwrap();
+    assert!(matches!(lookup(), Lookup::Miss(_)));
+}
+
+#[test]
 fn equal_inputs_cannot_cross_a_project_or_home_boundary() {
     let f = Fixture::new();
     let root = f.slot("slot", "A");
