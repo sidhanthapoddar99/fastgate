@@ -256,8 +256,9 @@ impl Started {
             return Ok((ended, None));
         }
         let memory = self.terminal_memory(retired.as_ref().map(|retired| &retired.owner), ack)?;
-        let (kills, local_oom, max) =
-            memory.map_or((0, 0, 0), |memory| (memory.kills, memory.local_oom, memory.max));
+        let (kills, local_oom, max) = memory.map_or((0, 0, 0), |memory| {
+            (memory.kills, memory.local_oom, memory.max)
+        });
         let result = ended(ack, status, |why| self.unknown(why));
         let ended = judge_memory(result, kills, local_oom, max)?;
         Ok((ended, memory))
