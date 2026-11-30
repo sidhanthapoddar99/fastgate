@@ -25,9 +25,9 @@ pub(super) fn roots(
     physical: &Path,
 ) -> io::Result<()> {
     if in_node_modules(physical) {
-        roots.dependency(project, physical);
+        roots.dependency(project, physical)?;
     } else if in_node_modules(entry) && !physical.starts_with(project) {
-        let package = package_directory(physical).ok_or_else(invalid)?;
+        let package = crate::inputs::nearest_package(physical)?.ok_or_else(invalid)?;
         roots.tree(package.to_owned());
     }
     Ok(())
@@ -38,18 +38,12 @@ fn in_node_modules(path: &Path) -> bool {
         .any(|part| part.as_os_str() == "node_modules")
 }
 
-fn package_directory(path: &Path) -> Option<&Path> {
-    path.ancestors()
-        .skip(1)
-        .find(|dir| dir.join("package.json").is_file())
-}
-
 pub(super) fn inputs(entry: &Path, paths: &mut InputPaths) -> io::Result<()> {
     let physical = entry.canonicalize()?;
     if !in_node_modules(&physical) {
         return Ok(());
     }
-    let package = package_directory(&physical).ok_or_else(invalid)?;
+    let package = crate::inputs::nearest_package(&physical)?.ok_or_else(invalid)?;
     let mut pending = vec![package.to_owned()];
     let mut visited = BTreeSet::new();
     while let Some(package) = pending.pop() {

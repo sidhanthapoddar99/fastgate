@@ -21,7 +21,7 @@ use fast_gate_findings::input;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 pub use listed::listed;
 pub(crate) use listed::{diagnostic_paths, listed_matching, listed_records, tsc_inventory};
-pub(crate) use recent::Roots;
+pub(crate) use recent::{Roots, nearest_package};
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 

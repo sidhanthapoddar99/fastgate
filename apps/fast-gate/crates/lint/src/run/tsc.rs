@@ -112,7 +112,11 @@ fn checked_program(
     if let Some(receipts) = ctx.control.receipts {
         let mut roots = inputs::Roots::default();
         for file in &before.files {
-            roots.dependency(ctx.root, std::path::Path::new(file));
+            roots
+                .dependency(ctx.root, std::path::Path::new(file))
+                .map_err(|_| {
+                    invoke::unreadable(unit, "a TypeScript dependency root could not be resolved")
+                })?;
         }
         receipts
             .observe_roots(roots)

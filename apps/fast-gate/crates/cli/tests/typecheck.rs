@@ -552,3 +552,46 @@ fn an_external_virtualenv_payload_changed_after_the_probe_invalidates_mypy() {
     assert!(root.join(".git/checker.ran").exists());
     assert_eq!(fs::read_to_string(installed).unwrap(), "changed\n");
 }
+
+#[test]
+fn an_external_package_manifest_above_its_declarations_is_checked() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let package = outside.path().join("custom-types");
+    let declarations = package.join("lib");
+    fs::create_dir_all(&declarations).unwrap();
+    for file in ["a.d.ts", "b.d.ts"] {
+        fs::write(
+            declarations.join(file),
+            "export declare const value: string;",
+        )
+        .unwrap();
+    }
+    let manifest = package.join("package.json");
+    fs::write(&manifest, r#"{"types":"lib/a.d.ts"}"#).unwrap();
+    let tool = TSC
+        .replace(
+            r#""$PWD/a.ts" "$PWD/b.ts""#,
+            &format!(
+                r#""$PWD/a.ts" "$PWD/b.ts" '{lib}/a.d.ts' '{lib}/b.d.ts'"#,
+                lib = declarations.display(),
+            ),
+        )
+        .replace(
+            "if grep -q drift",
+            &format!(
+                r#"printf '{{"types":"lib/b.d.ts"}}' > '{}'
+touch ../.git/mapping.changed
+if grep -q drift"#,
+                manifest.display(),
+            ),
+        );
+    fs::write(root.join("web/tsc"), tool).unwrap();
+    fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
+
+    let (doc, out) = sample.json(&["typecheck", "web-types"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG9013"), "{doc}");
+    assert!(root.join(".git/mapping.changed").exists());
+}

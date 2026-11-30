@@ -27,23 +27,40 @@ impl Roots {
         self.entries.insert(path);
     }
 
-    pub(crate) fn dependency(&mut self, project: &Path, file: &Path) {
+    pub(crate) fn dependency(&mut self, project: &Path, file: &Path) -> io::Result<()> {
         if file.starts_with(project) {
-            return;
+            return Ok(());
         }
-        if let Some(root) = file
+        let namespace = file
             .ancestors()
-            .find(|path| path.file_name().is_some_and(|name| name == "node_modules"))
-            .or_else(|| file.parent())
-        {
-            self.tree(root.to_owned());
-        }
+            .find(|path| path.file_name().is_some_and(|name| name == "node_modules"));
+        let root = match namespace {
+            Some(root) => root,
+            None => nearest_package(file)?
+                .or_else(|| file.parent())
+                .ok_or_else(invalid)?,
+        };
+        self.tree(root.to_owned());
+        Ok(())
     }
 
     pub(crate) fn add(&mut self, other: Self) {
         self.trees.extend(other.trees);
         self.entries.extend(other.entries);
     }
+}
+
+/// A linked package or a custom type root can resolve outside the node_modules namespace.
+pub(crate) fn nearest_package(entry: &Path) -> io::Result<Option<&Path>> {
+    for dir in entry.ancestors().skip(1) {
+        match dir.join("package.json").metadata() {
+            Ok(meta) if meta.is_file() => return Ok(Some(dir)),
+            Ok(_) => return Err(invalid()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(None)
 }
 
 /// A worker starts one window. The foreground scans only after the worker's tree is retired.
