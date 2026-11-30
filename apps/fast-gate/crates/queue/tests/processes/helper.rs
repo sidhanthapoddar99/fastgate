@@ -394,10 +394,14 @@ fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl
 
 /// The started command's own process ID, once its launcher has written it.
 pub fn command_pid(started: &fast_gate_queue::Started) -> u32 {
+    command_identity(started).0
+}
+
+pub fn command_identity(started: &fast_gate_queue::Started) -> (u32, u64) {
     let end = Instant::now() + Duration::from_secs(20);
     while Instant::now() < end {
-        if let Some(pid) = started.command_pid() {
-            return pid;
+        if let Some(identity) = started.command_identity() {
+            return identity;
         }
         std::thread::sleep(Duration::from_millis(10));
     }

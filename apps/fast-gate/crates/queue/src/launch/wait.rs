@@ -69,11 +69,16 @@ impl Started {
 
     /// The process ID of the command, once the launcher has started it.
     pub fn command_pid(&self) -> Option<u32> {
+        self.command_identity().map(|(pid, _)| pid)
+    }
+
+    /// The command's process ID and birth tick from this launch's start receipt.
+    pub fn command_identity(&self) -> Option<(u32, u64)> {
         match read_ack(&self.ack, self.registration.seq) {
             Ok(Some(Ack {
-                start: Start::Started(pid, _),
+                start: Start::Started(pid, birth),
                 ..
-            })) => Some(pid),
+            })) => Some((pid, birth)),
             _ => None,
         }
     }
