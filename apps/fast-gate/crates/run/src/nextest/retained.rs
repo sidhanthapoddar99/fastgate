@@ -240,6 +240,7 @@ fn cargo_metadata(settings: &Nextest) -> Vec<String> {
     let mut args = vec![
         "cargo".into(),
         "metadata".into(),
+        "--locked".into(),
         "--format-version".into(),
         "1".into(),
         "--manifest-path".into(),

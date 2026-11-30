@@ -19,16 +19,40 @@ fn valid_metadata_from_a_zero_exit_with_leftovers_is_refused() {
     });
 }
 
+#[test]
+fn retained_metadata_refuses_missing_and_stale_lockfiles_without_restoring_them() {
+    with_run(|ctx| {
+        let lock = ctx.root.join("Cargo.lock");
+        fs::remove_file(&lock).unwrap();
+        assert!(BuiltNextest::build(ctx).is_err());
+        assert!(!lock.exists());
+
+        let stale =
+            b"version = 4\n\n[[package]]\nname = \"retained_fixture\"\nversion = \"0.0.1\"\n";
+        fs::write(&lock, stale).unwrap();
+        assert!(BuiltNextest::build(ctx).is_err());
+        assert_eq!(fs::read(&lock).unwrap(), stale);
+        let log = fs::read_to_string(ctx.launcher.log_path()).unwrap();
+        assert!(
+            log.contains("lock file") && log.contains("--locked"),
+            "{log}"
+        );
+    });
+}
+
 fn with_run(test: impl FnOnce(&RunCtx<'_>)) {
     owned::install().unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("retained-prep-")
+        .tempdir()
+        .unwrap();
     let root = dir.path().join("project");
     make_project(&root);
     let config = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
     let folder = Folder::claim(&dir.path().join("reports")).unwrap();
     let scratch = Scratch::start(
         &dir.path().join("home"),
-        "retained-preparation",
+        dir.path().file_name().unwrap().to_str().unwrap(),
         &mut Vec::new(),
     )
     .unwrap();

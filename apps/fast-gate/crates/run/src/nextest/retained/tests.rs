@@ -224,6 +224,11 @@ fn make_project(root: &Path) {
     )
     .unwrap();
     fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"retained_fixture\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
         root.join("src/lib.rs"),
         "#[test]\nfn one() { assert_eq!(2 + 2, 4); }\n",
     )
