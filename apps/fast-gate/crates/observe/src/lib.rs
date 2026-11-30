@@ -71,6 +71,7 @@ pub enum Unkeyable {
     Network,
     UnverifiedDescriptor,
     IoUring,
+    UnobservedStep(String),
     InheritedEnvironment,
     Filtered,
 }

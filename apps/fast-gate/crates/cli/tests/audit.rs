@@ -271,3 +271,55 @@ environment = []
     common::git(root, &["commit", "-qm", "changed source"]);
     reason(&["check"], "audited source changed");
 }
+
+#[test]
+fn a_required_step_can_supply_output_without_supplying_input_evidence() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    std::fs::write(root.join("hidden"), "fixture\n").unwrap();
+    std::fs::create_dir(root.join("out")).unwrap();
+    std::fs::write(root.join(".gitignore"), "/out/\n").unwrap();
+    let config = format!(
+        r#"{}
+[audit.derived]
+out = "prepare"
+[step.prepare]
+command = ["/bin/sh", "-c", 'read value < hidden && printf "%s\n" "$value" > out/result']
+outputs = ["out/**"]
+[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", "read result < out/result"]
+needs = ["prepare"]
+[target.t.audit]
+strict = true
+environment = []
+"#,
+        common::audit_system_roots()
+    );
+    std::fs::write(root.join("fast-gate.toml"), config).unwrap();
+    common::git(root, &["add", "-A"]);
+    common::git(root, &["commit", "-qm", "step inputs"]);
+
+    let (audit, out) = sample.json(&["audit", "t"]);
+    assert_eq!(out.status.code(), Some(3), "{audit:#}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("out/result")).unwrap(),
+        "fixture\n"
+    );
+    assert_eq!(audit["audit"]["passed"], false);
+    let record = &audit["audit"]["runs"][0];
+    assert!(
+        record["inputs"].as_array().unwrap().iter().any(|input| {
+            input["path"] == "out/result" && input["source"]["derived"]["producer"] == "prepare"
+        }),
+        "{audit:#}"
+    );
+    assert!(
+        record["unkeyable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| { reason["unobserved-step"] == "prepare" }),
+        "{audit:#}"
+    );
+}

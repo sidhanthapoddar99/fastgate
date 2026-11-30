@@ -43,6 +43,15 @@ pub(super) fn target(req: &Request<'_>, t: &target::In<'_>) -> Option<Watched> {
     let mut recorder = Recorder::new(plan.policy.clone(), identity);
     recorder.scratch(req.scratch.path().to_owned());
     recorder.environment(allowed.iter().flatten().cloned());
+    let parent_steps = t.part.and_then(|(parent, _)| req.config.runs.get(parent));
+    for step in t
+        .run
+        .needs
+        .iter()
+        .chain(parent_steps.into_iter().flat_map(|run| &run.needs))
+    {
+        recorder.refuse(Unkeyable::UnobservedStep(step.clone()));
+    }
     if let Some(manifest) = manifest(t.run) {
         match crate::nextest::workspace::root_of(req.root, manifest) {
             Ok(root) => recorder.cargo_workspace(root),
