@@ -268,6 +268,7 @@ impl Store {
             (Some(dir), Some(name), _)
                 if crate::scope::Slice::from_dir(dir).is_some_and(|s| s.name == *name) =>
             {
+                let _held = record.slice_ownership.pin(dir)?;
                 members::signal(dir, Signal::KILL, None)?;
                 Ok(match record.presence() {
                     Presence::Absent => Orphan::Gone,

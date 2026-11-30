@@ -518,16 +518,28 @@ impl Launcher {
             .stderr(Stdio::piped())
             .process_group(0);
         if let Some(check) = &self.work_check {
-            check(deadline)?;
+            check(deadline, &mut || Ok(()))?;
         }
-        owned::launch(|| cmd.spawn(), |pid| self.hold_producer(pid))
-            .map_err(|e| start_error(&full[0], &e))
+        let fault = |e: &std::io::Error| start_error(&full[0], e);
+        owned::launch(
+            || cmd.spawn(),
+            |pid, authorize| {
+                self.hold_producer(pid, deadline).map_err(|e| fault(&e))?;
+                match &self.work_check {
+                    Some(check) => check(deadline, authorize),
+                    None => authorize(),
+                }
+            },
+            fault,
+        )
     }
 
-    fn hold_producer(&self, pid: u32) -> std::io::Result<()> {
+    fn hold_producer(&self, pid: u32, deadline: Option<Instant>) -> std::io::Result<()> {
         let slice = lock(&self.slice);
         if let (Some(hold), Some(slice)) = (self.hold_unit, slice.as_ref()) {
-            let scope = slice.producer_scope(pid).map_err(std::io::Error::other)?;
+            let scope = slice
+                .producer_scope(pid, deadline)
+                .map_err(std::io::Error::other)?;
             let parent = scope.parent().expect("verified producer slice");
             let units = [hold(parent), hold(&scope)];
             for unit in units {

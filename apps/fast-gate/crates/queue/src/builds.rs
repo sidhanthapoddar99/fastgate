@@ -119,7 +119,7 @@ impl Lease {
             return Err("the retained cache could use host swap".into());
         }
         let registration = self.record().ticket.registration();
-        (self.work_check())(None).map_err(|d| d.cause)?;
+        (self.work_check())(None, &mut || Ok(())).map_err(|d| d.cause)?;
         let slice = self
             .enclosing_slice()
             .map_err(|d| d.cause)?

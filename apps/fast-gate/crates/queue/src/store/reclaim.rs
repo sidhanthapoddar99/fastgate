@@ -26,6 +26,8 @@ struct Pending {
     slice: String,
     dir: PathBuf,
     boot_id: String,
+    #[serde(default)]
+    ownership: crate::scope::SliceOwnership,
 }
 
 impl Store {
@@ -60,6 +62,7 @@ impl Store {
                     slice,
                     dir,
                     boot_id: super::boot_id()?.to_owned(),
+                    ownership: record.slice_ownership,
                 })?;
             }
             let to = self.dir("retired").join(name);
@@ -146,7 +149,7 @@ impl Store {
             return;
         }
         if let Some(slice) = Slice::from_dir(&pending.dir).filter(|s| s.name == pending.slice)
-            && slice.stop_now()
+            && slice.stop_owned(&pending.ownership, true)
         {
             let _ = std::fs::remove_file(path);
         }
@@ -469,6 +472,7 @@ mod tests {
                 dir: parent.join(&slice),
                 boot_id: crate::store::boot_id().expect("boot ID").to_owned(),
                 slice: slice.clone(),
+                ownership: Default::default(),
             })
             .expect("pending");
         let record = store.dir("cleanup").join(format!("{slice}.json"));

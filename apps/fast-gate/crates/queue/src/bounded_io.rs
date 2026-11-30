@@ -2,6 +2,7 @@
 //! deadline before each nonblocking read. A small pool keeps stalled kernel calls out of the
 //! caller's deadline and bounds how many such operations can remain outstanding.
 
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
@@ -38,13 +39,41 @@ fn readers() -> io::Result<&'static Readers> {
         .map_err(|e| io::Error::other(format!("queue readers could not be started: {e}")))
 }
 
+thread_local! {
+    static CALL_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Bound all queue reads in this synchronous operation, including its nested probes.
+pub(crate) fn within<T>(end: Option<Instant>, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Instant>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CALL_DEADLINE.set(self.0);
+        }
+    }
+    let previous = CALL_DEADLINE.get();
+    let next = match (previous, end) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    let _restore = Restore(CALL_DEADLINE.replace(next));
+    work()
+}
+
+pub(crate) fn remaining(cap: Duration) -> Duration {
+    CALL_DEADLINE.get().map_or(cap, |end| {
+        end.saturating_duration_since(Instant::now()).min(cap)
+    })
+}
+
 pub(crate) fn with_deadline<T: Send + 'static>(
     read: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
     let (send, receive) = mpsc::sync_channel(1);
     let start = Instant::now();
+    let cap = remaining(READ_TIMEOUT);
     let job = Box::new(move || {
-        if start.elapsed() < READ_TIMEOUT {
+        if start.elapsed() < cap {
             let _ = send.send(read());
         }
     });
@@ -52,7 +81,7 @@ pub(crate) fn with_deadline<T: Send + 'static>(
         .try_send(job)
         .map_err(|_| io::Error::other("queue readers are busy"))?;
     receive
-        .recv_timeout(READ_TIMEOUT.saturating_sub(start.elapsed()))
+        .recv_timeout(cap.saturating_sub(start.elapsed()))
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "read deadline elapsed"))?
 }
 
