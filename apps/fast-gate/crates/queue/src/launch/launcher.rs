@@ -114,6 +114,9 @@ pub(super) fn args(
         match wait {
             StartWindow::No => "-".into(),
             StartWindow::Until(cap) => format!("{}:{}", cap.as_secs(), cap.subsec_nanos()).into(),
+            StartWindow::LaneUntil(cap) => {
+                format!("lane@{}:{}", cap.as_secs(), cap.subsec_nanos()).into()
+            }
             StartWindow::Unlimited => "+".into(),
         },
     ]
@@ -183,12 +186,20 @@ fn start_wait(arg: &str) -> Option<StartWindow> {
         "-" => StartWindow::No,
         "+" => StartWindow::Unlimited,
         cap => {
-            let (seconds, nanos) = cap.split_once(':')?;
+            let (lane, time) = cap
+                .strip_prefix("lane@")
+                .map_or((false, cap), |time| (true, time));
+            let (seconds, nanos) = time.split_once(':')?;
             let nanos = nanos.parse().ok()?;
             if nanos >= 1_000_000_000 {
                 return None;
             }
-            StartWindow::Until(Duration::new(seconds.parse().ok()?, nanos))
+            let at = Duration::new(seconds.parse().ok()?, nanos);
+            if lane {
+                StartWindow::LaneUntil(at)
+            } else {
+                StartWindow::Until(at)
+            }
         }
     })
 }
@@ -221,7 +232,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         return 3;
     };
     let Ok(mut ack) = crate::bounded_io::within(deadline, || {
-        AckFile::claim(&call.ack, call.registration.seq)
+        AckFile::claim(&call.ack, call.registration.seq, call.wait.is_lane())
     }) else {
         return 3;
     };

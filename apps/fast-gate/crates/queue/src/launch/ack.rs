@@ -99,28 +99,47 @@ impl AckFile {
     }
 
     /// Publish startup permission only after the starter has a child handle.
-    pub(super) fn authorize(path: &Path, seq: u64) -> std::io::Result<()> {
-        let mut file = Self::wait_reserved(path, seq, StartupPhase::Reserved)?;
+    pub(super) fn authorize(path: &Path, seq: u64, lane: bool) -> std::io::Result<()> {
+        let deadline = Self::startup_deadline();
+        let mut file = Self::wait_reserved(path, seq, StartupPhase::Reserved, deadline)?;
+        if !lane {
+            return file.line("authorized");
+        }
         #[cfg(test)]
         let stall = crate::bounded_io::stalls::take(crate::bounded_io::stalls::Point::StartupAck);
-        crate::bounded_io::with_deadline(move || {
+        crate::bounded_io::write_before(deadline, move || {
             #[cfg(test)]
             crate::bounded_io::stalls::hold(stall);
+            if Instant::now() >= deadline {
+                return Err(rustix::io::Errno::TIMEDOUT.into());
+            }
             file.line("authorized")
         })
     }
 
-    pub(super) fn claim(path: &Path, seq: u64) -> std::io::Result<Self> {
-        let mut file = Self::wait_reserved(path, seq, StartupPhase::Authorized)?;
-        crate::bounded_io::with_deadline(move || {
+    pub(super) fn claim(path: &Path, seq: u64, lane: bool) -> std::io::Result<Self> {
+        let deadline = Self::startup_deadline();
+        let mut file = Self::wait_reserved(path, seq, StartupPhase::Authorized, deadline)?;
+        if !lane {
+            file.line("ready")?;
+            return Ok(file);
+        }
+        crate::bounded_io::write_before(deadline, move || {
             file.line("ready")?;
             Ok(file)
         })
     }
 
-    fn wait_reserved(path: &Path, seq: u64, phase: StartupPhase) -> std::io::Result<Self> {
-        let local = Instant::now() + AUTHORIZATION_TIMEOUT;
-        let deadline = crate::bounded_io::call_deadline().map_or(local, |end| end.min(local));
+    fn startup_deadline() -> Instant {
+        crate::bounded_io::call_deadline().unwrap_or_else(|| Instant::now() + AUTHORIZATION_TIMEOUT)
+    }
+
+    fn wait_reserved(
+        path: &Path,
+        seq: u64,
+        phase: StartupPhase,
+        deadline: Instant,
+    ) -> std::io::Result<Self> {
         crate::bounded_io::within(Some(deadline), || {
             poll_receipt(deadline, || {
                 let owned = path.to_path_buf();
@@ -321,8 +340,8 @@ mod tests {
             seq: 1,
         };
         let path = reserve_ack(&store, &reg).expect("reserve");
-        AckFile::authorize(&path, reg.seq).expect("authorize owner");
-        let mut ack = AckFile::claim(&path, reg.seq).expect("claim");
+        AckFile::authorize(&path, reg.seq, false).expect("authorize owner");
+        let mut ack = AckFile::claim(&path, reg.seq, false).expect("claim");
         let mut notes = StartNotes::new(&mut ack, &path);
         for (note, expected) in [
             (StartNote::Waiting, Start::WaitingForMemory),
@@ -351,16 +370,16 @@ mod tests {
         let b = reserve_ack(&store, &reg).expect("second");
         assert_ne!(a, b);
         assert_eq!(read_ack(&a, reg.seq), Ok(None));
-        AckFile::authorize(&a, reg.seq).expect("authorize");
+        AckFile::authorize(&a, reg.seq, false).expect("authorize");
         assert_eq!(read_ack(&a, reg.seq), Ok(None));
-        assert!(AckFile::authorize(&a, reg.seq).is_err());
-        let mut claimed = AckFile::claim(&a, reg.seq).expect("first claim");
+        assert!(AckFile::authorize(&a, reg.seq, false).is_err());
+        let mut claimed = AckFile::claim(&a, reg.seq, false).expect("first claim");
         claimed.line("started 7 12").expect("started");
         claimed.line("end 0").expect("end");
         claimed.0.unlock().expect("release the claimed receipt");
         drop(claimed);
-        assert!(AckFile::claim(&a, reg.seq).is_err());
-        assert!(AckFile::claim(&b, reg.seq + 1).is_err());
+        assert!(AckFile::claim(&a, reg.seq, false).is_err());
+        assert!(AckFile::claim(&b, reg.seq + 1, false).is_err());
         assert_eq!(read_ack(&b, reg.seq), Ok(None));
         assert_ne!(read_ack(&a, reg.seq), Ok(None));
     }
@@ -392,7 +411,7 @@ mod tests {
         author.line("authorized").expect("authorizes");
         author.0.unlock().expect("release the authorized receipt");
         drop(author);
-        assert!(AckFile::claim(&path, reg.seq).is_ok());
+        assert!(AckFile::claim(&path, reg.seq, false).is_ok());
     }
 
     #[test]

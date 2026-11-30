@@ -20,6 +20,7 @@ pub enum StartWait {
 pub(super) enum StartWindow {
     No,
     Until(Duration),
+    LaneUntil(Duration),
     Unlimited,
 }
 
@@ -48,10 +49,24 @@ impl StartWait {
 }
 
 impl StartWindow {
+    pub(super) fn for_lane(self) -> GateResult<Self> {
+        match self {
+            Self::Until(at) => Ok(Self::LaneUntil(at)),
+            _ => Err(Box::new(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "lane startup requires a finite deadline",
+            ))),
+        }
+    }
+
+    pub(super) fn is_lane(self) -> bool {
+        matches!(self, Self::LaneUntil(_))
+    }
+
     pub(super) fn deadline(self) -> GateResult<Option<Instant>> {
         let now = Instant::now();
         match self {
-            Self::Until(at) => now
+            Self::Until(at) | Self::LaneUntil(at) => now
                 .checked_add(at.saturating_sub(monotonic()))
                 .map(Some)
                 .ok_or_else(clock_limit),
