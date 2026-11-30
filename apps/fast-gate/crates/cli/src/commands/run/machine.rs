@@ -293,7 +293,7 @@ fn request(
 }
 
 enum Supervised {
-    Ended(fast_gate_queue::Finished, bool),
+    Ended(Box<fast_gate_queue::Finished>, bool),
     Interrupted(Box<Diagnostic>),
 }
 
@@ -338,7 +338,7 @@ fn supervised(
             let finished = result?.ok_or_else(|| {
                 Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started")
             })?;
-            Ok(Supervised::Ended(finished, interrupted))
+            Ok(Supervised::Ended(Box::new(finished), interrupted))
         }
     }
 }
@@ -370,11 +370,11 @@ fn finish<'a>(
                 let peak = peak.map_or_else(|| "unmeasured".to_owned(), fast_gate_queue::bytes);
                 d.notes.push(format!("target {target} peak {peak}"));
             }
-            if let Some(usage) = finished.temp {
+            if let Some(usage) = &finished.temp {
                 d.notes.push(usage.summary());
             }
             return Ok(Outcome::new()
-                .field("tmpfs", finished.temp)
+                .field("tmpfs", &finished.temp)
                 .diagnostics(warnings)
                 .diagnostic(d));
         }
@@ -409,7 +409,14 @@ fn finish<'a>(
         stderr: String::new(),
         exit,
     };
-    relay(ctx.json, &ctx.path[0], printed, warnings, finished.temp).map(Outcome::supervised)
+    relay(
+        ctx.json,
+        &ctx.path[0],
+        printed,
+        warnings,
+        finished.temp.as_ref(),
+    )
+    .map(Outcome::supervised)
 }
 
 fn relay(
@@ -417,7 +424,7 @@ fn relay(
     command: &str,
     mut printed: Printed,
     warnings: Vec<Diagnostic>,
-    temp: Option<fast_gate_queue::launch::TempUsage>,
+    temp: Option<&fast_gate_queue::launch::TempUsage>,
 ) -> Result<Printed, Failure> {
     if !json {
         if let Some(usage) = temp {

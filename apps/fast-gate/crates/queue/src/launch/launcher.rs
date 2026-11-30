@@ -15,7 +15,7 @@ use super::ack::{AckFile, StartNote, StartNotes};
 use super::handoff::{ExecProof, Handoff, Pending};
 mod lane;
 
-use super::temp::{self, Owner, TempRun};
+use super::temp::{self, Owner, TempBudget, TempRun};
 use super::{StartTimers, StartWindow, Watch, ack_name};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
@@ -421,15 +421,15 @@ impl Call {
         store: &Store,
         asked: &AtomicBool,
         record: LaunchRecord,
-        owner: Option<(Owner, crate::model::TempLimits)>,
+        owner: Option<(Owner, TempBudget)>,
         temp_root: Option<&Path>,
         opening: Instant,
     ) -> Result<Option<Resources>, String> {
         let output = self.prepare_output_watch(store)?;
         let temp = match (owner, temp_root) {
             (None, None) => None,
-            (Some((owner, limits)), Some(root)) => Some(
-                TempRun::start(root, self.registration.clone(), owner, limits).map_err(|e| {
+            (Some((owner, budget)), Some(root)) => Some(
+                TempRun::start(root, self.registration.clone(), owner, budget).map_err(|e| {
                     format!("private RAM temporary space could not be claimed: {e}")
                 })?,
             ),
@@ -642,10 +642,7 @@ impl Call {
         Ok(Some(Watch::for_lease(&parent)))
     }
 
-    fn prepare_owned(
-        &self,
-        store: &Store,
-    ) -> Result<Option<(Owner, crate::model::TempLimits)>, String> {
+    fn prepare_owned(&self, store: &Store) -> Result<Option<(Owner, TempBudget)>, String> {
         let owner = match &self.tree {
             Tree::Child => return Ok(None),
             Tree::Group => {
@@ -660,15 +657,19 @@ impl Call {
             .ok_or_else(|| "the launch lease disappeared".to_owned())?;
         crate::machine::cgroup::verify_grant(&lease.ticket.bounds, lease.grant.memory)
             .map_err(|d| d.cause)?;
-        if let Tree::Slice(dir) = &self.tree {
-            crate::scope::verify_memory_cap(dir, lease.grant.memory)?;
-        }
+        let memory_max = match &self.tree {
+            Tree::Slice(dir) => Some(crate::scope::verify_memory_cap(dir, lease.grant.memory)?),
+            _ => None,
+        };
         let limits = lease
             .ticket
             .ask
             .temp
             .unwrap_or_else(|| crate::model::TempLimits::for_memory(lease.grant.memory));
-        Ok(Some((owner, limits)))
+        Ok(Some((
+            owner,
+            TempBudget::new(limits, lease.grant.memory, memory_max),
+        )))
     }
 
     fn check_starter(&self, store: &Store, record: &LaunchRecord) -> Result<(), String> {

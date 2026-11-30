@@ -196,8 +196,8 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         exit_code: status.and_then(|s| s.code()),
         signal: status.and_then(|s| s.signal()),
         left: finished.as_ref().map_or(0, |f| f.left),
-        tmpfs: finished.as_ref().and_then(|f| f.temp),
-        measured: finished.and_then(|f| f.measured),
+        measured: finished.as_ref().and_then(|f| f.measured),
+        tmpfs: finished.and_then(|f| f.temp),
         output,
     };
     let outcome = outcome(report, &ended, &argv, warnings)?;
@@ -432,7 +432,7 @@ fn outcome(
         duration(r.waited_ms),
         duration(r.wall_ms)
     );
-    if let Some(usage) = r.tmpfs {
+    if let Some(usage) = &r.tmpfs {
         text.push_str(&usage.summary());
         text.push('\n');
     }

@@ -425,6 +425,11 @@ impl Merge {
             row["status"] = json!("unjudged");
             row["reason"] = json!("could_not_run");
         }
+        if let Some(usage) = packet.unmeasured_temp() {
+            row["tmpfs"] = json!(usage);
+            let name = row["name"].as_str().unwrap_or_default();
+            let _ = writeln!(self.lines, "    part {name}: {}", usage.summary());
+        }
         self.exit = self.exit.max(packet.exit);
         self.bytes = self
             .bytes

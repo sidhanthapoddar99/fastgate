@@ -368,6 +368,7 @@
         "cases": {
           "oneOf": [{ "$ref": "#/$defs/counts" }, { "type": "null" }]
         },
+        "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
         "parts": {
           "type": "array",
           "items": { "$ref": "#/$defs/part" }
@@ -392,6 +393,7 @@
         },
         "tool": { "type": ["string", "null"] },
         "log": { "type": "string" },
+        "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
         "wall_ms": { "type": "number", "minimum": 0 }
       }
     },

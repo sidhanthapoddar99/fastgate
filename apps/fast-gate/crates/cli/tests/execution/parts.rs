@@ -331,6 +331,37 @@ fn independent_parts_overlap_and_keep_a_single_parent_history() {
 }
 
 #[test]
+fn a_parallel_part_keeps_its_pass_and_its_unmeasured_tmpdir_receipt() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        &INDEPENDENT
+            .replace("FIRST_EXIT", "0")
+            .replace("SECOND_END", r#"mkdir -m 000 "$TMPDIR/private""#),
+    );
+    let (doc, out) = sample.json(&["run", "mix"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    let parts = &doc["targets"][0]["parts"];
+    assert!(parts[0]["tmpfs"].is_null(), "{doc}");
+    assert_eq!(parts[1]["name"], "second", "{doc}");
+    assert_eq!(parts[1]["status"], "passed", "{doc}");
+    let note = &parts[1]["tmpfs"]["unmeasured"][0];
+    let root = note["root"].as_str().expect("the affected root");
+    assert_eq!(
+        note["first_unreadable_path"],
+        format!("{root}/private"),
+        "{doc}"
+    );
+    assert!(
+        note["charged_bytes"]
+            .as_u64()
+            .is_some_and(|bytes| bytes > 0),
+        "{doc}"
+    );
+}
+
+#[test]
 fn fail_fast_stops_a_started_sibling_and_opt_outs_keep_it_running() {
     for mode in ["default", "--no-fail-fast", "config"] {
         let sample = Sample::new();

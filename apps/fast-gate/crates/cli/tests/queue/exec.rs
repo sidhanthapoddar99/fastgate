@@ -987,6 +987,48 @@ fn a_run_gets_a_private_tmpdir_that_is_measured_and_removed() {
 }
 
 #[test]
+fn an_unreadable_tmpdir_subtree_preserves_the_command_verdict() {
+    let s = super::sample();
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--json",
+        "--",
+        "sh",
+        "-ec",
+        r#"printf '%s\n' "$TMPDIR" > temp-location
+           mkdir -m 000 "$TMPDIR/private""#,
+    ]);
+    let text = stdout(&out);
+    assert!(out.status.success(), "{text}");
+    let result: Value = serde_json::from_str(&text).expect("report");
+    assert_eq!(result["exec"]["exit_code"], 0, "{result}");
+    let tmpfs = &result["exec"]["tmpfs"];
+    let path = std::fs::read_to_string(s.dir.path().join("temp-location")).expect("directory used");
+    let root = path.trim();
+    let note = &tmpfs["unmeasured"][0];
+    assert_eq!(note["kind"], "tmpdir", "{result}");
+    assert_eq!(note["root"], root, "{result}");
+    assert_eq!(
+        note["first_unreadable_path"],
+        format!("{root}/private"),
+        "{result}"
+    );
+    let charged = note["charged_bytes"].as_u64().expect("memory charge");
+    assert!(
+        charged >= tmpfs["tmpdir_limit_bytes"].as_u64().expect("cap"),
+        "{result}"
+    );
+    assert!(
+        !std::path::Path::new(root).exists(),
+        "{root} survived retirement"
+    );
+}
+
+#[test]
 fn a_tmpdir_over_its_cap_cannot_pass_even_if_the_command_exits_zero() {
     let s = super::sample();
     let out = s.run(&[

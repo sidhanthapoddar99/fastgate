@@ -245,7 +245,7 @@ fn verify_capture_scope(
             return Err("the capture is outside its enclosing lease's slice".into());
         }
         let _pinned = record.slice_ownership.pin(&dir)?;
-        crate::scope::verify_memory_cap(&dir, memory)
+        crate::scope::verify_memory_cap(&dir, memory).map(|_| ())
     };
     verify().map_err(|why| {
         fast_gate_diag::Diagnostic::error(&fast_gate_diag::codes::queue::COMMAND_NOT_RUN, why)

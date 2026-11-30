@@ -584,7 +584,7 @@ impl Leaf {
             target,
             exit,
             self.warnings,
-            receipt.temp,
+            receipt.temp.clone(),
         );
         let measured = MeasuredRun::exited(receipt);
         let job = self.retired.finish(reports::verdict(&result))?;

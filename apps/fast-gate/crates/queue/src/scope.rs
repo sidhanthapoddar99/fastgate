@@ -187,7 +187,7 @@ impl Slice {
                 self.name
             ));
         }
-        verify_memory_cap(&dir, bytes)
+        verify_memory_cap(&dir, bytes).map(|_| ())
     }
 
     /// Verify the manager's policy once, with the launcher in the direct child scope.
@@ -233,13 +233,13 @@ fn high_for(bytes: u64) -> u64 {
     bytes.saturating_sub(bytes.div_ceil(10))
 }
 
-/// Check the live kernel limits after the launcher is placed there.
-pub(crate) fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<(), String> {
+/// Return the verified kernel memory bound after the launcher is placed there.
+pub(crate) fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<u64, String> {
     let max = read_memory_limit(dir, "memory.max")?;
     let high = read_memory_limit(dir, "memory.high")?;
     let swap = read_memory_limit(dir, "memory.swap.max")?;
     if 0 < high && high < max && high <= high_for(bytes) && max <= bytes && swap == 0 {
-        return Ok(());
+        return Ok(max);
     }
     Err(format!(
         "{} does not enforce MemoryMax={bytes}, MemoryHigh={}, and MemorySwapMax=0 (max {max}, high {high}, swap {swap})",
