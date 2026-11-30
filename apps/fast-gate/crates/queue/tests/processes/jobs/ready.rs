@@ -170,7 +170,7 @@ fn an_expired_ticket_settles_without_taking_a_free_grant() {
     let dir = tempfile::tempdir().expect("queue");
     let f = Fixture::new(dir.path());
     let request = f.request("leaf");
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(1);
     let ready = f.ready(&request, deadline);
     let ticket = f.queue.submit_job(request, &ready).unwrap();
     std::thread::sleep(deadline.saturating_duration_since(Instant::now()));

@@ -182,7 +182,7 @@ fn a_stalled_checkout_stat_stops_a_v2_scope_probe_at_the_original_deadline() {
         .ledger
         .register_invocation(RunId::new("invocation").expect("run"), &checkout)
         .expect("register invocation");
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(5);
     fixture
         .ledger
         .register_job(

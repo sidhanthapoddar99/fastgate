@@ -63,27 +63,34 @@ fn a_list_that_fails_to_build_never_hides_the_crash_or_the_kill_before_it() {
     let cfg = config(
         &dir,
         "short.toml",
-        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\ntimeout = \"8s\"\n",
+        "[target.all]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\ntimeout = \"5s\"\n",
     );
     for (what, run) in [
         ("a crash", "exit 2"),
         ("an exit 100 without any failed row", "exit 100"),
-        ("a kill at the target's cap", "sleep 60"),
+        ("a kill at the target's cap", "exec sleep 60"),
     ] {
         let tools = tempfile::tempdir().expect("temp");
+        let started = tools.path().join("nextest-started");
         let path = stand_in(
             tools.path(),
             &format!(
-                "[ \"$1 $2\" = 'nextest run' ] && {{ {run}; }}\n[ \"$1 $2\" = 'nextest list' ] && exit 101"
+                "[ \"$1 $2\" = 'nextest run' ] && {{ : > \"$FIXTURE_NEXTEST_STARTED\"; {run}; }}\n\
+                 [ \"$1 $2\" = 'nextest list' ] && exit 101"
             ),
         );
         let out = fixture::run(
             &dir,
             home.path(),
             &["run", "all", "--config", &cfg, "--json"],
-            &[("PATH", &path), ("FASTGATE_GUARD", "off")],
+            &[
+                ("PATH", &path),
+                ("FASTGATE_GUARD", "off"),
+                ("FIXTURE_NEXTEST_STARTED", started.to_str().unwrap()),
+            ],
         );
         let doc = json(&out);
+        assert!(started.is_file(), "{what}: nextest never started: {doc}");
         assert_eq!(code(&out), 3, "{what} stands beside the failed list: {doc}");
         assert!(
             doc.to_string().contains("FG6012"),

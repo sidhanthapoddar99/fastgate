@@ -60,8 +60,9 @@ fn with_run(test: impl FnOnce(&RunCtx<'_>)) {
         &mut Vec::new(),
     )
     .unwrap();
-    let launcher =
-        Launcher::new(&root, &[], &BTreeMap::new(), &folder, "prepare.log", None).unwrap();
+    let launcher = Launcher::new(&root, &[], &BTreeMap::new(), &folder, "prepare.log", None)
+        .unwrap()
+        .with_short_fixture_grace();
     test(&RunCtx {
         root: &root,
         target: "test",

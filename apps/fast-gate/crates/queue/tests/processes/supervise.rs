@@ -720,7 +720,7 @@ fn a_cancel_during_leftover_cleanup_cannot_report_success() {
         "sh".into(),
         "-c".into(),
         r#"(
-    trap 'echo cleaning > cleaning' TERM
+    trap 'trap "" TERM; echo cleaning > cleaning; while [ ! -e release-cleanup ]; do sleep 0.02; done; exit 0' TERM
     printf 'armed\n' > armed
     while :; do sleep infinity; done
 ) &
@@ -741,6 +741,7 @@ IFS= read -r ready < armed
         q.cancel(lease.run()).expect("reached").reached,
         fast_gate_queue::Reached::Group { .. }
     ));
+    std::fs::write(dir.path().join("release-cleanup"), "").expect("release the leftover");
     let result = started.wait().expect("result");
     assert!(
         matches!(result.ended, fast_gate_queue::Ended::Cancelled(Some(status)) if status.success())
