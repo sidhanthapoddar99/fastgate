@@ -162,6 +162,16 @@ impl Lease {
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
     ) -> fast_gate_diag::Result<Launch> {
+        self.launch_with_creator(argv, wait, setup, Slice::create)
+    }
+
+    fn launch_with_creator(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        setup: impl FnOnce(&mut Command),
+        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
+    ) -> fast_gate_diag::Result<Launch> {
         let wait = wait.begin()?;
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
@@ -174,39 +184,44 @@ impl Lease {
         check_time(deadline, None)?;
         let ack = crate::bounded_io::within(deadline, || reserve_ack(&store, &registration))?;
         let ack_name = ack_name(&ack);
-        // A failed creation cannot put the planned slice into the shared launch record.
-        let created = crate::bounded_io::within(deadline, || {
-            self.create_slice(slice.as_ref().zip(cap), ack_name)
+        let planned = slice.as_ref().map_or(SliceOwnership::Unverified, |_| {
+            SliceOwnership::claim(ack_name)
         });
-        let slice_ownership = match created {
-            Ok(owned) => owned,
-            Err(d) => {
-                let _ = std::fs::remove_file(&ack);
-                check_time(deadline, None)?;
-                return Err(d);
-            }
-        };
         let marked = crate::bounded_io::within(deadline, || {
-            self.mark_launching(
-                slice.as_ref(),
-                &registration,
-                ack_name,
-                &slice_ownership,
-                deadline,
-            )
+            self.mark_launching(slice.as_ref(), &registration, ack_name, &planned, deadline)
         });
         match marked {
             Ok(true) => {}
             other => {
-                if let Some(slice) = &slice {
-                    slice.stop_owned(&slice_ownership, true);
-                }
                 let _ = std::fs::remove_file(&ack);
                 check_time(deadline, None)?;
                 other?;
                 return Ok(Launch::Cancelled);
             }
         }
+        check_time(deadline, None)?;
+        // The claim is recoverable even if the manager commits the create without replying.
+        let created = crate::bounded_io::within(deadline, || {
+            slice
+                .as_ref()
+                .zip(cap)
+                .map_or(Ok(SliceOwnership::Unverified), |(slice, cap)| {
+                    create(
+                        slice,
+                        ack_name,
+                        cap,
+                        scope::weight(self.record().ticket.who.class),
+                    )
+                    .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why).into())
+                })
+        });
+        let slice_ownership = match created {
+            Ok(owned) => owned,
+            Err(d) => {
+                check_time(deadline, None)?;
+                return Err(d);
+            }
+        };
         let starter = self.start_launcher(slice.as_ref(), cap, &ack, argv, wait, setup);
         let (child, warnings) = match starter {
             Ok(launched) => launched,
@@ -294,18 +309,6 @@ impl Lease {
         Ok(cmd)
     }
 
-    fn create_slice(
-        &self,
-        slice: Option<(&Slice, u64)>,
-        ack: &str,
-    ) -> fast_gate_diag::Result<SliceOwnership> {
-        slice.map_or(Ok(SliceOwnership::Unverified), |(slice, cap)| {
-            slice
-                .create(ack, cap, scope::weight(self.record().ticket.who.class))
-                .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why).into())
-        })
-    }
-
     /// Cap the whole run at the amount the queue charged for it.
     fn slice_cap(&self) -> fast_gate_diag::Result<u64> {
         crate::machine::cgroup::verify_grant(&self.record().ticket.bounds, self.memory())?;
@@ -344,6 +347,8 @@ impl Lease {
             record.slice_ownership = owned.clone();
         }
         self.store.write_launch(&a, self.run(), &record)?;
+        a.release()
+            .map_err(|e| crate::store::io(self.store.root(), "unlocked", &e))?;
         Ok(true)
     }
 }
@@ -438,3 +443,6 @@ fn not_started(program: &std::ffi::OsStr, e: &std::io::Error) -> Box<Diagnostic>
         format!("`{}` could not be started: {e}", program.to_string_lossy()),
     ))
 }
+
+#[cfg(test)]
+mod tests;

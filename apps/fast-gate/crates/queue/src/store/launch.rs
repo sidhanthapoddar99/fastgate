@@ -104,6 +104,14 @@ impl LaunchRecord {
             Ok(false) => return Presence::Absent,
             Err(d) => return Presence::Unknown(d.cause),
         }
+        // No payload is released until the supervisor replaces the claim with a pinned owner.
+        // A name published before submission cannot identify anyone's live processes.
+        if matches!(
+            self.slice_ownership,
+            crate::scope::SliceOwnership::Claimed { .. }
+        ) {
+            return Presence::Absent;
+        }
         if let Some(dir) = &self.slice_dir {
             if matches!(
                 self.slice_ownership,

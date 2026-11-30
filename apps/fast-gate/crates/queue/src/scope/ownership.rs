@@ -12,6 +12,10 @@ use std::path::Path;
 pub enum SliceOwnership {
     #[default]
     Unverified,
+    /// Published before submission. A missing unit may still appear on this boot.
+    Claimed {
+        claim: String,
+    },
     Created {
         claim: String,
     },
@@ -23,6 +27,12 @@ pub enum SliceOwnership {
 }
 
 impl SliceOwnership {
+    pub(crate) fn claim(ack: &str) -> Self {
+        Self::Claimed {
+            claim: description(ack),
+        }
+    }
+
     pub(crate) fn unverified(&self) -> bool {
         matches!(self, Self::Unverified)
     }
@@ -113,7 +123,7 @@ impl Slice {
                 let _held = owned.pin(&self.dir)?;
                 Ok(owned.clone())
             }
-            SliceOwnership::Created { claim } => self
+            SliceOwnership::Claimed { claim } | SliceOwnership::Created { claim } => self
                 .created(claim)?
                 .ok_or_else(|| format!("systemd did not realize the owned slice {}", self.name)),
             SliceOwnership::Unverified => Err("the slice has no creation receipt".into()),
@@ -156,11 +166,11 @@ impl Slice {
             return false;
         };
         if property(&output, "LoadState") == Some("not-found") {
-            return super::missing(&self.dir);
+            return !matches!(owned, SliceOwnership::Claimed { .. }) && super::missing(&self.dir);
         }
         let _held = match owned {
             SliceOwnership::Unverified => return super::missing(&self.dir),
-            SliceOwnership::Created { claim } => {
+            SliceOwnership::Claimed { claim } | SliceOwnership::Created { claim } => {
                 if property(&output, "Description") != Some(claim) {
                     return false;
                 }
@@ -189,7 +199,9 @@ impl Slice {
         };
         let mut cmd = user_command("systemctl");
         cmd.args(["--user", "stop"]);
-        if now {
+        // For a claim with a lost reply, wait for positive stop evidence. A later
+        // absence alone cannot distinguish a completed stop from a late create.
+        if now && !matches!(owned, SliceOwnership::Claimed { .. }) {
             cmd.arg("--no-block");
         }
         quiet(cmd.args(["--", &self.name])) && (!now || super::missing(&self.dir))
