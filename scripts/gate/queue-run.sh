@@ -14,8 +14,10 @@ fg_queue_open_state
 fg_queue_relay_log() {
   local receipt=$1 id=$2 home output canonical
   output=$(jq -er '.exec.output // empty' "$receipt") || return 1
-  home=${FG_QUEUE_STATE%/.local/state/fast-gate-dev}
-  [[ $output == "$home/.fastgate-queue/"* && ${output##*/} == "$id+"*.log ]] || return 1
+  home=${FASTGATE_HOME:-${HOME:-${FG_QUEUE_STATE%/.local/state/fast-gate-dev}}/.fastgate}
+  [[ $home == /* ]] || return 1
+  home=$(realpath -e -- "$home") || return 1
+  [[ $output == "$home/queue/v1/output/$id+"*.log && "$output/" != */.cswap/* ]] || return 1
   canonical=$(realpath -e -- "$output") || return 1
   [[ $canonical == "$output" ]] && fg_queue_file "$output" || return 1
   cat -- "$output"
@@ -25,35 +27,42 @@ fg_queue_receipt() {
   local session=$1 id=${1##*/} rc=$2 receipt="$1/exec.json" ended
   ended=$(jq -er --arg id "$id" 'select(.exec.run == $id) | .exec.ended' "$receipt") ||
     {
+      jq -r '.diagnostics[]?.rendered // empty' "$receipt" >&2 || true
       printf '✗ gate queue: run %s has no terminal evidence. Keep its registration until retirement is proved\n' "$id" >&2
       (( rc == 130 )) && exit 130
       exit 3
     }
   case "$ended" in
     exited)
-      if [[ -f $session/payload-start || -f $session/scope-refused ]]; then
-        fg_queue_relay_log "$receipt" "$id" ||
-          fg_queue_unavailable "run $id retired but its output could not be relayed"
-      else
-        fg_queue_unavailable "run $id exited before the wrapper recorded its handoff"
-      fi ;;
+      [[ -f $session/payload-start || -f $session/scope-refused ]] ||
+        fg_queue_unavailable "run $id exited before the wrapper recorded its handoff" ;;
     not-run)
-      [[ ! -e $session/payload-start ]] ||
+      [[ ! -e $session/payload-start && $rc == 3 ]] ||
         fg_queue_unavailable "run $id supplied contradictory start evidence" ;;
     cancelled)
-      (( rc == 130 )) || fg_queue_unavailable "run $id supplied contradictory cancellation evidence" ;;
-
+      (( rc == 130 || rc == 3 )) || fg_queue_unavailable "run $id supplied contradictory cancellation evidence" ;;
     *)
       fg_queue_unavailable "run $id ended as $ended. Confirm retirement before using legacy" ;;
   esac
-  local exit_code=$rc
-  if [[ $ended == exited && -f $session/payload-start ]]; then
-    exit_code=$(jq -er '.exec.exit_code | select(type == "number" and . >= 0 and . <= 255 and floor == .)' "$receipt") ||
-      exit_code=$rc
-    (( rc == 0 || exit_code != 0 )) || exit_code=$rc
+  local settled="$FG_QUEUE_STATE/receipts/$id" exit_code=$rc
+  mv -T -- "$session" "$settled" || fg_queue_unavailable "cannot retain the settled receipt for $id"
+  receipt="$settled/exec.json"
+  say "· gate queue receipt: $receipt" >&2
+  if [[ $ended == exited ]]; then
+    fg_queue_relay_log "$receipt" "$id" ||
+      fg_queue_unavailable "run $id retired but its output could not be relayed"
+    if [[ -f $settled/scope-refused ]]; then
+      fg_queue_unavailable "use ctl gate-queue legacy after checking the machine is drained"
+    fi
+    if (( rc != 130 )); then
+      exit_code=$(jq -er '.exec.exit_code | select(type == "number" and . >= 0 and . <= 255 and floor == .)' "$receipt") ||
+        exit_code=$rc
+      if (( exit_code == 0 )); then
+        jq -e '.exec.exit_code == 0' "$receipt" >/dev/null && (( rc == 0 )) ||
+          fg_queue_unavailable "run $id supplied no passing payload verdict"
+      fi
+    fi
   fi
-  say "· gate queue receipt: $FG_QUEUE_STATE/receipts/$id/exec.json" >&2
-  mv -T -- "$session" "$FG_QUEUE_STATE/receipts/$id"
   exit "$exit_code"
 }
 
@@ -129,6 +138,19 @@ case "${1:-}" in
   legacy-body)
     shift
     fg_queue_legacy_body "$@" ;;
+  settle)
+    shift
+    exec flock -x -o "$FG_QUEUE_STATE/mode.lock" bash "$run_wrapper" settle-locked "$@" ;;
+  settle-locked)
+    shift
+    [[ $# == 1 && $1 =~ ^ctl-[a-zA-Z0-9]{8}$ ]] ||
+      fg_queue_unavailable "settle needs one exact gate queue run ID"
+    session="$FG_QUEUE_STATE/pending/$1"
+    fg_queue_private_dir "$session" && fg_queue_file "$session/exec.json" ||
+      fg_queue_unavailable "run $1 has no owned terminal receipt to settle"
+    rc=$(jq -er '.exit_code | select(type == "number" and . >= 0 and . <= 255 and floor == .)' "$session/exec.json") ||
+      fg_queue_unavailable "run $1 has no verified exit status"
+    fg_queue_receipt "$session" "$rc" ;;
   activate)
     shift
     exec flock -x -o "$FG_QUEUE_STATE/mode.lock" bash "$run_wrapper" activate-drained "$@" ;;

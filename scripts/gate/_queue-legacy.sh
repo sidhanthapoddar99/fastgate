@@ -15,7 +15,8 @@ fg_queue_legacy_lock() {
   lock="$home/.cache/fast-gate-agent/full-suite.lock"
   mkdir -p -- "${lock%/*}" || fg_queue_unavailable "cannot create the legacy lock directory"
   [[ ! -L $lock ]] || fg_queue_unavailable "the legacy lock is a symlink"
-  [[ ! -e $lock ]] || fg_queue_file "$lock" || fg_queue_unavailable "the legacy lock is not owned"
+  [[ ! -e $lock || ( -f $lock && -O $lock ) ]] ||
+    fg_queue_unavailable "the legacy lock is not an owned regular file"
   printf '%s\n' "$lock"
 }
 

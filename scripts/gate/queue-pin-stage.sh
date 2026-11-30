@@ -40,11 +40,18 @@ while IFS= read -r -d '' entry; do
     */.env/*|*/.cswap/*) fg_queue_unavailable "the landed tree includes a private environment path" ;;
   esac
 done < "$scratch/paths"
+# Resolve the Rustup entry point from the trusted slot. Rustup then reads the landed
+# rust-toolchain.toml without asking mise to trust the temporary source archive.
+cargo=$(cd "$CTL_ROOT" && mise which cargo) ||
+  fg_queue_unavailable "cannot resolve the slot's installed Cargo"
+[[ $cargo == /* && -x $cargo ]] || fg_queue_unavailable "the installed Cargo path is invalid"
 mkdir -- "$scratch/source"
 git archive --format=tar "$commit" | tar -xf - -C "$scratch/source"
 (
   cd "$scratch/source/apps/fast-gate"
-  cargo build --locked --offline --release --package fast-gate --bin fast-gate --target-dir "$scratch/target"
+  env -u RUSTUP_TOOLCHAIN -u RUSTC -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER \
+    -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS PATH="${cargo%/*}:$PATH" "$cargo" build \
+    --locked --offline --release --package fast-gate --bin fast-gate --target-dir "$scratch/target"
 )
 binary="$scratch/target/release/fast-gate"
 [[ $(timeout 5s "$binary" --version) == "fast-gate $version" ]] ||
