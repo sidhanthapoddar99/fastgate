@@ -131,11 +131,7 @@ fn matches(
     if let Some(why) = outside_root(&g.value) {
         return Err(bad(why));
     }
-    let matcher: GlobMatcher = GlobBuilder::new(&g.value)
-        .literal_separator(true)
-        .build()
-        .map_err(|e| bad(format!("`{}` is not a valid glob: {}", g.value, e.kind())))?
-        .compile_matcher();
+    let matcher = matcher(g)?;
     let parts: Vec<&str> = g.value.split('/').collect();
     let literal = parts.iter().take_while(|p| !is_glob(p)).count();
     if literal == parts.len() {
@@ -163,6 +159,26 @@ fn matches(
         .map_err(|(path, e)| bad(format!("{} could not be read: {e}", path.display())))?;
     out.retain(|p| p.strip_prefix(root).is_ok_and(|rel| matcher.is_match(rel)));
     Ok((out, links))
+}
+
+pub(crate) fn names_path(declared: &Sourced<String>, path: &Path) -> fast_gate_diag::Result<bool> {
+    if !is_glob(&declared.value) {
+        return Ok(Path::new(&declared.value) == path);
+    }
+    Ok(matcher(declared)?.is_match(path))
+}
+
+fn matcher(declared: &Sourced<String>) -> fast_gate_diag::Result<GlobMatcher> {
+    GlobBuilder::new(&declared.value)
+        .literal_separator(true)
+        .build()
+        .map(|glob| glob.compile_matcher())
+        .map_err(|e| {
+            Box::new(declared.diagnostic(
+                &codes::config::BAD_INCLUDE,
+                format!("`{}` is not a valid glob: {}", declared.value, e.kind()),
+            ))
+        })
 }
 
 /// The first of a glob's fixed folders that is a link to a folder. A glob enters no linked

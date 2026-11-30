@@ -104,6 +104,18 @@ pub struct Loaded {
     pub warnings: Vec<Diagnostic>,
 }
 
+impl Loaded {
+    /// Could a changed project-relative path belong to an include, even if it was deleted?
+    pub fn declares_include(&self, path: &Path) -> fast_gate_diag::Result<bool> {
+        for declared in &self.project.project.include {
+            if include::names_path(declared, path)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 /// Loads the project config. On failure, every diagnostic found, warnings included.
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     let (root, file) = find(&options.find).map_err(|d| vec![*d])?;

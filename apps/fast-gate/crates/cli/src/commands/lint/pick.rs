@@ -1,7 +1,7 @@
 //! Select native units and keep the exact Git scope the queue worker must verify.
 
 use crate::frame::spec::Failure;
-use fast_gate_config::Loaded;
+use fast_gate_config::{EXTRA_FILE, Loaded};
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 use fast_gate_git::{Changed, Repo};
 use fast_gate_lint::{Job, Scope};
@@ -9,6 +9,7 @@ use fast_gate_select::{Changes, Rung, for_rung_with_configs, select_checks};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 const RUNGS: [Rung; 2] = [Rung::Lint, Rung::Format];
 
@@ -44,7 +45,7 @@ pub(super) fn pick(
     } else {
         repo.files()?
     };
-    let whole = changed_configs(loaded, repo, &changed, &project_files);
+    let whole = changed_configs(loaded, repo, &changed, &project_files)?;
     let units = match target {
         Some(target) => named(loaded, target)?,
         None => selected(loaded, &changed, &whole)?,
@@ -172,7 +173,7 @@ fn changed_configs(
     repo: &Repo,
     changed: &Changed,
     files: &[String],
-) -> BTreeMap<String, BTreeSet<String>> {
+) -> Result<BTreeMap<String, BTreeSet<String>>, Failure> {
     let paths: BTreeSet<_> = changed
         .paths
         .iter()
@@ -185,14 +186,21 @@ fn changed_configs(
         )
         .collect();
     if paths.is_empty() {
-        return BTreeMap::new();
+        return Ok(BTreeMap::new());
     }
-    let all: BTreeSet<_> = std::iter::once(&loaded.file)
+    let extra = loaded.file.with_file_name(EXTRA_FILE);
+    let mut all: BTreeSet<_> = [&loaded.file, &extra]
+        .into_iter()
         .chain(loaded.layers.iter().filter_map(|layer| layer.file.as_ref()))
         .map(|file| fast_gate_lint::inputs::configs::shown(&loaded.root, file))
         .filter(|file| paths.contains(file))
         .collect();
-    loaded
+    for path in &changed.paths {
+        if loaded.declares_include(Path::new(path))? {
+            all.insert(path.clone());
+        }
+    }
+    Ok(loaded
         .config
         .checks
         .iter()
@@ -213,7 +221,7 @@ fn changed_configs(
             }
             (!affected.is_empty()).then(|| (name.clone(), affected))
         })
-        .collect()
+        .collect())
 }
 
 fn failure(why: impl Into<String>) -> Failure {

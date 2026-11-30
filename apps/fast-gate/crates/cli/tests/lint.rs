@@ -184,3 +184,54 @@ fn an_outside_root_fallback_checks_full_units_with_or_without_inside_edits() {
         assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
     }
 }
+
+#[test]
+fn clearing_or_deleting_either_kind_of_fragment_checks_the_new_scope() {
+    for (fragment, content, empty) in [
+        (
+            "fast-gate.extra.json",
+            r#"{"target":{"python":{"paths":["a*.py"]}}}"#,
+            "{}",
+        ),
+        (
+            "parts/native.toml",
+            "[target.python]\npaths = [\"a*.py\"]\n",
+            "",
+        ),
+    ] {
+        for remove in [false, true] {
+            let sample = fixture();
+            let root = sample.dir.path();
+            let path = root.join(fragment);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, content).unwrap();
+            let project = root.join("fast-gate.toml");
+            let body = fs::read_to_string(&project)
+                .unwrap()
+                .replace("paths = [\"a.py\", \"b.py\"]\n", "");
+            fs::write(
+                &project,
+                format!(
+                    "[project]\ninclude = [\"parts/*.toml\"]\n{body}\n[[rule]]\npaths = [{fragment:?}]\nignore = true\n"
+                ),
+            )
+            .unwrap();
+            git(root, &["add", "-A"]);
+            git(
+                root,
+                &["commit", "-qm", "configure one file through a fragment"],
+            );
+            let (before, out) = sample.json(&["lint", "--changed", "HEAD~1"]);
+            assert_eq!(code(&out), 0, "{fragment}: {before}");
+            assert_eq!(before["units"][0]["checked"], 1, "{fragment}: {before}");
+            if remove {
+                fs::remove_file(&path).unwrap();
+            } else {
+                fs::write(&path, empty).unwrap();
+            }
+            let (doc, out) = sample.json(&["lint"]);
+            assert_eq!(code(&out), 1, "{fragment}, remove={remove}: {doc}");
+            assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
+        }
+    }
+}
