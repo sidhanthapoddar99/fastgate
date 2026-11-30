@@ -221,11 +221,13 @@ impl Driver<'_, '_> {
             selection: self.work.picked.targets.clone(),
             target: target.into(),
             part: None,
+            staging: None,
             registration: self.invocation.clone(),
             invocation: self.invocation.clone(),
             logs,
         };
-        let (request, ready, prepared) = self.prepare(plan, run, warnings)?;
+        let (request, prepared) = self.register(plan, run, warnings)?;
+        let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
         let job = self
             .queue
             .admit_job_observed(request, &ready, self.interrupt, &mut |_| {})
@@ -240,19 +242,12 @@ impl Driver<'_, '_> {
         }
     }
 
-    fn prepare(
+    fn register(
         &self,
         plan: TargetJob,
         run: RunId,
         mut warnings: Vec<Diagnostic>,
-    ) -> Result<
-        (
-            fast_gate_queue::Request,
-            fast_gate_queue::jobs::lifecycle::Job,
-            Prepared,
-        ),
-        Failure,
-    > {
+    ) -> Result<(fast_gate_queue::Request, Prepared), Failure> {
         let name = plan.part.as_ref().unwrap_or(&plan.target);
         let picked = Picked {
             targets: vec![name.clone()],
@@ -296,7 +291,6 @@ impl Driver<'_, '_> {
             input.clone(),
             deadline,
         )?;
-        let ready = self.ledger.ready_job(&run, self.invocation)?;
         let prepared = Prepared {
             plan,
             run,
@@ -307,7 +301,7 @@ impl Driver<'_, '_> {
             class: request.class,
             warnings,
         };
-        Ok((request, ready, prepared))
+        Ok((request, prepared))
     }
 
     fn start(

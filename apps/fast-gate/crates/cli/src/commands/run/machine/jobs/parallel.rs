@@ -11,7 +11,7 @@ use fast_gate_queue::jobs::{
     lifecycle::{AdmittedJob, Verdict},
 };
 use fast_gate_queue::model::Registration;
-use fast_gate_queue::{Ended, JobAdmission, QueuedJob, RunId};
+use fast_gate_queue::{Ended, JobAdmission, QueuedJob, Request, RunId};
 use fast_gate_run::folder::Folder;
 use fast_gate_run::session::{
     StopReason,
@@ -84,13 +84,19 @@ impl Driver<'_, '_> {
             waiting: BTreeMap::new(),
             results: BTreeMap::new(),
         };
-        self.publish(&mut batch, dir)?;
+        let frozen = self.freeze(&batch.graph, dir)?;
+        self.publish(&mut batch, frozen)?;
         self.drive(&mut batch)?;
         report::render(self, parent, parts, dir, batch, warnings, started.elapsed())
     }
 
-    fn publish(&self, batch: &mut Batch, dir: &Folder) -> Result<(), Failure> {
-        batch.graph.submit_ready(|id| {
+    fn freeze(
+        &self,
+        graph: &Graph<Registration>,
+        dir: &Folder,
+    ) -> Result<BTreeMap<JobId, (Request, Prepared)>, Failure> {
+        let mut plans = BTreeMap::new();
+        for id in graph.nodes() {
             let JobId::Part { parent, name } = id else {
                 return Err(fault("a job was selected outside the independent parts"));
             };
@@ -98,11 +104,27 @@ impl Driver<'_, '_> {
                 selection: self.work.picked.targets.clone(),
                 target: parent.clone(),
                 part: Some(name.clone()),
+                staging: None,
                 registration: self.invocation.clone(),
                 invocation: self.invocation.clone(),
                 logs: LogDirectory::Invocation(dir.identity()),
             };
-            let (request, ready, plan) = self.prepare(plan, RunId::generate(), Vec::new())?;
+            let job = self.register(plan, RunId::generate(), Vec::new())?;
+            plans.insert(id.clone(), job);
+        }
+        Ok(plans)
+    }
+
+    fn publish(
+        &self,
+        batch: &mut Batch,
+        mut plans: BTreeMap<JobId, (Request, Prepared)>,
+    ) -> Result<(), Failure> {
+        batch.graph.submit_ready(|id| {
+            let (request, plan) = plans
+                .remove(id)
+                .ok_or_else(|| fault("the ready part has no frozen job"))?;
+            let ready = self.ledger.ready_job(&plan.run, self.invocation)?;
             let ticket = self.queue.submit_job(request, &ready)?;
             let registration = ticket.registration().clone();
             batch.registrations.insert(id.clone(), registration.clone());

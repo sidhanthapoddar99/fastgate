@@ -350,6 +350,15 @@ fn run_env(req: &Request<'_>, env: &BTreeMap<String, String>) -> BTreeMap<String
             .to_string_lossy()
             .into_owned(),
     );
+    if let Some(staging) = req.staging {
+        env.insert("FASTGATE_OUTPUT_GENERATION".into(), staging.lookup().into());
+        if matches!(staging, Staging::Read { .. }) {
+            env.insert(
+                "FASTGATE_LOCAL_RUN_DIR".into(),
+                req.scratch.staging().to_string_lossy().into_owned(),
+            );
+        }
+    }
     env
 }
 

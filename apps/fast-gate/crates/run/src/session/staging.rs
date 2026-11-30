@@ -13,10 +13,12 @@ use std::path::Path;
 pub enum Staging<'a> {
     Produce {
         path: &'a Path,
+        lookup: &'a str,
         steps: &'a [String],
     },
     Read {
         path: &'a Path,
+        lookup: &'a str,
         completed: &'a BTreeSet<String>,
     },
 }
@@ -25,6 +27,12 @@ impl<'a> Staging<'a> {
     pub(super) fn path(self) -> &'a Path {
         match self {
             Self::Produce { path, .. } | Self::Read { path, .. } => path,
+        }
+    }
+
+    pub(super) fn lookup(self) -> &'a str {
+        match self {
+            Self::Produce { lookup, .. } | Self::Read { lookup, .. } => lookup,
         }
     }
 

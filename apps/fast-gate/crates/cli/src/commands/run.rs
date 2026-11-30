@@ -198,6 +198,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     let (home, project) = runview::home_and_project(&loaded)?;
     let nothing = runview::nothing_to_run(&picked);
     let mut run_id = new_run_id();
+    let mut entered_staging = None;
     let machine = if nothing.is_none() {
         let (mut queue, warnings) = super::queue::open_for(&home)?;
         queue
@@ -216,6 +217,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                                 "the job could not verify the coordinator's execution recipe",
                             )
                         })?;
+                    if let Some(staging) = &job.staging {
+                        entered_staging = Some(staging.enter(&lease)?);
+                    }
                 }
                 let checkout = machine::verify_scope(&queue, &lease, &loaded, &project)?;
                 if ctx.run_worker.is_some() {
@@ -249,6 +253,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
     } else {
         None
     };
+    let staging = entered_staging.as_ref().map(|proof| proof.assignment());
+    if matches!(staging, Some(session::Staging::Produce { .. })) {
+        picked.targets.clear();
+    }
     let run_dir = report_directory(&home, &project, &run_id, target_job)?;
     let (commit, clean_at_start) = if audit {
         super::audit::source_at_start(&loaded.root)?
@@ -276,6 +284,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                 scratch: &scratch,
                 machine,
                 job: target_job,
+                staging,
                 fail_fast,
                 audit,
                 commit: commit.as_deref(),
@@ -381,6 +390,7 @@ struct Started<'a> {
     scratch: &'a fast_gate_run::folder::Scratch,
     machine: &'a machine::Reserved,
     job: Option<&'a crate::frame::TargetJob>,
+    staging: Option<session::Staging<'a>>,
     fail_fast: bool,
     audit: bool,
     commit: Option<&'a str>,
@@ -436,7 +446,7 @@ fn targets(
         config: &run.loaded.config,
         targets: &picked.targets,
         part,
-        staging: None,
+        staging: run.staging,
         dir: run.run_dir,
         run_id: run.run_id,
         observation: observations.as_ref(),
@@ -471,6 +481,7 @@ fn targets(
 
     let at = (run.loaded.root.as_path(), run.commit.map(str::to_owned));
     if part.is_none()
+        && !matches!(run.staging, Some(session::Staging::Produce { .. }))
         && keys.is_some()
         && let Err(d) = record::record(run.home, run.project, at, run.run_id, &report)
     {
