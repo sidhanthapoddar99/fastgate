@@ -1,0 +1,248 @@
+use super::LaneId;
+use crate::model::{Registration, RunId};
+use std::collections::BTreeMap;
+use std::fmt;
+
+/// The lane generation for one controller epoch. A prior coordinator's tokens cannot operate
+/// on a recovered pool, even if the slot and numeric sequence are the same.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Generation {
+    lane: LaneId,
+    epoch: RunId,
+    sequence: u64,
+}
+
+impl Generation {
+    pub fn lane(&self) -> &LaneId {
+        &self.lane
+    }
+
+    pub(super) fn follows(&self, previous: &Self) -> bool {
+        self.lane == previous.lane
+            && self.epoch == previous.epoch
+            && self.sequence > previous.sequence
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PinError {
+    Busy,
+    Stale,
+    DuplicateConsumer,
+    Exhausted,
+}
+
+impl fmt::Display for PinError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Busy => "the lane still has a live ownership claim",
+            Self::Stale => "the lane, generation or owner registration does not match",
+            Self::DuplicateConsumer => "a consumer was registered twice for the same generation",
+            Self::Exhausted => "the lane generation sequence is exhausted",
+        })
+    }
+}
+
+impl std::error::Error for PinError {}
+
+enum Reader {
+    Waiting,
+    Running(Registration),
+}
+
+enum State {
+    Vacant,
+    Writing(Registration),
+    Published(BTreeMap<RunId, Reader>),
+    Dirty,
+    Retiring,
+}
+
+/// The coordinator's resident ownership for one slot. Methods apply only already authorized
+/// grants, verified terminal events and funded transitions. Ownership has no release on token
+/// drop. Recovery, durable fencing and process verification are the coordinator's responsibility.
+pub struct LanePins {
+    generation: Generation,
+    state: State,
+}
+
+impl LanePins {
+    /// Start a proven empty slot in the current controller epoch.
+    pub fn empty(lane: LaneId, epoch: RunId) -> Self {
+        Self {
+            generation: Generation {
+                lane,
+                epoch,
+                sequence: 0,
+            },
+            state: State::Vacant,
+        }
+    }
+
+    /// Select a generation under an authorized writer grant. The source and output changes
+    /// still need the coordinator's durable mutation intent.
+    pub fn begin_write(&mut self, writer: Registration) -> Result<Generation, PinError> {
+        match &self.state {
+            State::Vacant => {}
+            State::Published(readers) if readers.is_empty() => {}
+            _ => return Err(PinError::Busy),
+        }
+        self.generation.sequence = self
+            .generation
+            .sequence
+            .checked_add(1)
+            .ok_or(PinError::Exhausted)?;
+        self.state = State::Writing(writer);
+        Ok(self.generation.clone())
+    }
+
+    /// Replace the verified retired writer with every declared consumer in one transition.
+    /// The coordinator verifies the write receipt and commits retained funding before using it.
+    pub fn publish(
+        &mut self,
+        generation: &Generation,
+        retired: &Registration,
+        consumers: impl IntoIterator<Item = RunId>,
+    ) -> Result<(), PinError> {
+        self.check_writer(generation, retired)?;
+        let mut readers = BTreeMap::new();
+        for job in consumers {
+            if readers.insert(job, Reader::Waiting).is_some() {
+                return Err(PinError::DuplicateConsumer);
+            }
+        }
+        self.state = State::Published(readers);
+        Ok(())
+    }
+
+    /// A failed writer with verified retirement leaves its generation eligible only for cleanup.
+    pub fn discard_writer(
+        &mut self,
+        generation: &Generation,
+        retired: &Registration,
+    ) -> Result<(), PinError> {
+        self.check_writer(generation, retired)?;
+        self.state = State::Dirty;
+        Ok(())
+    }
+
+    fn check_writer(
+        &self,
+        generation: &Generation,
+        registration: &Registration,
+    ) -> Result<(), PinError> {
+        self.check_generation(generation)?;
+        match &self.state {
+            State::Writing(writer) if writer == registration => Ok(()),
+            _ => Err(PinError::Stale),
+        }
+    }
+
+    /// Bind an already registered reader job to the exact launch grant.
+    pub fn start_reader(
+        &mut self,
+        generation: &Generation,
+        registration: Registration,
+    ) -> Result<(), PinError> {
+        let readers = self.readers(generation)?;
+        let reader = readers.get_mut(&registration.run).ok_or(PinError::Stale)?;
+        match reader {
+            Reader::Waiting => {
+                *reader = Reader::Running(registration);
+                Ok(())
+            }
+            Reader::Running(_) => Err(PinError::Busy),
+        }
+    }
+
+    /// Release only the verified terminal non-start of an exact waiting consumer.
+    pub fn reader_did_not_start(
+        &mut self,
+        generation: &Generation,
+        job: &RunId,
+    ) -> Result<(), PinError> {
+        let readers = self.readers(generation)?;
+        if !matches!(readers.get(job), Some(Reader::Waiting)) {
+            return Err(PinError::Stale);
+        }
+        readers.remove(job);
+        Ok(())
+    }
+
+    /// Release only the verified retirement of the exact registered process tree.
+    pub fn reader_retired(
+        &mut self,
+        generation: &Generation,
+        retired: &Registration,
+    ) -> Result<(), PinError> {
+        let readers = self.readers(generation)?;
+        if !matches!(readers.get(&retired.run), Some(Reader::Running(active)) if active == retired)
+        {
+            return Err(PinError::Stale);
+        }
+        readers.remove(&retired.run);
+        Ok(())
+    }
+
+    fn readers(
+        &mut self,
+        generation: &Generation,
+    ) -> Result<&mut BTreeMap<RunId, Reader>, PinError> {
+        self.check_generation(generation)?;
+        match &mut self.state {
+            State::Published(readers) => Ok(readers),
+            _ => Err(PinError::Stale),
+        }
+    }
+
+    pub fn begin_retirement(&mut self, generation: &Generation) -> Result<(), PinError> {
+        self.check_generation(generation)?;
+        match &self.state {
+            State::Dirty => {}
+            State::Published(readers) if readers.is_empty() => {}
+            _ => return Err(PinError::Busy),
+        }
+        self.state = State::Retiring;
+        Ok(())
+    }
+
+    /// Clear the slot only after verified removal and release of outstanding references.
+    pub fn finish_retirement(&mut self, generation: &Generation) -> Result<(), PinError> {
+        self.check_generation(generation)?;
+        if !matches!(self.state, State::Retiring) {
+            return Err(PinError::Stale);
+        }
+        self.state = State::Vacant;
+        Ok(())
+    }
+
+    pub(super) fn is_retiring(&self, generation: &Generation) -> bool {
+        self.generation == *generation && matches!(self.state, State::Retiring)
+    }
+
+    pub(super) fn can_publish_source(&self, generation: &Generation, owner: &Registration) -> bool {
+        self.check_writer(generation, owner).is_ok()
+    }
+
+    pub(super) fn holds_source(&self, generation: &Generation, owner: &Registration) -> bool {
+        self.generation == *generation
+            && match &self.state {
+                State::Writing(writer) => writer == owner,
+                State::Published(readers) => {
+                    matches!(readers.get(&owner.run), Some(Reader::Running(reader)) if reader == owner)
+                }
+                _ => false,
+            }
+    }
+
+    fn check_generation(&self, generation: &Generation) -> Result<(), PinError> {
+        if self.generation == *generation {
+            Ok(())
+        } else {
+            Err(PinError::Stale)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
