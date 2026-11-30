@@ -283,3 +283,21 @@ fn missing_receipts_and_input_drift_fail_closed_with_the_base() {
         "{doc}"
     );
 }
+
+#[test]
+fn an_ignored_source_in_the_given_mypy_directory_can_fail_the_check() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    git(root, &["rm", "--cached", "app/pkg/b.py"]);
+    git(root, &["commit", "-qm", "untrack the Python consumer"]);
+    fs::write(
+        root.join(".git/info/exclude"),
+        ".fastgate-settings/\n*.calls\napp/pkg/b.py\n",
+    )
+    .unwrap();
+    fs::write(root.join("app/pkg/a.py"), "value = 'broken'\n").unwrap();
+    let (doc, out) = sample.json(&["typecheck"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
+    assert_eq!(doc["units"][0]["findings"][0]["file"], "app/pkg/b.py");
+}

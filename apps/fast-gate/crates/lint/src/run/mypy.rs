@@ -39,7 +39,7 @@ pub(super) fn run(
         .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
     if files
         .iter()
-        .any(|file| paths.tree.binary_search(file).is_err())
+        .any(|file| paths.tree.binary_search(file).is_err() && !watch.native_source(file))
     {
         return Err(invoke::unreadable(
             unit,
@@ -52,6 +52,7 @@ pub(super) fn run(
             "the report omitted a supplied operand",
         ));
     }
+    watch.require(unit, ctx, &files)?;
     let imports = watch
         .namespaces
         .imports(unit, &report.report.dependencies, place)?;
@@ -67,9 +68,12 @@ pub(super) fn run(
 pub(super) struct Namespaces(BTreeMap<PathBuf, Identity>);
 
 impl Namespaces {
-    pub(super) fn take(root: &Path, files: &[String]) -> io::Result<Self> {
+    pub(super) fn take<'a>(
+        root: &Path,
+        files: impl IntoIterator<Item = &'a String>,
+    ) -> io::Result<Self> {
         let dirs: BTreeSet<_> = files
-            .iter()
+            .into_iter()
             .flat_map(|file| Path::new(file).ancestors().skip(1))
             .collect();
         let mut recorded = BTreeMap::new();

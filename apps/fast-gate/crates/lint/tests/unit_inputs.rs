@@ -166,3 +166,29 @@ fn a_new_member_after_native_discovery_stops_the_check() {
     assert_eq!(codes(&result), ["FG9013"]);
     assert!(result.problems()[0].cause.contains("candidate appeared"));
 }
+
+#[test]
+fn mypy_can_report_a_directory_whose_sources_are_all_ignored() {
+    let p = Project::new(Tool::Mypy, &[]);
+    std::fs::create_dir(p.root().join("app/pkg")).expect("ignored directory");
+    p.set("pkg/a.py", "x = 1\n");
+    let native = common::fake(Tool::Mypy).replace(
+        r#"echo "LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors""#,
+        "echo 'LOG:  Parsing pkg (pkg)' >&2\necho 'LOG:  Build finished in 0.001 seconds with 2 modules, and 0 errors'",
+    );
+    p.set("fake.sh", &native);
+    let result = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
+    assert_eq!(result.checked(), 1);
+}
+
+#[test]
+fn a_source_created_by_the_version_probe_cannot_be_credited() {
+    let p = Project::new(Tool::Mypy, &[("app/pkg/b.py", "")]);
+    let native =
+        common::fake(Tool::Mypy).replace("then echo \"mypy", "then touch pkg/a.py; echo \"mypy");
+    p.set("fake.sh", &native);
+    let result = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
+    assert_eq!(codes(&result), ["FG9004", "FG9013"]);
+    assert!(result.problems()[1].cause.contains("candidate appeared"));
+}

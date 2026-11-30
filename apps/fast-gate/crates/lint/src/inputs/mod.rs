@@ -230,8 +230,8 @@ fn supply(
         return Ok(());
     }
     if matched.is_empty() {
-        let native = matches!(discovery, Discovery::Lists(_)) && !explicit;
-        if !native || !native_path(unit, root, &entry.normalized)? {
+        let native = matches!(discovery, Discovery::Lists(_) | Discovery::Walks) && !explicit;
+        if !native || !native_path(unit, root, &entry.normalized, discovery)? {
             return Err(format!(
                 "`{}` holds no file under `{}`",
                 entry.name,
@@ -252,7 +252,7 @@ fn supply(
     Ok(())
 }
 
-fn native_path(unit: &Unit, root: &Path, path: &str) -> Result<bool, String> {
+fn native_path(unit: &Unit, root: &Path, path: &str, discovery: Discovery) -> Result<bool, String> {
     let full = unit.cwd(root).join(path);
     let relative = full
         .strip_prefix(root)
@@ -261,7 +261,8 @@ fn native_path(unit: &Unit, root: &Path, path: &str) -> Result<bool, String> {
         return Ok(true);
     }
     match input::metadata(root, relative) {
-        Ok(Some(entry)) if entry.is_file() || entry.is_dir() => Ok(true),
+        Ok(Some(entry)) if entry.is_dir() => Ok(true),
+        Ok(Some(entry)) if entry.is_file() => Ok(discovery != Discovery::Walks),
         Ok(Some(_)) => Err(format!("`{path}` is a link or a special file")),
         Ok(None) => Ok(false),
         Err(e) => Err(format!("`{path}` could not be inspected: {e}")),

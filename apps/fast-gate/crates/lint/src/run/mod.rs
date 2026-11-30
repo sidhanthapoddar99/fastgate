@@ -255,23 +255,27 @@ impl Watch {
                 "a native candidate went missing before launch",
             ));
         }
+        let namespaces = if unit.tool == Tool::Mypy {
+            mypy::Namespaces::take(ctx.root, ctx.project_files.iter().chain(&candidates)).map_err(
+                |_| invoke::unreadable(unit, "a namespace directory could not be inspected"),
+            )?
+        } else {
+            mypy::Namespaces::default()
+        };
         let candidates = candidates
             .into_iter()
             .map(|name| (name, Candidate::Before))
             .collect();
-        let namespaces = if unit.tool == Tool::Mypy {
-            mypy::Namespaces::take(ctx.root, ctx.project_files).map_err(|_| {
-                invoke::unreadable(unit, "a namespace directory could not be inspected")
-            })?
-        } else {
-            mypy::Namespaces::default()
-        };
         Ok(Self {
             before,
             namespaces,
             candidates,
             configs,
         })
+    }
+
+    fn native_source(&self, file: &str) -> bool {
+        self.candidates.contains_key(file) && self.before.has_file(file)
     }
 
     fn require(&self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {
