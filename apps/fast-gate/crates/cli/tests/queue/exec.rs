@@ -6,6 +6,120 @@ use serde_json::Value;
 use std::time::Duration;
 
 #[test]
+fn foreground_interrupt_stops_queue_exec_and_finishes_its_log() {
+    use crate::common::interrupt::interrupt_when_ready;
+    use fast_gate_queue::{RunId, Store, TreeState};
+
+    let s = sample();
+    let out = interrupt_when_ready(
+        s.command().args([
+            "queue",
+            "exec",
+            "--json",
+            "--edit",
+            "--run",
+            "interrupt",
+            "--memory",
+            "8MiB",
+            "--",
+            "sh",
+            "-c",
+            "echo before-interrupt; touch ready; exec sleep 60",
+        ]),
+        &s.dir.path().join("ready"),
+    );
+    assert_eq!(code(&out), 130, "{}", stdout(&out));
+    assert!(stderr(&out).is_empty(), "{}", stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one JSON report");
+    assert_eq!(doc["ok"], false);
+    assert_eq!(doc["exec"]["ended"], "cancelled", "{doc}");
+    let log = doc["exec"]["output"].as_str().expect("captured log");
+    assert_eq!(
+        std::fs::read_to_string(log).expect("finished log"),
+        "before-interrupt\n"
+    );
+    conforms(&s, &["queue", "exec"], &doc);
+    let store = Store::at(&s.runtime().join("fastgate/queue")).expect("private queue");
+    let run = RunId::new("interrupt").expect("run ID");
+    assert_eq!(store.tree(&run).expect("tree verdict"), TreeState::Exited);
+}
+
+#[test]
+fn foreground_interrupt_keeps_a_refused_queue_exec_charged() {
+    use crate::common::interrupt::{RefusedStop, interrupt_when_ready};
+    use fast_gate_queue::RunId;
+
+    if crate::common::guard_off() {
+        return;
+    }
+    let fx = RefusedStop::new(sample());
+    let s = &fx.sample;
+    let out = interrupt_when_ready(
+        s.command()
+            .args([
+                "queue",
+                "exec",
+                "--json",
+                "--edit",
+                "--run",
+                "interrupt-refused",
+                "--memory",
+                "8MiB",
+                "--",
+                "sh",
+                "-c",
+                "touch ready; exec sleep 60",
+            ])
+            .envs(fx.env()),
+        &s.dir.path().join("ready"),
+    );
+    let text = stdout(&out);
+    assert_eq!(code(&out), 130, "{text}");
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("one JSON report");
+    assert_eq!(doc["ok"], false);
+    assert!(text.contains("retirement was not proved"), "{doc}");
+    let run = RunId::new("interrupt-refused").expect("run ID");
+    assert!(fx.assert_retirement_pending(&run) > 0);
+}
+
+#[test]
+fn interrupting_an_inherited_exec_spares_its_enclosing_run() {
+    let s = sample();
+    let script = r#"
+"$1" queue exec --json --edit --memory 8MiB -- sh -c 'touch nested-ready; exec sleep 60' >nested.json &
+nested=$!
+for attempt in $(seq 1 300); do
+    [ -e nested-ready ] && break
+    sleep 0.05
+done
+[ -e nested-ready ] || exit 81
+kill -TERM "$nested" || exit 82
+wait "$nested"
+[ "$?" = 130 ] || exit 83
+touch enclosing-finished
+"#;
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--edit",
+        "--memory",
+        "64MiB",
+        "--",
+        "sh",
+        "-c",
+        script,
+        "shell",
+        env!("CARGO_BIN_EXE_fast-gate"),
+    ]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let nested = std::fs::read(s.dir.path().join("nested.json")).expect("nested report");
+    let doc: Value = serde_json::from_slice(&nested).expect("one nested report");
+    assert_eq!(doc["exit_code"], 130, "{doc}");
+    assert_eq!(doc["exec"]["ended"], "cancelled", "{doc}");
+    assert!(s.dir.path().join("enclosing-finished").exists());
+}
+
+#[test]
 fn exec_passes_the_lease_width_down() {
     let s = sample();
     let line =
@@ -157,11 +271,12 @@ fn a_program_that_cannot_start_and_a_commands_own_exit_3_are_could_not_run() {
 fn a_run_inside_a_lease_takes_no_second_share() {
     let s = sample();
     let bin = env!("CARGO_BIN_EXE_fast-gate");
+    // Give both CLI processes room to start. This fixture measures lease inheritance.
     let out = s.run(&[
-        "queue", "exec", "--edit", "--run", "outer", "--memory", "8MiB", "--", bin, "queue",
-        "exec", "--json", "--run", "inner", "--memory", "8MiB", "--", "true",
+        "queue", "exec", "--edit", "--run", "outer", "--memory", "64MiB", "--", bin, "queue",
+        "exec", "--json", "--run", "inner", "--memory", "64MiB", "--", "true",
     ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(code(&out), 0, "{}{}", stderr(&out), stdout(&out));
     let inner: Value = serde_json::Deserializer::from_slice(&out.stdout)
         .into_iter()
         .next()

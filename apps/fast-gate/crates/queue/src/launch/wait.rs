@@ -195,12 +195,11 @@ impl Started {
         let mut peak: Option<u64> = None;
         let mut startup = Startup::Opening(self.began + START_TIMEOUT);
         let memory = self.start_window.deadline()?;
+        let mut asked = false;
         loop {
-            if interrupted() && self.owns && !self.store.cancelled(&self.registration)? {
-                let _admission = self.store.admission()?;
-                self.store.registered_launch(&self.registration)?;
-                self.store
-                    .mark_cancel(&self.registration.run, Some(self.registration.seq))?;
+            if !asked && interrupted() {
+                self.request_interrupt(&pidfd)?;
+                asked = true;
             }
             if let Some(slice) = &self.slice {
                 let dir = slice.dir();
@@ -234,6 +233,20 @@ impl Started {
         }
     }
 
+    fn request_interrupt(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
+        if !self.owns {
+            // An inherited command has its own launcher but shares the parent's registration.
+            return self.signal_launcher(pidfd);
+        }
+        let _admission = self.store.admission()?;
+        self.store.registered_launch(&self.registration)?;
+        if !self.store.cancelled(&self.registration)? {
+            self.store
+                .mark_cancel(&self.registration.run, Some(self.registration.seq))?;
+        }
+        Ok(())
+    }
+
     fn cancel_stalled_start(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
         let _a = self.store.admission()?;
         let registration = &self.registration;
@@ -241,6 +254,10 @@ impl Started {
             self.store
                 .mark_cancel(&registration.run, Some(registration.seq))?;
         }
+        self.signal_launcher(pidfd)
+    }
+
+    fn signal_launcher(&self, pidfd: &rustix::fd::OwnedFd) -> fast_gate_diag::Result<()> {
         // Let an attached supervisor stop its tree. Killing it could abandon the command.
         match rustix::process::pidfd_send_signal(pidfd, rustix::process::Signal::TERM) {
             Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),

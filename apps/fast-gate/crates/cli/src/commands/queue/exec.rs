@@ -11,11 +11,11 @@ use super::open;
 use super::project::{Project, project};
 use super::show::duration;
 use crate::commands::load_args::config_file_arg;
-use crate::frame::spec::{Ctx, Failure, Outcome};
+use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fast_gate_diag::{Diagnostic, codes::queue as code};
 use fast_gate_queue::history::Measured;
-use fast_gate_queue::launch::StartWait;
+use fast_gate_queue::launch::{Interrupt, StartWait};
 use fast_gate_queue::{Ask, Class, Ended, Finished, Launch, Priority, Request, RunId, Wait, bytes};
 use serde::Serialize;
 use std::ffi::OsString;
@@ -31,8 +31,8 @@ pub fn command() -> Command {
              CARGO_BUILD_JOBS, NEXTEST_TEST_THREADS, CMAKE_BUILD_PARALLEL_LEVEL and \
              CTEST_PARALLEL_LEVEL. The lease lasts until every process the command started has \
              exited. The command runs in a systemd user scope with swap off; processes it leaves \
-             behind are stopped a few seconds after it exits. Under --json its output goes to a \
-             log file the report names. The project is the one around the current folder.",
+             behind are stopped a few seconds after it exits. A foreground interrupt requests \
+             retirement and exits 130. Under --json its output goes to a log file the report names. The project is the one around the current folder.",
         )
         .arg(config_file_arg())
         .arg(Arg::new("threads").long("threads").value_name("N|MIN-MAX").default_value("1")
@@ -107,6 +107,12 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .cloned()
         .collect();
     let output = ctx.json.then(|| queue.store.output_path(lease.run()));
+    let interrupt = Interrupt::catch().map_err(|error| {
+        Diagnostic::error(
+            &code::COMMAND_NOT_RUN,
+            format!("could not watch for a foreground interrupt: {error}"),
+        )
+    })?;
     let finished = launch(
         &mut lease,
         &argv,
@@ -116,8 +122,10 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         } else {
             StartWait::Unlimited
         },
+        &interrupt,
         std::os::unix::net::UnixStream::try_clone,
-    )?;
+    );
+    let interrupted = interrupt.requested();
     // The log is kept for a week from now, when its run is known to have ended.
     if let Some(path) = &output {
         let _ = std::fs::File::options()
@@ -125,9 +133,24 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             .open(path)
             .and_then(|f| f.set_modified(std::time::SystemTime::now()));
     }
-    let ended = finished
-        .as_ref()
-        .map_or(Ended::Cancelled(None), |f| f.ended.clone());
+    let finished = match finished {
+        Err(fault) if interrupted => {
+            return Ok(Outcome::new()
+                .exit(Exit::Interrupted)
+                .diagnostics(warnings)
+                .diagnostics(fault.0)
+                .diagnostic(Diagnostic::error(
+                    &code::CANCELLED,
+                    format!("run {} was interrupted", lease.run()),
+                )));
+        }
+        result => result?,
+    };
+    let ended = match finished.as_ref().map(|f| &f.ended) {
+        Some(Ended::Exited(status)) if interrupted => Ended::Cancelled(Some(*status)),
+        Some(ended) => ended.clone(),
+        None => Ended::Cancelled(None),
+    };
     warnings.extend(warn(&lease, &ended, finished.as_ref()));
     let status = match &ended {
         Ended::Exited(s) | Ended::Cancelled(Some(s)) => Some(*s),
@@ -156,7 +179,12 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         measured: finished.and_then(|f| f.measured),
         output,
     };
-    outcome(report, &ended, &argv, warnings)
+    let outcome = outcome(report, &ended, &argv, warnings)?;
+    Ok(if interrupted {
+        outcome.exit(Exit::Interrupted)
+    } else {
+        outcome
+    })
 }
 
 /// Starts the command under the lease, its output in the log at `output` when one is named, and
@@ -166,6 +194,7 @@ fn launch(
     argv: &[OsString],
     output: Option<&std::path::Path>,
     memory_wait: StartWait,
+    interrupt: &Interrupt,
     duplicate: impl FnOnce(
         &std::os::unix::net::UnixStream,
     ) -> std::io::Result<std::os::unix::net::UnixStream>,
@@ -201,12 +230,35 @@ fn launch(
     });
     let finished = launched.and_then(|launched| match launched {
         Launch::Cancelled => Ok(None),
-        Launch::Started(started) => started.wait().map(Some),
+        Launch::Started(started) => {
+            started
+                .wait_observed(interrupt, |_| {})
+                .map(Some)
+                .map_err(|fault| {
+                    if interrupt.requested() {
+                        Box::new((*fault).note("retirement was not proved"))
+                    } else {
+                        fault
+                    }
+                })
+        }
     });
-    for capture in captures {
-        capture.finish().map_err(failure)?;
+    let captured = captures
+        .into_iter()
+        .try_for_each(|capture| capture.finish().map_err(&failure));
+    match finished {
+        Err(fault) if interrupt.requested() => {
+            let mut failure = Failure::from(fault);
+            if let Err(output_fault) = captured {
+                failure.0.extend(output_fault.0);
+            }
+            Err(failure)
+        }
+        result => {
+            captured?;
+            Ok(result?)
+        }
     }
-    Ok(finished?)
 }
 
 /// The warnings a finished run earns: a run that could not be measured, and processes it left.
@@ -454,6 +506,7 @@ mod tests {
             &argv,
             Some(&dir.path().join("out")),
             StartWait::No,
+            &Interrupt::catch().expect("foreground signal handler"),
             |_| Err(std::io::Error::other("duplicate descriptor failed")),
         )
         .expect_err("log duplication must fail before spawn");
