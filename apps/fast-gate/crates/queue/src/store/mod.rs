@@ -146,7 +146,7 @@ impl Store {
     pub(crate) fn for_launcher(root: &Path) -> fast_gate_diag::Result<Self> {
         if root
             .file_name()
-            .is_some_and(|name| name == activation::LEDGER)
+            .is_some_and(|name| name == activation::LEDGER || name == activation::OUTPUT_LEDGER)
         {
             let parent = root
                 .parent()
@@ -159,6 +159,13 @@ impl Store {
                     &std::io::Error::other("the job queue is not active"),
                 )
             })?;
+            if ledger.root() != root {
+                return Err(io(
+                    root,
+                    "opened",
+                    &std::io::Error::other("the launch belongs to an inactive job ledger"),
+                ));
+            }
             let mut store = ledger.store()?;
             store.kept = root.to_path_buf();
             return Ok(store);
