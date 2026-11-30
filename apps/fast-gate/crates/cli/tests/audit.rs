@@ -704,3 +704,71 @@ environment = []
         "{queue:#}"
     );
 }
+
+#[test]
+fn a_configured_working_directory_anchors_observations_and_audit_freshness() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    std::fs::write(root.join(".gitignore"), "/active\n").unwrap();
+    for dir in ["first", "second"] {
+        let dir = root.join(dir);
+        std::fs::create_dir(&dir).unwrap();
+        let entry = dir.join("entry.sh");
+        std::fs::write(&entry, "#!/bin/sh\nread line < input\n").unwrap();
+        std::fs::set_permissions(entry, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("input"), "fixture\n").unwrap();
+    }
+    symlink("first", root.join("active")).unwrap();
+    let config = format!(
+        r#"{}
+[target.t]
+runner = "command"
+cwd = "active"
+command = ["./entry.sh"]
+owns = ["first/**", "second/**"]
+[target.t.audit]
+strict = true
+environment = []
+"#,
+        common::audit_system_roots()
+    );
+    std::fs::write(root.join("fast-gate.toml"), config).unwrap();
+    common::git(root, &["add", "-A"]);
+    common::git(root, &["commit", "-qm", "configured working directory"]);
+
+    let (audit, _) = sample.json(&["audit", "t"]);
+    assert_eq!(audit["audit"]["clean_source"], true, "{audit:#}");
+    let inputs = audit["audit"]["runs"][0]["inputs"].as_array().unwrap();
+    for (path, kind) in [("first/entry.sh", "executable"), ("first/input", "content")] {
+        assert!(
+            inputs
+                .iter()
+                .any(|entry| entry["path"] == path && entry["kind"] == kind),
+            "{audit:#}"
+        );
+    }
+    assert!(
+        !inputs.iter().any(|entry| entry["path"] == "entry.sh"),
+        "{audit:#}"
+    );
+
+    std::fs::remove_file(root.join("active")).unwrap();
+    symlink("second", root.join("active")).unwrap();
+    let (check, out) = sample.json(&["check"]);
+    assert_eq!(out.status.code(), Some(3), "{check:#}");
+    assert!(
+        check["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| {
+                finding["code"] == "FG6050"
+                    && finding["cause"]
+                        .as_str()
+                        .is_some_and(|why| why.contains("execution settings changed"))
+            }),
+        "{check:#}"
+    );
+}

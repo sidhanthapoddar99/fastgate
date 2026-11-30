@@ -219,6 +219,21 @@ fn nested_claim(ticket: &Ticket) -> bool {
     ticket.parent.is_some() && ticket.ask.claims_only()
 }
 
+/// A conflict that would remain after every live grant drains. Held or stalled tickets do not
+/// publish a cap into the runnable plan.
+pub(crate) fn pending_share_conflict(
+    ticket: &Ticket,
+    budget: &Budget,
+    machine: &Machine,
+    waiters: &[Waiter],
+) -> Option<Reason> {
+    let mut room = Room::new(budget, machine, &[]);
+    for waiter in waiters.iter().filter(|waiter| waiter.held.is_none()) {
+        room.note_share(&waiter.ticket);
+    }
+    room.share_fits(ticket).err()
+}
+
 /// The plan for these waiters on this machine now.
 pub fn plan(
     budget: &Budget,
@@ -233,7 +248,10 @@ pub fn plan(
         now_ms,
         budget.starve_after_ms,
     );
-    let room = Room::new(budget, machine, leases);
+    let mut room = Room::new(budget, machine, leases);
+    for waiter in waiters.iter().filter(|w| w.held.is_none()) {
+        room.note_share(&waiter.ticket);
+    }
     let mut kept: Vec<_> = leases.iter().filter_map(|l| l.lease.kept).collect();
     let mut claims: BTreeMap<Registration, Vec<Ask>> = BTreeMap::new();
     let spent = spent_under(leases, waiters);
@@ -320,6 +338,7 @@ pub fn most(budget: &Budget, machine: &Machine, class: Class, cap: Cap) -> (u32,
         threads = threads.saturating_sub(budget.lane_threads);
         memory = memory.saturating_sub(budget.lane_memory);
     }
+    let cap = cap.resolved(budget);
     threads = cap.threads.map_or(threads, |c| c.min(threads));
     memory = cap.memory.map_or(memory, |c| c.min(memory));
     let kept = budget.floor.max(budget.reserve_memory);
@@ -332,7 +351,12 @@ pub fn most(budget: &Budget, machine: &Machine, class: Class, cap: Cap) -> (u32,
 /// Why `t` could never start on this machine, whatever else runs, or `None` when it can.
 pub fn never_fits(budget: &Budget, machine: &Machine, t: &Ticket) -> Option<String> {
     let ask = &t.ask;
-    let (threads, memory) = most(budget, machine, t.who.class, t.cap);
+    let (threads, memory) = most(
+        budget,
+        machine,
+        t.who.class,
+        t.cap.strictest(t.checkout_cap),
+    );
     if ask.threads_min > threads {
         return Some(format!(
             "it needs at least {} threads, and fast-gate may hold at most {threads} for it",

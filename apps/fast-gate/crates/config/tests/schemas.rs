@@ -77,8 +77,10 @@ fn toml_keys(v: &toml::Value, at: &str, named: bool, out: &mut Vec<String>) {
                 if !named {
                     out.push(key.clone());
                 }
-                let has_named_entries =
-                    matches!(key.as_str(), "target" | "group" | "step" | "audit.external");
+                let has_named_entries = matches!(
+                    key.as_str(),
+                    "target" | "group" | "step" | "external" | "audit.external"
+                );
                 toml_keys(val, &key, has_named_entries, out);
             }
         }

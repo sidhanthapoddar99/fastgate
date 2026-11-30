@@ -13,6 +13,7 @@ fn each_layer_wins_over_the_one_below() {
     let s = Setup::new(
         &[
             ("fast-gate.toml", &project),
+            ("fast-gate.local.toml", "[defaults]\nbudget = \"4s\"\n"),
             (
                 "fast-gate.extra.json",
                 "{\"defaults\": {\"budget\": \"3s\"}}",
@@ -20,9 +21,11 @@ fn each_layer_wins_over_the_one_below() {
         ],
         &[("config.toml", "[defaults]\nbudget = \"1s\"\n")],
     );
-    let env = [("FASTGATE_BUDGET", "4s")];
-    assert_budget(&s, &env, &[("defaults.budget", "5s")], 5, "flag --budget");
-    assert_budget(&s, &env, &[], 4, "env FASTGATE_BUDGET");
+    let env = [("FASTGATE_BUDGET", "5s")];
+    assert_budget(&s, &env, &[("defaults.budget", "6s")], 6, "flag --budget");
+    assert_budget(&s, &env, &[], 5, "env FASTGATE_BUDGET");
+    assert_budget(&s, &[], &[], 4, "fast-gate.local.toml:2:10");
+    std::fs::remove_file(s.project.path().join("fast-gate.local.toml")).expect("rm");
     assert_budget(&s, &[], &[], 3, "fast-gate.extra.json:1:25");
     std::fs::remove_file(s.project.path().join("fast-gate.extra.json")).expect("rm");
     assert_budget(&s, &[], &[], 2, "fast-gate.toml:2:10");
@@ -181,4 +184,22 @@ fn a_bad_duration_from_a_variable_or_flag_names_it() {
         "{}",
         err[0].cause
     );
+}
+
+#[test]
+fn a_local_config_fifo_is_refused_without_waiting_for_a_writer() {
+    let s = Setup::new(&[("fast-gate.toml", common::TARGET)], &[]);
+    let local = s.project.path().join("fast-gate.local.toml");
+    let created = std::process::Command::new("mkfifo")
+        .arg("-m")
+        .arg("600")
+        .arg(&local)
+        .status()
+        .expect("mkfifo");
+    assert!(created.success());
+    let faults = s.load(&[], &[]).expect_err("a FIFO is not a config file");
+    assert!(faults.iter().any(|fault| {
+        fault.cause.contains("fast-gate.local.toml")
+            && fault.cause.contains("regular configuration file")
+    }));
 }

@@ -50,6 +50,9 @@ pub(super) fn target(
     };
     let mut recorder = Recorder::new(plan.policy.clone(), identity);
     recorder.scratch(req.scratch.path().to_owned());
+    if let Some(cwd) = &t.run.cwd {
+        recorder.working_dir(cwd.clone());
+    }
     recorder.environment(allowed.iter().flatten().cloned());
     let parent_steps = t.part.and_then(|part| req.config.runs.get(part.parent));
     for step in t

@@ -63,3 +63,34 @@ fn outside_git_the_tree_half_could_not_run_and_never_passes() {
     assert_eq!(code(&out), 2, "{doc:#}");
     assert_eq!(codes(&doc), ["FG3001"]);
 }
+
+#[test]
+fn check_warns_for_the_local_file_in_a_linked_worktree_index() {
+    let sample = with_config(TARGET);
+    let temp = tempfile::tempdir().expect("fixture");
+    let checkout = temp.path().join("linked");
+    common::git(
+        sample.dir.path(),
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            checkout.to_str().expect("checkout path"),
+            "HEAD",
+        ],
+    );
+    fs::write(
+        checkout.join("fast-gate.local.toml"),
+        "[defaults]\nbudget = \"4s\"\n",
+    )
+    .expect("local config");
+    let check = || {
+        let out = sample.run_in(&checkout, &["check", "--json"], &[]);
+        assert_eq!(code(&out), 0, "warnings allowed");
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("check document");
+        codes(&doc)
+    };
+    assert!(!check().iter().any(|code| code == "FG2026"));
+    common::git(&checkout, &["add", "-f", "--", "fast-gate.local.toml"]);
+    assert!(check().iter().any(|code| code == "FG2026"));
+}

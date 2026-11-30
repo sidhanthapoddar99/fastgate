@@ -207,12 +207,13 @@ fn launcher(
         Some(part) => s.part(t.index, part.index),
         None => s.target(t.index),
     });
+    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
     let watched = super::observation::target(req, t)?;
     let env = watched
         .as_ref()
         .and_then(|w| w.environment.clone())
         .unwrap_or_else(|| super::run_env(req, &t.run.env));
-    let launcher = Launcher::new(req.root, &t.run.wrap, &env, t.dir, log_name, slice)?
+    let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check())
         .with_unit_evidence(t.share.hold_unit());

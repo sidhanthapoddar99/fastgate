@@ -167,6 +167,6 @@ fn key_path(path: &Path) -> PathBuf {
     if path.as_os_str().is_empty() {
         PathBuf::from(".")
     } else {
-        path.to_owned()
+        path.components().collect()
     }
 }

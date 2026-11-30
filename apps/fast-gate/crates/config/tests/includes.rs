@@ -280,3 +280,103 @@ fn a_file_name_that_is_not_utf8_keeps_its_value_and_its_exact_path() {
     let l = fast_gate_config::load(&options).expect("loads");
     assert_eq!(l.config.budget, std::time::Duration::from_secs(5));
 }
+
+#[test]
+fn absolute_includes_merge_in_path_order_with_an_external_source() {
+    let outside = tempfile::tempdir().expect("external include root");
+    write(
+        outside.path(),
+        &[
+            ("b.toml", "[[rule]]\npaths = [\"b/**\"]\nignore = true\n"),
+            ("a.toml", "[[rule]]\npaths = [\"a/**\"]\nignore = true\n"),
+        ],
+    );
+    let pattern = format!("{}/*.toml", outside.path().display());
+    let project = format!("[project]\ninclude = [{pattern:?}]\n{TARGET}");
+    let s = Setup::new(&[("fast-gate.toml", &project)], &[]);
+    let loaded = s.load(&[], &[]).expect("external glob");
+    let files: Vec<_> = loaded
+        .layers
+        .iter()
+        .filter(|layer| layer.kind == LayerKind::Include)
+        .map(|layer| layer.file.clone().expect("include file"))
+        .collect();
+    assert_eq!(
+        files,
+        [outside.path().join("a.toml"), outside.path().join("b.toml")]
+    );
+}
+
+#[test]
+fn external_include_globs_may_not_follow_a_file_link_beyond_their_folder() {
+    let outside = tempfile::tempdir().expect("external include root");
+    let s = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                &format!(
+                    "[project]\ninclude = [\"{}/*.toml\"]\n{TARGET}",
+                    outside.path().display()
+                ),
+            ),
+            ("part.toml", "[defaults]\nbudget = \"3s\"\n"),
+        ],
+        &[],
+    );
+    std::os::unix::fs::symlink(
+        s.project.path().join("part.toml"),
+        outside.path().join("outside.toml"),
+    )
+    .expect("link");
+    let faults = s
+        .load(&[], &[])
+        .expect_err("outside the named include folder");
+    assert!(faults.iter().any(|fault| fault.code.id == "FG2017"));
+}
+
+#[test]
+fn a_glob_refuses_each_matching_special_file_even_beside_a_regular_include() {
+    let p = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
+            ),
+            ("parts/valid.toml", "# a regular matching file\n"),
+        ],
+        &[],
+    );
+    let parts = p.project.path().join("parts");
+    let fifo = parts.join("pipe.toml");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::os::unix::fs::symlink(&fifo, parts.join("linked.toml")).expect("matching FIFO link");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(parts.join("unmatched"))
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let errors = p
+        .load(&[], &[])
+        .expect_err("part of the include would be lost");
+    for path in ["parts/pipe.toml", "parts/linked.toml"] {
+        assert!(
+            errors.iter().any(|d| {
+                d.cause.contains(path)
+                    && d.cause.contains("regular configuration file")
+                    && d.location.as_ref().and_then(|loc| loc.key.as_deref())
+                        == Some("project.include[0]")
+            }),
+            "{errors:?}"
+        );
+    }
+    assert!(errors.iter().all(|d| !d.cause.contains("unmatched")));
+}

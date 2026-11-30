@@ -3,7 +3,7 @@
 use fast_gate_config::Loaded;
 use fast_gate_diag::{Diagnostic, codes::run as code};
 use fast_gate_observe::{Input, InputKind, InputSource, Presence, Unkeyable};
-use fast_gate_select::{Compiled, Fate, reach};
+use fast_gate_select::{Compiled, Fate, Pattern, reach};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -96,8 +96,17 @@ impl Inventory {
                     ));
                 }
                 let step = &loaded.config.steps[producer];
+                let outputs: Vec<_> = step
+                    .outputs
+                    .iter()
+                    .filter(|output| !Path::new(&output.glob).is_absolute())
+                    .map(|output| Pattern {
+                        glob: output.glob.clone(),
+                        source: output.source.clone(),
+                    })
+                    .collect();
                 let patterns = fast_gate_select::matcher::PatternSet::new(
-                    &step.outputs,
+                    &outputs,
                     "producer outputs",
                     &mut Vec::new(),
                 );

@@ -81,7 +81,29 @@ impl Audit {
 
 pub(crate) fn stamp(loaded: &Loaded) -> String {
     let root = loaded.root.as_os_str().as_encoded_bytes();
-    let bytes = serde_json::to_vec(&(root, &loaded.project))
+    let run_paths: Vec<_> = loaded
+        .config
+        .runs
+        .iter()
+        .map(|(name, run)| {
+            use fast_gate_config::RunKind;
+            let cwd = run
+                .cwd
+                .as_ref()
+                .map(|path| path.as_os_str().as_encoded_bytes());
+            let cargo = match &run.kind {
+                RunKind::CargoTest(runner) => {
+                    Some((runner.manifest.as_str(), runner.target_dir.as_deref()))
+                }
+                RunKind::Nextest(runner) => {
+                    Some((runner.manifest.as_str(), runner.target_dir.as_deref()))
+                }
+                _ => None,
+            };
+            (name, cwd, cargo)
+        })
+        .collect();
+    let bytes = serde_json::to_vec(&(root, &loaded.project, run_paths))
         .expect("the effective project settings use JSON values");
     super::digest(&bytes)
 }

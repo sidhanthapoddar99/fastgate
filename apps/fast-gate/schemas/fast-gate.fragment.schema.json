@@ -2,6 +2,17 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "target": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/TargetDef"
+      },
+      "description": "The checks fast-gate can run, by name.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
     "step": {
       "type": "object",
       "additionalProperties": {
@@ -38,18 +49,16 @@
         "derived": {}
       }
     },
-    "share": {
-      "$ref": "#/$defs/ShareSection",
-      "description": "The most of fast-gate's machine budget this project's runs may hold at once, across all\nits worktrees. Without it, a project may use the whole budget.",
-      "default": {}
-    },
-    "rule": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/RuleDef"
+    "external": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ExternalDef"
       },
-      "description": "Ownership rules, tried in order: a changed path takes the owner of the first rule whose\n`paths` match it and whose `except` does not. A path no rule matches runs every default\ntarget. Each target's `owns` adds a rule after all of these.",
-      "default": []
+      "description": "Named filesystem trees that can be read by targets outside Git's change list.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
     },
     "group": {
       "type": "object",
@@ -62,16 +71,13 @@
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       }
     },
-    "target": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/TargetDef"
+    "rule": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RuleDef"
       },
-      "description": "The checks fast-gate can run, by name.",
-      "default": {},
-      "propertyNames": {
-        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
-      }
+      "description": "Ownership rules, tried in order: a changed path takes the owner of the first rule whose\n`paths` match it and whose `except` does not. A path no rule matches runs every default\ntarget. Each target's `owns` adds a rule after all of these.",
+      "default": []
     },
     "$schema": {
       "type": "string",
@@ -95,7 +101,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of more TOML files merged into this one in path\norder, such as `fast-gate.d/*.toml`. Each key may be set in one file only; `[[rule]]`\nlists join, this file's rules first.",
+          "description": "Globs of more TOML files merged in path order, such as `fast-gate.d/*.toml`. A path\nstarts from the project root, /, or the user's home with ~/. Each key may be set in\none file only; `[[rule]]`\nlists join, this file's rules first.",
           "default": []
         }
       }
@@ -188,13 +194,32 @@
         },
         "aliases": {
           "type": "array",
-          "description": "Absolute aliases, each resolving beneath the identified root.",
-          "default": [],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Absolute aliases, each resolving beneath the identified root.",
+          "default": []
         }
       }
+    },
+    "ExternalDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "Directory relative to the project root, absolute, or prefixed with ~/ for the user's home."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets that must run when the tree's earlier contents cannot be established.",
+          "minItems": 1
+        }
+      },
+      "description": "An explicitly named filesystem tree, with the targets that read its files."
     },
     "ShareSection": {
       "type": "object",
@@ -309,6 +334,10 @@
         "runner": {
           "$ref": "#/$defs/Runner",
           "description": "How the target runs."
+        },
+        "cwd": {
+          "type": "string",
+          "description": "Working directory for this target. Defaults to the project root."
         },
         "parts": {
           "type": "array",
@@ -611,7 +640,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of the files the step reads.",
+          "description": "Globs of files the step reads, rooted in the project or a declared external tree.",
           "default": []
         },
         "outputs": {
@@ -619,7 +648,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of the files the step writes.",
+          "description": "Globs of files the step writes, rooted in the project or a declared external tree.",
           "default": []
         },
         "timeout": {

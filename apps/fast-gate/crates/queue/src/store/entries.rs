@@ -392,6 +392,7 @@ mod tests {
                     alone: false,
                 },
                 cap: Cap::default(),
+                checkout_cap: Cap::default(),
                 bounds: Vec::new(),
                 asked_at_ms: 0,
                 seq: 0,

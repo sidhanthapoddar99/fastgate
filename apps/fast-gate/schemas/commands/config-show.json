@@ -18,6 +18,16 @@
           "type": "string",
           "description": "The project root, absolute."
         },
+        "machine_folder": {
+          "type": "object",
+          "description": "The chosen machine settings directory and its source.",
+          "properties": {
+            "path": { "type": "string" },
+            "source": { "$ref": "envelope.json#/$defs/source" }
+          },
+          "required": ["path", "source"],
+          "additionalProperties": false
+        },
         "files": {
           "type": "array",
           "description": "Every file layer that set something, lowest first.",
@@ -27,9 +37,11 @@
               "layer": {
                 "enum": [
                   "global",
+                  "reserve",
                   "project",
                   "include",
-                  "extra"
+                  "extra",
+                  "local"
                 ]
               },
               "file": {
@@ -60,7 +72,7 @@
                 "description": "The value in force."
               },
               "source": {
-                "$ref": "#/$defs/source"
+                "$ref": "envelope.json#/$defs/source"
               },
               "from_key": {
                 "type": [
@@ -77,7 +89,7 @@
                   "properties": {
                     "value": {},
                     "source": {
-                      "$ref": "#/$defs/source"
+                      "$ref": "envelope.json#/$defs/source"
                     }
                   },
                   "required": [
@@ -112,6 +124,7 @@
       "then": {
         "required": [
           "root",
+          "machine_folder",
           "files",
           "effective",
           "values"
@@ -119,82 +132,5 @@
       }
     }
   ],
-  "unevaluatedProperties": false,
-  "$defs": {
-    "source": {
-      "description": "Where a value came from.",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "const": "file"
-            },
-            "file": {
-              "type": "string"
-            },
-            "line": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "column": {
-              "type": "integer",
-              "minimum": 1
-            }
-          },
-          "required": [
-            "kind",
-            "file",
-            "line",
-            "column"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "const": "env"
-            },
-            "var": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "var"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "const": "flag"
-            },
-            "flag": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "flag"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "const": "default"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    }
-  }
+  "unevaluatedProperties": false
 }

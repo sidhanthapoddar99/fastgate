@@ -30,6 +30,7 @@ pub struct Recorder {
     started: usize,
     finished: usize,
     scratch: Option<PathBuf>,
+    working_dir: Option<PathBuf>,
 }
 
 impl Recorder {
@@ -39,12 +40,17 @@ impl Recorder {
             started: 0,
             finished: 0,
             scratch: None,
+            working_dir: None,
             evidence: Evidence::new(identity),
         }
     }
 
     pub fn scratch(&mut self, root: PathBuf) {
         self.scratch = Some(root);
+    }
+
+    pub fn working_dir(&mut self, cwd: PathBuf) {
+        self.working_dir = Some(cwd);
     }
 
     pub fn cargo_workspace(&mut self, root: PathBuf) {
@@ -79,7 +85,11 @@ impl Recorder {
                 return Ok(None);
             }
         }
-        match Trace::start(self.classifier.policy.root.clone(), self.scratch.clone()) {
+        let cwd = self
+            .working_dir
+            .as_ref()
+            .unwrap_or(&self.classifier.policy.root);
+        match Trace::start(cwd.clone(), self.scratch.clone()) {
             Ok(trace) => {
                 self.started += 1;
                 Ok(Some(trace))

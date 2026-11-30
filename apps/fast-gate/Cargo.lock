@@ -297,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "clap",
  "fast-gate-config",
@@ -322,13 +322,14 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-config"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-select",
  "globset",
  "jsonc-parser",
  "jsonschema",
+ "libc",
  "regex",
  "schemars",
  "serde",
@@ -339,14 +340,14 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-diag"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "fast-gate-findings"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "fast-gate-diag",
  "jsonschema",
@@ -356,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-git"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "fast-gate-diag",
  "tempfile",
@@ -364,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-home"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "fast-gate-diag",
  "libc",
@@ -376,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-lint"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-findings",
@@ -393,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-observe"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "nix",
  "rustix",
@@ -402,7 +403,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-process"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "fast-gate-diag",
  "libc",
@@ -416,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-queue"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "fast-gate-config",
  "fast-gate-diag",
@@ -430,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-run"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "fast-gate-config",
  "fast-gate-diag",
@@ -449,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-select"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "fast-gate-diag",
  "globset",
@@ -457,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-testcode"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-findings",
@@ -474,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "fast-gate-timings"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "fast-gate-diag",
  "fast-gate-home",

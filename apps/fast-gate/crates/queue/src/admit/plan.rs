@@ -120,9 +120,38 @@ pub(super) fn plan_for(
             served_ms,
         });
     }
+    reject_crossed_shares(limits, machine, &waiters, caller)?;
     let mut plan = schedule::plan(&budget, machine, &scan.leases, &waiters, now_ms());
     plan.entries.extend(refused);
     Ok(plan)
+}
+
+fn reject_crossed_shares(
+    limits: &Limits,
+    machine: &Machine,
+    waiters: &[Waiter],
+    caller: Option<&RunId>,
+) -> fast_gate_diag::Result<()> {
+    let Some(own) = waiters
+        .iter()
+        .find(|w| Some(&w.ticket.run) == caller && w.held.is_none())
+    else {
+        return Ok(());
+    };
+    let budget = limits.budget(machine)?;
+    if let Some(conflict) = schedule::pending_share_conflict(&own.ticket, &budget, machine, waiters)
+    {
+        return Err(fast_gate_diag::Diagnostic::error(
+            &fast_gate_diag::codes::queue::NEVER_FITS,
+            format!(
+                "run {} cannot fit the combined waiting shares: {}",
+                own.ticket.run,
+                crate::view::reason_text(&conflict)
+            ),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn check_planning_bounds(
@@ -193,6 +222,50 @@ mod tests {
                 alone: false,
             },
             cap: Cap::default(),
+            checkout_cap: Cap::default(),
+        }
+    }
+
+    #[test]
+    fn crossed_waiting_shares_refuse_instead_of_waiting_with_no_live_grant() {
+        let dir = tempfile::tempdir().expect("temporary queue");
+        let queue = queue(dir.path(), 0);
+        let machine = queue.machine().expect("machine");
+        let mut cpu = request("cpu", 2, &dir.path().join("cpu"));
+        cpu.cap.threads = Some(2);
+        cpu.ask.memory = 4 * GIB;
+        let mut memory = request("memory", 4, &dir.path().join("memory"));
+        memory.cap.memory = Some(2 * GIB);
+        let tickets = vec![
+            queue.ticket(cpu, None).expect("fits alone"),
+            queue.ticket(memory, None).expect("fits alone"),
+        ];
+        let scan = super::Scan::default();
+        for ticket in &tickets {
+            let refused = super::plan_for(
+                &queue.limits,
+                &machine,
+                &scan,
+                tickets.clone(),
+                &Default::default(),
+                Some(&ticket.run),
+            )
+            .expect_err("waiting could never free a conflicting published cap");
+            assert_eq!(refused.code.id, code::NEVER_FITS.id);
+            assert!(refused.cause.contains("combined waiting shares"));
+            let plan = super::plan_for(
+                &queue.limits,
+                &machine,
+                &scan,
+                vec![ticket.clone()],
+                &Default::default(),
+                Some(&ticket.run),
+            )
+            .expect("a remaining ticket can start");
+            assert!(matches!(
+                plan.verdict(&ticket.run),
+                Some(super::super::Verdict::Granted { .. })
+            ));
         }
     }
 
