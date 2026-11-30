@@ -144,3 +144,55 @@ fn socket_annotations_preserve_quoted_paths_and_peer_addresses() {
     assert!(proof.faults.is_empty());
     assert_eq!(proof.writes.unwrap().paths, ["/p/leaf[".into()].into());
 }
+
+#[test]
+fn a_denied_early_child_lookup_does_not_keep_a_removed_cwd_alias() {
+    let proof = audit(concat!(
+        "1 symlink(\"/outside\", \"/p/private/alias\") = 0\n",
+        "1 vfork( <unfinished ...>\n",
+        "2 chdir(\"private/alias\") = 0\n",
+        "2 truncate(\"victim\", 0) = -1 EACCES (Permission denied)\n",
+        "2 +++ exited with 0 +++\n",
+        "1 <... vfork resumed>) = 2\n",
+        "1 unlink(\"/p/private/alias\") = 0\n",
+        "1 +++ exited with 0 +++\n",
+    ));
+    assert!(proof.faults.is_empty());
+    assert_eq!(
+        proof.writes.unwrap().changed_lookup(),
+        Some(Path::new("/p/private/alias")),
+    );
+}
+
+#[test]
+fn a_shared_file_table_refuses_descriptor_attribution_during_the_call() {
+    let shared = "1 clone(child_stack=NULL, flags=CLONE_FILES|SIGCHLD) = 2\n";
+    for event in [
+        "1 fchmod(3</p/file>, 0600) = 0",
+        "1 fchmodat(3</p>, \"file\", 0600) = 0",
+        "1 fchmodat2(3</p/file>, \"\", 0600, AT_EMPTY_PATH) = 0",
+        "1 openat(AT_FDCWD</p>, \"file\", O_CREAT|O_WRONLY, 0600) = 3</p/file>",
+        "1 write(3<pipe:[1234]>, \"\"..., 8) = 8",
+        "1 ioctl(3</p/file>, FICLONE, 5) = 0",
+        "1 fchdir(3</p/nested>) = 0",
+    ] {
+        let proof = audit(&format!(
+            "{shared}{event}\n2 +++ exited with 0 +++\n1 +++ exited with 0 +++\n"
+        ));
+        assert!(
+            proof.faults.contains(&Unkeyable::IncompleteTrace),
+            "{event}"
+        );
+    }
+
+    let unfinished = audit(&format!(
+        "{shared}1 fchmod(3</p/file>, 0600 <unfinished ...>\n2 +++ exited with 0 +++\n1 <... fchmod resumed>) = 0\n1 +++ exited with 0 +++\n"
+    ));
+    assert!(unfinished.faults.contains(&Unkeyable::IncompleteTrace));
+
+    let private = audit(&format!(
+        "{shared}2 +++ exited with 0 +++\n1 fchmod(3</p/file>, 0600) = 0\n1 +++ exited with 0 +++\n"
+    ));
+    assert!(private.faults.is_empty());
+    assert_eq!(private.writes.unwrap().paths, ["/p/file".into()].into());
+}

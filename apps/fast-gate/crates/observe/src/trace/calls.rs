@@ -1,6 +1,6 @@
 //! Each supported syscall either records what it can read or supplies proof it is housekeeping.
 
-use super::{Access, Parsed, fields};
+use super::{Access, Parsed, Sharing, fields};
 use crate::{InputKind as Kind, Presence, Unkeyable};
 use std::path::PathBuf;
 
@@ -267,7 +267,7 @@ impl Call<'_> {
         name: &str,
         args: &[&str],
         result: &str,
-        shared_cwd: bool,
+        sharing: Sharing,
     ) -> Option<()> {
         let call = Call { pid, args, result };
         match name {
@@ -275,6 +275,9 @@ impl Call<'_> {
             "chdir" | "fchdir" if call.success() => {
                 let arg = call.arg(0)?;
                 let path = if name == "fchdir" {
+                    if sharing.files {
+                        return None;
+                    }
                     Some(fd_path(arg)?)
                 } else {
                     let path = PathBuf::from(fields::quoted(arg)?);
@@ -284,7 +287,7 @@ impl Call<'_> {
                         trace.write_cwd(pid).map(|cwd| cwd.join(path))
                     }
                 };
-                trace.change_write_cwd(pid, path, shared_cwd);
+                trace.change_write_cwd(pid, path, sharing.cwd);
                 Some(())
             }
             "chdir" | "fchdir" => Some(()),
@@ -324,14 +327,18 @@ impl Call<'_> {
 
     fn spawn(&self, trace: &mut Parsed) -> Option<()> {
         if self.success() {
-            if self.args.iter().any(|a| a.contains("CLONE_UNTRACED")) {
+            let flag = |name| self.args.iter().any(|arg| arg.contains(name));
+            if flag("CLONE_UNTRACED") {
                 return None;
             }
             let child: u32 = self.result.split_whitespace().next()?.parse().ok()?;
             trace.birth(
                 self.pid,
                 child,
-                self.args.iter().any(|arg| arg.contains("CLONE_FS")),
+                Sharing {
+                    cwd: flag("CLONE_FS"),
+                    files: flag("CLONE_FILES"),
+                },
             )?;
         }
         Some(())

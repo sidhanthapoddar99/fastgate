@@ -307,7 +307,7 @@ fn a_transient_link_leaves_a_named_metadata_write_unbound() {
         true,
     );
     assert_eq!(
-        parsed.writes.unwrap().unstable_metadata_path(),
+        parsed.writes.unwrap().changed_lookup(),
         Some(Path::new("/p/private/alias"))
     );
 }

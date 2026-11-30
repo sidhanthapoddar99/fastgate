@@ -1,6 +1,6 @@
 //! Mutations from the same recorder stream, including attempts the kernel refused.
 
-use super::{Parsed, calls::Call, fields};
+use super::{Parsed, Sharing, calls::Call, fields};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -9,19 +9,31 @@ use std::{
 #[derive(Default)]
 pub struct WriteEvidence {
     pub paths: BTreeSet<PathBuf>,
-    named_metadata: BTreeSet<PathBuf>,
+    lookups: BTreeSet<PathBuf>,
     changed_names: BTreeSet<PathBuf>,
 }
 
 impl WriteEvidence {
-    pub fn unstable_metadata_path(&self) -> Option<&Path> {
-        self.named_metadata
+    /// A lookup without a bound result can cross a name that no longer exists
+    /// at retirement. Refuse such proof even when the mutating syscall failed.
+    pub fn changed_lookup(&self) -> Option<&Path> {
+        self.lookups
             .iter()
-            .map(PathBuf::as_path)
-            .find(|path| {
-                path.ancestors()
-                    .any(|name| self.changed_names.contains(name))
-            })
+            .flat_map(|path| path.ancestors())
+            .find(|name| self.changed_names.contains(*name))
+    }
+
+    fn lookup(&mut self, path: &Path, use_name: NameUse) {
+        let spelling = path.as_os_str().as_encoded_bytes();
+        let base = if matches!(use_name, NameUse::Follow)
+            || spelling.ends_with(b"/")
+            || spelling.ends_with(b"/.")
+        {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
+        self.lookups.insert(base.to_owned());
     }
 }
 
@@ -31,29 +43,45 @@ pub(super) fn record(
     name: &str,
     args: &[&str],
     result: &str,
-    shared_cwd: bool,
+    sharing: Sharing,
 ) -> Option<()> {
-    let call = Mutation { pid, args };
+    let call = Mutation {
+        pid,
+        args,
+        shared_files: sharing.files,
+    };
     match name {
         "open" => call.open(trace, None, 0, 1, result),
         "openat" | "openat2" => call.open(trace, Some(0), 1, 2, result),
-        "mkdir" | "creat" | "truncate" | "mknod" => call.path(trace, None, 0),
-        "mkdirat" | "mknodat" => call.path(trace, Some(0), 1),
+        "mkdir" | "mknod" => call.named(trace, None, 0, result, NameUse::Parent),
+        "mkdirat" | "mknodat" => call.named(trace, Some(0), 1, result, NameUse::Parent),
+        "creat" | "truncate" => call.named(trace, None, 0, result, NameUse::Follow),
         "chmod" | "chown" | "lchown" | "chown32" | "lchown32" | "utime" | "utimes" | "setxattr"
         | "lsetxattr" | "removexattr" | "lremovexattr" => {
-            call.named(trace, None, 0, result, NameUse::Metadata)
+            call.named(trace, None, 0, result, NameUse::Follow)
         }
         "fchmodat" | "fchmodat2" | "fchownat" | "utimensat" | "utimensat_time64" | "futimesat"
-        | "setxattrat" | "removexattrat" => {
-            call.named(trace, Some(0), 1, result, NameUse::Metadata)
-        }
+        | "setxattrat" | "removexattrat" => call.named(trace, Some(0), 1, result, NameUse::Follow),
         "ftruncate" | "ftruncate64" | "fallocate" | "fchmod" | "fchown" | "fchown32"
         | "fsetxattr" | "fremovexattr" => call.descriptor(trace, args.first()?),
-        "rename" | "link" => {
+        "link" => {
+            call.named(trace, None, 0, result, NameUse::Parent)?;
+            call.named(trace, None, 1, result, NameUse::Changed)
+        }
+        "rename" => {
             call.named(trace, None, 0, result, NameUse::Changed)?;
             call.named(trace, None, 1, result, NameUse::Changed)
         }
-        "renameat" | "renameat2" | "linkat" => {
+        "linkat" => {
+            let source = if args.get(4)?.contains("AT_SYMLINK_FOLLOW") {
+                NameUse::Follow
+            } else {
+                NameUse::Parent
+            };
+            call.named(trace, Some(0), 1, result, source)?;
+            call.named(trace, Some(2), 3, result, NameUse::Changed)
+        }
+        "renameat" | "renameat2" => {
             call.named(trace, Some(0), 1, result, NameUse::Changed)?;
             call.named(trace, Some(2), 3, result, NameUse::Changed)
         }
@@ -87,18 +115,21 @@ pub(super) fn record(
         | "socket" | "socketpair" | "connect" | "accept" | "accept4" | "sendto" | "recvfrom"
         | "sendmsg" | "recvmsg" | "sendmmsg" | "recvmmsg" | "listen" | "shutdown"
         | "getsockname" | "getpeername" | "setsockopt" | "getsockopt" | "prctl" => Some(()),
-        _ => Call::write_context(trace, pid, name, args, result, shared_cwd),
+        _ => Call::write_context(trace, pid, name, args, result, sharing),
     }
 }
 
+#[derive(Clone, Copy)]
 enum NameUse {
+    Follow,
+    Parent,
     Changed,
-    Metadata,
 }
 
 struct Mutation<'a> {
     pid: u32,
     args: &'a [&'a str],
+    shared_files: bool,
 }
 
 impl Mutation<'_> {
@@ -126,20 +157,20 @@ impl Mutation<'_> {
             }
             // Ordinary output redirection to the null sink does not mutate the device.
             if path != Path::new("/dev/null") {
-                record_path(trace, path)?;
+                let writes = trace.writes.as_mut()?;
+                if !succeeded(result) {
+                    writes.lookup(&path, NameUse::Follow);
+                }
+                writes.paths.insert(path);
             }
             if succeeded(result) {
-                let resolved = descriptor_path(result)?;
+                let resolved = self.bound_descriptor(result)?;
                 if resolved != Path::new("/dev/null") {
                     record_path(trace, resolved)?;
                 }
             }
         }
         Some(())
-    }
-
-    fn path(&self, trace: &mut Parsed, dir: Option<usize>, index: usize) -> Option<()> {
-        record_path(trace, self.resolve(trace, dir, index)?)
     }
 
     fn named(
@@ -152,11 +183,11 @@ impl Mutation<'_> {
     ) -> Option<()> {
         let path = self.resolve(trace, dir, index)?;
         let writes = trace.writes.as_mut()?;
-        if succeeded(result) && !matches!(*self.args.get(index)?, "NULL" | "\"\"") {
-            match action {
-                NameUse::Changed => writes.changed_names.insert(path.clone()),
-                NameUse::Metadata => writes.named_metadata.insert(path.clone()),
-            };
+        if !matches!(*self.args.get(index)?, "NULL" | "\"\"") {
+            writes.lookup(&path, action);
+            if matches!(action, NameUse::Changed) && succeeded(result) {
+                writes.changed_names.insert(path.clone());
+            }
         }
         writes.paths.insert(path);
         Some(())
@@ -165,25 +196,38 @@ impl Mutation<'_> {
     fn resolve(&self, trace: &Parsed, dir: Option<usize>, index: usize) -> Option<PathBuf> {
         let name = *self.args.get(index)?;
         if name == "NULL" || name == "\"\"" {
-            return descriptor_path(self.args.get(dir?)?);
+            return self.directory(trace, self.args.get(dir?)?);
         }
         let path = PathBuf::from(fields::quoted(name)?);
         if path.is_absolute() {
             return Some(path);
         }
         match dir {
-            Some(fd) => {
-                let fd = *self.args.get(fd)?;
-                if fd == "AT_FDCWD" || fd.starts_with("AT_FDCWD<") {
-                    trace.write_cwd(self.pid)?;
-                }
-                Some(descriptor_path(fd)?.join(path))
-            }
+            Some(fd) => Some(self.directory(trace, self.args.get(fd)?)?.join(path)),
             None => Some(trace.write_cwd(self.pid)?.join(path)),
         }
     }
 
+    fn directory(&self, trace: &Parsed, fd: &str) -> Option<PathBuf> {
+        if fd == "AT_FDCWD" || fd.starts_with("AT_FDCWD<") {
+            trace.write_cwd(self.pid)?;
+            descriptor_path(fd)
+        } else {
+            self.bound_descriptor(fd)
+        }
+    }
+
+    fn bound_descriptor(&self, fd: &str) -> Option<PathBuf> {
+        if self.shared_files {
+            return None;
+        }
+        descriptor_path(fd)
+    }
+
     fn data_descriptor(&self, trace: &mut Parsed, fd: &str, result: &str) -> Option<()> {
+        if self.shared_files {
+            return None;
+        }
         if let Some(path) = descriptor_path(fd) {
             if path != Path::new("/dev/null") {
                 return record_path(trace, path);
@@ -225,7 +269,7 @@ impl Mutation<'_> {
     }
 
     fn descriptor(&self, trace: &mut Parsed, fd: &str) -> Option<()> {
-        record_path(trace, descriptor_path(fd)?)
+        record_path(trace, self.bound_descriptor(fd)?)
     }
 }
 

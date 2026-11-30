@@ -5,7 +5,7 @@ use crate::commands::run::machine::Work;
 use fast_gate_home::{Area, Home};
 use std::path::PathBuf;
 
-const CERTIFICATE: &[u8] = b"prepare writes verified v2\n";
+const CERTIFICATE: &[u8] = b"prepare writes verified v3\n";
 
 pub(in super::super) fn verified(home: &Home, work: &Work<'_>, candidate: &Candidate<'_>) -> bool {
     key(work, candidate).is_some_and(|key| {

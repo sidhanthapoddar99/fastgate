@@ -119,10 +119,12 @@ impl Launcher {
                                     self.redact(&path.display().to_string())
                                 ))
                             } else {
-                                writes.unstable_metadata_path().map(|path| format!(
-                                "could not verify the metadata write through changed path `{}`",
-                                self.redact(&path.display().to_string()),
-                            ))
+                                writes.changed_lookup().map(|path| {
+                                    format!(
+                                        "could not verify a write through changed path `{}`",
+                                        self.redact(&path.display().to_string()),
+                                    )
+                                })
                             }
                         }
                         Err(why) => Some(why.to_string()),

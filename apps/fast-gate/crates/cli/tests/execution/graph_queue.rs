@@ -829,19 +829,7 @@ command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
     let run_dir = Path::new(clean["log"].as_str().unwrap());
     assert!(!run_dir.join("step.prepare.strace").exists());
 
-    let proofs = prepare_proofs(&sample);
-    let [proof] = proofs.as_slice() else {
-        panic!("expected one prepare proof, found {proofs:?}");
-    };
-    let current = std::fs::read(proof).unwrap();
-    std::fs::write(proof, b"prepare writes verified\n").unwrap();
-    let (stale, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
-    assert_eq!(code, 0, "{stale}");
-    assert!(
-        stale["diagnostics"].to_string().contains("--prepare"),
-        "{stale}"
-    );
-    std::fs::write(proof, current).unwrap();
+    assert_obsolete_prepare_proofs(&sample, disk.path());
 
     let (denied, code) = stage_command(&sample, disk.path(), &["run", "bundle"], true);
     assert_eq!(code, 3, "{denied}");
@@ -864,6 +852,27 @@ command = ["sh", "-ec", "test -f \"$FASTGATE_RUN_DIR/studio/marker\""]
         changed["diagnostics"].to_string().contains("--prepare"),
         "{changed}"
     );
+}
+
+fn assert_obsolete_prepare_proofs(sample: &common::Sample, disk: &Path) {
+    let proofs = prepare_proofs(sample);
+    let [proof] = proofs.as_slice() else {
+        panic!("expected one prepare proof, found {proofs:?}");
+    };
+    let current = std::fs::read(proof).unwrap();
+    for obsolete in [
+        b"prepare writes verified\n".as_slice(),
+        b"prepare writes verified v2\n".as_slice(),
+    ] {
+        std::fs::write(proof, obsolete).unwrap();
+        let (stale, code) = stage_command(sample, disk, &["run", "bundle"], false);
+        assert_eq!(code, 0, "{stale}");
+        assert!(
+            stale["diagnostics"].to_string().contains("--prepare"),
+            "{stale}"
+        );
+    }
+    std::fs::write(proof, current).unwrap();
 }
 
 fn prepare_proofs(sample: &common::Sample) -> Vec<PathBuf> {
@@ -965,6 +974,133 @@ command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/studio/marker")" = verif
     let (ran, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
     assert_eq!(code, 0, "{ran}");
     assert_eq!(ran["cases"]["passed"], 1, "{ran}");
+}
+
+fn single_prepare(sample: &common::Sample, body: &str) {
+    let config = format!(
+        r#"
+[target.bundle]
+runner = "parts"
+parts = ["reader"]
+prepare-output = {{ root = "studio", bytes = 4194304 }}
+
+[step.prepare]
+command = ["sh", "-ec", '''
+printf prepared > "$FASTGATE_RUN_DIR/studio/marker"
+{body}
+''']
+
+[target.reader]
+runner = "command"
+selection = "opt-in"
+needs = ["prepare"]
+command = ["true"]
+"#
+    );
+    std::fs::write(sample.dir.path().join("fast-gate.toml"), config).unwrap();
+}
+
+#[test]
+#[ignore = "requires Linux Landlock, guarded strace, Python 3 and local queue disk"]
+fn a_prepare_audit_refuses_a_denied_write_through_a_removed_cwd_alias() {
+    let sample = common::Sample::new();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let outside = sample.dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("victim"), "untouched").unwrap();
+    single_prepare(
+        &sample,
+        r#"
+/usr/bin/python3 -I -B - <<'PYTHON'
+import os
+
+outside = os.path.abspath("outside")
+stage = os.environ["FASTGATE_RUN_DIR"] + "/studio"
+os.chdir(stage)
+os.symlink(outside, "alias")
+os.chdir("alias")
+try:
+    os.truncate("victim", 0)
+except PermissionError:
+    pass
+else:
+    raise AssertionError("expected the write to be denied")
+os.chdir(stage)
+os.unlink("alias")
+PYTHON
+"#,
+    );
+    let (report, code) = stage_command(
+        &sample,
+        disk.path(),
+        &["audit", "bundle", "--prepare"],
+        false,
+    );
+    assert_eq!(code, 3, "{report}");
+    let diagnostic = report["diagnostics"][0]["cause"].as_str().unwrap();
+    assert!(
+        diagnostic.contains("could not verify a write through changed path"),
+        "{report}"
+    );
+    assert!(diagnostic.contains("/studio/alias"), "{report}");
+    assert_eq!(
+        std::fs::read_to_string(outside.join("victim")).unwrap(),
+        "untouched"
+    );
+    assert!(prepare_proofs(&sample).is_empty());
+}
+
+#[test]
+#[ignore = "requires Linux Landlock, guarded strace, Python 3 and local queue disk"]
+fn a_prepare_audit_refuses_metadata_from_a_shared_descriptor_table() {
+    let sample = common::Sample::new();
+    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    single_prepare(
+        &sample,
+        r#"
+/usr/bin/python3 -I -B - <<'PYTHON'
+import os
+import threading
+
+ready = threading.Event()
+stop = threading.Event()
+def peer():
+    ready.set()
+    stop.wait()
+
+fd = os.open(os.environ["FASTGATE_RUN_DIR"] + "/studio/marker", os.O_RDONLY)
+if os.environ["FIXTURE_OUTSIDE_WRITE"] == "yes":
+    thread = threading.Thread(target=peer)
+    thread.start()
+    ready.wait()
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        stop.set()
+        thread.join()
+else:
+    os.fchmod(fd, 0o600)
+os.close(fd)
+PYTHON
+"#,
+    );
+    let args = ["audit", "bundle", "--prepare"];
+    let (refused, code) = stage_command(&sample, disk.path(), &args, true);
+    assert_eq!(code, 3, "{refused}");
+    assert!(
+        refused["diagnostics"]
+            .to_string()
+            .contains("the prepare write trace is incomplete"),
+        "{refused}"
+    );
+    assert!(prepare_proofs(&sample).is_empty());
+    let events =
+        std::fs::read_to_string(prepare_step_log(&refused).with_extension("strace")).unwrap();
+    assert!(events.contains("CLONE_FILES"));
+    assert!(events.contains("fchmod("));
+    let (private, code) = stage_command(&sample, disk.path(), &args, false);
+    assert_eq!(code, 0, "{private}");
+    assert_eq!(prepare_proofs(&sample).len(), 1);
 }
 
 fn prepare_step_log(report: &serde_json::Value) -> PathBuf {

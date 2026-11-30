@@ -37,7 +37,8 @@ pub(crate) struct Parsed {
     pending: BTreeMap<u32, Pending>,
     early: early::Events,
     cwd: BTreeMap<u32, PathBuf>,
-    shared_cwd: BTreeMap<u32, u32>,
+    shared_cwd: PeerGroups,
+    shared_files: PeerGroups,
     primary_exit: Option<Option<i32>>,
     scratch: Option<PathBuf>,
     generated: BTreeSet<PathBuf>,
@@ -47,7 +48,35 @@ pub(crate) struct Parsed {
 
 struct Pending {
     head: String,
-    shared_cwd: bool,
+    sharing: Sharing,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Sharing {
+    cwd: bool,
+    files: bool,
+}
+
+#[derive(Default)]
+struct PeerGroups(BTreeMap<u32, u32>);
+
+impl PeerGroups {
+    fn join(&mut self, parent: u32, child: u32) {
+        let group = *self.0.entry(parent).or_insert(parent);
+        self.0.insert(child, group);
+    }
+
+    fn peers(&self, pid: u32) -> impl Iterator<Item = u32> + '_ {
+        self.0.get(&pid).into_iter().flat_map(move |group| {
+            self.0.iter().filter_map(move |(&member, owner)| {
+                (member != pid && owner == group).then_some(member)
+            })
+        })
+    }
+
+    fn retire(&mut self, pid: u32) {
+        self.0.remove(&pid);
+    }
 }
 
 impl Parsed {
@@ -131,7 +160,8 @@ impl Parsed {
         self.live.remove(&pid);
         self.exited.insert(pid);
         self.cwd.remove(&pid);
-        self.shared_cwd.remove(&pid);
+        self.shared_cwd.retire(pid);
+        self.shared_files.retire(pid);
         if self.pending.remove(&pid).is_some() {
             self.incomplete();
         }
@@ -145,12 +175,11 @@ impl Parsed {
         self.primary == Some(pid) || self.spawned.contains(&pid)
     }
 
-    fn shares_cwd(&self, pid: u32) -> bool {
-        self.shared_cwd.get(&pid).is_some_and(|group| {
-            self.shared_cwd
-                .iter()
-                .any(|(&member, owner)| member != pid && owner == group)
-        })
+    fn sharing(&self, pid: u32) -> Sharing {
+        Sharing {
+            cwd: self.shared_cwd.peers(pid).next().is_some(),
+            files: self.shared_files.peers(pid).next().is_some(),
+        }
     }
 
     fn change_write_cwd(&mut self, pid: u32, path: Option<PathBuf>, was_shared: bool) {
@@ -161,7 +190,7 @@ impl Parsed {
         }
     }
 
-    fn birth(&mut self, parent: u32, child: u32, shared: bool) -> Option<()> {
+    fn birth(&mut self, parent: u32, child: u32, sharing: Sharing) -> Option<()> {
         if self.known_pid(child) {
             return None;
         }
@@ -169,13 +198,16 @@ impl Parsed {
         if !self.exited.contains(&child) {
             self.live.insert(child);
         }
-        if self.writes.is_some() && shared {
-            let group = *self.shared_cwd.entry(parent).or_insert(parent);
-            self.shared_cwd.insert(child, group);
+        if self.writes.is_some() && sharing.files {
+            self.shared_files.join(parent, child);
+        }
+        if self.writes.is_some() && sharing.cwd {
+            self.shared_cwd.join(parent, child);
             // A peer can change cwd between the kernel resolving a relative
             // name and strace printing it. Losing the last peer doesn't
             // establish a new base or repair the base copied by a fork.
-            for (&member, _) in self.shared_cwd.iter().filter(|(_, owner)| **owner == group) {
+            self.cwd.remove(&parent);
+            for member in self.shared_cwd.peers(parent) {
                 self.cwd.remove(&member);
             }
         } else if !self.exited.contains(&child)
@@ -192,11 +224,11 @@ impl Parsed {
     }
 
     fn call(&mut self, pid: u32, text: &str) -> Option<()> {
-        let mut shared_cwd = self.writes.is_some() && self.shares_cwd(pid);
+        let mut sharing = self.sharing(pid);
         if let Some(head) = text.strip_suffix("<unfinished ...>") {
             let pending = Pending {
                 head: head.to_owned(),
-                shared_cwd,
+                sharing,
             };
             if self.pending.insert(pid, pending).is_some() {
                 return None;
@@ -210,7 +242,10 @@ impl Parsed {
             if head.head.split_once('(')?.0 != name {
                 return None;
             }
-            shared_cwd |= head.shared_cwd;
+            // A peer that exits while this syscall is in flight could still
+            // have changed its cwd or fd table during the kernel lookup.
+            sharing.cwd |= head.sharing.cwd;
+            sharing.files |= head.sharing.files;
             joined = head.head + tail;
             &joined
         } else {
@@ -224,7 +259,7 @@ impl Parsed {
             return Some(());
         }
         if self.writes.is_some() {
-            return writes::record(self, pid, name, &args, result, shared_cwd);
+            return writes::record(self, pid, name, &args, result, sharing);
         }
         calls::record(self, pid, name, &args, result)
     }
