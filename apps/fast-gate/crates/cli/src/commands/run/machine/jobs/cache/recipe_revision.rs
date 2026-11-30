@@ -3,19 +3,21 @@ use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, ResolveFlags};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs::File, io::Read, path::PathBuf, time::Instant};
 
-use fast_gate_config::ConfigFile;
+use fast_gate_config::{ConfigFile, IncludeGlobs};
 
 type RecipePaths = BTreeMap<PathBuf, ConfigFile>;
 
 pub(super) fn recheck(
     paths: &RecipePaths,
+    includes: Option<&IncludeGlobs>,
     deadline: Instant,
     reload: impl FnOnce() -> bool,
 ) -> Result<[u8; 32], Unkeyable> {
+    let current = || includes.is_none_or(|globs| globs.recheck(deadline));
     let before = snapshot(paths, deadline)?;
-    if !reload() || snapshot(paths, deadline)? != before {
+    if !current() || !reload() || snapshot(paths, deadline)? != before || !current() {
         return Err(Unkeyable(
-            "the live command recipe changed before reuse".into(),
+            "the live command recipe or its include search changed before reuse".into(),
         ));
     }
     Ok(before)
@@ -167,8 +169,8 @@ mod tests {
 
         let deadline = Instant::now() + Duration::from_secs(5);
         let same_recipe = || load().tree == original.tree;
-        assert!(recheck(&original.consulted_files, deadline, same_recipe).is_ok());
-        let result = recheck(&original.consulted_files, deadline, || {
+        assert!(recheck(&original.consulted_files, None, deadline, same_recipe).is_ok());
+        let result = recheck(&original.consulted_files, None, deadline, || {
             let same = same_recipe();
             assert!(same);
             fs::write(&local, "[target.t.audit]\nstrict = true\n").unwrap();
@@ -176,6 +178,79 @@ mod tests {
         });
         assert!(result.is_err());
         assert_ne!(load().tree, original.tree);
+    }
+
+    #[test]
+    fn a_new_ignored_glob_match_after_the_second_reload_refuses_credit() {
+        let checkout = tempfile::tempdir().unwrap();
+        let root = checkout.path();
+        let (options, include) = ignored_include(root);
+        let original = fast_gate_config::load(&options).unwrap();
+        let includes = original
+            .include_globs
+            .as_ref()
+            .expect("the recursive search");
+        let deadline = Instant::now() + Duration::from_secs(5);
+
+        let reload = || {
+            let fresh = fast_gate_config::load(&options).unwrap();
+            fresh.tree == original.tree
+                && fresh.consulted_files == original.consulted_files
+                && fresh.include_globs == original.include_globs
+        };
+        let sample = |reload: &dyn Fn() -> bool| {
+            recheck(&original.consulted_files, Some(includes), deadline, reload)
+        };
+        assert!(sample(&reload).is_ok());
+        let result = sample(&|| {
+            assert!(reload());
+            fs::write(&include, "[target.t.audit]\nstrict = true\n").unwrap();
+            true
+        });
+        assert!(
+            result.is_err(),
+            "the second sample must take the ordinary route"
+        );
+        let fresh = fast_gate_config::load(&options).unwrap();
+        assert_ne!(fresh.tree, original.tree);
+        assert!(fresh.consulted_files.contains_key(&include));
+        assert!(
+            !fast_gate_git::Repo::open(root)
+                .unwrap()
+                .file_candidates()
+                .unwrap()
+                .contains(&"parts/ignored/late.toml".into())
+        );
+    }
+
+    fn ignored_include(root: &std::path::Path) -> (fast_gate_config::LoadOptions, PathBuf) {
+        use fast_gate_config::{Find, LoadOptions};
+
+        assert!(
+            std::process::Command::new("/usr/bin/git")
+                .args(["init", "-q"])
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let folder = root.join("parts/ignored");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(root.join(".gitignore"), "/parts/ignored/\n").unwrap();
+        let project = root.join(fast_gate_config::PROJECT_FILE);
+        fs::write(
+            &project,
+            concat!(
+                "[project]\ninclude = [\"parts/**/*.toml\"]\n",
+                "[target.t]\nrunner = \"command\"\ncommand = [\"./command\"]\n",
+            ),
+        )
+        .unwrap();
+        fs::write(root.join("parts/base.toml"), b"").unwrap();
+        (
+            LoadOptions::files_only(Find::File(project)),
+            folder.join("late.toml"),
+        )
     }
 
     #[test]

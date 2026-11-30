@@ -20,6 +20,7 @@ pub(super) struct Found {
     pub faults: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
     pub files: BTreeMap<PathBuf, ConfigFile>,
+    pub include_globs: Option<include::IncludeGlobs>,
 }
 
 impl Found {
@@ -144,7 +145,8 @@ fn main_and_includes(
         .at(&["project", "include"])
         .and_then(|n| read(n, "project.include", &Sink::default()))
         .unwrap_or_default();
-    let (includes, diags) = include::resolve(root, file, &globs, home);
+    let (includes, diags, include_globs) = include::resolve(root, file, &globs, home);
+    found.include_globs = include_globs;
     found.add(diags);
     let mut layers = vec![main];
     for inc in includes {

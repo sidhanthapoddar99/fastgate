@@ -321,17 +321,20 @@ impl Prepared {
         let program = files.root().join(program);
         let executable = self.executable.clone();
         let config_paths = work.loaded.consulted_files.clone();
+        let include_globs = work.loaded.include_globs.clone();
         move |absent| {
             files.recheck_inventory()?;
-            let config = recipe_revision::recheck(&config_paths, deadline, || {
-                matches
-                    .as_ref()
-                    .and_then(|matches| crate::selection::load(matches).ok())
-                    .is_some_and(|fresh| {
-                        super::Recipe::new(&fresh, &limits) == recipe
-                            && fresh.consulted_files == config_paths
-                    })
-            })?;
+            let config =
+                recipe_revision::recheck(&config_paths, include_globs.as_ref(), deadline, || {
+                    matches
+                        .as_ref()
+                        .and_then(|matches| crate::selection::load(matches).ok())
+                        .is_some_and(|fresh| {
+                            super::Recipe::new(&fresh, &limits) == recipe
+                                && fresh.consulted_files == config_paths
+                                && fresh.include_globs == include_globs
+                        })
+                })?;
             let source = files.credit_revision(absent, deadline)?;
             executable.recheck(&program).map_err(|_| unavailable())?;
             Ok((source, config))

@@ -6,32 +6,53 @@
 //! Relative includes stay under the project root. Absolute and home-prefixed includes name
 //! their own external folder. A matched link may only resolve within that include's root.
 
+mod observed;
+mod walk;
+
 use super::path;
 use crate::de::Sourced;
 use fast_gate_diag::{Diagnostic, Severity, codes};
 use globset::{GlobBuilder, GlobMatcher};
+pub use observed::IncludeGlobs;
+pub(super) use observed::resolve;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::time::Instant;
+use walk::Walk;
 
-/// The included files that can be read, absolute, sorted by their path under the root, and every
-/// error and warning about the rest. An error fails the load, because a missing part changes
-/// the config, but the parts that can be read are still checked.
-pub fn resolve(
+struct Resolved {
+    files: Vec<PathBuf>,
+    diags: Vec<Diagnostic>,
+    walks: Vec<Walk>,
+}
+
+fn resolve_until(
     root: &Path,
     project_file: &Path,
     globs: &[Sourced<String>],
     home: Option<&Path>,
-) -> (Vec<PathBuf>, Vec<Diagnostic>) {
+    deadline: Option<Instant>,
+) -> Resolved {
     let (real_root, real_main) = match (real(root), real(project_file)) {
         (Ok(r), Ok(m)) => (r, m),
-        (Err(e), _) | (_, Err(e)) => return (Vec::new(), vec![*e]),
+        (Err(e), _) | (_, Err(e)) => {
+            return Resolved {
+                files: Vec::new(),
+                diags: vec![*e],
+                walks: Vec::new(),
+            };
+        }
     };
     // Each match, with the glob that found it first.
     let mut found = BTreeMap::new();
+    let mut walks = Vec::new();
     let (mut errors, mut warnings) = (Vec::new(), Vec::new());
     for g in globs {
-        match matches(root, &real_root, g, home) {
+        match matches(root, &real_root, g, home, deadline) {
             Ok(matched) => {
+                if let Some(walk) = matched.walk {
+                    walks.push(walk);
+                }
                 if matched.paths.is_empty() && matched.links.is_empty() {
                     empty_warning(g, &mut warnings);
                 }
@@ -95,7 +116,11 @@ pub fn resolve(
         }
     }
     errors.extend(warnings);
-    (files, errors)
+    Resolved {
+        files,
+        diags: errors,
+        walks,
+    }
 }
 
 fn empty_warning(g: &Sourced<String>, warnings: &mut Vec<Diagnostic>) {
@@ -135,6 +160,7 @@ struct Matches {
     paths: Vec<PathBuf>,
     links: Vec<PathBuf>,
     anchor: PathBuf,
+    walk: Option<Walk>,
 }
 
 /// One include's paths. The fixed folder before its first wildcard bounds an external walk.
@@ -143,8 +169,10 @@ fn matches(
     real_root: &Path,
     g: &Sourced<String>,
     home: Option<&Path>,
+    deadline: Option<Instant>,
 ) -> fast_gate_diag::Result<Matches> {
     let bad = |why: String| Box::new(g.diagnostic(&codes::config::BAD_INCLUDE, why));
+    walk::check_deadline(deadline).map_err(|why| bad(why.to_string()))?;
     let expanded = path::expand(root, home, &g.value).map_err(|why| bad(why.into()))?;
     if Path::new(&g.value)
         .components()
@@ -169,10 +197,11 @@ fn matches(
             anchor: anchor(root, real_root, parent)?,
             paths: vec![expanded],
             links: Vec::new(),
+            walk: None,
         });
     }
     let base = glob_base(root, home, &g.value, &parts[..literal], &bad)?;
-    match_glob(root, real_root, &base, &parts[literal..], &bad)
+    match_glob(root, real_root, &base, &parts[literal..], &bad, deadline)
 }
 
 fn glob_base(
@@ -214,36 +243,40 @@ fn match_glob(
     base: &Path,
     parts: &[&str],
     bad: &impl Fn(String) -> Box<Diagnostic>,
+    deadline: Option<Instant>,
 ) -> fast_gate_diag::Result<Matches> {
     let matcher = matcher(parts, bad)?;
-    let mut paths = Vec::new();
-    let mut links = Vec::new();
+    let mut walk = Walk::default();
     let check_from = if base.starts_with(root) {
         root
     } else {
         Path::new("/")
     };
     if let Some(link) = linked_folder(check_from, base) {
-        links.push(link);
+        walk.links.push(link);
     } else {
         let depth = if parts.contains(&"**") {
             usize::MAX
         } else {
             parts.len()
         };
-        walk(base, depth, &mut paths, &mut links)
+        walk.visit(base, depth, deadline)
             .map_err(|(path, e)| bad(format!("{} could not be read: {e}", path.display())))?;
     }
-    paths.retain(|p| p.strip_prefix(base).is_ok_and(|rel| matcher.is_match(rel)));
-    let anchor = if paths.is_empty() {
+    walk.paths
+        .retain(|p| p.strip_prefix(base).is_ok_and(|rel| matcher.is_match(rel)));
+    walk.paths.sort_unstable();
+    walk.links.sort_unstable();
+    let anchor = if walk.paths.is_empty() {
         real_root.to_path_buf()
     } else {
         anchor(root, real_root, base)?
     };
     Ok(Matches {
-        paths,
-        links,
+        paths: walk.paths.clone(),
+        links: walk.links.clone(),
         anchor,
+        walk: Some(walk),
     })
 }
 
@@ -293,36 +326,4 @@ fn linked_folder(root: &Path, fixed: &Path) -> Option<PathBuf> {
         }
     }
     None
-}
-
-/// Every file under `dir`, at most `depth` levels down. A missing base folder has no files; any
-/// other failure to read is an error, because a part that cannot be read changes the config.
-fn walk(
-    dir: &Path,
-    depth: usize,
-    out: &mut Vec<PathBuf>,
-    links: &mut Vec<PathBuf>,
-) -> Result<(), (PathBuf, std::io::Error)> {
-    if depth == 0 {
-        return Ok(());
-    }
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err((dir.to_path_buf(), e)),
-    };
-    for entry in entries {
-        let entry = entry.map_err(|e| (dir.to_path_buf(), e))?;
-        let path = entry.path();
-        let kind = entry.file_type().map_err(|e| (path.clone(), e))?;
-        if kind.is_dir() {
-            walk(&path, depth - 1, out, links)?;
-        } else if kind.is_symlink() && path.is_dir() {
-            links.push(path);
-        } else {
-            // Match each leaf before validating its file type or resolving its link.
-            out.push(path);
-        }
-    }
-    Ok(())
 }

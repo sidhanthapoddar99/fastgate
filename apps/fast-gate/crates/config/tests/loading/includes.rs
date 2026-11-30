@@ -48,6 +48,37 @@ fn includes_merge_in_path_order_and_their_rules_follow_the_project_files() {
 }
 
 #[test]
+fn a_glob_observes_directories_with_no_matches_and_refuses_a_removed_match() {
+    use std::time::{Duration, Instant};
+
+    let s = Setup::new(
+        &[
+            (
+                "fast-gate.toml",
+                &format!("[project]\ninclude = [\"parts/**/*.toml\"]\n{TARGET}"),
+            ),
+            ("parts/empty/notes.txt", ""),
+            ("parts/input.toml", ""),
+        ],
+        &[],
+    );
+    let load = || s.load(&[], &[]).unwrap().include_globs.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let initial = load();
+    assert!(initial.recheck(deadline));
+
+    std::fs::write(s.project.path().join("parts/empty/other.txt"), "").unwrap();
+    assert!(
+        !initial.recheck(deadline),
+        "a visited directory's listing changed"
+    );
+    let refreshed = load();
+    assert!(refreshed.recheck(deadline));
+    std::fs::remove_file(s.project.path().join("parts/input.toml")).unwrap();
+    assert!(!refreshed.recheck(deadline), "a match went away");
+}
+
+#[test]
 fn a_key_in_two_project_files_and_project_in_an_include_are_errors() {
     let s = Setup::new(
         &[

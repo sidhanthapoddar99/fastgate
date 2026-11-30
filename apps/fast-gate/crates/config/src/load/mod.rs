@@ -12,6 +12,7 @@ pub(crate) mod path;
 pub mod process;
 
 pub use discover::find;
+pub use include::IncludeGlobs;
 use layers::{Found, MachineRole, global_layer, project_layers};
 pub use machine::MachineFolder;
 
@@ -114,6 +115,8 @@ pub struct Loaded {
     pub includes: Vec<PathBuf>,
     /// Every config path consulted, including empty and missing optional files.
     pub consulted_files: BTreeMap<PathBuf, ConfigFile>,
+    /// The directory listings and matches consulted by include globs, if any.
+    pub include_globs: Option<IncludeGlobs>,
     /// All layers merged: every value in force, each with its source.
     pub tree: Node,
     /// The typed file read from `tree`, with defaults filled in.
@@ -177,6 +180,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         layers,
         includes,
         consulted_files: found.files,
+        include_globs: found.include_globs,
         tree,
         project,
         config,
