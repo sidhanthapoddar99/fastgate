@@ -438,6 +438,7 @@ dependencies = [
  "fast-gate-diag",
  "fast-gate-observe",
  "fast-gate-process",
+ "globset",
  "libc",
  "nix",
  "quick-xml",

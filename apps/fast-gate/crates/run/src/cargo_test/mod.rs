@@ -1,6 +1,7 @@
 //! The runner for Cargo's built-in libtest and rustdoc harnesses.
 
 pub mod args;
+mod selection;
 mod trace;
 mod wrap;
 
@@ -104,7 +105,7 @@ impl CargoTestRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> fast_gate_diag::Result<Executed> {
         let listed = self.observe(ctx, Action::Discover, &mut |_| {})?;
-        if self.docs == DocPolicy::Automatic && listed.no_library() {
+        if self.verified_empty_doctests(ctx, &listed) {
             return Ok(listed.empty(ctx));
         }
         if listed.trace.built_failed() && !listed.ended.killed {
@@ -145,11 +146,17 @@ impl CargoTestRunner<'_> {
 
     pub(crate) fn inventory(&self, ctx: &RunCtx<'_>) -> fast_gate_diag::Result<Vec<crate::CaseId>> {
         let listed = self.observe(ctx, Action::Discover, &mut |_| {})?;
-        if listed.no_library() {
+        if self.verified_empty_doctests(ctx, &listed) {
             return Ok(Vec::new());
         }
         listed.check_discovery(ctx)?;
         Ok(listed.trace.listed.into_keys().collect())
+    }
+
+    fn verified_empty_doctests(&self, ctx: &RunCtx<'_>, listed: &Observation) -> bool {
+        self.docs == DocPolicy::Automatic
+            && listed.no_library()
+            && selection::has_no_library(ctx, &self.settings.build)
     }
 
     fn observe(

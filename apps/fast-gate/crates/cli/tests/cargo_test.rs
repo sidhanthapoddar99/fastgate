@@ -541,6 +541,46 @@ fi
 }
 
 #[test]
+fn nextest_requires_package_evidence_to_accept_an_empty_doctest_selection() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::write(root.join("fast-gate.toml"), NEXTEST).unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let path = fixture::cargo_shim(
+        tools.path(),
+        r#"
+if [ "$1" = test ]; then
+    for arg in "$@"; do
+        if [ "$arg" = --doc ]; then
+            echo 'error: no library targets found in package `cargo-fixture`' >&2
+            exit 101
+        fi
+    done
+fi
+"#,
+    );
+    let (doc, exit) = run(&sample, &[], &[("PATH", &path)]);
+    assert_eq!(exit, 3, "discovery failed with a real library: {doc}");
+    assert!(
+        doc.to_string()
+            .contains("Cargo did not finish listing its tests"),
+        "{doc}"
+    );
+
+    fs::remove_file(root.join("src/lib.rs")).unwrap();
+    for selection in [
+        "",
+        "packages = ['cargo-fixture']\n",
+        "packages = ['cargo-*']\n",
+    ] {
+        fs::write(root.join("fast-gate.toml"), format!("{NEXTEST}{selection}")).unwrap();
+        let (doc, exit) = run(&sample, &[], &[]);
+        assert_eq!(exit, 0, "binary-only selection {selection:?}: {doc}");
+        assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    }
+}
+
+#[test]
 fn switching_rust_runner_reuses_every_cargo_build_unit_in_both_directions() {
     let sample = project();
     let root = sample.dir.path();
