@@ -12,8 +12,8 @@ use crate::cgroup;
 use crate::client;
 use rustix::fd::OwnedFd;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The variable that names the target's slice to every child, so a wrapper can put its own scope
@@ -72,7 +72,15 @@ impl RunSlice {
         record: impl Fn(&SliceClaim) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
         let deadline = manager.deadline;
-        let mut slice = Self::prepared(run_id, parent, || Ok(manager.dir), &record)?;
+        Self::prepared(run_id, parent, || Ok(manager.dir), &record)?.activate(deadline, record)
+    }
+
+    fn activate(
+        mut self,
+        deadline: Instant,
+        record: impl FnOnce(&SliceClaim) -> Result<(), String>,
+    ) -> Result<Self, StartFailure> {
+        let slice = &mut self;
         start_transient(&slice.claim, deadline)?;
         let confirmed = slice.confirm(deadline).and_then(|(pin, identity)| {
             slice.claim.bind(identity);
@@ -85,7 +93,7 @@ impl RunSlice {
                 Err(cleanup) => StartFailure::Uncertain(format!("{why}; cleanup: {cleanup}")),
             });
         }
-        Ok(slice)
+        Ok(self)
     }
 
     fn prepared(
@@ -162,6 +170,8 @@ impl RunSlice {
             name,
             scopes: AtomicU32::new(0),
             parent: self.pin.clone(),
+            activation: OnceLock::new(),
+            retirement: OnceLock::new(),
         }
     }
 
@@ -291,6 +301,8 @@ pub struct Slice {
     dir: PathBuf,
     scopes: AtomicU32,
     parent: Option<Arc<OwnedFd>>,
+    activation: OnceLock<Result<RunSlice, String>>,
+    retirement: OnceLock<Result<(), String>>,
 }
 
 impl Slice {

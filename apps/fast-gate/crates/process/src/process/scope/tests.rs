@@ -310,7 +310,7 @@ fn a_removed_owned_cgroup_retires_even_when_its_open_counter_returns_enodev() {
 }
 
 #[test]
-fn a_failed_fallback_kill_write_still_collects_the_empty_invocation() {
+fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
     let root = tempfile::tempdir().expect("scratch root");
     let fixture = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
     let pin = fixture.0.pin.as_ref().expect("verified group");
@@ -323,21 +323,23 @@ fn a_failed_fallback_kill_write_still_collects_the_empty_invocation() {
     let id = client::property(&fields, "InvocationID").expect("bound invocation");
     let events = cgroup::retirement_file(pin, "cgroup.events").expect("live cgroup");
     assert!(events.is_some_and(|events| events.lines().any(|line| line == "populated 0")));
-    let failed = std::cell::Cell::new(false);
-    retire_unit::retire_invocation_with(
-        pin,
-        id,
+    let object = retire_unit::object(id, deadline).expect("invocation-addressed unit");
+    retire_unit::retire_object_with(
+        &object,
         deadline,
-        |_, _| retire_unit::KillAttempt::Unavailable,
-        |held, invocation, _| {
-            assert_eq!(invocation, id);
-            assert!(!cgroup::unlinked(held));
-            failed.set(true);
-            Err(std::io::ErrorKind::PermissionDenied.into())
+        |address, deadline| {
+            // Wrong-activation dispatch fails even though this activation can still be collected.
+            assert!(
+                retire_unit::retire_invocation("f123456789abcdef0123456789abcdef", deadline)
+                    .is_err()
+            );
+            assert!(!cgroup::unlinked(pin));
+            assert_eq!(address, object);
+            retire_unit::KillAttempt::Addressed
         },
+        retire_unit::request_stop,
     )
     .expect("Stop still submitted for the verified invocation");
-    assert!(failed.get(), "fallback returned a write error");
     assert!(wait(Duration::from_secs(5), || cgroup::unlinked(pin)));
 }
 
@@ -497,6 +499,39 @@ fn a_verified_stop_retires_its_populated_slice() {
     fixture.slice.0.stop().expect("retire the owned tree");
     assert!(!fixture.slice.0.dir.exists(), "the original cgroup is gone");
     assert!(!fixture.payload.wait().expect("payload retired").success());
+}
+
+#[test]
+fn retiring_one_target_invocation_leaves_its_sibling_running() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let run = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let deadline = client::default_deadline();
+    let fixture = |index| {
+        let slice = run.0.target(index);
+        slice
+            .prepare(Some(deadline))
+            .expect("bind target invocation");
+        let owned = slice
+            .activation
+            .get()
+            .expect("prepared")
+            .as_ref()
+            .expect("bound");
+        let producer = RunningFixture::start(LiveRunner(owned.clone()));
+        (slice, producer)
+    };
+    let (first, mut producer) = fixture(0);
+    let (_, sibling) = fixture(1);
+    assert!(first.kill_until(deadline).expect("signal first target"));
+    assert!(
+        !producer
+            .payload
+            .wait()
+            .expect("reap first producer")
+            .success()
+    );
+    assert!(wait(Duration::from_secs(5), || first.retired() == Ok(true)));
+    sibling.assert_survives();
 }
 
 #[test]

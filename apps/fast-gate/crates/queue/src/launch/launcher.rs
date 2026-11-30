@@ -575,6 +575,8 @@ impl Call {
         if self.tree == Tree::Group {
             let path = crate::machine::group::witness_dir(&self.ack);
             std::fs::create_dir(&path).map_err(|e| format!("group witness folder: {e}"))?;
+        }
+        if self.tree != Tree::Child {
             let pid = rustix::process::getpid();
             rustix::process::set_child_subreaper(Some(pid))
                 .map_err(|e| format!("the launcher could not adopt orphaned descendants: {e}"))?;

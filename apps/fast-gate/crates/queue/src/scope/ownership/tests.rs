@@ -28,7 +28,7 @@ fn bind_live(slice: &Slice, created: &SliceOwnership) -> SliceOwnership {
 
 #[test]
 fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
-    use crate::store::{LaunchRecord, Presence};
+    use crate::store::Presence;
 
     if !super::super::available() {
         return;
@@ -43,7 +43,7 @@ fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
     let second = slice.create("second", 256 << 20, 100).expect("replacement");
     let second_bound = bind_live(&slice, &second);
     let result = slice.created_from(&description("first"), &stale);
-    let mut record = LaunchRecord::admitted();
+    let mut record = crate::store::LaunchRecord::admitted();
     record.slice_dir = Some(slice.dir());
     record.slice_ownership = first;
     let before_first_bind = record.presence();
@@ -71,8 +71,7 @@ fn a_replacement_after_the_stop_pin_keeps_its_payload() {
             // Simulate an independent stop and name reuse after production has pinned the old tree.
             let (active, mut payload) = replace_for_stop_test(&slice);
             let old_invocation_absent =
-                fast_gate_process::process::scope::retire_invocation(&pin, invocation, deadline)
-                    .is_err();
+                fast_gate_process::process::scope::retire_invocation(invocation, deadline).is_err();
             let retired = retire::pinned(pin, invocation, deadline, wait);
             let alive = payload.try_wait().expect("payload status").is_none();
             let stopped = slice.stop_owned(&active, false);
@@ -92,32 +91,47 @@ fn a_replacement_after_the_stop_pin_keeps_its_payload() {
 }
 
 #[test]
-fn a_restart_on_the_same_inode_does_not_let_a_stale_stop_kill_its_payload() {
+fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
     let slice = Slice::for_run(&crate::model::RunId::new("monitor-live-restart").expect("run ID"));
     let created = slice
         .create("keep-inode", 256 << 20, 100)
         .expect("start original");
     let old = bind_live(&slice, &created);
+    let dir = tempfile::tempdir().expect("orphan store");
+    let store = crate::store::Store::at(dir.path()).expect("orphan store");
+    let victim = crate::model::Registration {
+        run: crate::model::RunId::new("monitor-live-restart").expect("run ID"),
+        seq: 1,
+    };
+    let mut record = crate::store::LaunchRecord::admitted();
+    record.slice = Some(slice.name.clone());
+    record.slice_dir = Some(slice.dir());
+    record.slice_ownership = old.clone();
     let keeper = CgroupKeeper::new(&slice.dir);
     let retired = slice.stop_with(&old, false, |pin, invocation, deadline, wait| {
-        fixture_command(&slice, "restart");
-        let new = bind_live(&slice, &created);
-        let SliceOwnership::Owned {
-            device,
-            inode,
-            invocation: new_invocation,
-        } = &new
-        else {
-            panic!("the replacement has no manager identity");
-        };
-        let stat = rustix::fs::fstat(&pin).expect("original pin");
-        assert_eq!(
-            (stat.st_dev, stat.st_ino),
-            (*device, *inode),
-            "restart retained the inode"
-        );
-        assert_ne!(new_invocation, invocation, "restart changed the activation");
-        let mut payload = start_payload(&slice);
+        let mut replacement = None;
+        let pending = store.orphan_retirement_pending(&victim, &record, || {
+            // Both stop paths have verified and pinned the original activation.
+            fixture_command(&slice, "restart");
+            let new = bind_live(&slice, &created);
+            let SliceOwnership::Owned {
+                device,
+                inode,
+                invocation: new_invocation,
+            } = &new
+            else {
+                panic!("the replacement has no manager identity");
+            };
+            let stat = rustix::fs::fstat(&pin).expect("original pin");
+            assert_eq!(
+                (stat.st_dev, stat.st_ino),
+                (*device, *inode),
+                "restart retained the inode"
+            );
+            assert_ne!(new_invocation, invocation, "restart changed the activation");
+            replacement = Some((new, start_payload(&slice)));
+        });
+        let (new, mut payload) = replacement.expect("orphan recovery pinned the original");
         let retired = retire::pinned(pin, invocation, deadline, wait);
         let alive = payload.try_wait().expect("payload status").is_none();
         drop(keeper);
@@ -126,7 +140,14 @@ fn a_restart_on_the_same_inode_does_not_let_a_stale_stop_kill_its_payload() {
             let _ = payload.kill();
         }
         let _ = payload.wait();
-        assert!(alive, "the stale kill must leave the new payload running");
+        assert!(
+            pending,
+            "orphan recovery must keep the old retirement pending"
+        );
+        assert!(
+            alive,
+            "stale stop and orphan recovery must leave the new payload running"
+        );
         assert!(stopped, "the verified replacement can retire normally");
         retired
     });

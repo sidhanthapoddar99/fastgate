@@ -1,6 +1,6 @@
 //! Operations on a target's cgroup, resolved only beneath the verified parent slice.
 
-use super::Slice;
+use super::{RunSlice, Slice, SliceClaim, StartFailure};
 use crate::cgroup;
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
@@ -15,9 +15,11 @@ impl Slice {
     /// The slice's cgroup folder, once a child has made it.
     pub fn locate(&self) -> Option<&Path> {
         let deadline = Instant::now() + PROBE_LIMIT;
-        self.with_group(deadline, |group| Ok(group.is_some()))
-            .is_ok_and(|found| found)
-            .then_some(self.dir.as_path())
+        self.with_group(deadline, |group| {
+            Ok(group.is_some_and(|pin| !cgroup::unlinked(&pin)))
+        })
+        .is_ok_and(|found| found)
+        .then_some(self.dir.as_path())
     }
 
     /// The most memory the slice's processes held at once, in bytes.
@@ -34,6 +36,9 @@ impl Slice {
     }
 
     pub(crate) fn retired_until(&self, deadline: Instant) -> io::Result<bool> {
+        if let Some(Err(why)) = self.retirement.get() {
+            return Err(io::Error::other(why.clone()));
+        }
         Ok(self.counter("pids.current", deadline)?.unwrap_or(0) == 0)
     }
 
@@ -43,19 +48,70 @@ impl Slice {
             .unwrap_or(false)
     }
 
+    /// Explicitly create the target slice while its first producer is still gated. A wrapper
+    /// may put sibling scopes in it, so the target slice itself needs an invocation.
+    pub fn prepare(&self, deadline: Option<Instant>) -> Result<(), String> {
+        self.activation
+            .get_or_init(|| {
+                if self.parent.is_none() {
+                    return Err("the run has no verified cgroup ownership".into());
+                }
+                let target = RunSlice {
+                    name: self.name.clone(),
+                    dir: self.dir.clone(),
+                    claim: SliceClaim::new(&self.name)?,
+                    pin: None,
+                };
+                target
+                    .activate(
+                        deadline.unwrap_or_else(crate::client::default_deadline),
+                        |_| Ok(()),
+                    )
+                    .map_err(|failure| match failure {
+                        StartFailure::Unsubmitted(why)
+                        | StartFailure::Retired(why)
+                        | StartFailure::Uncertain(why) => why,
+                    })
+            })
+            .as_ref()
+            .map(|_| ())
+            .map_err(String::clone)
+    }
+
     pub(crate) fn kill_until(&self, deadline: Instant) -> io::Result<bool> {
-        self.with_group(deadline, move |group| {
-            let Some(group) = group else { return Ok(false) };
-            match cgroup::kill_pinned(&group, deadline) {
-                Err(e) if e.kind() == io::ErrorKind::TimedOut => Err(e),
-                result => Ok(result.is_ok()),
-            }
-        })
+        let Some(Ok(target)) = self.activation.get() else {
+            return Err(io::Error::other(
+                "the target has no verified systemd invocation",
+            ));
+        };
+        self.retirement
+            .get_or_init(|| self.retire_target(target, deadline))
+            .as_ref()
+            .map(|_| true)
+            .map_err(|why| io::Error::other(why.clone()))
+    }
+
+    fn retire_target(&self, target: &RunSlice, deadline: Instant) -> Result<(), String> {
+        let gone = self
+            .with_group(deadline, |pin| {
+                Ok(pin.is_some_and(|pin| cgroup::unlinked(&pin)))
+            })
+            .map_err(|e| e.to_string())?;
+        if gone {
+            return Ok(());
+        }
+        super::retire_invocation(
+            target.claim.invocation().expect("bound target invocation"),
+            deadline,
+        )
     }
 
     fn counter(&self, key: &'static str, deadline: Instant) -> io::Result<Option<u64>> {
         self.with_group(deadline, move |group| {
             let Some(group) = group else { return Ok(None) };
+            if cgroup::unlinked(&group) {
+                return Ok(None);
+            }
             cgroup::retirement_file(&group, key)?
                 .map(|text| {
                     text.trim()
@@ -72,6 +128,10 @@ impl Slice {
         deadline: Instant,
         work: impl FnOnce(Option<OwnedFd>) -> io::Result<T> + Send + 'static,
     ) -> io::Result<T> {
+        if let Some(Ok(target)) = self.activation.get() {
+            let pin = Arc::clone(target.pin.as_ref().expect("bound target slice"));
+            return cgroup::within(deadline, move || work(Some(pin.try_clone()?)));
+        }
         let parent = self
             .parent
             .as_ref()

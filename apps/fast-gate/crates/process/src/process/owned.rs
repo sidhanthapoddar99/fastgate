@@ -265,30 +265,30 @@ pub fn children() -> BTreeSet<i32> {
     all
 }
 
-/// Signals process groups while their unreaped leaders still own the IDs.
-pub fn kill_groups() {
+/// Signals only direct children. Their PIDs cannot be reused under the reaping lock.
+pub(super) fn kill_children() {
     with_children(|children| {
-        for group in children.iter() {
-            let _ = nix::sys::signal::killpg(
-                nix::unistd::Pid::from_raw(*group),
-                nix::sys::signal::Signal::SIGKILL,
-            );
+        for &pid in children.iter() {
+            kill_unreaped(pid);
         }
     });
 }
 
-pub(super) fn kill_group(pid: i32) {
+pub(super) fn kill_child(pid: i32) {
     with_children(|children| {
         if children.contains(&pid) {
-            let _ = nix::sys::signal::killpg(
-                nix::unistd::Pid::from_raw(pid),
-                nix::sys::signal::Signal::SIGKILL,
-            );
+            kill_unreaped(pid);
         }
     });
 }
 
-/// Reaps a known leader. Signalling its group and releasing the PID share the same lock.
+fn kill_unreaped(pid: i32) {
+    if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+        let _ = crate::client::signal_unreaped(pid, rustix::process::Signal::KILL);
+    }
+}
+
+/// Reaps a known leader. Direct-child signalling and releasing the PID share the same lock.
 pub fn reap(mut child: Child) -> Result<(), String> {
     let pid = child.id() as i32;
     let mut result = Ok(());
@@ -300,7 +300,9 @@ pub fn reap(mut child: Child) -> Result<(), String> {
                     true
                 }
                 Ok(None) => {
-                    if let Err(e) = child.kill() {
+                    if let Err(e) =
+                        crate::client::signal_child(&child, rustix::process::Signal::KILL)
+                    {
                         result = Err(format!("child {pid} could not be stopped: {e}"));
                     }
                     false
@@ -359,11 +361,11 @@ pub fn release() {
     }
 }
 
-/// Kills every process of the run: every group of a child it started, first, because no failed
-/// read can hide those, then the slice or, with the guard off, every descendant, pass after pass
+/// Kills every process of the run: every recorded child, first, because no failed read can
+/// hide those, then the slice or, with the guard off, every descendant, pass after pass
 /// until none is seen or the deadline passes.
 fn stop_everything() -> bool {
-    kill_groups();
+    kill_children();
     let o = match OWNED.lock() {
         Ok(o) => (o.slice.clone(), o.unguarded),
         Err(poisoned) => {

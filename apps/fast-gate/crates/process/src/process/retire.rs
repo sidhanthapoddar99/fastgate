@@ -76,7 +76,7 @@ fn slice_with(
 
 pub(super) fn kill_capture(pid: i32, slice: &Slice) {
     slice.kill();
-    super::owned::kill_group(pid);
+    super::owned::kill_child(pid);
 }
 
 fn observe(value: Result<bool, String>, fault: &mut Option<String>) -> bool {
@@ -95,7 +95,7 @@ pub fn tree(grace: Duration, release: impl FnOnce()) -> (Retire, Option<String>)
         release,
         tree::leftovers,
         |observed, fault| {
-            super::owned::kill_groups();
+            super::owned::kill_children();
             tree::kill_seen(observed, fault);
         },
         tree::no_children,

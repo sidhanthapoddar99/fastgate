@@ -164,8 +164,26 @@ fn spawn_with(
     Ok(child)
 }
 
+/// Signals a directly spawned child while its owner still holds it unreaped.
+pub fn signal_child(child: &Child, signal: rustix::process::Signal) -> io::Result<()> {
+    signal_unreaped(rustix::process::Pid::from_child(child), signal)
+}
+
+pub(crate) fn signal_unreaped(
+    pid: rustix::process::Pid,
+    signal: rustix::process::Signal,
+) -> io::Result<()> {
+    use rustix::io::Errno;
+    use rustix::process::{PidfdFlags, pidfd_open, pidfd_send_signal};
+
+    match pidfd_open(pid, PidfdFlags::empty()).and_then(|fd| pidfd_send_signal(fd, signal)) {
+        Ok(()) | Err(Errno::SRCH) => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub fn stop(mut child: Child) {
-    let _ = child.kill();
+    let _ = signal_child(&child, rustix::process::Signal::KILL);
     let _ = std::thread::Builder::new().spawn(move || child.wait());
 }
 

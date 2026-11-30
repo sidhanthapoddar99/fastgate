@@ -257,10 +257,9 @@ impl Lease {
         let mut cmd = self.command(slice, cap, ack, argv, wait)?;
         setup(&mut cmd);
         let program = cmd.get_program().to_owned();
-        let mut child = handoff::spawn(cmd, deadline).map_err(|e| not_started(&program, &e))?;
+        let child = handoff::spawn(cmd, deadline).map_err(|e| not_started(&program, &e))?;
         if let Err(e) = AckFile::authorize(ack, self.record().ticket.seq) {
-            let _ = child.kill();
-            let _ = std::thread::Builder::new().spawn(move || child.wait());
+            fast_gate_process::client::stop(child);
             return Err(crate::store::io(ack, "authorized", &e));
         }
         Ok((child, Vec::new()))

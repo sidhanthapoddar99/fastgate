@@ -134,6 +134,13 @@ impl SliceClaim {
         Ok(Observed::Bound(pinned, identity))
     }
 
+    pub(super) fn invocation(&self) -> Option<&str> {
+        match &self.phase {
+            Phase::Bound(identity) => Some(&identity.invocation),
+            Phase::Pending => None,
+        }
+    }
+
     pub(super) fn bind(&mut self, proof: Identity) {
         self.phase = Phase::Bound(proof);
     }
@@ -153,8 +160,6 @@ impl SliceClaim {
             )),
             Observed::Bound(pin, identity) => {
                 let pin = Arc::new(pin);
-                let result = retire_unit::object(&identity.invocation, deadline)
-                    .and_then(|object| stop(&object, &pin));
                 let removed = || {
                     let pin = Arc::clone(&pin);
                     cgroup::within(deadline, move || Ok(cgroup::unlinked(&pin)))
@@ -163,7 +168,8 @@ impl SliceClaim {
                 if removed() {
                     return Ok(());
                 }
-                result?;
+                retire_unit::object(&identity.invocation, deadline)
+                    .and_then(|object| stop(&object, &pin))?;
                 if wait_until(deadline, Duration::from_millis(20), removed) {
                     Ok(())
                 } else {

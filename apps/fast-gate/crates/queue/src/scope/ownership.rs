@@ -205,6 +205,18 @@ impl Slice {
         self.stop_with(owned, now, retire::pinned)
     }
 
+    #[cfg(test)]
+    pub(crate) fn stop_owned_after_pin(
+        &self,
+        owned: &SliceOwnership,
+        after_pin: impl FnOnce(),
+    ) -> bool {
+        self.stop_with(owned, true, |group, invocation, deadline, wait| {
+            after_pin();
+            retire::pinned(group, invocation, deadline, wait)
+        })
+    }
+
     fn stop_with(
         &self,
         owned: &SliceOwnership,

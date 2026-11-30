@@ -1,13 +1,11 @@
 //! Retirement calls address a systemd activation, even if its unit name is reused.
 
 use super::manager_command;
-use crate::cgroup;
 use crate::client::{self, Capture, valid_invocation};
 use rustix::fd::OwnedFd;
 use serde::Deserialize;
-use std::io;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const SERVICE: &str = "org.freedesktop.systemd1";
 const ROOT: &str = "/org/freedesktop/systemd1";
@@ -83,21 +81,18 @@ fn command(
 
 pub(super) fn stop_object(object: &str, group: &OwnedFd, deadline: Instant) -> Result<(), String> {
     let group = group.try_clone().map_err(|e| e.to_string())?;
-    let empty = crate::cgroup::within(deadline, move || Ok(empty(&group)))
-        .map_err(|e| format!("could not read the runner cgroup: {e}"))?;
-    if !empty {
-        let _ = call(object, UNIT, "Kill", &["si", "all", "9"], deadline);
+    let gone = crate::cgroup::within(deadline, move || Ok(crate::cgroup::unlinked(&group)))
+        .map_err(|e| format!("could not check the runner cgroup: {e}"))?;
+    if gone {
+        return Ok(());
     }
-    request_stop(object, deadline)
+    retire_object_with(object, deadline, request_kill, request_stop)
 }
 
 /// Kill and stop one invocation. The caller must still verify retirement through its original pin.
-pub fn retire_invocation(
-    group: &OwnedFd,
-    invocation: &str,
-    deadline: Instant,
-) -> Result<(), String> {
-    retire_invocation_with(group, invocation, deadline, request_kill, fallback_kill)
+pub fn retire_invocation(invocation: &str, deadline: Instant) -> Result<(), String> {
+    let object = object(invocation, deadline)?;
+    retire_object_with(&object, deadline, request_kill, request_stop)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -106,21 +101,19 @@ pub(super) enum KillAttempt {
     Unavailable,
 }
 
-pub(super) fn retire_invocation_with(
-    group: &OwnedFd,
-    invocation: &str,
+pub(super) fn retire_object_with(
+    object: &str,
     deadline: Instant,
     kill: impl FnOnce(&str, Instant) -> KillAttempt,
-    fallback: impl FnOnce(&OwnedFd, &str, Instant) -> io::Result<()>,
+    stop: impl FnOnce(&str, Instant) -> Result<(), String>,
 ) -> Result<(), String> {
-    let object = object(invocation, deadline)?;
     // Keep time in this same budget for Stop even if the kill helper stalls.
     let now = Instant::now();
     let kill_end = now + deadline.saturating_duration_since(now) / 2;
-    if kill(&object, kill_end) == KillAttempt::Unavailable {
-        let _ = fallback(group, invocation, kill_end);
+    if kill(object, kill_end) == KillAttempt::Unavailable {
+        return Err("systemd does not support invocation-addressed Kill".into());
     }
-    request_stop(&object, deadline)
+    stop(object, deadline)
 }
 
 fn request_kill(object: &str, deadline: Instant) -> KillAttempt {
@@ -141,33 +134,57 @@ fn unknown_kill_method(stderr: &[u8]) -> bool {
     })
 }
 
-fn fallback_kill(group: &OwnedFd, invocation: &str, deadline: Instant) -> io::Result<()> {
-    let end = deadline.min(Instant::now() + Duration::from_secs(2));
-    let group = group.try_clone()?;
-    let invocation = invocation.to_owned();
-    cgroup::within(end, move || {
-        cgroup::kill_pinned_invocation(&group, &invocation, end)
-    })
-}
-
-fn request_stop(object: &str, deadline: Instant) -> Result<(), String> {
+pub(super) fn request_stop(object: &str, deadline: Instant) -> Result<(), String> {
     call(object, UNIT, "Stop", &["s", "fail"], deadline).map(|_| ())
-}
-
-fn empty(group: &OwnedFd) -> bool {
-    match crate::cgroup::retirement_file(group, "cgroup.events") {
-        Ok(None) => true,
-        Ok(Some(events)) => events.lines().any(|line| line == "populated 0"),
-        Err(_) => false,
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::unknown_kill_method;
+    use super::*;
 
     #[test]
-    fn an_unknown_activation_or_denied_kill_does_not_enable_the_raw_fallback() {
+    fn an_unavailable_invocation_kill_refuses_collection_and_has_no_fallback() {
+        let invocation = "/org/freedesktop/systemd1/unit/invocation/old";
+        let result = retire_object_with(
+            invocation,
+            Instant::now() + std::time::Duration::from_secs(1),
+            |object, _| {
+                assert_eq!(object, invocation);
+                KillAttempt::Unavailable
+            },
+            |_, _| panic!("a refused Kill cannot request collection"),
+        );
+        assert!(
+            result
+                .expect_err("retirement must remain unproved")
+                .contains("Kill")
+        );
+    }
+
+    #[test]
+    fn an_unavailable_invocation_stop_leaves_retirement_unproved() {
+        let invocation = "/org/freedesktop/systemd1/unit/invocation/old";
+        let result = retire_object_with(
+            invocation,
+            Instant::now() + std::time::Duration::from_secs(1),
+            |object, _| {
+                assert_eq!(object, invocation);
+                KillAttempt::Addressed
+            },
+            |object, _| {
+                assert_eq!(object, invocation);
+                Err("invocation-addressed Stop is unavailable".into())
+            },
+        );
+        assert!(
+            result
+                .expect_err("retirement must remain unproved")
+                .contains("Stop")
+        );
+    }
+
+    #[test]
+    fn only_an_unknown_kill_method_reports_that_kill_is_unavailable() {
         assert!(unknown_kill_method(
             b"Call failed: Unknown method Kill or interface org.freedesktop.systemd1.Unit.\n"
         ));

@@ -11,7 +11,10 @@ pub(super) fn pinned(group: OwnedFd, invocation: &str, deadline: Instant, wait: 
     if gone(&group) {
         return true;
     }
-    if retire_invocation(&group, invocation, deadline).is_err() || !wait {
+    if retire_invocation(invocation, deadline).is_err() {
+        return false;
+    }
+    if !wait {
         return gone(&group);
     }
     loop {

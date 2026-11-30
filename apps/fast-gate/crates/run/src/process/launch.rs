@@ -136,6 +136,11 @@ impl Launcher {
             check(owned::WorkPhase::Preflight, deadline, &mut || Ok(()))?;
         }
         let fault = |e: &std::io::Error| start_error(&full[0], e);
+        if let Some(slice) = lock(&self.slice).as_ref() {
+            slice
+                .prepare(deadline)
+                .map_err(|why| fault(&std::io::Error::other(why)))?;
+        }
         owned::launch(
             || cmd.spawn(),
             deadline,
@@ -164,18 +169,17 @@ impl Launcher {
         Ok(())
     }
 
-    /// Kills the tree of the child `pid`: every process in the slice, or with no slice the
-    /// child's group and every other process of the targets' trees.
-    pub(super) fn kill_tree(&self, pid: u32) {
-        if let Some(slice) = lock(&self.slice).as_ref()
-            && slice.kill()
-        {
+    /// Retires the target invocation, or the owned descendants of an unguarded run.
+    pub(super) fn kill_tree(&self) {
+        if let Some(slice) = lock(&self.slice).as_ref() {
+            if !slice.kill() {
+                self.fault(Diagnostic::error(
+                    &code::INTERRUPTED,
+                    "the target's systemd invocation could not be retired",
+                ));
+            }
             return;
         }
-        let _ = nix::sys::signal::killpg(
-            nix::unistd::Pid::from_raw(pid as i32),
-            nix::sys::signal::Signal::SIGKILL,
-        );
         match super::tree::kill_all() {
             Ok(true) => {}
             Ok(false) => self.fault(Diagnostic::error(

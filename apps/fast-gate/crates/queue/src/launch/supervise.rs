@@ -6,7 +6,7 @@ use super::launcher::{Call, Resources, Tree};
 use super::{GRACE, POLL};
 use crate::machine::{group, group::GroupWitness, members, procs};
 use crate::store::Store;
-use rustix::process::{Pid, Signal};
+use rustix::process::Signal;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -105,7 +105,7 @@ impl Supervisor<'_> {
                     self.trouble("the run could not be verified gone after SIGKILL");
                     return 3;
                 }
-                Some((_, true)) if self.call.tree == Tree::Group => self.signal(Signal::KILL),
+                Some((_, true)) if self.call.tree != Tree::Child => self.signal(Signal::KILL),
                 _ => {}
             }
         }
@@ -205,13 +205,14 @@ impl Supervisor<'_> {
 
     /// Signals the verified tree. Signal failures take precedence over later exit status.
     fn signal(&mut self, sig: Signal) {
-        let me = std::process::id();
         let sent = match &self.call.tree {
-            Tree::Slice(dir) => members::signal(dir, sig, Some(me)).map(drop),
+            Tree::Slice(dir) => members::members(dir)
+                .and_then(|candidates| group::signal_descendants(candidates, sig)),
             Tree::Group => group::signal(self.child.id(), sig),
             Tree::Child => match self.child.try_wait() {
                 Ok(Some(_)) => Ok(()),
-                Ok(None) => signal_child(self.child.id(), sig),
+                Ok(None) => fast_gate_process::client::signal_child(self.child, sig)
+                    .map_err(|e| e.to_string()),
                 Err(e) => Err(e.to_string()),
             },
         };
@@ -275,15 +276,6 @@ impl Supervisor<'_> {
             return 3;
         }
         exit_code(status)
-    }
-}
-
-fn signal_child(pid: u32, sig: Signal) -> Result<(), String> {
-    // The command is this process's child and is not reaped yet.
-    let p = Pid::from_raw(pid as i32).ok_or_else(|| "the command has no process ID".to_owned())?;
-    match rustix::process::kill_process(p, sig) {
-        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-        Err(e) => Err(e.to_string()),
     }
 }
 
