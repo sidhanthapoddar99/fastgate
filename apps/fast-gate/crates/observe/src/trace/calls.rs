@@ -204,8 +204,9 @@ impl Call<'_> {
         {
             return Some(());
         }
-        let kind = if !self.success()
-            || flags.contains("O_DIRECTORY")
+        let kind = if self.success() && flags.contains("O_DIRECTORY") {
+            Kind::DirectoryListing
+        } else if !self.success()
             || flags.contains("O_PATH")
             || flags.contains("O_WRONLY")
             || flags.contains("O_TRUNC")

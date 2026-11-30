@@ -1,7 +1,9 @@
-/* A libc-free x86-64 command with exactly one runtime file input supplied as argv[1]. */
+/* A libc-free x86-64 fixture for one file read, a scrubbed environment and a mount probe. */
         .text
         .globl _start
 _start:
+        cmpq $4, (%rsp)
+        je statx_probe
         cmpq $2, (%rsp)
         je open
         cmpq $3, (%rsp)
@@ -39,7 +41,31 @@ error:
 done:
         movl $60, %eax                  /* exit */
         syscall
+statx_probe:
+        subq $256, %rsp
+        movl $332, %eax                 /* statx */
+        movl $-100, %edi                /* AT_FDCWD */
+        leaq cwd(%rip), %rsi
+        xorl %edx, %edx
+        movl $0x4000, %r10d             /* STATX_MNT_ID_UNIQUE */
+        movq %rsp, %r8
+        syscall
+        testq %rax, %rax
+        jnz error
+        testl $0x4000, (%rsp)
+        jz error
+        movl $1, %eax                   /* write mount ID to stdout */
+        movl $1, %edi
+        leaq 144(%rsp), %rsi
+        movl $8, %edx
+        syscall
+        cmpq $8, %rax
+        jne error
+        xorl %edi, %edi
+        jmp done
         .section .rodata
+cwd:
+        .asciz "."
 test_env:
         .asciz "FAST_GATE_TEST_VALUE=bound"
 test_env_end:

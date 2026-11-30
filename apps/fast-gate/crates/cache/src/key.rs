@@ -178,7 +178,7 @@ impl Snapshot {
 impl Context<'_> {
     fn hash(&self) -> Sha256 {
         let mut sink = Sha256::new();
-        feed(&mut sink, b"format", b"fast-gate-results-v2");
+        feed(&mut sink, b"format", b"fast-gate-results-v3");
         feed(
             &mut sink,
             b"observation-format",

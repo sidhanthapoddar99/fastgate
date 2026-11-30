@@ -68,7 +68,7 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
     );
     pins.publish(&generation, &registration, [second_id])
         .unwrap();
-    let reader = reserve(&queue, &f, &second);
+    let mut reader = reserve(&queue, &f, &second);
     let reader_id = reader.registration();
     pins.start_reader(&generation, reader_id.clone()).unwrap();
     check_hit(
@@ -80,6 +80,26 @@ fn a_real_registered_publication_can_certify_and_reuse_a_command() {
         &recipe(&context, &helper, &argv()),
     );
     check_accounting(&f, &second, wall_ms);
+    let inputs = keyed_inputs
+        .into_iter()
+        .chain([Input {
+            path: ".".into(),
+            kind: InputKind::Metadata,
+        }])
+        .collect();
+    let grant = publication.claim(&pins, &reader_id).unwrap();
+    deny_namespace_metadata(
+        &f,
+        &mut reader,
+        &grant,
+        &second,
+        &inputs,
+        &recipe(
+            &context,
+            &helper,
+            &["input".into(), "statx".into(), "mount-id".into()],
+        ),
+    );
     drop(reader);
     pins.reader_retired(&generation, &reader_id).unwrap();
     pins.begin_retirement(&generation).unwrap();
@@ -280,4 +300,65 @@ fn check_accounting(f: &Fixture, hit: &RunIdentity, wall_ms: u64) {
         i64::try_from(wall_ms).unwrap()
     );
     assert!(rows.next().unwrap().is_none());
+}
+
+fn deny_namespace_metadata(
+    f: &Fixture,
+    lease: &mut Lease,
+    grant: &SourceGrant<'_>,
+    run: &RunIdentity,
+    paths: &BTreeSet<Input>,
+    recipe: &CommandRecipe<'_>,
+) {
+    let mount = grant.mount_request(CAP).unwrap();
+    assert_ne!(
+        probe_mount_id(mount.provider()),
+        probe_mount_id(mount.provider())
+    );
+    let source = LaneSource::from_grant(grant, CAP).unwrap();
+    let keys = f.home.case_keys().unwrap();
+    let now = SystemTime::now() + Duration::from_secs(3);
+    let prepare = || {
+        source
+            .prepare_command(run, recipe, paths, &keys, now)
+            .unwrap()
+    };
+    let why = prepare()
+        .execute(
+            lease,
+            &f.dir.path().join("trace-metadata"),
+            Instant::now() + Duration::from_secs(15),
+        )
+        .unwrap_err();
+    assert!(why.0.contains("metadata from the entered view"), "{why:?}");
+    assert!(matches!(
+        prepare().lookup(&f.cache(), now, true).unwrap(),
+        Lookup::Miss(_)
+    ));
+}
+
+fn probe_mount_id(provider: &Path) -> Vec<u8> {
+    let output = std::process::Command::new("/usr/bin/bwrap")
+        .env_clear()
+        .args(["--unshare-user", "--ro-bind"])
+        .arg(provider)
+        .args([
+            LOGICAL,
+            "--chdir",
+            LOGICAL,
+            "--",
+            "/lane-source/command",
+            "input",
+            "statx",
+            "mount-id",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout.len(), 8);
+    output.stdout
 }

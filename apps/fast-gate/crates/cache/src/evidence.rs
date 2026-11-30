@@ -74,6 +74,11 @@ fn observation(seen: &fast_gate_observe::Input) -> Result<Observation, Unkeyable
     let kind = match seen.kind {
         fast_gate_observe::InputKind::Content => InputKind::Content,
         fast_gate_observe::InputKind::Executable => InputKind::Executable,
+        fast_gate_observe::InputKind::Metadata if presence == Presence::Present => {
+            return Err(Unkeyable(
+                "metadata from the entered view has no verified cache representation".into(),
+            ));
+        }
         fast_gate_observe::InputKind::Metadata => InputKind::Metadata,
         fast_gate_observe::InputKind::DirectoryListing => InputKind::Directory,
         fast_gate_observe::InputKind::WorkingDirectory => InputKind::WorkingDirectory,
