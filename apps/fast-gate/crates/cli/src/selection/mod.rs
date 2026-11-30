@@ -34,8 +34,8 @@ pub fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
 
 /// The rules measured against the files git tracks under the project root. Outside a git work
 /// tree the measure cannot run, which is an error, because a check that could not run never
-/// passes.
-pub fn tree(loaded: &Loaded, compiled: &Compiled) -> Vec<Diagnostic> {
+/// passes. The tracked inventory is also used for project advice.
+pub fn tree(loaded: &Loaded, compiled: &Compiled) -> (Vec<Diagnostic>, Vec<String>) {
     let tracked = fast_gate_git::Repo::open(&loaded.root).and_then(|r| r.tracked());
     match tracked {
         Ok(files) => {
@@ -49,11 +49,14 @@ pub fn tree(loaded: &Loaded, compiled: &Compiled) -> Vec<Diagnostic> {
                     .at(Location::file(loaded.root.join(LOCAL_FILE))),
                 );
             }
-            diagnostics
+            (diagnostics, files)
         }
-        Err(d) => vec![(*d).note(
-            "the tree checks need the files git tracks: a rule that matches none, a rule that \
+        Err(d) => (
+            vec![(*d).note(
+                "the tree checks need the files git tracks: a rule that matches none, a rule that \
              never wins, a file no rule matches",
-        )],
+            )],
+            Vec::new(),
+        ),
     }
 }

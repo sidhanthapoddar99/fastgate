@@ -14,6 +14,13 @@
             "check"
           ]
         },
+        "hints": {
+          "description": "Non-blocking suggestions based on the project's tracked files.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "summary": {
           "description": "What the config holds, or null when it did not load.",
           "oneOf": [
