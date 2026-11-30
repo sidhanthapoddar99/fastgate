@@ -36,9 +36,19 @@ impl Slice {
         owner: &SliceOwnership,
         pin: &OwnedFd,
     ) -> Result<SliceMemory, String> {
+        self.final_memory_with_check(owner, pin, super::memory_events::require_hierarchical)
+    }
+
+    fn final_memory_with_check(
+        &self,
+        owner: &SliceOwnership,
+        pin: &OwnedFd,
+        verify_mount: impl FnOnce(&OwnedFd, &Path) -> Result<(), String>,
+    ) -> Result<SliceMemory, String> {
         let cpu_usec = machine::usage_from_pin(pin).and_then(|usage| usage.cpu_usec);
         let events = self.read_events(pin, "memory.events")?;
         let local = self.read_events(pin, "memory.events.local")?;
+        verify_mount(pin, &self.dir)?;
         let kills = memory_kills(&events)?;
         let local_oom = event_count(&local, "memory.events.local", "oom")?;
         let local_max = event_count(&local, "memory.events.local", "max")?;
@@ -439,6 +449,28 @@ fn not_this_scope(unit: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_only_remount_invalidates_terminal_counters() {
+        const AT_START: &[u8] = b"12 1 0:32 / /cg rw - cgroup2 cgroup2 rw\n";
+        const AT_END: &[u8] = b"12 1 0:32 / /cg rw - cgroup2 cgroup2 rw,memory_localevents\n";
+        super::super::memory_events::check_mount(12, AT_START).expect("guarded start");
+
+        let dir = tempfile::tempdir().expect("fixture cgroup");
+        for file in ["memory.events", "memory.events.local"] {
+            std::fs::write(dir.path().join(file), "max 0\noom 0\noom_kill 0\n")
+                .expect("quiet slice after the remount");
+        }
+        let pin = OwnedFd::from(std::fs::File::open(dir.path()).expect("pin the slice"));
+        let run = crate::model::RunId::new("remount").expect("run");
+        let slice = Slice::for_run(&run).at_fixture_dir(dir.path().to_path_buf());
+        let error = slice
+            .final_memory_with_check(&SliceOwnership::Unverified, &pin, |_, _| {
+                super::super::memory_events::check_mount(12, AT_END).map_err(|e| e.to_string())
+            })
+            .expect_err("zero counters cannot certify a local-only mount");
+        assert!(error.contains("memory_localevents"), "{error}");
+    }
 
     #[test]
     fn hierarchical_kernel_kills_and_group_kills_are_both_evidence() {

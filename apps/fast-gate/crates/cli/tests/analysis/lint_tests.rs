@@ -76,6 +76,11 @@ fn a_sarif_log_marks_a_run_that_could_not_finish() {
         log["runs"][0]["invocations"][0]["executionSuccessful"], false,
         "{log:#}"
     );
+    assert_eq!(
+        log["runs"][0]["tool"]["driver"]["version"],
+        env!("CARGO_PKG_VERSION"),
+        "the driver names the program's version, not a library crate's: {log:#}"
+    );
 }
 
 #[test]

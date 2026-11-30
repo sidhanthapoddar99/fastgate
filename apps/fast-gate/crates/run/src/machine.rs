@@ -42,6 +42,10 @@ pub trait Share {
     fn width(&self) -> u32;
     /// The queue that granted the share, or `none`.
     fn queue(&self) -> &str;
+    /// Runtime bindings supplied by the verified lease.
+    fn lease_env(&self) -> &[(String, String)] {
+        &[]
+    }
     /// The memory check to make before each producer or prepare command is started.
     fn work_check(&self) -> Option<WorkCheck> {
         None

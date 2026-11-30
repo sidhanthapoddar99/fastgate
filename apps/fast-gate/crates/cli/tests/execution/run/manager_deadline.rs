@@ -1,5 +1,5 @@
 use crate::common::interrupt::{RefusedStop, active_store, interrupt_when_ready};
-use crate::common::{Sample, code, guard_off, stdout};
+use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout};
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
@@ -247,7 +247,7 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
         "--threads",
         &width,
         "--memory",
-        "8MiB",
+        EXEC_FIXTURE_MEMORY,
         "--run",
     ];
     let refused = s.run_env(
@@ -257,7 +257,8 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
     assert_eq!(code(&refused), 3, "{}", stdout(&refused));
     assert!(
         s.dir.path().join("ran").exists(),
-        "the workload exited normally"
+        "the workload exited normally\n{}",
+        stdout(&refused)
     );
     assert!(
         stdout(&refused).contains("retirement was not proved"),
@@ -265,7 +266,12 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
         stdout(&refused)
     );
     let id = RunId::new("refused").expect("run ID");
-    assert_eq!(fx.assert_retirement_pending(&id).to_string(), width);
+    assert_eq!(
+        fx.assert_retirement_pending(&id).to_string(),
+        width,
+        "{}",
+        stdout(&refused)
+    );
 
     let next = [args.as_slice(), &["next", "--", "touch", "next-ran"]].concat();
     let blocked = s.run_env(&next, &fx.env());
@@ -275,7 +281,11 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
         "{}",
         stdout(&blocked)
     );
-    assert!(!s.dir.path().join("next-ran").exists());
+    assert!(
+        !s.dir.path().join("next-ran").exists(),
+        "{}",
+        stdout(&blocked)
+    );
     let store = fx.store();
     let deadline = Instant::now() + Duration::from_secs(5);
     while store.tree(&id).expect("tree after a real Stop") != TreeState::Exited {

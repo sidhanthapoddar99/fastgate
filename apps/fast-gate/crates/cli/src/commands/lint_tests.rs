@@ -104,12 +104,14 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         || std::thread::available_parallelism().map_or(1, usize::from),
         |n| usize::from(*n),
     );
-    let results = [run::check(&run::Ctx {
+    let mut result = run::check(&run::Ctx {
         root: &loaded.root,
         files: &files,
         settings: &Settings::default(),
         threads,
-    })];
+    });
+    result.version = Some(env!("CARGO_PKG_VERSION").to_owned());
+    let results = [result];
     let (sarif_path, warnings) = if m.get_flag("sarif") {
         let home = Home::open(&fast_gate_home::locate()?)?;
         let project = match &loaded.config.project_id {

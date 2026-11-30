@@ -48,7 +48,7 @@ These bind every agent on every change.
 | Optional pieces added | none |
 | Package stage | published program: prebuilt binaries on GitHub Releases, pinned through mise; `publish = false` for crates.io |
 | CI and releases | none yet; the `project-release` skill adds them |
-| Versioned parts | `fast-gate`, the version in `apps/fast-gate/Cargo.toml` `[workspace.package]` (`VERSION_PARTS` in `scripts/release/versions.sh`) |
+| Versioned parts | `fast-gate`, the version in `apps/fast-gate/Cargo.toml` `[workspace.package]` (`VERSION_PARTS` in `scripts/release/versions.sh`). Only the `cli` crate takes it; the 14 library crates keep version `0.0.0`, so a landing's raise recompiles one crate and the other programs keep their builds and cached results. Code that reports the product's version reads it in the `cli` crate |
 | Licence | MIT OR Apache-2.0: `LICENSE-MIT` and `LICENSE-APACHE` at the root, `license` in the workspace |
 | Docs home | `docs/` in this repo, an agent-ks tracker, not committed yet |
 | Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
@@ -102,7 +102,7 @@ None: the product has no frontend.
 - `scripts/gate/build.sh` and `scripts/gate/e2e.sh` stay, because the ladder's rung names are fixed, but their workers went with the Docker stack, so each stops by name. Adapt one before its rung joins the ladder.
 - `ctl dev` stays with no app in `scripts/dev/_apps.sh`, because the program has no server to run with reload.
 - `LICENSE-MIT` and `LICENSE-APACHE` reach only the `check` rung, an owner rule in `scripts/gate/_changed.sh`.
-- `tools/parity/` is the Studio parity harness, a Cargo package outside the workspace, because its tests read a Studio checkout that CI does not have. It is the `parity` row of `scripts/gate/_targets.sh`. The oracle uses Bash and Perl to relay native byte streams. The row is marked `worker`, so its test rung runs `scripts/test/parity.sh`, the worker `ctl parity` runs. `FASTGATE_PARITY_STUDIO` in `.env` names the checkout; with none, the worker says "skipped: no Studio checkout" and exits 3. `scripts/release/versions.sh` refreshes the harness's separate `Cargo.lock` with every raised version.
+- `tools/parity/` is the Studio parity harness, a Cargo package outside the workspace, because its tests read a Studio checkout that CI does not have. It is the `parity` row of `scripts/gate/_targets.sh`. The oracle uses Bash and Perl to relay native byte streams. The row is marked `worker`, so its test rung runs `scripts/test/parity.sh`, the worker `ctl parity` runs. `FASTGATE_PARITY_STUDIO` in `.env` names the checkout; with none, the worker says "skipped: no Studio checkout" and exits 3. `scripts/release/versions.sh` refreshes the harness's separate `Cargo.lock` with every raised version. The harness uses only library crates, whose fixed version leaves that lock unchanged; the refresh stays for a crate that takes the workspace version again.
 - Exit 3 means "could not run" in the copied gate scripts, so a skipped check is never read as a pass. `scripts/test/test.sh` runs a `worker` row through its own worker and exits 3 when one could not run. `scripts/gate/all.sh` runs the rest of the ladder after a rung exits 3, keeps no receipt, and ends with exit 3. `scripts/release/merge.sh` lands nothing on exit 3 and says why.
 - `/docs/` is in `.gitignore`, because the tracker is not committed yet and its files would otherwise widen every changed-only gate run.
 

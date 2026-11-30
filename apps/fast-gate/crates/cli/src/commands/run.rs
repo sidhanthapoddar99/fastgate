@@ -274,7 +274,14 @@ fn execute(ctx: &Ctx, m: &ArgMatches, audit: bool) -> Result<Outcome, Failure> {
                         entered_staging = Some(staging.enter(&lease)?);
                     }
                 }
-                let checkout = machine::verify_scope(&queue, &lease, &loaded, &project)?;
+                let checkout = machine::verify_scope(
+                    &queue,
+                    &lease,
+                    &loaded,
+                    &project,
+                    &picked.targets,
+                    target_job.is_some(),
+                )?;
                 if ctx.run_worker.is_some() {
                     run_id = lease.run().to_string();
                 }

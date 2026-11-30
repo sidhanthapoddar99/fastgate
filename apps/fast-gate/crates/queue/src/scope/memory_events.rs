@@ -28,7 +28,7 @@ pub(super) fn require_hierarchical(slice: &OwnedFd, dir: &Path) -> Result<(), St
     })
 }
 
-fn check_mount(mount: u64, table: impl BufRead) -> io::Result<()> {
+pub(super) fn check_mount(mount: u64, table: impl BufRead) -> io::Result<()> {
     let entry = crate::mountinfo::entry(mount, table)?
         .ok_or_else(|| io::Error::other("the slice's mount ID is missing from mountinfo"))?;
     let options = super_options(&entry)

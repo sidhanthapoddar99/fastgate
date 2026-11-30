@@ -149,8 +149,92 @@ fn a_target_reports_the_source_and_value_of_its_write_charge() {
 }
 
 #[test]
-fn one_queue_lease_covers_build_and_test() {
+fn a_command_receives_its_exact_cpu_grant_alone_and_beside_a_default_leaf() {
     let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[target.wide]
+runner = "command"
+threads = 3
+command = ["sh", "width-proof", "wide"]
+
+[target.default]
+runner = "command"
+command = ["sh", "width-proof", "default"]
+"#,
+    )
+    .expect("config");
+    std::fs::write(
+        s.dir.path().join("width-proof"),
+        r#"printf '%s' "$FASTGATE_LEASE_THREADS" > "$1""#,
+    )
+    .expect("command witness");
+    for targets in [&["run", "wide"][..], &["run", "wide", "default"][..]] {
+        let (doc, out) = s.json(targets);
+        assert_eq!(code(&out), 0, "{doc}");
+        assert_eq!(
+            std::fs::read_to_string(s.dir.path().join("wide")).unwrap(),
+            "3"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(s.dir.path().join("default")).unwrap(),
+        "1"
+    );
+}
+
+#[test]
+fn a_command_wider_than_its_project_cap_does_not_start() {
+    let s = Sample::new();
+    std::fs::write(
+        s.dir.path().join("fast-gate.toml"),
+        r#"
+[share]
+cpu = "2"
+
+[target.wide]
+runner = "command"
+threads = 3
+command = ["touch", "started"]
+"#,
+    )
+    .expect("config");
+    let (doc, out) = s.json(&["run", "wide"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(!s.dir.path().join("started").exists());
+}
+
+fn command_width_sample() -> Sample {
+    let s = crate::queue::sample();
+    let reserve = crate::queue::GLOBAL.replace("99%", "0%");
+    std::fs::write(s.home.path().join("fastgate/config.toml"), reserve).expect("no edit lane");
+    s
+}
+
+#[test]
+fn a_lone_unset_command_can_use_its_full_project_cap() {
+    let s = command_width_sample();
+    let config = r#"
+[share]
+cpu = "2"
+
+[target.t]
+runner = "command"
+command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > width"]
+"#;
+    std::fs::write(s.dir.path().join("fast-gate.toml"), config).unwrap();
+    let (doc, out) = s.json(&["run", "t"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(
+        std::fs::read_to_string(s.dir.path().join("width")).unwrap(),
+        "2\n"
+    );
+}
+
+#[test]
+fn one_queue_lease_covers_build_and_test() {
+    let s = command_width_sample();
     let config = r#"
 [share]
 cpu = "2"
@@ -161,6 +245,11 @@ command = ["sh", "-ec", 'printf "build-lease:%s\nbuild-lease:%s\n" "$FASTGATE_LE
 [target.t]
 runner = "command"
 command = ["sh", "lease-proof", "test-lease"]
+needs = ["build"]
+
+[target.peer]
+runner = "command"
+command = ["sh", "lease-proof", "peer-lease"]
 needs = ["build"]
 "#;
     std::fs::write(s.dir.path().join("fast-gate.toml"), config).expect("config");
@@ -185,6 +274,8 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
     let build_log = receipt["steps"][0]["log"].as_str().expect("build log");
     let build_log = std::fs::read_to_string(build_log).expect("build log contents");
     let tested = std::fs::read_to_string(s.dir.path().join("test-lease")).expect("test");
+    let peer = std::fs::read_to_string(s.dir.path().join("peer-lease")).expect("peer");
+    assert_eq!(tested, peer);
     let fields: Vec<_> = build_log
         .lines()
         .filter_map(|line| line.strip_prefix("build-lease:"))
@@ -193,7 +284,7 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
     assert_eq!(tested.len(), 3, "{tested:?}");
     assert_eq!(fields, tested[..2], "{build_log}");
     assert_eq!(fields[0], receipt["run_id"]);
-    assert!(matches!(fields[1], "1" | "2"), "{build_log}");
+    assert_eq!(fields[1], "2", "{build_log}");
     let store = crate::common::interrupt::active_store(&root);
     let path = store
         .root()
@@ -204,6 +295,81 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
         store.lease_liveness(&path),
         fast_gate_queue::store::Liveness::Dead | fast_gate_queue::store::Liveness::Gone
     ));
+}
+
+#[test]
+fn serial_commands_see_their_own_width_when_they_share_a_wider_lease() {
+    let s = command_width_sample();
+    let config = r#"
+[step.build]
+command = ["sh", "-ec", 'printf "build-width:%s\n" "$FASTGATE_LEASE_THREADS"']
+
+[target.small]
+runner = "command"
+threads = 1
+command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > small-width"]
+needs = ["build"]
+
+[target.wide]
+runner = "command"
+threads = 3
+command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > wide-width"]
+needs = ["build"]
+"#;
+    std::fs::write(s.dir.path().join("fast-gate.toml"), config).unwrap();
+    let (doc, out) = s.json(&["run"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let build_log = doc["steps"][0]["log"].as_str().expect("build log");
+    let build_log = std::fs::read_to_string(build_log).expect("build log contents");
+    assert!(
+        build_log.lines().any(|line| line == "build-width:3"),
+        "{build_log}"
+    );
+    for (file, expected) in [("small-width", "1\n"), ("wide-width", "3\n")] {
+        assert_eq!(
+            std::fs::read_to_string(s.dir.path().join(file)).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn a_nested_command_checks_its_width_and_uses_the_verified_enclosing_environment() {
+    let s = command_width_sample();
+    let config = r#"
+[target.t]
+runner = "command"
+threads = 2
+command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS > width"]
+"#;
+    std::fs::write(s.dir.path().join("fast-gate.toml"), config).unwrap();
+    let inner = |held: &str| {
+        let out = s.run(&[
+            "queue", "exec", "--threads", held, "--memory", "256MiB", "--",
+            "sh", "-c",
+            "FASTGATE_LEASE_THREADS=91 CARGO_BUILD_JOBS=92 RUST_TEST_THREADS=93 exec \"$1\" run t --json > \"inner-$2.json\"",
+            "sh", env!("CARGO_BIN_EXE_fast-gate"), held,
+        ]);
+        let receipt =
+            std::fs::read(s.dir.path().join(format!("inner-{held}.json"))).expect("nested report");
+        (serde_json::from_slice::<Value>(&receipt).unwrap(), out)
+    };
+    let (refused, _) = inner("1");
+    assert_eq!(refused["exit_code"], 3, "{refused}");
+    assert!(
+        refused
+            .to_string()
+            .contains("needs 2 threads, the enclosing lease holds 1"),
+        "{refused}"
+    );
+    assert!(!s.dir.path().join("width").exists());
+    let (passed, out) = inner("3");
+    assert_eq!(code(&out), 0, "{passed}");
+    assert_eq!(passed["exit_code"], 0, "{passed}");
+    assert_eq!(
+        std::fs::read_to_string(s.dir.path().join("width")).unwrap(),
+        "2 3 3\n"
+    );
 }
 
 #[test]

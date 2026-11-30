@@ -17,6 +17,9 @@ const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
 pub const LIGHT_JOBS: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "512");
 
+/// Headroom for the launcher and a small payload in tests of unrelated behavior.
+pub const EXEC_FIXTURE_MEMORY: &str = "32MiB";
+
 pub struct Sample {
     pub dir: tempfile::TempDir,
     pub home: tempfile::TempDir,
@@ -247,6 +250,15 @@ pub fn git_command(dir: &Path, args: &[&str]) -> Command {
 
 pub fn stdout(out: &Output) -> String {
     String::from_utf8(out.stdout.clone()).expect("utf-8 stdout")
+}
+
+#[track_caller]
+pub fn assert_json_exit(out: &Output, expected: i32) -> Value {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(expected), "{stdout}\n{stderr}");
+    serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|error| panic!("expected one JSON document ({error})\n{stdout}\n{stderr}"))
 }
 
 pub fn stderr(out: &Output) -> String {
