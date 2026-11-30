@@ -12,7 +12,8 @@ pub mod writes;
 
 pub use ambient::DeclaredFacts;
 pub use entry::dispatch;
-pub use mount_policy::MountPolicy;
+use mount_policy::ExecutableMount;
+pub use mount_policy::{MountPolicy, OrdinaryExecutable};
 
 use crate::{deadline::MonotonicDeadline, process::capture::OutputPipes};
 use control::Control;
@@ -95,14 +96,13 @@ impl Pending {
         trace: &[String],
         cutoff: MonotonicDeadline,
         bytes: usize,
-        checkout: BorrowedFd<'_>,
-        mount: MountPolicy,
+        executable: &OrdinaryExecutable,
     ) -> io::Result<(Self, OutputPipes)> {
         let (capture, [stdout, stderr]) = OutputPipes::open(bytes)?;
-        let checkout = rustix::io::fcntl_dupfd_cloexec(checkout, 0)?;
-        let pipes = PayloadPipes::new(stdout, stderr, checkout)?;
+        let root = rustix::io::fcntl_dupfd_cloexec(executable.namespace(), 0)?;
+        let pipes = PayloadPipes::new(stdout, stderr, root)?;
         Ok((
-            Self::prepare(command, trace, cutoff, Some((pipes, mount)))?,
+            Self::prepare(command, trace, cutoff, Some((pipes, executable.mount)))?,
             capture,
         ))
     }
@@ -111,7 +111,7 @@ impl Pending {
         command: &Command<'_>,
         trace: &[String],
         cutoff: MonotonicDeadline,
-        payload: Option<(PayloadPipes, MountPolicy)>,
+        payload: Option<(PayloadPipes, ExecutableMount)>,
     ) -> io::Result<Self> {
         cutoff.time_left()?;
         if let Some(machine) = command.machine {

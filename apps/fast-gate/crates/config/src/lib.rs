@@ -28,7 +28,7 @@ pub use keys::options::{CONFIG_DIR, CONFIG_ENV, FlagValue, OPTIONS, OptionDef};
 pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
-    EXTRA_FILE, Find, LOCAL_FILE, Layer, LayerKind, LoadOptions, Loaded, LoadedGlobal,
+    ConfigFile, EXTRA_FILE, Find, LOCAL_FILE, Layer, LayerKind, LoadOptions, Loaded, LoadedGlobal,
     MachineFolder, PROJECT_FILE, find, load, load_global,
 };
 pub use tree::source::Source;

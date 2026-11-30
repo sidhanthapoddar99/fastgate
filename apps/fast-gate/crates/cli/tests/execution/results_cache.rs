@@ -167,6 +167,9 @@ fn a_real_run_reuses_no_pass_after_the_checkout_becomes_noexec() {
     assert_eq!(status, 0, "{hit}");
     assert_eq!(hit["cache"][0]["decision"], "hit", "{hit}");
 
+    let program = root.join("command");
+    let pinned = fast_gate_process::sandbox::launch::OrdinaryExecutable::pin(&program).unwrap();
+    pinned.recheck(&program).unwrap();
     let files = ["command", "input", "fast-gate.toml"].map(|name| {
         let path = root.join(name);
         let mode = path.metadata().unwrap().permissions().mode() & 0o777;
@@ -185,7 +188,9 @@ fn a_real_run_reuses_no_pass_after_the_checkout_becomes_noexec() {
             .unwrap()
             .can_execute()
     );
-    let error = std::process::Command::new(root.join("command"))
+    assert!(pinned.policy().can_execute());
+    assert!(pinned.recheck(&program).is_err());
+    let error = std::process::Command::new(&program)
         .arg("input")
         .current_dir(root)
         .output()
@@ -366,19 +371,24 @@ fn a_real_run_reuses_no_source_with_an_outside_hardlink() {
 #[test]
 #[ignore = "requires the real FUSE provider, native tracer and user systemd manager"]
 fn a_real_run_reuses_no_pass_after_an_input_changes_in_the_second_credit_sample() {
-    for (edit, expected) in [
-        ("printf '!' > input", 1),
-        ("printf '!' > input; printf A > input", 0),
-        ("chmod 644 command", 3),
+    for (initial_local, edit, expected) in [
+        (true, "printf '!' > input", 1),
+        (true, "printf '!' > input; printf A > input", 0),
+        (true, "chmod 644 command", 3),
         (
-            "printf '[target.t.audit]\\nstrict = false\\n' > fast-gate.local.toml",
+            true,
+            "printf '[target.t.audit]\nstrict = false\n' > fast-gate.local.toml",
             0,
         ),
+        (true, "rm fast-gate.local.toml", 0),
+        (false, "touch fast-gate.local.toml", 0),
     ] {
         let fixture = LiveCommand::new(", \"affinity\"", "15s");
         let root = fixture.work.path();
         std::fs::write(root.join(".git/info/exclude"), b"/fast-gate.local.toml\n").unwrap();
-        std::fs::write(root.join("fast-gate.local.toml"), b"").unwrap();
+        if initial_local {
+            std::fs::write(root.join("fast-gate.local.toml"), b"").unwrap();
+        }
         fixture.wait_for_source();
         let (status, doc) = fixture.run();
         assert_eq!(

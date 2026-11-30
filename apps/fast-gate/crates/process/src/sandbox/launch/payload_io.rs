@@ -37,16 +37,20 @@ pub(super) struct PayloadPipes {
     pub stdout: Option<OwnedFd>,
     stdin: OwnedFd,
     stderr: OwnedFd,
-    checkout: OwnedFd,
+    ordinary_root: OwnedFd,
 }
 
 impl PayloadPipes {
-    pub(super) fn new(stdout: OwnedFd, stderr: OwnedFd, checkout: OwnedFd) -> io::Result<Self> {
+    pub(super) fn new(
+        stdout: OwnedFd,
+        stderr: OwnedFd,
+        ordinary_root: OwnedFd,
+    ) -> io::Result<Self> {
         Ok(Self {
             stdout: Some(stdout),
             stdin: eof_pipe()?,
             stderr,
-            checkout,
+            ordinary_root,
         })
     }
 
@@ -71,7 +75,7 @@ impl PayloadPipes {
         let fds = [
             self.stdin.as_fd(),
             self.stderr.as_fd(),
-            self.checkout.as_fd(),
+            self.ordinary_root.as_fd(),
         ];
         let mut storage = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(3))];
         let mut message = SendAncillaryBuffer::new(&mut storage);
@@ -110,7 +114,7 @@ impl PipeProof {
 
     pub(super) fn receive(self, control: &Control<'_>) -> io::Result<(OwnedFd, OwnedFd)> {
         self.distinct()?;
-        let [stdin, stderr, checkout] = receive(control)?;
+        let [stdin, stderr, ordinary_root] = receive(control)?;
         if self.stdin != PipeIdentity::read(&stdin, OFlags::RDONLY)?
             || self.stderr != PipeIdentity::read(&stderr, OFlags::WRONLY)?
             || self.stdout != PipeIdentity::read(std::io::stdout(), OFlags::WRONLY)?
@@ -118,7 +122,7 @@ impl PipeProof {
             return Err(invalid("the received payload pipes changed"));
         }
         nix::unistd::dup2_stderr(&stderr)?;
-        Ok((stdin, checkout))
+        Ok((stdin, ordinary_root))
     }
 
     pub(super) fn verify(self) -> io::Result<()> {
@@ -163,8 +167,9 @@ fn receive(control: &Control<'_>) -> io::Result<[OwnedFd; 3]> {
             "the protected helper did not receive the exact pipe packet",
         ));
     }
-    fds.try_into()
-        .map_err(|_| invalid("the protected helper expected two pipes and the pinned checkout"))
+    fds.try_into().map_err(|_| {
+        invalid("the protected helper expected two pipes and the pinned ordinary filesystem root")
+    })
 }
 
 /// Read end of a distinct pipe whose only writer has already closed.

@@ -1,7 +1,7 @@
 //! Snapshot the working bytes allowed in a result-cache source publication.
 
 use fast_gate_cache::{Input, InputKind, Unkeyable};
-use fast_gate_process::sandbox::launch::MountPolicy;
+use fast_gate_process::sandbox::launch::{MountPolicy, OrdinaryExecutable};
 use fast_gate_queue::lanes::capture::{self, FileRevision};
 use fast_gate_queue::lanes::{RootIdentity, Snapshot, Source};
 use rustix::{
@@ -88,12 +88,30 @@ impl Files {
         &self.root
     }
 
-    pub(super) fn checkout(&self) -> BorrowedFd<'_> {
-        self.dir.as_fd()
-    }
-
-    pub(super) fn mount(&self) -> MountPolicy {
-        self.mount
+    pub(super) fn executable(&self, path: &Path) -> Result<OrdinaryExecutable, Unkeyable> {
+        let file = self
+            .files
+            .iter()
+            .find(|file| file.path == path)
+            .ok_or_else(invalid_source)?;
+        file.revision
+            .recheck(&self.dir, path)
+            .map_err(|_| invalid_source())?;
+        let executable =
+            OrdinaryExecutable::pin(&self.root.join(path)).map_err(|_| invalid_source())?;
+        let actual = unix::fstat(&executable).map_err(|_| invalid_source())?;
+        let mount_id = |fd| {
+            RootIdentity::read(fd)
+                .map(|identity| identity.mount)
+                .map_err(|_| invalid_source())
+        };
+        if digest_revision(&actual) != digest_revision(&file.stat)
+            || self.mount != executable.policy()
+            || mount_id(self.dir.as_fd())? != mount_id(executable.as_fd())?
+        {
+            return Err(invalid_source());
+        }
+        Ok(executable)
     }
 
     pub(super) fn recheck(&self, until: Instant) -> Result<(), Unkeyable> {
@@ -314,6 +332,12 @@ impl Files {
     fn open_name(&self, path: &Path) -> rustix::io::Result<OwnedFd> {
         open_name(&self.dir, path)
     }
+}
+
+pub(super) fn digest_revision(stat: &Stat) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash_revision(&mut hash, stat);
+    hash.finalize().into()
 }
 
 pub(super) fn hash_revision(hash: &mut Sha256, stat: &Stat) {

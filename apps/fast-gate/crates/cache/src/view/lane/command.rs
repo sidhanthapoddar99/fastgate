@@ -16,14 +16,15 @@ use fast_gate_observe::{Recorder, RunIdentity, Trace};
 use fast_gate_process::{
     deadline::MonotonicDeadline,
     process::capture::OutputPipes,
-    sandbox::launch::{Command, DeclaredFacts, MOUNTED_HELPER, MountPolicy, Pending},
+    sandbox::launch::{
+        Command, DeclaredFacts, MOUNTED_HELPER, MountPolicy, OrdinaryExecutable, Pending,
+    },
 };
 use fast_gate_queue::{Ended, Launch, Lease};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     ffi::OsString,
-    os::fd::BorrowedFd,
     path::{Component, Path, PathBuf},
     process::Stdio,
     time::{Instant, SystemTime},
@@ -321,7 +322,7 @@ impl PreparedCommand<'_> {
     fn begin_with_output(
         &self,
         deadline: Instant,
-        output: Option<(usize, MountPolicy, BorrowedFd<'_>)>,
+        output: Option<(usize, &OrdinaryExecutable)>,
     ) -> Result<CommandRecording<'_, '_>, Unkeyable> {
         let deadline = deadline.min(self.source.deadline);
         let cutoff = MonotonicDeadline::from_instant(deadline)
@@ -371,14 +372,14 @@ impl PreparedCommand<'_> {
         &self,
         deadline: Instant,
         output_limit: usize,
-        checkout: BorrowedFd<'_>,
+        executable: &OrdinaryExecutable,
     ) -> Result<CommandRecording<'_, '_>, Unkeyable> {
-        let mount = self
-            .recipe
-            .mount_policy
-            .ok_or_else(|| Unkeyable("the checkout mount restrictions are unavailable".into()))?;
-        let mut recording =
-            self.begin_with_output(deadline, Some((output_limit, mount, checkout)))?;
+        if self.recipe.mount_policy != Some(executable.policy()) {
+            return Err(Unkeyable(
+                "the ordinary executable mount restrictions changed".into(),
+            ));
+        }
+        let mut recording = self.begin_with_output(deadline, Some((output_limit, executable)))?;
         recording.refusal = Some(
             self.cache
                 .reserve_attempt(self.family(), recording.proof.until)?,
@@ -444,7 +445,7 @@ impl PreparedCommand<'_> {
         trace: &fast_gate_observe::Trace,
         deadline: Instant,
         cutoff: MonotonicDeadline,
-        output: Option<(usize, MountPolicy, BorrowedFd<'_>)>,
+        output: Option<(usize, &OrdinaryExecutable)>,
     ) -> Result<(Pending, Option<OutputPipes>), Unkeyable> {
         let mount = self
             .source
@@ -465,8 +466,8 @@ impl PreparedCommand<'_> {
             trace_output: Some(writer),
         };
         match output {
-            Some((bytes, mount, checkout)) => {
-                Pending::with_output(&command, &tracer, cutoff, bytes, checkout, mount)
+            Some((bytes, executable)) => {
+                Pending::with_output(&command, &tracer, cutoff, bytes, executable)
                     .map(|(pending, capture)| (pending, Some(capture)))
             }
             None => Pending::new(&command, &tracer, cutoff).map(|pending| (pending, None)),

@@ -93,20 +93,38 @@ fn the_helper_refuses_an_unexpected_extra_descriptor() {
 }
 
 #[test]
-fn exec_refuses_a_live_noexec_mount_even_with_a_saved_executable_policy() {
-    let entered = File::open("/usr").unwrap();
-    let policy = crate::sandbox::launch::MountPolicy::read(&entered).unwrap();
-    assert!(policy.can_execute());
-    policy.verify_projection(&entered).unwrap();
-    let noexec = File::open("/proc").unwrap();
+fn exec_checks_the_mount_serving_the_named_file() {
+    use super::super::{MountPolicy, OrdinaryExecutable};
+    use std::path::Path;
+
+    let expected = OrdinaryExecutable::pin(Path::new("/usr/bin/true")).unwrap();
     assert!(
-        !crate::sandbox::launch::MountPolicy::read(&noexec)
+        MountPolicy::read(expected.namespace())
+            .unwrap()
+            .can_execute()
+    );
+    assert!(
+        !MountPolicy::read(File::open("/proc/version").unwrap())
             .unwrap()
             .can_execute()
     );
 
+    let checkout = rustix::io::fcntl_dupfd_cloexec(expected.namespace(), 0).unwrap();
+    let entered = File::open("/usr/bin").unwrap();
     let mut command = Command::new("no-payload-should-exec");
     let cutoff = MonotonicDeadline::after(Duration::from_secs(5)).unwrap();
-    let error = exec_with_mount(&mut command, cutoff, policy, noexec.into(), entered).unwrap_err();
-    assert!(error.to_string().contains("checkout mount policy changed"));
+    let error = exec_with_mount(
+        &mut command,
+        cutoff,
+        expected.mount,
+        checkout,
+        entered,
+        (Path::new("/proc/version"), Path::new("true")),
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("mount serving the ordinary executable changed")
+    );
 }

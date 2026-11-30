@@ -33,7 +33,7 @@ pub(super) struct Setup {
     pub declare_machine: bool,
     pub trace: Option<TraceSink>,
     pub pipes: Option<PipeProof>,
-    pub mount: Option<super::MountPolicy>,
+    pub mount: Option<super::ExecutableMount>,
     pub inherited: Option<super::Inherited>,
 }
 
@@ -168,14 +168,21 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
     let mut command = Command::new(if checkout.is_some() {
         std::path::Path::new(".").join(scope)
     } else {
-        program
+        program.clone()
     });
     command.args(argv).env_clear().envs(environment);
     drop((controller, shm, null));
     if let Some(checkout) = checkout {
         let policy = setup.mount.ok_or(io::ErrorKind::InvalidInput)?;
         clean_descriptors_except(descriptors, &[checkout.as_raw_fd(), root.as_raw_fd()])?;
-        return exec_with_mount(&mut command, setup.cutoff, policy, checkout, root);
+        return exec_with_mount(
+            &mut command,
+            setup.cutoff,
+            policy,
+            checkout,
+            root,
+            (&program, scope),
+        );
     }
     drop(root);
     clean_descriptors(descriptors)?;
@@ -194,11 +201,12 @@ fn receive_permission(control: &mut Control<'_>) -> io::Result<environment::Vari
 fn exec_with_mount(
     command: &mut Command,
     cutoff: MonotonicDeadline,
-    policy: super::MountPolicy,
+    policy: super::ExecutableMount,
     checkout: rustix::fd::OwnedFd,
     root: File,
+    program: (&std::path::Path, &std::path::Path),
 ) -> io::Result<()> {
-    policy.verify_live_projection(&checkout, &root)?;
+    policy.verify_projection(&checkout, program.0, &root, program.1)?;
     drop((checkout, root));
     exec_before(command, cutoff)
 }

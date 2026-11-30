@@ -1,60 +1,100 @@
-use super::{Unkeyable, source::hash_revision};
+use super::{Unkeyable, source::digest_revision as revision};
 use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, ResolveFlags};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, fs::File, io::Read, path::PathBuf, time::Instant};
+use std::{collections::BTreeMap, fs::File, io::Read, path::PathBuf, time::Instant};
 
-pub(super) fn paths(loaded: &fast_gate_config::Loaded) -> BTreeSet<PathBuf> {
-    loaded
-        .layers
-        .iter()
-        .filter_map(|layer| layer.file.clone())
-        .chain(loaded.includes.iter().cloned())
-        .collect()
+use fast_gate_config::ConfigFile;
+
+type RecipePaths = BTreeMap<PathBuf, ConfigFile>;
+
+pub(super) fn recheck(
+    paths: &RecipePaths,
+    deadline: Instant,
+    reload: impl FnOnce() -> bool,
+) -> Result<[u8; 32], Unkeyable> {
+    let before = snapshot(paths, deadline)?;
+    if !reload() || snapshot(paths, deadline)? != before {
+        return Err(Unkeyable(
+            "the live command recipe changed before reuse".into(),
+        ));
+    }
+    Ok(before)
 }
 
-pub(super) fn snapshot(
-    paths: &BTreeSet<PathBuf>,
-    deadline: Instant,
-) -> Result<[u8; 32], Unkeyable> {
+pub(super) fn snapshot(paths: &RecipePaths, deadline: Instant) -> Result<[u8; 32], Unkeyable> {
     let mut result = Sha256::new();
-    for path in paths {
+    for (path, role) in paths {
         fast_gate_observe::probe::remaining(deadline).map_err(|_| unavailable())?;
         if fast_gate_observe::forbidden(path) {
             return Err(unavailable());
         }
-        let fd = fs::openat2(
-            fs::CWD,
-            path,
-            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-            ResolveFlags::NO_SYMLINKS,
-        )
-        .map_err(|_| unavailable())?;
-        let before = fs::fstat(&fd).map_err(|_| unavailable())?;
-        if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile || before.st_nlink != 1
-        {
-            return Err(unavailable());
+        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let fd = open(path, flags);
+        match fd {
+            Ok(fd) => {
+                result.update(b"present");
+                present(path, File::from(fd), deadline, &mut result)?;
+            }
+            Err(rustix::io::Errno::NOENT) if *role == ConfigFile::Optional => {
+                result.update(b"absent");
+                absent(path, &mut result)?;
+            }
+            Err(_) => return Err(unavailable()),
         }
-        let length = u64::try_from(before.st_size).map_err(|_| unavailable())?;
-        let file = File::from(fd);
-        let expected = revision(&before);
-        let digest = content(&file, length, deadline)?;
-        let read = fs::fstat(&file).map_err(|_| unavailable())?;
-        let named =
-            fs::statat(fs::CWD, path, AtFlags::SYMLINK_NOFOLLOW).map_err(|_| unavailable())?;
-        if expected != revision(&read) || expected != revision(&named) {
-            return Err(unavailable());
-        }
-        result.update(expected);
-        result.update(digest);
     }
     Ok(result.finalize().into())
 }
 
-fn revision(stat: &fs::Stat) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    hash_revision(&mut hash, stat);
-    hash.finalize().into()
+fn open(path: &std::path::Path, flags: OFlags) -> rustix::io::Result<rustix::fd::OwnedFd> {
+    fs::openat2(
+        fs::CWD,
+        path,
+        flags,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )
+}
+
+fn present(
+    path: &std::path::Path,
+    file: File,
+    deadline: Instant,
+    result: &mut Sha256,
+) -> Result<(), Unkeyable> {
+    let before = fs::fstat(&file).map_err(|_| unavailable())?;
+    if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile || before.st_nlink != 1 {
+        return Err(unavailable());
+    }
+    let length = u64::try_from(before.st_size).map_err(|_| unavailable())?;
+    let expected = revision(&before);
+    let digest = content(&file, length, deadline)?;
+    let read = fs::fstat(&file).map_err(|_| unavailable())?;
+    let named = fs::statat(fs::CWD, path, AtFlags::SYMLINK_NOFOLLOW).map_err(|_| unavailable())?;
+    if expected != revision(&read) || expected != revision(&named) {
+        return Err(unavailable());
+    }
+    result.update(expected);
+    result.update(digest);
+    Ok(())
+}
+
+fn absent(path: &std::path::Path, result: &mut Sha256) -> Result<(), Unkeyable> {
+    let parent = path.parent().ok_or_else(unavailable)?;
+    let name = path.file_name().ok_or_else(unavailable)?;
+    let dir = open(parent, OFlags::PATH | OFlags::CLOEXEC | OFlags::DIRECTORY)
+        .map_err(|_| unavailable())?;
+    let expected = revision(&fs::fstat(&dir).map_err(|_| unavailable())?);
+    if !matches!(
+        fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW),
+        Err(rustix::io::Errno::NOENT)
+    ) || revision(
+        &fs::statat(fs::CWD, parent, AtFlags::SYMLINK_NOFOLLOW).map_err(|_| unavailable())?,
+    ) != expected
+    {
+        return Err(unavailable());
+    }
+    result.update(expected);
+    Ok(())
 }
 
 fn content(file: &File, length: u64, deadline: Instant) -> Result<[u8; 32], Unkeyable> {
@@ -85,12 +125,62 @@ mod tests {
     use std::{fs, time::Duration};
 
     #[test]
+    fn an_empty_optional_layer_has_a_different_revision_from_a_missing_layer() {
+        let temp = tempfile::tempdir().unwrap();
+        let layer = temp.path().join(fast_gate_config::LOCAL_FILE);
+        let until = Instant::now() + Duration::from_secs(5);
+        let files = RecipePaths::from([(layer.clone(), ConfigFile::Optional)]);
+        let missing = snapshot(&files, until).unwrap();
+        fs::write(&layer, b"").unwrap();
+        let empty = snapshot(&files, until).unwrap();
+        assert_ne!(missing, empty);
+        fs::remove_file(&layer).unwrap();
+        assert_ne!(empty, snapshot(&files, until).unwrap());
+    }
+
+    #[test]
+    fn filling_an_empty_local_layer_after_the_second_reload_refuses_credit() {
+        use fast_gate_config::{Find, LayerKind, LoadOptions};
+
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join(fast_gate_config::PROJECT_FILE);
+        let local = temp.path().join(fast_gate_config::LOCAL_FILE);
+        fs::write(&project, "[target.t]\ncommand = [\"./command\"]\n").unwrap();
+        fs::write(&local, b"").unwrap();
+        let options = LoadOptions::files_only(Find::File(project));
+        let load = || fast_gate_config::load(&options).unwrap();
+        let original = load();
+        assert!(
+            !original
+                .layers
+                .iter()
+                .any(|layer| layer.kind == LayerKind::Local)
+        );
+        assert_eq!(
+            original.consulted_files.get(&local),
+            Some(&ConfigFile::Optional)
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let same_recipe = || load().tree == original.tree;
+        assert!(recheck(&original.consulted_files, deadline, same_recipe).is_ok());
+        let result = recheck(&original.consulted_files, deadline, || {
+            let same = same_recipe();
+            assert!(same);
+            fs::write(&local, "[target.t.audit]\nstrict = true\n").unwrap();
+            same
+        });
+        assert!(result.is_err());
+        assert_ne!(load().tree, original.tree);
+    }
+
+    #[test]
     fn restoring_a_recipe_value_changes_its_credit_revision() {
         let temp = tempfile::tempdir().unwrap();
         let layer = temp.path().join("local-config.toml");
         fs::write(&layer, "strict = true").unwrap();
         let until = Instant::now() + Duration::from_secs(5);
-        let files = BTreeSet::from([layer.clone()]);
+        let files = RecipePaths::from([(layer.clone(), ConfigFile::Optional)]);
         let before = snapshot(&files, until).unwrap();
         // Replace the name twice. The final content has the original digest,
         // but the receipt must also compare file identity and ctime.

@@ -1,13 +1,14 @@
 //! Reads each file layer: the global config, the project file and its includes, extra JSON and local TOML.
 
 use super::discover::{present, unreadable};
-use super::{EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, include};
+use super::{ConfigFile, EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, include};
 use crate::CONFIG_DIR;
 use crate::de::Sourced;
 use crate::de::{Sink, read};
 use crate::keys::project::PROJECT_KEYS;
 use crate::tree::{Node, Value, json_doc, toml_doc};
 use fast_gate_diag::{Diagnostic, Severity, codes};
+use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct Found {
     pub faults: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
+    pub files: BTreeMap<PathBuf, ConfigFile>,
 }
 
 impl Found {
@@ -30,6 +32,11 @@ impl Found {
                 self.faults.push(d);
             }
         }
+    }
+
+    fn optional_present(&mut self, file: &Path) -> Option<bool> {
+        self.files.insert(file.to_owned(), ConfigFile::Optional);
+        self.keep(present(file).map_err(|d| vec![*d]))
     }
 
     /// The value, or `None` with its faults recorded.
@@ -47,7 +54,7 @@ pub(super) enum MachineRole {
 
 /// Read the chosen settings or the home reserve, dropping a moved file's reserve.
 pub(super) fn global_layer(file: &Path, role: MachineRole, found: &mut Found) -> Option<Layer> {
-    if !found.keep(present(file).map_err(|d| vec![*d]))? {
+    if !found.optional_present(file)? {
         return None;
     }
     let mut tree = read_toml(Path::new(""), file, found)?;
@@ -90,7 +97,7 @@ pub(super) fn project_layers(
 ) -> Vec<Layer> {
     let mut layers = main_and_includes(root, file, project, home, found);
     let extra = file.with_file_name(EXTRA_FILE);
-    if found.keep(present(&extra).map_err(|d| vec![*d])) == Some(true)
+    if found.optional_present(&extra) == Some(true)
         && let Some(tree) = read_json(root, &extra, found)
     {
         let mut tree = tree;
@@ -110,7 +117,7 @@ pub(super) fn project_layer(root: &Path, file: &Path, found: &mut Found) -> Opti
 
 pub(super) fn local_layer(root: &Path, file: &Path, found: &mut Found) -> Option<Layer> {
     let local = file.with_file_name(LOCAL_FILE);
-    if !found.keep(present(&local).map_err(|d| vec![*d]))? {
+    if !found.optional_present(&local)? {
         return None;
     }
     let mut tree = read_toml(root, &local, found)?;
@@ -153,6 +160,10 @@ fn main_and_includes(
 }
 
 fn read_json(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
+    found
+        .files
+        .entry(file.to_owned())
+        .or_insert(ConfigFile::Required);
     let text = read_regular(file).map_err(|e| vec![unreadable(file, &e)]);
     let text = found.keep(text)?;
     let tree = found.keep(json_doc::parse(&text, &shown(root, file)).map_err(|d| vec![*d]))?;
@@ -215,6 +226,10 @@ fn refuse(tree: &mut Node, key: &str, what: &str, found: &mut Found) {
 /// Reads and parses one TOML file. Sources name it relative to the root when it sits under it.
 /// A value the tree cannot hold is recorded in `found` and left out; the rest is kept.
 fn read_toml(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
+    found
+        .files
+        .entry(file.to_owned())
+        .or_insert(ConfigFile::Required);
     let text = read_regular(file).map_err(|e| vec![unreadable(file, &e)]);
     let (node, faults) =
         found.keep(text.and_then(|t| toml_doc::parse_partial(&t, &shown(root, file))))?;

@@ -10,7 +10,7 @@ use crate::runview::cache::Decision;
 use fast_gate_cache::{Cache, CommandRecipe, Context, LaneSource, Lookup, NativePolicy, Unkeyable};
 use fast_gate_config::RunKind;
 use fast_gate_observe::RunIdentity;
-use fast_gate_process::sandbox::launch::DeclaredFacts;
+use fast_gate_process::sandbox::launch::{DeclaredFacts, OrdinaryExecutable};
 use fast_gate_queue::jobs::lifecycle::AdmittedJob;
 use sha2::{Digest, Sha256};
 use std::{
@@ -119,6 +119,7 @@ struct Prepared {
     lane: lane::Lane,
     cache: Cache,
     files: std::sync::Arc<source::Files>,
+    executable: std::sync::Arc<OrdinaryExecutable>,
     helper: PathBuf,
     helper_digest: [u8; 32],
     machine: DeclaredFacts,
@@ -146,13 +147,19 @@ impl Prepared {
         let env = run.env.clone();
         let memory = grant.grant.memory;
         let owner = rustix::thread::gettid();
-        let (helper_digest, machine) = fast_gate_observe::probe::within(deadline, move || {
-            let helper = Sha256::digest(std::fs::read("/proc/self/exe")?).into();
-            let machine = DeclaredFacts::capture_for("fast-gate", &env, Some(memory), owner)?;
-            Ok::<_, std::io::Error>((helper, machine))
-        })
-        .map_err(|_| unavailable())?
-        .map_err(|_| unavailable())?;
+        let source = std::sync::Arc::clone(&files);
+        let program = run.program.to_owned();
+        let (helper_digest, machine, executable) =
+            fast_gate_observe::probe::within(deadline, move || {
+                let executable = source.executable(&program)?;
+                let helper =
+                    Sha256::digest(std::fs::read("/proc/self/exe").map_err(|_| unavailable())?)
+                        .into();
+                let machine = DeclaredFacts::capture_for("fast-gate", &env, Some(memory), owner)
+                    .map_err(|_| unavailable())?;
+                Ok::<_, Unkeyable>((helper, machine, executable))
+            })
+            .map_err(|_| unavailable())??;
         let cache = Cache::open(driver.home, work.project)?;
         let lane = lane::Lane::prepare(
             driver.home,
@@ -166,6 +173,7 @@ impl Prepared {
             lane,
             cache,
             files,
+            executable: std::sync::Arc::new(executable),
             helper,
             helper_digest,
             machine,
@@ -202,7 +210,7 @@ impl Prepared {
             args: &command.argv,
             machine: Some(&self.machine),
             native_policy: Some(command.policy),
-            mount_policy: Some(self.files.mount()),
+            mount_policy: Some(self.executable.policy()),
             checkout: None,
             path_arguments: &[],
         };
@@ -241,7 +249,10 @@ impl Prepared {
         if driver.interrupt.requested() {
             return Ok(None);
         }
-        match prepared.authorize_hit(now, self.live_check(driver, work, deadline)) {
+        match prepared.authorize_hit(
+            now,
+            self.live_check(driver, work, command.program, deadline),
+        ) {
             Ok(Lookup::Hit(pass)) => {
                 take_job(admitted)
                     .finish_unstarted("satisfied by a verified cached pass".into())?;
@@ -255,7 +266,7 @@ impl Prepared {
             }
             Ok(Lookup::Miss(_)) => {}
         }
-        let Ok(recording) = prepared.begin_job(deadline, 256 * 1024, self.files.checkout()) else {
+        let Ok(recording) = prepared.begin_job(deadline, 256 * 1024, &self.executable) else {
             return Ok(None);
         };
         let job = take_job(admitted);
@@ -300,29 +311,30 @@ impl Prepared {
         &self,
         driver: &Driver<'_, '_>,
         work: &Work<'_>,
+        program: &Path,
         deadline: Instant,
     ) -> impl FnMut(&[PathBuf]) -> Result<LiveRevisions, Unkeyable> + Send + 'static {
         let recipe = driver.recipe;
         let limits = driver.queue.limits;
         let matches = work.matches.cloned();
         let files = self.files.clone();
-        let config_paths = recipe_revision::paths(work.loaded);
+        let program = files.root().join(program);
+        let executable = self.executable.clone();
+        let config_paths = work.loaded.consulted_files.clone();
         move |absent| {
             files.recheck_inventory()?;
-            let config = recipe_revision::snapshot(&config_paths, deadline)?;
-            let fresh = matches
-                .as_ref()
-                .and_then(|matches| crate::selection::load(matches).ok());
-            if !fresh.is_some_and(|fresh| {
-                super::Recipe::new(&fresh, &limits) == recipe
-                    && recipe_revision::paths(&fresh) == config_paths
-            }) || recipe_revision::snapshot(&config_paths, deadline)? != config
-            {
-                return Err(Unkeyable(
-                    "the live command recipe changed before reuse".into(),
-                ));
-            }
-            Ok((files.credit_revision(absent, deadline)?, config))
+            let config = recipe_revision::recheck(&config_paths, deadline, || {
+                matches
+                    .as_ref()
+                    .and_then(|matches| crate::selection::load(matches).ok())
+                    .is_some_and(|fresh| {
+                        super::Recipe::new(&fresh, &limits) == recipe
+                            && fresh.consulted_files == config_paths
+                    })
+            })?;
+            let source = files.credit_revision(absent, deadline)?;
+            executable.recheck(&program).map_err(|_| unavailable())?;
+            Ok((source, config))
         }
     }
 }
