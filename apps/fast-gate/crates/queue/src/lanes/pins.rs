@@ -1,13 +1,15 @@
-use super::{CargoAnchor, LaneId, MountIntent, RetiredCargo, RootIdentity};
+use super::journal::{LaneJournal, Object, Owner};
+use super::{CargoAnchor, LaneId, RetiredCargo, RootIdentity};
 use crate::model::{Registration, RunId};
 use rustix::io::Errno;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 mod source;
+use source::Binding;
 pub use source::SourceIntent;
-use source::{Binding, Move};
 
 /// The lane generation for one controller epoch. A prior coordinator's tokens cannot operate
 /// on a recovered pool, even if the slot and numeric sequence are the same.
@@ -28,6 +30,10 @@ impl Generation {
             && self.epoch == previous.epoch
             && self.sequence > previous.sequence
     }
+
+    pub(super) fn matches_journal(&self, owner: &Owner) -> bool {
+        self.epoch == owner.epoch && self.sequence == owner.generation
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,6 +42,7 @@ pub enum PinError {
     Stale,
     DuplicateConsumer,
     Exhausted,
+    Journal,
 }
 
 impl fmt::Display for PinError {
@@ -45,6 +52,7 @@ impl fmt::Display for PinError {
             Self::Stale => "the lane, generation or owner registration does not match",
             Self::DuplicateConsumer => "a consumer was registered twice for the same generation",
             Self::Exhausted => "the lane generation sequence is exhausted",
+            Self::Journal => "the lane ownership journal could not be verified or flushed",
         })
     }
 }
@@ -74,11 +82,33 @@ pub struct LanePins {
     stage: Option<RootIdentity>,
     warm: Option<CargoAnchor>,
     cargo: Option<RetiredCargo>,
+    journal: Option<Arc<Mutex<LaneJournal>>>,
 }
 
 impl LanePins {
-    /// Start a proven empty slot in the current controller epoch.
-    pub fn empty(lane: LaneId, epoch: RunId) -> Self {
+    /// Open a queue-funded control directory. A previous owner's record must be reconciled
+    /// before another generation can start.
+    pub fn open(
+        lane: LaneId,
+        epoch: RunId,
+        control: &Path,
+        identity: RootIdentity,
+    ) -> std::io::Result<Self> {
+        let journal = LaneJournal::open(control, identity, &lane)?;
+        if journal.active().is_some() {
+            return Err(Errno::BUSY.into());
+        }
+        let mut pins = Self::new(lane, epoch);
+        pins.journal = Some(Arc::new(Mutex::new(journal)));
+        Ok(pins)
+    }
+
+    #[cfg(test)]
+    pub(super) fn empty(lane: LaneId, epoch: RunId) -> Self {
+        Self::new(lane, epoch)
+    }
+
+    fn new(lane: LaneId, epoch: RunId) -> Self {
         Self {
             generation: Generation {
                 lane,
@@ -90,6 +120,7 @@ impl LanePins {
             stage: None,
             warm: None,
             cargo: None,
+            journal: None,
         }
     }
 
@@ -104,16 +135,65 @@ impl LanePins {
             State::Published(readers) if readers.is_empty() => {}
             _ => return Err(PinError::Busy),
         }
-        self.generation.sequence = self
+        let sequence = self
             .generation
             .sequence
             .checked_add(1)
             .ok_or(PinError::Exhausted)?;
+        self.write_ahead(|journal| {
+            let previous = journal.active().cloned();
+            journal.begin(
+                previous.as_ref(),
+                Owner {
+                    epoch: self.generation.epoch.clone(),
+                    generation: sequence,
+                    writer: writer.clone(),
+                },
+            )
+        })
+        .map_err(|_| PinError::Journal)?;
+        self.generation.sequence = sequence;
         self.state = State::Writing(writer);
         self.source = None;
         self.warm = None;
         self.cargo = None;
         Ok(self.generation.clone())
+    }
+
+    pub(super) fn write_ahead(
+        &self,
+        update: impl FnOnce(&mut LaneJournal) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        if let Some(journal) = &self.journal {
+            let mut locked = journal.lock().map_err(|_| Errno::IO)?;
+            update(&mut locked)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn journal(&self) -> Option<Arc<Mutex<LaneJournal>>> {
+        self.journal.clone()
+    }
+
+    pub(super) fn claim_object(&self, key: String, intent: Object) -> std::io::Result<()> {
+        self.write_ahead(|journal| {
+            let owner = journal.active().cloned().ok_or(Errno::STALE)?;
+            journal.reserve(&owner, [(key, intent)])
+        })
+    }
+
+    pub(super) fn bind_object(&self, key: &str, identity: RootIdentity) -> std::io::Result<()> {
+        self.write_ahead(|journal| {
+            let owner = journal.active().cloned().ok_or(Errno::STALE)?;
+            journal.bind(&owner, key, identity)
+        })
+    }
+
+    pub(super) fn release_object(&self, key: &str) -> std::io::Result<()> {
+        self.write_ahead(|journal| {
+            let owner = journal.active().cloned().ok_or(Errno::STALE)?;
+            journal.removed(&owner, key)
+        })
     }
 
     /// Select warm output reuse only from an anchor of the exact previous clean generation.
@@ -201,136 +281,6 @@ impl LanePins {
         Ok(&mut self.stage)
     }
 
-    /// Install the source identity from the exact authorized mutation intent once.
-    pub fn expect_source(
-        &mut self,
-        generation: &Generation,
-        writer: &Registration,
-        expected: SourceIntent,
-    ) -> Result<(), PinError> {
-        self.check_writer(generation, writer)?;
-        if self.source.is_some() {
-            return Err(PinError::Busy);
-        }
-        self.source = Some(Binding::new(expected));
-        Ok(())
-    }
-
-    pub(super) fn expects_publication(
-        &self,
-        generation: &Generation,
-        writer: &Registration,
-        manifest: [u8; 32],
-        policy: [u8; 32],
-        logical_root: &Path,
-    ) -> bool {
-        self.can_publish_source(generation, writer)
-            && self.source.as_ref().is_some_and(|binding| {
-                binding.expected.manifest == manifest
-                    && binding.expected.policy == policy
-                    && binding.expected.logical_root == logical_root
-            })
-    }
-
-    pub(super) fn bind_publication(
-        &mut self,
-        generation: &Generation,
-        writer: &Registration,
-        intent: &SourceIntent,
-        mount: &MountIntent,
-        provider: RootIdentity,
-    ) -> Result<(), PinError> {
-        self.check_writer(generation, writer)?;
-        let binding = self.source.as_mut().ok_or(PinError::Stale)?;
-        if binding.expected != *intent {
-            return Err(PinError::Stale);
-        }
-        binding.apply(Move::Bind(mount, provider))
-    }
-
-    pub(super) fn start_publication(
-        &mut self,
-        generation: &Generation,
-        writer: &Registration,
-        mount: &MountIntent,
-    ) -> Result<(), PinError> {
-        self.check_writer(generation, writer)?;
-        self.source
-            .as_mut()
-            .ok_or(PinError::Stale)?
-            .apply(Move::Start(mount))
-    }
-
-    pub(super) fn abort_publication(
-        &mut self,
-        generation: &Generation,
-        mount: &MountIntent,
-    ) -> Result<(), PinError> {
-        self.check_generation(generation)?;
-        self.source
-            .as_mut()
-            .ok_or(PinError::Stale)?
-            .apply(Move::AbortStart(mount))
-    }
-
-    pub(super) fn owns_startup(&self, generation: &Generation, mount: &MountIntent) -> bool {
-        self.generation == *generation
-            && self
-                .source
-                .as_ref()
-                .is_some_and(|binding| binding.starting(mount))
-    }
-
-    pub(super) fn retire_publication(
-        &mut self,
-        generation: &Generation,
-        intent: &SourceIntent,
-        provider: RootIdentity,
-    ) -> Result<(), PinError> {
-        self.check_generation(generation)?;
-        match &self.state {
-            State::Dirty | State::Retiring => {}
-            State::Published(readers) if readers.is_empty() => {}
-            _ => return Err(PinError::Busy),
-        }
-        self.publication(generation, intent)?
-            .apply(Move::Retire(provider))
-    }
-
-    pub(super) fn finish_publication(
-        &mut self,
-        generation: &Generation,
-        intent: &SourceIntent,
-        provider: RootIdentity,
-    ) -> Result<(), PinError> {
-        self.publication(generation, intent)?
-            .apply(Move::Removed(provider))
-    }
-
-    fn publication(
-        &mut self,
-        generation: &Generation,
-        intent: &SourceIntent,
-    ) -> Result<&mut Binding, PinError> {
-        self.check_generation(generation)?;
-        self.source
-            .as_mut()
-            .filter(|binding| binding.expected == *intent)
-            .ok_or(PinError::Stale)
-    }
-
-    pub(super) fn matches_publication(
-        &self,
-        generation: &Generation,
-        intent: &SourceIntent,
-        provider: RootIdentity,
-    ) -> bool {
-        self.generation == *generation
-            && self.source.as_ref().is_some_and(|binding| {
-                binding.expected == *intent && binding.ready() == Some(provider)
-            })
-    }
-
     /// Replace the verified retired writer with every declared consumer in one transition.
     /// The coordinator verifies the write receipt and commits retained funding before using it.
     pub fn publish(
@@ -386,15 +336,16 @@ impl LanePins {
         generation: &Generation,
         registration: Registration,
     ) -> Result<(), PinError> {
-        let readers = self.readers(generation)?;
-        let reader = readers.get_mut(&registration.run).ok_or(PinError::Stale)?;
-        match reader {
-            Reader::Waiting => {
-                *reader = Reader::Running(registration);
-                Ok(())
-            }
-            Reader::Running(_) => Err(PinError::Busy),
+        match self.readers(generation)?.get(&registration.run) {
+            Some(Reader::Waiting) => {}
+            Some(Reader::Running(_)) => return Err(PinError::Busy),
+            None => return Err(PinError::Stale),
         }
+        self.journal_reader(&registration, true)?;
+        let run = registration.run.clone();
+        self.readers(generation)?
+            .insert(run, Reader::Running(registration));
+        Ok(())
     }
 
     /// Release only the verified terminal non-start of an exact waiting consumer.
@@ -417,13 +368,21 @@ impl LanePins {
         generation: &Generation,
         retired: &Registration,
     ) -> Result<(), PinError> {
-        let readers = self.readers(generation)?;
-        if !matches!(readers.get(&retired.run), Some(Reader::Running(active)) if active == retired)
+        if !matches!(self.readers(generation)?.get(&retired.run), Some(Reader::Running(active)) if active == retired)
         {
             return Err(PinError::Stale);
         }
-        readers.remove(&retired.run);
+        self.journal_reader(retired, false)?;
+        self.readers(generation)?.remove(&retired.run);
         Ok(())
+    }
+
+    fn journal_reader(&self, registration: &Registration, active: bool) -> Result<(), PinError> {
+        self.write_ahead(|journal| {
+            let owner = journal.active().cloned().ok_or(Errno::STALE)?;
+            journal.reader(&owner, registration, active)
+        })
+        .map_err(|_| PinError::Journal)
     }
 
     fn readers(
@@ -457,6 +416,11 @@ impl LanePins {
         if self.stage.is_some() || self.source.as_ref().is_some_and(Binding::outstanding) {
             return Err(PinError::Busy);
         }
+        self.write_ahead(|journal| {
+            let owner = journal.active().cloned().ok_or(Errno::STALE)?;
+            journal.finish(&owner)
+        })
+        .map_err(|_| PinError::Journal)?;
         self.state = State::Vacant;
         self.source = None;
         self.warm = None;

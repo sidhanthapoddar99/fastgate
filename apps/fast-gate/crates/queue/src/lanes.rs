@@ -2,11 +2,13 @@
 
 mod cargo;
 mod fs;
+mod journal;
 mod mirror;
 mod pins;
 
 pub use cargo::{CargoAnchor, ManagedCargo, RetiredCargo, StartedCargo};
 pub use fs::RootIdentity;
+pub use journal::LaneJournal;
 pub use mirror::{
     CacheSourceUse, CachedSource, EnteredSource, Mirror, MirrorManifest, MountIntent,
     PublicationStartupError, PublishedSource, Snapshot, Source, SourceChange, SourceDelta,

@@ -34,7 +34,10 @@ impl Removal {
                     location.base.remove_empty()?;
                     Self::Gone
                 }
-                Self::Gone => return Ok(()),
+                Self::Gone => {
+                    rustix::fs::fsync(&location.base.parent)?;
+                    return Ok(());
+                }
             };
         }
     }

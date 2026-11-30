@@ -4,14 +4,17 @@ mod digest;
 mod eviction;
 mod freshness;
 mod manifest;
+mod ownership;
 mod publication;
 mod tree;
 
 pub use manifest::{MirrorManifest, Snapshot, Source};
+pub(super) use publication::recover_mount;
 pub use publication::{
     CacheSourceUse, CachedSource, EnteredSource, MountIntent, PublicationStartupError,
     PublishedSource, SourceChange, SourceDelta, SourceGrant, SourceMount,
 };
+pub(super) use tree::remove_entry as recover_unlink;
 
 use super::fs::{OwnedRoot, RootIdentity};
 use super::{Generation, LaneId, LanePins};
@@ -37,6 +40,7 @@ pub struct Mirror {
     contents: Contents,
     inventory: tree::Inventory,
     previous: Option<(Generation, MirrorManifest)>,
+    journal: Option<ownership::StageJournal>,
 }
 
 impl Mirror {
@@ -48,11 +52,17 @@ impl Mirror {
         name: &OsStr,
     ) -> Result<Self> {
         let (generation, registration) = owner;
+        pins.available_stage(generation, registration)
+            .map_err(pin_error)?;
+        ownership::claim_root(pins, &parent, name)?;
+        let mut mirror = Self::create_unclaimed(generation.lane().clone(), parent, name)?;
+        pins.bind_object("stage", mirror.root.identity)
+            .map_err(ownership::errno)?;
         let claim = pins
             .available_stage(generation, registration)
             .map_err(pin_error)?;
-        let mirror = Self::create_unclaimed(generation.lane().clone(), parent, name)?;
         *claim = Some(mirror.root.identity);
+        mirror.journal = pins.journal();
         Ok(mirror)
     }
 
@@ -63,6 +73,7 @@ impl Mirror {
             contents: Contents::Empty,
             inventory: tree::Inventory::new(),
             previous: None,
+            journal: None,
         })
     }
 
@@ -95,6 +106,7 @@ impl Mirror {
         self.contents = Contents::Preparing(generation.clone());
         self.root.verify_name()?;
         tree::verify(&self.root.fd, &old, &self.inventory)?;
+        self.plan_children(generation, &old, snapshot.manifest())?;
         tree::reconcile(
             &self.root.fd,
             &old,
@@ -104,6 +116,7 @@ impl Mirror {
         )?;
         tree::verify(&self.root.fd, snapshot.manifest(), &self.inventory)?;
         self.root.verify_name()?;
+        self.bind_children(generation)?;
         self.contents = Contents::Prepared(generation.clone(), snapshot.manifest().clone());
         self.previous = previous.map(|generation| (generation, old));
         Ok(())

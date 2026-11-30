@@ -31,8 +31,17 @@ enum Phase {
 }
 
 impl Mount {
+    #[cfg(test)]
     pub fn publish(source: ReadOnlySource, intent: &MountIntent) -> io::Result<Self> {
         startup::publish(source, intent, |_| Ok(()))
+    }
+
+    pub fn publish_claimed(
+        source: ReadOnlySource,
+        intent: &MountIntent,
+        bind_base: impl FnOnce(RootIdentity) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        startup::publish_claimed(source, intent, bind_base, |_| Ok(()))
     }
 
     pub fn identity(&self) -> RootIdentity {
@@ -41,6 +50,10 @@ impl Mount {
 
     pub fn path(&self) -> &Path {
         &self.location.path
+    }
+
+    pub fn label(&self) -> &str {
+        &self.location.label
     }
 
     pub fn verify_name(&self) -> io::Result<()> {
@@ -130,6 +143,28 @@ fn open_mount(path: &Path) -> io::Result<OwnedFd> {
         Mode::empty(),
         ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
     )?)
+}
+
+pub(in crate::lanes) fn recover_mount(
+    intent: &crate::lanes::journal::Object,
+    label: &str,
+) -> io::Result<()> {
+    let path = intent.parent.join(&intent.name);
+    let observed = projection::publication_mount(&path, intent.parent_identity.mount, label)?;
+    let Some(active) = observed else {
+        return Ok(());
+    };
+    if intent
+        .provider
+        .is_some_and(|provider| provider.mount != active)
+    {
+        return Err(Errno::STALE.into());
+    }
+    let result = helper::unmount(&path);
+    if projection::publication_mount(&path, intent.parent_identity.mount, label)?.is_some() {
+        return Err(result.err().unwrap_or_else(|| Errno::BUSY.into()));
+    }
+    Ok(())
 }
 
 pub(super) fn read_only_identity(fd: impl AsFd) -> io::Result<RootIdentity> {

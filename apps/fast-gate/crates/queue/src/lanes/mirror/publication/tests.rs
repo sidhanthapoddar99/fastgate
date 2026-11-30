@@ -303,7 +303,10 @@ fn rejects_alternative_providers(
     ] {
         let plan = MountIntent::plan(parent).unwrap();
         let mut alternative =
-            PublishedSource::mount(tree, generation, &plan, Path::new(VIEW), [11; 32]).unwrap();
+            PublishedSource::mount(tree, generation, &plan, Path::new(VIEW), [11; 32], |_| {
+                Ok(())
+            })
+            .unwrap();
         let mount = alternative.mount.as_mut().unwrap();
         let bytes = fs::read(mount.path().join("change")).unwrap();
         assert!(bytes == b"unexpected" || bytes == b"A");

@@ -12,6 +12,7 @@ use crate::lanes::fs::{RootIdentity, entry};
 use crate::lanes::{Generation, LanePins, SourceIntent};
 use crate::model::Registration;
 use freeze::FrozenTree;
+pub(in crate::lanes) use mount::recover_mount;
 use mount::{Mount, read_only_identity};
 pub use mount::{MountIntent, PublicationStartupError};
 use rustix::fd::AsFd;
@@ -31,6 +32,7 @@ pub struct PublishedSource {
     generation: Generation,
     intent: SourceIntent,
     tree: Option<Arc<SourceTree>>,
+    _journal: Option<super::ownership::StageJournal>,
 }
 
 impl Mirror {
@@ -104,20 +106,36 @@ impl PublishedSource {
         }
         pins.start_publication(generation, registration, mount_intent)
             .map_err(|_| Errno::STALE)?;
-        let publication = match Self::mount(tree, generation, mount_intent, logical_root, policy) {
+        let key = mount_intent.label();
+        mount_intent.verify_absent()?;
+        pins.claim_object(key.to_owned(), mount_intent.claim()?)?;
+        let mut publication = match Self::mount(
+            tree,
+            generation,
+            mount_intent,
+            logical_root,
+            policy,
+            |root| pins.bind_object(key, root),
+        ) {
             Ok(publication) => publication,
             Err(error) => {
                 if error
                     .get_ref()
                     .is_none_or(|cause| !cause.is::<PublicationStartupError>())
                     && mount_intent.verify_absent().is_ok()
+                    && pins.release_object(key).is_ok()
                 {
                     let _ = pins.abort_publication(generation, mount_intent);
                 }
                 return Err(error);
             }
         };
+        publication._journal = pins.journal();
         let provider = publication.mount.as_ref().ok_or(Errno::STALE)?.identity();
+        pins.write_ahead(|journal| {
+            let owner = journal.active().cloned().ok_or(Errno::STALE)?;
+            journal.publish(&owner, key, provider)
+        })?;
         pins.bind_publication(
             generation,
             registration,
@@ -141,6 +159,7 @@ impl PublishedSource {
         }
         recovery.recover()?;
         mount.verify_absent()?;
+        pins.release_object(mount.label())?;
         pins.abort_publication(generation, mount)
             .map_err(|_| Errno::STALE.into())
     }
@@ -151,10 +170,11 @@ impl PublishedSource {
         mount_intent: &MountIntent,
         logical_root: &Path,
         policy: [u8; 32],
+        bind_base: impl FnOnce(RootIdentity) -> io::Result<()>,
     ) -> io::Result<Self> {
         validate_logical_root(logical_root)?;
         let source = filesystem::ReadOnlySource::new(Arc::clone(&tree));
-        let mount = Mount::publish(source, mount_intent)?;
+        let mount = Mount::publish_claimed(source, mount_intent, bind_base)?;
         Ok(Self {
             mount: Some(mount),
             generation: generation.clone(),
@@ -164,6 +184,7 @@ impl PublishedSource {
                 logical_root: logical_root.to_path_buf(),
             },
             tree: Some(tree),
+            _journal: None,
         })
     }
 
@@ -201,6 +222,7 @@ impl PublishedSource {
                 _ => Errno::STALE,
             })?;
         mount.retire()?;
+        pins.release_object(mount.label())?;
         pins.finish_publication(&self.generation, &self.intent, provider)
             .map_err(|_| Errno::STALE)?;
         self.mount = None;

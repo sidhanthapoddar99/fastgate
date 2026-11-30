@@ -49,6 +49,27 @@ impl MountIntent {
         &self.label
     }
 
+    pub(in crate::lanes) fn claim(&self) -> io::Result<crate::lanes::journal::Object> {
+        use crate::lanes::journal::{Kind, Object};
+        let (parent, filename) = self
+            .path
+            .parent()
+            .zip(self.path.file_name())
+            .ok_or(Errno::INVAL)?;
+        Ok(Object {
+            parent: parent.to_path_buf(),
+            parent_identity: self.parent,
+            name: filename.to_str().ok_or(Errno::INVAL)?.into(),
+            kind: Kind::Mount {
+                label: self.label.clone(),
+            },
+            bound: None,
+            provider: None,
+            temporary_name: None,
+            children: Default::default(),
+        })
+    }
+
     pub(in crate::lanes) fn verify_absent(&self) -> io::Result<()> {
         use crate::lanes::fs::entry;
         let (parent, name) = self
@@ -88,9 +109,19 @@ pub(super) enum Cut {
     SessionStarted,
 }
 
+#[cfg(test)]
 pub(super) fn publish(
     source: ReadOnlySource,
     intent: &MountIntent,
+    cut: impl Fn(Cut) -> io::Result<()>,
+) -> io::Result<Mount> {
+    publish_claimed(source, intent, |_| Ok(()), cut)
+}
+
+pub(super) fn publish_claimed(
+    source: ReadOnlySource,
+    intent: &MountIntent,
+    bind_base: impl FnOnce(RootIdentity) -> io::Result<()>,
     cut: impl Fn(Cut) -> io::Result<()>,
 ) -> io::Result<Mount> {
     let mut opening = Startup {
@@ -99,7 +130,7 @@ pub(super) fn publish(
         session: None,
         connection: None,
     };
-    match opening.start(source, cut) {
+    match bind_base(opening.location.base.identity).and_then(|()| opening.start(source, cut)) {
         Ok((root, identity)) => Ok(Mount {
             phase: Phase::Active(root),
             session: opening.session,

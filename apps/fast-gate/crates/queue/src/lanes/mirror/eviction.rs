@@ -33,11 +33,11 @@ impl Mirror {
             .staging_retirement(generation, self.root.identity)
             .map_err(pin_error)?;
         match &self.contents {
-            Contents::Empty => self.queue_removal(generation),
+            Contents::Empty => self.queue_removal(generation)?,
             Contents::Preparing(owned) | Contents::Prepared(owned, _)
                 if owned == generation || generation.follows(owned) =>
             {
-                self.queue_removal(generation)
+                self.queue_removal(generation)?
             }
             Contents::Evicting(owner, _) if owner == generation => {}
             _ => return Err(Errno::STALE),
@@ -46,15 +46,19 @@ impl Mirror {
             return Err(Errno::STALE);
         };
         removal.progress(&mut self.root, &mut self.inventory, before_unlink)?;
+        rustix::fs::fsync(&self.root.parent)?;
+        self.update_journal(generation, |journal, owner| journal.removed(owner, "stage"))?;
         *claim = None;
         Ok(())
     }
 
-    fn queue_removal(&mut self, generation: &Generation) {
-        self.contents = Contents::Evicting(
-            generation.clone(),
-            Removal::Quarantine(format!(".retired-{}", RunId::generate()).into()),
-        );
+    fn queue_removal(&mut self, generation: &Generation) -> Result<()> {
+        let name = format!(".retired-{}", RunId::generate());
+        self.update_journal(generation, |journal, owner| {
+            journal.rename_stage(owner, &name)
+        })?;
+        self.contents = Contents::Evicting(generation.clone(), Removal::Quarantine(name.into()));
+        Ok(())
     }
 }
 

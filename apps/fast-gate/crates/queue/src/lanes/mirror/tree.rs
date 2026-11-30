@@ -223,7 +223,11 @@ fn checked_entry(parent: &OwnedFd, name: &OsStr, identity: RootIdentity) -> Resu
     Ok(fd)
 }
 
-pub(super) fn remove_entry(root: &OwnedFd, path: &Path, identity: RootIdentity) -> Result<()> {
+pub(in crate::lanes) fn remove_entry(
+    root: &OwnedFd,
+    path: &Path,
+    identity: RootIdentity,
+) -> Result<()> {
     let (fd, name) = parent(root, path)?;
     let checked = checked_entry(&fd, name, identity)?;
     let flags = if FileType::from_raw_mode(fs::fstat(&checked)?.st_mode) == FileType::Directory {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::lanes::MountIntent;
 use fast_gate_home::ProjectId;
 
 fn pins(project: &str, epoch: &str) -> LanePins {
