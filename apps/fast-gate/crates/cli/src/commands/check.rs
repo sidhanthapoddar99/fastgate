@@ -2,10 +2,13 @@
 //! the nextest config each nextest target runs under, and reports every diagnostic. Exit 0 when there are no errors (warnings allowed), 2 on any config
 //! error, 3 when a check could not run.
 
+mod rust;
+
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::selection;
 use clap::{ArgMatches, Command};
+use fast_gate_diag::Diagnostic;
 use serde::Serialize;
 use std::path::Path;
 
@@ -50,7 +53,8 @@ fn command() -> Command {
              tracked files. For each nextest target, also check the project's \
              `.config/nextest.toml`: it may not define fast-gate's own profile, let a slow case \
              pass, or allow a case more than three times its budget, and wrapper scripts need its \
-             `experimental` line.",
+             `experimental` line. Suggest a single integration harness for Rust crates with \
+             multiple tracked test binaries.",
         )
         .args(load_args())
 }
@@ -72,7 +76,8 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         rules: model.rules.len(),
     };
     diagnostics.extend(loaded.warnings.iter().cloned());
-    diagnostics.extend(selection::tree(&loaded, &loaded.compiled));
+    let (tree_diagnostics, tracked) = selection::tree(&loaded, &loaded.compiled);
+    diagnostics.extend(tree_diagnostics);
     diagnostics.extend(fast_gate_run::nextest::check::targets(
         &loaded.root,
         &loaded.config.runs,
@@ -81,17 +86,33 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         Ok(found) => found,
         Err(Failure(found)) => found,
     });
-    Ok(Outcome::new()
-        .text(format!(
-            "config read: {} targets, {} groups, {} rules, from {}\n",
-            summary.targets,
-            summary.groups,
-            summary.rules,
-            loaded.file.display()
-        ))
-        .field("summary", &summary)
+    let hints = rust::hints(&loaded.root, &tracked);
+    Ok(report(&summary, diagnostics, &hints))
+}
+
+fn report(summary: &Summary<'_>, diagnostics: Vec<Diagnostic>, hints: &[String]) -> Outcome {
+    let mut text = format!(
+        "config read: {} targets, {} groups, {} rules, from {}\n",
+        summary.targets,
+        summary.groups,
+        summary.rules,
+        summary.file.display()
+    );
+    for hint in hints {
+        text.push_str("hint: ");
+        text.push_str(hint);
+        text.push('\n');
+    }
+    let outcome = Outcome::new()
+        .text(text)
+        .field("summary", summary)
         .diagnostics(diagnostics)
-        .next("fast-gate config show"))
+        .next("fast-gate config show");
+    if hints.is_empty() {
+        outcome
+    } else {
+        outcome.field("hints", hints)
+    }
 }
 
 #[derive(Serialize)]

@@ -93,3 +93,72 @@ fn check_warns_for_the_local_file_in_a_linked_worktree_index() {
     common::git(&checkout, &["add", "-f", "--", "fast-gate.local.toml"]);
     assert!(check().iter().any(|code| code == "FG2026"));
 }
+
+const INTEGRATION_LAYOUTS: &[(&str, &str)] = &[
+    (
+        "Cargo.toml",
+        "[workspace]\nmembers = ['many', 'merged']\n[workspace.package]\nedition = '2024'",
+    ),
+    ("many/src/lib.rs", ""),
+    ("merged/src/lib.rs", ""),
+    (
+        "many/Cargo.toml",
+        "[package]\nname = 'many'\nversion = '0.0.0'\nedition.workspace = true\n\
+         [[test]]\nname = 'renamed'\npath = './tests/second/main.rs'\n\
+         [[test]]\nname = 'custom'\npath = 'tests/custom.rs'\nharness = false\n\
+         [[test]]\nname = 'disabled'\npath = 'tests/disabled.rs'\ntest = false",
+    ),
+    ("many/tests/first.rs", ""),
+    ("many/tests/second/main.rs", ""),
+    ("many/tests/second/helper.rs", ""),
+    ("many/tests/common/mod.rs", ""),
+    ("many/tests/custom.rs", ""),
+    ("many/tests/disabled.rs", ""),
+    ("many/benches/bench.rs", ""),
+    (
+        "merged/Cargo.toml",
+        "[package]\nname = 'merged'\nversion = '0.0.0'\nautotests = false\n\
+         [[test]]\nname = 'integration'\npath = 'tests/main.rs'",
+    ),
+    ("merged/tests/main.rs", ""),
+    ("merged/tests/old_a.rs", ""),
+    ("merged/tests/old_b.rs", ""),
+];
+
+#[test]
+fn check_suggests_consolidating_tracked_integration_binaries() {
+    let sample = with_config(&format!(
+        "[[rule]]\npaths = [\"**\"]\nowner = \"t\"\n\n{TARGET}"
+    ));
+    let root = sample.dir.path();
+    for &(path, content) in INTEGRATION_LAYOUTS {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    common::git(root, &["add", "--", "Cargo.toml", "many", "merged"]);
+    fs::write(root.join("many/tests/untracked.rs"), "").unwrap();
+
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    let hints = doc["hints"].as_array().unwrap();
+    assert_eq!(hints.len(), 1, "{doc:#}");
+    let hint = hints[0].as_str().unwrap();
+    assert!(
+        hint.starts_with("many (many/Cargo.toml) has 2 tracked"),
+        "{hint}"
+    );
+    assert!(
+        hint.contains("`tests/main.rs`") && hint.contains("320 MB to 55 MB"),
+        "{hint}"
+    );
+
+    let rendered = sample.run(&["check"]);
+    let text = String::from_utf8(rendered.stdout).unwrap();
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.starts_with("hint: "))
+            .collect::<Vec<_>>(),
+        [format!("hint: {hint}")]
+    );
+}
