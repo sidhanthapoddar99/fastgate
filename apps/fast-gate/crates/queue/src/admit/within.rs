@@ -23,6 +23,7 @@ impl Queue {
         if req.ask.threads_min > outer.threads() || req.ask.memory > outer.memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
+        outer.verify_share(&req.project, &req.worktree, req.cap, req.checkout_cap)?;
         if req.ask.alone && !outer.record().ticket.ask.alone {
             return Err(asks_more(&req, &outer, "the machine to itself"));
         }
@@ -59,6 +60,29 @@ impl Queue {
     }
 }
 
+impl Lease {
+    /// Inheritance can use only the project and checkout scopes already charged by the queue.
+    pub fn verify_share(
+        &self,
+        project: &str,
+        checkout: &std::path::Path,
+        cap: Cap,
+        checkout_cap: Cap,
+    ) -> fast_gate_diag::Result<()> {
+        let enclosing = &self.record().ticket;
+        let reason = if project != enclosing.who.project || checkout != enclosing.who.worktree {
+            "a run cannot inherit a share across a project or checkout boundary"
+        } else if enclosing.cap.strictest(cap) != enclosing.cap
+            || enclosing.checkout_cap.strictest(checkout_cap) != enclosing.checkout_cap
+        {
+            "a run cannot inherit a lease that omits its configured share"
+        } else {
+            return Ok(());
+        };
+        Err(Diagnostic::error(&code::ASKS_MORE, format!("{reason} (lease {})", self.run())).into())
+    }
+}
+
 fn claim_request(outer: &Lease, target: String, ask: Ask) -> Request {
     let who = &outer.record().ticket.who;
     Request {
@@ -70,6 +94,7 @@ fn claim_request(outer: &Lease, target: String, ask: Ask) -> Request {
         priority: who.priority,
         ask,
         cap: Cap::default(),
+        checkout_cap: Cap::default(),
     }
 }
 

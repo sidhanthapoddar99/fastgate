@@ -26,6 +26,9 @@
         "description": {
           "type": "string"
         },
+        "source": {
+          "$ref": "envelope.json#/$defs/source"
+        },
         "kind": {
           "type": "string"
         },

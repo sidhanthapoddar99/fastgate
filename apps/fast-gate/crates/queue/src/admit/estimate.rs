@@ -14,7 +14,12 @@ impl Queue {
     pub fn fit_estimate(&self, req: &mut Request) -> fast_gate_diag::Result<Option<Diagnostic>> {
         let machine = self.machine()?;
         let budget = self.limits.budget(&machine)?;
-        let (_, budget_max) = schedule::most(&budget, &machine, req.class, req.cap);
+        let (_, budget_max) = schedule::most(
+            &budget,
+            &machine,
+            req.class,
+            req.cap.strictest(req.checkout_cap),
+        );
         let mut hard_max = u64::MAX;
         let mut room = budget_max;
         let slice = self.choose_slice(&req.run)?;
@@ -92,6 +97,7 @@ mod tests {
                 alone: false,
             },
             cap: Cap::default(),
+            checkout_cap: Cap::default(),
         };
         (q, req)
     }

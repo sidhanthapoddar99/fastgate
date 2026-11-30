@@ -1,0 +1,198 @@
+//! Bounded decoding of strace's merged PID stream. A missing or ambiguous line poisons the trace.
+
+mod calls;
+mod fields;
+
+use crate::{InputKind, Presence, Unkeyable};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{self, BufRead},
+    path::{Path, PathBuf},
+};
+
+const LINE_LIMIT: usize = 64 * 1024;
+const TRACE_LIMIT: usize = 128 * 1024 * 1024;
+const PATH_LIMIT: usize = 100_000;
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Access {
+    pub kind: InputKind,
+    pub path: PathBuf,
+    pub resolved: Option<PathBuf>,
+    pub presence: Presence,
+}
+
+#[derive(Default)]
+pub(crate) struct Parsed {
+    pub accesses: BTreeSet<Access>,
+    pub faults: BTreeSet<Unkeyable>,
+    primary: Option<u32>,
+    live: BTreeSet<u32>,
+    exited: BTreeSet<u32>,
+    spawned: BTreeSet<u32>,
+    pending: BTreeMap<u32, String>,
+    cwd: BTreeMap<u32, PathBuf>,
+    primary_exit: Option<Option<i32>>,
+    scratch: Option<PathBuf>,
+    generated: BTreeSet<PathBuf>,
+    pipes: BTreeSet<u64>,
+}
+
+impl Parsed {
+    fn create(&mut self, path: &Path) -> bool {
+        if !crate::forbidden(path)
+            && path
+                .components()
+                .all(|part| !matches!(part, std::path::Component::ParentDir))
+            && self
+                .scratch
+                .as_ref()
+                .is_some_and(|root| path.starts_with(root) && root != path)
+        {
+            self.generated.insert(path.to_owned());
+            return true;
+        }
+        false
+    }
+
+    fn access(&mut self, access: Access) {
+        if access.kind == InputKind::Executable || !self.generated.contains(&access.path) {
+            self.accesses.insert(access);
+        }
+    }
+
+    pub fn matches_exit(&self, exit: Option<i32>) -> bool {
+        self.primary_exit == Some(exit)
+    }
+
+    fn incomplete(&mut self) {
+        self.faults.insert(Unkeyable::IncompleteTrace);
+    }
+
+    fn line(&mut self, line: &str, root: &Path) -> Option<()> {
+        let (pid, text) = line.split_once(' ')?;
+        let pid: u32 = pid.parse().ok()?;
+        let text = text.trim_start();
+        if text.starts_with("+++ ") {
+            return self.exit(pid, text);
+        }
+        if text.starts_with("--- ") && text.ends_with(" ---") {
+            return Some(());
+        }
+        if self.primary.is_none() {
+            if !text.starts_with("execve(") {
+                return None;
+            }
+            self.primary = Some(pid);
+            self.cwd.insert(pid, root.to_owned());
+        }
+        self.live.insert(pid);
+        self.call(pid, text)
+    }
+
+    fn exit(&mut self, pid: u32, text: &str) -> Option<()> {
+        let text = text.strip_prefix("+++ ")?.strip_suffix(" +++")?;
+        let status = if let Some(code) = text.strip_prefix("exited with ") {
+            Some(code.parse().ok()?)
+        } else if text.starts_with("killed by SIG") {
+            None
+        } else {
+            return None;
+        };
+        self.live.remove(&pid);
+        self.exited.insert(pid);
+        self.cwd.remove(&pid);
+        if self.pending.remove(&pid).is_some() {
+            self.incomplete();
+        }
+        if self.primary == Some(pid) {
+            self.primary_exit = Some(status);
+        }
+        Some(())
+    }
+
+    fn call(&mut self, pid: u32, text: &str) -> Option<()> {
+        if let Some(head) = text.strip_suffix("<unfinished ...>") {
+            if self.pending.insert(pid, head.to_owned()).is_some() {
+                return None;
+            }
+            return Some(());
+        }
+        let joined;
+        let text = if let Some(resume) = text.strip_prefix("<... ") {
+            let (name, tail) = resume.split_once(" resumed>")?;
+            let head = self.pending.remove(&pid)?;
+            if head.split_once('(')?.0 != name {
+                return None;
+            }
+            joined = head + tail;
+            &joined
+        } else {
+            text
+        };
+        let (call, result) = text.rsplit_once(" = ")?;
+        let (name, args) = call.trim_end().strip_suffix(')')?.split_once('(')?;
+        let args = fields::split(args)?;
+        calls::record(self, pid, name, &args, result.trim())
+    }
+}
+
+pub(crate) fn read(mut source: impl BufRead, root: &Path, scratch: Option<PathBuf>) -> Parsed {
+    let mut parsed = Parsed {
+        scratch,
+        ..Parsed::default()
+    };
+    if consume(&mut source, root, &mut parsed).is_err()
+        || parsed.primary_exit.is_none()
+        || !parsed.live.is_empty()
+        || !parsed.pending.is_empty()
+        || !parsed.spawned.is_subset(&parsed.exited)
+    {
+        parsed.incomplete();
+    }
+    // Keep draining even on overflow so recording does not stop the workload.
+    if io::copy(&mut source, &mut io::sink()).is_err() {
+        parsed.incomplete();
+    }
+    parsed
+}
+
+fn consume(source: &mut impl BufRead, root: &Path, parsed: &mut Parsed) -> io::Result<()> {
+    let mut total = 0;
+    let mut line = Vec::new();
+    loop {
+        let available = source.fill_buf()?;
+        if available.is_empty() {
+            if !line.is_empty() {
+                parsed.incomplete();
+            }
+            return Ok(());
+        }
+        let newline = available.iter().position(|&b| b == b'\n');
+        let count = newline.map_or(available.len(), |i| i + 1);
+        total += count;
+        if total > TRACE_LIMIT || line.len() + count > LINE_LIMIT {
+            parsed.incomplete();
+            return Ok(());
+        }
+        line.extend_from_slice(&available[..count]);
+        source.consume(count);
+        if newline.is_some() {
+            if std::str::from_utf8(&line[..line.len() - 1])
+                .ok()
+                .and_then(|text| parsed.line(text, root))
+                .is_none()
+            {
+                parsed.incomplete();
+            }
+            if parsed.accesses.len() > PATH_LIMIT {
+                parsed.incomplete();
+                return Ok(());
+            }
+            line.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

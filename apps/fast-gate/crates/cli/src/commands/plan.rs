@@ -143,7 +143,19 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let compiled = &loaded.compiled;
     let warnings = loaded.warnings.clone();
     let word = m.get_one::<String>("rung").map_or("test", String::as_str);
-    plannable(compiled, rung(m), word)?;
+    let declared = loaded
+        .config
+        .external
+        .iter()
+        .flat_map(|root| &root.targets)
+        .any(|name| {
+            compiled.model().targets.get(name).is_some_and(|target| {
+                target.rung == rung(m) && target.selection != fast_gate_select::SelectionKind::OptIn
+            })
+        });
+    if !declared {
+        plannable(compiled, rung(m), word)?;
+    }
     if let Some(path) = m.get_one::<String>("explain") {
         let place = place(&loaded.root, path, "--explain")?;
         return Ok(explained(&loaded, path, &place, rung(m))?
@@ -152,7 +164,6 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             .diagnostics(warnings));
     }
     let mut made = made(&loaded, compiled, m)?;
-    made.plan = for_rung(compiled, made.plan, rung(m))?;
     if let Some(word) = m.get_one::<String>("rung").filter(|r| *r != "test") {
         made.header = format!("{}, {word} units only", made.header);
     }
@@ -181,7 +192,7 @@ pub(crate) struct Made {
 
 fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Failure> {
     if let Some(reference) = m.get_one::<String>("changed") {
-        return changed(loaded, compiled, reference);
+        return changed(loaded, compiled, reference, rung(m));
     }
     let (plan, header) = if let Some(file) = m.get_one::<PathBuf>("paths-from") {
         let changes = paths_from(&loaded.root, file)?;
@@ -191,7 +202,7 @@ fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Fa
         (full(compiled)?, "with no change set".to_owned())
     };
     Ok(Made {
-        plan,
+        plan: for_rung(compiled, plan, rung(m))?,
         header,
         base: None,
         skipped_untracked: None,
@@ -247,6 +258,7 @@ pub(crate) fn changed(
     loaded: &Loaded,
     compiled: &Compiled,
     reference: &str,
+    rung: Rung,
 ) -> Result<Made, Failure> {
     let repo = fast_gate_git::Repo::open(&loaded.root)?;
     let changed = repo.changed(reference, |p| compiled.ignores_untracked(p))?;
@@ -254,8 +266,19 @@ pub(crate) fn changed(
         paths: changed.paths,
         outside: changed.outside,
     };
+    let plan = if let Some(link) = &changed.tracked_link {
+        fast_gate_select::for_changed_link(compiled, &changes, rung, link)?
+    } else {
+        let inputs = selection::inputs::unverified(loaded, &repo, &changes);
+        fast_gate_select::for_rung_with_inputs(
+            compiled,
+            select(compiled, &changes)?,
+            rung,
+            &inputs,
+        )?
+    };
     Ok(Made {
-        plan: select(compiled, &changes)?,
+        plan,
         header: format!("for the changes since {reference}"),
         base: Some(changed.base),
         skipped_untracked: Some(changed.skipped_untracked),
@@ -285,18 +308,18 @@ fn paths_from(root: &Path, file: &PathBuf) -> Result<Changes, Failure> {
     Ok(changes)
 }
 
-fn explained(
-    loaded: &Loaded,
-    path: &str,
-    place: &Place,
-    rung: Rung,
-) -> Result<Outcome, Failure> {
+fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<Outcome, Failure> {
     let compiled = &loaded.compiled;
     let plan = for_rung(compiled, explain(compiled, place)?, rung)?;
     let (times, warnings) = times_of(loaded, &plan);
     let mut body = text::trace(&plan.paths[0]);
     body.push('\n');
-    body.push_str(&text::plan(compiled, &times, &plan, &format!("for `{path}` alone")));
+    body.push_str(&text::plan(
+        compiled,
+        &times,
+        &plan,
+        &format!("for `{path}` alone"),
+    ));
     let mut o = Outcome::new().text(body).diagnostics(warnings);
     for (key, value) in json::plan(compiled, &times, &plan) {
         o = o.field(key, value);
@@ -307,7 +330,10 @@ fn explained(
 
 /// The run times of every target the plan names, from the history.
 fn times_of(loaded: &Loaded, plan: &Plan) -> (Times, Vec<Diagnostic>) {
-    let names = plan.run.iter().chain(plan.covered.iter().map(|c| &c.target));
+    let names = plan
+        .run
+        .iter()
+        .chain(plan.covered.iter().map(|c| &c.target));
     runview::last_times(loaded, names.map(|p| p.name.as_str()))
 }
 

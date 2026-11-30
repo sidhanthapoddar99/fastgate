@@ -29,6 +29,18 @@ impl Sample {
         std::fs::write(s.dir.path().join("fast-gate.toml"), CONFIG).expect("write config");
         std::fs::write(s.dir.path().join(".gitignore"), ".git-fixture-home/\n").expect("write");
         git(s.dir.path(), &["init", "-q", "-b", "main"]);
+        let settings = s.dir.path().join(".fastgate-settings");
+        std::fs::create_dir(&settings).expect("machine settings directory");
+        std::fs::write(
+            settings.join("config.toml"),
+            "[defaults]\nbudget = \"45s\"\n",
+        )
+        .expect("machine settings sample");
+        std::fs::write(
+            s.dir.path().join(".git/info/exclude"),
+            ".fastgate-settings/\n",
+        )
+        .expect("ignore the machine settings sample");
         git(s.dir.path(), &["add", "-A"]);
         git(s.dir.path(), &["commit", "-q", "-m", "sample"]);
         // A second commit, so `--changed HEAD~1` has a change to select from while the work
@@ -184,8 +196,14 @@ pub fn guard_off() -> bool {
 /// `GIT_INDEX_FILE` or any other variable, as a git hook would pass, no system or global config, and
 /// a home of its own. So a fixture can never write into the repository the tests run from.
 pub fn git(dir: &Path, args: &[&str]) {
+    let ok = git_command(dir, args).status().expect("git runs").success();
+    assert!(ok, "git {args:?} failed");
+}
+
+pub fn git_command(dir: &Path, args: &[&str]) -> Command {
     let home = dir.join(".git-fixture-home");
-    let ok = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .args(args)
         .current_dir(dir)
         .env_clear()
@@ -198,11 +216,8 @@ pub fn git(dir: &Path, args: &[&str]) {
         .env("GIT_AUTHOR_NAME", "t")
         .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
         .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
-        .status()
-        .expect("git runs")
-        .success();
-    assert!(ok, "git {args:?} failed");
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+    command
 }
 
 pub fn stdout(out: &Output) -> String {
@@ -281,4 +296,30 @@ pub fn tidy(pid: i32) {
     let _ = Command::new("kill")
         .args(["-KILL", &pid.to_string()])
         .status();
+}
+
+/// Declare the host loader and system tools so audit examples can show a complete local run.
+pub fn audit_system_roots() -> String {
+    let aliases = ["/bin", "/lib", "/lib64"]
+        .into_iter()
+        .filter(|name| std::fs::canonicalize(name).is_ok_and(|p| p.starts_with("/usr")))
+        .collect::<Vec<_>>();
+    let mut config = format!(
+        r#"
+[audit.external.system]
+root = "/usr"
+identity-file = "bin/sh"
+aliases = {aliases:?}
+"#
+    );
+    if Path::new("/etc/ld.so.cache").is_file() {
+        config.push_str(
+            r#"
+[audit.external.loader]
+root = "/etc"
+identity-file = "ld.so.cache"
+"#,
+        );
+    }
+    config
 }

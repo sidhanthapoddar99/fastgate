@@ -30,7 +30,13 @@ pub struct In<'a> {
     pub slice: Option<&'a OwnedSlice>,
     pub dir: &'a Folder,
     pub filter: Option<&'a Filter>,
-    pub part: Option<(&'a str, usize)>,
+    pub part: Option<Part<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Part<'a> {
+    pub parent: &'a str,
+    pub index: usize,
 }
 
 pub(super) struct Leaf {
@@ -109,7 +115,7 @@ pub(super) fn run(
         around::mask(phase, &ctx);
     }
     let key = |raw: &str| match t.part {
-        Some((part, _)) => (req.case_key)(&super::parts::case_name(part, raw)),
+        Some(_) => (req.case_key)(&super::parts::case_name(t.name, raw)),
         None => (req.case_key)(raw),
     };
     let outcome = outcome(&pass);
@@ -133,6 +139,7 @@ pub(super) fn run(
         peak_bytes,
         log,
         parts: Vec::new(),
+        observations: launcher.observation().into_iter().collect(),
     };
     Leaf { report, outcome }
 }
@@ -197,20 +204,23 @@ fn launcher(
         .claim_child(t.name)
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
     let slice = t.slice.map(|s| match t.part {
-        Some((_, part)) => s.part(t.index, part),
+        Some(part) => s.part(t.index, part.index),
         None => s.target(t.index),
     });
-    let launcher = Launcher::new(
-        req.root,
-        &t.run.wrap,
-        &super::run_env(req, &t.run.env),
-        t.dir,
-        log_name,
-        slice,
-    )?
-    .with_redactor(super::run_redactor(req.config, req.filter))
-    .with_work_check(t.share.work_check())
-    .with_unit_evidence(t.share.hold_unit());
+    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
+    let watched = super::observation::target(req, t)?;
+    let env = watched
+        .as_ref()
+        .and_then(|w| w.environment.clone())
+        .unwrap_or_else(|| super::run_env(req, &t.run.env));
+    let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
+        .with_redactor(super::run_redactor(req.config, req.filter))
+        .with_work_check(t.share.work_check())
+        .with_unit_evidence(t.share.hold_unit());
+    let launcher = match watched {
+        Some(watched) => launcher.with_recorder(watched.recorder, watched.environment.is_some()),
+        None => launcher,
+    };
     Ok((folder, launcher))
 }
 

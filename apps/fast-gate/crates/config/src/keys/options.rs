@@ -17,6 +17,13 @@ pub struct OptionDef {
     pub flag: &'static str,
 }
 
+/// The machine settings directory, resolved before the machine file is read.
+pub const CONFIG_DIR: OptionDef = OptionDef {
+    key: "config-dir",
+    env: "FASTGATE_CONFIG_DIR",
+    flag: "--config-dir",
+};
+
 pub const OPTIONS: &[OptionDef] = &[
     OptionDef {
         key: "defaults.tier",
@@ -28,6 +35,7 @@ pub const OPTIONS: &[OptionDef] = &[
         env: "FASTGATE_BUDGET",
         flag: "--budget",
     },
+    CONFIG_DIR,
 ];
 
 /// The variable that names the project file, as `--config` does.

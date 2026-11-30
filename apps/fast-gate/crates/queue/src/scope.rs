@@ -308,7 +308,7 @@ fn quiet(cmd: &mut Command) -> bool {
 }
 
 fn quiet_until(cmd: &mut Command, timeout: Duration) -> bool {
-    client::run(cmd, false, timeout).is_ok_and(|(status, _)| status.success())
+    client::run(cmd, timeout).is_ok_and(|(status, _)| status.success())
 }
 
 /// `program`, able to reach the user manager. systemd's tools find the manager only through

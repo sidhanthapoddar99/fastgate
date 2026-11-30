@@ -8,6 +8,8 @@
 
 mod around;
 mod fail_fast;
+mod observation;
+pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
 mod parts;
 mod steps;
 mod target;
@@ -40,6 +42,7 @@ pub struct Request<'a> {
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
     pub run_id: &'a str,
+    pub observation: Option<&'a Observations>,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
     /// Cases to start first, per target.
@@ -75,6 +78,8 @@ pub struct TargetReport {
     pub peak_scope: &'static str,
     pub log: PathBuf,
     pub parts: Vec<PartReport>,
+    /// In-memory evidence from this exact workload, including failed executions.
+    pub observations: Vec<fast_gate_observe::Evidence>,
 }
 
 impl TargetReport {
@@ -150,6 +155,16 @@ pub fn run(
     req: &Request<'_>,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fast_gate_diag::Result<Report> {
+    let _shared_outputs = if uses_shared_paths(req) {
+        if matches!(req.guard, Guard::Off) {
+            return Err(guard::unavailable(
+                "shared step paths need a recoverable run slice",
+            ));
+        }
+        Some(req.scratch.lock_shared_outputs()?)
+    } else {
+        None
+    };
     let share = req.machine.reserve(&Need {
         threads: req.threads,
         connections: 0,
@@ -200,6 +215,30 @@ pub fn run(
         diagnostics,
         stopped,
     })
+}
+
+fn uses_shared_paths(req: &Request<'_>) -> bool {
+    req.targets
+        .iter()
+        .flat_map(|target| req.config.execution_names(target))
+        .any(|name| {
+            req.config
+                .external
+                .iter()
+                .any(|external| external.targets.contains(name))
+                || req
+                    .config
+                    .runs
+                    .get(name)
+                    .into_iter()
+                    .flat_map(|run| &run.needs)
+                    .filter_map(|step| req.config.steps.get(step))
+                    .flat_map(|step| step.inputs.iter().chain(&step.outputs))
+                    .any(|path| {
+                        Path::new(&path.glob).is_absolute()
+                            || path.glob.contains(['*', '?', '[', '{'])
+                    })
+        })
 }
 
 /// The secrets known to the run, including credentials in its targets, steps and filter.
@@ -285,7 +324,11 @@ fn guarded(
                     }
                 })
             })?;
-            let evidence = match share.hold_unit().map(|hold| hold(&slice.dir)).transpose() {
+            let evidence = match share
+                .hold_unit()
+                .map(|hold| hold(&slice.dir, None))
+                .transpose()
+            {
                 Ok(evidence) => evidence,
                 Err(why) => {
                     if slice.stop().is_ok() {
@@ -431,6 +474,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         peak_scope: "none",
         log,
         parts: Vec::new(),
+        observations: Vec::new(),
     }
 }
 

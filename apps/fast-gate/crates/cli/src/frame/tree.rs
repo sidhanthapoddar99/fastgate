@@ -42,6 +42,7 @@ pub fn tree() -> Command {
         .disable_help_subcommand(true)
         .help_template(ROOT_TEMPLATE)
         .arg(json_arg())
+        .arg(commands::load_args::config_dir_arg())
         .before_help(groups(false))
         .before_long_help(groups(true))
         .after_help("Run fast-gate <command> -h for one command, --help for its full page.")
@@ -223,7 +224,15 @@ mod tests {
             own_args(&(spec.command)(), &mut args);
             for (cmd, name) in args {
                 assert!(
-                    !["json", "--json", "--version", "--help"].contains(&name.as_str()),
+                    ![
+                        "json",
+                        "--json",
+                        "config-dir",
+                        "--config-dir",
+                        "--version",
+                        "--help"
+                    ]
+                    .contains(&name.as_str()),
                     "`{cmd}` defines `{name}`, which the frame owns"
                 );
             }
