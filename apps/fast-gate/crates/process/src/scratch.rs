@@ -117,6 +117,12 @@ impl Scratch {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(root: &Path, run: &str) -> Self {
+        Self::start_claim(root.to_path_buf(), run, &mut Vec::new(), open_run)
+            .expect("private scratch")
+    }
+
     /// An empty run can clean stale scratch without claiming a new producer directory.
     pub fn sweep_only(home: &Path, diagnostics: &mut Vec<Diagnostic>) {
         for root in [
@@ -131,8 +137,12 @@ impl Scratch {
         &self.path
     }
 
-    pub fn record_slice(&self, name: &str) -> fast_gate_diag::Result<()> {
-        record(&self.path, "scope", name.as_bytes()).map_err(cannot)
+    pub fn record_slice(
+        &self,
+        claim: &crate::process::scope::SliceClaim,
+    ) -> fast_gate_diag::Result<()> {
+        let bytes = serde_json::to_vec(claim).map_err(|e| cannot(e.into()))?;
+        record(&self.path, "scope", &bytes).map_err(cannot)
     }
 
     pub fn retain_for_recovery(&self) {

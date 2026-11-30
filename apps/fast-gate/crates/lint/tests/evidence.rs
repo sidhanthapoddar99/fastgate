@@ -334,10 +334,12 @@ esac
 "#,
     );
     let mut unit = p.unit(Tool::Ruff, &["pkg"], &[]);
-    if !launchable {
+    if launchable {
+        p.run_limit(&unit, std::time::Duration::from_millis(500))
+    } else {
         unit.launcher = vec!["./absent-launcher".into()];
+        p.run(&unit)
     }
-    p.run_limit(&unit, std::time::Duration::from_millis(500))
 }
 
 fn late_formatter_result() -> fast_gate_lint::UnitResult {

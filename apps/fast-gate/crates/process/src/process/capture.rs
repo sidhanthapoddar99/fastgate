@@ -6,7 +6,7 @@ use fast_gate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -80,7 +80,7 @@ pub type WorkCheck<'a> = &'a (
 
 type InputWriter = JoinHandle<io::Result<()>>;
 
-static SLICES: Mutex<BTreeMap<String, PathBuf>> = Mutex::new(BTreeMap::new());
+static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
 
 impl Session {
     pub fn new() -> Result<Self, Failed> {
@@ -112,18 +112,7 @@ impl Session {
         );
         owned::install().map_err(Failed::Start)?;
         let scratch = Scratch::for_capture(&id).map_err(|d| Failed::Start(d.cause))?;
-        let slice = match placement {
-            Placement::Independent if manager::available().is_ok() => {
-                Some(owned::launching(|| open_slice(&id, &scratch, None))?)
-            }
-            Placement::Leased(Some(parent)) => Some(owned::launching(|| {
-                open_slice(&id, &scratch, Some(parent))
-            })?),
-            Placement::Independent | Placement::Leased(None) => {
-                guard::verify_no_swap().map_err(|d| Failed::Start(d.cause))?;
-                None
-            }
-        };
+        let slice = guarded_slice(&id, &scratch, placement)?;
         Ok(Self {
             scratch,
             slice,
@@ -368,13 +357,37 @@ impl Drop for Session {
     }
 }
 
+fn guarded_slice(
+    id: &str,
+    scratch: &Scratch,
+    placement: Placement<'_>,
+) -> Result<Option<scope::RunSlice>, Failed> {
+    let fallback = || {
+        guard::verify_no_swap()
+            .map(|_| None)
+            .map_err(|d| Failed::Start(d.cause))
+    };
+    let (parent, manager) = match placement {
+        Placement::Independent => match manager::guarded() {
+            Ok(manager) => (None, manager),
+            Err(_) => return fallback(),
+        },
+        Placement::Leased(Some(parent)) => {
+            (Some(parent), manager::guarded().map_err(Failed::Start)?)
+        }
+        Placement::Leased(None) => return fallback(),
+    };
+    owned::launching(|| open_slice(id, scratch, parent, manager)).map(Some)
+}
+
 fn open_slice(
     id: &str,
     scratch: &Scratch,
     parent: Option<&Path>,
+    manager: manager::GuardedManager,
 ) -> Result<scope::RunSlice, Failed> {
-    let slice = scope::RunSlice::start(id, parent, |name| {
-        scratch.record_slice(name).map_err(|d| d.cause)
+    let slice = scope::RunSlice::start_guarded(id, parent, manager, |claim| {
+        scratch.record_slice(claim).map_err(|d| d.cause)
     })
     .map_err(|failure| match failure {
         scope::StartFailure::Unsubmitted(why) | scope::StartFailure::Retired(why) => {
@@ -385,14 +398,14 @@ fn open_slice(
             Failed::Start(why)
         }
     })?;
-    lock(&SLICES).insert(slice.name.clone(), slice.dir.clone());
+    lock(&SLICES).insert(slice.name.clone(), slice.clone());
     Ok(slice)
 }
 
 pub(super) fn stop_scopes() {
     let slices = std::mem::take(&mut *lock(&SLICES));
-    for (name, path) in slices {
-        let _ = scope::stop_named(&name, &path);
+    for slice in slices.into_values() {
+        let _ = slice.stop();
     }
 }
 
@@ -506,21 +519,4 @@ fn incomplete(error: io::Error) -> Failed {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_capture_cap_before_or_after_exec_is_a_timeout() {
-        let limit = Duration::from_millis(100);
-        for termination in [
-            drain::Termination::StartupCap,
-            drain::Termination::WorkloadCap,
-        ] {
-            let result = complete_within_limit(termination, limit);
-            assert!(
-                matches!(result, Err(Failed::Timeout(actual)) if actual == limit),
-                "{result:?}"
-            );
-        }
-    }
-}
+mod tests;

@@ -459,7 +459,7 @@ fn removing_an_oxlint_custom_ignore_in_a_child_directory_checks_unchanged_source
 fn an_edit_between_worker_selection_and_capture_setup_refuses_the_report() {
     use std::os::unix::fs::PermissionsExt;
 
-    if common::guard_off() || fast_gate_process::process::manager::available().is_err() {
+    if common::guard_off() {
         return; // This fixture intercepts the user manager's capture-slice setup.
     }
     for raced in ["a.py", "b.py"] {
