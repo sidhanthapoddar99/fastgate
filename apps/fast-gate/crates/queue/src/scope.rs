@@ -35,7 +35,7 @@ mod client;
 mod oom;
 mod ownership;
 pub use oom::HeldUnit;
-pub(crate) use oom::SliceMemory;
+pub(crate) use oom::{LauncherOom, SliceMemory};
 pub(crate) use ownership::{SliceOwnership, description};
 #[cfg(test)]
 pub(crate) use ownership::{

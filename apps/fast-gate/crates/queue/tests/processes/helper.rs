@@ -313,6 +313,11 @@ pub fn run_helper() {
         allocate(Path::new(&args[at + 1]));
         return;
     }
+    if args.iter().any(|a| a == "fgq-oom-scope") {
+        // Four times the fixture's cap, touched page by page, so only the kernel can end it.
+        std::hint::black_box(vec![0x42_u8; 1 << 30]);
+        return;
+    }
     let Ok(mode) = std::env::var("FGQ_MODE") else {
         return;
     };

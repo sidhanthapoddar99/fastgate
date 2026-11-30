@@ -21,6 +21,12 @@ pub(crate) struct SliceMemory {
     pub(crate) cpu_usec: Option<u64>,
 }
 
+#[derive(Debug)]
+pub(crate) enum LauncherOom {
+    Kernel(u64),
+    Scope,
+}
+
 impl Slice {
     pub(crate) fn final_memory(
         &self,
@@ -28,6 +34,43 @@ impl Slice {
         pin: &OwnedFd,
     ) -> Result<SliceMemory, String> {
         let cpu_usec = machine::usage_from_pin(pin).and_then(|usage| usage.cpu_usec);
+        let kills = self.read_memory_kills(pin)?;
+        // The pin was bound to this activation before sampling. Seeing the same invocation
+        // and inode after the read rules out a restart that retained the inode.
+        let shown = properties(&self.name, &["ControlGroupId", "InvocationID"])?;
+        if !self.sample_owner_matches(owner, &shown)? {
+            return Err(self.memory_owner_changed());
+        }
+        Ok(SliceMemory {
+            owner: owner.clone(),
+            kills,
+            cpu_usec,
+        })
+    }
+
+    pub(crate) fn launcher_oom(
+        &self,
+        owner: &SliceOwnership,
+        pin: &OwnedFd,
+        scope_invocation: Option<&str>,
+    ) -> Result<Option<LauncherOom>, String> {
+        let kills = self.read_memory_kills(pin).ok().filter(|kills| *kills > 0);
+        let shown = properties(&self.name, &["ControlGroupId", "InvocationID"]);
+        let owned = match shown {
+            Ok(shown) => self.sample_owner_matches(owner, &shown)?,
+            Err(_) => false,
+        };
+        let scope = match scope_invocation {
+            Some(invocation) => scope_oom_evidence(&self.scope, invocation)?,
+            None => false,
+        };
+        if scope {
+            return Ok(Some(LauncherOom::Scope));
+        }
+        Ok(kills.filter(|_| owned).map(LauncherOom::Kernel))
+    }
+
+    fn read_memory_kills(&self, pin: &OwnedFd) -> Result<u64, String> {
         let pin = pin.try_clone().map_err(|e| e.to_string())?;
         let path = self.dir.join("memory.events");
         let events = crate::bounded_io::with_deadline(move || {
@@ -40,32 +83,55 @@ impl Slice {
                 path.display()
             )
         })?;
-        // The pin was bound to this activation before sampling. Seeing the same invocation
-        // and inode after the read rules out a restart that retained the inode.
-        self.verify_sample_owner(owner)?;
-        Ok(SliceMemory {
-            owner: owner.clone(),
-            kills: memory_kills(&events).map_err(|e| format!("{} {e}", path.display()))?,
-            cpu_usec,
-        })
+        memory_kills(&events).map_err(|e| format!("{} {e}", path.display()))
     }
 
-    fn verify_sample_owner(&self, owner: &SliceOwnership) -> Result<(), String> {
+    // An unavailable source supplies no proof. An affirmative identity conflict invalidates
+    // recovery even if the other source appears to report an OOM.
+    fn sample_owner_matches(&self, owner: &SliceOwnership, shown: &str) -> Result<bool, String> {
         let SliceOwnership::Owned {
             inode, invocation, ..
         } = owner
         else {
             return Err("no verified slice owner for the memory counters".into());
         };
-        let shown = properties(&self.name, &["ControlGroupId", "InvocationID"])?;
-        let manager_inode = property(&shown, "ControlGroupId").and_then(|id| id.parse().ok());
-        if property(&shown, "InvocationID") != Some(invocation) || manager_inode != Some(*inode) {
-            return Err(format!(
-                "the original invocation no longer owns the memory counters for {}",
-                self.name
-            ));
+        let observed = property(shown, "InvocationID").filter(|id| valid_invocation(id));
+        let manager_inode = property(shown, "ControlGroupId")
+            .and_then(|id| id.parse::<u64>().ok())
+            .filter(|id| *id != 0);
+        if observed.is_some_and(|id| id != invocation)
+            || manager_inode.is_some_and(|id| id != *inode)
+        {
+            return Err(self.memory_owner_changed());
         }
-        Ok(())
+        Ok(observed.is_some() && manager_inode.is_some())
+    }
+
+    fn memory_owner_changed(&self) -> String {
+        format!(
+            "the original invocation no longer owns the memory counters for {}",
+            self.name
+        )
+    }
+}
+
+/// After the launcher died, an unreadable, absent or unidentified scope proves nothing. Another
+/// activation under this run's unit name contradicts the identity the launcher recorded.
+fn scope_oom_evidence(unit: &str, expected: &str) -> Result<bool, String> {
+    let Ok(record) = scope_record(unit, expected) else {
+        return Ok(false);
+    };
+    match record {
+        ScopeRecord::Gone | ScopeRecord::Unidentified => Ok(false),
+        ScopeRecord::Other => Err(not_this_scope(unit)),
+        ScopeRecord::Ours { result, failed } => {
+            if failed {
+                // The dead launcher can no longer clear its own failed unit. The result is
+                // already read, so a refused reset leaves only a stale entry behind.
+                let _ = reset_failed(unit);
+            }
+            Ok(result.as_deref() == Some("oom-kill"))
+        }
     }
 }
 
@@ -91,6 +157,12 @@ pub struct HeldUnit {
 }
 
 impl HeldUnit {
+    pub(crate) fn invocation(&self) -> Option<&str> {
+        self.scope
+            .as_ref()
+            .map(|(_, invocation)| invocation.as_str())
+    }
+
     pub(super) fn from_slice(dir: &Path, fd: OwnedFd) -> Self {
         Self {
             dir: dir.to_owned(),
@@ -167,7 +239,7 @@ impl HeldUnit {
     /// Either oomd mark, or a retained oom-kill result, proves the unit must not pass.
     pub fn killed(&self) -> Result<bool, String> {
         let result = self.scope.as_ref().map_or(Ok(false), |(unit, invocation)| {
-            scope_killed(unit, "InvocationID", invocation)
+            scope_killed(unit, invocation)
         });
         let attempted = self.marked("user.oomd_ooms");
         let killed = self.marked("user.oomd_kill");
@@ -282,29 +354,63 @@ pub(super) fn verify_monitor(unit: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn scope_killed(unit: &str, identity: &str, expected: &str) -> Result<bool, String> {
-    let output = properties(unit, &["LoadState", "ActiveState", "Result", identity])?;
-    if output.lines().any(|l| l == "LoadState=not-found") {
+/// What systemd retains for a scope unit, judged against this run's activation.
+enum ScopeRecord {
+    Gone,
+    Unidentified,
+    Other,
+    Ours {
+        result: Option<String>,
+        failed: bool,
+    },
+}
+
+fn scope_record(unit: &str, expected: &str) -> Result<ScopeRecord, String> {
+    let names = ["LoadState", "ActiveState", "Result", "InvocationID"];
+    let shown = properties(unit, &names)?;
+    if property(&shown, "LoadState") == Some("not-found") {
+        return Ok(ScopeRecord::Gone);
+    }
+    let record = match property(&shown, "InvocationID").filter(|id| valid_invocation(id)) {
+        None => ScopeRecord::Unidentified,
+        Some(id) if id != expected => ScopeRecord::Other,
+        Some(_) => ScopeRecord::Ours {
+            result: property(&shown, "Result")
+                .filter(|result| !result.is_empty())
+                .map(str::to_owned),
+            failed: property(&shown, "ActiveState") == Some("failed"),
+        },
+    };
+    Ok(record)
+}
+
+fn scope_killed(unit: &str, expected: &str) -> Result<bool, String> {
+    match scope_record(unit, expected)? {
         // Default CollectMode keeps failed units. The held inode still supplies the oomd marks.
-        return Ok(false);
-    }
-    if property(&output, identity) != Some(expected) {
-        return Err(format!(
-            "systemd no longer identifies {unit} as this run's scope"
-        ));
-    }
-    let result = output
-        .lines()
-        .find_map(|l| l.strip_prefix("Result="))
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| format!("{unit} has no readable systemd result"))?;
-    if output.lines().any(|l| l == "ActiveState=failed") {
-        // The name belongs to this run. Retire only our own failed unit after reading its result.
-        if !quiet(user_command("systemctl").args(["--user", "reset-failed", "--", unit])) {
-            return Err(format!("systemd did not reset the failed unit {unit}"));
+        ScopeRecord::Gone => Ok(false),
+        ScopeRecord::Unidentified | ScopeRecord::Other => Err(not_this_scope(unit)),
+        ScopeRecord::Ours { result, failed } => {
+            let result = result.ok_or_else(|| format!("{unit} has no readable systemd result"))?;
+            if failed {
+                // The name belongs to this run. Retire only our own failed unit after reading its
+                // result.
+                reset_failed(unit)?;
+            }
+            Ok(result == "oom-kill")
         }
     }
-    Ok(result == "oom-kill")
+}
+
+fn reset_failed(unit: &str) -> Result<(), String> {
+    if quiet(user_command("systemctl").args(["--user", "reset-failed", "--", unit])) {
+        Ok(())
+    } else {
+        Err(format!("systemd did not reset the failed unit {unit}"))
+    }
+}
+
+fn not_this_scope(unit: &str) -> String {
+    format!("systemd no longer identifies {unit} as this run's scope")
 }
 
 #[cfg(test)]
