@@ -100,7 +100,7 @@ fn carrier(index: usize) -> String {
 
 /// Internal transport names are unavailable to target environments.
 pub fn reserved_environment_name(name: &str) -> bool {
-    name.starts_with(CARRIER) || name == super::writes::READER_LOCATION
+    name.starts_with(CARRIER)
 }
 
 fn verify_names<'a>(names: impl IntoIterator<Item = &'a str>) -> io::Result<()> {

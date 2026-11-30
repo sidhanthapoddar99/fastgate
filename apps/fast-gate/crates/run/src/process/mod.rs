@@ -462,6 +462,7 @@ impl Launcher {
             Retire::Clean if self.forced.load(Ordering::Relaxed) => Retire::Killed,
             r => r,
         };
+        self.verify_reader_mounts();
         let faults = std::mem::take(&mut *lock(&self.faults));
         Finished {
             peak_bytes,

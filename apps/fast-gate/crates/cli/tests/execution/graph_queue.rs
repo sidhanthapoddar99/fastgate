@@ -609,7 +609,7 @@ if "$1" __output-view reader "$2" > wrong-role 2> wrong-role-error; then exit 9;
 #[test]
 #[ignore = "requires a locally approved unprivileged FUSE mount"]
 fn the_cli_publishes_before_two_readers_and_can_retire_the_output() {
-    let mut sample = common::Sample::new();
+    let mut sample = common::Sample::on_disk();
     sample.dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     common::git(sample.dir.path(), &["init", "-q", "-b", "main"]);
     let queue_disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
@@ -886,7 +886,7 @@ fn prepare_proofs(sample: &common::Sample) -> Vec<PathBuf> {
 #[test]
 #[ignore = "requires bubblewrap, a systemd guard and local queue disk"]
 fn a_refused_prepare_reaudit_revokes_the_exact_certificate() {
-    let sample = common::Sample::new();
+    let sample = common::Sample::on_disk();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     single_prepare(&sample, "if test -e refuse-prepare; then exit 9; fi");
     let audit = &["audit", "bundle", "--prepare"];
@@ -1015,7 +1015,7 @@ command = ["true"]
 #[test]
 #[ignore = "requires Linux Landlock, guarded strace, Python 3 and local queue disk"]
 fn an_outside_write_through_a_cwd_alias_is_denied_by_the_mount() {
-    let sample = common::Sample::new();
+    let sample = common::Sample::on_disk();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let outside = sample.dir.path().join("outside");
     std::fs::create_dir(&outside).unwrap();
@@ -1060,7 +1060,7 @@ PYTHON
 #[test]
 #[ignore = "requires Linux Landlock, guarded strace, Python 3 and local queue disk"]
 fn a_prepare_audit_can_keep_an_incomplete_diagnostic_trace() {
-    let sample = common::Sample::new();
+    let sample = common::Sample::on_disk();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     single_prepare(
         &sample,
@@ -1106,7 +1106,7 @@ PYTHON
 #[test]
 #[ignore = "requires bubblewrap, a systemd guard, Python 3 and local queue disk"]
 fn a_prepare_audit_enforces_the_same_namespace_on_serial_and_shared_routes() {
-    let sample = common::Sample::new();
+    let sample = common::Sample::on_disk();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let outside = sample.dir.path().join("outside");
     std::fs::write(&outside, "unchanged").unwrap();
@@ -1167,7 +1167,7 @@ PYTHON
 #[test]
 #[ignore = "requires bubblewrap, a systemd guard and Python 3"]
 fn a_prepare_cache_is_warm_at_its_recipe_path_without_adopting_host_files() {
-    let sample = common::Sample::new();
+    let sample = common::Sample::on_disk();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let root = sample.dir.path();
     std::fs::create_dir(root.join("builder")).unwrap();
@@ -1235,7 +1235,7 @@ PYTHON
 fn a_propagated_mount_discards_the_shared_prepare_and_runs_local_prepares() {
     use std::os::unix::fs::PermissionsExt;
 
-    let sample = common::Sample::new();
+    let sample = common::Sample::on_disk();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let visible = tempfile::Builder::new()
         .permissions(std::fs::Permissions::from_mode(0o700))
@@ -1402,7 +1402,7 @@ fn with_host_fuse<T>(parent: &Path, during_mount: impl FnOnce() -> T) -> T {
 #[test]
 #[ignore = "requires bubblewrap, unprivileged FUSE and a systemd guard"]
 fn an_isolated_fast_gate_source_mount_does_not_reach_a_prepare() {
-    let sample = common::Sample::new();
+    let sample = common::Sample::on_disk();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     single_prepare(
         &sample,
@@ -1513,7 +1513,7 @@ while ! test -f release-query; do sleep .02; done
 #[test]
 #[ignore = "requires Landlock, unprivileged FUSE and a systemd guard"]
 fn a_sandboxed_reader_can_only_query_its_own_generation_as_a_reader() {
-    let sample = common::Sample::new();
+    let sample = common::Sample::on_disk();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let helper = env!("CARGO_BIN_EXE_fast-gate");
     single_prepare(&sample, "");
@@ -1533,7 +1533,6 @@ if test -f other-generation; then
   refuse reader "$other"
 fi
 printf 'reader-generation %s\n' "$FASTGATE_OUTPUT_GENERATION"
-printf 'reader-query-directory %s\n' "$FASTGATE_READER_VIEW_SOCKET_DIR"
 "#
     );
     let original = std::fs::read_to_string(&config).unwrap();
@@ -1564,8 +1563,8 @@ printf 'reader-query-directory %s\n' "$FASTGATE_READER_VIEW_SOCKET_DIR"
                 .unwrap()
         };
         let generation = field("reader-generation ");
-        let directory = field("reader-query-directory ");
-        let dir = std::fs::File::open(directory).unwrap();
+        let log_path = Path::new(report["targets"][0]["parts"][0]["log"].as_str().unwrap());
+        let dir = std::fs::File::open(log_path.parent().unwrap()).unwrap();
         use std::os::fd::AsRawFd;
         let socket = format!("/proc/self/fd/{}/reader-output-view.sock", dir.as_raw_fd());
         let denied = std::os::unix::net::UnixStream::connect(socket).unwrap_err();
@@ -1577,9 +1576,23 @@ printf 'reader-query-directory %s\n' "$FASTGATE_READER_VIEW_SOCKET_DIR"
 #[test]
 #[ignore = "requires bubblewrap, unprivileged FUSE and a systemd guard"]
 fn sandboxed_readers_have_distinct_charged_tmp_directories() {
-    let sample = common::Sample::new();
+    let sample = common::Sample::on_disk();
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let fixed = tempfile::NamedTempFile::new_in("/tmp").unwrap();
+    let views = sample
+        .views
+        .path()
+        .join(format!("fast-gate-views-{}", rustix::process::geteuid()));
+    let witness = views.join("unassigned");
+    std::fs::create_dir_all(&views).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&views, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::create_dir(&witness).unwrap();
+    std::fs::write(
+        witness.join("foreign-generated-input"),
+        "no reader may see this",
+    )
+    .unwrap();
     std::fs::write(fixed.path(), "host witness").unwrap();
     single_prepare(&sample, "");
     let config = sample.dir.path().join("fast-gate.toml");
@@ -1593,13 +1606,15 @@ fn sandboxed_readers_have_distinct_charged_tmp_directories() {
             r#"
 test "$TMPDIR" = /tmp
 test ! -e '{path}'
+test ! -e '{foreign}'
 printf '%s' '{reader}' > '{path}'
 dd if=/dev/zero of=/tmp/charged bs=1M count=4 status=none
 sleep .15
 test "$(cat '{path}')" = '{reader}'
 printf 'private-tmp %s\n' "$(stat -c %d:%i /tmp)"
 "#,
-            path = fixed.path().display()
+            path = fixed.path().display(),
+            foreign = witness.join("foreign-generated-input").display()
         );
         let command = serde_json::json!(["sh", "-ec", script]);
         writeln!(
@@ -1616,7 +1631,7 @@ printf 'private-tmp %s\n' "$(stat -c %d:%i /tmp)"
     );
     assert_eq!(code, 0, "{proof}");
     let (doc, code) = stage_command(&sample, disk.path(), &["run", "bundle"], false);
-    assert_eq!(code, 0, "{doc}");
+    assert_eq!(code, 0, "{doc}\n{}", reader_logs(&doc));
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     let mut identities = Vec::new();
     for part in doc["targets"][0]["parts"].as_array().unwrap() {
@@ -2085,7 +2100,7 @@ fn stage_under_flock(sample: &common::Sample, queue: &Path) -> (serde_json::Valu
 #[test]
 #[ignore = "requires a locally approved unprivileged FUSE mount"]
 fn a_filtered_prepare_cannot_fund_a_larger_full_prepare() {
-    let mut sample = common::Sample::new();
+    let mut sample = common::Sample::on_disk();
     sample.dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     common::git(sample.dir.path(), &["init", "-q", "-b", "main"]);
     let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
@@ -2216,7 +2231,7 @@ command = ["sh", "-ec", 'test -n "$FASTGATE_OUTPUT_GENERATION"; test "$(cat "$FA
         &["run", "forward", "same", "reverse"],
         false,
     );
-    assert_eq!(code, 0, "{doc}");
+    assert_eq!(code, 0, "{doc}\n{}", reader_logs(&doc));
     assert_eq!(doc["cases"]["passed"], 3, "{doc}");
     let steps = doc["steps"].as_array().unwrap();
     assert_eq!(steps.len(), 4, "{doc}");

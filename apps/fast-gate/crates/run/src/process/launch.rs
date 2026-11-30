@@ -86,6 +86,22 @@ impl Launcher {
             .is_some())
     }
 
+    pub(super) fn verify_reader_mounts(&self) {
+        if !self
+            .writes
+            .as_ref()
+            .is_some_and(|boundary| matches!(boundary.profile, WriteProfile::Reader(_)))
+        {
+            return;
+        }
+        let reason = match self.prepare_mount_changed() {
+            Ok(false) => return,
+            Ok(true) => "the reader mount tree changed during execution".to_owned(),
+            Err(why) => format!("could not verify the reader's mount receipt: {why}"),
+        };
+        self.fault(Diagnostic::error(&code::INTERRUPTED, reason));
+    }
+
     pub(super) fn retire_output_query(&self) {
         let Some(boundary) = &self.writes else {
             return;
@@ -131,7 +147,7 @@ impl Launcher {
                 &boundary.roots,
                 env,
                 cutoff,
-                (path, identity),
+                (path, identity, self.mount_receipt_name()),
                 binding,
                 &boundary.temporary,
             ),

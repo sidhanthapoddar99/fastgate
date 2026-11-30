@@ -14,36 +14,105 @@ use std::{
 #[derive(Serialize, Deserialize)]
 pub(super) struct ExcludedViews {
     path: PathBuf,
-    device: Vec<u8>,
-    backing_path: PathBuf,
+    backing: Backing,
 }
 
-impl ExcludedViews {
-    pub(super) fn identify() -> io::Result<Self> {
-        let views = ViewRoot::claim()?;
-        let mount = fs::statx(&views, c"", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)?;
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct Backing {
+    device: Vec<u8>,
+    path: PathBuf,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct HostTemporary {
+    host: Backing,
+    granted: Backing,
+}
+
+impl HostTemporary {
+    pub(super) fn identify(grant: impl AsFd) -> io::Result<Self> {
+        let host = Path::new("/tmp");
+        let fd = pinned(host)?;
+        let path = std::fs::read_link(format!("/proc/self/fd/{}", grant.as_fd().as_raw_fd()))?;
+        Ok(Self {
+            host: Backing::identify(host, fd)?,
+            granted: Backing::identify(&path, grant)?,
+        })
+    }
+
+    pub(super) fn check_mounts(&self, table: &[u8]) -> io::Result<()> {
+        self.host.check_mounts(table, |backing, point| {
+            if point == Path::new("/tmp") && *backing == self.granted {
+                return Ok(());
+            }
+            Err(io::Error::other(format!(
+                "mount `{}` covers the host temporary filesystem",
+                point.display(),
+            )))
+        })
+    }
+}
+
+impl Backing {
+    fn identify(path: &Path, fd: impl AsFd) -> io::Result<Self> {
+        let mount = fs::statx(fd, c"", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)?;
         if mount.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
-            return Err(io::Error::other("the source-view mount ID is unavailable"));
+            return Err(io::Error::other("the excluded mount ID is unavailable"));
         }
         let inventory = std::fs::read("/proc/self/mountinfo")?;
         let id = mount.stx_mnt_id.to_string();
         let fields = inventory
             .split(|byte| *byte == b'\n')
             .find(|line| line.starts_with(id.as_bytes()) && line.get(id.len()) == Some(&b' '))
-            .ok_or_else(|| io::Error::other("the source-view mount is missing from mountinfo"))?;
+            .ok_or_else(|| io::Error::other("the excluded mount is missing from mountinfo"))?;
         let columns: Vec<_> = fields.split(|byte| *byte == b' ').collect();
         let [_, _, device, backing, point, ..] = columns.as_slice() else {
-            return Err(io::Error::other("the source-view mount row is incomplete"));
+            return Err(io::Error::other("the excluded mount row is incomplete"));
         };
         let point = mount_path(point)?;
-        let relative = views
-            .path()
-            .strip_prefix(&point)
-            .map_err(io::Error::other)?;
+        let relative = path.strip_prefix(point).map_err(io::Error::other)?;
         Ok(Self {
-            path: views.path().to_owned(),
             device: device.to_vec(),
-            backing_path: mount_path(backing)?.join(relative),
+            path: mount_path(backing)?.join(relative),
+        })
+    }
+
+    fn check_mounts(
+        &self,
+        table: &[u8],
+        matches: impl Fn(&Backing, &Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        for line in table
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
+            let fields: Vec<_> = line.split(|byte| *byte == b' ').collect();
+            if let [_, _, device, root, point, ..] = fields.as_slice()
+                && *device == self.device
+            {
+                let path = mount_path(root)?;
+                if overlaps(&self.path, &path) {
+                    matches(
+                        &Self {
+                            device: device.to_vec(),
+                            path,
+                        },
+                        &mount_path(point)?,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ExcludedViews {
+    pub(super) fn identify() -> io::Result<Self> {
+        let views = ViewRoot::claim()?;
+        let path = views.path().to_owned();
+        Ok(Self {
+            backing: Backing::identify(&path, views)?,
+            path,
         })
     }
 
@@ -52,9 +121,11 @@ impl ExcludedViews {
         argv: &mut Vec<OsString>,
         declared: &[PathBuf],
         local_paths: Vec<PathBuf>,
+        hide_tmp: bool,
     ) -> io::Result<Vec<OwnedFd>> {
         let mut view = ToolView {
             local_paths,
+            hide_tmp,
             ..ToolView::default()
         };
         self.add_siblings(Path::new("/"), argv, &mut view)?;
@@ -76,6 +147,7 @@ impl ExcludedViews {
                 continue;
             }
             if self.path == path
+                || (view.hide_tmp && path == Path::new("/tmp"))
                 || matches!(path.as_os_str().as_encoded_bytes(), b"/dev" | b"/proc")
             {
                 continue;
@@ -144,19 +216,8 @@ impl ExcludedViews {
     /// Reject aliases too. Mountinfo names roots within each filesystem, so a
     /// bind of the tmpfs under some other spelling cannot hide its coverage.
     pub(super) fn check_mounts(&self, table: &[u8]) -> io::Result<()> {
-        for line in table
-            .split(|byte| *byte == b'\n')
-            .filter(|line| !line.is_empty())
-        {
-            let fields: Vec<_> = line.split(|byte| *byte == b' ').collect();
-            if let [_, _, device, root, point, ..] = fields.as_slice()
-                && *device == self.device
-                && overlaps(&self.backing_path, &mount_path(root)?)
-            {
-                return Err(self.refused(&mount_path(point)?));
-            }
-        }
-        Ok(())
+        self.backing
+            .check_mounts(table, |_, point| Err(self.refused(point)))
     }
 
     fn refused(&self, path: &Path) -> io::Error {
@@ -174,6 +235,7 @@ struct ToolView {
     split: Vec<PathBuf>,
     bound: Vec<PathBuf>,
     local_paths: Vec<PathBuf>,
+    hide_tmp: bool,
 }
 
 impl ToolView {
@@ -204,8 +266,10 @@ mod tests {
     fn refuses_a_bind_alias_to_the_hidden_mounts() {
         let views = ExcludedViews {
             path: "/dev/shm/fast-gate-views-1000".into(),
-            device: b"0:29".to_vec(),
-            backing_path: "/fast-gate-views-1000".into(),
+            backing: Backing {
+                device: b"0:29".to_vec(),
+                path: "/fast-gate-views-1000".into(),
+            },
         };
         assert!(views.check_path(Path::new("/dev/shm")).is_err());
         assert!(views.check_path(Path::new("/dev/shm/fixture")).is_ok());
@@ -218,6 +282,32 @@ mod tests {
             views
                 .check_mounts(b"25 1 0:29 /fixture /scratch rw - tmpfs tmpfs rw\n")
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_reader_accepts_only_its_private_tmp_bind() {
+        let temp = HostTemporary {
+            host: Backing {
+                device: b"0:29".to_vec(),
+                path: "/".into(),
+            },
+            granted: Backing {
+                device: b"0:29".to_vec(),
+                path: "/owned/data".into(),
+            },
+        };
+        assert!(
+            temp.check_mounts(b"25 1 0:29 /owned/data /tmp rw - tmpfs tmpfs rw\n")
+                .is_ok()
+        );
+        assert!(
+            temp.check_mounts(b"25 1 0:29 / /tmp ro - tmpfs tmpfs rw\n")
+                .is_err()
+        );
+        assert!(
+            temp.check_mounts(b"25 1 0:29 /other /alias ro - tmpfs tmpfs rw\n")
+                .is_err()
         );
     }
 

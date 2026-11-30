@@ -23,7 +23,6 @@ use std::{
 };
 
 pub(super) const PATH: &str = "/dev/fast-gate-producer.sock";
-pub(in crate::sandbox::launch) const READER_LOCATION: &str = "FASTGATE_READER_VIEW_SOCKET_DIR";
 const LIMIT: usize = 8192;
 const REPLY_BUDGET: Duration = Duration::from_secs(2);
 const PIN: OFlags = OFlags::PATH.union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
@@ -124,10 +123,6 @@ impl Server {
 
     pub(super) fn socket(&self) -> &OwnedFd {
         &self.socket
-    }
-
-    pub(super) fn directory(&self) -> &OwnedFd {
-        &self.directory
     }
 
     pub(super) fn serve(&self, supervisor: &OwnedFd, cutoff: MonotonicDeadline) -> io::Result<()> {
@@ -269,36 +264,17 @@ pub(super) fn request(role: QueryRole, generation: &str) -> io::Result<Option<St
 
 fn open_socket() -> io::Result<Option<OwnedFd>> {
     match fs::open(PATH, PIN, Mode::empty()) {
-        Ok(fd) => {
-            if !fs::fstatvfs(&fd)?
+        Ok(fd)
+            if fs::fstatvfs(&fd)?
                 .f_flag
-                .contains(StatVfsMountFlags::RDONLY)
-            {
-                return Err(io::Error::other("the producer query socket is writable"));
-            }
-            return Ok(Some(fd));
+                .contains(StatVfsMountFlags::RDONLY) =>
+        {
+            Ok(Some(fd))
         }
-        Err(Errno::NOENT) => {}
-        Err(why) => return Err(why.into()),
+        Ok(_) => Err(io::Error::other("the output query socket is writable")),
+        Err(Errno::NOENT) => Ok(None),
+        Err(why) => Err(why.into()),
     }
-    let Some(directory) = std::env::var_os(READER_LOCATION) else {
-        return Ok(None);
-    };
-    let directory = super::open_dir(Path::new(&directory))?;
-    let socket = fs::openat2(
-        directory,
-        QueryRole::Reader.socket_name(),
-        PIN,
-        Mode::empty(),
-        WITHIN,
-    )?;
-    if !fs::fstatvfs(&socket)?
-        .f_flag
-        .contains(StatVfsMountFlags::RDONLY)
-    {
-        return Err(io::Error::other("the reader query socket is writable"));
-    }
-    Ok(Some(socket))
 }
 
 fn accepted(io: &mut Control<'_>) -> io::Result<()> {
@@ -348,7 +324,6 @@ fn host_view(
                 &assigned.generation,
                 &assigned.registration,
             ])
-            .env_remove(READER_LOCATION)
             .stdin(Stdio::null())
             .stdout(output.try_clone()?),
     )?;

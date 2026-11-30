@@ -9,8 +9,9 @@ use crate::sandbox::launch::{Control, EXECUTE, namespace_prefix, receive_descrip
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
 mod exclude;
+mod temporary;
 mod watch;
-use exclude::ExcludedViews;
+use exclude::{ExcludedViews, HostTemporary};
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, StatxFlags};
 use rustix::io::{self as rxio, FdFlags};
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,7 @@ use std::{
     path::{Component, Path, PathBuf},
     process::{Command, ExitCode, ExitStatus, Stdio},
 };
+use temporary::Temporary;
 use watch::{MountChanged, MountWatch};
 
 const HELPER: &str = "/dev/fast-gate-prepare-exec";
@@ -46,6 +48,8 @@ struct Setup {
     devices: Vec<Device>,
     broker: Option<Grant>,
     excluded: ExcludedViews,
+    hidden_tmp: Option<HostTemporary>,
+    output: Option<Grant>,
     env: Vec<OsString>,
     started: std::time::Duration,
     cutoff: MonotonicDeadline,
@@ -191,15 +195,45 @@ impl Grant {
     }
 }
 
+pub(super) enum Profile<'a> {
+    Prepare {
+        declared: &'a [PathBuf],
+        producer: Option<QueryBinding>,
+    },
+    Reader {
+        binding: QueryBinding,
+        temporary: PathBuf,
+    },
+}
+
 pub(super) fn launch(
     mut roots: Vec<Root>,
     payload: Command,
     cutoff: MonotonicDeadline,
     receipt: (PathBuf, (u64, u64), String),
-    declared: &[PathBuf],
-    producer: Option<QueryBinding>,
+    profile: Profile<'_>,
 ) -> io::Result<ExitCode> {
     let started = now()?;
+    let (declared, broker, temp, output) = match profile {
+        Profile::Prepare { declared, producer } => (
+            declared,
+            producer.map(|binding| (QueryRole::Producer, binding)),
+            None,
+            None,
+        ),
+        Profile::Reader { binding, temporary } => {
+            let fd = pinned(binding.root())?;
+            let output = Grant::identity(binding.root().to_owned(), fs::fstat(&fd)?);
+            output.verify_read_only()?;
+            let temp = Temporary::claim(&temporary, &mut roots)?;
+            (
+                &[][..],
+                Some((QueryRole::Reader, binding)),
+                Some(temp),
+                Some((output, fd)),
+            )
+        }
+    };
     let mut env: BTreeMap<_, _> = std::env::vars_os().collect();
     for (name, value) in payload.get_envs() {
         if let Some(value) = value {
@@ -217,6 +251,11 @@ pub(super) fn launch(
         devices: Vec::new(),
         broker: None,
         excluded: ExcludedViews::identify()?,
+        hidden_tmp: temp
+            .as_ref()
+            .map(|fd| HostTemporary::identify(fd))
+            .transpose()?,
+        output: None,
         env: env.keys().cloned().collect(),
         started,
         cutoff,
@@ -229,7 +268,9 @@ pub(super) fn launch(
     if let Some(path) = env.get(OsStr::new("PATH")) {
         local_paths.extend(std::env::split_paths(path));
     }
-    let mut descriptors = setup.excluded.tools(&mut argv, declared, local_paths)?;
+    let mut descriptors = setup
+        .excluded
+        .tools(&mut argv, declared, local_paths, temp.is_some())?;
     argv.extend(
         [
             "--unshare-pid",
@@ -247,11 +288,11 @@ pub(super) fn launch(
     let (devices, pins) = Device::mount_all(&mut argv)?;
     setup.devices = devices;
     descriptors.extend(pins);
-    let producer = producer
-        .map(|binding| query::Server::bind(&receipt.0, receipt.1, QueryRole::Producer, binding))
+    let broker = broker
+        .map(|(role, binding)| query::Server::bind(&receipt.0, receipt.1, role, binding))
         .transpose()?;
-    if let Some(producer) = &producer {
-        let socket = rxio::fcntl_dupfd_cloexec(producer.socket(), 0)?;
+    if let Some(broker) = &broker {
+        let socket = rxio::fcntl_dupfd_cloexec(broker.socket(), 0)?;
         let path = Path::new(query::PATH);
         setup.broker = Some(Grant::identity(path.to_owned(), fs::fstat(&socket)?));
         bind(&mut argv, &socket, path, "--ro-bind-fd")?;
@@ -269,15 +310,28 @@ pub(super) fn launch(
     roots.sort_by(|a, b| a.path().cmp(b.path()));
     roots.dedup_by(|a, b| a.path() == b.path());
     for root in roots {
-        let (fd, _) = root.open().map_err(|e| at("pin writable mount", e))?;
         let path = root.path();
+        let private_tmp = temp.is_some() && path == Path::new("/tmp");
+        let fd = if let Some(fd) = temp.as_ref().filter(|_| private_tmp) {
+            rxio::fcntl_dupfd_cloexec(fd, 3)?
+        } else {
+            root.open().map_err(|e| at("pin writable mount", e))?.0
+        };
         if !clean_path(path) {
             return Err(io::Error::other(
                 "a writable mount needs an exact absolute path",
             ));
         }
         setup.excluded.check_source(&fd)?;
-        setup.excluded.check_path(path)?;
+        if !private_tmp {
+            setup.excluded.check_path(path)?;
+            if setup.hidden_tmp.is_some() && path.starts_with("/tmp") {
+                return Err(io::Error::other(format!(
+                    "the reader's writable path `{}` is inside host /tmp",
+                    path.display()
+                )));
+            }
+        }
         if matches!(root, Root::CacheDirectory { .. } | Root::CacheFile { .. }) {
             let dest = pinned(path).map_err(|why| {
                 io::Error::other(format!(
@@ -299,6 +353,11 @@ pub(super) fn launch(
         setup.writable.push(grant);
         descriptors.push(fd);
     }
+    if let Some((output, fd)) = output {
+        bind(&mut argv, &fd, &output.path, "--ro-bind-fd")?;
+        setup.output = Some(output);
+        descriptors.push(fd);
+    }
     argv.extend(["--remount-ro", "/dev", "--remount-ro", "/", "--chdir"].map(OsString::from));
     argv.push(cwd.into_os_string());
     argv.extend(["--", HELPER, PREPARE_EXEC].map(OsString::from));
@@ -316,8 +375,8 @@ pub(super) fn launch(
     if setup.writable.is_empty() {
         return Err(io::Error::other("the prepare has no writable mount"));
     }
-    let status = supervise(&mut command, cutoff, producer.as_ref(), &descriptors);
-    drop(producer);
+    let status = supervise(&mut command, cutoff, broker.as_ref(), &descriptors);
+    drop(broker);
     if let Some(detail) = status.as_ref().err().and_then(MountChanged::detail) {
         record_change(receipt, detail)?;
     }
@@ -474,6 +533,9 @@ pub(super) fn execute(args: &mut impl Iterator<Item = OsString>) -> io::Result<E
             .ok_or_else(|| io::Error::other("a prepare environment value is missing"))?;
         command.env(key, value);
     }
+    if setup.hidden_tmp.is_some() {
+        command.env("TMPDIR", "/tmp");
+    }
     setup.cutoff.time_left()?;
     let status = command
         .status()
@@ -559,6 +621,12 @@ impl Setup {
         }
         let mounts = std::fs::read("/proc/self/mountinfo")?;
         self.excluded.check_mounts(&mounts)?;
+        if let Some(temporary) = &self.hidden_tmp {
+            temporary.check_mounts(&mounts)?;
+        }
+        if let Some(output) = &self.output {
+            output.verify_read_only()?;
+        }
         let allowed: BTreeSet<_> = self
             .writable
             .iter()

@@ -25,8 +25,16 @@ pub struct Sample {
 
 impl Sample {
     pub fn new() -> Self {
+        Self::at(tempfile::tempdir().expect("temp"))
+    }
+
+    pub fn on_disk() -> Self {
+        Self::at(tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap())
+    }
+
+    fn at(dir: tempfile::TempDir) -> Self {
         let s = Self {
-            dir: tempfile::tempdir().expect("temp"),
+            dir,
             home: tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture home"),
             views: tempfile::tempdir_in("/tmp").expect("fixture source mounts"),
         };

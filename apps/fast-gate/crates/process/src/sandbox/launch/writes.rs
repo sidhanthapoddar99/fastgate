@@ -4,7 +4,6 @@ mod mounts;
 mod query;
 mod reader;
 
-pub(in crate::sandbox::launch) use query::READER_LOCATION;
 pub use query::{QueryBinding, QueryRole};
 
 use super::entry;
@@ -22,7 +21,6 @@ use std::{
     process::{Command, ExitCode, ExitStatus},
 };
 
-pub(super) const DISPATCH: &str = "__protected_write_exec";
 pub(super) const PREPARE: &str = "__protected_prepare";
 pub(super) const PREPARE_EXEC: &str = "__protected_prepare_exec";
 pub(super) const READER: &str = "__protected_reader";
@@ -78,7 +76,7 @@ pub fn reader_prefix(
     roots: &[Root],
     env: &mut [(String, String)],
     cutoff: MonotonicDeadline,
-    folder: (PathBuf, (u64, u64)),
+    receipt: (PathBuf, (u64, u64), String),
     reader: &QueryBinding,
     temporary: &Path,
 ) -> io::Result<Vec<String>> {
@@ -87,7 +85,7 @@ pub fn reader_prefix(
         2..2,
         [
             serde_json::to_string(&cutoff)?,
-            serde_json::to_string(&folder)?,
+            serde_json::to_string(&receipt)?,
             serde_json::to_string(reader)?,
             serde_json::to_string(temporary)?,
         ],
@@ -197,8 +195,6 @@ pub(super) fn enter(role: &OsStr, mut args: impl Iterator<Item = std::ffi::OsStr
         mounts::execute(&mut args)
     } else if role == READER {
         reader::launch(&mut args)
-    } else if role == DISPATCH {
-        reader::execute(&mut args)
     } else {
         execute_prepare(&mut args)
     };
@@ -225,7 +221,16 @@ fn execute_prepare(args: &mut impl Iterator<Item = std::ffi::OsString>) -> io::R
     }
     let command = payload(args, &keys)?;
     verify_launcher_io()?;
-    mounts::launch(roots, command, cutoff, receipt, &declared, producer)
+    mounts::launch(
+        roots,
+        command,
+        cutoff,
+        receipt,
+        mounts::Profile::Prepare {
+            declared: &declared,
+            producer,
+        },
+    )
 }
 
 fn payload(

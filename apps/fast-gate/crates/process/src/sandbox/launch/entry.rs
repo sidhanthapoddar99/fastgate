@@ -75,7 +75,6 @@ pub fn dispatch() -> Option<ExitCode> {
         return Some(environment::enter(args));
     }
     if [
-        super::writes::DISPATCH,
         super::writes::PREPARE,
         super::writes::PREPARE_EXEC,
         super::writes::READER,
