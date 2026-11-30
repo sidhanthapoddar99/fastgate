@@ -1,6 +1,6 @@
 //! Reclaim retired artifacts while holding the same cache pin as their writers.
 
-use super::{Identity, Store, disk, sum, tree};
+use super::{Identity, Store, disk, journal, sum, tree};
 use rustix::fs::{self as rx, OFlags};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
@@ -73,7 +73,12 @@ pub fn run(store: Option<&Store>) -> io::Result<Report> {
     for item in root.read_dir()? {
         let item = item?;
         let bucket = item.path();
-        if let Err(error) = prune_one(store, &bucket, boot, &mut report) {
+        let action = if journal::pending(&bucket) {
+            recover_stage(store, &bucket, boot, &mut report)
+        } else {
+            prune_one(store, &bucket, boot, &mut report)
+        };
+        if let Err(error) = action {
             report.kept.push(Kept {
                 cache: item.file_name().to_string_lossy().into_owned(),
                 reason: error.to_string(),
@@ -81,6 +86,14 @@ pub fn run(store: Option<&Store>) -> io::Result<Report> {
         }
     }
     Ok(report)
+}
+
+fn recover_stage(store: &Store, bucket: &Path, boot: &str, report: &mut Report) -> io::Result<()> {
+    let before = disk::occupied(bucket)?;
+    journal::recover(store, bucket, boot)?;
+    let after = disk::occupied(bucket)?;
+    report.reclaimed_bytes = sum(report.reclaimed_bytes, before.saturating_sub(after))?;
+    Ok(())
 }
 
 fn prune_one(store: &Store, bucket: &Path, boot: &str, report: &mut Report) -> io::Result<()> {

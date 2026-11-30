@@ -39,6 +39,26 @@ impl Bucket {
         })
     }
 
+    pub(super) fn allocated(&self) -> io::Result<u64> {
+        allocated(&self.dir, &mut BTreeSet::new())
+    }
+
+    pub(super) fn rename(&mut self, name: &OsStr) -> io::Result<()> {
+        let current = node_stat(&self.catalog, &self.name)?;
+        if identity(&current) != identity(&fs::fstat(&self.dir)?) {
+            return Err(Errno::STALE.into());
+        }
+        fs::renameat_with(
+            &self.catalog,
+            self.name.as_os_str(),
+            &self.catalog,
+            name,
+            fs::RenameFlags::NOREPLACE,
+        )?;
+        self.name = name.to_owned();
+        Ok(())
+    }
+
     pub(super) fn remove(self) -> io::Result<()> {
         let expected = identity(&fs::fstat(&self.dir)?);
         unlink(&self.catalog, &self.name, expected, AtFlags::REMOVEDIR)

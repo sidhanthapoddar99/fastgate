@@ -1,4 +1,4 @@
-use super::{Entry, Identity, NAME, Store, tree};
+use super::{Entry, Identity, NAME, Store, journal, tree};
 use rustix::fs::{self as rx, AtFlags, OFlags};
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -118,18 +118,24 @@ pub(super) fn entry(path: &Path, boot: &str) -> io::Result<Entry> {
 }
 
 pub(super) fn entry_at(bucket: &tree::Bucket, path: &Path, boot: &str) -> io::Result<Entry> {
+    let key = path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or_else(|| io::Error::other("RAM build bucket has no usable name"))?;
+    let record = record_at(bucket, key, boot)?;
+    tree::Target::open(bucket, record.payload)?;
+    Ok(record)
+}
+
+pub(super) fn record_at(bucket: &tree::Bucket, key: &str, boot: &str) -> io::Result<Entry> {
     let file = marker(bucket, MARK, OFlags::RDONLY)?;
     let record: Entry = serde_json::from_reader(file.take(64 * 1024))?;
-    let key = fast_gate_home::ProjectId::from_git_common_dir(&record.checkout).folder_name();
-    if record.boot != boot
-        || !record.checkout.is_absolute()
-        || path.file_name().is_none_or(|name| name != key.as_str())
-    {
+    let expected = fast_gate_home::ProjectId::from_git_common_dir(&record.checkout).folder_name();
+    if record.boot != boot || !record.checkout.is_absolute() || expected != key {
         return Err(io::Error::other(
             "RAM build ownership could not be verified",
         ));
     }
-    tree::Target::open(bucket, record.payload)?;
     Ok(record)
 }
 
@@ -147,14 +153,14 @@ pub(super) fn create(
     checkout_identity: Identity,
     boot: &str,
 ) -> io::Result<(Entry, u64, File)> {
-    DirBuilder::new().mode(0o700).create(bucket)?;
+    let stage = journal::create_stage(bucket)?;
     OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(bucket.join("pin"))?;
-    let pin = pin(bucket)?;
-    let payload = bucket.join(PAYLOAD);
+        .open(stage.join("pin"))?;
+    let pin = pin(&stage)?;
+    let payload = stage.join(PAYLOAD);
     DirBuilder::new().mode(0o700).create(&payload)?;
     let entry = Entry {
         boot: boot.to_owned(),
@@ -168,29 +174,60 @@ pub(super) fn create(
         used_at: 0,
         measured: None,
     };
+    save(&stage, &entry)?;
+    let mut pinned = tree::Bucket::open(&stage)?;
+    verify_pin(&pinned, &pin)?;
+    pinned.rename(
+        bucket
+            .file_name()
+            .ok_or_else(|| io::Error::other("RAM bucket has no name"))?,
+    )?;
     Ok((entry, 0, pin))
 }
 
 pub(super) fn evict(path: &Path, chosen: &Entry, pin: File) -> io::Result<()> {
-    let bucket = tree::Bucket::open(path)?;
+    let mut bucket = tree::Bucket::open(path)?;
     verify_pin(&bucket, &pin)?;
     let read = entry_at(&bucket, path, &chosen.boot)?;
     if read.payload != chosen.payload || read.owner != chosen.owner {
         return Err(io::Error::other("RAM build claim changed before eviction"));
     }
     let target = tree::Target::open(&bucket, read.payload)?;
-    // Inspect the whole tree first. Repeat the mount-boundary checks at deletion.
+    // Inspect the whole tree first. Keep its ownership record through any interrupted removal.
     target.allocated()?;
+    bucket.rename(OsStr::new(&journal::retirement_name(path)?))?;
     target.remove(&bucket)?;
-    remove_marker(&bucket, MARK)?;
+    finish_stage(bucket, &pin)
+}
+
+pub(super) fn finish_stage(bucket: tree::Bucket, pin: &File) -> io::Result<()> {
     match remove_marker(&bucket, "test-binaries.json") {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    let expected = tree::identity(&rx::fstat(&pin)?);
+    remove_marker(&bucket, MARK)?;
+    let expected = tree::identity(&rx::fstat(pin)?);
     tree::unlink(&bucket.dir, OsStr::new("pin"), expected, AtFlags::empty())?;
     bucket.remove()
+}
+
+pub(super) fn occupied(path: &Path) -> io::Result<u64> {
+    match tree::Bucket::open(path) {
+        Ok(bucket) => bucket.allocated(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn quarantined(path: &Path) -> io::Result<u64> {
+    // An interrupted stage with a surviving pin has no verifiable bound for future writes.
+    let _pin = match pin(path) {
+        Ok(pin) => Some(pin),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    occupied(path)
 }
 
 fn remove_marker(bucket: &tree::Bucket, name: &str) -> io::Result<()> {

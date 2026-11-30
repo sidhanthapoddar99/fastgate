@@ -1,6 +1,7 @@
 //! Owned native build targets under the queue's machine-wide RAM budget.
 
 mod disk;
+mod journal;
 pub mod prune;
 mod reclaim;
 mod tree;
@@ -227,7 +228,19 @@ fn scan_caches(
     for item in root.read_dir()? {
         let item = item?;
         let path = item.path();
-        let entry = disk::entry(&path, boot)?;
+        if journal::pending(&path) {
+            let _ = journal::recover(store, &path, boot);
+            used = sum(used, disk::quarantined(&path)?)?;
+            continue;
+        }
+        let entry = match disk::entry(&path, boot) {
+            Ok(entry) => entry,
+            Err(error) if item.file_name() == key => return Err(error),
+            Err(_) => {
+                used = sum(used, disk::quarantined(&path)?)?;
+                continue;
+            }
+        };
         let state = state(store, &path, &entry)?;
         match (item.file_name() == key, state) {
             (true, State::Active(_)) => {
@@ -294,7 +307,13 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
     let mut outstanding = 0_u64;
     for item in root.read_dir()? {
         let path = item?.path();
-        let entry = disk::entry(&path, boot)?;
+        let entry = match disk::entry(&path, boot) {
+            Ok(entry) => entry,
+            Err(_) => {
+                view.occupied_bytes = sum(view.occupied_bytes, disk::quarantined(&path)?)?;
+                continue;
+            }
+        };
         match state(store, &path, &entry)? {
             State::Active(_) => {
                 outstanding = sum(outstanding, entry.growth)?;
@@ -428,6 +447,48 @@ mod tests {
         let after = claim(&store, 12288, 8192, &b, None).expect("can evict idle A");
         assert!(after.dir.is_dir());
         assert!(!artifact.exists());
+    }
+
+    #[test]
+    fn interrupted_create_and_retire_keep_other_checkouts_available() {
+        let temp = fixture_tmpfs();
+        let store = Store::at(&temp.path().join("queue")).expect("queue");
+        let retired = temp.path().join("retired");
+        let fresh = temp.path().join("fresh");
+        fs::create_dir(&retired).expect("old checkout");
+        fs::create_dir(&fresh).expect("new checkout");
+        let cache = fixture_cache(&store, &retired);
+        let payload = cache.dir.clone();
+        let old = payload.parent().expect("bucket");
+        let catalog = old.parent().expect("catalog");
+        let partial =
+            journal::create_stage(&catalog.join("incomplete")).expect("unpublished stage");
+        let unknown = partial.join("unclaimed");
+        fs::write(&unknown, [1; 8192]).expect("retain ambiguous files");
+        drop(cache);
+
+        let boot = crate::store::boot_id().expect("boot");
+        let claim = disk::entry(old, boot).expect("ready record");
+        let pin = disk::pin(old).expect("retirement pin");
+        let mut bucket = tree::Bucket::open(old).expect("pinned bucket");
+        let name = journal::retirement_name(old).expect("retirement name");
+        let tombstone = catalog.join(&name);
+        bucket
+            .rename(std::ffi::OsStr::new(&name))
+            .expect("begin retirement");
+        tree::Target::open(&bucket, claim.payload)
+            .expect("payload")
+            .remove(&bucket)
+            .expect("interrupted after deleting the target");
+        drop(pin);
+
+        let view = inventory(Some(&store)).expect("read-only inventory");
+        assert!(view.occupied_bytes >= 8192, "unproven stage is charged");
+        assert!(tombstone.is_dir());
+        let next = fixture_cache(&store, &fresh);
+        assert!(next.directory().is_dir(), "an unrelated checkout can build");
+        assert!(!tombstone.exists(), "the proven retirement was resumed");
+        assert!(unknown.is_file(), "the unproven stage was not removed");
     }
 
     #[test]
