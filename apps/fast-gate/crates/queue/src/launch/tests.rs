@@ -151,6 +151,91 @@ fn a_lost_create_reply_leaves_a_recoverable_monitor_claim() {
 }
 
 #[test]
+fn a_launcher_that_uses_its_start_budget_defers_monitor_stop() {
+    let root = tempfile::tempdir().expect("private store");
+    let (store, mut lease, slice) = planned(root.path());
+    let id = lease.run().clone();
+    let timeout = Duration::from_secs(2);
+    let mut pending = None;
+    let fault = lease
+        .launch_with_creator(
+            &["true".into()],
+            StartWait::For(timeout),
+            |_| std::thread::sleep(timeout),
+            |planned, ack, cap, weight| {
+                pending = Some(check_claim(&store, &id, planned, ack));
+                planned.create(ack, cap, weight)
+            },
+        )
+        .expect_err("expired launch cannot spawn");
+    assert!(fault.cause.contains("deadline"), "{fault:?}");
+    let pending = pending.expect("durable monitor claim");
+    assert!(
+        slice.dir().is_dir(),
+        "foreground cleanup used no new budget"
+    );
+    assert!(pending.is_file(), "the unbound monitor can be swept");
+    store.cleanup();
+    assert!(pending.is_file(), "the starter still owns its lock");
+    lease.release().expect("release starter's lock");
+    assert_eq!(
+        store.lease_liveness(&store.lease_path(&id)),
+        crate::store::Liveness::Dead
+    );
+    removed(&store, &slice, &pending);
+}
+
+#[test]
+fn a_stalled_pin_leaves_queue_liveness_and_settlement_unproved() {
+    let root = tempfile::tempdir().expect("private store");
+    let (store, lease, slice) = planned(root.path());
+    let registration = lease.record().ticket.registration();
+    let monitor = Monitor::accepted(&slice, "stalled-pin", 256 << 20, 100);
+    let mut record = crate::store::LaunchRecord::admitted();
+    record.stage = Stage::Running;
+    record.registered = Some(registration.seq);
+    record.slice_dir = Some(slice.dir());
+    record.slice_ownership = slice.bind_ownership(&monitor.owner).expect("bound slice");
+    let lock = store.admission().expect("admission");
+    store
+        .write_launch(&lock, lease.run(), &record)
+        .expect("fixture record");
+    lock.release().expect("release admission");
+    lease.release().expect("release starter");
+
+    let live = with_blocked_pin(|_| store.lease_liveness(&store.lease_path(&registration.run)));
+    assert!(
+        matches!(live, crate::store::Liveness::Unknown(why) if why.contains("deadline elapsed"))
+    );
+
+    let mut child = Command::new("/bin/true").spawn().expect("fixture launcher");
+    child.wait().expect("launcher exited");
+    let started = Started {
+        child,
+        store,
+        registration,
+        owns: true,
+        slice: Some(slice.clone()),
+        ack: root.path().join("fixture.ack"),
+        began: Instant::now(),
+        start_window: StartWindow::No,
+        warnings: Vec::new(),
+    };
+    let settled = with_blocked_pin(|end| started.settle(Some(end)));
+    let fault = settled.expect_err("no retirement proof after a pin timeout");
+    assert!(fault.cause.contains("deadline elapsed"), "{fault:?}");
+}
+
+fn with_blocked_pin<T>(work: impl FnOnce(Instant) -> T) -> T {
+    let began = Instant::now();
+    let end = began + Duration::from_millis(350);
+    let result =
+        crate::scope::with_stalled_pin(|| crate::bounded_io::within(Some(end), || work(end)));
+    assert!(began.elapsed() < Duration::from_secs(2));
+    result
+}
+
+#[test]
 fn a_dead_starters_claim_waits_for_delayed_manager_creation() {
     let root = tempfile::tempdir().expect("private store");
     let (store, mut lease, slice) = planned(root.path());

@@ -172,7 +172,18 @@ pub(super) fn launch(
         .map(File::from)
         .map_err(output_fault)?;
     let mut peaks = vec![None; work.picked.targets.len()];
-    let finished = supervised(ctx, &mut lease, &output, &work, &mut peaks)?;
+    let finished = match supervised(ctx, &mut lease, &output, &work, &mut peaks)? {
+        Supervised::Ended(finished, interrupted) => (finished, interrupted),
+        Supervised::UnprovedInterrupt(fault) => {
+            warnings.push(*fault);
+            return Ok(Outcome::supervised(emit::failed(
+                ctx.json,
+                &ctx.path[0],
+                &warnings,
+                130,
+            )));
+        }
+    };
     if matches!(finished.0.ended, Ended::Exited(_))
         && let Some(measured) = finished.0.measured
         && let Err(d) = queue.store.record_run(&project, &target, class, measured)
@@ -246,22 +257,22 @@ fn request(
     })
 }
 
+enum Supervised {
+    Ended(fast_gate_queue::Finished, bool),
+    UnprovedInterrupt(Box<Diagnostic>),
+}
+
 fn supervised(
     ctx: &Ctx<'_>,
     lease: &mut Lease,
     output: &File,
     work: &Work<'_>,
     peaks: &mut [Option<u64>],
-) -> Result<(fast_gate_queue::Finished, bool), Failure> {
+) -> Result<Supervised, Failure> {
     let args = crate::frame::worker_args(&work.picked.targets).map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fast_gate_queue::launch::Interrupt::catch().map_err(output_fault)?;
-    let timeout = work
-        .picked
-        .targets
-        .first()
-        .and_then(|name| work.loaded.config.runs.get(name))
-        .map_or(fast_gate_config::DEFAULT_TIMEOUT, |run| run.timeout);
+    let timeout = fast_gate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let Launch::Started(started) =
         lease.launch_with_memory_wait(&args, StartWait::For(timeout), |cmd| {
             cmd.stdout(out);
@@ -274,8 +285,14 @@ fn supervised(
             Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started").into(),
         );
     };
-    let finished = started.wait_observed(&interrupt, |slice| sample_peaks(slice, work, peaks))?;
-    Ok((finished, interrupt.requested()))
+    let finished = started.wait_observed(&interrupt, |slice| sample_peaks(slice, work, peaks));
+    let interrupted = interrupt.requested();
+    match finished {
+        Err(fault) if interrupted => Ok(Supervised::UnprovedInterrupt(Box::new(
+            (*fault).note("the run was interrupted and retirement was not proved"),
+        ))),
+        result => Ok(Supervised::Ended(result?, interrupted)),
+    }
 }
 
 fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {

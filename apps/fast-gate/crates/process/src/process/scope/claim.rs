@@ -1,12 +1,15 @@
 //! A runner slice can be reclaimed only through the claim submitted with its creation.
 
-use super::{CGROUP_ROOT, manager_command, missing, retire_unit, wait};
+use super::{CGROUP_ROOT, manager_command, missing, retire_unit, wait_until};
+use crate::cgroup;
 use crate::client::{properties, property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags};
 use serde::{Deserialize, Serialize};
+use std::io;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The name and unique description recorded before submitting a transient slice.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -72,22 +75,22 @@ impl SliceClaim {
         format!("fast-gate runner {}", self.nonce)
     }
 
-    pub(super) fn observe(&self, dir: &Path) -> Result<Observed, String> {
+    pub(super) fn observe(&self, dir: &Path, deadline: Instant) -> Result<Observed, String> {
         self.check()?;
-        if missing(dir) {
+        if missing_until(dir, deadline)? {
             return Ok(Observed::Absent);
         }
-        let fields = self.manager_fields()?;
-        if property(&fields, "LoadState") == Some("not-found") && missing(dir) {
+        let fields = self.manager_fields(deadline)?;
+        if property(&fields, "LoadState") == Some("not-found") && missing_until(dir, deadline)? {
             return Ok(Observed::Absent);
         }
         if property(&fields, "Description") != Some(self.description().as_str()) {
             return Err(format!("systemd reports another owner for {}", self.name));
         }
-        self.pin(dir, &fields)
+        self.pin(dir, &fields, deadline)
     }
 
-    pub(super) fn manager_fields(&self) -> Result<String, String> {
+    pub(super) fn manager_fields(&self, deadline: Instant) -> Result<String, String> {
         properties(
             &mut manager_command("systemctl"),
             &self.name,
@@ -98,11 +101,16 @@ impl SliceClaim {
                 "ControlGroupId",
                 "InvocationID",
             ],
-            Duration::from_secs(5),
+            deadline,
         )
     }
 
-    pub(super) fn pin(&self, dir: &Path, fields: &str) -> Result<Observed, String> {
+    pub(super) fn pin(
+        &self,
+        dir: &Path,
+        fields: &str,
+        deadline: Instant,
+    ) -> Result<Observed, String> {
         let group = property(fields, "ControlGroup").unwrap_or_default();
         let same = Path::new(group)
             .strip_prefix("/")
@@ -114,27 +122,7 @@ impl SliceClaim {
                 self.name
             ));
         };
-        let pinned = rustix::fs::openat2(
-            CWD,
-            dir,
-            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-            ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-        )
-        .map_err(|e| format!("could not pin claimed runner slice {}: {e}", dir.display()))?;
-        let stat = rustix::fs::fstat(&pinned).map_err(|e| e.to_string())?;
-        // ControlGroup is a reusable pathname. The manager's cgroup ID binds the
-        // invocation to the kernel inode even if the pathname changes after the read.
-        let group_id = property(fields, "ControlGroupId")
-            .and_then(|id| id.parse::<u64>().ok())
-            .filter(|id| *id != 0)
-            .ok_or_else(|| format!("systemd did not supply a cgroup ID for {}", self.name))?;
-        if group_id != stat.st_ino || stat.st_nlink == 0 {
-            return Err(format!(
-                "systemd's cgroup for {} changed before pinning",
-                self.name
-            ));
-        }
+        let (pinned, stat) = pin_until(dir, property(fields, "ControlGroupId"), deadline)?;
         let identity = Identity {
             device: stat.st_dev,
             inode: stat.st_ino,
@@ -146,6 +134,13 @@ impl SliceClaim {
         Ok(Observed::Bound(pinned, identity))
     }
 
+    pub(super) fn invocation(&self) -> Option<&str> {
+        match &self.phase {
+            Phase::Bound(identity) => Some(&identity.invocation),
+            Phase::Pending => None,
+        }
+    }
+
     pub(super) fn bind(&mut self, proof: Identity) {
         self.phase = Phase::Bound(proof);
     }
@@ -154,23 +149,28 @@ impl SliceClaim {
     pub(super) fn recover(
         &self,
         dir: &Path,
+        deadline: Instant,
         stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
     ) -> Result<(), String> {
-        match self.observe(dir)? {
+        match self.observe(dir, deadline)? {
             Observed::Absent if matches!(self.phase, Phase::Bound(_)) => Ok(()),
             Observed::Absent => Err(format!(
                 "runner slice {} is absent but its creation was unconfirmed",
                 self.name
             )),
             Observed::Bound(pin, identity) => {
-                let result = retire_unit::object(&identity.invocation)
-                    .and_then(|object| stop(&object, &pin));
-                let removed = || rustix::fs::fstat(&pin).is_ok_and(|stat| stat.st_nlink == 0);
+                let pin = Arc::new(pin);
+                let removed = || {
+                    let pin = Arc::clone(&pin);
+                    cgroup::within(deadline, move || Ok(cgroup::unlinked(&pin)))
+                        .is_ok_and(|gone| gone)
+                };
                 if removed() {
                     return Ok(());
                 }
-                result?;
-                if wait(Duration::from_secs(5), removed) {
+                retire_unit::object(&identity.invocation, deadline)
+                    .and_then(|object| stop(&object, &pin))?;
+                if wait_until(deadline, Duration::from_millis(20), removed) {
                     Ok(())
                 } else {
                     Err(format!("runner slice {} has not retired", self.name))
@@ -178,4 +178,31 @@ impl SliceClaim {
             }
         }
     }
+}
+
+fn missing_until(dir: &Path, deadline: Instant) -> Result<bool, String> {
+    let path = dir.to_path_buf();
+    cgroup::within(deadline, move || Ok(missing(&path)))
+        .map_err(|e| format!("could not check the cgroup {}: {e}", dir.display()))
+}
+
+fn pin_until(
+    dir: &Path,
+    group_id: Option<&str>,
+    deadline: Instant,
+) -> Result<(OwnedFd, rustix::fs::Stat), String> {
+    let path = dir.to_path_buf();
+    let group_id = group_id.map(str::to_owned);
+    cgroup::within(deadline, move || {
+        let pin = rustix::fs::openat2(
+            CWD,
+            path,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+        )?;
+        let stat = cgroup::verify_id(&pin, group_id.as_deref()).map_err(io::Error::other)?;
+        Ok((pin, stat))
+    })
+    .map_err(|e| format!("could not pin claimed runner slice {}: {e}", dir.display()))
 }

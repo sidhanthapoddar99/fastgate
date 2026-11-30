@@ -52,6 +52,7 @@ pub use files::{LeaseFile, TicketFile};
 pub(crate) use identity::boot_id;
 pub use identity::{Admission, PRIVATE_QUEUE_ENV};
 use identity::{private_runtime, queue_path};
+pub(crate) use launch::populated_owned;
 pub use launch::{LaunchRecord, Presence, Stage, populated};
 pub use marks::{Holds, Mark};
 
@@ -284,14 +285,14 @@ impl Store {
     /// One whose lease or ticket cannot be told alive or dead is FG8003, exit 3.
     pub fn state(&self, run: &RunId) -> fast_gate_diag::Result<Option<RunState>> {
         match self.lease_liveness(&self.lease_path(run)) {
-            Liveness::Alive => return Ok(Some(RunState::Running)),
+            Liveness::Alive | Liveness::Retiring => return Ok(Some(RunState::Running)),
             Liveness::Unknown(why) => return Err(unknown(run, &why)),
             Liveness::Dead | Liveness::Gone => {}
         }
         match liveness(&self.ticket_path(run)) {
             Liveness::Alive => Ok(Some(RunState::Waiting)),
             Liveness::Unknown(why) => Err(unknown(run, &why)),
-            Liveness::Dead | Liveness::Gone => Ok(None),
+            Liveness::Dead | Liveness::Gone | Liveness::Retiring => Ok(None),
         }
     }
 }

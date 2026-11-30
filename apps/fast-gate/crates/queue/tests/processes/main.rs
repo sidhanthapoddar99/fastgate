@@ -75,8 +75,21 @@ fn a_lease_lasts_until_its_last_descendant_exits() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    let lease = q.admit(request("a", "q", Class::Suite, 6), Wait::No, &mut |_| {});
-    assert!(lease.is_ok(), "{lease:?}");
+    // An empty owned slice keeps the full grant until the admission sweep proves unlink.
+    let _lease = loop {
+        match q.admit(request("a", "q", Class::Suite, 6), Wait::No, &mut |_| {}) {
+            Ok(lease) => break lease,
+            Err(d) => {
+                assert_eq!(d.code.id, code::WOULD_WAIT.id);
+                assert!(
+                    std::time::Instant::now() < end,
+                    "cleanup did not release the grant"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    assert_eq!(q.store.tree(&id("h")).expect("tree"), TreeState::Exited);
     assert_eq!(
         q.store.tree(&id("never")).expect("tree"),
         TreeState::Unknown

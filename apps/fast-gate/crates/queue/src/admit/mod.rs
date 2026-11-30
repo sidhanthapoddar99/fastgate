@@ -300,26 +300,29 @@ impl Queue {
             let disk = crate::bounded_io::within(deadline, || -> fast_gate_diag::Result<_> {
                 let outside = self.store.scan()?;
                 let own_disk = ticket.as_ref().and_then(|own| own.disk.as_ref());
-                Ok(crate::disk::ProbeSet::for_waiter(
+                let disk = crate::disk::ProbeSet::for_waiter(
                     &disk_reader,
                     own_disk,
                     outside.tickets.iter().filter_map(|peer| peer.disk.as_ref()),
-                ))
+                );
+                Ok((disk, !outside.retiring.is_empty()))
             });
             wait.check(&run)?;
-            let disk = disk?;
+            let (disk, retiring) = disk?;
             let a = wait.admission(&self.store, &run)?;
             let step = crate::bounded_io::within(deadline, || {
                 self.step(&a, &mut ticket, &mut file, waiting_for, started, &disk)
-            })?;
+            });
             drop(a);
-            match step {
+            if retiring || matches!(step, Ok(Step::Granted(_))) {
+                let store = self.store.clone();
+                let _ = std::thread::Builder::new().spawn(move || store.cleanup());
+            }
+            match step? {
                 // The grant goes back at once; what dead runs left is set aside beside it, and a
                 // process that exits first leaves the rest to the next sweep.
                 Step::Granted(mut lease) => {
                     lease.slice = planned;
-                    let store = self.store.clone();
-                    let _ = std::thread::Builder::new().spawn(move || store.cleanup());
                     return Ok(*lease);
                 }
                 Step::Waits(v, poll) => {
@@ -502,6 +505,7 @@ impl Queue {
         self.store.recover_memory(a)?;
         let mut scan = self.store.scan()?;
         self.store.reclaim(a, &scan.dead)?;
+        self.store.schedule_retirement(a, &scan.retiring)?;
         // A stalled waiter, and an entry that cannot be read, are still in the queue: their
         // holds and cancels stay for when they check again.
         let mut present: std::collections::BTreeSet<RunId> = scan

@@ -1,10 +1,7 @@
 //! A version check owns its process group until both the exit and the output are known.
 
 use crate::probe;
-use nix::{
-    sys::signal::{Signal, killpg},
-    unistd::Pid,
-};
+use fast_gate_process::{client::signal_child, process::tree::kill_child_session};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_setfl},
@@ -13,7 +10,6 @@ use rustix::{
 };
 use std::{
     io::{self, Read},
-    os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
     sync::OnceLock,
     time::Instant,
@@ -28,29 +24,35 @@ pub(super) fn supported(tracer: &str, until: Instant) -> io::Result<bool> {
     if VERIFIED.get().is_some() {
         return Ok(true);
     }
-    let mut command = Command::new(tracer);
-    command.env_clear().arg("--version");
-    let valid = probe::within(until, move || check(command, until))??;
+    let tracer = tracer.to_owned();
+    let valid = probe::within(until, move || check(&tracer, &["--version"], until))??;
     if valid {
         let _ = VERIFIED.set(());
     }
     Ok(valid)
 }
 
-fn check(mut command: Command, until: Instant) -> io::Result<bool> {
+fn check(program: &str, args: &[&str], until: Instant) -> io::Result<bool> {
     probe::remaining(until)?;
-    let mut child = command
-        .process_group(0)
+    // This child inherits the parent's group, so setsid starts the private session and
+    // execs the probe in place. A descendant holding the pipe cannot outlive cleanup.
+    let mut child = Command::new("/usr/bin/setsid")
+        .env_clear()
+        .args(["--", program])
+        .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .stdin(Stdio::null())
         .spawn()?;
     let collected = collect(&mut child, until);
-    // Keep the leader waitable while signalling its own group, even when a descendant
-    // retained the stdout pipe after the leader exited.
-    let _ = killpg(Pid::from_raw(child.id() as i32), Signal::SIGKILL);
+    let retired = kill_child_session(&child);
+    if retired.is_err() {
+        signal_child(&child, rustix::process::Signal::KILL)?;
+    }
     let exit = child.wait();
-    Ok(collected?.starts_with(PREFIX) && exit?.success())
+    let collected = collected?;
+    retired.map_err(io::Error::other)?;
+    Ok(collected.starts_with(PREFIX) && exit?.success())
 }
 
 fn collect(child: &mut Child, until: Instant) -> io::Result<Vec<u8>> {
@@ -118,10 +120,9 @@ mod tests {
 
     #[test]
     fn a_tracer_child_holding_version_output_cannot_extend_its_deadline() {
-        let mut command = Command::new("/bin/sh");
-        command.args(["-c", "printf 'strace -- version 7.0\\n'; /bin/sleep 60 &"]);
+        let args = ["-c", "printf 'strace -- version 7.0\\n'; /bin/sleep 60 &"];
         let start = Instant::now();
-        let error = check(command, start + Duration::from_millis(200)).unwrap_err();
+        let error = check("/bin/sh", &args, start + Duration::from_millis(200)).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(3));
     }
