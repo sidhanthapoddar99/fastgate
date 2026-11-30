@@ -9,6 +9,7 @@
 
 use super::manager;
 use crate::client::{self, Capture};
+use rustix::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -22,8 +23,10 @@ pub const SLICE_ENV: &str = "FASTGATE_SLICE";
 const APPEAR: Duration = Duration::from_secs(10);
 
 mod claim;
+mod retire_unit;
 pub use claim::SliceClaim;
 use claim::{Identity, Observed};
+use retire_unit::stop_object;
 
 /// The run's own slice, the parent of every target's.
 #[derive(Clone, Debug)]
@@ -63,7 +66,7 @@ impl RunSlice {
             record(&slice.claim)
         });
         if let Err(why) = confirmed {
-            return Err(match slice.claim.recover(&slice.dir) {
+            return Err(match slice.stop() {
                 Ok(()) => StartFailure::Retired(why),
                 Err(cleanup) => StartFailure::Uncertain(format!("{why}; cleanup: {cleanup}")),
             });
@@ -110,9 +113,7 @@ impl RunSlice {
         }) {
             return match self.claim.observe(&self.dir)? {
                 Observed::Bound(_pin, identity) => Ok(identity),
-                Observed::Absent | Observed::Queued => {
-                    Err("the runner slice did not realize its ownership".into())
-                }
+                Observed::Absent => Err("the runner slice did not realize its ownership".into()),
             };
         }
         Err(match read() {
@@ -140,18 +141,16 @@ impl RunSlice {
         }
     }
 
-    /// Kills every process below the slice at once.
-    pub fn kill(&self) -> bool {
-        kill_dir(&self.dir)
+    /// Stops the verified activation and waits for its original cgroup to retire.
+    pub fn stop(&self) -> Result<(), String> {
+        self.stop_with(stop_object)
     }
 
-    /// Stops the slice and every slice below it, so systemd removes their cgroups.
-    pub fn stop(&self) -> Result<(), String> {
-        match self.claim.observe(&self.dir)? {
-            Observed::Absent => Ok(()),
-            Observed::Queued => systemctl(&["stop"], &self.name),
-            Observed::Bound(_pin, _) => stop_with(&self.name, &self.dir, systemctl),
-        }
+    fn stop_with(
+        &self,
+        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.claim.recover(&self.dir, stop)
     }
 }
 
@@ -379,13 +378,21 @@ pub fn leased_target_peak(lease: &Path, run_id: &str, index: usize, parts: usize
 }
 
 pub(crate) fn recover(run: &str, record: &str) -> Result<(), String> {
+    recover_with(run, record, stop_object)
+}
+
+fn recover_with(
+    run: &str,
+    record: &str,
+    stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
+) -> Result<(), String> {
     let claim: SliceClaim = serde_json::from_str(record)
         .map_err(|_| "scratch has no verified runner slice ownership claim")?;
     let name = claim.name();
     let own = run_slice_name(run);
     let manager = manager::manager_dir()?;
     if name == own {
-        return claim.recover(&manager.join(name));
+        return claim.recover(&manager.join(name), stop);
     }
     let parent = name
         .strip_suffix(&format!("-{own}"))
@@ -405,7 +412,7 @@ pub(crate) fn recover(run: &str, record: &str) -> Result<(), String> {
         }
     }
     dir.push(format!("{parent}.slice"));
-    claim.recover(&dir.join(name))
+    claim.recover(&dir.join(name), stop)
 }
 
 fn manager_command(program: &str) -> Command {
@@ -422,53 +429,8 @@ fn manager_command(program: &str) -> Command {
     cmd
 }
 
-fn systemctl(args: &[&str], name: &str) -> Result<(), String> {
-    let mut cmd = manager_command("systemctl");
-    cmd.arg("--user").args(args).arg(name);
-    let (exit, _) = client::run(&mut cmd, Capture::None, Duration::from_secs(5))
-        .map_err(|e| format!("systemctl for {name}: {e}"))?;
-    if exit.success() {
-        Ok(())
-    } else {
-        Err(format!("systemctl for {name} {exit}"))
-    }
-}
-
 fn missing(dir: &Path) -> bool {
     matches!(std::fs::symlink_metadata(dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-}
-
-fn stop_with(
-    name: &str,
-    dir: &Path,
-    control: impl Fn(&[&str], &str) -> Result<(), String>,
-) -> Result<(), String> {
-    let initial = emptied(dir);
-    let mut fault = initial.as_ref().err().cloned();
-    if initial != Ok(true)
-        && !kill_dir(dir)
-        && let Err(why) = control(&["--kill-whom=all", "kill"], name)
-    {
-        fault.get_or_insert(why);
-    }
-    let stopped = control(&["--no-block", "stop"], name);
-    let gone = wait(Duration::from_secs(5), || match emptied(dir) {
-        Ok(gone) => gone,
-        Err(why) => {
-            fault.get_or_insert(why);
-            false
-        }
-    });
-    if let Some(why) = fault {
-        return Err(why);
-    }
-    if !gone {
-        return Err(format!(
-            "processes remain below {} or could not be observed",
-            dir.display()
-        ));
-    }
-    if missing(dir) { Ok(()) } else { stopped }
 }
 
 /// Whether no process is left in the cgroup at `dir`: its count reads 0, or the folder is gone.

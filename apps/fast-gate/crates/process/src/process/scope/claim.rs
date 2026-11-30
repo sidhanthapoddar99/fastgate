@@ -1,6 +1,6 @@
 //! A runner slice can be reclaimed only through the claim submitted with its creation.
 
-use super::{CGROUP_ROOT, emptied, manager_command, missing, systemctl};
+use super::{CGROUP_ROOT, manager_command, missing, retire_unit, wait};
 use crate::client::{properties, property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags};
@@ -35,7 +35,6 @@ pub(super) struct Identity {
 
 pub(super) enum Observed {
     Absent,
-    Queued,
     Bound(OwnedFd, Identity),
 }
 
@@ -75,39 +74,36 @@ impl SliceClaim {
 
     pub(super) fn observe(&self, dir: &Path) -> Result<Observed, String> {
         self.check()?;
-        // A confirmed activation cannot arrive late. Once its cgroup is gone, systemd may
-        // replace the unloaded transient unit with a placeholder under the same name.
-        if matches!(self.phase, Phase::Bound(_)) && missing(dir) {
+        if missing(dir) {
             return Ok(Observed::Absent);
         }
-        let fields = properties(
-            &mut manager_command("systemctl"),
-            &self.name,
-            &["LoadState", "Description", "ControlGroup", "InvocationID"],
-            Duration::from_secs(5),
-        )?;
+        let fields = self.manager_fields()?;
         if property(&fields, "LoadState") == Some("not-found") && missing(dir) {
             return Ok(Observed::Absent);
         }
         if property(&fields, "Description") != Some(self.description().as_str()) {
             return Err(format!("systemd reports another owner for {}", self.name));
         }
-        let group = property(&fields, "ControlGroup").unwrap_or_default();
-        if group.is_empty() && missing(dir) {
-            return match &self.phase {
-                Phase::Pending => Ok(Observed::Queued),
-                Phase::Bound(known)
-                    if property(&fields, "InvocationID") == Some(known.invocation.as_str()) =>
-                {
-                    Ok(Observed::Queued)
-                }
-                Phase::Bound(_) => Err(format!("the runner slice {} changed identity", self.name)),
-            };
-        }
-        self.pin(dir, &fields, group)
+        self.pin(dir, &fields)
     }
 
-    fn pin(&self, dir: &Path, fields: &str, group: &str) -> Result<Observed, String> {
+    pub(super) fn manager_fields(&self) -> Result<String, String> {
+        properties(
+            &mut manager_command("systemctl"),
+            &self.name,
+            &[
+                "LoadState",
+                "Description",
+                "ControlGroup",
+                "ControlGroupId",
+                "InvocationID",
+            ],
+            Duration::from_secs(5),
+        )
+    }
+
+    pub(super) fn pin(&self, dir: &Path, fields: &str) -> Result<Observed, String> {
+        let group = property(fields, "ControlGroup").unwrap_or_default();
         let same = Path::new(group)
             .strip_prefix("/")
             .is_ok_and(|relative| Path::new(CGROUP_ROOT).join(relative) == dir);
@@ -127,6 +123,18 @@ impl SliceClaim {
         )
         .map_err(|e| format!("could not pin claimed runner slice {}: {e}", dir.display()))?;
         let stat = rustix::fs::fstat(&pinned).map_err(|e| e.to_string())?;
+        // ControlGroup is a reusable pathname. The manager's cgroup ID binds the
+        // invocation to the kernel inode even if the pathname changes after the read.
+        let group_id = property(fields, "ControlGroupId")
+            .and_then(|id| id.parse::<u64>().ok())
+            .filter(|id| *id != 0)
+            .ok_or_else(|| format!("systemd did not supply a cgroup ID for {}", self.name))?;
+        if group_id != stat.st_ino || stat.st_nlink == 0 {
+            return Err(format!(
+                "systemd's cgroup for {} changed before pinning",
+                self.name
+            ));
+        }
         let identity = Identity {
             device: stat.st_dev,
             inode: stat.st_ino,
@@ -143,22 +151,31 @@ impl SliceClaim {
     }
 
     /// Keep ambiguous claims on this boot. A lost reply can still materialize the unit.
-    pub(super) fn recover(&self, dir: &Path) -> Result<(), String> {
-        let state = self.observe(dir)?;
-        if matches!(state, Observed::Absent) {
-            if matches!(self.phase, Phase::Bound(_)) {
-                return Ok(());
-            }
-            return Err(format!(
+    pub(super) fn recover(
+        &self,
+        dir: &Path,
+        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
+    ) -> Result<(), String> {
+        match self.observe(dir)? {
+            Observed::Absent if matches!(self.phase, Phase::Bound(_)) => Ok(()),
+            Observed::Absent => Err(format!(
                 "runner slice {} is absent but its creation was unconfirmed",
                 self.name
-            ));
-        }
-        systemctl(&["stop"], &self.name)?;
-        if emptied(dir)? {
-            Ok(())
-        } else {
-            Err(format!("runner slice {} still has processes", self.name))
+            )),
+            Observed::Bound(pin, identity) => {
+                let result = retire_unit::object(&identity.invocation)
+                    .and_then(|object| stop(&object, &pin));
+                let removed = || rustix::fs::fstat(&pin).is_ok_and(|stat| stat.st_nlink == 0);
+                if removed() {
+                    return Ok(());
+                }
+                result?;
+                if wait(Duration::from_secs(5), removed) {
+                    Ok(())
+                } else {
+                    Err(format!("runner slice {} has not retired", self.name))
+                }
+            }
         }
     }
 }

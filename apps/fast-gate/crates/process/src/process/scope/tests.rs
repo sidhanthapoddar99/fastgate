@@ -190,31 +190,6 @@ fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
 }
 
 #[test]
-fn a_failed_initial_count_preserves_the_error_and_still_retires_the_scope() {
-    let dir = tempfile::tempdir().expect("cgroup fixture");
-    let path = dir.path().join("pids.current");
-    std::fs::write(&path, "unreadable-count").expect("initial count");
-    std::fs::write(dir.path().join("cgroup.kill"), "0").expect("kill control");
-    let stopped = std::cell::Cell::new(false);
-    let found = stop_with("fixture.slice", dir.path(), |args, _| {
-        assert_eq!(args, ["--no-block", "stop"]);
-        stopped.set(true);
-        std::fs::write(&path, "0").expect("retired count");
-        Ok(())
-    });
-    assert!(stopped.get());
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("cgroup.kill")).expect("control"),
-        "1"
-    );
-    assert!(
-        found
-            .expect_err("initial read fault")
-            .contains("pids.current")
-    );
-}
-
-#[test]
 fn a_missing_manager_leaves_no_pending_slice_record() {
     let dir = tempfile::tempdir().expect("scratch");
     let record = dir.path().join("scope");
@@ -260,8 +235,9 @@ struct LiveRunner(RunSlice);
 impl LiveRunner {
     fn create(slice: RunSlice) -> Self {
         start_transient(&slice.claim).expect("manager accepted the test slice");
-        let owned = Self(slice);
-        owned.0.confirm().expect("the test slice became active");
+        let mut owned = Self(slice);
+        let identity = owned.0.confirm().expect("the test slice became active");
+        owned.0.claim.bind(identity);
         owned
     }
 }
@@ -339,4 +315,176 @@ fn a_runner_create_collision_and_sweep_leave_the_other_unit_intact() {
         .0
         .confirm()
         .expect("the other unit still owns its cgroup");
+}
+
+fn stop_fixture_by_name(original: &RunSlice) {
+    let mut stop = manager_command("systemctl");
+    stop.args(["--user", "stop", "--", &original.name]);
+    let (status, _) = client::run(&mut stop, Capture::None, Duration::from_secs(5))
+        .expect("stop the original test slice");
+    assert!(status.success(), "retire original test slice: {status}");
+    assert!(wait(Duration::from_secs(5), || missing(&original.dir)));
+}
+
+fn replace_runner(original: &RunSlice) -> LiveRunner {
+    // The fixture owns both activations and deliberately reuses their name.
+    stop_fixture_by_name(original);
+    LiveRunner::create(RunSlice {
+        claim: SliceClaim::new(&original.name).expect("replacement owner"),
+        ..original.clone()
+    })
+}
+
+struct RunningFixture {
+    slice: LiveRunner,
+    payload: std::process::Child,
+}
+
+impl RunningFixture {
+    fn start(slice: LiveRunner) -> Self {
+        let unit = slice.0.name.trim_end_matches(".slice");
+        let payload = manager_command("systemd-run")
+            .args(["--user", "--scope", "--quiet"])
+            .arg(format!("--unit={unit}_payload.scope"))
+            .arg(format!("--slice={}", slice.0.name))
+            .args(["--", "sleep", "60"])
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start the replacement payload");
+        let fixture = Self { slice, payload };
+        let events = fixture.slice.0.dir.join("cgroup.events");
+        assert!(wait(Duration::from_secs(5), || {
+            std::fs::read_to_string(&events)
+                .is_ok_and(|text| text.lines().any(|line| line == "populated 1"))
+        }));
+        fixture
+    }
+
+    fn assert_survives(mut self) {
+        assert!(
+            self.slice.0.dir.exists(),
+            "the replacement slice was stopped"
+        );
+        assert!(
+            self.payload
+                .try_wait()
+                .expect("replacement status")
+                .is_none(),
+            "the replacement payload was signalled"
+        );
+    }
+}
+
+impl Drop for RunningFixture {
+    fn drop(&mut self) {
+        let _ = self.payload.kill();
+        let _ = self.payload.wait();
+    }
+}
+
+fn replace_at_dispatch(
+    original: &RunSlice,
+    object: &str,
+    group: &OwnedFd,
+    replacement: &mut Option<RunningFixture>,
+) -> Result<(), String> {
+    *replacement = Some(RunningFixture::start(replace_runner(original)));
+    stop_object(object, group)
+}
+
+#[test]
+fn a_verified_stop_retires_its_populated_slice() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let id = fixture_name(root.path());
+    let owned = LiveRunner::create(pending_runner(root.path(), &id));
+    let mut fixture = RunningFixture::start(owned);
+    fixture.slice.0.stop().expect("retire the owned tree");
+    assert!(!fixture.slice.0.dir.exists(), "the original cgroup is gone");
+    assert!(!fixture.payload.wait().expect("payload retired").success());
+}
+
+#[test]
+fn normal_runner_shutdown_leaves_a_replacement_at_the_same_name_intact() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let id = fixture_name(root.path());
+    let owned = LiveRunner::create(pending_runner(root.path(), &id));
+    let mut replacement = None;
+    owned
+        .0
+        .stop_with(|object, group| replace_at_dispatch(&owned.0, object, group, &mut replacement))
+        .expect("the original cgroup retired");
+    replacement
+        .expect("replaced after observing ownership")
+        .assert_survives();
+}
+
+#[test]
+fn recovering_a_pending_runner_leaves_a_replacement_at_the_same_name_intact() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let id = fixture_name(root.path());
+    let pending = pending_runner(root.path(), &id);
+    let owned = LiveRunner::create(pending);
+    let record = std::fs::read_to_string(root.path().join(&id).join("scope")).expect("claim");
+    let (_, claim) = record.split_once('\n').expect("boot-stamped claim");
+    let mut replacement = None;
+    recover_with(&id, claim, |object, group| {
+        replace_at_dispatch(&owned.0, object, group, &mut replacement)
+    })
+    .expect("the original cgroup retired");
+    replacement
+        .expect("replaced after observing ownership")
+        .assert_survives();
+}
+
+#[test]
+fn a_pending_claim_cannot_pin_a_replacement_after_the_manager_read() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let id = fixture_name(root.path());
+    let pending = pending_runner(root.path(), &id);
+    let owned = LiveRunner::create(pending.clone());
+    let reading = pending.claim.manager_fields().expect("the initial cgroup");
+    let replacement = replace_runner(&owned.0);
+    assert!(matches!(
+        pending.claim.pin(&pending.dir, &reading),
+        Err(why) if why.contains("changed before pinning")
+    ));
+    replacement
+        .0
+        .confirm()
+        .expect("the replacement stayed active");
+}
+
+#[test]
+fn a_legacy_scope_record_needs_proof_of_retirement_and_grants_no_signal_authority() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let root = root.path();
+    let id = fixture_name(root);
+    let owned = LiveRunner::create(pending_runner(root, &id));
+    let scope = root.join(&id).join("scope");
+
+    // A format-old writer left only the name. Same-boot ownership is unprovable.
+    crate::scratch::record(&root.join(&id), "scope", owned.0.name.as_bytes())
+        .expect("legacy scope");
+    sweep_runner_claims(root);
+    assert!(scope.is_file(), "keep the ambiguous legacy record");
+    owned
+        .0
+        .confirm()
+        .expect("a name alone granted no authority");
+
+    // A different boot proves the original activation is gone, even if its name is reused.
+    let old_boot = format!(
+        "boot 00000000-0000-0000-0000-000000000000\n{}",
+        owned.0.name
+    );
+    std::fs::write(scope, old_boot).expect("old boot record");
+    sweep_runner_claims(root);
+    assert!(
+        !root.join(&id).exists(),
+        "retired legacy scratch is removed"
+    );
+    owned
+        .0
+        .confirm()
+        .expect("an old record cannot stop a current unit");
 }
