@@ -1,5 +1,6 @@
 //! Build lane primitives for the machine coordinator.
 
+pub mod capture;
 mod cargo;
 mod fs;
 mod journal;

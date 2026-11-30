@@ -1,19 +1,14 @@
 //! Snapshot the working bytes allowed in a result-cache source publication.
 
 use fast_gate_cache::{Input, InputKind, Unkeyable};
+use fast_gate_queue::lanes::capture::{self, FileRevision};
 use fast_gate_queue::lanes::{Snapshot, Source};
 use rustix::fs::{self as unix, Mode, OFlags, ResolveFlags, Stat};
 use std::{
     collections::BTreeSet,
-    fs::File,
-    io::Read,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-
-const INSIDE: ResolveFlags = ResolveFlags::BENEATH
-    .union(ResolveFlags::NO_SYMLINKS)
-    .union(ResolveFlags::NO_XDEV);
 
 pub(crate) struct Files(Vec<FileInput>);
 
@@ -21,6 +16,7 @@ struct FileInput {
     path: PathBuf,
     stat: Stat,
     bytes: Vec<u8>,
+    revision: FileRevision,
 }
 
 impl Files {
@@ -67,13 +63,9 @@ impl Files {
         }
         for file in &files {
             fast_gate_observe::probe::remaining(until).map_err(|_| invalid_source())?;
-            let now = FileInput::open_fd(&dir, &file.path)?;
-            if changed(
-                &file.stat,
-                &unix::fstat(&now).map_err(|_| invalid_source())?,
-            ) {
-                return Err(invalid_source());
-            }
+            file.revision
+                .recheck(&dir, &file.path)
+                .map_err(|_| invalid_source())?;
         }
         let found = unix::statat(unix::CWD, root, unix::AtFlags::SYMLINK_NOFOLLOW)
             .map_err(|_| invalid_source())?;
@@ -127,69 +119,21 @@ impl Files {
 }
 
 impl FileInput {
-    fn open_fd(dir: impl rustix::fd::AsFd, path: &Path) -> Result<File, Unkeyable> {
-        if path.as_os_str().is_empty()
-            || !path
-                .components()
-                .all(|component| matches!(component, Component::Normal(_)))
-            || fast_gate_observe::forbidden(path)
-        {
-            return Err(invalid_source());
-        }
-        unix::openat2(
-            dir,
-            path,
-            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-            INSIDE,
-        )
-        .map(File::from)
-        .map_err(|_| invalid_source())
-    }
-
     fn open(dir: impl rustix::fd::AsFd, path: &Path, limit: u64) -> Result<Self, Unkeyable> {
-        let reader = Self::open_fd(dir, path)?;
-        let stat = unix::fstat(&reader).map_err(|_| invalid_source())?;
-        if unix::FileType::from_raw_mode(stat.st_mode) != unix::FileType::RegularFile {
-            return Err(invalid_source());
-        }
-        let size = u64::try_from(stat.st_size).map_err(|_| invalid_source())?;
-        if size > limit {
-            return Err(Unkeyable(
-                "the working source exceeds its funded capture".into(),
-            ));
-        }
-        let mut bytes = Vec::new();
-        (&reader)
-            .take(size + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| invalid_source())?;
-        let after = unix::fstat(&reader).map_err(|_| invalid_source())?;
-        if bytes.len() as u64 != size || changed(&stat, &after) {
-            return Err(invalid_source());
-        }
+        let captured = capture::regular(dir, path, limit, |_, _| Ok(())).map_err(|err| {
+            if err.raw_os_error() == Some(rustix::io::Errno::FBIG.raw_os_error()) {
+                Unkeyable("the working source exceeds its funded capture".into())
+            } else {
+                invalid_source()
+            }
+        })?;
         Ok(Self {
             path: path.to_owned(),
-            stat,
-            bytes,
+            stat: captured.stat,
+            bytes: captured.bytes,
+            revision: captured.revision,
         })
     }
-}
-
-fn changed(before: &Stat, after: &Stat) -> bool {
-    let revision = |st: &Stat| {
-        (
-            st.st_dev,
-            st.st_ino,
-            st.st_mode,
-            st.st_size,
-            st.st_mtime,
-            st.st_mtime_nsec,
-            st.st_ctime,
-            st.st_ctime_nsec,
-        )
-    };
-    revision(before) != revision(after)
 }
 
 fn invalid_source() -> Unkeyable {
