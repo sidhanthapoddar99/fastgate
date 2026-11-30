@@ -13,6 +13,7 @@ path = "tests/main.rs"
 
 [dependencies]
 fast-gate-diag.workspace = true
+fast-gate-process.workspace = true
 tempfile.workspace = true
 
 [lints]

@@ -402,6 +402,7 @@ name = "fast-gate-git"
 version = "0.1.33"
 dependencies = [
  "fast-gate-diag",
+ "fast-gate-process",
  "tempfile",
 ]
 

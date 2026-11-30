@@ -105,22 +105,6 @@ pub(super) fn reaping<T, E>(wait: impl FnOnce() -> Result<Option<T>, E>) -> Resu
     result
 }
 
-pub(super) fn wait(pid: nix::unistd::Pid) -> nix::Result<Option<nix::unistd::Pid>> {
-    use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
-    reaping(|| {
-        loop {
-            match waitpid(pid, Some(WaitPidFlag::WNOHANG)) {
-                Ok(WaitStatus::Exited(pid, _) | WaitStatus::Signaled(pid, _, _)) => {
-                    return Ok(Some(pid));
-                }
-                Ok(WaitStatus::StillAlive) => return Ok(None),
-                Ok(_) | Err(nix::errno::Errno::EINTR) => {}
-                Err(error) => return Err(error),
-            }
-        }
-    })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Usage {
     pub bytes: u64,

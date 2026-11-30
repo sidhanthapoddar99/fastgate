@@ -173,7 +173,7 @@ pub(super) fn launch_in(
     ) -> fast_gate_diag::Result<()>,
     fault: impl Fn(&io::Error) -> Box<fast_gate_diag::Diagnostic>,
 ) -> fast_gate_diag::Result<Child> {
-    let mut child = launching(|| stage(start, scratch)).map_err(|e| fault(&e))?;
+    let mut child = launching(|| stage(start, scratch, deadline)).map_err(|e| fault(&e))?;
     let pid = child.id();
     let result = prepare(pid).and_then(|()| {
         let _held = super::lock(&LAUNCH);
@@ -224,13 +224,17 @@ fn refuse(mut child: Child, why: io::Error) -> io::Error {
 fn stage(
     start: impl FnOnce() -> io::Result<Child>,
     scratch: Option<&std::path::Path>,
+    deadline: Option<std::time::Instant>,
 ) -> io::Result<Child> {
     if launches_blocked() {
         return Err(io::Error::other(
             "an earlier producer's retirement could not be confirmed",
         ));
     }
-    let child = start()?;
+    let child = super::reaper::spawn_with(|| {
+        can_authorize(deadline)?;
+        start()
+    })?;
     let pid = child.id() as i32;
     with_children(|c| {
         c.insert(pid);
