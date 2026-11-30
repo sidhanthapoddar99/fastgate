@@ -1,5 +1,7 @@
 //! Read-only process membership of a cgroup tree.
 
+use super::cgroup::unlink::{await_unlinked, read_unlinked, retry_before};
+use crate::bounded_io::{self, MonotonicDeadline};
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{self, AtFlags, CWD, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
@@ -8,6 +10,10 @@ use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::time::Duration;
+
+const UNLINK_GRACE: Duration = Duration::from_millis(200);
+const UNLINK_POLL: Duration = Duration::from_millis(1);
 
 const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
@@ -18,10 +24,12 @@ const DIRECTORY: OFlags = OFlags::RDONLY
 /// none.
 pub fn members(dir: &Path) -> Result<BTreeSet<u32>, String> {
     let owned = dir.to_owned();
-    crate::bounded_io::with_deadline(move || {
-        members_now(&owned, &|_, group| {
-            crate::bounded_io::text_at(group, Path::new("cgroup.procs"))
-        })
+    bounded_io::with_deadline(move || {
+        members_now(
+            &owned,
+            &|_, group| bounded_io::text_at(group, Path::new("cgroup.procs")),
+            &read_unlinked,
+        )
         .map_err(io::Error::other)
     })
     .map_err(|e| format!("{} could not be scanned: {e}", dir.display()))
@@ -30,9 +38,10 @@ pub fn members(dir: &Path) -> Result<BTreeSet<u32>, String> {
 fn members_now(
     dir: &Path,
     read: &impl Fn(&Path, &OwnedFd) -> io::Result<String>,
+    probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
 ) -> Result<BTreeSet<u32>, String> {
     let mut out = BTreeSet::new();
-    walk(CWD, dir, dir, &mut out, read)?;
+    walk(CWD, dir, dir, &mut out, read, probe)?;
     Ok(out)
 }
 
@@ -42,16 +51,18 @@ fn walk(
     dir: &Path,
     out: &mut BTreeSet<u32>,
     read: &impl Fn(&Path, &OwnedFd) -> io::Result<String>,
+    probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
 ) -> Result<(), String> {
     let group = match fs::openat(parent, name, DIRECTORY, Mode::empty()) {
         Ok(group) => group,
+        // cgroup v2 refuses rename, so a listed child whose name is gone was removed empty.
         Err(Errno::NOENT) => return Ok(()),
         Err(e) => return Err(format!("{} cannot be opened: {e}", dir.display())),
     };
     let procs = dir.join("cgroup.procs");
     let text = match read(&procs, &group) {
         Ok(text) => text,
-        Err(e) if collected(Errno::from_io_error(&e), &group, parent, name) => return Ok(()),
+        Err(e) if collected(Errno::from_io_error(&e), &group, parent, name, probe) => return Ok(()),
         Err(e) => return Err(format!("{} cannot be read: {e}", procs.display())),
     };
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
@@ -63,21 +74,40 @@ fn walk(
 
     let entries = match Dir::read_from(&group) {
         Ok(entries) => entries,
-        Err(e) if collected(Some(e), &group, parent, name) => return Ok(()),
+        Err(e) if collected(Some(e), &group, parent, name, probe) => return Ok(()),
         Err(e) => return Err(format!("{} cannot be listed: {e}", dir.display())),
     };
-    walk_children(&group, dir, entries, out, read)
+    walk_children(&group, dir, entries, out, read, probe)
 }
 
 /// A read failure can be ignored once the exact pinned cgroup is unlinked and no replacement
 /// occupies its name under the pinned parent. A linked or unreadable pin proves nothing.
-fn collected(error: Option<Errno>, group: &OwnedFd, parent: BorrowedFd<'_>, name: &Path) -> bool {
-    matches!(error, Some(Errno::NODEV | Errno::NOENT))
-        && fast_gate_process::cgroup::unlinked(group)
+fn collected(
+    error: Option<Errno>,
+    group: &OwnedFd,
+    parent: BorrowedFd<'_>,
+    name: &Path,
+    probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
+) -> bool {
+    if !matches!(error, Some(Errno::NODEV | Errno::NOENT)) {
+        return false;
+    }
+    // The kernel removes cgroup.procs before it unlinks the directory.
+    let end = bounded_io::effective_cutoff(
+        MonotonicDeadline::after(UNLINK_GRACE).expect("cgroup unlink grace"),
+    );
+    !end.expired()
+        && await_unlinked(
+            || probe(group),
+            || retry_before(|| end.remaining(), UNLINK_POLL),
+        )
+        .unwrap_or(false)
+        && !end.expired()
         && matches!(
             fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW),
             Err(Errno::NOENT)
         )
+        && !end.expired()
 }
 
 fn walk_children(
@@ -86,6 +116,7 @@ fn walk_children(
     entries: Dir,
     out: &mut BTreeSet<u32>,
     read: &impl Fn(&Path, &OwnedFd) -> io::Result<String>,
+    probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
 ) -> Result<(), String> {
     for entry in entries {
         let entry = entry.map_err(|e| format!("{} cannot be listed: {e}", dir.display()))?;
@@ -104,7 +135,7 @@ fn walk_children(
             kind => kind,
         };
         if kind == FileType::Directory {
-            walk(group.as_fd(), name, &child, out, read)?;
+            walk(group.as_fd(), name, &child, out, read, probe)?;
         }
     }
     Ok(())
@@ -129,22 +160,63 @@ mod tests {
     }
 
     #[test]
-    fn enodev_from_an_unlinked_child_leaves_the_other_members() {
+    fn a_child_unlinks_after_its_procs_file_disappears() {
+        for error in [Errno::NODEV, Errno::NOENT] {
+            collects_after_procs(error);
+        }
+    }
+
+    fn collects_after_procs(error: Errno) {
         let dir = tempfile::tempdir().expect("temp");
         let child = dir.path().join("gone");
+        let child_procs = child.join("cgroup.procs");
         std::fs::create_dir(&child).expect("child cgroup");
+        std::fs::write(&child_procs, "").expect("empty child");
         std::fs::write(dir.path().join("cgroup.procs"), "1\n").expect("parent members");
         let sibling = dir.path().join("sibling");
         std::fs::create_dir(&sibling).expect("sibling cgroup");
         std::fs::write(sibling.join("cgroup.procs"), "2\n").expect("sibling members");
-        let members = members_now(dir.path(), &|procs, _| {
-            if procs == child.join("cgroup.procs") {
-                std::fs::remove_dir(&child).expect("collect the child during its read");
-                return Err(rustix::io::Errno::NODEV.into());
-            }
-            crate::bounded_io::text_now(procs)
+        let first = std::cell::Cell::new(true);
+        let members = members_now(
+            dir.path(),
+            &|procs, group| {
+                if procs == child_procs {
+                    std::fs::remove_file(procs).expect("remove procs before the directory");
+                    return Err(error.into());
+                }
+                bounded_io::text_at(group, Path::new("cgroup.procs"))
+            },
+            &|group| {
+                let gone = read_unlinked(group)?;
+                if first.replace(false) {
+                    assert!(child.is_dir() && !child_procs.exists() && !gone);
+                    // Finish collection only after the walk sampled the still-linked pin.
+                    std::fs::remove_dir(&child).expect("unlink the child after the first probe");
+                }
+                Ok(gone)
+            },
+        );
+        assert_eq!(members, Ok(BTreeSet::from([1, 2])), "{error}");
+    }
+
+    #[test]
+    fn a_child_removal_wait_cannot_outlive_the_walk_cutoff() {
+        let dir = tempfile::tempdir().expect("temp");
+        let child = dir.path().join("linked");
+        std::fs::create_dir(&child).expect("child cgroup");
+        let parent = fs::open(dir.path(), DIRECTORY, Mode::empty()).expect("pin the parent");
+        let name = Path::new("linked");
+        let group = fs::openat(&parent, name, DIRECTORY, Mode::empty()).expect("pin the child");
+        let elapsed = MonotonicDeadline::after(Duration::ZERO).expect("elapsed cutoff");
+        bounded_io::within_cutoff(Some(elapsed), || {
+            assert!(!collected(
+                Some(Errno::NODEV),
+                &group,
+                parent.as_fd(),
+                name,
+                &|_| panic!("an elapsed walk may not probe the child again"),
+            ));
         });
-        assert_eq!(members, Ok(BTreeSet::from([1, 2])));
     }
 
     #[test]
@@ -155,23 +227,28 @@ mod tests {
             let child = root.join("child");
             std::fs::create_dir_all(&child).expect("child cgroup");
             std::fs::write(root.join("cgroup.procs"), "1\n").expect("parent members");
-            let members = members_now(&root, &|procs, _| {
-                if procs != child.join("cgroup.procs") {
-                    return crate::bounded_io::text_now(procs);
-                }
-                match change {
-                    "linked" => {}
-                    "moved" => {
-                        std::fs::rename(&child, dir.path().join("moved")).expect("move the child");
+            let members = members_now(
+                &root,
+                &|procs, _| {
+                    if procs != child.join("cgroup.procs") {
+                        return bounded_io::text_now(procs);
                     }
-                    "replaced" => {
-                        std::fs::remove_dir(&child).expect("collect the child");
-                        std::fs::create_dir(&child).expect("reuse the cgroup name");
+                    match change {
+                        "linked" => {}
+                        "moved" => {
+                            std::fs::rename(&child, dir.path().join("moved"))
+                                .expect("move the child");
+                        }
+                        "replaced" => {
+                            std::fs::remove_dir(&child).expect("collect the child");
+                            std::fs::create_dir(&child).expect("reuse the cgroup name");
+                        }
+                        _ => unreachable!(),
                     }
-                    _ => unreachable!(),
-                }
-                Err(Errno::NODEV.into())
-            });
+                    Err(Errno::NODEV.into())
+                },
+                &read_unlinked,
+            );
             let why = members.expect_err("the walk has no proof that the name is empty");
             assert!(
                 why.contains("child/cgroup.procs cannot be read"),
