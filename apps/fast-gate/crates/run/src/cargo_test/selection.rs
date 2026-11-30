@@ -3,6 +3,7 @@
 use crate::{contract::RunCtx, process::Retire};
 use fast_gate_config::RustBuild;
 use serde::Deserialize;
+use std::path::PathBuf;
 
 #[derive(Deserialize)]
 struct Workspace {
@@ -14,6 +15,8 @@ struct Workspace {
 struct Package {
     id: String,
     name: String,
+    version: String,
+    manifest_path: PathBuf,
     targets: Vec<Target>,
 }
 
@@ -36,7 +39,7 @@ pub(super) fn has_no_library(ctx: &RunCtx<'_>, build: &RustBuild) -> bool {
     let mut argv = cargo("metadata", build);
     argv.extend(["--no-deps".into(), "--format-version=1".into()]);
     let Some(workspace): Option<Workspace> =
-        observe(ctx, &argv, |line| serde_json::from_str(line).ok())
+        observe_one(ctx, &argv, |line| serde_json::from_str(line).ok())
     else {
         return false;
     };
@@ -47,10 +50,47 @@ pub(super) fn has_no_library(ctx: &RunCtx<'_>, build: &RustBuild) -> bool {
                 .iter()
                 .all(|id| package_has_no_library(&workspace, id));
     }
+    if build
+        .packages
+        .iter()
+        .any(|spec| spec.contains(['*', '?', '[']))
+    {
+        return tree_has_no_library(ctx, build, &workspace);
+    }
     build
         .packages
         .iter()
         .all(|spec| selected_has_no_library(ctx, build, &workspace, spec))
+}
+
+fn tree_has_no_library(ctx: &RunCtx<'_>, build: &RustBuild, workspace: &Workspace) -> bool {
+    // Cargo tree resolves the same package selectors as Cargo test. Match each printed
+    // root to one exact workspace package before relying on its target inventory.
+    let mut argv = [
+        "cargo",
+        "tree",
+        "--depth",
+        "0",
+        "--prefix",
+        "none",
+        "--no-dedupe",
+        "--color",
+        "never",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    argv.extend(crate::cargo_selection_args(build));
+    observe(ctx, &argv, |line| {
+        (!line.is_empty()).then(|| {
+            let mut matches = workspace.packages.iter().filter(|package| {
+                package.manifest_path.parent().is_some_and(|dir| {
+                    line == format!("{} v{} ({})", package.name, package.version, dir.display())
+                })
+            });
+            matches.next().is_some_and(Package::has_no_library) && matches.next().is_none()
+        })
+    })
+    .is_some_and(|roots| !roots.is_empty() && roots.into_iter().all(|no_library| no_library))
 }
 
 fn selected_has_no_library(
@@ -59,21 +99,9 @@ fn selected_has_no_library(
     workspace: &Workspace,
     spec: &str,
 ) -> bool {
-    if spec.contains(['*', '?', '[']) && !spec.contains(['/', ':', '@', '#']) {
-        let Ok(glob) = globset::Glob::new(spec) else {
-            return false;
-        };
-        let glob = glob.compile_matcher();
-        let mut matches = workspace
-            .packages
-            .iter()
-            .filter(|package| glob.is_match(&package.name));
-        return matches.next().is_some_and(Package::has_no_library)
-            && matches.all(Package::has_no_library);
-    }
     let mut argv = cargo("pkgid", build);
     argv.extend(["--package".into(), spec.into()]);
-    observe(ctx, &argv, |line| {
+    observe_one(ctx, &argv, |line| {
         workspace
             .packages
             .iter()
@@ -98,11 +126,20 @@ fn cargo(subcommand: &str, build: &RustBuild) -> Vec<String> {
     ]
 }
 
+fn observe_one<T>(
+    ctx: &RunCtx<'_>,
+    argv: &[String],
+    parse: impl FnMut(&str) -> Option<T>,
+) -> Option<T> {
+    let [value]: [T; 1] = observe(ctx, argv, parse)?.try_into().ok()?;
+    Some(value)
+}
+
 fn observe<T>(
     ctx: &RunCtx<'_>,
     argv: &[String],
     mut parse: impl FnMut(&str) -> Option<T>,
-) -> Option<T> {
+) -> Option<Vec<T>> {
     let mut values = Vec::new();
     let ended = ctx.launcher.run(
         argv,
@@ -122,6 +159,5 @@ fn observe<T>(
     {
         return None;
     }
-    let [value]: [T; 1] = values.try_into().ok()?;
-    Some(value)
+    Some(values)
 }

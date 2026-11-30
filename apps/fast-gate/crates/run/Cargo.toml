@@ -14,7 +14,6 @@ fast-gate-config.workspace = true
 fast-gate-diag.workspace = true
 fast-gate-observe.workspace = true
 fast-gate-process.workspace = true
-globset.workspace = true
 libc.workspace = true
 nix.workspace = true
 quick-xml.workspace = true

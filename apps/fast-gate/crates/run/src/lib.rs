@@ -25,6 +25,17 @@ pub use verdict::{CaseStatus, TargetStatus, Why};
 
 /// The same Cargo build inputs for both Rust runners and the doctest pass.
 fn cargo_args(build: &fast_gate_config::RustBuild, profile_flag: &str) -> Vec<String> {
+    let mut args = cargo_selection_args(build);
+    if let Some(dir) = &build.target_dir {
+        args.extend(["--target-dir".into(), dir.clone()]);
+    }
+    if let Some(profile) = &build.profile {
+        args.extend([profile_flag.into(), profile.clone()]);
+    }
+    args
+}
+
+fn cargo_selection_args(build: &fast_gate_config::RustBuild) -> Vec<String> {
     let mut args = vec![
         "--locked".into(),
         "--manifest-path".into(),
@@ -35,12 +46,6 @@ fn cargo_args(build: &fast_gate_config::RustBuild, profile_flag: &str) -> Vec<St
     }
     if !build.features.is_empty() {
         args.extend(["--features".into(), build.features.join(",")]);
-    }
-    if let Some(dir) = &build.target_dir {
-        args.extend(["--target-dir".into(), dir.clone()]);
-    }
-    if let Some(profile) = &build.profile {
-        args.extend([profile_flag.into(), profile.clone()]);
     }
     args
 }

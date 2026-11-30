@@ -582,6 +582,85 @@ fi
 }
 
 #[test]
+fn nextest_checks_cargos_actual_package_selection_after_failed_doctest_discovery() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let glob = format!("{NEXTEST}packages = ['[^ab]*']\n");
+    fs::write(root.join("fast-gate.toml"), &glob).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver = '3'\nmembers = ['amber', 'core']\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = 'amber'\nversion = '0.1.0'\n\n[[package]]\nname = 'core'\nversion = '0.1.0'\n",
+    )
+    .unwrap();
+    for name in ["amber", "core"] {
+        let member = root.join(name);
+        fs::create_dir_all(member.join("src")).unwrap();
+        fs::write(
+            member.join("Cargo.toml"),
+            format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n"),
+        )
+        .unwrap();
+    }
+    let amber = root.join("amber/src");
+    let core = root.join("core/src");
+    fs::write(amber.join("lib.rs"), LIB).unwrap();
+    fs::write(
+        core.join("main.rs"),
+        "fn main() {}\n#[test] fn wrong_package() { panic!(\"wrong package\"); }\n",
+    )
+    .unwrap();
+
+    let (doc, exit) = run(&sample, &[], &[]);
+    assert_eq!(exit, 0, "Cargo selected the amber library: {doc}");
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+
+    let tools = tempfile::tempdir().unwrap();
+    let path = fixture::cargo_shim(
+        tools.path(),
+        r#"
+if [ "$1" = test ]; then
+    for arg in "$@"; do
+        if [ "$arg" = --doc ]; then
+            echo 'error: no library targets found in package `amber`' >&2
+            exit 101
+        fi
+    done
+fi
+"#,
+    );
+    let (doc, exit) = run(&sample, &[], &[("PATH", &path)]);
+    assert_eq!(exit, 3, "the selected library failed discovery: {doc}");
+    assert!(
+        doc.to_string()
+            .contains("Cargo did not finish listing its tests"),
+        "{doc}"
+    );
+
+    fs::remove_file(amber.join("lib.rs")).unwrap();
+    fs::remove_file(core.join("main.rs")).unwrap();
+    fs::write(
+        amber.join("main.rs"),
+        "fn main() {}\n#[test] fn unit() {}\n",
+    )
+    .unwrap();
+    fs::write(core.join("lib.rs"), LIB).unwrap();
+    for config in [format!("{NEXTEST}packages = ['amber']\n"), glob] {
+        fs::write(root.join("fast-gate.toml"), &config).unwrap();
+        let (doc, exit) = run(&sample, &[], &[]);
+        assert_eq!(
+            exit, 0,
+            "Cargo selected the amber binary with {config}: {doc}"
+        );
+        assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+    }
+}
+
+#[test]
 fn both_rust_runners_use_the_rustdoc_program_from_cargo_config() {
     let sample = project();
     let root = sample.dir.path();
