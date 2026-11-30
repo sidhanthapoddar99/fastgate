@@ -33,6 +33,7 @@ pub(crate) use watch::start_block;
 pub use watch::{StartWait, Watch};
 pub(crate) use watch::{check_start, check_time};
 
+use crate::bounded_io::MonotonicDeadline;
 use crate::history::Measured;
 use crate::lease::Lease;
 use crate::model::{Registration, RunId};
@@ -150,6 +151,53 @@ pub struct Finished {
     pub unmeasured: Option<String>,
 }
 
+type LaneGate<'a> =
+    dyn FnMut(&Slice, &SliceOwnership, MonotonicDeadline) -> std::io::Result<()> + 'a;
+
+#[derive(Default)]
+struct LaunchBinding<'a> {
+    job_input: Option<&'a str>,
+    lane_gate: Option<&'a mut LaneGate<'a>>,
+}
+
+fn bind_lane_scope(
+    slice: Option<&Slice>,
+    owned: &SliceOwnership,
+    cutoff: MonotonicDeadline,
+    gate: &mut LaneGate<'_>,
+) -> std::io::Result<()> {
+    let slice =
+        slice.ok_or_else(|| std::io::Error::other("lane launch requires an owned slice"))?;
+    let budget = cutoff.advisory(|| {}).ok_or(rustix::io::Errno::OVERFLOW)?;
+    crate::bounded_io::within(Some(budget), || {
+        let path = slice.dir();
+        while !cutoff.expired() {
+            if let Ok(owned) = slice.bind_ownership(owned)
+                && bound_lane_scope(&path, &owned)?
+                && !cutoff.expired()
+            {
+                gate(slice, &owned, cutoff)?;
+                if cutoff.expired() {
+                    return Err(rustix::io::Errno::TIMEDOUT.into());
+                }
+                return Ok(());
+            }
+            // The manager places the launcher before it waits at the ack gate.
+            std::thread::sleep(cutoff.remaining().min(Duration::from_millis(5)));
+        }
+        Err(rustix::io::Errno::TIMEDOUT.into())
+    })
+}
+
+fn bound_lane_scope(path: &std::path::Path, owned: &SliceOwnership) -> std::io::Result<bool> {
+    use crate::store::Presence;
+    match crate::store::owned_presence(path, owned) {
+        Presence::Present => Ok(true),
+        Presence::Retiring | Presence::Absent => Ok(false),
+        Presence::Unknown(reason) => Err(std::io::Error::other(reason)),
+    }
+}
+
 impl Lease {
     /// Starts `argv` as the run's command. `setup` sets its standard streams and anything else
     /// before it starts. The command gets the lease's variables and its own copy of the lease.
@@ -179,7 +227,54 @@ impl Lease {
         setup: impl FnOnce(&mut Command),
         create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
     ) -> fast_gate_diag::Result<Launch> {
+        self.launch_with_gate(
+            argv,
+            wait,
+            setup,
+            create,
+            LaunchBinding {
+                job_input,
+                ..LaunchBinding::default()
+            },
+        )
+    }
+
+    pub(crate) fn launch_lane<'gate>(
+        &mut self,
+        argv: &[OsString],
+        setup: impl FnOnce(&mut Command),
+        gate: &'gate mut LaneGate<'gate>,
+    ) -> fast_gate_diag::Result<Launch> {
+        self.launch_with_gate(
+            argv,
+            StartWait::For(handoff::SPAWN_TIMEOUT),
+            setup,
+            Slice::create,
+            LaunchBinding {
+                lane_gate: Some(gate),
+                ..LaunchBinding::default()
+            },
+        )
+    }
+
+    fn launch_with_gate(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        setup: impl FnOnce(&mut Command),
+        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, String>,
+        binding: LaunchBinding<'_>,
+    ) -> fast_gate_diag::Result<Launch> {
+        let LaunchBinding {
+            job_input,
+            lane_gate,
+        } = binding;
         let wait = wait.begin()?;
+        let wait = if lane_gate.is_some() {
+            wait.for_lane()?
+        } else {
+            wait
+        };
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
@@ -235,8 +330,14 @@ impl Lease {
         }
         // If the launcher fails to start, the record and monitor claim let a later sweep
         // retire the unattached launch after the starter's lock is gone.
-        let (child, warnings) =
-            self.start_launcher(slice.as_ref(), cap, &ack, argv, wait, setup)?;
+        let (child, warnings) = self.start_launcher(
+            (slice.as_ref(), cap, &slice_ownership),
+            &ack,
+            argv,
+            wait,
+            setup,
+            lane_gate,
+        )?;
         Ok(Launch::Started(Box::new(Started {
             child,
             store,
@@ -252,20 +353,33 @@ impl Lease {
 
     fn start_launcher(
         &self,
-        slice: Option<&Slice>,
-        cap: Option<u64>,
+        placement: (Option<&Slice>, Option<u64>, &SliceOwnership),
         ack: &Path,
         argv: &[OsString],
         wait: StartWindow,
         setup: impl FnOnce(&mut Command),
+        gate: Option<&mut LaneGate<'_>>,
     ) -> fast_gate_diag::Result<(Child, Vec<String>)> {
+        let (slice, cap, owned) = placement;
         let deadline = wait.deadline()?;
         check_time(deadline, None)?;
+        wait.check_lane_cutoff()?;
         let mut cmd = self.command(slice, cap, ack, argv, wait)?;
         setup(&mut cmd);
         let program = cmd.get_program().to_owned();
         let child = handoff::spawn(cmd, deadline).map_err(|e| not_started(&program, &e))?;
-        if let Err(e) = AckFile::authorize(ack, self.record().ticket.seq) {
+        if let Some(gate) = gate
+            && let Err(error) = wait
+                .lane_cutoff()
+                .ok_or_else(|| std::io::Error::other("lane startup has no deadline"))
+                .and_then(|cutoff| bind_lane_scope(slice, owned, cutoff, gate))
+        {
+            fast_gate_process::client::stop(child);
+            return Err(not_started(&program, &error));
+        }
+        if let Err(e) = crate::bounded_io::within(deadline, || {
+            AckFile::authorize(ack, self.record().ticket.seq, wait.lane_cutoff())
+        }) {
             fast_gate_process::client::stop(child);
             return Err(crate::store::io(ack, "authorized", &e));
         }
