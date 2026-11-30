@@ -8,7 +8,7 @@ use std::path::Path;
 
 const MAX_MOUNTINFO_BYTES: u64 = 1024 * 1024;
 
-pub(super) fn without_submounts(root: impl AsFd) -> io::Result<()> {
+pub(crate) fn without_submounts(root: impl AsFd) -> io::Result<()> {
     check(&mountinfo()?, mountinfo_id(root)?)
 }
 

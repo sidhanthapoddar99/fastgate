@@ -8,6 +8,7 @@ pub(crate) enum Point {
     ScopeFlush,
     StartupAck,
     OutputProbe,
+    ProducerProbe,
     StageFlush,
 }
 

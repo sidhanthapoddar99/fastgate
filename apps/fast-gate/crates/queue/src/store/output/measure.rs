@@ -24,31 +24,30 @@ const CONFINED: ResolveFlags = ResolveFlags::BENEATH
 /// For an over-budget result, the returned lower bound is enough. A usable result counts the
 /// whole tree. Neither branch follows a symlink or opens a regular file for reading.
 pub(super) fn allocated(root: Arc<OwnedFd>, path: &Path, cap: u64) -> io::Result<u64> {
-    allocated_with_provider(root, path, cap, None)
-}
-
-pub(super) fn allocated_with_provider(
-    root: Arc<OwnedFd>,
-    path: &Path,
-    cap: u64,
-    provider: Option<(std::path::PathBuf, RootIdentity)>,
-) -> io::Result<u64> {
     let path = path.to_owned();
     let end = Instant::now() + bounded_io::remaining(SAMPLE_LIMIT);
     bounded_io::within(Some(end), || {
-        bounded_io::with_deadline(move || {
-            let mut scan = Scan {
-                end,
-                cap,
-                bytes: 0,
-                remaining: MAX_ENTRIES,
-                inodes: BTreeSet::new(),
-                provider,
-            };
-            scan.visit(&*root, 0, &mut path.clone())?;
-            Ok(scan.bytes)
-        })
+        bounded_io::with_deadline(move || allocated_now(&*root, path, cap, None, end))
     })
+}
+
+pub(super) fn allocated_now(
+    root: impl AsFd,
+    mut path: std::path::PathBuf,
+    cap: u64,
+    provider: Option<(std::path::PathBuf, RootIdentity)>,
+    end: Instant,
+) -> io::Result<u64> {
+    let mut scan = Scan {
+        end,
+        cap,
+        bytes: 0,
+        remaining: MAX_ENTRIES,
+        inodes: BTreeSet::new(),
+        provider,
+    };
+    scan.visit(root, 0, &mut path)?;
+    Ok(scan.bytes)
 }
 
 struct Scan {

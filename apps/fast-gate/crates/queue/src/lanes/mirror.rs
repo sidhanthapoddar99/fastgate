@@ -8,6 +8,8 @@ mod ownership;
 mod publication;
 mod tree;
 
+pub(crate) use publication::without_submounts;
+
 pub use manifest::{MirrorManifest, Snapshot, Source};
 pub(super) use publication::recover_mount;
 pub use publication::{

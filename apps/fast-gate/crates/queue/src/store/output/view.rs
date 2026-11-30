@@ -4,10 +4,11 @@ use crate::jobs::lifecycle::{Handoff, Phase as JobPhase};
 use crate::jobs::output::{OutputCommit, OutputRole, OutputView};
 use crate::model::Registration;
 use fast_gate_diag::Result;
-use rustix::fd::OwnedFd;
-use rustix::fs::{self, StatVfsMountFlags};
+use rustix::fd::{AsFd, AsRawFd, OwnedFd};
+use rustix::fs::{self, Mode, OFlags, ResolveFlags, StatVfsMountFlags};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 impl Store {
@@ -215,15 +216,20 @@ fn inspect_published(
 
 fn pinned_view(view: &PublishedView) -> std::io::Result<OwnedFd> {
     let fd = backing::open(&view.path).map_err(std::io::Error::other)?;
+    verify_provider_fd(&fd, view.identity)?;
+    Ok(fd)
+}
+
+fn verify_provider_fd(fd: impl AsFd, expected: RootIdentity) -> std::io::Result<()> {
     let actual = RootIdentity::read(&fd)?;
     let flags = fs::fstatvfs(&fd)?.f_flag;
     let required = StatVfsMountFlags::RDONLY | StatVfsMountFlags::NODEV | StatVfsMountFlags::NOSUID;
-    if actual != view.identity || !flags.contains(required) {
+    if actual != expected || !flags.contains(required) {
         return Err(std::io::Error::other(
             "the published output provider changed identity or became writable",
         ));
     }
-    Ok(fd)
+    crate::lanes::without_submounts(fd)
 }
 
 pub(crate) struct PreparedOutput {
@@ -267,53 +273,16 @@ impl Store {
                 "the protected provider exceeds its allowance or belongs to another grant",
             ));
         }
-        let mount = source
-            .mount_request(std::num::NonZeroU64::MIN)
-            .map_err(|error| {
-                refused(
-                    run,
-                    &format!("its output mount could not be prepared: {error}"),
-                )
-            })?;
-        let path = mount.provider().to_owned();
-        let parent = writer
-            .path
-            .join(super::provider::NAME)
-            .join(super::provider::PAYLOAD);
-        if path.parent() != Some(parent.as_path()) {
-            return Err(refused(
-                run,
-                "the protected mount must use the funded provider parent",
-            ));
-        }
-        let fd = backing::open(&path)?;
-        source.verify_current_namespace(&fd).map_err(|error| {
-            refused(
-                run,
-                &format!("its protected output view could not be verified: {error}"),
-            )
-        })?;
-        if RootIdentity::durable(&*writer.fd).ok() != Some(root) {
-            return Err(refused(run, "its output directory changed identity"));
-        }
         let (_, job) = self
             .granted_job(registration)?
             .ok_or_else(|| refused(run, "its producer grant is missing"))?;
         let deadline = output_deadline(&job)?;
-        let logical = record.manifest.logical_root;
-        let cap = record.manifest.cap.bytes();
-        let content =
-            super::fingerprint::staged_digest(writer.fd.clone(), logical.clone(), cap, deadline)
-                .map_err(|error| {
-                    refused(
-                        run,
-                        &format!("its staged output could not be verified: {error}"),
-                    )
-                })?;
-        if content != seal {
+        let path = source.output_provider_path().to_owned();
+        let parent = Path::new(super::provider::NAME).join(super::provider::PAYLOAD);
+        if path.parent() != Some(writer.path.join(&parent).as_path()) {
             return Err(refused(
                 run,
-                "the writer's shared output changed after retirement",
+                "the protected mount must use the funded provider parent",
             ));
         }
         let view = PublishedView {
@@ -322,22 +291,18 @@ impl Store {
             digest: source.manifest_digest(),
             content: seal,
         };
-        inspect_published(&view, deadline, Some((logical, cap))).map_err(|error| {
+        let probe = ProducerProbe {
+            fd: writer.fd.clone(),
+            backing: writer.path.clone(),
+            root,
+            view,
+            logical: record.manifest.logical_root,
+            cap: record.manifest.cap.bytes(),
+        };
+        let (view, combined) = probe.inspect(deadline).map_err(|error| {
             refused(
                 run,
-                &format!("its output provider differs from the retired writer: {error}"),
-            )
-        })?;
-        let combined = super::measure::allocated_with_provider(
-            writer.fd.clone(),
-            &writer.path,
-            record.manifest.cap.bytes(),
-            Some((view.path.clone(), view.identity)),
-        )
-        .map_err(|error| {
-            refused(
-                run,
-                &format!("its provider backing size could not be verified: {error}"),
+                &format!("its output publication could not be verified: {error}"),
             )
         })?;
         if combined > record.manifest.cap.bytes() {
@@ -357,11 +322,105 @@ impl Store {
     }
 }
 
+/// Own all inputs to the probe so no FUSE operation needs to run on the producer's caller.
+struct ProducerProbe {
+    fd: Arc<OwnedFd>,
+    backing: PathBuf,
+    root: RootIdentity,
+    view: PublishedView,
+    logical: PathBuf,
+    cap: u64,
+}
+
+impl ProducerProbe {
+    fn inspect(self, deadline: Instant) -> std::io::Result<(PublishedView, u64)> {
+        #[cfg(test)]
+        let stall = bounded_io::stalls::take(bounded_io::stalls::Point::ProducerProbe);
+        bounded_io::read_before(Deadline::Local(deadline), move || {
+            #[cfg(test)]
+            bounded_io::stalls::hold(stall);
+            self.inspect_now(deadline)
+        })
+    }
+
+    fn inspect_now(self, deadline: Instant) -> std::io::Result<(PublishedView, u64)> {
+        let fd = &*self.fd;
+        let provider = self
+            .view
+            .path
+            .strip_prefix(&self.backing)
+            .map_err(std::io::Error::other)?;
+        if RootIdentity::durable(fd)? != self.root {
+            return Err(std::io::Error::other(
+                "its output directory changed identity",
+            ));
+        }
+        let provider = fs::openat2(
+            fd,
+            provider,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+        )?;
+        verify_provider_fd(&provider, self.view.identity)?;
+        let current = std::fs::read_link(format!("/proc/self/fd/{}", provider.as_raw_fd()))?;
+        if current != self.view.path {
+            return Err(std::io::Error::other("the shared output provider moved"));
+        }
+        let hash = |root| super::fingerprint::hash_entered(root, &self.logical, self.cap, deadline);
+        if hash(fd)? != self.view.content {
+            return Err(std::io::Error::other(
+                "the writer's shared output changed after retirement",
+            ));
+        }
+        if hash(&provider)? != self.view.content {
+            return Err(std::io::Error::other(
+                "its output provider differs from the retired writer",
+            ));
+        }
+        let combined = super::measure::allocated_now(
+            fd,
+            self.backing,
+            self.cap,
+            Some((self.view.path.clone(), self.view.identity)),
+            deadline,
+        )?;
+        Ok((self.view, combined))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bounded_io::stalls::{self, Point};
     use std::time::Duration;
+
+    #[test]
+    fn a_stalled_first_producer_probe_cannot_authorize_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let fd = Arc::new(backing::open(dir.path()).unwrap());
+        let root = RootIdentity::durable(&*fd).unwrap();
+        let view = PublishedView {
+            path: dir.path().join(".fastgate-provider/payload/provider"),
+            identity: root,
+            digest: [0; 32],
+            content: [0; 32],
+        };
+        let probe = ProducerProbe {
+            fd,
+            backing: dir.path().into(),
+            root,
+            view,
+            logical: "output".into(),
+            cap: 100,
+        };
+        let (result, held) = stalls::with(Point::ProducerProbe, || {
+            probe.inspect(Instant::now() + Duration::from_millis(500))
+        });
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        assert!(dir.path().is_dir());
+        held.release();
+    }
 
     #[test]
     fn a_stalled_provider_identity_stops_the_retirement_check_at_its_deadline() {
