@@ -156,7 +156,11 @@ fn a_run_cap_is_installed_even_if_the_caller_first_gets_a_limit_during_startup()
     systemd();
     let s = sample();
     let cap = Capped::new();
-    let line = "sleep 1; d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); cat $(dirname \"$d\")/memory.max";
+    let line = r#"
+IFS= read -r ready && [ "$ready" = limit-set ] || exit 4
+d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+cat "${d%/*}/memory.max"
+"#;
     let args = [
         "queue",
         "exec",
@@ -171,14 +175,20 @@ fn a_run_cap_is_installed_even_if_the_caller_first_gets_a_limit_during_startup()
         "-c",
         line,
     ];
-    let child = cap
+    let mut child = cap
         .command(&s, "infinity", &args)
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("runs");
     launched(&s, "late-limit");
     cap.set("2G");
+    std::io::Write::write_all(
+        &mut child.stdin.take().expect("the payload's gate"),
+        b"limit-set\n",
+    )
+    .expect("let the payload read the cap");
     let out = child.wait_with_output().expect("finished");
     assert!(out.status.success(), "{}", stderr(&out));
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
