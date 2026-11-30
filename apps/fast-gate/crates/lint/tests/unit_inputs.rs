@@ -120,7 +120,7 @@ fn mypy_namespace_directories_keep_their_prelaunch_identity() {
 }
 
 #[test]
-fn a_named_typescript_project_uses_its_config_chain_and_both_invocations() {
+fn a_named_typescript_project_uses_its_config_chain_in_every_phase() {
     let p = Project::new(Tool::Tsc, &[("app/a.ts", "")]);
     p.set("package.json", r#"{"extends":"./base.json"}"#);
     let mut unit = p.unit(Tool::Tsc, &[], &[]);
@@ -135,13 +135,18 @@ fn a_named_typescript_project_uses_its_config_chain_and_both_invocations() {
     assert!(p.calls().is_empty());
     p.set("base.json", "{}");
     assert_eq!(p.run(&unit).status(), Status::Passed);
-    assert_eq!(
-        p.calls()
-            .lines()
-            .filter(|line| line.contains("--project") && line.contains("package.json"))
-            .count(),
-        2
-    );
+    let calls = p.calls();
+    let phases: Vec<_> = calls
+        .lines()
+        .filter(|line| line.contains("--project") && line.contains("package.json"))
+        .collect();
+    assert_eq!(phases.len(), 3, "{calls}");
+    for (call, flag) in phases
+        .into_iter()
+        .zip(["--listFilesOnly", "--showConfig", "--listFiles "])
+    {
+        assert!(call.contains(flag), "{call}");
+    }
 }
 
 #[test]

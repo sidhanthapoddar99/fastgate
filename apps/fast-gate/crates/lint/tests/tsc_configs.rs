@@ -8,6 +8,7 @@ use fast_gate_lint::{Status, Tool, Unit};
 const SCRIPT: &str = r#"
 printf 'argv: %s\n' "$*" >> calls.log
 if [ "$1" = "--version" ]; then echo 'Version 7.0.2'; exit 0; fi
+case "$*" in *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;; esac
 state=$(cat state)
 case "$*" in *--listFilesOnly*) preflight=yes ;; *) preflight=no ;; esac
 case "$state" in
@@ -68,7 +69,7 @@ fn a_verified_config_finding_does_not_count_as_a_checked_source() {
         );
         assert_eq!(
             p.calls().lines().count(),
-            if expected_sources == 0 { 2 } else { 3 }
+            if expected_sources == 0 { 2 } else { 4 }
         );
     }
 }
@@ -133,4 +134,53 @@ fn a_preferred_extends_file_that_appears_during_check_invalidates_the_receipt() 
     let result = p.run(&unit);
     assert_eq!(result.status(), Status::NotRun, "{result:?}");
     assert_eq!(codes(&result), ["FG9013"]);
+}
+
+#[test]
+fn javascript_program_membership_only_counts_when_check_js_is_enabled() {
+    let (p, unit) = project();
+    p.set(
+        "a.ts",
+        "import { value } from './bad.js';\nexport { value };\n",
+    );
+    p.set(
+        "bad.js",
+        "/** @type {string} */\nexport const value = 42;\n",
+    );
+    p.set(
+        "fake.sh",
+        r#"
+if [ "$1" = "--version" ]; then echo 'Version 7.0.2'; exit 0; fi
+check=$(cat state)
+case "$*" in
+  *--showConfig*) printf '{"compilerOptions":{"allowJs":true,"checkJs":%s}}\n' "$check"; exit 0 ;;
+  *--listFilesOnly*) printf '%s\n' "$PWD/a.ts" "$PWD/bad.js"; exit 0 ;;
+esac
+if [ "$check" = true ]; then
+  echo 'bad.js(2,14): error TS2322: Type number is not assignable to type string.'
+fi
+printf '%s\n' "$PWD/a.ts" "$PWD/bad.js"
+[ "$check" = false ]
+"#,
+    );
+    for (check, expected, count) in [("false", Status::Passed, 1), ("true", Status::Failed, 2)] {
+        p.set("state", check);
+        let result = p.run(&unit);
+        assert_eq!(result.status(), expected, "{result:?}");
+        assert_eq!(result.checked(), count, "{result:?}");
+    }
+    p.set("bad.js", "// @ts-nocheck\nexport const value = 42;\n");
+    let script = std::fs::read_to_string(p.root().join("app/fake.sh")).unwrap();
+    p.set(
+        "fake.sh",
+        &script
+            .replace(
+                "if [ \"$check\" = true ]; then",
+                "if [ \"$check\" = true ] && ! grep -q @ts-nocheck bad.js; then",
+            )
+            .replace("[ \"$check\" = false ]", "exit 0"),
+    );
+    let result = p.run(&unit);
+    assert_eq!(result.status(), Status::Passed, "{result:?}");
+    assert_eq!(result.checked(), 1, "{result:?}");
 }

@@ -1,5 +1,7 @@
 //! A TypeScript check needs matching source inventories or a verified configuration failure.
 
+mod coverage;
+
 use super::{Ctx, Watch, invoke, whole::verified};
 use crate::finding::{Finding, Place};
 use crate::inputs;
@@ -105,6 +107,16 @@ fn checked_program(
         ));
     }
     watch.require(unit, ctx, &files)?;
+    let files = coverage::checked_sources(unit, ctx, argv, files)?;
+    if files.is_empty() {
+        return Err(invoke::error(
+            &code::NO_FILES,
+            format!(
+                "{}: TypeScript proved no semantically checked project source",
+                unit.name
+            ),
+        ));
+    }
     let report = invoke::check(unit, ctx, argv, &[])?;
     let after = inputs::tsc_inventory(report.report.sources.iter().map(String::as_str), place)
         .map_err(|why| invoke::unreadable(unit, why))?;

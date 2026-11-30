@@ -31,6 +31,7 @@ echo 'LOG:  Build finished in 0.001 seconds with 2 modules, and 0 errors' >&2
 const TSC: &str = r#"
 printf '%s %s\n' "$FASTGATE_LEASE" "$*" >> ../web.calls
 if [ "$1" = "--version" ]; then echo 'Version 7.0.2'; exit 0; fi
+case "$*" in *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;; esac
 case "$*" in *--noEmit*--incremental\ false*--checkers*) ;; *) exit 9 ;; esac
 case "$*" in *--listFilesOnly*) printf '%s\n' "$PWD/a.ts" "$PWD/b.ts"; exit 0 ;; esac
 if grep -q drift a.ts; then printf '// changed during check\n' >> b.ts; fi
@@ -178,7 +179,8 @@ fn tsc_follows_an_owner_and_checks_the_full_project_with_the_lease_share() {
     assert_eq!(doc["units"][0]["findings"][0]["file"], "web/b.ts");
     let calls = fs::read_to_string(root.join("web.calls")).unwrap();
     let checkers = format!("--checkers {}", doc["threads"].as_u64().unwrap());
-    assert_eq!(calls.lines().count(), 3, "{calls}");
+    assert_eq!(calls.lines().count(), 4, "{calls}");
+    assert!(calls.contains("--showConfig"), "{calls}");
     assert!(calls.contains(&checkers), "{calls}");
     assert!(calls.contains("--listFilesOnly"), "{calls}");
     assert!(calls.contains("web/tsconfig.json"), "{calls}");

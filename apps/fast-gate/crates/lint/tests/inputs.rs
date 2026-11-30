@@ -339,6 +339,7 @@ fn tsc_uses_the_checks_inventory_for_installed_project_diagnostics() {
         "fake.sh",
         r#"
 if [ "$1" = --version ]; then echo 'Version 7.0.2'; exit 0; fi
+case "$*" in *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;; esac
 case "$*" in
   *--listFilesOnly*) printf '%s\n' "$(pwd)/a.ts" "$(pwd)/node_modules/lib/index.d.ts"; exit 0 ;;
 esac
@@ -381,6 +382,7 @@ fn tsc_rejects_missing_dependencies_and_malformed_inventory_records() {
         "fake.sh",
         r#"
 if [ "$1" = --version ]; then echo 'Version 7.0.2'; exit 0; fi
+case "$*" in *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;; esac
 echo "$(pwd)/a.ts"
 case "$*" in
   *--listFilesOnly*) echo "$(pwd)/node_modules/lib/index.d.ts" ;;
