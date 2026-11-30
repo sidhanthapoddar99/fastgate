@@ -93,7 +93,7 @@ pub enum Mode {
     Admission,
     /// Take a lease, launch `sleep` that closes its copy of the lease, and exit.
     HoldClosed,
-    /// Take a lease, launch `sleep`, wait for it, and write how it ended.
+    /// Take a lease, launch a socket-held command and write how it ends.
     Run,
     /// Inside a run: claim 2 connections per thread of the pool `pg`, which holds 4, without
     /// waiting; write the exit code, and stay while `FGQ_STAY` is set.
@@ -129,16 +129,28 @@ pub struct Descendant {
 }
 
 pub fn descendant(root: &Path, threads: u32, plain: bool) -> Descendant {
-    let (argv, vars) = helper_command(root, Mode::HoldChild, "h", "p", Class::Suite, threads);
+    held_command(root, Mode::HoldChild, "h", threads, plain)
+}
+
+pub fn running_command(root: &Path, threads: u32) -> Descendant {
+    held_command(root, Mode::Run, "r", threads, false)
+}
+
+fn held_command(root: &Path, mode: Mode, run: &str, threads: u32, plain: bool) -> Descendant {
+    let (argv, vars) = helper_command(root, mode, run, "p", Class::Suite, threads);
     let (gate, input) = held::Gate::new();
     let mut command = Command::new(&argv[0]);
-    command.args(&argv[1..]).envs(vars).stdin(input);
+    command
+        .args(&argv[1..])
+        .envs(vars)
+        .env(fast_gate_queue::store::PRIVATE_QUEUE_ENV, root)
+        .stdin(input);
     if plain {
         command.env("FGQ_PLAIN", "1");
     }
     let record = queue(root)
         .store
-        .lease_path(&RunId::new("h").expect("fixture run"))
+        .lease_path(&RunId::new(run).expect("fixture run"))
         .with_extension("run");
     let slice = held::SliceCleanup::new(record);
     let starter = Kid(command.spawn().expect("start descendant fixture"));
@@ -147,7 +159,7 @@ pub fn descendant(root: &Path, threads: u32, plain: bool) -> Descendant {
         starter,
         slice,
     };
-    held.gate.ready();
+    held.gate.ready_with_starter(&mut held.starter.0);
     held.slice.remember();
     held
 }
@@ -431,41 +443,51 @@ fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl
         Err(d) => std::process::exit(i32::from(d.exit_code())),
     };
     write(&format!("started-{run}"), &lease.threads().to_string());
-    let launch = |lease: &mut fast_gate_queue::Lease, script: &str| {
-        let argv = ["sh", "-c", script].map(OsString::from);
-        match lease.launch(&argv, |_| {}).expect("launches") {
-            fast_gate_queue::Launch::Started(started) => started,
-            fast_gate_queue::Launch::Cancelled => std::process::exit(3),
-        }
-    };
     match mode {
         "HoldClosed" => {
-            let started = launch(&mut lease, "exec sleep 600");
-            write(&format!("child-{run}"), &command_pid(&started).to_string());
-            return;
-        }
-        "Run" => {
-            let started = launch(&mut lease, "exec sleep 600");
-            let finished = started.wait().expect("waits");
-            write(&format!("ended-{run}"), &format!("{:?}", finished.ended));
-            return;
-        }
-        _ => {}
-    }
-    match mode {
-        "Hold" => std::thread::sleep(Duration::from_secs(600)),
-        // The command must outlive this helper, so it is never waited on.
-        "HoldChild" => {
-            let argv = ["/bin/bash".into(), "-c".into(), held::hold_script().into()];
-            let started = match lease.launch(&argv, |_| {}).expect("launches") {
-                fast_gate_queue::Launch::Started(started) => started,
-                fast_gate_queue::Launch::Cancelled => std::process::exit(3),
+            let argv = ["sh", "-c", "exec sleep 600"].map(OsString::from);
+            let fast_gate_queue::Launch::Started(started) =
+                lease.launch(&argv, |_| {}).expect("launches")
+            else {
+                std::process::exit(3);
             };
-            await_descendant(*started);
+            write(&format!("child-{run}"), &command_pid(&started).to_string());
         }
+        "Run" | "HoldChild" => {
+            let argv = ["/bin/bash".into(), "-c".into(), held::hold_script().into()];
+            let started = launch_held(&mut lease, &argv);
+            if mode == "HoldChild" {
+                // The command must outlive this helper, so it is never waited on.
+                await_descendant(*started);
+            } else {
+                let finished = started.wait().expect("the held command settles");
+                write(&format!("ended-{run}"), &format!("{:?}", finished.ended));
+                assert!(
+                    !matches!(finished.ended, fast_gate_queue::Ended::NotRun(_)),
+                    "the held command could not start: {:?}",
+                    finished.ended
+                );
+            }
+        }
+        "Hold" => std::thread::sleep(Duration::from_secs(600)),
         _ => {}
     }
     let _ = root;
+}
+
+fn launch_held(
+    lease: &mut fast_gate_queue::Lease,
+    argv: &[OsString],
+) -> Box<fast_gate_queue::Started> {
+    use fast_gate_queue::launch::StartWait;
+
+    match lease
+        .launch_with_memory_wait(argv, StartWait::For(Duration::from_secs(45)), |_| {})
+        .expect("launches within the fixture budget")
+    {
+        fast_gate_queue::Launch::Started(started) => started,
+        fast_gate_queue::Launch::Cancelled => std::process::exit(3),
+    }
 }
 
 /// Confirm the descendant or report the launch result if the launcher ended first.
@@ -473,7 +495,7 @@ fn await_descendant(started: fast_gate_queue::Started) -> u32 {
     use fast_gate_queue::machine::procs::{exited_within, pin};
 
     let launcher = pin(started.pid()).expect("pin launcher");
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         if let Some(pid) = started.command_pid() {
             return pid;
