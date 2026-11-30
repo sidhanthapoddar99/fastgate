@@ -37,6 +37,7 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 sha2.workspace = true
 strsim.workspace = true
 tempfile.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 fast-gate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
