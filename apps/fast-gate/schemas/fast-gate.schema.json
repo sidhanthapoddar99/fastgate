@@ -2,6 +2,10 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "config-dir": {
+      "type": "string",
+      "description": "Directory of the machine settings, relative to the project, absolute, or under the\nuser's home with `~/`. Setting it in a file gives a warning on every load."
+    },
     "project": {
       "$ref": "#/$defs/ProjectSection",
       "description": "The project's name and the files merged into this one.",
@@ -23,6 +27,17 @@
       "description": "How changed paths are found.",
       "default": {
         "ignore-untracked": []
+      }
+    },
+    "external": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ExternalDef"
+      },
+      "description": "Named filesystem trees that can be read by targets outside Git's change list.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       }
     },
     "share": {
@@ -89,7 +104,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of more TOML files merged into this one in path\norder, such as `fast-gate.d/*.toml`. Each key may be set in one file only; `[[rule]]`\nlists join, this file's rules first.",
+          "description": "Globs of more TOML files merged in path order, such as `fast-gate.d/*.toml`. A path\nstarts from the project root, /, or the user's home with ~/. Each key may be set in\none file only; `[[rule]]`\nlists join, this file's rules first.",
           "default": []
         }
       }
@@ -138,6 +153,29 @@
           "default": []
         }
       }
+    },
+    "ExternalDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "Directory relative to the project root, absolute, or prefixed with ~/ for the user's home."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets that must run when the tree's earlier contents cannot be established.",
+          "minItems": 1
+        }
+      },
+      "required": [
+        "root",
+        "targets"
+      ],
+      "description": "An explicitly named filesystem tree, with the targets that read its files."
     },
     "ShareSection": {
       "type": "object",
@@ -251,6 +289,10 @@
         "runner": {
           "$ref": "#/$defs/Runner",
           "description": "How the target runs."
+        },
+        "cwd": {
+          "type": "string",
+          "description": "Working directory for this target. Defaults to the project root."
         },
         "parts": {
           "type": "array",
@@ -567,7 +609,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of the files the step reads.",
+          "description": "Globs of files the step reads, rooted in the project or a declared external tree.",
           "default": []
         },
         "outputs": {
@@ -575,7 +617,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of the files the step writes.",
+          "description": "Globs of files the step writes, rooted in the project or a declared external tree.",
           "default": []
         },
         "timeout": {

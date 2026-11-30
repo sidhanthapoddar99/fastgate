@@ -18,6 +18,17 @@ use std::path::{Path, PathBuf};
 
 const FIRST_MEMORY: u64 = 4 << 30;
 
+pub(super) fn verify_scope(
+    queue: &Queue,
+    lease: &Lease,
+    loaded: &Loaded,
+    id: &ProjectId,
+) -> Result<(), Failure> {
+    let (cap, checkout_cap) = project::caps(queue, loaded, &mut Vec::new())?;
+    let checkout = project::checkout_root(loaded)?;
+    Ok(lease.verify_share(id.as_str(), &checkout, cap, checkout_cap)?)
+}
+
 pub(super) fn unleased() -> Failure {
     fault("the runner could not verify its enclosing lease")
 }
@@ -110,7 +121,7 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
-    let mut request = request(queue, &work)?;
+    let mut request = request(queue, &work, &mut warnings)?;
     warnings.extend(queue.fit_estimate(&mut request).map_err(queue_fault)?);
     let (project, target, class) = (
         request.project.clone(),
@@ -146,9 +157,13 @@ pub(super) fn launch(
     )
 }
 
-fn request(queue: &Queue, work: &Work<'_>) -> Result<Request, Failure> {
+fn request(
+    queue: &Queue,
+    work: &Work<'_>,
+    warnings: &mut Vec<Diagnostic>,
+) -> Result<Request, Failure> {
     let project = work.project.as_str().to_owned();
-    let cap = project::cap(queue, work.loaded).map_err(|failure| {
+    let (cap, checkout_cap) = project::caps(queue, work.loaded, warnings).map_err(|failure| {
         if let Some(diag) = failure.0.iter().find(|d| d.code.id == code::NO_BUDGET.id) {
             fault(&diag.cause)
         } else {
@@ -164,16 +179,21 @@ fn request(queue: &Queue, work: &Work<'_>) -> Result<Request, Failure> {
         [one] => format!("run:target:{one}"),
         _ => "run:targets".to_owned(),
     };
+    let budget = queue
+        .limits
+        .budget(&queue.machine()?)
+        .map_err(queue_fault)?;
+    let limit = cap.strictest(checkout_cap).resolved(&budget);
     let memory = queue
         .store
         .estimate(&project, &target, class)?
         .map_or(FIRST_MEMORY, |e| e.memory.max(256 << 20))
-        .min(cap.memory.filter(|n| *n != 0).unwrap_or(u64::MAX));
+        .min(limit.memory.filter(|n| *n != 0).unwrap_or(u64::MAX));
     Ok(Request {
         run: RunId::new(work.run_id)?,
         project,
         target,
-        worktree: work.loaded.root.clone(),
+        worktree: project::checkout_root(work.loaded)?,
         class,
         priority: Priority::Normal,
         ask: Ask {
@@ -185,6 +205,7 @@ fn request(queue: &Queue, work: &Work<'_>) -> Result<Request, Failure> {
             alone: false,
         },
         cap,
+        checkout_cap,
     })
 }
 

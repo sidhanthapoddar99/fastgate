@@ -89,6 +89,7 @@ mod tests {
     fn settings() -> CargoTest {
         CargoTest {
             manifest: "workspace/Cargo.toml".into(),
+            manifest_declared: "Cargo.toml".into(),
             packages: vec!["service".into()],
             features: vec!["portable".into(), "db".into()],
             run_ignored: RunIgnored::Only,

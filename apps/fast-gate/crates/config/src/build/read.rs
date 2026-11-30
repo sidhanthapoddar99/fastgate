@@ -20,9 +20,11 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         }
     }
     ProjectFile {
+        config_dir: section(top, "config-dir", sink),
         project: section(top, "project", sink),
         defaults: section(top, "defaults", sink),
         selection: section(top, "selection", sink),
+        external: each_in_table(top, "external", sink),
         share: section(top, "share", sink),
         rule: each_in_array(top, "rule", sink),
         group: each_in_table(top, "group", sink),

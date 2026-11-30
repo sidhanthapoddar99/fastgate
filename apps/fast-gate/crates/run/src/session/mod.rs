@@ -150,6 +150,16 @@ pub fn run(
     req: &Request<'_>,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fast_gate_diag::Result<Report> {
+    let _shared_outputs = if uses_shared_paths(req) {
+        if matches!(req.guard, Guard::Off) {
+            return Err(guard::unavailable(
+                "shared step paths need a recoverable run slice",
+            ));
+        }
+        Some(req.scratch.lock_shared_outputs()?)
+    } else {
+        None
+    };
     let share = req.machine.reserve(&Need {
         threads: req.threads,
         connections: 0,
@@ -200,6 +210,30 @@ pub fn run(
         diagnostics,
         stopped,
     })
+}
+
+fn uses_shared_paths(req: &Request<'_>) -> bool {
+    req.targets
+        .iter()
+        .flat_map(|target| req.config.execution_names(target))
+        .any(|name| {
+            req.config
+                .external
+                .iter()
+                .any(|external| external.targets.contains(name))
+                || req
+                    .config
+                    .runs
+                    .get(name)
+                    .into_iter()
+                    .flat_map(|run| &run.needs)
+                    .filter_map(|step| req.config.steps.get(step))
+                    .flat_map(|step| step.inputs.iter().chain(&step.outputs))
+                    .any(|path| {
+                        Path::new(&path.glob).is_absolute()
+                            || path.glob.contains(['*', '?', '[', '{'])
+                    })
+        })
 }
 
 /// The secrets known to the run, including credentials in its targets, steps and filter.

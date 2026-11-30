@@ -247,3 +247,43 @@ fn the_same_case_name_in_two_parts_keeps_two_histories() {
         );
     }
 }
+
+#[test]
+fn later_parts_refuse_a_retargeted_parent_step_output() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        r#"
+[target.mix]
+runner = "parts"
+parts = ["redirect", "consume"]
+needs = ["prepare"]
+
+[step.prepare]
+command = ["sh", "-c", 'echo once >> preparation; echo original > prepared']
+outputs = ["prepared"]
+
+[target.redirect]
+runner = "command"
+selection = "opt-in"
+command = ["sh", "-c", 'test "$(cat prepared)" = original && echo changed > replacement && rm prepared && ln -s replacement prepared']
+
+[target.consume]
+runner = "command"
+selection = "opt-in"
+command = ["sh", "-c", "cat prepared > consumed"]
+"#,
+    );
+    let (doc, out) = sample.json(&["run", "mix"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    let parts = &doc["targets"][0]["parts"];
+    assert_eq!(parts[0]["status"], "passed", "{doc}");
+    assert_eq!(parts[1]["status"], "not_run", "{doc}");
+    assert!(doc.to_string().contains("different location"), "{doc}");
+    let root = sample.dir.path();
+    assert_eq!(
+        fs::read_to_string(root.join("preparation")).unwrap(),
+        "once\n"
+    );
+    assert!(!root.join("consumed").exists());
+}
