@@ -1,6 +1,8 @@
 //! Owned native build targets under the queue's machine-wide RAM budget.
 
 mod budget;
+#[cfg(test)]
+mod compatibility_tests;
 mod disk;
 #[cfg(test)]
 mod eviction_tests;
@@ -26,7 +28,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const NAME: &str = "ram-builds-v1";
+// Older binaries may evict without checking Cargo's locks. Give them a different catalogue,
+// and never import their ownership records or credit their evictions to this cache.
+const NAME: &str = "ram-builds-v2";
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 struct Identity {
