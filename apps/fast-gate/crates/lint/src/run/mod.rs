@@ -4,6 +4,7 @@ mod by_file;
 mod invoke;
 mod mypy;
 mod report_budget;
+mod tsc;
 mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
@@ -195,6 +196,7 @@ struct Watch {
     namespaces: mypy::Namespaces,
     candidates: BTreeMap<String, Candidate>,
     configs: BTreeSet<String>,
+    typescript_project: BTreeSet<String>,
 }
 
 enum Candidate {
@@ -266,11 +268,18 @@ impl Watch {
             .into_iter()
             .map(|name| (name, Candidate::Before))
             .collect();
+        let typescript_project = if unit.tool == Tool::Tsc {
+            inputs::configs::typescript_project(unit, ctx.root, &before)
+                .map_err(|why| invoke::unreadable(unit, &why))?
+        } else {
+            BTreeSet::new()
+        };
         Ok(Self {
             before,
             namespaces,
             candidates,
             configs,
+            typescript_project,
         })
     }
 

@@ -77,6 +77,33 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<St
     Ok(watched)
 }
 
+/// The actual TypeScript project and its inherited configs within the observed watch.
+pub(crate) fn typescript_project(
+    unit: &Unit,
+    root: &Path,
+    before: &super::snapshot::Snapshot,
+) -> Result<BTreeSet<String>, String> {
+    let cwd = unit.cwd(root);
+    let project = match &unit.project_file {
+        Some(file) => Some(cwd.join(file)),
+        None => cwd
+            .ancestors()
+            .map(|dir| dir.join("tsconfig.json"))
+            .find(|file| before.has_file(&shown(root, file))),
+    };
+    let Some(project) = project else {
+        return Ok(BTreeSet::new());
+    };
+    let mut chain = Vec::new();
+    chains::extended(Tool::Tsc, &project, true, &mut chain)?;
+    chain.push(project);
+    let configs: BTreeSet<_> = chain.iter().map(|file| shown(root, file)).collect();
+    if configs.iter().any(|file| !before.has_file(file)) {
+        return Err("the TypeScript project chain was not observed before launch".into());
+    }
+    Ok(configs)
+}
+
 /// Every folder from each file's own up to the filesystem root, and from the tool's folder up.
 fn folders(root: &Path, cwd: &Path, files: &[String]) -> BTreeSet<PathBuf> {
     let mut out = BTreeSet::new();

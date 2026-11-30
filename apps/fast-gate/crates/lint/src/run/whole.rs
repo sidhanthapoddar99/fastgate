@@ -20,7 +20,7 @@ pub(super) fn run(
 ) -> invoke::Result<Option<Evidence>> {
     match unit.tool {
         Tool::Mypy => return super::mypy::run(unit, ctx, argv, paths, watch, result).map(Some),
-        Tool::Tsc => return tsc(unit, ctx, argv, watch, result).map(Some),
+        Tool::Tsc => return super::tsc::run(unit, ctx, argv, watch, result).map(Some),
         _ => {}
     }
     let mut files = checked_files(unit, ctx, argv, paths)?;
@@ -149,61 +149,6 @@ fn verify_ruff(
         ));
     }
     Ok(())
-}
-
-fn tsc(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    argv: &Argv,
-    watch: &Watch,
-    result: &UnitResult,
-) -> invoke::Result<Evidence> {
-    let cwd = unit.cwd(ctx.root);
-    let place = Place {
-        root: ctx.root,
-        cwd: &cwd,
-    };
-    let before = tsc_preflight(unit, ctx, argv, place)?;
-    let files = inputs::listed(unit.tool, &before.join("\n"), place)
-        .map_err(|why| invoke::unreadable(unit, &why))?;
-    if files.is_empty() {
-        return Err(invoke::error(
-            &code::NO_FILES,
-            format!("{}: TypeScript listed no project source", unit.name),
-        ));
-    }
-    watch.require(unit, ctx, &files)?;
-    let report = invoke::check(unit, ctx, argv, &[])?;
-    let after = inputs::tsc_inventory(report.report.sources.iter().map(String::as_str), place)
-        .map_err(|why| invoke::unreadable(unit, why))?;
-    if before != after {
-        return Err(invoke::unreadable(
-            unit,
-            "the check and preflight inventories differ",
-        ));
-    }
-    let deps = inputs::diagnostic_paths(&after, &report.report.findings, place)
-        .map_err(|why| invoke::unreadable(unit, why))?;
-    verified(unit, result, files, report, &deps)
-}
-
-fn tsc_preflight(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    grant: &Argv,
-    place: Place<'_>,
-) -> invoke::Result<Vec<String>> {
-    let mut args = grant.words(&unit.args, &[]);
-    args.retain(|arg| arg != "--listFiles");
-    args.push("--listFilesOnly".into());
-    let out = invoke::call(unit, ctx, &args, &grant.env)?;
-    if out.code != Some(0) || !out.stderr.is_empty() {
-        return Err(invoke::unreadable(
-            unit,
-            "the TypeScript preflight did not return a complete inventory",
-        ));
-    }
-    inputs::tsc_inventory(out.stdout.lines(), place).map_err(|why| invoke::unreadable(unit, why))
 }
 
 pub(super) fn verified(

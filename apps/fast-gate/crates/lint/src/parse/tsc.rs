@@ -10,7 +10,7 @@
 
 use super::Report;
 use crate::finding::{Finding, Fix, Level, Place};
-use std::path::Path;
+use std::path::{Component, Path};
 
 #[derive(Clone, Copy)]
 enum Phase {
@@ -100,6 +100,12 @@ fn finding(line: &str, place: Place<'_>) -> Option<Finding> {
     };
     if let Some(at) = at {
         let (path, numbers) = at.rsplit_once('(')?;
+        if Path::new(path)
+            .components()
+            .any(|part| part == Component::ParentDir)
+        {
+            return None;
+        }
         let (l, c) = numbers.split_once(',')?;
         f.file = Some(place.file(path));
         f.line = Some(l.parse().ok().filter(|&n| n > 0)?);

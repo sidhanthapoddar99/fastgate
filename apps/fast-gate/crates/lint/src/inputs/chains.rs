@@ -1,7 +1,7 @@
-//! Ruff and Oxlint config inheritance, followed for input-change checks.
+//! Native config inheritance, followed for input-change checks.
 
 use crate::tool::Tool;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The longest config file read; a longer one is not a config.
 const MAX_CONFIG: usize = 4 * 1024 * 1024;
@@ -119,17 +119,24 @@ fn tsc(path: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
     {
         return Err("a package-form TypeScript extends could not be verified".into());
     }
-    Ok(out
-        .iter()
-        .map(|name| beside(path, name))
-        .map(|p| {
-            if p.extension().is_none() {
-                p.with_extension("json")
-            } else {
-                p
-            }
-        })
-        .collect())
+    out.iter().map(|name| typescript_path(path, name)).collect()
+}
+
+fn typescript_path(config: &Path, name: &str) -> Result<PathBuf, String> {
+    // A leading run of parent steps walks out of the known config folder. A parent step after
+    // another name would erase an unverified hop, so refuse that spelling.
+    let components = Path::new(name).components();
+    let mut within =
+        components.skip_while(|part| matches!(part, Component::CurDir | Component::ParentDir));
+    if within.any(|part| part == Component::ParentDir) {
+        return Err("TypeScript extends has a parent step after a named component".into());
+    }
+    let path = beside(config, name);
+    Ok(if path.extension().is_none() {
+        path.with_extension("json")
+    } else {
+        path
+    })
 }
 
 fn strings(a: &jsonc_parser::JsonArray<'_>) -> Vec<String> {

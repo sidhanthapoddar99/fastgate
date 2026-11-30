@@ -81,12 +81,21 @@ pub(super) fn check_with_warnings(
     warnings: Warnings,
 ) -> Result<Checked> {
     let out = call(unit, ctx, &argv.words(&unit.args, paths), &argv.env)?;
+    decode(unit, ctx, &out, warnings)
+}
+
+pub(super) fn decode(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    out: &Output,
+    warnings: Warnings,
+) -> Result<Checked> {
     let cwd = unit.cwd(ctx.root);
     let place = Place {
         root: ctx.root,
         cwd: &cwd,
     };
-    let report = parse::read_with(unit.tool, ctx.mode, &out, place, warnings)
+    let report = parse::read_with(unit.tool, ctx.mode, out, place, warnings)
         .map_err(|why| unreadable(unit, &why))?;
     if let Some(budget) = ctx.control.report_budget {
         budget.charge(unit, report.findings.len())?;

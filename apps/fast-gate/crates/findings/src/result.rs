@@ -117,20 +117,53 @@ pub struct Evidence {
     checked: usize,
     findings: Vec<Finding>,
     problems: Vec<Diagnostic>,
-    scan: bool,
+    kind: EvidenceKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EvidenceKind {
+    NativeSources,
+    TestScan,
+    ConfigurationError,
 }
 
 impl Evidence {
     pub fn files(unit: UnitResult, paths: &[String]) -> Self {
-        Self::new(unit, paths, false)
+        Self::new(unit, paths, EvidenceKind::NativeSources)
     }
 
     /// The built-in test-code scan can find no tests after examining all of its candidates.
     pub fn test_scan(paths: &[String]) -> Self {
-        Self::new(UnitResult::new("test-code", "fast-gate"), paths, true)
+        Self::new(
+            UnitResult::new("test-code", "fast-gate"),
+            paths,
+            EvidenceKind::TestScan,
+        )
     }
 
-    fn new(unit: UnitResult, paths: &[String], scan: bool) -> Self {
+    /// A native config error prevented the tool from constructing its program.
+    /// It can fail the unit without claiming any source was checked.
+    pub fn configuration_error(
+        unit: UnitResult,
+        configs: &BTreeSet<String>,
+        findings: Vec<Finding>,
+    ) -> Result<Self, &'static str> {
+        if !findings.iter().any(|finding| finding.level == Level::Error)
+            || findings.iter().any(|finding| {
+                finding
+                    .file
+                    .as_ref()
+                    .is_none_or(|file| !configs.contains(file))
+            })
+        {
+            return Err("a configuration failure needs findings on verified config files");
+        }
+        let mut evidence = Self::new(unit, &[], EvidenceKind::ConfigurationError);
+        evidence.findings = findings;
+        Ok(evidence)
+    }
+
+    fn new(unit: UnitResult, paths: &[String], kind: EvidenceKind) -> Self {
         Self {
             unit,
             expected: paths.iter().cloned().collect(),
@@ -138,7 +171,7 @@ impl Evidence {
             checked: 0,
             findings: Vec::new(),
             problems: Vec::new(),
-            scan,
+            kind,
         }
     }
 
@@ -160,7 +193,7 @@ impl Evidence {
         excluded: &[String],
         findings: Vec<Finding>,
     ) -> Result<(), &'static str> {
-        if !self.scan {
+        if self.kind != EvidenceKind::TestScan {
             return Err("external coverage needs a verified invocation");
         }
         self.observe(files, checked, excluded, &[], findings)
@@ -172,7 +205,9 @@ impl Evidence {
             return Err("the invocation belongs to another unit");
         }
         let errors = invocation.findings.iter().any(|f| f.level == Level::Error);
-        if self.scan || errors != (invocation.exit == InvocationExit::Findings) {
+        if self.kind != EvidenceKind::NativeSources
+            || errors != (invocation.exit == InvocationExit::Findings)
+        {
             return Err("the invocation exit disagrees with the unit or findings");
         }
         self.observe(
@@ -228,7 +263,7 @@ impl Evidence {
     pub fn finish(self) -> UnitResult {
         let mut unit = self.unit;
         unit.status = Status::NotRun;
-        unit.files = if self.scan {
+        unit.files = if self.kind == EvidenceKind::TestScan {
             self.checked
         } else {
             self.expected.len()
@@ -248,7 +283,7 @@ impl Evidence {
                 "the report did not account for all supplied files",
             ));
         }
-        if !self.scan && self.checked == 0 {
+        if self.kind == EvidenceKind::NativeSources && self.checked == 0 {
             return unit.not_run(Diagnostic::error(
                 &lint::NO_FILES,
                 "the tool checked no file",
