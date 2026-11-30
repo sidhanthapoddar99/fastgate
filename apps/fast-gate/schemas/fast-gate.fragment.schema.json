@@ -413,6 +413,14 @@
           "description": "For a parts target: the generated directory shared by its preparation and readers.",
           "$ref": "#/$defs/PrepareOutputDef"
         },
+        "reader-build-cache": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Checkout-relative build caches the reader's tool owns and coordinates.",
+          "default": []
+        },
         "command": {
           "type": "array",
           "items": {
@@ -662,6 +670,14 @@
           "format": "uint64",
           "minimum": 1,
           "description": "Bytes for the staged directory and its disk mirror."
+        },
+        "producer-private": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Checkout-relative directories the producer may write besides its private output.",
+          "default": []
         }
       },
       "description": "An explicit cold budget for a generated directory."

@@ -98,9 +98,10 @@ command = ['true']
 runner = 'parts'
 parts = ['part']
 needs = ['prepare']
-prepare-output = { root = 'studio', bytes = 4194304 }
+prepare-output = { root = 'studio', bytes = 4194304, producer-private = ['logs/build'] }
 [target.part]
 runner = 'command'
+reader-build-cache = ['build/target']
 selection = 'opt-in'
 command = ['true']
 "#;
@@ -111,6 +112,16 @@ command = ['true']
         .unwrap();
     assert_eq!(output.root, std::path::Path::new("studio"));
     assert_eq!(output.bytes.get(), 4194304);
+    assert_eq!(
+        output.producer_private,
+        [std::path::PathBuf::from("logs/build")]
+    );
+    assert_eq!(
+        loaded.config.runs["part"].reader_build_cache,
+        [std::path::PathBuf::from("build/target")]
+    );
+    assert!(load(&config.replace("logs/build", "logs/../outside")).is_err());
+    assert!(load(&config.replace("build/target", "/outside")).is_err());
     for bad in ["/studio", "../studio"] {
         let faults =
             load(&config.replace("root = 'studio'", &format!("root = '{bad}'"))).unwrap_err();

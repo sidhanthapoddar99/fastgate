@@ -22,6 +22,7 @@ use std::time::Duration;
 pub struct Run {
     pub kind: RunKind,
     pub prepare_output: Option<PrepareOutput>,
+    pub reader_build_cache: Vec<PathBuf>,
     pub cwd: Option<PathBuf>,
     /// A prefix every child runs under, such as a memory guard. Empty for none.
     pub wrap: Vec<String>,
@@ -41,6 +42,7 @@ pub struct Run {
 pub struct PrepareOutput {
     pub root: PathBuf,
     pub bytes: NonZeroU64,
+    pub producer_private: Vec<PathBuf>,
 }
 
 /// The time limit of a process when its target or step sets none.
@@ -165,6 +167,7 @@ pub(super) fn run_of(
     let run = Run {
         kind: kind?,
         prepare_output: prepare_output_of(target, faults),
+        reader_build_cache: reader_caches(target, faults),
         cwd,
         wrap,
         env: values(&def.env),
@@ -187,7 +190,48 @@ fn prepare_output_of(
         ));
         return None;
     }
-    let raw = &config.value.root;
+    Some(PrepareOutput {
+        root: relative_write_path(
+            &config.value.root,
+            "the prepare-output root must be a relative directory below FASTGATE_RUN_DIR",
+            faults,
+        )?,
+        bytes: config.value.bytes.value,
+        producer_private: declared_write_paths(&config.value.producer_private, faults),
+    })
+}
+
+fn reader_caches(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Vec<PathBuf> {
+    let cache = &target.value.reader_build_cache;
+    if !matches!(target.value.runner, Runner::Command | Runner::Rust)
+        && let Some(first) = cache.first()
+    {
+        faults.push(first.diagnostic(
+            &codes::config::BAD_VALUE,
+            "reader-build-cache belongs to a leaf runner",
+        ));
+    }
+    declared_write_paths(cache, faults)
+}
+
+fn declared_write_paths(paths: &[Sourced<String>], faults: &mut Vec<Diagnostic>) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .filter_map(|raw| {
+            relative_write_path(
+                raw,
+                "a writable directory must be relative to the project",
+                faults,
+            )
+        })
+        .collect()
+}
+
+fn relative_write_path(
+    raw: &Sourced<String>,
+    why: &str,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<PathBuf> {
     let path = Path::new(&raw.value);
     if raw.value.is_empty()
         || !path.components().all(|part| {
@@ -198,16 +242,10 @@ fn prepare_output_of(
             )
         })
     {
-        faults.push(raw.diagnostic(
-            &codes::config::BAD_VALUE,
-            "the prepare-output root must be a relative directory below FASTGATE_RUN_DIR",
-        ));
+        faults.push(raw.diagnostic(&codes::config::BAD_VALUE, why));
         return None;
     }
-    Some(PrepareOutput {
-        root: path.to_path_buf(),
-        bytes: config.value.bytes.value,
-    })
+    Some(path.to_path_buf())
 }
 
 /// Every step, checked: a command with a program, and inputs and outputs that are valid globs.
