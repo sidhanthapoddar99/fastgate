@@ -96,33 +96,78 @@ fn a_cap_during_startup_is_not_a_timed_out_workload() {
         return;
     }
     let s = Sample::new();
-    let shim = s.dir.path().join("bash");
+    let root = s.dir.path();
+    let shim = root.join("bash");
     std::fs::write(
         &shim,
-        "#!/bin/sh\nif [ \"$4\" = fast-gate-guard ]; then\n  printf ready > \"$5\"\n  echo preflight-only\n  sleep 30\n  exit 54\nfi\nexec /bin/bash \"$@\"\n",
+        r#"#!/bin/sh
+if [ "$4" = fast-gate-guard ]; then
+  printf ready > "$5"
+  echo preflight-only
+  touch "${0%/*}/guard-preflight"
+  sleep 30
+  exit 54
+fi
+exec /bin/bash "$@"
+"#,
     )
     .expect("guard fixture");
     std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let path = format!(
         "{}:{}",
-        s.dir.path().display(),
+        root.display(),
         std::env::var("PATH").expect("PATH")
     );
-    let settings = "[target.t]\nrunner='command'\ncommand=['true']\ntimeout='2s'\n";
-    std::fs::write(s.dir.path().join("fast-gate.toml"), settings).expect("config");
-    let out = s.run_env(&["run", "--json"], &[("PATH", &path)]);
+    // The fixture's cap covers queue and scope setup as well as the held producer.
+    let settings =
+        "[target.t]\nrunner='command'\ncommand=['touch', 'workload-ran']\ntimeout='12s'\n";
+    std::fs::write(root.join("fast-gate.toml"), settings).expect("config");
+    let out = run_to_preflight(&s, &path);
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    let log = doc["targets"][0]["log"].as_str().expect("log");
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(
+        root.join("guard-preflight").is_file(),
+        "guard never entered preflight: {doc}"
+    );
+    assert!(!root.join("workload-ran").exists());
+    let log = doc["targets"][0]["log"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the entered guard has no log: {doc}"));
     assert!(
         std::fs::read_to_string(log)
             .expect("log")
             .contains("preflight-only")
     );
-    assert_eq!(code(&out), 3, "{doc}");
     assert!(
         doc.to_string()
-            .contains("before workload exec could be confirmed")
+            .contains("before workload exec could be confirmed"),
+        "{doc}"
     );
+}
+
+fn run_to_preflight(s: &Sample, path: &str) -> std::process::Output {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let mut child = s
+        .command()
+        .args(["run", "--json"])
+        .env("PATH", path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start the guard fixture");
+    let ready = s.dir.path().join("guard-preflight");
+    let end = Instant::now() + Duration::from_secs(20);
+    while !ready.is_file() && child.try_wait().expect("status").is_none() {
+        if Instant::now() >= end {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the fixture never reached guard preflight");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child.wait_with_output().expect("guard fixture finishes")
 }
 
 #[test]

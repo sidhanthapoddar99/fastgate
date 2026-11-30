@@ -39,6 +39,23 @@ fn rerun_and_filtered_runs_bypass_reuse() {
 }
 
 #[test]
+fn landing_explicitly_bypasses_result_reuse() {
+    let s = Sample::new();
+    let out = s.run_env(&["run", "t", "--json"], &[("CTL_MERGE", "1")]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("run document");
+    assert_eq!(doc["targets"][0]["status"], "passed");
+    assert_eq!(
+        doc["cache"][0],
+        json!({
+            "target": "t",
+            "decision": "bypassed",
+            "why": "landing checks use the full selection"
+        })
+    );
+}
+
+#[test]
 fn why_shows_the_reason_even_with_only_summary_output() {
     let s = Sample::new();
     let out = s.run(&["run", "t", "--quiet", "--why"]);
