@@ -47,8 +47,12 @@ impl Policy {
             .is_some_and(|reason| unusable(&reason).is_none())
     }
 
-    pub(crate) fn reclaim(&self, store: &Store) {
-        if self.needs_reclamation() {
+    pub(crate) fn reclaim(&self, store: &Store, reader: &ProbeReader) {
+        if reader
+            .observe(std::iter::once(self))
+            .blocked(self)
+            .is_some_and(|reason| unusable(&reason).is_none())
+        {
             // The RAM build cache is on tmpfs and cannot reclaim space on this disk.
             store.prune_for_space();
         }
@@ -65,29 +69,28 @@ pub(crate) struct ProbeSet {
 
 impl ProbeSet {
     pub(crate) fn observe<'a>(policies: impl IntoIterator<Item = &'a Policy>) -> Self {
-        let end = disk_deadline();
-        let paths = submit_paths(policies, end)
-            .into_iter()
-            .map(|(path, read)| (path, read.wait(end)))
-            .collect();
-        Self { paths }
+        ProbeReader::default().observe(policies)
     }
 
     pub(crate) fn for_waiter<'a>(
+        reader: &ProbeReader,
         own: Option<&'a Policy>,
         peers: impl Iterator<Item = &'a Policy>,
     ) -> Self {
+        static PEERS: OnceLock<ProbeReader> = OnceLock::new();
         let end = disk_deadline();
-        let submitted = submit_paths(own.into_iter().chain(peers), end);
-        let (required, other): (Vec<_>, Vec<_>) = submitted
-            .into_iter()
-            .partition(|(path, _)| own.is_some_and(|policy| policy.paths.contains(path)));
+        let required = reader.submit_paths(own.into_iter().flat_map(|policy| &policy.paths), end);
+        let other = PEERS.get_or_init(ProbeReader::default).submit_paths(
+            peers
+                .flat_map(|peer| &peer.paths)
+                .filter(|path| own.is_none_or(|policy| !policy.paths.contains(*path))),
+            end,
+        );
         let mut paths: BTreeMap<_, _> = required
             .into_iter()
             .map(|(path, read)| (path, read.wait(end)))
             .collect();
-        // Let other local paths take part in this decision without donating the caller's
-        // deadline to another ticket's mount. An unfinished peer stays unverified.
+        // Let ready peers compete in this turn. A stalled peer has no workers in common with the caller.
         let peer_end = end.min(Instant::now() + Duration::from_millis(20));
         paths.extend(
             other
@@ -165,19 +168,6 @@ impl ProbeSet {
     }
 }
 
-fn submit_paths<'a>(
-    policies: impl IntoIterator<Item = &'a Policy>,
-    end: Instant,
-) -> Vec<(PathBuf, Arc<Pending>)> {
-    let mut seen = BTreeSet::new();
-    policies
-        .into_iter()
-        .flat_map(|policy| &policy.paths)
-        .filter(|path| seen.insert((*path).clone()))
-        .map(|path| (path.clone(), submit(path, end)))
-        .collect()
-}
-
 /// The filesystem policy of one live run includes its active inherited claims.
 pub(crate) fn registered_policies<'a>(
     leases: &'a [crate::schedule::Live],
@@ -223,29 +213,61 @@ impl Pending {
     }
 }
 
-fn submit(path: &Path, end: Instant) -> Arc<Pending> {
-    // Repeated observations of a stuck path share one job. Disk jobs have their own pool so a
-    // wedged filesystem cannot consume the readers used for admission records or memory.
-    static PENDING: OnceLock<Mutex<BTreeMap<PathBuf, Weak<Pending>>>> = OnceLock::new();
-    let pending = Arc::new(Pending::default());
-    let Ok(mut jobs) = PENDING.get_or_init(Mutex::default).lock() else {
-        pending.finish(Err("disk probe registry is unavailable".into()));
-        return pending;
-    };
-    jobs.retain(|_, job| job.strong_count() > 0);
-    if let Some(running) = jobs.get(path).and_then(Weak::upgrade) {
-        return running;
+/// Reuse in-flight work only within this observer. A caller's previous poll can leave a kernel
+/// operation blocked, but it cannot consume readers for a different caller or for memory records.
+#[derive(Default)]
+pub(crate) struct ProbeReader {
+    workers: crate::bounded_io::DiskWorkers,
+    jobs: Mutex<BTreeMap<PathBuf, Weak<Pending>>>,
+}
+
+impl ProbeReader {
+    fn observe<'a>(&self, policies: impl IntoIterator<Item = &'a Policy>) -> ProbeSet {
+        let end = disk_deadline();
+        let paths = self
+            .submit_paths(policies.into_iter().flat_map(|policy| &policy.paths), end)
+            .into_iter()
+            .map(|(path, read)| (path, read.wait(end)))
+            .collect();
+        ProbeSet { paths }
     }
-    jobs.insert(path.to_owned(), Arc::downgrade(&pending));
-    drop(jobs);
-    let work = pending.clone();
-    let path = path.to_owned();
-    if let Err(error) = crate::bounded_io::submit_disk(end, move || {
-        work.finish(Space::read_now(&path, Amount::Count(0)).map_err(|error| error.to_string()));
-    }) {
-        pending.finish(Err(error.to_string()));
+
+    fn submit_paths<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a PathBuf>,
+        end: Instant,
+    ) -> Vec<(PathBuf, Arc<Pending>)> {
+        let mut seen = BTreeSet::new();
+        paths
+            .into_iter()
+            .filter(|path| seen.insert((*path).clone()))
+            .map(|path| (path.clone(), self.submit(path, end)))
+            .collect()
     }
-    pending
+
+    fn submit(&self, path: &Path, end: Instant) -> Arc<Pending> {
+        let pending = Arc::new(Pending::default());
+        let Ok(mut jobs) = self.jobs.lock() else {
+            pending.finish(Err("disk probe registry is unavailable".into()));
+            return pending;
+        };
+        jobs.retain(|_, job| job.strong_count() > 0);
+        if let Some(running) = jobs.get(path).and_then(Weak::upgrade) {
+            return running;
+        }
+        jobs.insert(path.to_owned(), Arc::downgrade(&pending));
+        drop(jobs);
+        let work = pending.clone();
+        let path = path.to_owned();
+        if let Err(error) = self.workers.submit(end, move || {
+            work.finish(
+                Space::read_now(&path, Amount::Count(0)).map_err(|error| error.to_string()),
+            );
+        }) {
+            pending.finish(Err(error.to_string()));
+        }
+        pending
+    }
 }
 
 pub(crate) fn unusable(reason: &Reason) -> Option<Box<Diagnostic>> {
@@ -277,7 +299,10 @@ pub struct Space {
 impl Space {
     pub fn read(path: &Path, floor: Amount) -> io::Result<Option<Self>> {
         let end = disk_deadline();
-        let mut space = submit(path, end).wait(end).map_err(io::Error::other)?;
+        let mut space = ProbeReader::default()
+            .submit(path, end)
+            .wait(end)
+            .map_err(io::Error::other)?;
         if let Some(space) = &mut space {
             space.floor = floor.of(space.total);
         }
@@ -370,13 +395,16 @@ fn existing(path: &Path) -> io::Result<&Path> {
 pub(crate) mod test_probe {
     use super::*;
 
-    type Hook = Arc<dyn Fn() + Send + Sync>;
-    static HOOK: Mutex<Option<(PathBuf, Hook)>> = Mutex::new(None);
+    type Hook = Arc<dyn Fn(&Path) + Send + Sync>;
+    static HOOK: Mutex<Option<(Vec<PathBuf>, Hook)>> = Mutex::new(None);
 
     pub(crate) struct Installed;
 
-    pub(crate) fn install(path: PathBuf, hook: impl Fn() + Send + Sync + 'static) -> Installed {
-        let old = HOOK.lock().expect("hook").replace((path, Arc::new(hook)));
+    pub(crate) fn install(
+        paths: Vec<PathBuf>,
+        hook: impl Fn(&Path) + Send + Sync + 'static,
+    ) -> Installed {
+        let old = HOOK.lock().expect("hook").replace((paths, Arc::new(hook)));
         assert!(old.is_none(), "one disk probe fixture");
         Installed
     }
@@ -392,10 +420,10 @@ pub(crate) mod test_probe {
             .lock()
             .expect("hook")
             .as_ref()
-            .filter(|(wanted, _)| wanted == path)
+            .filter(|(wanted, _)| wanted.iter().any(|candidate| candidate == path))
             .map(|(_, hook)| hook.clone());
         if let Some(hook) = hook {
-            hook();
+            hook(path);
         }
     }
 }

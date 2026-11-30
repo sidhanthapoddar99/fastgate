@@ -401,56 +401,116 @@ mod tests {
     }
 
     #[test]
-    fn a_stalled_disk_read_does_not_hold_account_admission() {
+    fn two_stalled_peer_paths_cannot_take_the_next_poll_from_a_healthy_waiter() {
+        use std::collections::BTreeSet;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::{Arc, Condvar, Mutex, mpsc};
         use std::time::Instant;
 
-        let dir = tempfile::tempdir().expect("temp");
-        let mut slowness = queue(dir.path(), 0);
-        slowness.limits.disk_floor = Amount::Count(1);
-        let healthy = slowness.clone();
-        let mount = dir.path().join("stalled");
-        slowness.disk_paths.push(mount.clone());
-        let slow = request("slow", 1, dir.path());
-        let ticket = slowness.store.ticket_path(&slow.run);
+        let dir = tempfile::tempdir().expect("queue");
+        let mut healthy = queue(dir.path(), 0);
+        let cpu = healthy
+            .admit(request("cpu-holder", 8, dir.path()), Wait::No, &mut |_| {})
+            .expect("all CPU is leased");
+        healthy.limits.disk_floor = Amount::Count(1);
+        let local = dir.path().join("healthy-output");
+        healthy.disk_paths.push(local.clone());
+
+        // Publish a live peer ticket without starting its caller. The healthy caller supplies
+        // both speculative reads for that ticket on its first poll.
+        let mut peer = healthy.clone();
+        let mount = dir.path().join("stalled-mount");
+        let paths = [mount.join("one"), mount.join("two")];
+        peer.disk_paths = paths.to_vec();
+        let lock = peer.store.admission().expect("account lock");
+        let mut ticket = peer
+            .ticket(request("stalled-peer", 1, dir.path()), None)
+            .expect("peer ticket");
+        ticket.seq = peer.store.next_seq(&lock).expect("sequence");
+        ticket.registered_tick = Some(crate::model::boot_ms());
+        ticket.asked_at_ms = crate::model::now_ms();
+        let _ticket = peer.store.write_ticket(&lock, &ticket).expect("live peer");
+        drop(lock);
+
+        let ended = Arc::new((Mutex::new(false), Condvar::new()));
+        let stop = Arc::clone(&ended);
+        let reads = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&reads);
         let (started, saw) = mpsc::sync_channel(2);
-        let stopped = Arc::new((Mutex::new(false), Condvar::new()));
-        let end = Arc::clone(&stopped);
-        let _fixture = crate::disk::test_probe::install(mount, move || {
-            if ticket.exists() {
-                let _ = started.try_send(());
-                let _ = end
+        let _hook = crate::disk::test_probe::install(
+            [paths[0].clone(), paths[1].clone(), local.clone()].to_vec(),
+            move |path| {
+                if path == local {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    return;
+                }
+                let _ = started.try_send(path.to_path_buf());
+                let _ = stop
                     .1
                     .wait_timeout_while(
-                        end.0.lock().expect("test signal"),
-                        Duration::from_secs(5),
-                        |released| !*released,
+                        stop.0.lock().expect("stop flag"),
+                        Duration::from_secs(4),
+                        |ended| !*ended,
                     )
-                    .expect("temp fixture kept its notification");
-            }
-        });
-
+                    .expect("finish peer probes");
+            },
+        );
         std::thread::scope(|thread| {
-            let slow = thread.spawn(|| slowness.admit(slow, Wait::yes(), &mut |_| {}));
-            saw.recv_timeout(Duration::from_secs(3))
-                .expect("published ticket and stalled probe");
-            let a = healthy
-                .store
-                .admission_for_start(Some(Instant::now() + Duration::from_millis(400)))
-                .expect("the slow path did not pin admission");
-            drop(a);
-            let decision = crate::bounded_io::within(
-                Some(Instant::now() + Duration::from_millis(500)),
-                || healthy.admit(request("healthy", 1, dir.path()), Wait::No, &mut |_| {}),
+            let (notify, first_poll) = mpsc::sync_channel(1);
+            let admit = thread.spawn(|| {
+                let mut notify = Some(notify);
+                crate::bounded_io::within(
+                    Some(Instant::now() + Duration::from_millis(1500)),
+                    || {
+                        healthy.admit(
+                            request("healthy", 1, dir.path()),
+                            Wait::yes(),
+                            &mut |verdict| {
+                                if let Some(notify) = notify.take() {
+                                    notify.send(verdict.clone()).expect("first poll");
+                                }
+                            },
+                        )
+                    },
+                )
+            });
+            let stalled: BTreeSet<_> = (0..2)
+                .map(|_| {
+                    saw.recv_timeout(Duration::from_secs(2))
+                        .expect("peer probe started")
+                })
+                .collect();
+            assert_eq!(stalled, BTreeSet::from(paths));
+            let wait = first_poll
+                .recv_timeout(Duration::from_secs(2))
+                .expect("healthy first poll");
+            assert!(
+                matches!(
+                    wait,
+                    super::schedule::Verdict::Waits {
+                        reason: super::schedule::Reason::Threads { .. },
+                        ..
+                    }
+                ),
+                "{wait:?}"
             );
-            let _lease = decision.expect("an independent checkout can get its grant");
-            let error = slow
-                .join()
-                .expect("slow caller")
-                .expect_err("unreadable path");
-            assert_eq!(error.code.id, code::MACHINE_UNREADABLE.id);
-            *stopped.0.lock().expect("signal") = true;
-            stopped.1.notify_all();
+            let earlier = reads.load(Ordering::SeqCst);
+            cpu.release()
+                .expect("free CPU while both reads are stalled");
+            let result = admit.join().expect("healthy observer");
+            *ended.0.lock().expect("stop flag") = true;
+            ended.1.notify_all();
+            assert!(
+                reads.load(Ordering::SeqCst) > earlier,
+                "second poll must read fresh evidence"
+            );
+            assert_eq!(
+                result
+                    .expect("unrelated admission completed")
+                    .run()
+                    .as_str(),
+                "healthy"
+            );
         });
     }
 

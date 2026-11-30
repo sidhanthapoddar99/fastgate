@@ -15,10 +15,7 @@ pub(crate) const MAX_BYTES: usize = 1 << 20;
 type Job = Box<dyn FnOnce() + Send>;
 type Readers = mpsc::SyncSender<Job>;
 
-fn pool(
-    storage: &'static OnceLock<io::Result<Readers>>,
-    name: &str,
-) -> io::Result<&'static Readers> {
+fn pool<'a>(storage: &'a OnceLock<io::Result<Readers>>, name: &str) -> io::Result<&'a Readers> {
     storage
         .get_or_init(|| {
             let (send, receive) = mpsc::sync_channel::<Job>(32);
@@ -46,16 +43,25 @@ fn readers() -> io::Result<&'static Readers> {
     pool(&READERS, "fast-gate-read")
 }
 
-pub(crate) fn submit_disk(end: Instant, work: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    static READERS: OnceLock<io::Result<Readers>> = OnceLock::new();
-    let read = Box::new(move || {
-        if Instant::now() < end {
-            work();
-        }
-    });
-    pool(&READERS, "fast-gate-disk")?
-        .try_send(read)
-        .map_err(|_| io::Error::other("disk readers are busy"))
+/// A bounded pool owned by one disk observer. Admission never shares these workers with peers.
+#[derive(Default)]
+pub(crate) struct DiskWorkers(OnceLock<io::Result<Readers>>);
+
+impl DiskWorkers {
+    pub(crate) fn submit(
+        &self,
+        end: Instant,
+        work: impl FnOnce() + Send + 'static,
+    ) -> io::Result<()> {
+        let read = Box::new(move || {
+            if Instant::now() < end {
+                work();
+            }
+        });
+        pool(&self.0, "fast-gate-disk")?
+            .try_send(read)
+            .map_err(|_| io::Error::other("disk readers are busy"))
+    }
 }
 
 thread_local! {

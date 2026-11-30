@@ -262,8 +262,9 @@ impl Queue {
         if own.parent.is_some() {
             own.bounds.clear();
         }
+        let disk_reader = crate::disk::ProbeReader::default();
         if let Some(policy) = &own.disk {
-            policy.reclaim(&self.store);
+            policy.reclaim(&self.store, &disk_reader);
         }
         let admission = self.store.admission()?;
         self.store.recover_memory(&admission)?;
@@ -283,6 +284,7 @@ impl Queue {
             let outside = self.store.scan()?;
             let own_disk = ticket.as_ref().and_then(|own| own.disk.as_ref());
             let disk = crate::disk::ProbeSet::for_waiter(
+                &disk_reader,
                 own_disk,
                 outside.tickets.iter().filter_map(|peer| peer.disk.as_ref()),
             );
