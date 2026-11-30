@@ -623,7 +623,9 @@ test "$(wc -c < "$FASTGATE_RUN_DIR/studio/payload")" = 524288
 if (printf changed > "$FASTGATE_RUN_DIR/studio/witness") 2>/dev/null; then exit 7; fi
 test -n "$FASTGATE_OUTPUT_GENERATION"
 test "$FASTGATE_RUN_DIR" != "$FASTGATE_LOCAL_RUN_DIR"
-dd if=/dev/zero of="$FASTGATE_LOCAL_RUN_DIR/projection" bs=1M count=32 status=none
+size=32
+if test -f exceed-scratch; then size=64; fi
+dd if=/dev/zero of="$FASTGATE_LOCAL_RUN_DIR/projection" bs=1M count="$size" status=none
 sleep .35
 touch reader-a.ok
 ''']
@@ -663,4 +665,24 @@ touch reader-b.ok
             0
         );
     }
+    std::fs::write(root.join("exceed-scratch"), []).unwrap();
+    let (doc, out) = sample.json(&["run", "bundle"]);
+    assert_eq!(common::code(&out), 3, "{doc}");
+    assert_eq!(doc["cases"]["failed"], 0, "{doc}");
+    let diagnostic = doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| {
+            diagnostic["cause"]
+                .as_str()
+                .is_some_and(|cause| cause.contains("runner scratch memory cap exceeded"))
+        });
+    assert!(diagnostic.is_some(), "{doc}");
+    assert_eq!(
+        std::fs::read_dir(root.join(".fastgate-outputs"))
+            .unwrap()
+            .count(),
+        0
+    );
 }
