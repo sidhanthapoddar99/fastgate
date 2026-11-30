@@ -13,6 +13,7 @@ test-machine = []
 fast-gate-config.workspace = true
 fast-gate-diag.workspace = true
 fast-gate-home.workspace = true
+fuser.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

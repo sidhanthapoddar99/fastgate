@@ -220,6 +220,21 @@ impl LanePins {
         self.generation == *generation && matches!(self.state, State::Retiring)
     }
 
+    pub(super) fn can_publish_source(&self, generation: &Generation, owner: &Registration) -> bool {
+        self.check_writer(generation, owner).is_ok()
+    }
+
+    pub(super) fn holds_source(&self, generation: &Generation, owner: &Registration) -> bool {
+        self.generation == *generation
+            && match &self.state {
+                State::Writing(writer) => writer == owner,
+                State::Published(readers) => {
+                    matches!(readers.get(&owner.run), Some(Reader::Running(reader)) if reader == owner)
+                }
+                _ => false,
+            }
+    }
+
     fn check_generation(&self, generation: &Generation) -> Result<(), PinError> {
         if self.generation == *generation {
             Ok(())

@@ -2,9 +2,11 @@
 
 mod eviction;
 mod manifest;
+mod publication;
 mod tree;
 
 pub use manifest::{MirrorManifest, Snapshot, Source};
+pub use publication::{EnteredSource, PublishedSource, SourceGrant, SourceMount};
 
 use super::fs::{OwnedRoot, RootIdentity};
 use super::{Generation, LaneId};
