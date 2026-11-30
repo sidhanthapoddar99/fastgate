@@ -320,6 +320,7 @@ dependencies = [
  "sha2",
  "strsim",
  "tempfile",
+ "toml",
 ]
 
 [[package]]
