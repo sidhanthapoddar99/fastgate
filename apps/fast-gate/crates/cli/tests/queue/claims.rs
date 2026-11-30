@@ -1,7 +1,7 @@
 //! Connections claimed inside `queue exec`, and processes a command leaves behind.
 
 use super::*;
-use crate::common::{code, stderr};
+use crate::common::{code, stderr, stdout};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -160,13 +160,13 @@ fn processes_a_command_leaves_behind_are_stopped_and_named() {
         "--json",
         "--edit",
         "--memory",
-        "8MiB",
+        "64MiB",
         "--",
         "sh",
         "-c",
         "sleep 600 >/dev/null 2>&1 & exit 0",
     ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(code(&out), 0, "{}{}", stderr(&out), stdout(&out));
     let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
     assert_eq!(doc["exec"]["left"], 1, "{doc:#}");
     let codes: Vec<&str> = doc["diagnostics"]
