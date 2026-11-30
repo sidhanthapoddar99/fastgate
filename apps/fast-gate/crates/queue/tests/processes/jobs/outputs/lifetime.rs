@@ -38,6 +38,10 @@ struct Shared {
 
 impl Shared {
     fn new(checkout: &Path) -> Self {
+        Self::with_deadline(checkout, Instant::now() + Duration::from_secs(40))
+    }
+
+    fn with_deadline(checkout: &Path, deadline: Instant) -> Self {
         fs::write(checkout.join("meminfo"), "MemAvailable: 33554432 kB\n").unwrap();
         let mut queue = helper::queue(checkout);
         queue.scopes = false;
@@ -56,7 +60,6 @@ impl Shared {
             .unwrap();
         let producer = RunId::new("prepare").unwrap();
         let readers = [RunId::new("first").unwrap(), RunId::new("second").unwrap()];
-        let deadline = Instant::now() + Duration::from_secs(40);
         for name in std::iter::once(&producer).chain(&readers) {
             ledger
                 .register_job(name.clone(), invocation.clone(), "view".into(), deadline)
@@ -117,9 +120,14 @@ impl Shared {
     }
 
     fn competitor(&self) -> fast_gate_diag::Result<fast_gate_queue::Lease> {
+        self.queue
+            .admit(self.competing_request(), Wait::No, &mut |_| {})
+    }
+
+    fn competing_request(&self) -> Request {
         let mut req = self.request(&RunId::new("landing").unwrap(), POOL_BYTES);
         req.priority = fast_gate_queue::Priority::Landing;
-        self.queue.admit(req, Wait::No, &mut |_| {})
+        req
     }
 }
 
@@ -342,11 +350,13 @@ fn the_last_reader_has_room_and_keeps_its_exact_sealed_output() {
 }
 
 #[test]
+#[ignore = "requires a locally approved unprivileged FUSE mount"]
 fn a_dead_producer_coordinator_leaves_a_recoverable_provider() {
     assert_abandoned_output_recovered("protecting");
 }
 
 #[test]
+#[ignore = "requires a locally approved unprivileged FUSE mount"]
 fn a_dead_reader_coordinator_leaves_a_recoverable_provider() {
     assert_abandoned_output_recovered("published");
 }
@@ -420,4 +430,84 @@ fn write_generation_and_exit(fixture: &Shared) -> ! {
     )
     .unwrap();
     std::process::exit(0);
+}
+
+#[test]
+#[ignore = "requires a locally approved unprivileged FUSE mount"]
+fn an_expired_generation_frees_its_room_even_if_the_coordinator_is_live() {
+    let _one = serial();
+    let dir = disk_fixture();
+    let f = Shared::with_deadline(dir.path(), Instant::now() + Duration::from_secs(6));
+    let (publication, stage) = prepare(&f);
+    drop(publication);
+    let first = f.reader(0);
+    let unrelated = RunId::new("unrelated").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    f.ledger
+        .register_job(
+            unrelated.clone(),
+            f.invocation.clone(),
+            "view".into(),
+            deadline,
+        )
+        .unwrap();
+
+    let mut waited = false;
+    let next = f
+        .queue
+        .admit(f.competing_request(), Wait::Until(deadline), &mut |_| {
+            waited = true
+        })
+        .unwrap();
+    assert!(
+        waited,
+        "the retained debit must block this admission before expiry"
+    );
+    assert!(
+        !stage.exists(),
+        "the debit is released only once cleanup finishes"
+    );
+    next.release().unwrap();
+
+    let JobAdmission::NotRun(first) = first.poll().unwrap() else {
+        panic!("the exact expired ticket should receive the stored non-start");
+    };
+    assert!(matches!(first.result(), Some(Verdict::NotRun(_))));
+    let blocked = f.ledger.job(&f.readers[1], &f.invocation).unwrap();
+    assert!(matches!(blocked.result(), Some(Verdict::NotRun(_))));
+    f.ledger.ready_job(&unrelated, &f.invocation).unwrap();
+}
+
+#[test]
+fn an_unpublished_output_is_removed_when_its_reader_cannot_start() {
+    let _one = serial();
+    let dir = disk_fixture();
+    let f = Shared::with_deadline(dir.path(), Instant::now() + Duration::from_secs(4));
+    let producer = grant(f.submit(
+        f.generation.producer(),
+        1 << 30,
+        JobOutputs {
+            produces: Some(&f.generation),
+            reads: &[],
+        },
+    ));
+    let writer = producer.fund_output(&f.generation).unwrap();
+    producer.finish_unstarted("fixture stopped".into()).unwrap();
+
+    let mut waited = false;
+    let next = f
+        .queue
+        .admit(
+            f.competing_request(),
+            Wait::Until(Instant::now() + Duration::from_secs(20)),
+            &mut |_| waited = true,
+        )
+        .unwrap();
+    assert!(waited);
+    assert!(!writer.path().exists());
+    for reader in &f.readers {
+        let blocked = f.ledger.job(reader, &f.invocation).unwrap();
+        assert!(matches!(blocked.result(), Some(Verdict::NotRun(_))));
+    }
+    next.release().unwrap();
 }

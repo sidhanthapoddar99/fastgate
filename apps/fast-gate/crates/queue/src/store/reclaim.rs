@@ -196,7 +196,6 @@ impl Store {
             state.pruned = now_ms();
         }
         state.write(&stamp);
-        drop(stamp);
         if let Some(ledger) = self.jobs() {
             ledger.recover_closed();
             ledger.recover_outputs(None);

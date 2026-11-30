@@ -84,6 +84,7 @@ pub struct Scan {
     pub(crate) retiring: Vec<PathBuf>,
     pub(crate) disk_reserves: super::DiskReserves,
     pub(crate) output_debits: Vec<super::OutputDebit>,
+    pub(crate) output_recovery_due: bool,
 }
 
 impl Store {
@@ -172,7 +173,7 @@ impl Store {
             }
         }
         scan.disk_reserves = self.output_disk_reserves()?;
-        scan.output_debits = self.output_debits(&scan.leases)?;
+        (scan.output_debits, scan.output_recovery_due) = self.output_debits(&scan.leases)?;
         scan.holds = self.holds()?;
         scan.cancels = self.cancels()?;
         Ok(scan)

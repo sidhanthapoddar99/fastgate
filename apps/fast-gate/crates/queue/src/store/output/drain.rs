@@ -1,5 +1,5 @@
-use super::{Generation, OutputCap, Phase, Store};
-use crate::model::RunId;
+use super::{Generation, OutputCap, Phase, Store, boot_id};
+use crate::model::{RunId, boot_ms};
 use crate::schedule::Live;
 use fast_gate_diag::Result;
 use std::collections::BTreeSet;
@@ -17,15 +17,29 @@ pub(crate) struct OutputDebit {
 }
 
 impl Store {
-    pub(in crate::store) fn output_debits(&self, leases: &[Live]) -> Result<Vec<OutputDebit>> {
+    pub(in crate::store) fn output_debits(
+        &self,
+        leases: &[Live],
+    ) -> Result<(Vec<OutputDebit>, bool)> {
         let Some(ledger) = self.jobs().filter(|ledger| ledger.outputs_enabled()) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         };
-        Ok(ledger
-            .output_records()?
-            .into_iter()
-            .filter_map(|record| debit(record, leases))
-            .collect())
+        let boot = boot_id()?;
+        let now = boot_ms();
+        let mut recovery_due = false;
+        let mut debits = Vec::new();
+        for record in ledger.output_records()? {
+            if !matches!(record.phase, Phase::Released) && !recovery_due {
+                recovery_due = record.expired(boot, now)
+                    || matches!(record.phase, Phase::Removing { .. })
+                    || ledger
+                        .stored_invocation(record.id.invocation())
+                        .and_then(|invocation| ledger.needs_recovery(&invocation))
+                        .unwrap_or(false);
+            }
+            debits.extend(debit(record, leases));
+        }
+        Ok((debits, recovery_due))
     }
 }
 

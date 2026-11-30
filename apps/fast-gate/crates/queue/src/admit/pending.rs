@@ -110,10 +110,13 @@ impl Queue {
                 pending.ticket.disk.as_ref(),
                 outside.tickets.iter().filter_map(|peer| peer.disk.as_ref()),
             );
-            Ok((disk, !outside.retiring.is_empty()))
+            Ok((
+                disk,
+                !outside.retiring.is_empty() || outside.output_recovery_due,
+            ))
         });
         waiting_for.check(run)?;
-        let (disk, retiring) = disk?;
+        let (disk, recovery_due) = disk?;
         let a = waiting_for.admission(&self.store, run)?;
         let step =
             crate::bounded_io::within(deadline, || self.step(&a, pending, waiting_for, &disk));
@@ -122,7 +125,7 @@ impl Queue {
             pending.file.remove();
         }
         drop(a);
-        if retiring || matches!(&step, Ok(Step::Granted(_))) {
+        if recovery_due || matches!(&step, Ok(Step::Granted(_))) {
             let store = self.store.clone();
             let _ = std::thread::Builder::new().spawn(move || store.cleanup());
         }

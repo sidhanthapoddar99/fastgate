@@ -3,7 +3,7 @@
 use super::activation::{durable, encode, identity::Filesystem, publish_new};
 use super::job_record::refused;
 use super::{Admission, JobLedger, Store, boot_id, io, read_small};
-use crate::jobs::lifecycle::{Job, Phase as JobPhase};
+use crate::jobs::lifecycle::Phase as JobPhase;
 use crate::jobs::output::{GenerationId, OutputCap, OutputManifest};
 use crate::lanes::RootIdentity;
 use crate::model::{Registration, RunId};
@@ -139,6 +139,10 @@ enum Move {
 }
 
 impl Generation {
+    fn expired(&self, boot: &str, now: u64) -> bool {
+        self.boot != boot || now >= self.deadline
+    }
+
     fn advance(&mut self, event: Move) -> bool {
         let phase = match (&self.phase, event) {
             (Phase::Declared, Move::Reserve(allocation))
@@ -268,11 +272,11 @@ impl JobLedger {
     ) -> Result<GenerationId> {
         let a = self.admission()?;
         let id = GenerationId::planned(invocation.clone(), manifest.producer.clone());
-        let producer = self.check_output_manifest(&a, &id, &manifest)?;
+        let deadline = self.output_deadline(&a, &id, &manifest)?;
         let claim = Generation {
             id: id.clone(),
             boot: boot_id()?.into(),
-            deadline: producer.deadline_tick(),
+            deadline,
             manifest,
             phase: Phase::Declared,
         };
@@ -285,16 +289,17 @@ impl JobLedger {
         Ok(id)
     }
 
-    fn check_output_manifest(
+    fn output_deadline(
         &self,
         a: &Admission,
         id: &GenerationId,
         manifest: &OutputManifest,
-    ) -> Result<Job> {
+    ) -> Result<u64> {
         let owner = self.require_open(a, id.invocation())?;
         self.require_outputs(id.producer())?;
         valid_manifest(id, manifest)?;
         let participants = std::iter::once(&manifest.producer).chain(&manifest.consumers);
+        let mut deadline = 0;
         // The invocation reserves membership before the job is written. Require each complete
         // job record as well, so a partly published graph cannot authorize storage.
         for node in participants {
@@ -311,8 +316,9 @@ impl JobLedger {
                     "its output must be declared before it becomes ready",
                 ));
             }
+            deadline = deadline.max(job.deadline_tick());
         }
-        self.read_job(a, id.producer(), id.invocation())
+        Ok(deadline)
     }
 
     fn output_path(&self, id: &GenerationId) -> PathBuf {

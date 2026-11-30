@@ -1,6 +1,7 @@
-use super::{GenerationId, JobLedger, Move, Phase, Removal, Store, backing, refused};
-use crate::model::Registration;
-use crate::store::{Liveness, entries, io};
+use super::{Generation, GenerationId, JobLedger, Move, Phase, Removal, Store, backing, refused};
+use crate::jobs::lifecycle::{Job, Verdict};
+use crate::model::{Registration, boot_ms};
+use crate::store::{Admission, Liveness, boot_id, entries, io};
 use fast_gate_diag::Result;
 
 impl JobLedger {
@@ -16,7 +17,7 @@ impl JobLedger {
         if matches!(record.phase, Phase::Released) {
             return Ok(());
         }
-        verify_participants(self, &store, &record)?;
+        self.verify_participants(&a, &store, &record)?;
         if matches!(record.phase, Phase::Declared) {
             return self.move_output(&a, record, Move::Removed);
         }
@@ -88,6 +89,28 @@ impl JobLedger {
         }
     }
 
+    fn verify_participants(&self, a: &Admission, store: &Store, record: &Generation) -> Result<()> {
+        let id = &record.id;
+        let boot = boot_id()?;
+        let expired = record.expired(boot, boot_ms());
+        let invocation = expired
+            .then(|| self.stored_invocation(id.invocation()))
+            .transpose()?;
+        for run in std::iter::once(id.producer()).chain(&record.manifest.consumers) {
+            if let Some(invocation) = &invocation {
+                self.settle_member(a, store, invocation, run)?;
+            }
+            let job = self
+                .stored_job(run)?
+                .filter(|job| job.invocation() == id.invocation() && job.on_boot(&record.boot))
+                .ok_or_else(|| refused(run, "its shared output job could not be verified"))?;
+            if !participant_retired(store, a, &job, expired && record.boot == boot)? {
+                return Err(refused(run, "its shared output still has a live reference"));
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::store) fn recover_outputs(&self, invocation: Option<&Registration>) {
         if !self.outputs_enabled() {
             return;
@@ -114,35 +137,32 @@ impl JobLedger {
     }
 }
 
-fn lease_and_ticket_gone(store: &Store, run: &crate::RunId) -> bool {
-    matches!(
+fn participant_retired(store: &Store, a: &Admission, job: &Job, expired: bool) -> Result<bool> {
+    let run = job.id();
+    if !matches!(
         store.lease_liveness(&store.lease_path(run)),
         Liveness::Gone | Liveness::Dead
-    ) && matches!(
+    ) {
+        return Ok(false);
+    }
+    if matches!(
         entries::liveness(&store.ticket_path(run)),
         Liveness::Gone | Liveness::Dead
-    )
-}
-
-fn verify_participants(
-    ledger: &JobLedger,
-    store: &Store,
-    record: &super::Generation,
-) -> Result<()> {
-    let id = &record.id;
-    let run = id.producer();
-    for participant in std::iter::once(run).chain(&record.manifest.consumers) {
-        let settled = ledger.stored_job(participant)?.is_some_and(|job| {
-            job.invocation() == id.invocation()
-                && job.on_boot(&record.boot)
-                && job.result().is_some()
-        });
-        if !settled || !lease_and_ticket_gone(store, participant) {
-            return Err(refused(
-                participant,
-                "its shared output still has a live reference",
-            ));
-        }
+    ) {
+        return Ok(job.result().is_some());
     }
-    Ok(())
+    // A coordinator can still hold an expired ticket. The exact waiter stays unable to grant,
+    // and its owner can later read the same durable NotRun result by polling that ticket.
+    if expired
+        && !job.live()
+        && let Some(ticket) = store.read_ticket(run)?
+    {
+        let result = store.finish_waiting_job(
+            a,
+            &ticket.registration(),
+            "its shared output wait expired",
+        )?;
+        return Ok(matches!(result.result(), Some(Verdict::NotRun(_))));
+    }
+    Ok(false)
 }

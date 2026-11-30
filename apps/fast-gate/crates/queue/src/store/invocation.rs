@@ -150,7 +150,7 @@ impl JobLedger {
         Ok(record)
     }
 
-    fn stored_invocation(&self, registration: &Registration) -> Result<Invocation> {
+    pub(super) fn stored_invocation(&self, registration: &Registration) -> Result<Invocation> {
         let path = self.invocation_path(&registration.run);
         let Some(bytes) = read_small(&path)? else {
             return Err(refused(
