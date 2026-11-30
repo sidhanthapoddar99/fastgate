@@ -4,7 +4,7 @@ mod package;
 mod python;
 
 use super::{Ctx, Watch, invoke};
-use crate::inputs::{Roots, receipt::FileReceipt};
+use crate::inputs::{Roots, config_pins::ConfigPins, receipt::FileReceipt};
 use crate::unit::Unit;
 use fast_gate_diag::{Diagnostic, codes::lint as code};
 use fast_gate_process::process::owned::WorkPhase;
@@ -88,11 +88,18 @@ pub(super) fn guard<'a>(
     move |phase, deadline, allow| {
         if phase == WorkPhase::Handoff {
             inputs.verify(unit, ctx)?;
-            watch.verify_mypy_config(unit, ctx)?;
         }
+        let configs = if phase == WorkPhase::Handoff && unit.tool == crate::Tool::Mypy {
+            let limit = deadline.ok_or_else(|| config_changed(unit))?;
+            let pins = ConfigPins::take(ctx.root, &watch.configs, &watch.before, limit)
+                .map_err(|_| config_changed(unit))?;
+            Some((pins, limit))
+        } else {
+            None
+        };
         let mut authorized = || {
-            if phase == WorkPhase::Handoff {
-                watch.verify_mypy_config(unit, ctx)?;
+            if let Some((pins, limit)) = &configs {
+                pins.verify(*limit).map_err(|_| config_changed(unit))?;
             }
             allow()
         };
@@ -102,6 +109,16 @@ pub(super) fn guard<'a>(
             authorized()
         }
     }
+}
+
+fn config_changed(unit: &Unit) -> Box<Diagnostic> {
+    invoke::error(
+        &code::INPUT_CHANGED,
+        format!(
+            "{}: mypy's verified config changed before launch or could not be rechecked",
+            unit.name
+        ),
+    )
 }
 
 fn changed(unit: &Unit) -> Box<Diagnostic> {

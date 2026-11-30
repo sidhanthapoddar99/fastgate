@@ -8,6 +8,7 @@
 
 pub(crate) mod baseline;
 mod chains;
+pub(crate) mod config_pins;
 pub mod configs;
 mod listed;
 pub mod receipt;

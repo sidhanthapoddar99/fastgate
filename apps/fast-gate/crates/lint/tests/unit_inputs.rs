@@ -200,12 +200,43 @@ fn a_source_created_by_the_version_probe_cannot_be_credited() {
 
 #[test]
 fn mypy_config_is_checked_inside_the_final_authorization() {
+    for existing in [true, false] {
+        let (p, result) = change_during_mypy_authorization(existing, "mypy.ini");
+        assert_eq!(result.status(), Status::NotRun, "existing = {existing}");
+        assert!(
+            result.problems().iter().any(|diagnostic| {
+                diagnostic.code.id == "FG9013"
+                    && diagnostic
+                        .cause
+                        .contains("mypy's verified config changed before launch")
+            }),
+            "{:?}",
+            result.problems()
+        );
+        assert_eq!(p.calls(), "argv: --version\n");
+        assert!(!p.root().join("app/plugin.loaded").exists());
+    }
+}
+
+#[test]
+fn unrelated_creation_does_not_look_like_a_new_mypy_config() {
+    let (p, result) = change_during_mypy_authorization(false, "unrelated.txt");
+    assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
+    assert!(p.root().join("app/plugin.loaded").exists());
+}
+
+fn change_during_mypy_authorization(
+    existing: bool,
+    name: &str,
+) -> (Project, fast_gate_lint::UnitResult) {
     use fast_gate_lint::{Control, Ctx, Mode, run::run};
     use fast_gate_process::process::owned::WorkPhase;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "")]);
-    p.set("mypy.ini", "[mypy]\n");
+    if existing {
+        p.set("mypy.ini", "[mypy]\n");
+    }
     p.set(
         "fake.sh",
         &common::fake(Tool::Mypy).replace(
@@ -216,7 +247,7 @@ fn mypy_config_is_checked_inside_the_final_authorization() {
     let handoffs = AtomicUsize::new(0);
     let authorize = |phase, _, allow: &mut dyn FnMut() -> fast_gate_diag::Result<()>| {
         if phase == WorkPhase::Handoff && handoffs.fetch_add(1, Ordering::Relaxed) == 1 {
-            p.set("mypy.ini", "[mypy]\nplugins = late_plugin\n");
+            p.set(name, "[mypy]\nplugins = late_plugin\n");
         }
         allow()
     };
@@ -235,18 +266,6 @@ fn mypy_config_is_checked_inside_the_final_authorization() {
             },
         },
     );
-    assert_eq!(result.status(), Status::NotRun);
-    assert!(
-        result.problems().iter().any(|diagnostic| {
-            diagnostic.code.id == "FG9013"
-                && diagnostic
-                    .cause
-                    .contains("mypy's verified config changed before launch")
-        }),
-        "{:?}",
-        result.problems()
-    );
     assert_eq!(handoffs.into_inner(), 2);
-    assert_eq!(p.calls(), "argv: --version\n");
-    assert!(!p.root().join("app/plugin.loaded").exists());
+    (p, result)
 }

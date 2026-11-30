@@ -330,24 +330,6 @@ impl Watch {
         })
     }
 
-    fn verify_mypy_config(&self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {
-        if unit.tool != Tool::Mypy {
-            return Ok(());
-        }
-        let after = Snapshot::take(ctx.root, &self.configs)
-            .map_err(|why| invoke::unreadable(unit, &why))?;
-        if after.changed_since(&self.before).is_empty() {
-            return Ok(());
-        }
-        Err(invoke::error(
-            &code::INPUT_CHANGED,
-            format!(
-                "{}: mypy's verified config changed before launch",
-                unit.name
-            ),
-        ))
-    }
-
     fn native_source(&self, file: &str) -> bool {
         self.candidates.contains_key(file) && self.before.has_file(file)
     }
