@@ -27,9 +27,17 @@ command = ["true"]
     )
     .unwrap();
     fs::write(
+        root.join("quiet-oom.sh"),
+        include_str!("../../../queue/tests/fixtures/quiet_oom.sh"),
+    )
+    .unwrap();
+    fs::write(
         root.join("payload.py"),
         r#"
 import os
+import signal
+import subprocess
+import sys
 from pathlib import Path
 
 path = Path("/sys/fs/cgroup" + Path("/proc/self/cgroup").read_text().split("::", 1)[1].strip())
@@ -37,12 +45,22 @@ for group in (path, *path.parents):
     if group.name.endswith(".slice"):
         limit = (group / "memory.max").read_text().strip()
         if limit != "max":
-            with Path("grants").open("a") as receipt:
-                receipt.write(limit + " " + (group / "memory.high").read_text())
             break
 else:
     raise RuntimeError("no job grant")
 size = int(Path("asked").read_text())
+if (size << 20) > int(limit) and len(sys.argv) == 1:
+    status = subprocess.run([
+        "/bin/bash", "quiet-oom.sh", str(group), limit,
+        sys.executable, __file__, "capped",
+    ], check=False).returncode
+    if status != -signal.SIGKILL:
+        raise RuntimeError(f"the bounded allocator exited {status}, expected SIGKILL")
+    Path("quiet-kill").touch()
+    # Even a successful wrapper must be unjudged after the kernel killed its producer.
+    sys.exit(0)
+with Path("grants").open("a") as receipt:
+    receipt.write(limit + " " + (group / "memory.high").read_text())
 (Path(os.environ["TMPDIR"]) / "marker").write_bytes(bytes((16 << 20) if size > 64 else 4096))
 payload = bytearray(size << 20)
 payload[::4096] = b'x' * (len(payload) // 4096)
@@ -126,6 +144,7 @@ fn a_job_that_exceeds_its_cold_cap_is_unjudged_without_another_execution() {
     let sample = sample();
     fs::write(sample.dir.path().join("asked"), "420").unwrap();
     let (doc, out) = sample.json(&["run", "work"]);
+    assert!(sample.dir.path().join("quiet-kill").is_file(), "{doc}");
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc.to_string().contains("OOM kill"), "{doc}");
     assert!(doc["cases"].is_null(), "{doc}");

@@ -106,12 +106,11 @@ fn a_capped_allocation_is_retired_with_an_observed_peak() {
     }
 }
 
-/// The run's grant. The helper's allocation is four times this, so only the kernel can end it.
 const OOM_CAP: u64 = 256 << 20;
 const OOM_RUN: &str = "oom-launcher";
 
 #[test]
-fn a_kernel_oom_that_kills_the_launcher_still_reports_memory_retirement() {
+fn a_lost_launcher_settles_from_the_slice_kernel_oom_evidence() {
     use fast_gate_queue::machine::procs::exited_within;
 
     let _one = serial();
@@ -120,44 +119,46 @@ fn a_kernel_oom_that_kills_the_launcher_still_reports_memory_retirement() {
     if !q.scopes || !fast_gate_queue::scope::available() {
         return;
     }
-    let (_lease, started, mut gate) = start_oom_fixture(&q);
-    let proof = gate.ready().duplicate();
-    wait_for_start_receipt(&started);
-    let run = RunId::new(OOM_RUN).expect("id");
-    let record = q.store.launch_record(&run).expect("read launch");
-    let record = record.expect("launch record");
-    let dir = record.slice_dir.clone().expect("owned slice");
-    let scope = dir.join(record.scope.as_ref().expect("launcher scope"));
+    let (_lease, started, gate) = start_oom_fixture(&q);
+    let mut run = helper::HeldLaunch::new(started, gate);
+    let proof = run.gate.ready().duplicate();
+    wait_for_start_receipt(run.started());
+    let id = RunId::new(OOM_RUN).expect("id");
+    let record = q
+        .store
+        .launch_record(&id)
+        .expect("read launch")
+        .expect("launch record");
+    let dir = record.slice_dir.expect("owned slice");
+    let scope = dir.join(record.scope.expect("launcher scope"));
     capped_without_throttle(&dir, &scope);
-    let ack = q.store.root().join("launch");
-    let ack = ack.join(record.ack.expect("start receipt"));
-    let mut cleanup = held::SliceCleanup::new(q.store.lease_path(&run).with_extension("run"));
+    let ack = q
+        .store
+        .root()
+        .join("launch")
+        .join(record.ack.expect("start receipt"));
+    let mut cleanup = held::SliceCleanup::new(q.store.lease_path(&id).with_extension("run"));
     cleanup.remember();
-    gate.send(b"limit-set\n");
-    let launcher_gone = exited_within(&proof.launcher, Duration::from_secs(10));
-    assert_eq!(launcher_gone, Ok(true));
-    let payload_gone = exited_within(&proof.payload, Duration::from_secs(2));
-    assert_eq!(payload_gone, Ok(true));
+
+    quiet_kernel_oom(&dir);
+    proof.kill_launcher();
+    proof.kill_payload();
+    assert_eq!(
+        exited_within(&proof.payload, Duration::from_secs(4)),
+        Ok(true)
+    );
     assert_interrupted_receipt(&ack);
-    let finished = started.wait().expect("verified OOM with proven unlink");
+    let finished = run.wait().expect("verified OOM with proven unlink");
     assert_memory_retirement(&finished, &dir);
 }
 
-/// Starts the helper under [`OOM_CAP`], held at its barrier until the test sends `limit-set`.
+/// Hold the launcher alive while the quiet sibling scope records a kernel kill.
 fn start_oom_fixture(q: &Queue) -> (Lease, Box<Started>, held::Gate) {
     let mut request = helper::request(OOM_RUN, "p", Class::Suite, 1);
     request.ask.memory = OOM_CAP;
     let mut lease = q.admit(request, Wait::No, &mut |_| {}).expect("lease");
     let (gate, input) = held::Gate::new();
-    let mut worker = helper::launcher();
-    *worker.last_mut().expect("internal helper mode") = "fgq-oom-scope".into();
-    let mut command = vec![
-        "/bin/bash".into(),
-        "-c".into(),
-        format!("{}\nexec \"$@\"", held::barrier_script()).into(),
-        "oom-launcher-fixture".into(),
-    ];
-    command.extend(worker);
+    let command = ["/bin/bash".into(), "-c".into(), held::hold_script().into()];
     let launch = lease.launch(&command, |cmd| {
         cmd.stdin(input);
     });
@@ -165,6 +166,27 @@ fn start_oom_fixture(q: &Queue) -> (Lease, Box<Started>, held::Gate) {
         panic!("the command did not start");
     };
     (lease, started, gate)
+}
+
+fn quiet_kernel_oom(dir: &Path) {
+    use std::os::unix::process::ExitStatusExt;
+
+    const CAP: u64 = 128 << 20;
+    let mut worker = helper::launcher();
+    *worker.last_mut().expect("internal helper mode") = "fgq-oom-scope".into();
+    let output = std::process::Command::new("/bin/bash")
+        .args(["-ec", include_str!("../fixtures/quiet_oom.sh"), "oom"])
+        .arg(dir)
+        .arg(CAP.to_string())
+        .args(worker)
+        .output()
+        .expect("start the bounded sibling allocator");
+    assert_eq!(
+        output.status.signal(),
+        Some(9),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 fn wait_for_start_receipt(started: &Started) {
@@ -185,13 +207,11 @@ fn capped_without_throttle(dir: &Path, scope: &Path) {
     }
     let group_kill = std::fs::read_to_string(scope.join("memory.oom.group")).expect("OOM group");
     assert_eq!(group_kill.trim(), "1");
-    // The slice's throttle below its cap would hold the allocation for tens of seconds before
-    // the hard limit, and raise the machine's memory pressure for every other test meanwhile.
-    // Only the hard limit's kill is under test, so the fixture lifts the throttle.
-    std::fs::write(dir.join("memory.high"), "max").expect("lift the fixture's throttle");
+    let high = std::fs::read_to_string(dir.join("memory.high")).expect("throttle setting");
+    assert_eq!(high.trim(), "max");
 }
 
-/// The launcher died with the payload: it wrote its start but no end or final sample.
+/// The fixture killed the launcher before it could write an end or final sample.
 fn assert_interrupted_receipt(ack: &Path) {
     let receipt = std::fs::read_to_string(ack).expect("crashed launch receipt");
     // `started <pid> <birth> <scope invocation>`: the scope's own record stays checkable.
@@ -209,7 +229,10 @@ fn assert_memory_retirement(finished: &Finished, dir: &Path) {
     let Ended::Retired(why) = &finished.ended else {
         panic!("{finished:?}");
     };
-    assert!(why.contains("OOM kill"), "{why}");
+    assert!(
+        why.contains("kernel recorded") && why.contains("OOM kill"),
+        "{why}"
+    );
     assert!(
         finished.measured.is_none(),
         "the fallback supplies a verdict only"
