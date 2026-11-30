@@ -57,7 +57,8 @@ impl Ancestors {
 
     fn record_name(&mut self, name: PathBuf) -> io::Result<()> {
         if let std::collections::btree_map::Entry::Vacant(entry) = self.names.entry(name) {
-            entry.insert(observe(entry.key(), None)?);
+            let before = observe(entry.key(), None)?;
+            entry.insert(before);
         }
         Ok(())
     }

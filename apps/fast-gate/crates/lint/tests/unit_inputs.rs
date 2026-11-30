@@ -235,7 +235,17 @@ fn mypy_config_is_checked_inside_the_final_authorization() {
             },
         },
     );
-    assert_eq!(codes(&result), ["FG9013"]);
+    assert_eq!(result.status(), Status::NotRun);
+    assert!(
+        result.problems().iter().any(|diagnostic| {
+            diagnostic.code.id == "FG9013"
+                && diagnostic
+                    .cause
+                    .contains("mypy's verified config changed before launch")
+        }),
+        "{:?}",
+        result.problems()
+    );
     assert_eq!(handoffs.into_inner(), 2);
     assert_eq!(p.calls(), "argv: --version\n");
     assert!(!p.root().join("app/plugin.loaded").exists());
