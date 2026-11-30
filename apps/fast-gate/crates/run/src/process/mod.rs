@@ -215,10 +215,6 @@ impl Launcher {
             )));
         };
         let exec = self.wrap.first().unwrap_or(program);
-        let env = self.child_env(extra_env);
-        let trace = self.begin_trace(&env);
-        let (full, marker, env) = self.command_line(argv, env, trace.as_ref())?;
-        self.note(&format!("$ {program}"));
         let limits = drain::Limits {
             cap,
             grace: self.grace,
@@ -228,6 +224,10 @@ impl Launcher {
             .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
         let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
+        let env = self.child_env(extra_env);
+        let trace = self.begin_trace(&env, deadline)?;
+        let (full, marker, env) = self.command_line(argv, env, trace.as_ref())?;
+        self.note(&format!("$ {program}"));
         let child = self.spawn(&full, &env, deadline)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();

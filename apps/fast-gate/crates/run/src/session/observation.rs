@@ -2,7 +2,7 @@
 
 use super::{Request, target};
 use fast_gate_config::{Run, RunKind};
-use fast_gate_observe::{Policy, Recorder, RunIdentity, Unkeyable};
+use fast_gate_observe::{Policy, Recorder, RunIdentity, Unkeyable, probe};
 use std::collections::BTreeMap;
 
 /// Targets selected for a fresh audit or a full, recordable execution.
@@ -17,23 +17,31 @@ pub(super) struct Watched {
     pub environment: Option<BTreeMap<String, String>>,
 }
 
-pub(super) fn target(req: &Request<'_>, t: &target::In<'_>) -> Option<Watched> {
-    let plan = req.observation?;
+pub(super) fn target(
+    req: &Request<'_>,
+    t: &target::In<'_>,
+) -> fast_gate_diag::Result<Option<Watched>> {
+    let Some(plan) = req.observation else {
+        return Ok(None);
+    };
     let (target, lane) = t
         .part
         .map_or((t.name, "whole"), |part| (part.parent, t.name));
-    let allowed = plan
+    let Some(allowed) = plan
         .targets
         .get(t.name)
-        .or_else(|| plan.targets.get(target))?;
+        .or_else(|| plan.targets.get(target))
+    else {
+        return Ok(None);
+    };
     if !plan.audit && (t.filter.is_some() || t.part.is_some()) {
-        return None;
+        return Ok(None);
     }
     let environment = allowed
         .as_ref()
         .and_then(|names| scrubbed_environment(t.run, names));
     if !plan.audit && environment.is_none() {
-        return None;
+        return Ok(None);
     }
     let identity = RunIdentity {
         run_id: req.run_id.to_owned(),
@@ -53,7 +61,18 @@ pub(super) fn target(req: &Request<'_>, t: &target::In<'_>) -> Option<Watched> {
         recorder.refuse(Unkeyable::UnobservedStep(step.clone()));
     }
     if let Some(manifest) = manifest(t.run) {
-        match crate::nextest::workspace::root_of(req.root, manifest) {
+        let root = req.root.to_owned();
+        let manifest = manifest.to_owned();
+        let discovered = probe::within(probe::deadline(None), move || {
+            crate::nextest::workspace::root_of(&root, &manifest)
+        })
+        .map_err(|why| {
+            Box::new(fast_gate_diag::Diagnostic::error(
+                &fast_gate_diag::codes::run::AUDIT_INCOMPLETE,
+                format!("audit Cargo workspace discovery could not complete: {why}"),
+            ))
+        })?;
+        match discovered {
             Ok(root) => recorder.cargo_workspace(root),
             Err(_) => recorder.refuse(Unkeyable::UnsupportedOperation(
                 "cargo-workspace".to_owned(),
@@ -63,10 +82,10 @@ pub(super) fn target(req: &Request<'_>, t: &target::In<'_>) -> Option<Watched> {
     if environment.is_none() {
         recorder.refuse(Unkeyable::InheritedEnvironment);
     }
-    Some(Watched {
+    Ok(Some(Watched {
         recorder,
         environment,
-    })
+    }))
 }
 
 /// The same exact environment used for a simple command and for its cache lookup. Returns none

@@ -577,3 +577,59 @@ environment = []
         "{audit:#}"
     );
 }
+
+#[test]
+fn a_provider_pipe_is_refused_and_the_explicit_audit_releases_its_lease() {
+    let sample = Sample::new();
+    let external = sample.home.path().join("provider");
+    std::fs::create_dir(&external).unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(external.join("identity"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let config = format!(
+        r#"
+[audit.external.fixture]
+root = {external:?}
+identity-file = "identity"
+[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", "touch payload-started"]
+[target.t.audit]
+strict = true
+environment = []
+"#
+    );
+    let root = sample.dir.path();
+    std::fs::write(root.join("fast-gate.toml"), config).unwrap();
+    common::git(root, &["commit", "-qam", "provider fixture"]);
+
+    let before = std::time::Instant::now();
+    let (audit, out) = sample.json(&["audit", "t"]);
+    assert_eq!(out.status.code(), Some(3), "{audit:#}");
+    assert!(before.elapsed() < std::time::Duration::from_secs(10));
+    assert!(
+        audit["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| {
+                finding["code"] == "FG6050"
+                    && finding["cause"]
+                        .as_str()
+                        .is_some_and(|why| why.contains("identity file is not a regular file"))
+            }),
+        "{audit:#}"
+    );
+    assert!(!root.join("payload-started").exists());
+    let (queue, out) = sample.json(&["queue"]);
+    assert!(out.status.success(), "{queue:#}");
+    assert_eq!(
+        queue["queue"]["running"],
+        serde_json::json!([]),
+        "{queue:#}"
+    );
+}

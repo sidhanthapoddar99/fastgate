@@ -2,16 +2,15 @@
 
 mod bounded;
 mod classification;
+mod version;
 
-use crate::{Evidence, Policy, Presence, RunIdentity, Unkeyable, trace};
+use crate::{Evidence, Policy, Presence, RunIdentity, Unkeyable, probe, trace};
 use classification::Classifier;
 use std::{
     collections::BTreeMap,
     io,
     os::fd::{AsRawFd, OwnedFd},
-    path::{Path, PathBuf},
-    process::Command,
-    sync::OnceLock,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -61,26 +60,33 @@ impl Recorder {
     }
 
     /// A missing tracer can leave the normal workload runnable, but the result cannot get a key.
-    pub fn begin(&mut self) -> Option<Trace> {
+    pub fn begin(&mut self, deadline: Option<Instant>) -> io::Result<Option<Trace>> {
         if self
             .evidence
             .unkeyable
             .contains(&Unkeyable::FinalizationTimedOut)
         {
-            return None;
+            return Ok(None);
         }
-        if !supported() {
-            self.refuse(Unkeyable::TracerUnavailable);
-            return None;
+        match version::supported(STRACE, probe::deadline(deadline)) {
+            Ok(true) => {}
+            Err(why) if why.kind() == io::ErrorKind::TimedOut => {
+                self.refuse(Unkeyable::AuditProbeTimedOut);
+                return Err(why);
+            }
+            _ => {
+                self.refuse(Unkeyable::TracerUnavailable);
+                return Ok(None);
+            }
         }
         match Trace::start(self.classifier.policy.root.clone(), self.scratch.clone()) {
             Ok(trace) => {
                 self.started += 1;
-                Some(trace)
+                Ok(Some(trace))
             }
             Err(_) => {
                 self.refuse(Unkeyable::IncompleteTrace);
-                None
+                Ok(None)
             }
         }
     }
@@ -199,20 +205,6 @@ impl Trace {
         drop(writer);
         reader.finish(until)
     }
-}
-
-fn supported() -> bool {
-    static SUPPORTED: OnceLock<bool> = OnceLock::new();
-    *SUPPORTED.get_or_init(|| {
-        Path::new(STRACE).is_file()
-            && Command::new(STRACE)
-                .env_clear()
-                .arg("--version")
-                .output()
-                .is_ok_and(|out| {
-                    out.status.success() && out.stdout.starts_with(b"strace -- version 7.0\n")
-                })
-    })
 }
 
 #[cfg(test)]

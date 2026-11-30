@@ -7,6 +7,7 @@ use fast_gate_select::{Compiled, Fate, reach};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    time::Instant,
 };
 
 pub(super) struct Inventory {
@@ -16,7 +17,11 @@ pub(super) struct Inventory {
 }
 
 impl Inventory {
-    pub fn read(repo: &fast_gate_git::Repo, loaded: &Loaded) -> fast_gate_diag::Result<Self> {
+    pub fn read(
+        repo: &fast_gate_git::Repo,
+        loaded: &Loaded,
+        until: Instant,
+    ) -> fast_gate_diag::Result<Self> {
         let files: BTreeSet<_> = repo.files()?.into_iter().collect();
         let directories = files
             .iter()
@@ -28,7 +33,7 @@ impl Inventory {
                     .map(str::to_owned)
             })
             .collect();
-        let external = super::policy::resolve(loaded, repo).map_or_else(
+        let external = super::policy::resolve_in_probe(loaded, repo, until).map_or_else(
             |_| BTreeMap::new(),
             |policy| {
                 policy

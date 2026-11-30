@@ -3,6 +3,7 @@
 mod classify;
 mod dep_info;
 mod executable;
+pub mod probe;
 mod record;
 mod trace;
 
@@ -62,6 +63,7 @@ pub enum Unkeyable {
     TracerUnavailable,
     IncompleteTrace,
     FinalizationTimedOut,
+    AuditProbeTimedOut,
     UnboundPath,
     UnknownPresence,
     ContradictoryPresence,

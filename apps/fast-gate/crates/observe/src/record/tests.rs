@@ -1,9 +1,32 @@
 use super::*;
 use crate::InputKind;
-use std::{collections::BTreeSet, sync::mpsc, thread};
+use std::{collections::BTreeSet, process::Command, sync::mpsc, thread};
 
 const SHORT_BUDGET: Duration = Duration::from_millis(25);
 const FIXTURE_DEADLINE: Duration = Duration::from_secs(2);
+
+#[test]
+fn tracer_preflight_respects_the_remaining_producer_budget() {
+    let mut recorder = Recorder::new(
+        Policy::project("/fixture".into()),
+        RunIdentity {
+            run_id: "run".into(),
+            target: "target".into(),
+            lane: "whole".into(),
+        },
+    );
+    let error = recorder
+        .begin(Some(Instant::now()))
+        .err()
+        .expect("expired producer cap");
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(
+        recorder
+            .finish()
+            .unkeyable()
+            .contains(&Unkeyable::AuditProbeTimedOut)
+    );
+}
 
 #[test]
 fn a_retained_writer_cannot_hold_the_trace_open() {
@@ -107,7 +130,10 @@ fn contradictory_or_unknown_presence_cannot_supply_a_key() {
 
 #[test]
 fn the_pinned_tracer_refuses_system_v_shared_memory() {
-    assert!(supported(), "the recorder requires strace 7.0");
+    assert!(
+        version::supported(STRACE, Instant::now() + FIXTURE_DEADLINE).unwrap(),
+        "the recorder requires strace 7.0"
+    );
     let root = std::env::current_dir().expect("fixture working directory");
     let trace = Trace::start(root, None).expect("trace pipe");
     let prefix = trace.prefix();

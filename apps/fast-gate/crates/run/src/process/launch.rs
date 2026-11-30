@@ -26,11 +26,22 @@ impl Launcher {
         Some(evidence)
     }
 
-    pub(super) fn begin_trace(&self, env: &[(String, String)]) -> Option<Trace> {
+    pub(super) fn begin_trace(
+        &self,
+        env: &[(String, String)],
+        deadline: Option<Instant>,
+    ) -> fast_gate_diag::Result<Option<Trace>> {
         let mut state = lock(&self.recorder);
-        let recorder = state.as_mut()?;
+        let Some(recorder) = state.as_mut() else {
+            return Ok(None);
+        };
         recorder.environment(env.iter().map(|(name, _)| name.clone()));
-        recorder.begin()
+        recorder.begin(deadline).map_err(|_| {
+            Box::new(Diagnostic::error(
+                &code::AUDIT_INCOMPLETE,
+                "the input tracer availability probe timed out",
+            ))
+        })
     }
 
     pub(super) fn stop_trace(&self, trace: Option<Trace>, ended: Option<&Ended>) {

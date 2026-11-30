@@ -207,7 +207,7 @@ fn launcher(
         Some(part) => s.part(t.index, part.index),
         None => s.target(t.index),
     });
-    let watched = super::observation::target(req, t);
+    let watched = super::observation::target(req, t)?;
     let env = watched
         .as_ref()
         .and_then(|w| w.environment.clone())
