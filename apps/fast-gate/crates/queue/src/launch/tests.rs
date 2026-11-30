@@ -5,7 +5,13 @@ use crate::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, Wait};
 
 fn planned(root: &Path) -> (Store, Lease, Slice) {
     assert!(scope::available(), "the monitor proof needs a user manager");
-    let store = Store::at(&root.join("queue")).expect("store");
+    use std::os::unix::fs::DirBuilderExt;
+    let private = root.join("fastgate");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&private)
+        .expect("private runtime");
+    let store = Store::at(&private.join("queue")).expect("store");
     let limits = Limits::from_config(&Default::default()).expect("limits");
     let mut queue = Queue::new(store.clone(), limits);
     queue.scopes = false;
@@ -68,16 +74,28 @@ impl Drop for Monitor<'_> {
     }
 }
 
-fn check_claim(store: &Store, id: &RunId, slice: &Slice, ack: &str) {
+fn check_claim(store: &Store, id: &RunId, slice: &Slice, ack: &str) -> PathBuf {
     let record = store.launch_record(id).expect("read").expect("record");
     assert_eq!(record.stage, Stage::Launching);
-    assert_eq!(record.slice.as_deref(), Some(slice.name.as_str()));
-    assert_eq!(record.slice_dir.as_ref(), Some(&slice.dir()));
+    assert!(record.slice.is_none() && record.slice_dir.is_none());
+    assert!(
+        record.slice_ownership.unverified(),
+        "a format-1 reader can read this launch"
+    );
     assert_eq!(record.ack.as_deref(), Some(ack));
-    assert_eq!(record.slice_ownership, SliceOwnership::claim(ack));
+    let path = store.dir("cleanup").join(format!("{ack}.monitor"));
+    let bytes = std::fs::read(&path).expect("the claim precedes the manager request");
+    let claim: serde_json::Value = serde_json::from_slice(&bytes).expect("claim");
+    assert_eq!(claim["pending"]["slice"], slice.name);
+    assert_eq!(claim["pending"]["dir"], slice.dir().to_str().expect("path"));
+    assert_eq!(
+        claim["pending"]["ownership"],
+        serde_json::to_value(SliceOwnership::claim(ack)).expect("owner")
+    );
+    path
 }
 
-fn reclaim(store: &Store, lease: Lease, slice: &Slice) -> PathBuf {
+fn reclaim(store: &Store, lease: Lease, pending: &Path) {
     let run = lease.run().clone();
     let path = store.lease_path(&run);
     lease.release().expect("retire starter");
@@ -92,9 +110,7 @@ fn reclaim(store: &Store, lease: Lease, slice: &Slice) -> PathBuf {
     );
     store.reclaim(&lock, &scan.dead).expect("retire the lease");
     lock.release().expect("release admission");
-    let pending = store.dir("cleanup").join(format!("{}.json", slice.name));
     assert!(pending.is_file(), "reclaim must keep the cleanup claim");
-    pending
 }
 
 fn removed(store: &Store, slice: &Slice, pending: &Path) {
@@ -113,19 +129,21 @@ fn a_lost_create_reply_leaves_a_recoverable_monitor_claim() {
     let (store, mut lease, slice) = planned(root.path());
     let id = lease.run().clone();
     let mut monitor = None;
+    let mut pending = None;
     let result = lease.launch_with_creator(
         &["true".into()],
         StartWait::No,
         |_| panic!("the launcher must not spawn after a lost reply"),
         |planned, ack, cap, weight| {
-            check_claim(&store, &id, planned, ack);
+            pending = Some(check_claim(&store, &id, planned, ack));
             monitor = Some(Monitor::accepted(&slice, ack, cap, weight));
             Err("the manager's reply was lost".into())
         },
     );
     let fault = result.expect_err("the unconfirmed create cannot start work");
     assert!(fault.cause.contains("reply was lost"));
-    let pending = reclaim(&store, lease, &slice);
+    let pending = pending.expect("claim");
+    reclaim(&store, lease, &pending);
     removed(&store, &slice, &pending);
     drop(monitor);
 }
@@ -142,17 +160,86 @@ fn a_dead_starters_claim_waits_for_delayed_manager_creation() {
             StartWait::No,
             |_| panic!("the launcher must not be spawned"),
             |planned, ack, cap, weight| {
-                check_claim(&store, &id, planned, ack);
-                submitted = Some((ack.to_owned(), cap, weight));
+                let pending = check_claim(&store, &id, planned, ack);
+                submitted = Some((ack.to_owned(), cap, weight, pending));
                 panic!("starter lost after sending before the reply");
             },
         );
     }));
     assert!(died.is_err());
-    let (ack, cap, weight) = submitted.expect("a claim preceded submission");
-    let pending = reclaim(&store, lease, &slice);
+    let (ack, cap, weight, pending) = submitted.expect("a claim preceded submission");
+    reclaim(&store, lease, &pending);
     store.cleanup();
     assert!(pending.is_file(), "a late create is still possible");
     let _monitor = Monitor::accepted(&slice, &ack, cap, weight);
     removed(&store, &slice, &pending);
+}
+
+#[test]
+#[ignore = "requires the pinned fast-gate 0.1.13 binary in FG_TEST_OLD_QUEUE_BIN"]
+fn the_old_planner_admits_across_an_uncertain_monitor_creation() {
+    let old = std::env::var_os("FG_TEST_OLD_QUEUE_BIN").expect("pinned reader binary");
+    let root = tempfile::tempdir().expect("private store");
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(root.path())
+            .status()
+            .expect("git init")
+            .success()
+    );
+    let (store, mut lease, slice) = planned(root.path());
+    let id = lease.run().clone();
+    let mut accepted = None;
+    let fault = lease
+        .launch_with_creator(
+            &["true".into()],
+            StartWait::No,
+            |_| panic!("the unconfirmed launcher cannot start"),
+            |planned, ack, cap, weight| {
+                let pending = check_claim(&store, &id, planned, ack);
+                assert_old_admits(&old, root.path(), "old-while-live");
+                accepted = Some((Monitor::accepted(&slice, ack, cap, weight), pending));
+                Err("lost reply".into())
+            },
+        )
+        .expect_err("submission was not acknowledged");
+    assert!(fault.cause.contains("lost reply"));
+    lease.release().expect("starter gone");
+    assert_old_admits(&old, root.path(), "old-after-death");
+    let (_monitor, pending) = accepted.expect("monitor");
+    assert!(
+        pending.is_file(),
+        "the old reader must preserve the sidecar"
+    );
+    removed(&store, &slice, &pending);
+}
+
+fn assert_old_admits(old: &std::ffi::OsStr, root: &Path, run: &str) {
+    let output = Command::new(old)
+        .env("FASTGATE_PRIVATE_QUEUE", root)
+        .env("FASTGATE_HOME", root.join("home"))
+        .env_remove(crate::LEASE_ENV)
+        .current_dir(root)
+        .args([
+            "queue",
+            "exec",
+            "--run",
+            run,
+            "--no-wait",
+            "--edit",
+            "--threads",
+            "1",
+            "--memory",
+            "256MiB",
+            "--",
+            "true",
+        ])
+        .output()
+        .expect("run old reader");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

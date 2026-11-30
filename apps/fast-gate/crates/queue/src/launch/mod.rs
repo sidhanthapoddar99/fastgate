@@ -184,11 +184,8 @@ impl Lease {
         check_time(deadline, None)?;
         let ack = crate::bounded_io::within(deadline, || reserve_ack(&store, &registration))?;
         let ack_name = ack_name(&ack);
-        let planned = slice.as_ref().map_or(SliceOwnership::Unverified, |_| {
-            SliceOwnership::claim(ack_name)
-        });
         let marked = crate::bounded_io::within(deadline, || {
-            self.mark_launching(slice.as_ref(), &registration, ack_name, &planned, deadline)
+            self.mark_launching(slice.as_ref(), &registration, ack_name, deadline)
         });
         match marked {
             Ok(true) => {}
@@ -222,6 +219,13 @@ impl Lease {
                 return Err(d);
             }
         };
+        if let Some(slice) = &slice
+            && !crate::bounded_io::within(deadline, || {
+                self.confirm_slice(slice, &registration, ack_name, &slice_ownership, deadline)
+            })?
+        {
+            return Ok(Launch::Cancelled);
+        }
         let starter = self.start_launcher(slice.as_ref(), cap, &ack, argv, wait, setup);
         let (child, warnings) = match starter {
             Ok(launched) => launched,
@@ -322,7 +326,6 @@ impl Lease {
         slice: Option<&Slice>,
         registration: &Registration,
         ack: &str,
-        owned: &SliceOwnership,
         deadline: Option<Instant>,
     ) -> fast_gate_diag::Result<bool> {
         let a = self.store.admission_for_start(deadline)?;
@@ -340,13 +343,38 @@ impl Lease {
         }
         record.stage = Stage::Launching;
         record.ack = Some(ack.to_owned());
-        if let Some(s) = slice {
-            record.slice = Some(s.name.clone());
-            record.slice_dir = Some(s.dir());
-            record.scope = Some(s.scope.clone());
-            record.slice_ownership = owned.clone();
-        }
         self.store.write_launch(&a, self.run(), &record)?;
+        if let Some(slice) = slice {
+            self.store.claim_monitor(&a, registration, ack, slice)?;
+        }
+        a.release()
+            .map_err(|e| crate::store::io(self.store.root(), "unlocked", &e))?;
+        Ok(true)
+    }
+
+    fn confirm_slice(
+        &self,
+        slice: &Slice,
+        registration: &Registration,
+        ack: &str,
+        owned: &SliceOwnership,
+        deadline: Option<Instant>,
+    ) -> fast_gate_diag::Result<bool> {
+        let a = self.store.admission_for_start(deadline)?;
+        check_time(deadline, None)?;
+        let mut record = self.store.registered_launch(registration)?;
+        if self.store.cancelled(registration)? {
+            return Ok(false);
+        }
+        if record.stage != Stage::Launching || record.ack.as_deref() != Some(ack) {
+            return Err(launched_already(self.run(), record.stage));
+        }
+        record.slice = Some(slice.name.clone());
+        record.slice_dir = Some(slice.dir());
+        record.scope = Some(slice.scope.clone());
+        record.slice_ownership = owned.clone();
+        self.store.write_launch(&a, self.run(), &record)?;
+        self.store.confirm_monitor(&a, ack)?;
         a.release()
             .map_err(|e| crate::store::io(self.store.root(), "unlocked", &e))?;
         Ok(true)

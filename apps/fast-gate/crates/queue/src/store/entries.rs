@@ -328,11 +328,19 @@ pub(crate) fn is_new(path: &Path) -> bool {
 
 /// The JSON files in `dir`, and records still being written, sorted.
 pub(crate) fn list(dir: &Path) -> fast_gate_diag::Result<Vec<PathBuf>> {
-    let path = dir.to_path_buf();
-    crate::bounded_io::with_deadline(move || list_now(&path)).map_err(|e| io(dir, "listed", &e))
+    list_where(dir, |path| is_json(path) || is_new(path))
 }
 
-fn list_now(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+pub(super) fn list_where(
+    dir: &Path,
+    include: impl Fn(&Path) -> bool + Send + 'static,
+) -> fast_gate_diag::Result<Vec<PathBuf>> {
+    let path = dir.to_path_buf();
+    crate::bounded_io::with_deadline(move || list_now(&path, include))
+        .map_err(|e| io(dir, "listed", &e))
+}
+
+fn list_now(dir: &Path, include: impl Fn(&Path) -> bool) -> std::io::Result<Vec<PathBuf>> {
     // A folder that is missing is an error, never an empty one: the queue makes every folder
     // when it first makes its format's folder, so a missing one was moved or removed, and its
     // live entries may still be held where it went.
@@ -340,7 +348,7 @@ fn list_now(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for entry in entries {
         let path = entry?.path();
-        if is_json(&path) || is_new(&path) {
+        if include(&path) {
             out.push(path);
         }
     }
