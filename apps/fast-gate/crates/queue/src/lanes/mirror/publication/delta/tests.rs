@@ -49,9 +49,15 @@ fn retained_cargo_anchors_fence_delta_and_full_capture() {
         logical_root: "/source".into(),
     };
     pins.expect_source(&a, &owner, intent.clone()).unwrap();
-    pins.bind_publication(&a, &owner, &intent, mirror.root_identity())
+    let plan = MountIntent::plan(temp.path()).unwrap();
+    pins.start_publication(&a, &owner, &plan).unwrap();
+    pins.bind_publication(&a, &owner, &intent, &plan, mirror.root_identity())
         .unwrap();
     pins.publish(&a, &owner, []).unwrap();
+    pins.retire_publication(&a, &intent, mirror.root_identity())
+        .unwrap();
+    pins.finish_publication(&a, &intent, mirror.root_identity())
+        .unwrap();
 
     let target = timed_output(temp.path(), "target", now - Duration::from_secs(7));
     let build_start = now - Duration::from_secs(3);

@@ -1,9 +1,13 @@
-use super::{CargoAnchor, LaneId, RootIdentity};
+use super::{CargoAnchor, LaneId, MountIntent, RootIdentity};
 use crate::model::{Registration, RunId};
 use rustix::io::Errno;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+mod source;
+pub use source::SourceIntent;
+use source::{Binding, Move};
 
 /// The lane generation for one controller epoch. A prior coordinator's tokens cannot operate
 /// on a recovered pool, even if the slot and numeric sequence are the same.
@@ -60,26 +64,13 @@ enum State {
     Retiring,
 }
 
-/// The logical source committed by the coordinator's write intent before publication.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SourceIntent {
-    pub manifest: [u8; 32],
-    pub policy: [u8; 32],
-    pub logical_root: PathBuf,
-}
-
-struct SourceBinding {
-    expected: SourceIntent,
-    provider: Option<RootIdentity>,
-}
-
 /// The coordinator's resident ownership for one slot. Methods apply only already authorized
 /// grants, verified terminal events and funded transitions. Ownership has no release on token
 /// drop. Recovery, durable fencing and process verification are the coordinator's responsibility.
 pub struct LanePins {
     generation: Generation,
     state: State,
-    source: Option<SourceBinding>,
+    source: Option<Binding>,
     warm: Option<CargoAnchor>,
 }
 
@@ -101,6 +92,9 @@ impl LanePins {
     /// Select a generation with fresh outputs under an authorized writer grant. Preserving a
     /// source archive is independent from permission to reuse any existing Cargo outputs.
     pub fn begin_write(&mut self, writer: Registration) -> Result<Generation, PinError> {
+        if self.source.as_ref().is_some_and(Binding::outstanding) {
+            return Err(PinError::Busy);
+        }
         match &self.state {
             State::Vacant => {}
             State::Published(readers) if readers.is_empty() => {}
@@ -146,7 +140,8 @@ impl LanePins {
         }
         self.source
             .as_ref()
-            .and_then(|binding| binding.provider.map(|_| binding.expected.manifest))
+            .filter(|binding| binding.was_published())
+            .map(|binding| binding.expected.manifest)
             .ok_or(Errno::STALE)
     }
 
@@ -166,10 +161,7 @@ impl LanePins {
         if self.source.is_some() {
             return Err(PinError::Busy);
         }
-        self.source = Some(SourceBinding {
-            expected,
-            provider: None,
-        });
+        self.source = Some(Binding::new(expected));
         Ok(())
     }
 
@@ -183,8 +175,7 @@ impl LanePins {
     ) -> bool {
         self.can_publish_source(generation, writer)
             && self.source.as_ref().is_some_and(|binding| {
-                binding.provider.is_none()
-                    && binding.expected.manifest == manifest
+                binding.expected.manifest == manifest
                     && binding.expected.policy == policy
                     && binding.expected.logical_root == logical_root
             })
@@ -195,15 +186,86 @@ impl LanePins {
         generation: &Generation,
         writer: &Registration,
         intent: &SourceIntent,
+        mount: &MountIntent,
         provider: RootIdentity,
     ) -> Result<(), PinError> {
         self.check_writer(generation, writer)?;
         let binding = self.source.as_mut().ok_or(PinError::Stale)?;
-        if binding.expected != *intent || binding.provider.is_some() {
+        if binding.expected != *intent {
             return Err(PinError::Stale);
         }
-        binding.provider = Some(provider);
-        Ok(())
+        binding.apply(Move::Bind(mount, provider))
+    }
+
+    pub(super) fn start_publication(
+        &mut self,
+        generation: &Generation,
+        writer: &Registration,
+        mount: &MountIntent,
+    ) -> Result<(), PinError> {
+        self.check_writer(generation, writer)?;
+        self.source
+            .as_mut()
+            .ok_or(PinError::Stale)?
+            .apply(Move::Start(mount))
+    }
+
+    pub(super) fn abort_publication(
+        &mut self,
+        generation: &Generation,
+        mount: &MountIntent,
+    ) -> Result<(), PinError> {
+        self.check_generation(generation)?;
+        self.source
+            .as_mut()
+            .ok_or(PinError::Stale)?
+            .apply(Move::AbortStart(mount))
+    }
+
+    pub(super) fn owns_startup(&self, generation: &Generation, mount: &MountIntent) -> bool {
+        self.generation == *generation
+            && self
+                .source
+                .as_ref()
+                .is_some_and(|binding| binding.starting(mount))
+    }
+
+    pub(super) fn retire_publication(
+        &mut self,
+        generation: &Generation,
+        intent: &SourceIntent,
+        provider: RootIdentity,
+    ) -> Result<(), PinError> {
+        self.check_generation(generation)?;
+        match &self.state {
+            State::Dirty | State::Retiring => {}
+            State::Published(readers) if readers.is_empty() => {}
+            _ => return Err(PinError::Busy),
+        }
+        self.publication(generation, intent)?
+            .apply(Move::Retire(provider))
+    }
+
+    pub(super) fn finish_publication(
+        &mut self,
+        generation: &Generation,
+        intent: &SourceIntent,
+        provider: RootIdentity,
+    ) -> Result<(), PinError> {
+        self.publication(generation, intent)?
+            .apply(Move::Removed(provider))
+    }
+
+    fn publication(
+        &mut self,
+        generation: &Generation,
+        intent: &SourceIntent,
+    ) -> Result<&mut Binding, PinError> {
+        self.check_generation(generation)?;
+        self.source
+            .as_mut()
+            .filter(|binding| binding.expected == *intent)
+            .ok_or(PinError::Stale)
     }
 
     pub(super) fn matches_publication(
@@ -214,7 +276,7 @@ impl LanePins {
     ) -> bool {
         self.generation == *generation
             && self.source.as_ref().is_some_and(|binding| {
-                binding.expected == *intent && binding.provider == Some(provider)
+                binding.expected == *intent && binding.ready() == Some(provider)
             })
     }
 
@@ -231,7 +293,7 @@ impl LanePins {
         if self
             .source
             .as_ref()
-            .is_some_and(|binding| binding.provider.is_none())
+            .is_some_and(|binding| binding.ready().is_none())
         {
             return Err(PinError::Stale);
         }
@@ -340,6 +402,9 @@ impl LanePins {
         self.check_generation(generation)?;
         if !matches!(self.state, State::Retiring) {
             return Err(PinError::Stale);
+        }
+        if self.source.as_ref().is_some_and(Binding::outstanding) {
+            return Err(PinError::Busy);
         }
         self.state = State::Vacant;
         self.source = None;

@@ -46,6 +46,31 @@ impl MountIntent {
     pub fn label(&self) -> &str {
         &self.label
     }
+
+    pub(in crate::lanes) fn verify_absent(&self) -> io::Result<()> {
+        use crate::lanes::fs::entry;
+        let (parent, name) = self
+            .path
+            .parent()
+            .zip(self.path.file_name())
+            .ok_or(Errno::INVAL)?;
+        let parent = open_mount(parent)?;
+        if RootIdentity::read(&parent)? != self.parent
+            || super::super::projection::publication_mount(
+                &self.path,
+                self.parent.mount,
+                &self.label,
+            )?
+            .is_some()
+        {
+            return Err(Errno::STALE.into());
+        }
+        match entry(&parent, name) {
+            Err(Errno::NOENT) => Ok(()),
+            Err(error) => Err(error.into()),
+            Ok(_) => Err(Errno::BUSY.into()),
+        }
+    }
 }
 
 struct Startup {

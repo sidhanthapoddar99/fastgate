@@ -104,11 +104,47 @@ impl PublishedSource {
         ) {
             return Err(Errno::STALE.into());
         }
-        let publication = Self::mount(tree, generation, mount_intent, logical_root, policy)?;
-        let provider = publication.mount.as_ref().ok_or(Errno::STALE)?.identity();
-        pins.bind_publication(generation, registration, &publication.intent, provider)
+        pins.start_publication(generation, registration, mount_intent)
             .map_err(|_| Errno::STALE)?;
+        let publication = match Self::mount(tree, generation, mount_intent, logical_root, policy) {
+            Ok(publication) => publication,
+            Err(error) => {
+                if error
+                    .get_ref()
+                    .is_none_or(|cause| !cause.is::<PublicationStartupError>())
+                    && mount_intent.verify_absent().is_ok()
+                {
+                    let _ = pins.abort_publication(generation, mount_intent);
+                }
+                return Err(error);
+            }
+        };
+        let provider = publication.mount.as_ref().ok_or(Errno::STALE)?.identity();
+        pins.bind_publication(
+            generation,
+            registration,
+            &publication.intent,
+            mount_intent,
+            provider,
+        )
+        .map_err(|_| Errno::STALE)?;
         Ok(publication)
+    }
+
+    /// Retry an outstanding startup failure under the exact generation and planned mount.
+    pub fn recover_startup(
+        pins: &mut LanePins,
+        generation: &Generation,
+        mount: &MountIntent,
+        recovery: &mut PublicationStartupError,
+    ) -> io::Result<()> {
+        if !pins.owns_startup(generation, mount) || recovery.path() != mount.path() {
+            return Err(Errno::STALE.into());
+        }
+        recovery.recover()?;
+        mount.verify_absent()?;
+        pins.abort_publication(generation, mount)
+            .map_err(|_| Errno::STALE.into())
     }
 
     fn mount(
@@ -158,16 +194,17 @@ impl PublishedSource {
 
     /// Unmount and wait for the provider after the pin has entered verified retirement. A
     /// busy or uncertain connection leaves the coordinator's charge in place.
-    pub fn retire(&mut self, pins: &LanePins) -> io::Result<()> {
-        if !pins.is_retiring(&self.generation) {
-            // Keep the owner usable when the caller has not obtained retirement authority.
-            return Err(Errno::BUSY.into());
-        }
+    pub fn retire(&mut self, pins: &mut LanePins) -> io::Result<()> {
         let mount = self.mount.as_mut().ok_or(Errno::STALE)?;
-        if !pins.matches_publication(&self.generation, &self.intent, mount.identity()) {
-            return Err(Errno::STALE.into());
-        }
+        let provider = mount.identity();
+        pins.retire_publication(&self.generation, &self.intent, provider)
+            .map_err(|error| match error {
+                crate::lanes::PinError::Busy => Errno::BUSY,
+                _ => Errno::STALE,
+            })?;
         mount.retire()?;
+        pins.finish_publication(&self.generation, &self.intent, provider)
+            .map_err(|_| Errno::STALE)?;
         self.mount = None;
         self.tree = None;
         Ok(())

@@ -40,6 +40,14 @@ fn source_intent_accepts_only_one_exact_provider() {
     slot.expect_source(&generation, &writer, expected.clone())
         .unwrap();
     assert_eq!(slot.publish(&generation, &writer, []), Err(PinError::Stale));
+    let parent = tempfile::tempdir().unwrap();
+    let plan = MountIntent::plan(parent.path()).unwrap();
+    let other_plan = MountIntent::plan(parent.path()).unwrap();
+    slot.start_publication(&generation, &writer, &plan).unwrap();
+    assert_eq!(
+        slot.abort_publication(&generation, &other_plan),
+        Err(PinError::Stale)
+    );
     for mismatched in [
         SourceIntent {
             manifest: [8; 32],
@@ -55,14 +63,14 @@ fn source_intent_accepts_only_one_exact_provider() {
         },
     ] {
         assert_eq!(
-            slot.bind_publication(&generation, &writer, &mismatched, other),
+            slot.bind_publication(&generation, &writer, &mismatched, &plan, other),
             Err(PinError::Stale)
         );
     }
-    slot.bind_publication(&generation, &writer, &expected, provider)
+    slot.bind_publication(&generation, &writer, &expected, &plan, provider)
         .unwrap();
     assert_eq!(
-        slot.bind_publication(&generation, &writer, &expected, other),
+        slot.bind_publication(&generation, &writer, &expected, &plan, other),
         Err(PinError::Stale)
     );
     assert!(slot.matches_publication(&generation, &expected, provider));

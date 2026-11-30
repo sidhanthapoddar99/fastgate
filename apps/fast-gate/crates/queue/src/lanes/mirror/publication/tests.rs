@@ -4,7 +4,7 @@ use crate::lanes::{Snapshot, Source};
 use std::ffi::OsStr;
 use std::fs::{self, File, FileTimes};
 use std::process::Command;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const STAMP: Duration = Duration::new(1_700_000_000, 123_456_789);
 const CAP: NonZeroU64 = NonZeroU64::new(1 << 20).unwrap();
@@ -116,7 +116,7 @@ fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
         .unwrap();
     rejects_alternative_providers(&pub_a, &other, &pins, &first, &grant, temp.path());
     assert_eq!(
-        pub_a.retire(&pins).unwrap_err().raw_os_error(),
+        pub_a.retire(&mut pins).unwrap_err().raw_os_error(),
         Some(Errno::BUSY.raw_os_error())
     );
     let wrong = Registration {
@@ -134,12 +134,13 @@ fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
     assert!(pub_a.claim(&pins, &reader).is_err());
     pins.start_reader(&first, reader.clone()).unwrap();
     assert_eq!(pub_a.claim(&pins, &reader).unwrap().registration(), &reader);
-    let held_file = open_source_file(&pub_a, &pins, &reader);
+    let held_file = open_source_file(&pub_a, &pins, &reader, "keep");
     pins.reader_retired(&first, &reader).unwrap();
     pins.begin_retirement(&first).unwrap();
-    assert!(pub_a.retire(&pins).is_err());
+    assert!(pub_a.retire(&mut pins).is_err());
+    assert!(pins.finish_retirement(&first).is_err());
     drop(held_file);
-    pub_a.retire(&pins).unwrap();
+    pub_a.retire(&mut pins).unwrap();
     pins.finish_retirement(&first).unwrap();
     grant.seq += 1;
     let second = pins.begin_write(grant.clone()).unwrap();
@@ -165,7 +166,7 @@ fn protected_fuse_publication_preserves_times_and_enters_with_private_shm() {
     exercise_b(&pub_b, &pins, &grant);
     pins.publish(&second, &grant, []).unwrap();
     pins.begin_retirement(&second).unwrap();
-    pub_b.retire(&pins).unwrap();
+    pub_b.retire(&mut pins).unwrap();
     pins.finish_retirement(&second).unwrap();
 }
 
@@ -185,6 +186,76 @@ fn expect_snapshot(
         },
     )
     .unwrap();
+}
+
+#[test]
+#[ignore = "requires an approved unprivileged FUSE mount"]
+fn next_writer_waits_for_provider_retirement_and_reuses_the_sealed_pack() {
+    let (temp, lane, mut pins, owner) = fixture();
+    let parent = File::open(temp.path()).unwrap();
+    let mut mirror = Mirror::create(lane, &parent, OsStr::new("stage")).unwrap();
+    let a = pins.begin_write(owner.clone()).unwrap();
+    let initial = Snapshot::new([file("change", b"A")]).unwrap();
+    mirror.prepare(&a, &initial).unwrap();
+    expect_snapshot(&mut pins, &a, &owner, &initial);
+    let mut cached = mirror
+        .capture_cache_source(
+            CacheSourceUse::Eligible {
+                view_policy: [11; 32],
+            },
+            &pins,
+            (&a, &owner),
+            CAP,
+        )
+        .unwrap()
+        .unwrap();
+    let mut active = cached
+        .publish(
+            &mut pins,
+            &owner,
+            &MountIntent::plan(temp.path()).unwrap(),
+            Path::new(VIEW),
+        )
+        .unwrap();
+    let held_file = open_source_file(&active, &pins, &owner, "change");
+    pins.publish(&a, &owner, []).unwrap();
+    let next = Registration {
+        seq: owner.seq + 1,
+        ..owner
+    };
+    assert_eq!(
+        pins.begin_write(next.clone()),
+        Err(crate::lanes::PinError::Busy)
+    );
+    assert!(active.retire(&mut pins).is_err());
+    assert_eq!(
+        pins.begin_write(next.clone()),
+        Err(crate::lanes::PinError::Busy)
+    );
+    drop(held_file);
+    active.retire(&mut pins).unwrap();
+
+    let b = pins.begin_write(next.clone()).unwrap();
+    let delta = SourceDelta::from_verified_changes(
+        cached.manifest_digest().unwrap(),
+        SystemTime::now(),
+        [(
+            "change".into(),
+            SourceChange::File {
+                bytes: b"B",
+                executable: true,
+            },
+        )],
+    )
+    .unwrap();
+    cached.advance(&pins, (&b, &next), &delta, CAP).unwrap();
+    assert_eq!(
+        cached.manifest_digest().unwrap(),
+        Snapshot::new([file("change", b"B")])
+            .unwrap()
+            .manifest()
+            .digest()
+    );
 }
 
 fn rejects_alternative_providers(
@@ -245,10 +316,15 @@ fn exercise_a(publication: &PublishedSource, pins: &LanePins, owner: &Registrati
     }
 }
 
-fn open_source_file(publication: &PublishedSource, pins: &LanePins, owner: &Registration) -> File {
+fn open_source_file(
+    publication: &PublishedSource,
+    pins: &LanePins,
+    owner: &Registration,
+    name: &str,
+) -> File {
     let grant = publication.claim(pins, owner).unwrap();
     let request = grant.mount_request(CAP).unwrap();
-    File::open(request.provider().join("keep")).unwrap()
+    File::open(request.provider().join(name)).unwrap()
 }
 
 fn exercise_b(publication: &PublishedSource, pins: &LanePins, owner: &Registration) {
